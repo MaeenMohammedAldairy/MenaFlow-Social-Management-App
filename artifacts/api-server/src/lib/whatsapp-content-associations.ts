@@ -15,6 +15,7 @@ import {
 import {
   areWhatsAppMessagesInSameContentScope as messagesShareContentScope,
   connectedWhatsAppMessageIds,
+  groupWhatsAppContentAssociations,
   normalizeWhatsAppAssociationPair,
   whatsappAssociationPairKey,
   whatsappProductBundleId,
@@ -105,27 +106,50 @@ export async function getWhatsAppContentBundles(
       eq(menaWhatsAppContentAssociations.groupId, scope.groupId),
       eq(menaWhatsAppContentAssociations.decision, "accepted"),
     ));
-  const result = new Map<string, { id: string; messageIds: string[] }>();
-  const resolvedComponents = new Set<string>();
-  for (const messageId of messageIds) {
-    const bundleMessageIds = connectedWhatsAppMessageIds(messageId, rows);
-    if (bundleMessageIds.length < 2) continue;
-    const componentKey = bundleMessageIds.join("\u0000");
-    if (resolvedComponents.has(componentKey)) continue;
-    resolvedComponents.add(componentKey);
-    const bundleMembers = new Set(bundleMessageIds);
-    const bundleId = rows
-      .filter((row) =>
-        bundleMembers.has(row.leftMessageId) &&
-        bundleMembers.has(row.rightMessageId),
-      )
-      .sort((left, right) => left.createdAt.getTime() - right.createdAt.getTime())
-      .find((row) => row.contentBundleId)?.contentBundleId;
-    if (!bundleId) throw new Error("WHATSAPP_CONTENT_BUNDLE_MISSING");
-    const bundle = { id: bundleId, messageIds: bundleMessageIds };
-    for (const memberId of bundleMessageIds) result.set(memberId, bundle);
+  return groupWhatsAppContentAssociations(messageIds, rows);
+}
+
+/** Load decisions once for every group represented on a page. */
+export async function getWhatsAppPageAssociations(
+  scope: { workspaceId: string; instanceName: string },
+  messageIdsByGroup: ReadonlyMap<string, readonly string[]>,
+): Promise<{
+  bundlesByMessage: Map<string, { id: string; messageIds: string[] }>;
+  decisionsByGroup: Map<string, Map<string, WhatsAppContentAssociationDecision>>;
+  associationRowsByGroup: Map<string, AssociationEdge[]>;
+}> {
+  const groupIds = [...messageIdsByGroup.keys()];
+  const bundlesByMessage = new Map<string, { id: string; messageIds: string[] }>();
+  const decisionsByGroup = new Map<string, Map<string, WhatsAppContentAssociationDecision>>();
+  const associationRowsByGroup = new Map<string, AssociationEdge[]>();
+  if (groupIds.length === 0) return { bundlesByMessage, decisionsByGroup, associationRowsByGroup };
+  const rows = await db.select({
+    groupId: menaWhatsAppContentAssociations.groupId,
+    leftMessageId: menaWhatsAppContentAssociations.leftMessageId,
+    rightMessageId: menaWhatsAppContentAssociations.rightMessageId,
+    decision: menaWhatsAppContentAssociations.decision,
+    contentBundleId: menaWhatsAppContentAssociations.contentBundleId,
+    createdAt: menaWhatsAppContentAssociations.createdAt,
+  }).from(menaWhatsAppContentAssociations).where(and(
+    eq(menaWhatsAppContentAssociations.workspaceId, scope.workspaceId),
+    eq(menaWhatsAppContentAssociations.instanceName, scope.instanceName),
+    inArray(menaWhatsAppContentAssociations.groupId, groupIds),
+  ));
+  for (const row of rows) {
+    const groupRows = associationRowsByGroup.get(row.groupId) ?? [];
+    groupRows.push(row);
+    associationRowsByGroup.set(row.groupId, groupRows);
+    const decisions = decisionsByGroup.get(row.groupId) ?? new Map();
+    decisions.set(whatsappAssociationPairKey(row.leftMessageId, row.rightMessageId), row.decision);
+    decisionsByGroup.set(row.groupId, decisions);
   }
-  return result;
+  for (const [groupId, ids] of messageIdsByGroup) {
+    const groupRows = associationRowsByGroup.get(groupId) ?? [];
+    for (const [id, bundle] of groupWhatsAppContentAssociations(ids, groupRows)) {
+      bundlesByMessage.set(id, bundle);
+    }
+  }
+  return { bundlesByMessage, decisionsByGroup, associationRowsByGroup };
 }
 
 export async function getWhatsAppContentBundle(

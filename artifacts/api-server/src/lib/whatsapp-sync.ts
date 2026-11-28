@@ -94,7 +94,8 @@ import {
   resolveWhatsAppAlbumSource,
   whatsappAlbumId,
 } from "../lib/whatsapp-albums";
-import { resolveWhatsAppMediaGroupSource } from "../lib/whatsapp-album-relations";
+import { isConfirmedWhatsAppMediaGroupSource, resolveWhatsAppMediaGroupSource } from "../lib/whatsapp-album-relations";
+import { whatsappAlbumUpsertValues } from "./whatsapp-album-upsert.ts";
 import {
   EvolutionApiError,
   evolutionRequest,
@@ -704,20 +705,8 @@ async function persistImportedMessage(
             effectiveRow.textBody ?? sql`${menaWhatsAppMessages.textBody}`,
           caption: effectiveRow.caption ?? sql`${menaWhatsAppMessages.caption}`,
           mediaAvailable: sql`${menaWhatsAppMessages.mediaAvailable} OR ${effectiveRow.mediaAvailable}`,
-          mediaGroupId:
-            effectiveRow.mediaGroupId ??
-            sql`${menaWhatsAppMessages.mediaGroupId}`,
+          ...whatsappAlbumUpsertValues(menaWhatsAppMessages, effectiveRow),
           mediaGroupIsAlbum: sql`${menaWhatsAppMessages.mediaGroupIsAlbum} OR ${effectiveRow.mediaGroupIsAlbum}`,
-          mediaGroupSource:
-            effectiveRow.mediaGroupSource ??
-            sql`${menaWhatsAppMessages.mediaGroupSource}`,
-          mediaGroupExpectedCount:
-            effectiveRow.mediaGroupExpectedCount === null
-              ? sql`${menaWhatsAppMessages.mediaGroupExpectedCount}`
-              : sql`greatest(coalesce(${menaWhatsAppMessages.mediaGroupExpectedCount}, 0), ${effectiveRow.mediaGroupExpectedCount})`,
-          mediaGroupIndex:
-            effectiveRow.mediaGroupIndex ??
-            sql`${menaWhatsAppMessages.mediaGroupIndex}`,
           mediaDownloadStatus: effectiveRow.mediaAvailable
             ? sql`CASE WHEN ${menaWhatsAppMessages.mediaDownloadStatus} = 'stored' THEN 'stored' ELSE ${effectiveRow.mediaDownloadStatus} END`
             : effectiveRow.sourceMediaPayload !== null
@@ -750,18 +739,29 @@ async function persistImportedMessage(
           updatedAt: effectiveRow.updatedAt,
         },
       })
-      .returning({ id: menaWhatsAppMessages.id });
-    if (saved && albumAssociation && albumSource.mediaGroupId) {
+      .returning({
+        id: menaWhatsAppMessages.id,
+        mediaGroupId: menaWhatsAppMessages.mediaGroupId,
+        mediaGroupSource: menaWhatsAppMessages.mediaGroupSource,
+      });
+    if (
+      saved && effectiveRow.mediaGroupId && saved.mediaGroupId !== effectiveRow.mediaGroupId &&
+      isConfirmedWhatsAppMediaGroupSource(saved.mediaGroupSource)
+    ) {
+      logger.warn({ workspaceId, groupId, messageId: saved.id },
+        "WHATSAPP_ALBUM_IDENTITY_CONFLICT");
+    }
+    if (saved && albumAssociation && albumSource.mediaGroupId && saved.mediaGroupId === albumSource.mediaGroupId) {
       const [parent] = await transaction
         .update(menaWhatsAppMessages)
         .set({
-          mediaGroupId: albumSource.mediaGroupId,
+          ...whatsappAlbumUpsertValues(menaWhatsAppMessages, {
+            mediaGroupId: albumSource.mediaGroupId,
+            mediaGroupSource: "protocol_association",
+            mediaGroupExpectedCount: albumSource.mediaGroupExpectedCount,
+            mediaGroupIndex: null,
+          }),
           mediaGroupIsAlbum: true,
-          mediaGroupSource: "protocol_association",
-          mediaGroupExpectedCount:
-            albumSource.mediaGroupExpectedCount === null
-              ? sql`${menaWhatsAppMessages.mediaGroupExpectedCount}`
-              : sql`greatest(coalesce(${menaWhatsAppMessages.mediaGroupExpectedCount}, 0), ${albumSource.mediaGroupExpectedCount})`,
           updatedAt: new Date(),
         })
         .where(
@@ -769,6 +769,12 @@ async function persistImportedMessage(
             eq(menaWhatsAppMessages.workspaceId, workspaceId),
             eq(menaWhatsAppMessages.instanceName, instanceName),
             eq(menaWhatsAppMessages.groupId, groupId),
+            // Do not overwrite another confirmed parent identity on replay.
+            or(
+              isNull(menaWhatsAppMessages.mediaGroupSource),
+              isNull(menaWhatsAppMessages.mediaGroupId),
+              eq(menaWhatsAppMessages.mediaGroupId, albumSource.mediaGroupId),
+            ),
             eq(
               menaWhatsAppMessages.remoteMessageId,
               albumAssociation.parentMessageId,

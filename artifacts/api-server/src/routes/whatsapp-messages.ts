@@ -31,14 +31,17 @@ import {
   resolveWhatsAppMediaStorageRoot,
   streamMediaObject,
 } from "../lib/whatsapp-media-storage";
-import { findWhatsAppAssociationSuggestions } from "../lib/whatsapp-association-suggestions";
+import { findWhatsAppAssociationSuggestions, WHATSAPP_ASSOCIATION_SUGGESTION_WINDOW_MS } from "../lib/whatsapp-association-suggestions";
 import {
-  getWhatsAppContentAssociationDecisions,
-  getWhatsAppContentBundles,
+  getWhatsAppPageAssociations,
   whatsappAssociationPairKey,
   type WhatsAppContentAssociationDecision,
 } from "../lib/whatsapp-content-associations";
-import { isConfirmedWhatsAppMediaGroupSource } from "../lib/whatsapp-album-relations";
+import {
+  isConfirmedWhatsAppMediaGroupSource,
+  whatsappScopedAlbumKey,
+} from "../lib/whatsapp-album-relations";
+import { canAttachWhatsAppAlbumMember, expandWhatsAppAlbumBundles, groupWhatsAppContentAssociations } from "../lib/whatsapp-content-association-logic.ts";
 import { findStoredDirectAttachmentForServing } from "../lib/whatsapp-direct-media-serving";
 import { logger } from "../lib/logger.ts";
 
@@ -437,85 +440,50 @@ router.get(
         ids.push(message.id);
         messageIdsByGroup.set(message.groupId, ids);
       }
-      // Accepting a pair is a write, and this is a read path: a screen that has
-      // to be opened for a merchant's caption to reach its photos leaves the
-      // bundle unlinked whenever nobody opens it — which is how an album of
-      // three photos stayed three review cards. The auto-queue pass runs the same
-      // rule (see `autoAcceptWhatsAppAssociationsForWorkspace`) and re-arms the
-      // group for extraction when it links; this handler only renders.
-      const bundlesByMessage = new Map<
-        string,
-        { id: string; messageIds: string[] }
-      >();
-      const decisionsByGroup = new Map<
-        string,
-        Map<string, WhatsAppContentAssociationDecision>
-      >();
-      await Promise.all([...messageIdsByGroup].map(async ([messageGroupId, ids]) => {
-        const scope = {
-          workspaceId,
-          instanceName: connection.instanceName,
-          groupId: messageGroupId,
-        };
-        const [bundles, decisions] = await Promise.all([
-          getWhatsAppContentBundles(scope, ids),
-          getWhatsAppContentAssociationDecisions(scope),
-        ]);
-        for (const [id, bundle] of bundles) bundlesByMessage.set(id, bundle);
-        decisionsByGroup.set(messageGroupId, decisions);
-      }));
-      const bundlesByAlbumId = new Map<
-        string,
-        { id: string; messageIds: string[] }
-      >();
+      // A page may contain an album sibling while the accepted relation points
+      // at another member on a different page. Load those siblings in one query
+      // before resolving the existing association graph.
+      const pageAlbumKeys = new Set<string>();
+      const pageAlbumIds = new Set<string>();
       for (const message of rows) {
-        const bundle = bundlesByMessage.get(message.id);
-        if (
-          bundle &&
-          message.mediaGroupId &&
-          isConfirmedWhatsAppMediaGroupSource(message.mediaGroupSource)
-        ) {
-          bundlesByAlbumId.set(message.mediaGroupId, bundle);
-        }
+        if (!message.groupId || !message.mediaGroupId ||
+          !isConfirmedWhatsAppMediaGroupSource(message.mediaGroupSource)) continue;
+        pageAlbumKeys.add(whatsappScopedAlbumKey(message.groupId, message.mediaGroupId));
+        pageAlbumIds.add(message.mediaGroupId);
       }
-      if (bundlesByAlbumId.size > 0) {
-        const albumMembers = await db
-          .select({
+      const pageAlbumMembers = pageAlbumIds.size > 0
+        ? await db.select({
             id: menaWhatsAppMessages.id,
+            groupId: menaWhatsAppMessages.groupId,
             mediaGroupId: menaWhatsAppMessages.mediaGroupId,
-          })
-          .from(menaWhatsAppMessages)
-          .where(and(
+            mediaGroupSource: menaWhatsAppMessages.mediaGroupSource,
+          }).from(menaWhatsAppMessages).where(and(
             eq(menaWhatsAppMessages.workspaceId, workspaceId),
             eq(menaWhatsAppMessages.instanceName, connection.instanceName),
             inArray(menaWhatsAppMessages.groupId, messageGroupIds),
-            inArray(
-              menaWhatsAppMessages.mediaGroupId,
-              [...bundlesByAlbumId.keys()],
-            ),
-            inArray(menaWhatsAppMessages.mediaGroupSource, [
-              "protocol_association",
-              "provider_album_container",
-            ]),
-          ));
-        for (const albumMember of albumMembers) {
-          const bundle = albumMember.mediaGroupId
-            ? bundlesByAlbumId.get(albumMember.mediaGroupId)
-            : null;
-          if (bundle) bundlesByMessage.set(albumMember.id, bundle);
-        }
+            inArray(menaWhatsAppMessages.mediaGroupId, [...pageAlbumIds]),
+            inArray(menaWhatsAppMessages.mediaGroupSource, ["protocol_association", "provider_album_container"]),
+          ))
+        : [];
+      const scopedAlbumMembers = pageAlbumMembers.filter((member) =>
+        member.groupId && member.mediaGroupId &&
+        pageAlbumKeys.has(whatsappScopedAlbumKey(member.groupId, member.mediaGroupId)),
+      );
+      for (const member of scopedAlbumMembers) {
+        if (!member.groupId) continue;
+        const ids = messageIdsByGroup.get(member.groupId) ?? [];
+        ids.push(member.id);
+        messageIdsByGroup.set(member.groupId, ids);
       }
-      for (const message of rows) {
-        const albumBundle = message.mediaGroupId
-          ? bundlesByAlbumId.get(message.mediaGroupId)
-          : null;
-        if (
-          albumBundle &&
-          isConfirmedWhatsAppMediaGroupSource(message.mediaGroupSource)
-        ) {
-          bundlesByMessage.set(message.id, albumBundle);
-        }
-      }
+      // This GET only reads decisions. The background worker owns writes.
+      const associations = await getWhatsAppPageAssociations(
+        { workspaceId, instanceName: connection.instanceName },
+        messageIdsByGroup,
+      );
+      const decisionsByGroup = associations.decisionsByGroup;
+      const bundlesByMessage = expandWhatsAppAlbumBundles(
+        scopedAlbumMembers, associations.bundlesByMessage, decisionsByGroup,
+      );
 
       const bundlesById = new Map(
         [...bundlesByMessage.values()].map((bundle) => [bundle.id, bundle]),
@@ -527,6 +495,7 @@ router.get(
         ? await db
             .select({
               id: menaWhatsAppMessages.id,
+              groupId: menaWhatsAppMessages.groupId,
               mediaGroupId: menaWhatsAppMessages.mediaGroupId,
               mediaGroupSource: menaWhatsAppMessages.mediaGroupSource,
             })
@@ -539,6 +508,7 @@ router.get(
             ))
         : [];
       const albumIdsByBundleId = new Map<string, Set<string>>();
+      const rawBundleAlbumIds = new Set<string>();
       const bundleIdsByMediaMessageId = new Map<string, Set<string>>();
       for (const member of bundleMembers) {
         const bundle = bundlesByMessage.get(member.id);
@@ -548,11 +518,13 @@ router.get(
         memberBundleIds.add(bundle.id);
         bundleIdsByMediaMessageId.set(member.id, memberBundleIds);
         if (
+          !member.groupId ||
           !member.mediaGroupId ||
           !isConfirmedWhatsAppMediaGroupSource(member.mediaGroupSource)
         ) continue;
         const albumIds = albumIdsByBundleId.get(bundle.id) ?? new Set<string>();
-        albumIds.add(member.mediaGroupId);
+        rawBundleAlbumIds.add(member.mediaGroupId);
+        albumIds.add(whatsappScopedAlbumKey(member.groupId, member.mediaGroupId));
         albumIdsByBundleId.set(bundle.id, albumIds);
       }
       const bundleIdsByAlbumId = new Map<string, string[]>();
@@ -563,13 +535,12 @@ router.get(
           bundleIdsByAlbumId.set(albumId, bundleIds);
         }
       }
-      const bundleAlbumIds = [
-        ...new Set([...albumIdsByBundleId.values()].flatMap((ids) => [...ids])),
-      ];
+      const bundleAlbumIds = [...rawBundleAlbumIds];
       const associatedAlbumMembers = bundleAlbumIds.length > 0
         ? await db
             .select({
               id: menaWhatsAppMessages.id,
+              groupId: menaWhatsAppMessages.groupId,
               mediaGroupId: menaWhatsAppMessages.mediaGroupId,
             })
             .from(menaWhatsAppMessages)
@@ -584,16 +555,44 @@ router.get(
               ]),
             ))
         : [];
+      // A text-only page can discover an album only after loading its accepted
+      // component. Inspect every sibling's already-loaded edges before expanding;
+      // another off-page component may own a different bundle on this album.
+      const associatedIdsByGroup = new Map<string, string[]>();
       for (const member of associatedAlbumMembers) {
-        if (!member.mediaGroupId) continue;
-        for (const bundleId of bundleIdsByAlbumId.get(member.mediaGroupId) ?? []) {
-          const bundle = bundlesById.get(bundleId);
-          if (bundle) bundlesByMessage.set(member.id, bundle);
-          const memberBundleIds =
-            bundleIdsByMediaMessageId.get(member.id) ?? new Set<string>();
-          memberBundleIds.add(bundleId);
-          bundleIdsByMediaMessageId.set(member.id, memberBundleIds);
+        if (!member.groupId) continue;
+        const ids = associatedIdsByGroup.get(member.groupId) ?? [];
+        ids.push(member.id);
+        associatedIdsByGroup.set(member.groupId, ids);
+      }
+      const explicitAlbumBundles = new Map<string, { id: string; messageIds: string[] }>();
+      for (const [groupId, ids] of associatedIdsByGroup) {
+        const edges = associations.associationRowsByGroup.get(groupId) ?? [];
+        for (const [id, bundle] of groupWhatsAppContentAssociations(ids, edges)) {
+          explicitAlbumBundles.set(id, bundle);
         }
+      }
+      for (const member of associatedAlbumMembers) {
+        if (!member.groupId || !member.mediaGroupId) continue;
+        const key = whatsappScopedAlbumKey(member.groupId, member.mediaGroupId);
+        const explicit = explicitAlbumBundles.get(member.id);
+        const bundleIds = bundleIdsByAlbumId.get(key);
+        if (explicit && bundleIds && !bundleIds.includes(explicit.id)) bundleIds.push(explicit.id);
+      }
+      for (const member of associatedAlbumMembers) {
+        if (!member.groupId || !member.mediaGroupId) continue;
+        const albumKey = whatsappScopedAlbumKey(member.groupId, member.mediaGroupId);
+        const bundleIds = bundleIdsByAlbumId.get(albumKey) ?? [];
+        if (bundleIds.length !== 1) continue;
+        const bundleId = bundleIds[0];
+        const bundle = bundlesById.get(bundleId);
+        if (!bundle ||
+          (bundlesByMessage.has(member.id) && bundlesByMessage.get(member.id)?.id !== bundleId) ||
+          !canAttachWhatsAppAlbumMember(member.id, bundle, decisionsByGroup.get(member.groupId))) continue;
+        bundlesByMessage.set(member.id, bundle);
+        const memberBundleIds = bundleIdsByMediaMessageId.get(member.id) ?? new Set<string>();
+        memberBundleIds.add(bundleId);
+        bundleIdsByMediaMessageId.set(member.id, memberBundleIds);
       }
       const associatedMediaMessageIds = [...bundleIdsByMediaMessageId.keys()];
       const associatedMediaRows = associatedMediaMessageIds.length > 0
@@ -643,6 +642,7 @@ router.get(
               .select({
                 id: posts.id,
                 sourceMessageId: posts.sourceMessageId,
+                sourceGroupJid: posts.sourceGroupJid,
                 status: posts.status,
               })
               .from(posts)
@@ -656,7 +656,7 @@ router.get(
               )
           : [];
       const linkedPostBySourceId = new Map(
-        linkedPosts.map((post) => [post.sourceMessageId, post]),
+        linkedPosts.map((post) => [JSON.stringify([post.sourceGroupJid, post.sourceMessageId]), post]),
       );
 
       const messages = rows.map((message) => {
@@ -667,6 +667,7 @@ router.get(
             ? message.mediaGroupId
             : null) ??
           message.id;
+        const linkedPost = linkedPostBySourceId.get(JSON.stringify([message.groupJid, linkedSourceId]));
         return {
           id: message.id,
           remoteMessageId: message.remoteMessageId,
@@ -692,8 +693,8 @@ router.get(
           messageTimestamp: message.messageTimestamp?.toISOString() ?? null,
           createdAt: message.createdAt.toISOString(),
           replyToRemoteId: message.replyToRemoteId,
-          linkedPostId: linkedPostBySourceId.get(linkedSourceId)?.id ?? null,
-          linkedPostStatus: linkedPostBySourceId.get(linkedSourceId)?.status ?? null,
+          linkedPostId: linkedPost?.id ?? null,
+          linkedPostStatus: linkedPost?.status ?? null,
           associationSuggestions: [] as Array<{
             sourceMessageId: string;
             candidateMessageId: string;
@@ -724,12 +725,13 @@ router.get(
         const timestamp = message.messageTimestamp
           ? new Date(message.messageTimestamp)
           : new Date(message.createdAt);
-        if (!message.senderId || !Number.isFinite(timestamp.getTime())) return [];
-        const rangeStart = new Date(timestamp.getTime() - 30_000);
-        const rangeEnd = new Date(timestamp.getTime() + 30_000);
+        const groupId = groupIdByMessage.get(message.id);
+        if (!groupId || !message.senderId || !Number.isFinite(timestamp.getTime())) return [];
+        const rangeStart = new Date(timestamp.getTime() - WHATSAPP_ASSOCIATION_SUGGESTION_WINDOW_MS);
+        const rangeEnd = new Date(timestamp.getTime() + WHATSAPP_ASSOCIATION_SUGGESTION_WINDOW_MS);
         const effectiveTimestamp = sql`coalesce(${menaWhatsAppMessages.messageTimestamp}, ${menaWhatsAppMessages.createdAt})`;
         return [and(
-          eq(menaWhatsAppMessages.groupId, groupIdByMessage.get(message.id)!),
+          eq(menaWhatsAppMessages.groupId, groupId),
           eq(menaWhatsAppMessages.senderId, message.senderId),
           gte(effectiveTimestamp, rangeStart),
           lte(effectiveTimestamp, rangeEnd),
@@ -766,6 +768,9 @@ router.get(
       const externalContextRows = associationContextRows.filter(
         (message) => !pageMessageIdSet.has(message.id),
       );
+      for (const message of externalContextRows) {
+        if (message.groupId) groupIdByMessage.set(message.id, message.groupId);
+      }
       const contextMediaCounts = externalContextRows.length > 0
         ? await db
             .select({
@@ -862,6 +867,7 @@ router.get(
           const currentCandidateAlbumMessage = suggestion.candidateMediaGroupId
             ? messages.find((message) =>
                 message.mediaGroupId === suggestion.candidateMediaGroupId &&
+                groupIdByMessage.get(message.id) === groupIdByMessage.get(messageId) &&
                 isConfirmedWhatsAppMediaGroupSource(message.mediaGroupSource),
               )
             : undefined;

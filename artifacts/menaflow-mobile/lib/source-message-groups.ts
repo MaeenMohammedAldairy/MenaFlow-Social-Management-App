@@ -151,18 +151,9 @@ export function groupWhatsAppMessages(
     ],
   }));
 
-  const contentBundleByAlbum = new Map<string, string>();
-  for (const message of displayMessages) {
-    if (
-      message.contentBundleId &&
-      message.mediaGroupId &&
-      (message.mediaGroupSource === "protocol_association" ||
-        message.mediaGroupSource === "provider_album_container")
-    ) {
-      contentBundleByAlbum.set(message.mediaGroupId, message.contentBundleId);
-    }
-  }
-
+  // The server resolves album siblings and merchant decisions across pages.
+  // Inferring a bundle from a neighbouring row here can undo a rejection or
+  // choose one of two conflicting bundle identities arbitrarily.
   const grouped = new Map<string, {
     key: string;
     messages: WhatsAppMessage[];
@@ -174,9 +165,7 @@ export function groupWhatsAppMessages(
       (message.mediaGroupSource === "protocol_association" ||
         message.mediaGroupSource === "provider_album_container");
     const key = message.contentBundleId ??
-      (confirmedAlbum
-        ? contentBundleByAlbum.get(message.mediaGroupId!) ?? message.mediaGroupId!
-        : message.id);
+      (confirmedAlbum ? message.mediaGroupId! : message.id);
     const group = grouped.get(key) ?? { key, messages: [], media: [] };
     group.messages.push(message);
     group.media.push(...message.media.map((item) => ({ message, item })));

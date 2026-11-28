@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { isConfirmedWhatsAppMediaGroupSource, whatsappScopedAlbumKey } from "./whatsapp-album-relations.ts";
 
 export type WhatsAppContentAssociationDecision = "accepted" | "rejected";
 
@@ -132,4 +133,110 @@ export function connectedWhatsAppMessageIds(
     }
   }
   return [...connected].sort();
+}
+
+
+/** Resolve accepted components once per scope, without database access. */
+export function groupWhatsAppContentAssociations(
+  messageIds: readonly string[],
+  edges: readonly (AssociationEdge & { contentBundleId: string | null; createdAt: Date })[],
+): Map<string, { id: string; messageIds: string[] }> {
+  const adjacent = new Map<string, string[]>();
+  for (const edge of edges) {
+    if (edge.decision !== "accepted") continue;
+    for (const [from, to] of [[edge.leftMessageId, edge.rightMessageId], [edge.rightMessageId, edge.leftMessageId]]) {
+      const neighbours = adjacent.get(from) ?? [];
+      neighbours.push(to);
+      adjacent.set(from, neighbours);
+    }
+  }
+  const components = new Map<string, string[]>();
+  const wantedComponents = new Set<string[]>();
+  for (const id of messageIds) {
+    if (!components.has(id)) {
+      const visited = new Set([id]);
+      const pending = [id];
+      while (pending.length) {
+        for (const next of adjacent.get(pending.pop()!) ?? []) {
+          if (!visited.has(next)) {
+            visited.add(next);
+            pending.push(next);
+          }
+        }
+      }
+      const members = [...visited].sort();
+      for (const member of members) components.set(member, members);
+    }
+    const members = components.get(id)!;
+    if (members.length > 1) wantedComponents.add(members);
+  }
+  // Preserve the existing earliest-created bundle identity, including stable ties.
+  const firstEdge = new Map<string[], { id: string; time: number }>();
+  for (const edge of edges) {
+    if (edge.decision !== "accepted" || !edge.contentBundleId) continue;
+    const members = components.get(edge.leftMessageId);
+    if (!members || !wantedComponents.has(members)) continue;
+    const previous = firstEdge.get(members);
+    const time = edge.createdAt.getTime();
+    if (!previous || time < previous.time) firstEdge.set(members, { id: edge.contentBundleId, time });
+  }
+  const result = new Map<string, { id: string; messageIds: string[] }>();
+  for (const members of wantedComponents) {
+    const id = firstEdge.get(members)?.id;
+    if (!id) throw new Error("WHATSAPP_CONTENT_BUNDLE_MISSING");
+    const bundle = { id, messageIds: members };
+    for (const member of members) result.set(member, bundle);
+  }
+  return result;
+}
+
+
+type ContentBundle = { id: string; messageIds: string[] };
+type AlbumMember = {
+  id: string;
+  groupId: string | null;
+  mediaGroupId: string | null;
+  mediaGroupSource: string | null;
+};
+
+/** A merchant rejection blocks inferred propagation, not an existing decision. */
+export function canAttachWhatsAppAlbumMember(
+  messageId: string,
+  bundle: ContentBundle,
+  decisions: ReadonlyMap<string, WhatsAppContentAssociationDecision> | undefined,
+): boolean {
+  return !bundle.messageIds.some((id) =>
+    id !== messageId && decisions?.get(whatsappAssociationPairKey(id, messageId)) === "rejected",
+  );
+}
+
+/** Resolve confirmed album siblings without choosing arbitrarily between bundles. */
+export function expandWhatsAppAlbumBundles(
+  albumMembers: readonly AlbumMember[],
+  explicitBundles: ReadonlyMap<string, ContentBundle>,
+  decisionsByGroup: ReadonlyMap<string, ReadonlyMap<string, WhatsAppContentAssociationDecision>>,
+): Map<string, ContentBundle> {
+  const expanded = new Map(explicitBundles);
+  const albums = new Map<string, { groupId: string; members: string[]; bundles: Map<string, ContentBundle> }>();
+  for (const member of albumMembers) {
+    if (!member.groupId || !member.mediaGroupId || !isConfirmedWhatsAppMediaGroupSource(member.mediaGroupSource)) continue;
+    const key = whatsappScopedAlbumKey(member.groupId, member.mediaGroupId);
+    const album = albums.get(key) ?? { groupId: member.groupId, members: [] as string[], bundles: new Map<string, ContentBundle>() };
+    album.members.push(member.id);
+    const bundle = explicitBundles.get(member.id);
+    if (bundle) album.bundles.set(bundle.id, bundle);
+    albums.set(key, album);
+  }
+  for (const album of albums.values()) {
+    // Multiple accepted bundle identities for one album need review; never
+    // overwrite a merchant decision based on database or pagination order.
+    if (album.bundles.size !== 1) continue;
+    const bundle = album.bundles.values().next().value!;
+    for (const id of album.members) {
+      if (!expanded.has(id) && canAttachWhatsAppAlbumMember(id, bundle, decisionsByGroup.get(album.groupId))) {
+        expanded.set(id, bundle);
+      }
+    }
+  }
+  return expanded;
 }

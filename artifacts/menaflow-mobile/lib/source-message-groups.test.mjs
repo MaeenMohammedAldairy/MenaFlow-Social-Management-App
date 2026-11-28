@@ -302,6 +302,7 @@ test("moves confirmed album media into the text group's card", () => {
     }),
     message({
       id: "album-sibling",
+      contentBundleId: "confirmed-bundle",
       mediaGroupId: "confirmed-album",
       mediaGroupSource: "protocol_association",
       media: [{ id: "album-media-2", downloadStatus: "stored" }],
@@ -318,6 +319,27 @@ test("moves confirmed album media into the text group's card", () => {
     grouped[0].media.map(({ item }) => item.id),
     ["album-media-1", "album-media-2"],
   );
+});
+
+test("does not infer a bundle for a sibling the server left unlinked", () => {
+  const grouped = groupWhatsAppMessages([
+    message({ id: "text", contentBundleId: "bundle", textBody: "وصف" }),
+    message({ id: "linked-photo", contentBundleId: "bundle", mediaGroupId: "album", mediaGroupSource: "protocol_association" }),
+    message({ id: "unlinked-photo", mediaGroupId: "album", mediaGroupSource: "protocol_association" }),
+  ]);
+  assert.equal(grouped.length, 2);
+  assert.deepEqual(grouped.map((group) => group.messages.map(({ id }) => id)), [
+    ["text", "linked-photo"], ["unlinked-photo"],
+  ]);
+});
+
+test("does not infer a bundle when album members have conflicting bundle ids", () => {
+  const grouped = groupWhatsAppMessages([
+    message({ id: "a", contentBundleId: "bundle-a", mediaGroupId: "album", mediaGroupSource: "protocol_association" }),
+    message({ id: "b", contentBundleId: "bundle-b", mediaGroupId: "album", mediaGroupSource: "protocol_association" }),
+    message({ id: "c", mediaGroupId: "album", mediaGroupSource: "protocol_association" }),
+  ]);
+  assert.deepEqual(grouped.map((group) => group.messages.map(({ id }) => id)), [["a"], ["b"], ["c"]]);
 });
 
 test("shows media fetched through a confirmed content bundle on its message card", () => {
