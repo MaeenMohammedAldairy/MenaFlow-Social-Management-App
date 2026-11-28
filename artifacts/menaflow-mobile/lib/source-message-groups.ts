@@ -102,6 +102,19 @@ export function whatsAppGroupConversionBlocker(
   return null;
 }
 
+/** Replace stale cross-page membership after a decision; normal paging merges. */
+export function mergeLoadedWhatsAppMessages(
+  current: readonly WhatsAppMessage[],
+  incoming: readonly WhatsAppMessage[],
+  replace: boolean,
+): WhatsAppMessage[] {
+  const messagesById = new Map(
+    (replace ? [] : current).map((message) => [message.id, message]),
+  );
+  for (const message of incoming) messagesById.set(message.id, message);
+  return [...messagesById.values()];
+}
+
 export function groupWhatsAppMessages(
   messages: WhatsAppMessage[],
 ): DisplayedWhatsAppMessageGroup[] {

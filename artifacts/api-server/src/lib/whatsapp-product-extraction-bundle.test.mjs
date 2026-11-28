@@ -26,6 +26,7 @@ const operators = {
   gt: (field, value) => (row) => row[field] != null && row[field] > value,
   gte: (field, value) => (row) => row[field] != null && row[field] >= value,
   isNotNull: () => truePredicate,
+  isNull: (field) => (row) => row[field] == null,
   notExists: () => truePredicate,
   sql: () => truePredicate,
   asc: () => truePredicate,
@@ -56,6 +57,7 @@ const rowsFor = (name) => {
 class Query {
   constructor(name) { this.name = name; this.predicate = truePredicate; }
   from(source) { this.name = source.__tableName; return this; }
+  leftJoin() { return this; }
   where(predicate) { this.predicate = predicate; return this; }
   orderBy() { return this; }
   limit(count) { this.max = count; return this; }
@@ -70,21 +72,21 @@ const db = {
   insert: (source) => ({
     values: (values) => {
       let inserted = false;
+      let written = [];
       const write = () => {
         if (inserted) return;
         inserted = true;
+        if (source.__tableName === "whatsappProductExtractionJobs" && globalThis.__jobInsertConflict) return;
         const now = new Date();
         for (const value of Array.isArray(values) ? values : [values]) {
-          rowsFor(source.__tableName).push({
-            createdAt: now,
-            updatedAt: now,
-            ...value,
-          });
+          const row = { createdAt: now, updatedAt: now, ...(source.__tableName === "whatsappProductExtractionJobs" ? { requestGeneration: 0, claimToken: null } : {}), ...value };
+          rowsFor(source.__tableName).push(row);
+          written.push(row);
         }
       };
       const builder = {
         onConflictDoNothing() { write(); return builder; },
-        returning() { write(); return Promise.resolve([]); },
+        returning() { write(); return Promise.resolve(written); },
         then(resolve, reject) { write(); return Promise.resolve([]).then(resolve, reject); },
       };
       return builder;
@@ -94,6 +96,11 @@ const db = {
     set: (changes) => ({
       where: (predicate) => {
         const apply = () => {
+          if (source.__tableName === "whatsappProductExtractionJobs" && globalThis.__beforeJobUpdate) {
+            const hook = globalThis.__beforeJobUpdate;
+            globalThis.__beforeJobUpdate = null;
+            hook();
+          }
           const touched = [];
           for (const row of rowsFor(source.__tableName)) {
             if (predicate(row)) {
@@ -103,10 +110,9 @@ const db = {
           }
           return touched;
         };
-        const result = Promise.resolve(apply());
-        // `updateJob` counts its writes through `returning`, so the fake has to
-        // answer the same way or a caller looks broken when it is not.
-        result.returning = () => Promise.resolve(apply());
+        const touched = apply();
+        const result = Promise.resolve(touched);
+        result.returning = () => Promise.resolve(touched);
         return result;
       },
     }),
@@ -204,11 +210,11 @@ mock.module("./logger.ts", {
   },
 });
 
-const { processProductExtractionJob, requeueWhatsAppProductMessage, whatsappProductBundleMemberIds } =
+const { processProductExtractionJob, requeueWhatsAppProductMessage, whatsappProductBundleMemberIds, releaseJobsWaitingOnTerminalMedia } =
   await import("./whatsapp-product-extraction.ts");
 const { reopenWhatsAppProductExtractionGroup } =
   await import("./whatsapp-product-group-reopen.ts");
-const { autoAcceptWhatsAppSuggestions, whatsappProductBundleId } =
+const { autoAcceptWhatsAppSuggestions, decideWhatsAppContentAssociation, whatsappProductBundleId } =
   await import("./whatsapp-content-associations.ts");
 const { whatsappProductExtractionGroupKey } =
   await import("./whatsapp-content-association-logic.ts");
@@ -304,6 +310,7 @@ function seed() {
     status: "pending",
     stage: "received",
     attempts: 1,
+    requestGeneration: 0,
     rulesetVersion: "v1",
     idempotencyKey: null,
     nextRunAt: new Date(base - 1000),
@@ -591,7 +598,7 @@ test("a late accepted bundle reprocesses a single-source review suggestion as a 
   assert.equal(sources().filter((row) => row.suggestionId === latest.id).length, 4);
 });
 
-test("auto-accept preserves text rules but leaves an unreferenced image for review", async () => {
+test("auto-accept follows explicit replies but leaves an unreferenced image for review", async () => {
   seed();
   rowsFor("menaWhatsAppContentAssociations").length = 0;
   const messages = rowsFor("menaWhatsAppMessages").map((row) => ({
@@ -612,6 +619,8 @@ test("auto-accept preserves text rules but leaves an unreferenced image for revi
     groupId: row.groupId,
     groupJid: row.groupJid,
   }));
+  messages.find((row) => row.id === "price").replyToRemoteId = "remote-name";
+  messages.find((row) => row.id === "color").replyToRemoteId = "remote-price";
   const input = { workspaceId, instanceName: "instance-a", groupId: "group-a", messages };
   const first = await autoAcceptWhatsAppSuggestions(input);
   assert.equal(first.acceptedCount, 2);
@@ -669,6 +678,11 @@ test("auto-accept preserves rejected pairs, including through an accepted compon
     mediaCount: row.id === "image" ? 1 : 0,
     mediaAvailable: row.id === "image",
   }));
+  const color = messages.find((row) => row.id === "color");
+  const price = messages.find((row) => row.id === "price");
+  color.replyToRemoteId = "remote-name";
+  price.replyToRemoteId = "remote-color";
+  price.messageTimestamp = new Date(Date.parse(color.messageTimestamp) + 1000).toISOString();
   await autoAcceptWhatsAppSuggestions({ workspaceId, instanceName: "instance-a", groupId: "group-a", messages });
   assert.equal(edges.find((edge) => edge.id === "rejected")?.decision, "rejected");
   assert.ok(edges.some((edge) => edge.decision === "accepted"));
@@ -767,4 +781,369 @@ test("each item of a multi-product group links to its own predecessor", async ()
       .sort(),
     [null, "old-single-source"],
   );
+});
+
+function addIndependentBundleHistory(id, messageId, groupKey, status = "review", productId = null) {
+  suggestions().push({ id, ownerId: "owner", workspaceId, groupKey, version: 1,
+    itemIndex: 1, status, productId, rulesetVersion: "v1", classification: "product", extractionInputHash: null });
+  sources().push({ workspaceId, suggestionId: id, messageId, itemIndex: 1 });
+}
+
+test("accepted album and caption with separate live histories stop for review", async () => {
+  seedAcceptedAlbum();
+  addIndependentBundleHistory("album-history", "price", "album:old");
+  addIndependentBundleHistory("text-history", "name", "message:old", "draft_created", "merchant-product");
+  await processProductExtractionJob(job());
+  assert.equal(job().status, "waiting_association");
+  assert.equal(job().lastError, "WHATSAPP_BUNDLE_HISTORY_CONFLICT");
+  assert.equal(suggestions().length, 2);
+  assert.equal(suggestions()[0].status, "review");
+  assert.equal(suggestions()[1].productId, "merchant-product");
+});
+
+test("a concurrent independent history is detected under the persistence lock", async () => {
+  seedAcceptedAlbum();
+  addIndependentBundleHistory("album-history", "price", "album:old");
+  globalThis.__onAlbumExtraction = () => addIndependentBundleHistory("text-history", "name", "message:old");
+  try {
+    await processProductExtractionJob(job());
+  } finally {
+    delete globalThis.__onAlbumExtraction;
+  }
+  assert.equal(job().status, "waiting_association");
+  assert.equal(job().lastError, "WHATSAPP_BUNDLE_HISTORY_CONFLICT");
+  assert.equal(suggestions().length, 2);
+  assert.ok(suggestions().every((row) => row.status === "review"));
+});
+
+test("superseded history alone does not create a bundle history conflict", async () => {
+  seedAcceptedAlbum();
+  addIndependentBundleHistory("album-history", "price", "album:old");
+  addIndependentBundleHistory("old-text", "name", "message:old", "superseded");
+  job().rulesetVersion = "v2";
+  await processProductExtractionJob(job());
+  assert.notEqual(job().lastError, "WHATSAPP_BUNDLE_HISTORY_CONFLICT");
+});
+
+test("unresolved explicit reply waits from either end, and a rejection releases both", async () => {
+  for (const currentId of ["name", "price"]) {
+    for (const rejected of [false, true]) {
+      seed();
+      rowsFor("menaWhatsAppContentAssociations").length = 0;
+      const messages = rowsFor("menaWhatsAppMessages");
+      messages.splice(2); // isolate the explicit reply from other candidates
+      messages.find((row) => row.id === "price").replyToRemoteId = "remote-name";
+      job().messageId = currentId;
+      if (rejected) rowsFor("menaWhatsAppContentAssociations").push({
+        workspaceId, instanceName: "instance-a", groupId: "group-a",
+        leftMessageId: "name", rightMessageId: "price", decision: "rejected",
+        contentBundleId: null, createdAt: new Date(),
+      });
+      await processProductExtractionJob(job());
+      if (rejected) {
+        assert.notEqual(job().status, "waiting_association", `${currentId}: rejected pair must not wait`);
+      } else {
+        assert.equal(job().status, "waiting_association", `${currentId}: undecided reply must wait`);
+      }
+    }
+  }
+});
+
+test("group reopen reports an insert race instead of silently losing the request", async () => {
+  for (const conflict of [false, true]) {
+    seed();
+    globalThis.__jobInsertConflict = conflict;
+    try {
+      const reopen = reopenWhatsAppProductExtractionGroup({
+        workspaceId, messageIds: ["price"], reason: "media_arrived",
+      });
+      if (conflict) {
+        await assert.rejects(reopen, /WHATSAPP_PRODUCT_GROUP_REOPEN_JOB_INSERT_CONFLICT/);
+      } else {
+        const result = await reopen;
+        assert.equal(result.reopened, 0);
+        assert.equal(result.created, 1);
+      }
+      assert.equal(rowsFor("whatsappProductExtractionJobs").filter((row) => row.messageId === "price").length, conflict ? 0 : 1);
+    } finally {
+      delete globalThis.__jobInsertConflict;
+    }
+  }
+});
+
+test("association lookup includes the job's reply after more than 500 older messages", async () => {
+  seed();
+  rowsFor("menaWhatsAppContentAssociations").length = 0;
+  const messages = rowsFor("menaWhatsAppMessages");
+  messages.splice(2);
+  messages.find((row) => row.id === "price").replyToRemoteId = "remote-name";
+  const template = messages[0];
+  const older = Array.from({ length: 510 }, (_, index) => ({
+    ...template,
+    id: `old-${index}`,
+    remoteMessageId: `old-remote-${index}`,
+    textBody: "old",
+    messageTimestamp: new Date(template.messageTimestamp.getTime() - 60 * 60_000),
+    createdAt: new Date(template.createdAt.getTime() - 60 * 60_000),
+  }));
+  messages.unshift(...older);
+  job().messageId = "price";
+  await processProductExtractionJob(job());
+  assert.equal(job().status, "waiting_association");
+});
+
+test("association lookup retains explicit replies outside the context window", async () => {
+  seed();
+  rowsFor("menaWhatsAppContentAssociations").length = 0;
+  const messages = rowsFor("menaWhatsAppMessages");
+  messages.splice(2);
+  const reply = messages.find((row) => row.id === "price");
+  reply.replyToRemoteId = "remote-name";
+  reply.messageTimestamp = new Date(reply.messageTimestamp.getTime() + 60 * 60_000);
+  job().messageId = "price";
+  await processProductExtractionJob(job());
+  assert.equal(job().status, "waiting_association");
+});
+
+test("manual acceptance cannot join components across an earlier rejection", async () => {
+  seed();
+  const edges = rowsFor("menaWhatsAppContentAssociations");
+  edges.length = 0;
+  edges.push(
+    { id: "accepted", workspaceId, instanceName: "instance-a", groupId: "group-a", leftMessageId: "name", rightMessageId: "price", decision: "accepted", contentBundleId: "bundle-a", createdAt: new Date() },
+    { id: "rejected", workspaceId, instanceName: "instance-a", groupId: "group-a", leftMessageId: "color", rightMessageId: "name", decision: "rejected", contentBundleId: null, createdAt: new Date() },
+  );
+  await assert.rejects(
+    decideWhatsAppContentAssociation({ workspaceId, decidedBy: "owner", firstMessageId: "price", secondMessageId: "color", decision: "accepted" }),
+    (error) => error.code === "ASSOCIATION_DECISION_CONFLICT",
+  );
+  assert.equal(edges.length, 2);
+  assert.equal(edges.find((edge) => edge.id === "rejected").decision, "rejected");
+});
+
+test("a rejection cannot contradict messages already joined through accepted links", async () => {
+  seed();
+  const edges = rowsFor("menaWhatsAppContentAssociations");
+  edges.length = 0;
+  edges.push(
+    { id: "a", workspaceId, instanceName: "instance-a", groupId: "group-a", leftMessageId: "name", rightMessageId: "price", decision: "accepted", contentBundleId: "bundle-a", createdAt: new Date() },
+    { id: "b", workspaceId, instanceName: "instance-a", groupId: "group-a", leftMessageId: "color", rightMessageId: "name", decision: "accepted", contentBundleId: "bundle-a", createdAt: new Date() },
+  );
+  await assert.rejects(
+    decideWhatsAppContentAssociation({ workspaceId, decidedBy: "owner", firstMessageId: "price", secondMessageId: "color", decision: "rejected" }),
+    (error) => error.code === "ASSOCIATION_DECISION_CONFLICT",
+  );
+  assert.equal(edges.length, 2);
+});
+
+test("valid decisions remain available and replaying one does not duplicate it", async () => {
+  seed();
+  const edges = rowsFor("menaWhatsAppContentAssociations");
+  edges.length = 0;
+  const input = { workspaceId, decidedBy: "owner", firstMessageId: "name", secondMessageId: "price", decision: "accepted" };
+  const first = await decideWhatsAppContentAssociation(input);
+  const replay = await decideWhatsAppContentAssociation(input);
+  assert.equal(first.decision, "accepted");
+  assert.equal(replay.contentBundleId, first.contentBundleId);
+  assert.equal(edges.length, 1);
+  const rejected = await decideWhatsAppContentAssociation({ ...input, firstMessageId: "color", secondMessageId: "image", decision: "rejected" });
+  assert.equal(rejected.decision, "rejected");
+  assert.equal(edges.length, 2);
+});
+
+test("media sweep does not reset a job claimed after it was selected", async () => {
+  seed();
+  Object.assign(job(), { status: "waiting_media", lastError: "WHATSAPP_MEDIA_DOWNLOAD_FAILED" });
+  globalThis.__beforeJobUpdate = () => { job().status = "processing"; };
+  try {
+    const released = await releaseJobsWaitingOnTerminalMedia(Date.now() + 1_000_000);
+    assert.equal(job().status, "processing");
+    assert.equal(released, 0);
+  } finally {
+    globalThis.__beforeJobUpdate = null;
+  }
+});
+
+test("media sweep releases and counts a job still waiting", async () => {
+  seed();
+  Object.assign(job(), { status: "waiting_media", lastError: "WHATSAPP_MEDIA_DOWNLOAD_FAILED" });
+  const released = await releaseJobsWaitingOnTerminalMedia(Date.now() + 2_000_000);
+  assert.equal(released, 1);
+  assert.equal(job().status, "pending");
+  assert.equal(job().lastError, null);
+});
+
+test("manual reprocess reopens a group even when its sources were already read together", async () => {
+  seed();
+  await processProductExtractionJob(job());
+  assert.equal(suggestions().length, 1);
+  const previousId = suggestions()[0].id;
+  const reopened = await reopenWhatsAppProductExtractionGroup({
+    workspaceId, messageIds: [...ids], reason: "manual_reprocess",
+  });
+  assert.ok(reopened.reopened > 0);
+  assert.equal(job().rulesetVersion, "v2");
+  await processProductExtractionJob(job());
+  assert.equal(suggestions().length, 2);
+  assert.equal(suggestions()[0].status, "superseded");
+  assert.equal(suggestions()[1].previousSuggestionId, previousId);
+  assert.equal(suggestions()[1].version, 2);
+});
+
+test("manual reprocess leaves members of an already-created product frozen", async () => {
+  seed();
+  await processProductExtractionJob(job());
+  suggestions()[0].productId = "product-kept";
+  job().status = "complete";
+  const reopened = await reopenWhatsAppProductExtractionGroup({
+    workspaceId, messageIds: [...ids], reason: "manual_reprocess",
+  });
+  assert.equal(reopened.reopened, 0);
+  assert.equal(reopened.created, 0);
+  assert.equal(job().status, "complete");
+  assert.equal(suggestions()[0].productId, "product-kept");
+});
+
+test("a superseded worker claim cannot persist an old extraction result", async () => {
+  seed();
+  Object.assign(job(), { status: "processing", claimToken: "old-claim" });
+  const oldClaim = { ...job() };
+  globalThis.__onAlbumExtraction = () => {
+    Object.assign(job(), { status: "processing", claimToken: "new-claim" });
+  };
+  try {
+    await processProductExtractionJob(oldClaim);
+    assert.equal(suggestions().length, 0);
+    assert.equal(job().status, "processing");
+    assert.equal(job().claimToken, "new-claim");
+  } finally {
+    delete globalThis.__onAlbumExtraction;
+  }
+});
+
+test("a superseded worker cannot write its rejected response to a newer claim", async () => {
+  seed();
+  Object.assign(job(), { status: "processing", claimToken: "old-claim", rawExtractionResponse: null });
+  const oldClaim = { ...job() };
+  globalThis.__rejectExtraction = true;
+  globalThis.__onAlbumExtraction = () => {
+    Object.assign(job(), { status: "processing", claimToken: "new-claim" });
+  };
+  try {
+    await assert.rejects(processProductExtractionJob(oldClaim), /PRODUCT_EXTRACTION_INVALID_RESPONSE/);
+    assert.equal(job().rawExtractionResponse, null);
+    assert.equal(job().claimToken, "new-claim");
+  } finally {
+    delete globalThis.__rejectExtraction;
+    delete globalThis.__onAlbumExtraction;
+  }
+});
+
+test("the current worker claim can persist and finish normally", async () => {
+  seed();
+  Object.assign(job(), { status: "processing", claimToken: "current-claim" });
+  const currentClaim = { ...job() };
+  await processProductExtractionJob(currentClaim);
+  assert.equal(suggestions().length, 1);
+  assert.equal(job().status, "complete");
+  assert.equal(job().claimToken, null);
+});
+
+test("an earlier wider reading does not count as exactly the current group", async () => {
+  seed();
+  await processProductExtractionJob(job());
+  assert.equal(sources().length, 4);
+  const reopened = await reopenWhatsAppProductExtractionGroup({
+    workspaceId, messageIds: ["name", "price"], reason: "association_accepted",
+  });
+  assert.ok(reopened.reopened + reopened.created > 0);
+  assert.equal(suggestions().length, 1, "history is kept until the new reading finishes");
+});
+
+test("sources in another workspace do not change exact group coverage", async () => {
+  seed();
+  await processProductExtractionJob(job());
+  sources().push({ workspaceId: "workspace-b", suggestionId: suggestions()[0].id, messageId: "foreign" });
+  const reopened = await reopenWhatsAppProductExtractionGroup({
+    workspaceId, messageIds: [...ids], reason: "association_accepted",
+  });
+  assert.equal(reopened.reopened + reopened.created, 0);
+});
+
+test("reopen during extraction retains the new request without storing a stale result", async () => {
+  seed();
+  Object.assign(job(), { status: "processing", claimToken: "old", requestGeneration: 0 });
+  const oldClaim = { ...job() };
+  globalThis.__onAlbumExtraction = async () => {
+    const result = await reopenWhatsAppProductExtractionGroup({ workspaceId, messageIds: ["name"], reason: "association_accepted" });
+    assert.equal(result.deferred, 1);
+    assert.equal(job().status, "processing");
+    assert.equal(job().requestGeneration, 1);
+  };
+  try {
+    await processProductExtractionJob(oldClaim);
+  } finally {
+    delete globalThis.__onAlbumExtraction;
+  }
+  assert.equal(suggestions().length, 0);
+  assert.equal(job().status, "pending");
+  assert.equal(job().claimToken, null);
+  assert.equal(job().rulesetVersion, "v2");
+  Object.assign(job(), { status: "processing", claimToken: "new" });
+  await processProductExtractionJob({ ...job() });
+  assert.equal(job().status, "complete");
+  assert.equal(suggestions().length, 1);
+});
+
+test("multiple reopen requests during one claim coalesce into the newest generation", async () => {
+  seed();
+  Object.assign(job(), { status: "processing", claimToken: "old", requestGeneration: 0 });
+  const oldClaim = { ...job() };
+  for (let i = 0; i < 2; i++) {
+    await reopenWhatsAppProductExtractionGroup({ workspaceId, messageIds: ["name"], reason: "association_accepted" });
+  }
+  assert.equal(job().requestGeneration, 2);
+  assert.equal(job().rulesetVersion, "v3");
+  await processProductExtractionJob(oldClaim);
+  assert.equal(job().status, "pending");
+  assert.equal(job().rulesetVersion, "v3");
+  assert.equal(suggestions().length, 0);
+});
+
+test("reopen refuses more than 50 unique members instead of scheduling a partial group", async () => {
+  seed();
+  const before = { ...job() };
+  await assert.rejects(reopenWhatsAppProductExtractionGroup({
+    workspaceId,
+    messageIds: ["name", ...Array.from({ length: 50 }, (_, i) => `extra-${i}`)],
+    reason: "manual_reprocess",
+  }), /WHATSAPP_PRODUCT_GROUP_TOO_LARGE/);
+  assert.deepEqual(job(), before);
+  assert.equal(rowsFor("whatsappProductExtractionJobs").length, 1);
+});
+
+test("acceptance cannot silently join more members than the reopen limit", async () => {
+  seed();
+  const edges = rowsFor("menaWhatsAppContentAssociations");
+  edges.length = 0;
+  for (let i = 0; i < 49; i++) edges.push({
+    id: `edge-${i}`, workspaceId, instanceName: "instance-a", groupId: "group-a",
+    leftMessageId: "name", rightMessageId: `extra-${i}`, decision: "accepted",
+    contentBundleId: "old-bundle", createdAt: new Date(),
+  });
+  const before = structuredClone(edges);
+  await assert.rejects(decideWhatsAppContentAssociation({
+    workspaceId, decidedBy: "owner", firstMessageId: "name", secondMessageId: "price", decision: "accepted",
+  }), (error) => error.code === "ASSOCIATION_BUNDLE_TOO_LARGE");
+  assert.deepEqual(edges, before);
+});
+
+test("the reopen limit counts unique members and permits exactly 50", async () => {
+  seed();
+  const idsAtLimit = ["name", ...Array.from({ length: 49 }, (_, i) => `extra-${i}`)];
+  const result = await reopenWhatsAppProductExtractionGroup({
+    workspaceId, messageIds: [...idsAtLimit, "name"], reason: "manual_reprocess",
+  });
+  assert.equal(result.reopened, 1);
+  assert.equal(job().status, "pending");
 });

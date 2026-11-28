@@ -478,6 +478,10 @@ export const whatsappProductExtractionJobs = pgTable(
       .notNull()
       .default("received"),
     attempts: integer("attempts").notNull().default(0),
+    /** Monotonic revision of requested work, independent of suggestion version. */
+    requestGeneration: integer("request_generation").notNull().default(0),
+    /** Identifies a worker claim so a superseded run cannot finish a newer one. */
+    claimToken: text("claim_token"),
     rulesetVersion: text("ruleset_version").notNull().default("v1"),
     /**
      * Why the job ended, at every terminal transition. `lastError` can only

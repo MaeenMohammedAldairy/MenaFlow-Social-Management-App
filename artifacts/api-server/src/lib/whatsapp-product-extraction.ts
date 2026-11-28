@@ -6,8 +6,10 @@ import {
   desc,
   eq,
   gt,
+  gte,
   inArray,
   isNotNull,
+  isNull,
   lt,
   lte,
   ne,
@@ -99,6 +101,7 @@ import {
 import {
   findWhatsAppProductBundleSuggestions,
   selectAutoAcceptableProductBundleSuggestions,
+  WHATSAPP_PRODUCT_BUNDLE_WINDOW_MS,
 } from "./whatsapp-association-suggestions.ts";
 import type { ProductAvailability } from "./product-validation.ts";
 import { normalizedProductName } from "./product-utils.ts";
@@ -112,6 +115,7 @@ import {
 import { readMediaObject } from "./whatsapp-media-storage.ts";
 import { logger } from "./logger.ts";
 import { resolveWhatsAppSourceMediaIds } from "./product-source-media.ts";
+import { whatsappProductJobClaimCondition } from "./whatsapp-product-job-claim.ts";
 
 function extractionProductInput(candidate: ProductExtractionCandidate) {
   // A price without a currency cannot be a product: the catalog checks it. The
@@ -221,6 +225,10 @@ export async function requeueWhatsAppProductMessage(
         const known = new Set(priorSources.map((item) => item.messageId));
         if (bundle.messageIds.some((id) => !known.has(id))) {
           const rulesetVersion = `v${prior.version + 1}`;
+          // A group-level reopen may already have scheduled a newer version.
+          // Do not downgrade that pending request to this message's history.
+          const currentVersion = Number(String(job.rulesetVersion).replace(/\D/g, "")) || 1;
+          if (job.status === "pending" && currentVersion >= prior.version + 1) return;
           await db
             .update(whatsappProductExtractionJobs)
             .set({
@@ -228,6 +236,7 @@ export async function requeueWhatsAppProductMessage(
               stage: "received",
               attempts: 0,
               lastError: null,
+              claimToken: null,
               rulesetVersion,
               idempotencyKey: createHash("sha256")
                 .update(`${workspaceId}:${messageId}:${rulesetVersion}`)
@@ -238,6 +247,8 @@ export async function requeueWhatsAppProductMessage(
             .where(and(
               eq(whatsappProductExtractionJobs.workspaceId, workspaceId),
               eq(whatsappProductExtractionJobs.id, job.id),
+              eq(whatsappProductExtractionJobs.requestGeneration, job.requestGeneration),
+              ne(whatsappProductExtractionJobs.status, "processing"),
             ));
           return;
         }
@@ -694,8 +705,15 @@ async function hasUnresolvedAssociation(message: {
   workspaceId: string;
   instanceName: string;
   groupId: string | null;
+  remoteMessageId: string;
+  replyToRemoteId: string | null;
+  messageTimestamp: Date | null;
+  createdAt: Date;
 }): Promise<boolean> {
   if (!message.groupId) return false;
+  const timestamp = message.messageTimestamp ?? message.createdAt;
+  const start = new Date(timestamp.getTime() - WHATSAPP_PRODUCT_BUNDLE_WINDOW_MS);
+  const end = new Date(timestamp.getTime() + WHATSAPP_PRODUCT_BUNDLE_WINDOW_MS);
   const rows = await db
     .select({
       id: menaWhatsAppMessages.id,
@@ -725,9 +743,17 @@ async function hasUnresolvedAssociation(message: {
       eq(menaWhatsAppMessages.instanceName, message.instanceName),
       eq(menaWhatsAppMessages.groupId, message.groupId),
       eq(menaWhatsAppMessages.messageStatus, "received"),
+      // Center the context on the job, not on the oldest messages in the group.
+      // Explicit replies can be older than the time window and must still be seen.
+      or(
+        eq(menaWhatsAppMessages.id, message.id),
+        and(gte(menaWhatsAppMessages.messageTimestamp, start), lte(menaWhatsAppMessages.messageTimestamp, end)),
+        and(isNull(menaWhatsAppMessages.messageTimestamp), gte(menaWhatsAppMessages.createdAt, start), lte(menaWhatsAppMessages.createdAt, end)),
+        ...(message.replyToRemoteId ? [eq(menaWhatsAppMessages.remoteMessageId, message.replyToRemoteId)] : []),
+        eq(menaWhatsAppMessages.replyToRemoteId, message.remoteMessageId),
+      ),
     ))
-    .orderBy(asc(menaWhatsAppMessages.messageTimestamp))
-    .limit(500);
+    .orderBy(asc(menaWhatsAppMessages.messageTimestamp));
   const suggestions = findWhatsAppProductBundleSuggestions(rows.map((item) => ({
     ...item,
     textBody: item.textBody ?? item.caption,
@@ -747,9 +773,24 @@ async function hasUnresolvedAssociation(message: {
   });
   return candidates.some((candidate) =>
     !decisions.has(
-      whatsappAssociationPairKey(message.id, candidate.candidateMessageId),
+      whatsappAssociationPairKey(candidate.sourceMessageId, candidate.candidateMessageId),
     ),
   );
+}
+
+async function releaseSupersededGeneration(
+  job: typeof whatsappProductExtractionJobs.$inferSelect,
+): Promise<void> {
+  // Only the original owner may hand its newer request back to the queue.
+  // A reclaimed job has a different token and is already another worker's job.
+  await db.update(whatsappProductExtractionJobs).set({
+    status: "pending", stage: "received", claimToken: null, attempts: 0,
+    lastError: null, nextRunAt: new Date(), updatedAt: new Date(),
+  }).where(and(
+    whatsappProductJobClaimCondition(job),
+    eq(whatsappProductExtractionJobs.status, "processing"),
+    ne(whatsappProductExtractionJobs.requestGeneration, job.requestGeneration),
+  ));
 }
 
 async function updateJob(
@@ -772,7 +813,7 @@ async function updateJob(
       context?: Record<string, unknown>;
     };
   },
-): Promise<void> {
+): Promise<boolean> {
   const { event, ...columns } = updates;
   const reason = columns.reasonCode;
   if (requiresReasonForTransition(columns)) {
@@ -784,13 +825,22 @@ async function updateJob(
       reason,
     });
   }
-  await db
+  const changed = await db
     .update(whatsappProductExtractionJobs)
-    .set({ ...columns, updatedAt: new Date() })
+    .set({
+      ...columns,
+      ...(columns.status && columns.status !== "processing" ? { claimToken: null } : {}),
+      updatedAt: new Date(),
+    })
     .where(and(
-      eq(whatsappProductExtractionJobs.id, job.id),
-      eq(whatsappProductExtractionJobs.workspaceId, job.workspaceId),
-    ));
+      whatsappProductJobClaimCondition(job),
+      eq(whatsappProductExtractionJobs.requestGeneration, job.requestGeneration),
+    ))
+    .returning({ id: whatsappProductExtractionJobs.id });
+  if (changed.length === 0) {
+    await releaseSupersededGeneration(job);
+    return false;
+  }
   if (event) {
     await recordExtractionEvent({
       workspaceId: job.workspaceId,
@@ -800,6 +850,7 @@ async function updateJob(
       context: { messageId: job.messageId, ...event.context },
     });
   }
+  return true;
 }
 
 /** Suggestions examined per relink pass; ordered, so none is starved. */
@@ -846,6 +897,7 @@ async function extractionGroupCoverage(input: {
   coveredMessageIds: string[];
   suggestions: Array<{
     id: string;
+    groupKey: string | null;
     version: number;
     itemIndex: number;
     rulesetVersion: string;
@@ -858,6 +910,7 @@ async function extractionGroupCoverage(input: {
   const reader = input.transaction ?? db;
   const fields = {
     id: productExtractionSuggestions.id,
+    groupKey: productExtractionSuggestions.groupKey,
     version: productExtractionSuggestions.version,
     itemIndex: productExtractionSuggestions.itemIndex,
     rulesetVersion: productExtractionSuggestions.rulesetVersion,
@@ -928,6 +981,16 @@ async function extractionGroupCoverage(input: {
   };
 }
 
+/** Multiple live, independently keyed histories require an explicit resolution. */
+function hasConflictingBundleHistories(
+  suggestions: readonly { groupKey: string | null; status: string }[],
+): boolean {
+  const keys = new Set(suggestions
+    .filter((row) => row.status !== "superseded" && row.status !== "dismissed" && row.groupKey)
+    .map((row) => row.groupKey));
+  return keys.size > 1;
+}
+
 /** Keep an existing source-specific album key; never silently merge two histories. */
 async function resolveAlbumExtractionKey(input: {
   workspaceId: string;
@@ -978,7 +1041,10 @@ async function recordRejectedExtractionResponses(
         },
         updatedAt: new Date(),
       })
-      .where(eq(whatsappProductExtractionJobs.id, job.id));
+      .where(and(
+        whatsappProductJobClaimCondition(job),
+        eq(whatsappProductExtractionJobs.requestGeneration, job.requestGeneration),
+      ));
   } catch (writeError) {
     // Diagnosing a failure must never become one: the original error still
     // travels, and this is logged as the side note it is.
@@ -1017,7 +1083,7 @@ async function collectStoredVisionImages(
   sources: readonly ProductExtractionSource[],
 ): Promise<{
   images: AiImage[];
-  /** Messages whose pictures were read, so a fact can name its photo. */
+  /** One message id per image, in the same order, including repeated ids. */
   sourceIds: string[];
   sent: number;
   stored: number;
@@ -1095,7 +1161,7 @@ async function collectStoredVisionImages(
   }
   return {
     images,
-    sourceIds: [...new Set(sourceIds)],
+    sourceIds,
     sent: rows.length,
     stored: storedRows.length,
     used: images.length,
@@ -1244,6 +1310,21 @@ export async function processProductExtractionJob(
     groupKey,
     messageIds: sourceMessages.map((item) => item.id),
   });
+  // An accepted bundle may combine independently extracted histories. Do not
+  // supersede unrelated review cards or choose a product's history implicitly.
+  if (confirmedBundle && hasConflictingBundleHistories(coverage.suggestions)) {
+    await updateJob(job, {
+      status: "waiting_association",
+      stage: "association",
+      reasonCode: "WAITING_ASSOCIATION",
+      lastError: "WHATSAPP_BUNDLE_HISTORY_CONFLICT",
+      nextRunAt: new Date(Date.now() + 60 * 60_000),
+      attempts: sql`greatest(${whatsappProductExtractionJobs.attempts} - 1, 0)`,
+      event: { event: extractionEventForReason("WAITING_ASSOCIATION") },
+    });
+    logger.warn({ workspaceId: job.workspaceId, messageId: job.messageId }, "WHATSAPP_BUNDLE_HISTORY_CONFLICT");
+    return;
+  }
   const coveredMessageIds = new Set(coverage.coveredMessageIds);
   const uncoveredMessages = sourceMessages.filter(
     (item) => !coveredMessageIds.has(item.id),
@@ -1399,7 +1480,7 @@ export async function processProductExtractionJob(
       : null,
     text: messageText(item),
   }));
-  await updateJob(job, { status: "processing", stage: "extraction", lastError: null });
+  if (!await updateJob(job, { status: "processing", stage: "extraction", lastError: null })) return;
   const extractionContext = await workspaceExtractionContext(job.workspaceId);
   // Text and photos are one offer, so they are read by one call. Two calls were
   // the shape before: the second answer *replaced* the first, and the Massage
@@ -1500,6 +1581,20 @@ export async function processProductExtractionJob(
         hashtextextended(${`product-extraction:${job.workspaceId}`}, 0)
       )
     `);
+    // Lock the job until the result is committed. A later claim or explicit
+    // reset must not let this older worker write after losing ownership.
+    const [ownedJob] = await transaction
+      .select({ id: whatsappProductExtractionJobs.id })
+      .from(whatsappProductExtractionJobs)
+      .where(and(
+        whatsappProductJobClaimCondition(job),
+        eq(whatsappProductExtractionJobs.requestGeneration, job.requestGeneration),
+      ))
+      .limit(1)
+      .for("update");
+    if (!ownedJob) {
+      return { outcome: "claim_lost" as const, suggestionIds: [] as string[] };
+    }
     // The chain belongs to the group, not to the message that happened to carry
     // the job: a caption re-read with its photos is the next version of the same
     // offer, and a replay of the same run is the same version, so it writes
@@ -1522,6 +1617,9 @@ export async function processProductExtractionJob(
       transaction,
     });
     const groupState = storedGroup.suggestions;
+    if (confirmedBundle && hasConflictingBundleHistories(groupState)) {
+      return { outcome: "bundle_history_conflict" as const, suggestionIds: [] as string[] };
+    }
     const storedCoverage = new Set(storedGroup.coveredMessageIds);
     const replayed = job.idempotencyKey
       ? groupState.filter(
@@ -1792,17 +1890,25 @@ export async function processProductExtractionJob(
     };
   });
 
-  if (persisted.outcome === "album_history_conflict") {
+  if (persisted.outcome === "claim_lost") {
+    await releaseSupersededGeneration(job);
+    logger.info({ workspaceId: job.workspaceId, jobId: job.id }, "PRODUCT_EXTRACTION_CLAIM_LOST");
+    return;
+  }
+  if (persisted.outcome === "album_history_conflict" || persisted.outcome === "bundle_history_conflict") {
+    const errorCode = persisted.outcome === "album_history_conflict"
+      ? "WHATSAPP_ALBUM_HISTORY_CONFLICT"
+      : "WHATSAPP_BUNDLE_HISTORY_CONFLICT";
     await updateJob(job, {
       status: "waiting_association",
       stage: "association",
       reasonCode: "WAITING_ASSOCIATION",
-      lastError: "WHATSAPP_ALBUM_HISTORY_CONFLICT",
+      lastError: errorCode,
       nextRunAt: new Date(Date.now() + 60_000),
       attempts: sql`greatest(${whatsappProductExtractionJobs.attempts} - 1, 0)`,
       event: { event: extractionEventForReason("WAITING_ASSOCIATION") },
     });
-    logger.warn({ workspaceId: job.workspaceId, messageId: job.messageId }, "WHATSAPP_ALBUM_HISTORY_CONFLICT");
+    logger.warn({ workspaceId: job.workspaceId, messageId: job.messageId }, errorCode);
     return;
   }
   if (persisted.outcome !== "stored") {
@@ -2098,7 +2204,7 @@ export async function releaseJobsWaitingOnTerminalMedia(
     .limit(waitingMediaSweepLimit);
   if (stuck.length === 0) return 0;
 
-  await db
+  const released = await db
     .update(whatsappProductExtractionJobs)
     .set({
       status: "pending",
@@ -2107,17 +2213,22 @@ export async function releaseJobsWaitingOnTerminalMedia(
       nextRunAt: new Date(now),
       updatedAt: new Date(now),
     })
-    .where(inArray(whatsappProductExtractionJobs.id, stuck.map((job) => job.id)));
+    .where(and(
+      inArray(whatsappProductExtractionJobs.id, stuck.map((job) => job.id)),
+      // A different worker may have claimed a row since the SELECT above.
+      eq(whatsappProductExtractionJobs.status, "waiting_media"),
+    ))
+    .returning({ id: whatsappProductExtractionJobs.id });
 
   logger.warn(
     {
-      jobs: stuck.length,
+      jobs: released.length,
       workspaces: [...new Set(stuck.map((job) => job.workspaceId))].length,
       limit: waitingMediaSweepLimit,
     },
     "PRODUCT_EXTRACTION_WAITING_MEDIA_RELEASED_FOR_REDECISION",
   );
-  return stuck.length;
+  return released.length;
 }
 
 let productQueueRunning = false;
@@ -2133,6 +2244,7 @@ export async function processWhatsAppProductExtractionQueue(): Promise<void> {
       .set({
         status: "pending",
         stage: "received",
+        claimToken: null,
         updatedAt: new Date(),
       })
       .where(and(
@@ -2173,6 +2285,7 @@ export async function processWhatsAppProductExtractionQueue(): Promise<void> {
         .update(whatsappProductExtractionJobs)
         .set({
           status: "processing",
+          claimToken: randomUUID(),
           attempts: sql`${whatsappProductExtractionJobs.attempts} + 1`,
           updatedAt: new Date(),
         })
@@ -2209,7 +2322,7 @@ export async function processWhatsAppProductExtractionQueue(): Promise<void> {
           plan.kind === "quota_pause"
             ? "PAUSED_AI_QUOTA"
             : reasonCodeFromLastError(reason);
-        await updateJob(job, {
+        const updated = await updateJob(job, {
           status: plan.status,
           stage: "extraction",
           reasonCode: failureReason,
@@ -2225,6 +2338,10 @@ export async function processWhatsAppProductExtractionQueue(): Promise<void> {
                 attempts: sql`greatest(${whatsappProductExtractionJobs.attempts} - 1, 0)`,
               }),
         });
+        if (!updated) {
+          logger.info({ workspaceId: job.workspaceId, jobId: job.id }, "PRODUCT_EXTRACTION_CLAIM_LOST");
+          continue;
+        }
         await recordExtractionEvent({
           workspaceId: job.workspaceId,
           event: extractionEventForReason(failureReason),

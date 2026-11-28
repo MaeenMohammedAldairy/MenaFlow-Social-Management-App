@@ -196,10 +196,9 @@ export const WHATSAPP_BUNDLE_REASON = {
 
 const AUTO_ACCEPTABLE_BUNDLE_REASONS = new Set<string>([
   WHATSAPP_BUNDLE_REASON.reply,
-  // Confirmed album members are already grouped by provider identity. Persisting
-  // a synthetic bundle for them would change their existing source/post key.
-  WHATSAPP_BUNDLE_REASON.productName,
-  WHATSAPP_BUNDLE_REASON.continuation,
+  // Names and continuation heuristics can match distinct product descriptions.
+  // Keep them as review suggestions; only explicit reply references are accepted.
+  // Album members already share provider identity without a synthetic bundle.
 ]);
 
 // Category, colour, price and boilerplate words cannot identify a product.
