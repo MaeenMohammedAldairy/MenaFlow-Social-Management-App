@@ -48,7 +48,7 @@ import {
   recordProductChanges,
   requireProductWriter,
 } from "../lib/product-intake-service.ts";
-import { reopenWhatsAppProductExtractionGroup } from "../lib/whatsapp-product-group-reopen.ts";
+import { GROUP_REOPEN_MEMBER_LIMIT, reopenWhatsAppProductExtractionGroup } from "../lib/whatsapp-product-group-reopen.ts";
 import { extractionReasonMessage } from "../lib/product-extraction-reasons.ts";
 import { productExtractionMediaStateMessage } from "../lib/product-extraction-media-policy.ts";
 import type { ProductFact } from "../lib/product-facts.ts";
@@ -867,6 +867,13 @@ router.post(
       res.status(422).json({ error: "لا توجد رسالة مصدر يمكن إعادة تحليلها." });
       return;
     }
+    if (messageIds.length > GROUP_REOPEN_MEMBER_LIMIT) {
+      res.status(422).json({
+        error: "تعذّرت إعادة التحليل لأن مجموعة المصادر تتجاوز 50 رسالة؛ راجع المجموعة قبل المحاولة.",
+        code: "WHATSAPP_PRODUCT_GROUP_TOO_LARGE",
+      });
+      return;
+    }
     const active = await db
       .select({
         messageId: whatsappProductExtractionJobs.messageId,
@@ -894,7 +901,7 @@ router.post(
     const reopened = await reopenWhatsAppProductExtractionGroup({
       workspaceId,
       messageIds,
-      reason: "bundle_grown",
+      reason: "manual_reprocess",
     });
     await recordExtractionEvent({
       workspaceId,
@@ -908,7 +915,7 @@ router.post(
     });
     res.status(202).json({
       rulesetVersion: reopened.rulesetVersion,
-      queued: reopened.reopened + reopened.created > 0,
+      queued: reopened.reopened + reopened.deferred + reopened.created > 0,
       reopened: reopened.reopened,
       created: reopened.created,
       // Whether the queue is even running: a job that nobody polls is not a

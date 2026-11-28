@@ -21,8 +21,7 @@ import {
   whatsappProductBundleId,
   type WhatsAppContentAssociationDecision,
 } from "./whatsapp-content-association-logic.ts";
-import { reopenWhatsAppProductExtractionGroup } from "./whatsapp-product-group-reopen.ts";
-import { logger } from "./logger.ts";
+import { GROUP_REOPEN_MEMBER_LIMIT, reopenWhatsAppProductExtractionGroup } from "./whatsapp-product-group-reopen.ts";
 
 export {
   areWhatsAppMessagesInSameContentScope,
@@ -52,14 +51,16 @@ export class WhatsAppContentAssociationError extends Error {
     | "MESSAGE_SCOPE_MISMATCH"
     | "GROUP_NOT_SELECTED"
     | "MESSAGE_NOT_AVAILABLE"
-    | "ASSOCIATION_DECISION_CONFLICT";
+    | "ASSOCIATION_DECISION_CONFLICT"
+    | "ASSOCIATION_BUNDLE_TOO_LARGE";
 
   constructor(
     code:
       | "MESSAGE_SCOPE_MISMATCH"
       | "GROUP_NOT_SELECTED"
       | "MESSAGE_NOT_AVAILABLE"
-      | "ASSOCIATION_DECISION_CONFLICT",
+      | "ASSOCIATION_DECISION_CONFLICT"
+      | "ASSOCIATION_BUNDLE_TOO_LARGE",
   ) {
     super(code);
     this.code = code;
@@ -254,7 +255,8 @@ export async function autoAcceptWhatsAppSuggestions(input: {
       // Another request may have decided the pair between the read and write.
       if (
         error instanceof WhatsAppContentAssociationError &&
-        error.code === "ASSOCIATION_DECISION_CONFLICT"
+        (error.code === "ASSOCIATION_DECISION_CONFLICT" ||
+          error.code === "ASSOCIATION_BUNDLE_TOO_LARGE")
       ) continue;
       throw error;
     }
@@ -391,29 +393,47 @@ export async function decideWhatsAppContentAssociation(input: {
       };
     }
 
+    // The group row is locked above. Check the complete graph under that lock,
+    // including rejections: checking the requested pair alone allows a rejected
+    // pair to be silently joined through another accepted message.
+    const edges = await transaction
+      .select({
+        leftMessageId: menaWhatsAppContentAssociations.leftMessageId,
+        rightMessageId: menaWhatsAppContentAssociations.rightMessageId,
+        decision: menaWhatsAppContentAssociations.decision,
+        contentBundleId: menaWhatsAppContentAssociations.contentBundleId,
+        createdAt: menaWhatsAppContentAssociations.createdAt,
+      })
+      .from(menaWhatsAppContentAssociations)
+      .where(and(
+        eq(menaWhatsAppContentAssociations.workspaceId, scope.workspaceId),
+        eq(menaWhatsAppContentAssociations.instanceName, scope.instanceName),
+        eq(menaWhatsAppContentAssociations.groupId, scope.groupId),
+      ));
+    const leftComponent = connectedWhatsAppMessageIds(leftMessageId, edges);
+    const rightComponent = connectedWhatsAppMessageIds(rightMessageId, edges);
+    const leftSet = new Set(leftComponent);
+    const rightSet = new Set(rightComponent);
+    const alreadyConnected = leftSet.has(rightMessageId);
+    const rejectedAcrossComponents = edges.some((edge) =>
+      edge.decision === "rejected" &&
+      ((leftSet.has(edge.leftMessageId) && rightSet.has(edge.rightMessageId)) ||
+        (leftSet.has(edge.rightMessageId) && rightSet.has(edge.leftMessageId))),
+    );
+    if ((input.decision === "accepted" && rejectedAcrossComponents) ||
+        (input.decision === "rejected" && alreadyConnected)) {
+      throw new WhatsAppContentAssociationError("ASSOCIATION_DECISION_CONFLICT");
+    }
+
     let contentBundleId: string | null = null;
     // The messages the acceptance put into one group, reported to the caller so
     // extraction can be re-armed for the whole group rather than for the pair.
     let bundleMemberIds: string[] = [];
     if (input.decision === "accepted") {
-      const edges = await transaction
-        .select({
-          leftMessageId: menaWhatsAppContentAssociations.leftMessageId,
-          rightMessageId: menaWhatsAppContentAssociations.rightMessageId,
-          decision: menaWhatsAppContentAssociations.decision,
-          contentBundleId: menaWhatsAppContentAssociations.contentBundleId,
-          createdAt: menaWhatsAppContentAssociations.createdAt,
-        })
-        .from(menaWhatsAppContentAssociations)
-        .where(and(
-          eq(menaWhatsAppContentAssociations.workspaceId, scope.workspaceId),
-          eq(menaWhatsAppContentAssociations.instanceName, scope.instanceName),
-          eq(menaWhatsAppContentAssociations.groupId, scope.groupId),
-          eq(menaWhatsAppContentAssociations.decision, "accepted"),
-        ));
-      const leftComponent = connectedWhatsAppMessageIds(leftMessageId, edges);
-      const rightComponent = connectedWhatsAppMessageIds(rightMessageId, edges);
       const combinedIds = new Set([...leftComponent, ...rightComponent]);
+      if (combinedIds.size > GROUP_REOPEN_MEMBER_LIMIT) {
+        throw new WhatsAppContentAssociationError("ASSOCIATION_BUNDLE_TOO_LARGE");
+      }
       const existingBundles = edges
         .filter((edge) =>
           combinedIds.has(edge.leftMessageId) &&
@@ -456,36 +476,17 @@ export async function decideWhatsAppContentAssociation(input: {
         contentBundleId,
         decidedBy: input.decidedBy,
       });
-    return { decision: input.decision, contentBundleId, bundleMemberIds };
-  });
-  if (
-    input.decision === "accepted" &&
-    !decided.replayed &&
-    decided.bundleMemberIds.length > 1
-  ) {
-    // Reading the group again is what an acceptance is *for*. A caption linked to
-    // its photos after extraction used to leave both halves stored as separate
-    // single-message suggestions — the price stayed in one row, the product name
-    // in the other, and nothing re-read them together. Best-effort: a merchant's
-    // decision must not be rolled back because a queue row could not be written.
-    try {
+    if (input.decision === "accepted" && bundleMemberIds.length > 1) {
+      // Commit the edge and the extraction request together. If scheduling
+      // fails, the decision is rolled back so a retry cannot silently skip it.
       await reopenWhatsAppProductExtractionGroup({
         workspaceId: input.workspaceId,
-        messageIds: decided.bundleMemberIds,
+        messageIds: bundleMemberIds,
         reason: "association_accepted",
-      });
-    } catch (error) {
-      logger.warn(
-        {
-          error,
-          workspaceId: input.workspaceId,
-          members: decided.bundleMemberIds.length,
-          contentBundleId: decided.contentBundleId,
-        },
-        "WHATSAPP_GROUP_REOPEN_AFTER_ASSOCIATION_FAILED",
-      );
+      }, transaction);
     }
-  }
+    return { decision: input.decision, contentBundleId };
+  });
   return {
     decision: decided.decision,
     contentBundleId: decided.contentBundleId,

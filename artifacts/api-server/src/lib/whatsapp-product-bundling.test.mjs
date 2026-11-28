@@ -79,14 +79,17 @@ const singleSource = (candidate, extra = {}) => ({
   ...extra,
 });
 
-test("1 - nearby image stays in review while continuation text keeps its identity", () => {
+test("1 - text continuations and nearby images need review before bundling", () => {
   const messages = [
     message({ id: "name", offset: 0, textBody: "ساعة NAVIFORCE" }),
     message({ id: "price", offset: 1000, textBody: "السعر 25,000 ريال" }),
     message({ id: "color", offset: 2000, textBody: "متوفرة باللون الأسود والفضي" }),
     message({ id: "image", offset: 3000, mediaAvailable: true, mediaCount: 1 }),
   ];
-  const edges = acceptedEdges(messages);
+  assert.deepEqual(acceptedEdges(messages), []);
+  // Simulate a merchant accepting the suggested text-only links.
+  const edges = [...findWhatsAppProductBundleSuggestions(messages).values()].flat()
+    .filter((edge) => edge.reason === WHATSAPP_BUNDLE_REASON.continuation);
   const bundle = components(messages, edges).find((set) => set.size === 3);
   assert.ok(bundle, `expected a three-text bundle, got ${JSON.stringify(edges)}`);
   assert.deepEqual([...bundle].sort(), ["color", "name", "price"]);
@@ -118,7 +121,7 @@ test("1 - nearby image stays in review while continuation text keeps its identit
   assert.deepEqual(disagreement.reasons, []);
 });
 
-test("2 - two different products produce two independent bundles and two suggestions", () => {
+test("2 - text-only product candidates require review", () => {
   const messages = [
     message({ id: "watch-name", offset: 0, textBody: "ساعة NAVIFORCE" }),
     message({ id: "watch-price", offset: 1000, textBody: "السعر 25,000 ريال" }),
@@ -127,7 +130,10 @@ test("2 - two different products produce two independent bundles and two suggest
     message({ id: "shoe-price", offset: 4000, textBody: "السعر 15,000 ريال" }),
     message({ id: "shoe-image", offset: 5000, mediaAvailable: true, mediaCount: 1 }),
   ];
-  const bundles = components(messages).filter((set) => set.size > 1);
+  assert.deepEqual(acceptedEdges(messages), []);
+  const edges = [...findWhatsAppProductBundleSuggestions(messages).values()].flat()
+    .filter((edge) => edge.reason === WHATSAPP_BUNDLE_REASON.continuation);
+  const bundles = components(messages, edges).filter((set) => set.size > 1);
   assert.equal(bundles.length, 2);
   assert.ok(bundles.some((set) => ["watch-name", "watch-price"]
     .every((id) => set.has(id))));
@@ -283,8 +289,9 @@ test("14 - fromMe group messages follow the same group rules", () => {
     message({ id: "price", offset: 1000, textBody: "السعر 25,000 ريال", fromMe: true, senderId: null }),
     message({ id: "image", offset: 2000, mediaAvailable: true, mediaCount: 1, fromMe: true, senderId: null }),
   ];
-  assert.equal(acceptedEdges(messages).length, 1);
-  assert.equal(components(messages)[0].size, 2);
+  assert.equal(acceptedEdges(messages).length, 0);
+  assert.ok([...findWhatsAppProductBundleSuggestions(messages).values()].flat()
+    .some((edge) => edge.reason === WHATSAPP_BUNDLE_REASON.continuation));
 });
 
 
@@ -398,4 +405,14 @@ test("a price caption on media is not mistaken for a text continuation", () => {
   assert.equal(acceptedEdges(messages).length, 0);
   assert.ok(findWhatsAppProductBundleSuggestions(messages).get("text")?.some((item) =>
     item.candidateMessageId === "photo" && item.reason === WHATSAPP_BUNDLE_REASON.mediaAfterProduct));
+});
+
+test("distinct product descriptions sharing generic words are never auto-linked", () => {
+  const messages = [
+    message({ id: "containers", offset: 0, textBody: "طقم حافظات ستيل مع غطاء شفاف السعر 1000 ريال" }),
+    message({ id: "mixer", offset: 1000, textBody: "عجانة متعددة السرعات مع وعاء ستيل وغطاء شفاف السعر 45000 ريال" }),
+    message({ id: "diffuser", offset: 2000, textBody: "فواحة عطر ومصباح USB مع إضاءة السعر 1500 ريال" }),
+  ];
+  assert.deepEqual(acceptedEdges(messages), []);
+  assert.equal(components(messages).filter((group) => group.size > 1).length, 0);
 });

@@ -97,7 +97,7 @@ const mockSources = {
   "public-media-url": `export class PublicMediaUrlError extends Error {} export const signedWhatsAppMediaUrl=(id)=>"https://media.example/"+id; export const verifySignedMediaRequest=()=>true;`,
   "whatsapp-media-storage": `export const resolveWhatsAppMediaStorageRoot=()=>"/tmp"; export const assertMediaObjectPath=()=>{}; export const createMediaJpeg=()=>{}; export const hasMediaObject=()=>{}; export const readMediaObject=()=>{}; export const streamMediaObject=()=>{};`,
   "whatsapp-direct-media-serving": `export const findStoredDirectAttachmentForServing=()=>null;`,
-  "whatsapp-product-group-reopen": `export const reopenWhatsAppProductExtractionGroup=()=>{throw new Error("GET must not reopen jobs")};`,
+  "whatsapp-product-group-reopen": `export const GROUP_REOPEN_MEMBER_LIMIT=50; export const reopenWhatsAppProductExtractionGroup=()=>{throw new Error("GET must not reopen jobs")};`,
   "logger": `export const logger={error:(context,message)=>globalThis.__whatsappRouteTest.errors.push([context.error?.stack ?? context,message]),warn:()=>{},info:()=>{}};`,
 };
 

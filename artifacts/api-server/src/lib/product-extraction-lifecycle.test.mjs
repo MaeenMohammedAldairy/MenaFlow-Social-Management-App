@@ -278,3 +278,11 @@ test("a text-only message is complete media", () => {
       "when an album promised photos that never arrived",
   );
 });
+
+test("the manual reprocess route requests a manual rerun rather than group growth", () => {
+  const route = read("../routes/product-extractions.ts");
+  const start = route.indexOf('"/social/products/whatsapp-extractions/:id/reprocess"');
+  const end = route.indexOf('"/social/products/whatsapp-extractions/:id/propose-update"', start);
+  assert.ok(start >= 0 && end > start);
+  assert.match(route.slice(start, end), /reason:\s*"manual_reprocess"/);
+});

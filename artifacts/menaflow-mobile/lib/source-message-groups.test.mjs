@@ -4,6 +4,7 @@ import {
   canConvertWhatsAppMessageGroup,
   whatsAppGroupConversionBlocker,
   groupWhatsAppMessages,
+  mergeLoadedWhatsAppMessages,
 } from "./source-message-groups.ts";
 
 function message(overrides = {}) {
@@ -477,4 +478,19 @@ test("a recent failed download is still a failure, not an expiry", () => {
 
 test("returns an empty list when there are no messages", () => {
   assert.deepEqual(groupWhatsAppMessages([]), []);
+});
+
+test("refresh after a decision discards stale bundle membership from other pages", () => {
+  const cached = [
+    message({ id: "on-page", contentBundleId: "old-bundle" }),
+    message({ id: "other-page", contentBundleId: "old-bundle" }),
+  ];
+  const fresh = [message({ id: "on-page", contentBundleId: "new-bundle" })];
+  const ordinary = mergeLoadedWhatsAppMessages(cached, fresh, false);
+  assert.deepEqual(ordinary.map((row) => row.id), ["on-page", "other-page"]);
+  assert.equal(ordinary[0].contentBundleId, "new-bundle");
+  const afterDecision = mergeLoadedWhatsAppMessages(cached, fresh, true);
+  assert.deepEqual(afterDecision.map((row) => row.id), ["on-page"]);
+  assert.equal(afterDecision[0].contentBundleId, "new-bundle");
+  assert.deepEqual(cached.map((row) => row.contentBundleId), ["old-bundle", "old-bundle"]);
 });

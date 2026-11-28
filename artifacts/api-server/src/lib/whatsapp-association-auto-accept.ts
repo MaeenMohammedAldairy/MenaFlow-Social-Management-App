@@ -19,7 +19,7 @@
  * whole group rather than by a card that stays half-written.
  */
 
-import { and, desc, eq, inArray, isNotNull } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNotNull } from "drizzle-orm";
 import {
   db,
   menaWhatsAppGroupSelections,
@@ -39,6 +39,11 @@ export const WHATSAPP_ASSOCIATION_AUTO_ACCEPT_WINDOW = 60;
 
 /** Groups per workspace per pass, so one busy workspace cannot starve others. */
 export const WHATSAPP_ASSOCIATION_AUTO_ACCEPT_GROUP_LIMIT = 20;
+
+// A process-local cursor keeps passes bounded while rotating through a workspace.
+// It is deliberately bounded; after eviction or restart the rotation starts over.
+const groupCursors = new Map<string, string>();
+const GROUP_CURSOR_WORKSPACE_LIMIT = 10_000;
 
 export type WhatsAppAssociationAutoAcceptResult = {
   groups: number;
@@ -62,8 +67,10 @@ export type WhatsAppAssociationAutoAcceptResult = {
 export async function autoAcceptWhatsAppAssociationsForWorkspace(
   workspaceId: string,
 ): Promise<WhatsAppAssociationAutoAcceptResult> {
-  const selections = await db
+  const cursor = groupCursors.get(workspaceId);
+  const readPage = (after?: string) => db
     .select({
+      id: menaWhatsAppGroupSelections.id,
       instanceName: menaWhatsAppGroupSelections.instanceName,
       groupId: menaWhatsAppGroupSelections.groupId,
     })
@@ -72,9 +79,20 @@ export async function autoAcceptWhatsAppAssociationsForWorkspace(
       eq(menaWhatsAppGroupSelections.workspaceId, workspaceId),
       eq(menaWhatsAppGroupSelections.selected, true),
       isNotNull(menaWhatsAppGroupSelections.groupId),
+      ...(after ? [gt(menaWhatsAppGroupSelections.id, after)] : []),
     ))
-    .orderBy(desc(menaWhatsAppGroupSelections.updatedAt))
+    .orderBy(asc(menaWhatsAppGroupSelections.id))
     .limit(WHATSAPP_ASSOCIATION_AUTO_ACCEPT_GROUP_LIMIT);
+  let selections = await readPage(cursor);
+  if (cursor && selections.length === 0) selections = await readPage();
+  groupCursors.delete(workspaceId);
+  if (selections.length > 0) {
+    if (groupCursors.size >= GROUP_CURSOR_WORKSPACE_LIMIT) {
+      const oldest = groupCursors.keys().next().value;
+      if (oldest !== undefined) groupCursors.delete(oldest);
+    }
+    groupCursors.set(workspaceId, selections[selections.length - 1].id);
+  }
 
   const result: WhatsAppAssociationAutoAcceptResult = {
     groups: 0,
