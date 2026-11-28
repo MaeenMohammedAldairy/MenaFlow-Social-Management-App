@@ -1,0 +1,2 @@
+ALTER TABLE "mena_whatsapp_product_extraction_jobs" ADD COLUMN "request_generation" integer DEFAULT 0 NOT NULL;--> statement-breakpoint
+ALTER TABLE "mena_whatsapp_product_extraction_jobs" ADD COLUMN "claim_token" text;
