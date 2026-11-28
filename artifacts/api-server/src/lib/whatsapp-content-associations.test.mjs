@@ -5,10 +5,13 @@ import { resolveWhatsAppAlbumSource } from "./whatsapp-albums.ts";
 import {
   canShareWhatsAppMediaGroup,
   resolveWhatsAppMediaGroupSource,
+  whatsappScopedAlbumKey,
 } from "./whatsapp-album-relations.ts";
 import {
   areWhatsAppMessagesInSameContentScope,
   connectedWhatsAppMessageIds,
+  groupWhatsAppContentAssociations,
+  expandWhatsAppAlbumBundles,
   normalizeWhatsAppAssociationPair,
   whatsappAssociationPairKey,
 } from "./whatsapp-content-association-logic.ts";
@@ -145,7 +148,7 @@ test("retains provider candidates without merging close products or repeated tex
     .every((message) => message.mediaGroupId === null));
 });
 
-test("accepts only a one-to-one text and media pairing automatically", () => {
+test("a one-to-one proximity suggestion remains for review", () => {
   const time = Date.parse("2026-10-27T00:00:00.000Z");
   const text = suggestionMessage({
     id: "text",
@@ -162,8 +165,8 @@ test("accepts only a one-to-one text and media pairing automatically", () => {
   });
   const suggestions = findWhatsAppAssociationSuggestions([text, media]);
   const auto = selectAutoAcceptableWhatsAppAssociations(suggestions);
-  assert.equal(auto.length, 1);
-  assert.equal(auto[0].candidateMessageId, "media");
+  assert.equal(suggestions.get("text")?.[0].candidateMessageId, "media");
+  assert.equal(auto.length, 0);
 
   // Two candidate media items for one text, or one candidate for two texts,
   // are genuinely ambiguous and stay in the manual review queue.
@@ -300,4 +303,87 @@ test("repeated webhook delivery cannot create duplicate relation pair identities
   const first = whatsappAssociationPairKey("text-id", "media-id");
   const replay = whatsappAssociationPairKey("media-id", "text-id");
   assert.equal(first, replay);
+});
+
+
+test("page grouping resolves accepted transitive components once and preserves the earliest bundle id", () => {
+  const edges = [
+    { leftMessageId: "b", rightMessageId: "c", decision: "accepted", contentBundleId: "later", createdAt: new Date(2000) },
+    { leftMessageId: "a", rightMessageId: "b", decision: "accepted", contentBundleId: "earlier", createdAt: new Date(1000) },
+    { leftMessageId: "c", rightMessageId: "d", decision: "rejected", contentBundleId: null, createdAt: new Date(0) },
+  ];
+  const grouped = groupWhatsAppContentAssociations(["c", "a", "d"], edges);
+  assert.deepEqual(grouped.get("a"), { id: "earlier", messageIds: ["a", "b", "c"] });
+  assert.equal(grouped.get("b"), grouped.get("c"));
+  assert.equal(grouped.has("d"), false);
+  assert.deepEqual(groupWhatsAppContentAssociations([], edges), new Map());
+});
+
+test("accepted component without a bundle id fails instead of inventing one", () => {
+  assert.throws(() => groupWhatsAppContentAssociations(["a"], [
+    { leftMessageId: "a", rightMessageId: "b", decision: "accepted", contentBundleId: null, createdAt: new Date() },
+  ]), /WHATSAPP_CONTENT_BUNDLE_MISSING/);
+});
+
+test("suggestion window is ten seconds and scoped to the same group and workspace", () => {
+  const text = suggestionMessage({ id: "text", textBody: "وصف", workspaceId: "w1", instanceName: "i", groupId: "g1" });
+  const candidate = suggestionMessage({ id: "photo", mediaAvailable: true, mediaCount: 1, workspaceId: "w1", instanceName: "i", groupId: "g1" });
+  const at = (seconds) => ({ ...candidate, messageTimestamp: new Date(Date.parse(text.createdAt) + seconds * 1000).toISOString() });
+  assert.equal(findWhatsAppAssociationSuggestions([text, at(10)]).get("text")?.length, 1);
+  assert.equal(findWhatsAppAssociationSuggestions([text, at(11)]).size, 0);
+  assert.equal(findWhatsAppAssociationSuggestions([text, { ...candidate, workspaceId: "w2" }]).size, 0);
+  assert.equal(findWhatsAppAssociationSuggestions([text, { ...candidate, groupId: "g2" }]).size, 0);
+  assert.equal(findWhatsAppAssociationSuggestions([text, { ...candidate, groupId: null }]).size, 0);
+});
+
+test("album suggestion counts all confirmed member sources, not unconfirmed ids", () => {
+  const text = suggestionMessage({ id: "text", textBody: "وصف" });
+  const photo = suggestionMessage({ id: "photo", mediaAvailable: true, mediaCount: 1, mediaGroupId: "album", mediaGroupSource: "protocol_association" });
+  const container = { ...photo, id: "container", mediaGroupSource: "provider_album_container", mediaCount: 2 };
+  const unconfirmed = { ...photo, id: "unconfirmed", mediaGroupSource: null, mediaCount: 9 };
+  const suggestions = findWhatsAppAssociationSuggestions([text, photo, container, unconfirmed]).get("text");
+  assert.equal(suggestions.find((suggestion) => suggestion.candidateMediaGroupId === "album").candidateMediaCount, 3);
+});
+
+
+test("album lookup keys are scoped and cannot collide through separator characters", () => {
+  const lookup = new Map([[whatsappScopedAlbumKey("group-a", "album"), "bundle-a"]]);
+  assert.equal(lookup.get(whatsappScopedAlbumKey("group-a", "album")), "bundle-a");
+  assert.equal(lookup.get(whatsappScopedAlbumKey("group-b", "album")), undefined);
+  assert.notEqual(whatsappScopedAlbumKey("a:b", "c"), whatsappScopedAlbumKey("a", "b:c"));
+});
+
+
+test("album members inherit an off-page accepted bundle without changing its identity", () => {
+  const members = [
+    { id: "page-photo", groupId: "group-a", mediaGroupId: "album", mediaGroupSource: "protocol_association" },
+    { id: "off-page-photo", groupId: "group-a", mediaGroupId: "album", mediaGroupSource: "provider_album_container" },
+    { id: "unconfirmed", groupId: "group-a", mediaGroupId: "album", mediaGroupSource: null },
+    { id: "other-group", groupId: "group-b", mediaGroupId: "album", mediaGroupSource: "protocol_association" },
+  ];
+  const edges = [{ leftMessageId: "caption", rightMessageId: "off-page-photo", decision: "accepted", contentBundleId: "existing-id", createdAt: new Date(0) }];
+  const accepted = groupWhatsAppContentAssociations(members.map((member) => member.id), edges);
+  const expanded = expandWhatsAppAlbumBundles(members, accepted, new Map());
+  assert.equal(expanded.get("page-photo")?.id, "existing-id");
+  assert.deepEqual(expanded.get("page-photo")?.messageIds, ["caption", "off-page-photo"]);
+  assert.equal(expanded.has("unconfirmed"), false);
+  assert.equal(expanded.has("other-group"), false);
+});
+
+test("album propagation respects rejections and never chooses between competing accepted bundles", () => {
+  const members = ["a", "b", "c"].map((id) => ({
+    id, groupId: "group-a", mediaGroupId: "album", mediaGroupSource: "protocol_association",
+  }));
+  const first = { id: "bundle-1", messageIds: ["a", "caption"] };
+  const decisions = new Map([["group-a", new Map([[whatsappAssociationPairKey("caption", "c"), "rejected"]])]]);
+  const accepted = new Map([["a", first], ["caption", first]]);
+  const expanded = expandWhatsAppAlbumBundles(members, accepted, decisions);
+  assert.equal(expanded.get("b")?.id, "bundle-1");
+  assert.equal(expanded.has("c"), false);
+
+  const second = { id: "bundle-2", messageIds: ["b", "other-caption"] };
+  const conflicted = expandWhatsAppAlbumBundles(members, new Map([...accepted, ["b", second]]), new Map());
+  assert.equal(conflicted.get("a")?.id, "bundle-1");
+  assert.equal(conflicted.get("b")?.id, "bundle-2");
+  assert.equal(conflicted.has("c"), false);
 });
