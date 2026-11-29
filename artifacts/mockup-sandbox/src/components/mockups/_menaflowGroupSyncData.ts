@@ -1,0 +1,608 @@
+export type ThemeMode = "light" | "dark";
+
+export interface MenaColors {
+  background: string;
+  foreground: string;
+  card: string;
+  primary: string;
+  primaryForeground: string;
+  secondary: string;
+  secondaryForeground: string;
+  muted: string;
+  mutedForeground: string;
+  accent: string;
+  accentForeground: string;
+  destructive: string;
+  destructiveSoft: string;
+  border: string;
+  warning: string;
+  warningSoft: string;
+  blue: string;
+  blueSoft: string;
+  overlay: string;
+  disabled: string;
+  disabledForeground: string;
+}
+
+export const MENA_COLORS: Record<ThemeMode, MenaColors> = {
+  light: {
+    background: "#F5F7F6",
+    foreground: "#152B3B",
+    card: "#FFFFFF",
+    primary: "#087F68",
+    primaryForeground: "#FFFFFF",
+    secondary: "#EEF2F1",
+    secondaryForeground: "#24394B",
+    muted: "#E8EEEB",
+    mutedForeground: "#5F6F7F",
+    accent: "#DDF3E9",
+    accentForeground: "#08644F",
+    destructive: "#C62828",
+    destructiveSoft: "#FDECEC",
+    border: "#D7E1DC",
+    warning: "#9A5A00",
+    warningSoft: "#FEF5E7",
+    blue: "#285FA8",
+    blueSoft: "#E5EDF9",
+    overlay: "rgba(10, 37, 64, 0.48)",
+    disabled: "#DDE6E3",
+    disabledForeground: "#4A5B6B",
+  },
+  dark: {
+    background: "#0D1722",
+    foreground: "#EAF1F5",
+    card: "#152331",
+    primary: "#35C799",
+    primaryForeground: "#07271F",
+    secondary: "#20313F",
+    secondaryForeground: "#DFE8ED",
+    muted: "#20313F",
+    mutedForeground: "#A6B6C2",
+    accent: "#173D32",
+    accentForeground: "#72E0B8",
+    destructive: "#FF7A7A",
+    destructiveSoft: "#381B1F",
+    border: "#2C3E4B",
+    warning: "#F2BF60",
+    warningSoft: "#332815",
+    blue: "#8DB8F2",
+    blueSoft: "#1B3450",
+    overlay: "rgba(0, 0, 0, 0.65)",
+    disabled: "#243544",
+    disabledForeground: "#93A5B5",
+  },
+};
+
+export type MediaItem = {
+  id: string;
+  mediaType: "image" | "video" | "document" | "audio";
+  downloadStatus: "stored" | "pending" | "failed";
+  failureReason?: "WHATSAPP_MEDIA_EXPIRED_UPSTREAM" | "NETWORK_TIMEOUT" | null;
+  url?: string;
+  thumbnailUrl?: string;
+  recoverUrl?: string;
+  durationLabel?: string;
+  fileName?: string;
+  sizeLabel?: string;
+};
+
+export type AssociationSuggestion = {
+  id: string;
+  sourceMessageId: string;
+  candidateMessageId: string;
+  reasonCode:
+    | "SAME_GROUP_SENDER_AND_TIME_ONLY_REQUIRES_REVIEW"
+    | "WHATSAPP_REPLY_REFERENCE_REQUIRES_REVIEW"
+    | "WHATSAPP_PRODUCT_NAME_REQUIRES_REVIEW";
+  secondsApart: number;
+  candidateText: string | null;
+  candidateMedia: MediaItem[];
+};
+
+export type DemoMessageGroup = {
+  id: string;
+  groupJid: string;
+  dateBucket: "اليوم" | "أمس" | "قبل 3 أسابيع";
+  timeLabel: string;
+  timestampOrder: number;
+  senderName: string;
+  senderRole: "merchant" | "customer" | "unknown";
+  bundleKind: "standalone" | "album" | "bundle";
+  messageCount: number;
+  replyToQuote?: string | null;
+  text: string;
+  media: MediaItem[];
+  associationSuggestion?: AssociationSuggestion | null;
+  extractionCoverage: "not_analyzed" | "current" | "changed" | "unknown";
+  extractedProductName?: string | null;
+  extractionJobStatus:
+    | "processing"
+    | "pending"
+    | "waiting_media"
+    | "waiting_association"
+    | "failed"
+    | null;
+  postId: string | null;
+  postStatus:
+    | "draft"
+    | "review"
+    | "approved"
+    | "scheduled"
+    | "published"
+    | "failed"
+    | null;
+  postPreviewTitle?: string | null;
+};
+
+export type DemoSyncGroup = {
+  groupJid: string;
+  groupName: string;
+  status: "complete" | "partial" | "running" | "failed" | "idle";
+  savedMessageCount: number;
+  importedCount: number;
+  skippedCount: number;
+  failedCount: number;
+  lastSyncedLabel: string;
+  lastError: string | null;
+  productAutoExtract: boolean;
+};
+
+export const POST_STATUS_AR: Record<
+  NonNullable<DemoMessageGroup["postStatus"]>,
+  string
+> = {
+  draft: "مسودة",
+  review: "بانتظار المراجعة",
+  approved: "معتمد",
+  scheduled: "مجدول للنشر",
+  published: "تم النشر",
+  failed: "تعذّر نشره",
+};
+
+export function describeAssociationReason(
+  suggestion: AssociationSuggestion,
+): string {
+  switch (suggestion.reasonCode) {
+    case "WHATSAPP_REPLY_REFERENCE_REQUIRES_REVIEW":
+      return "رد مباشر على نفس الرسالة داخل المجموعة";
+    case "WHATSAPP_PRODUCT_NAME_REQUIRES_REVIEW":
+      return "تطابق اسم المنتج بين الرسالتين خلال نفس الدفعة";
+    default:
+      return `أُرسلت من نفس المرسل بعد ${suggestion.secondsApart} ثوانٍ فقط`;
+  }
+}
+
+export function mediaHasExpired(item: MediaItem): boolean {
+  return (
+    item.downloadStatus === "failed" &&
+    item.failureReason === "WHATSAPP_MEDIA_EXPIRED_UPSTREAM"
+  );
+}
+
+export function mediaHasRetryableFailure(item: MediaItem): boolean {
+  return (
+    item.downloadStatus === "failed" &&
+    item.failureReason !== "WHATSAPP_MEDIA_EXPIRED_UPSTREAM"
+  );
+}
+
+export function createInitialGroups(): DemoSyncGroup[] {
+  return [
+    {
+      groupJid: "12036304111@g.us",
+      groupName: "عروض متجر النور — جملة",
+      status: "complete",
+      savedMessageCount: 86,
+      importedCount: 14,
+      skippedCount: 72,
+      failedCount: 0,
+      lastSyncedLabel: "منذ 5 دقائق",
+      lastError: null,
+      productAutoExtract: false,
+    },
+    {
+      groupJid: "12036304222@g.us",
+      groupName: "وصولات العطور والعود VIP",
+      status: "partial",
+      savedMessageCount: 56,
+      importedCount: 40,
+      skippedCount: 16,
+      failedCount: 0,
+      lastSyncedLabel: "منذ 24 دقيقة",
+      lastError:
+        "استورد الخادم جزءًا من السجل لأن المزامنة بلغت أقصى مدة مسموحة. المزامنة التالية تكمل من حيث توقفت.",
+      productAutoExtract: true,
+    },
+    {
+      groupJid: "12036304333@g.us",
+      groupName: "موسم العيد — قسم الأحذية",
+      status: "idle",
+      savedMessageCount: 0,
+      importedCount: 0,
+      skippedCount: 0,
+      failedCount: 0,
+      lastSyncedLabel: "لم تُزامن بعد",
+      lastError: null,
+      productAutoExtract: false,
+    },
+  ];
+}
+
+export function createInitialMessages(): DemoMessageGroup[] {
+  return [
+    // ── Group 1: عروض متجر النور — جملة ──
+    {
+      id: "msg-101",
+      groupJid: "12036304111@g.us",
+      dateBucket: "اليوم",
+      timeLabel: "02:15 م",
+      timestampOrder: 100,
+      senderName: "إدارة متجر النور",
+      senderRole: "merchant",
+      bundleKind: "album",
+      messageCount: 3,
+      replyToQuote: "وصلت الدفعة الجديدة من الساعات الكلاسيكية 2026",
+      text: "ساعة كاسيو ستانلس ستيل أصلية — متوفر اللون الفضي والأسود المطفي بعلبة إهداء كاملة.\nالسعر للجملة: 18,500 ريال · متوفر 14 قطعة والتوصيل مجاني داخل صنعاء.",
+      media: [
+        {
+          id: "m-101-1",
+          mediaType: "image",
+          downloadStatus: "stored",
+          url: "/demo-media/watch-silver.jpg",
+        },
+        {
+          id: "m-101-2",
+          mediaType: "image",
+          downloadStatus: "stored",
+          url: "/demo-media/watch-black.jpg",
+        },
+        {
+          id: "m-101-3",
+          mediaType: "video",
+          downloadStatus: "stored",
+          url: "/demo-media/watch-silver.jpg",
+          thumbnailUrl: "/demo-media/watch-black.jpg",
+          durationLabel: "0:24",
+        },
+      ],
+      associationSuggestion: null,
+      extractionCoverage: "not_analyzed",
+      extractionJobStatus: null,
+      postId: null,
+      postStatus: null,
+    },
+    {
+      id: "msg-102",
+      groupJid: "12036304111@g.us",
+      dateBucket: "اليوم",
+      timeLabel: "01:48 م",
+      timestampOrder: 95,
+      senderName: "إدارة متجر النور",
+      senderRole: "merchant",
+      bundleKind: "standalone",
+      messageCount: 1,
+      text: "دهن عود كمبودي معتّق درجة أولى — ثبات يتجاوز 12 ساعة.\nربع التولة: 12,000 ريال · نصف التولة: 22,000 ريال.",
+      media: [],
+      associationSuggestion: {
+        id: "sug-102",
+        sourceMessageId: "msg-102",
+        candidateMessageId: "msg-102-media",
+        reasonCode: "SAME_GROUP_SENDER_AND_TIME_ONLY_REQUIRES_REVIEW",
+        secondsApart: 4,
+        candidateText: "تصوير طبيعي للعبوة مع صندوق الإهداء المخملي",
+        candidateMedia: [
+          {
+            id: "m-102-1",
+            mediaType: "image",
+            downloadStatus: "stored",
+            url: "/demo-media/oud-perfume.jpg",
+          },
+          {
+            id: "m-102-2",
+            mediaType: "image",
+            downloadStatus: "stored",
+            url: "/demo-media/oud-box.jpg",
+          },
+        ],
+      },
+      extractionCoverage: "not_analyzed",
+      extractionJobStatus: null,
+      postId: null,
+      postStatus: null,
+    },
+    {
+      id: "msg-103",
+      groupJid: "12036304111@g.us",
+      dateBucket: "اليوم",
+      timeLabel: "12:30 م",
+      timestampOrder: 90,
+      senderName: "إدارة متجر النور",
+      senderRole: "merchant",
+      bundleKind: "album",
+      messageCount: 2,
+      text: "شنطة جلد طبيعي نسائية بلون جملي كلاسيكي مع قفل ذهبي وحزام كتف إضافي.\nالسعر: 26,000 ريال · الكمية محدودة (6 قطع فقط).",
+      media: [
+        {
+          id: "m-103-1",
+          mediaType: "image",
+          downloadStatus: "stored",
+          url: "/demo-media/leather-bag.jpg",
+        },
+        {
+          id: "m-103-2",
+          mediaType: "image",
+          downloadStatus: "failed",
+          failureReason: "NETWORK_TIMEOUT",
+          recoverUrl: "/demo-media/leather-bag.jpg",
+        },
+      ],
+      associationSuggestion: null,
+      extractionCoverage: "not_analyzed",
+      extractionJobStatus: null,
+      postId: null,
+      postStatus: null,
+    },
+    {
+      id: "msg-104",
+      groupJid: "12036304111@g.us",
+      dateBucket: "اليوم",
+      timeLabel: "11:12 ص",
+      timestampOrder: 85,
+      senderName: "إدارة متجر النور",
+      senderRole: "merchant",
+      bundleKind: "standalone",
+      messageCount: 1,
+      text: "قائمة أسعار الجملة المحدّثة لشهر نوفمبر مع تسجيل صوتي يوضح خصم الكميات للطلبات فوق 10 قطع.",
+      media: [
+        {
+          id: "m-104-1",
+          mediaType: "document",
+          downloadStatus: "stored",
+          fileName: "قائمة_أسعار_الجملة_نوفمبر.pdf",
+          sizeLabel: "1.4 MB",
+        },
+        {
+          id: "m-104-2",
+          mediaType: "audio",
+          downloadStatus: "stored",
+          durationLabel: "0:42",
+          fileName: "توضيح خصم الكميات",
+        },
+      ],
+      associationSuggestion: null,
+      extractionCoverage: "not_analyzed",
+      extractionJobStatus: null,
+      postId: null,
+      postStatus: null,
+    },
+    {
+      id: "msg-105",
+      groupJid: "12036304111@g.us",
+      dateBucket: "اليوم",
+      timeLabel: "10:05 ص",
+      timestampOrder: 80,
+      senderName: "خالد المنصوري",
+      senderRole: "customer",
+      bundleKind: "standalone",
+      messageCount: 1,
+      text: "السلام عليكم، هل يتوفر مقاس 42 من الحذاء الأبيض؟ وهل يوجد توصيل إلى تعز؟",
+      media: [],
+      associationSuggestion: null,
+      extractionCoverage: "not_analyzed",
+      extractionJobStatus: null,
+      postId: null,
+      postStatus: null,
+    },
+    {
+      id: "msg-106",
+      groupJid: "12036304111@g.us",
+      dateBucket: "أمس",
+      timeLabel: "08:40 م",
+      timestampOrder: 70,
+      senderName: "إدارة متجر النور",
+      senderRole: "merchant",
+      bundleKind: "bundle",
+      messageCount: 2,
+      text: "ساعة كاسيو ستانلس فضي — إصدار محدود مع ضمان سنة كاملة.\nالسعر: 19,000 ريال.",
+      media: [
+        {
+          id: "m-106-1",
+          mediaType: "image",
+          downloadStatus: "stored",
+          url: "/demo-media/watch-silver.jpg",
+        },
+      ],
+      associationSuggestion: null,
+      extractionCoverage: "current",
+      extractedProductName: "ساعة كاسيو ستانلس فضي — 19,000 ريال",
+      extractionJobStatus: null,
+      postId: null,
+      postStatus: null,
+    },
+    {
+      id: "msg-107",
+      groupJid: "12036304111@g.us",
+      dateBucket: "أمس",
+      timeLabel: "06:15 م",
+      timestampOrder: 65,
+      senderName: "إدارة متجر النور",
+      senderRole: "merchant",
+      bundleKind: "bundle",
+      messageCount: 3,
+      text: "باقة عطر العود الملكي مع صندوق مخملي أخضر زمردي — مناسب للهدايا.\nالسعر الخاص: 29,500 ريال.",
+      media: [
+        {
+          id: "m-107-1",
+          mediaType: "image",
+          downloadStatus: "stored",
+          url: "/demo-media/oud-perfume.jpg",
+        },
+        {
+          id: "m-107-2",
+          mediaType: "image",
+          downloadStatus: "stored",
+          url: "/demo-media/oud-box.jpg",
+        },
+      ],
+      associationSuggestion: null,
+      extractionCoverage: "changed",
+      extractedProductName: "باقة عطر العود الملكي",
+      extractionJobStatus: null,
+      postId: "post-442",
+      postStatus: "review",
+      postPreviewTitle: "عرض خاص: باقة عطر العود الملكي مع علبة الإهداء",
+    },
+    {
+      id: "msg-108",
+      groupJid: "12036304111@g.us",
+      dateBucket: "أمس",
+      timeLabel: "04:05 م",
+      timestampOrder: 60,
+      senderName: "إدارة متجر النور",
+      senderRole: "merchant",
+      bundleKind: "album",
+      messageCount: 2,
+      text: "حذاء رياضي جلد أبيض مريح للاستخدام اليومي — متوفر مقاسات 40 إلى 44.\nالسعر: 16,000 ريال.",
+      media: [
+        {
+          id: "m-108-1",
+          mediaType: "image",
+          downloadStatus: "pending",
+          recoverUrl: "/demo-media/sneakers-white.jpg",
+        },
+      ],
+      associationSuggestion: null,
+      extractionCoverage: "not_analyzed",
+      extractionJobStatus: "waiting_media",
+      postId: null,
+      postStatus: null,
+    },
+    {
+      id: "msg-109",
+      groupJid: "12036304111@g.us",
+      dateBucket: "قبل 3 أسابيع",
+      timeLabel: "03:20 م",
+      timestampOrder: 40,
+      senderName: "إدارة متجر النور",
+      senderRole: "merchant",
+      bundleKind: "album",
+      messageCount: 2,
+      text: "سنيكرز أبيض كلاسيكي — بقي 3 مقاسات فقط (41، 42، 43) بسعر تصفية 13,500 ريال.",
+      media: [
+        {
+          id: "m-109-1",
+          mediaType: "image",
+          downloadStatus: "stored",
+          url: "/demo-media/sneakers-white.jpg",
+        },
+        {
+          id: "m-109-2",
+          mediaType: "image",
+          downloadStatus: "failed",
+          failureReason: "WHATSAPP_MEDIA_EXPIRED_UPSTREAM",
+        },
+      ],
+      associationSuggestion: null,
+      extractionCoverage: "not_analyzed",
+      extractionJobStatus: null,
+      postId: null,
+      postStatus: null,
+    },
+
+    // ── Group 2: وصولات العطور والعود VIP ──
+    {
+      id: "msg-201",
+      groupJid: "12036304222@g.us",
+      dateBucket: "اليوم",
+      timeLabel: "01:10 م",
+      timestampOrder: 98,
+      senderName: "قسم العطور VIP",
+      senderRole: "merchant",
+      bundleKind: "bundle",
+      messageCount: 2,
+      text: "وصل حديثًا: طقم العود الملكي الزمردي 100 مل + علبة إهداء فاخرة.\nالسعر: 34,000 ريال · جاهز للشحن الفوري.",
+      media: [
+        {
+          id: "m-201-1",
+          mediaType: "image",
+          downloadStatus: "stored",
+          url: "/demo-media/oud-box.jpg",
+        },
+        {
+          id: "m-201-2",
+          mediaType: "image",
+          downloadStatus: "stored",
+          url: "/demo-media/oud-perfume.jpg",
+        },
+      ],
+      associationSuggestion: null,
+      extractionCoverage: "not_analyzed",
+      extractionJobStatus: "processing",
+      postId: null,
+      postStatus: null,
+    },
+    {
+      id: "msg-202",
+      groupJid: "12036304222@g.us",
+      dateBucket: "أمس",
+      timeLabel: "09:25 م",
+      timestampOrder: 75,
+      senderName: "قسم العطور VIP",
+      senderRole: "merchant",
+      bundleKind: "standalone",
+      messageCount: 1,
+      text: "تم اعتماد العرض الأسبوعي للعود الكمبودي بخصم 15% حتى نهاية الأسبوع.",
+      media: [],
+      associationSuggestion: {
+        id: "sug-202",
+        sourceMessageId: "msg-202",
+        candidateMessageId: "msg-202-img",
+        reasonCode: "WHATSAPP_REPLY_REFERENCE_REQUIRES_REVIEW",
+        secondsApart: 12,
+        candidateText: "صورة العرض المعتمدة للنشر",
+        candidateMedia: [
+          {
+            id: "m-202-1",
+            mediaType: "image",
+            downloadStatus: "stored",
+            url: "/demo-media/oud-perfume.jpg",
+          },
+        ],
+      },
+      extractionCoverage: "not_analyzed",
+      extractionJobStatus: null,
+      postId: null,
+      postStatus: null,
+    },
+  ];
+}
+
+export function createShoeGroupImportedMessages(): DemoMessageGroup[] {
+  return [
+    {
+      id: "msg-301",
+      groupJid: "12036304333@g.us",
+      dateBucket: "اليوم",
+      timeLabel: "الآن",
+      timestampOrder: 105,
+      senderName: "قسم الأحذية",
+      senderRole: "merchant",
+      bundleKind: "album",
+      messageCount: 2,
+      text: "تشكيلة العيد الجديدة — سنيكرز أبيض جلد طبيعي نعل مريح.\nالمقاسات: 40–45 · السعر: 17,500 ريال.",
+      media: [
+        {
+          id: "m-301-1",
+          mediaType: "image",
+          downloadStatus: "stored",
+          url: "/demo-media/sneakers-white.jpg",
+        },
+      ],
+      associationSuggestion: null,
+      extractionCoverage: "not_analyzed",
+      extractionJobStatus: null,
+      postId: null,
+      postStatus: null,
+    },
+  ];
+}

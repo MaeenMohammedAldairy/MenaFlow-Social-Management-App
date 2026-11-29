@@ -1,0 +1,3337 @@
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import {
+  AlertCircle,
+  ArrowRight,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
+  Clock3,
+  Eye,
+  FilePlus2,
+  FileText,
+  Filter,
+  Image as ImageIcon,
+  Layers,
+  Link2,
+  Loader2,
+  MessageCircle,
+  Moon,
+  MoreHorizontal,
+  Package,
+  Pause,
+  Play,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  Settings,
+  Sparkles,
+  Sun,
+  UserRound,
+  Volume2,
+  X,
+} from "lucide-react";
+import {
+  createInitialGroups,
+  createInitialMessages,
+  createShoeGroupImportedMessages,
+  describeAssociationReason,
+  mediaHasExpired,
+  mediaHasRetryableFailure,
+  MENA_COLORS,
+  POST_STATUS_AR,
+  type AssociationSuggestion,
+  type DemoMessageGroup,
+  type DemoSyncGroup,
+  type MediaItem,
+  type MenaColors,
+  type ThemeMode,
+} from "./_menaflowGroupSyncData";
+import { CurrentModalComparison } from "./_CurrentModalComparison";
+
+type FilterChipId = "all" | "actionable" | "media" | "processed" | "issues";
+type SenderFilterId = "all" | "merchant" | "customer";
+type SortOrder = "desc" | "asc";
+type ScreenView = "messages" | "sync-hub";
+type PreviewMode = "proposed" | "current";
+
+type ToastState = {
+  id: number;
+  message: string;
+  tone: "success" | "info" | "warning";
+  actionLabel?: string;
+  onAction?: () => void;
+};
+
+type LightboxState = {
+  images: Array<{ id: string; url: string }>;
+  index: number;
+  senderName: string;
+  caption: string;
+};
+
+type DetailSheetState =
+  | { kind: "review"; title: string; subtitle: string; queuedCount: number }
+  | { kind: "post"; title: string; statusLabel: string; body: string; mediaUrl?: string }
+  | { kind: "media"; media: MediaItem; senderName: string; caption: string };
+
+const BASE_PATH = import.meta.env.BASE_URL.replace(/\/$/, "");
+function assetUrl(path?: string): string | undefined {
+  if (!path) return undefined;
+  if (path.startsWith("http")) return path;
+  return `${BASE_PATH}${path}`;
+}
+
+export function WhatsAppGroupMessagesPreview() {
+  const [theme, setTheme] = useState<ThemeMode>("light");
+  const [previewMode, setPreviewMode] = useState<PreviewMode>("proposed");
+  const [screen, setScreen] = useState<ScreenView>("messages");
+
+  const [groups, setGroups] = useState<DemoSyncGroup[]>(createInitialGroups);
+  const [messages, setMessages] = useState<DemoMessageGroup[]>(createInitialMessages);
+  const [activeGroupJid, setActiveGroupJid] = useState<string>("12036304111@g.us");
+
+  // Messages screen state
+  const [searchQuery, setSearchQuery] = useState("");
+  const [filterChip, setFilterChip] = useState<FilterChipId>("all");
+  const [onlySuggestionsBanner, setOnlySuggestionsBanner] = useState(false);
+  const [senderFilter, setSenderFilter] = useState<SenderFilterId>("all");
+  const [sortOrder, setSortOrder] = useState<SortOrder>("desc");
+  const [filterSheetOpen, setFilterSheetOpen] = useState(false);
+  const [groupSwitcherOpen, setGroupSwitcherOpen] = useState(false);
+
+  // Multi-select state
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [aiQuotaRemaining, setAiQuotaRemaining] = useState(42);
+
+  // Card UI helpers
+  const [expandedTextIds, setExpandedTextIds] = useState<Set<string>>(() => new Set());
+  const [retryingMediaIds, setRetryingMediaIds] = useState<Set<string>>(() => new Set());
+  const [openCardMenuId, setOpenCardMenuId] = useState<string | null>(null);
+  const [manualRefreshing, setManualRefreshing] = useState(false);
+
+  // Live sync simulation state
+  const [liveSyncProgress, setLiveSyncProgress] = useState<{
+    groupJid: string;
+    imported: number;
+    skipped: number;
+  } | null>(null);
+  const syncTimersRef = useRef<number[]>([]);
+
+  // Sync Hub collapsible settings
+  const [settingsExpanded, setSettingsExpanded] = useState(false);
+  const [syncSettings, setSyncSettings] = useState({
+    autoSyncEnabled: true,
+    syncMessagesEnabled: true,
+    syncImagesEnabled: true,
+    syncVideosEnabled: true,
+    syncHistory: false,
+    historyLimit: "500",
+  });
+
+  // Overlays inside phone viewport (never nested native modals!)
+  const [lightbox, setLightbox] = useState<LightboxState | null>(null);
+  const [lightboxCaptionVisible, setLightboxCaptionVisible] = useState(true);
+  const [detailSheet, setDetailSheet] = useState<DetailSheetState | null>(null);
+  const [toast, setToast] = useState<ToastState | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const [playingAudioId, setPlayingAudioId] = useState<string | null>(null);
+
+  const colors = MENA_COLORS[theme];
+  const activeGroup = useMemo(
+    () => groups.find((g) => g.groupJid === activeGroupJid) ?? groups[0],
+    [groups, activeGroupJid],
+  );
+
+  useEffect(() => {
+    return () => {
+      syncTimersRef.current.forEach((id) => window.clearTimeout(id));
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    };
+  }, []);
+
+  const showToast = (next: Omit<ToastState, "id">) => {
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    setToast({ ...next, id: Date.now() });
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast(null);
+    }, 5200);
+  };
+
+  const resetDemo = () => {
+    syncTimersRef.current.forEach((id) => window.clearTimeout(id));
+    syncTimersRef.current = [];
+    setGroups(createInitialGroups());
+    setMessages(createInitialMessages());
+    setActiveGroupJid("12036304111@g.us");
+    setSearchQuery("");
+    setFilterChip("all");
+    setOnlySuggestionsBanner(false);
+    setSenderFilter("all");
+    setSortOrder("desc");
+    setSelectMode(false);
+    setSelectedIds(new Set());
+    setAiQuotaRemaining(42);
+    setRetryingMediaIds(new Set());
+    setOpenCardMenuId(null);
+    setLiveSyncProgress(null);
+    setLightbox(null);
+    setDetailSheet(null);
+    setPlayingAudioId(null);
+    setPreviewMode("proposed");
+    showToast({ message: "تمت إعادة ضبط بيانات المعاينة التفاعلية", tone: "info" });
+  };
+
+  const switchToGroup = (jid: string) => {
+    setActiveGroupJid(jid);
+    // Fixes real bug in current modal: filters/search/selection reset cleanly per group
+    setFilterChip("all");
+    setOnlySuggestionsBanner(false);
+    setSearchQuery("");
+    setSenderFilter("all");
+    setSelectMode(false);
+    setSelectedIds(new Set());
+    setOpenCardMenuId(null);
+    setGroupSwitcherOpen(false);
+    setScreen("messages");
+  };
+
+  const groupMessages = useMemo(
+    () => messages.filter((m) => m.groupJid === activeGroup.groupJid),
+    [messages, activeGroup.groupJid],
+  );
+
+  // Accurate category membership helpers
+  const isActionableMessage = (m: DemoMessageGroup) => {
+    if (m.associationSuggestion) return true;
+    const isEligible =
+      m.senderRole === "merchant" &&
+      !m.postId &&
+      !m.extractionJobStatus &&
+      m.extractionCoverage !== "current" &&
+      Boolean(m.text.trim() || m.media.some((item) => item.mediaType === "image"));
+    return isEligible || m.extractionCoverage === "changed";
+  };
+
+  // FIXED logic: ONLY true media items (never text-only messages!)
+  const hasRealMedia = (m: DemoMessageGroup) =>
+    m.media.length > 0 || Boolean(m.associationSuggestion?.candidateMedia.length);
+
+  const isProcessedMessage = (m: DemoMessageGroup) =>
+    Boolean(
+      m.postId ||
+        m.extractionCoverage === "current" ||
+        m.extractionJobStatus === "pending" ||
+        m.extractionJobStatus === "processing",
+    );
+
+  const hasMediaIssue = (m: DemoMessageGroup) =>
+    m.media.some((item) => item.downloadStatus === "failed");
+
+  const pendingSuggestionsCount = useMemo(
+    () => groupMessages.filter((m) => Boolean(m.associationSuggestion)).length,
+    [groupMessages],
+  );
+
+  const chipCounts = useMemo(
+    () => ({
+      all: groupMessages.length,
+      actionable: groupMessages.filter(isActionableMessage).length,
+      media: groupMessages.filter(hasRealMedia).length,
+      processed: groupMessages.filter(isProcessedMessage).length,
+      issues: groupMessages.filter(hasMediaIssue).length,
+    }),
+    [groupMessages],
+  );
+
+  const visibleMessages = useMemo(() => {
+    const q = searchQuery.trim().toLocaleLowerCase("ar");
+    const list = groupMessages.filter((m) => {
+      if (onlySuggestionsBanner && !m.associationSuggestion) return false;
+      if (senderFilter !== "all" && m.senderRole !== senderFilter) return false;
+      if (filterChip === "actionable" && !isActionableMessage(m)) return false;
+      if (filterChip === "media" && !hasRealMedia(m)) return false;
+      if (filterChip === "processed" && !isProcessedMessage(m)) return false;
+      if (filterChip === "issues" && !hasMediaIssue(m)) return false;
+      if (q) {
+        const haystack = `${m.text} ${m.senderName} ${
+          m.extractedProductName ?? ""
+        } ${m.associationSuggestion?.candidateText ?? ""}`.toLocaleLowerCase("ar");
+        if (!haystack.includes(q)) return false;
+      }
+      return true;
+    });
+    return [...list].sort((a, b) =>
+      sortOrder === "desc"
+        ? b.timestampOrder - a.timestampOrder
+        : a.timestampOrder - b.timestampOrder,
+    );
+  }, [
+    groupMessages,
+    onlySuggestionsBanner,
+    senderFilter,
+    filterChip,
+    searchQuery,
+    sortOrder,
+  ]);
+
+  // Group messages by date bucket for WhatsApp-style date dividers
+  const groupedByDate = useMemo(() => {
+    const sections: Array<{ bucket: string; items: DemoMessageGroup[] }> = [];
+    for (const item of visibleMessages) {
+      const last = sections[sections.length - 1];
+      if (last && last.bucket === item.dateBucket) {
+        last.items.push(item);
+      } else {
+        sections.push({ bucket: item.dateBucket, items: [item] });
+      }
+    }
+    return sections;
+  }, [visibleMessages]);
+
+  const activeAdvancedFilterCount =
+    (senderFilter !== "all" ? 1 : 0) + (sortOrder !== "desc" ? 1 : 0);
+
+  // ── Interactive Actions ──────────────────────────────────────────────────
+
+  const handleQueueSingle = (msg: DemoMessageGroup, isReanalyze = false) => {
+    setOpenCardMenuId(null);
+    setMessages((prev) =>
+      prev.map((item) =>
+        item.id === msg.id
+          ? {
+              ...item,
+              extractionJobStatus: "pending",
+              extractionCoverage: isReanalyze ? "not_analyzed" : item.extractionCoverage,
+            }
+          : item,
+      ),
+    );
+    setAiQuotaRemaining((q) => Math.max(0, q - 1));
+
+    // Stay in flow! Show snackbar with optional deep-link button
+    showToast({
+      message: isReanalyze
+        ? "أُرسلت لإعادة التحليل — يمكنك متابعة التصفح هنا"
+        : "أُضيفت إلى مراجعة المنتجات دون إغلاق الشاشة",
+      tone: "success",
+      actionLabel: "فتح المراجعة ←",
+      onAction: () =>
+        setDetailSheet({
+          kind: "review",
+          title: "طابور مراجعة المنتجات",
+          subtitle: `تمت إضافة رسالة «${msg.senderName}» إلى طابور الاستخراج بنجاح.`,
+          queuedCount: 1,
+        }),
+    });
+
+    // Simulate background completion cleanly after 3.2s
+    const timer = window.setTimeout(() => {
+      setMessages((prev) =>
+        prev.map((item) => {
+          if (item.id !== msg.id || item.extractionJobStatus !== "pending") return item;
+          const shortTitle =
+            item.text.split("\n")[0]?.slice(0, 44) || "منتج مستخرج من المجموعة";
+          return {
+            ...item,
+            extractionJobStatus: null,
+            extractionCoverage: "current",
+            extractedProductName: item.extractedProductName ?? shortTitle,
+          };
+        }),
+      );
+    }, 3200);
+    syncTimersRef.current.push(timer);
+  };
+
+  const handleBatchQueue = () => {
+    const ids = [...selectedIds];
+    if (ids.length === 0) return;
+    setMessages((prev) =>
+      prev.map((item) =>
+        selectedIds.has(item.id)
+          ? { ...item, extractionJobStatus: "pending" }
+          : item,
+      ),
+    );
+    setAiQuotaRemaining((q) => Math.max(0, q - ids.length));
+    setSelectedIds(new Set());
+    setSelectMode(false);
+    showToast({
+      message: `تم إرسال ${ids.length} رسائل دفعة واحدة لمراجعة المنتجات`,
+      tone: "success",
+      actionLabel: "فتح المراجعة ←",
+      onAction: () =>
+        setDetailSheet({
+          kind: "review",
+          title: "طابور مراجعة المنتجات",
+          subtitle: `تتم معالجة ${ids.length} منتجات جديدة في الخلفية الآن.`,
+          queuedCount: ids.length,
+        }),
+    });
+  };
+
+  const handleAssociationDecision = (
+    msg: DemoMessageGroup,
+    decision: "accepted" | "rejected",
+  ) => {
+    const suggestion = msg.associationSuggestion;
+    if (!suggestion) return;
+    const snapshot = msg;
+
+    setMessages((prev) =>
+      prev.map((item) => {
+        if (item.id !== msg.id) return item;
+        if (decision === "rejected") {
+          return { ...item, associationSuggestion: null };
+        }
+        const mergedText = suggestion.candidateText
+          ? `${item.text}\n${suggestion.candidateText}`
+          : item.text;
+        return {
+          ...item,
+          bundleKind: "bundle",
+          messageCount: item.messageCount + 1,
+          text: mergedText,
+          media: [...item.media, ...suggestion.candidateMedia],
+          associationSuggestion: null,
+          extractionCoverage:
+            item.extractionCoverage === "current"
+              ? "changed"
+              : item.extractionCoverage,
+        };
+      }),
+    );
+
+    if (onlySuggestionsBanner && pendingSuggestionsCount <= 1) {
+      setOnlySuggestionsBanner(false);
+    }
+
+    showToast({
+      message:
+        decision === "accepted"
+          ? "تم دمج الرسالتين كحزمة منتج واحدة"
+          : "تم رفض الربط وإبقاء الرسالتين منفصلتين",
+      tone: decision === "accepted" ? "success" : "info",
+      actionLabel: "تراجع",
+      onAction: () => {
+        setMessages((prev) =>
+          prev.map((item) => (item.id === snapshot.id ? snapshot : item)),
+        );
+        showToast({ message: "تم التراجع عن القرار", tone: "info" });
+      },
+    });
+  };
+
+  const handleRetryFailedMedia = (msgId: string, mediaId: string) => {
+    setRetryingMediaIds((prev) => new Set(prev).add(mediaId));
+    const timer = window.setTimeout(() => {
+      setMessages((prev) =>
+        prev.map((item) => {
+          if (item.id !== msgId) return item;
+          return {
+            ...item,
+            media: item.media.map((m) =>
+              m.id === mediaId
+                ? {
+                    ...m,
+                    downloadStatus: "stored",
+                    failureReason: null,
+                    url: m.recoverUrl ?? "/demo-media/leather-bag.jpg",
+                  }
+                : m,
+            ),
+          };
+        }),
+      );
+      setRetryingMediaIds((prev) => {
+        const next = new Set(prev);
+        next.delete(mediaId);
+        return next;
+      });
+      showToast({
+        message: "تم تحميل الوسيط بنجاح — الحزمة مكتملة الآن",
+        tone: "success",
+      });
+    }, 1100);
+    syncTimersRef.current.push(timer);
+  };
+
+  const handleManualRefresh = () => {
+    if (manualRefreshing) return;
+    setManualRefreshing(true);
+    const timer = window.setTimeout(() => {
+      setManualRefreshing(false);
+      showToast({ message: "تم تحديث رسائل المجموعة", tone: "info" });
+    }, 650);
+    syncTimersRef.current.push(timer);
+  };
+
+  const triggerLiveSync = (targetGroupJid?: string) => {
+    const jid = targetGroupJid ?? activeGroup.groupJid;
+    if (liveSyncProgress) return;
+
+    setGroups((prev) =>
+      prev.map((g) =>
+        g.groupJid === jid ? { ...g, status: "running", lastError: null } : g,
+      ),
+    );
+    setLiveSyncProgress({ groupJid: jid, imported: 1, skipped: 3 });
+
+    const t1 = window.setTimeout(() => {
+      setLiveSyncProgress({ groupJid: jid, imported: 4, skipped: 9 });
+      // Resolve pending sneaker media silently without blocking UI!
+      setMessages((prev) =>
+        prev.map((item) =>
+          item.id === "msg-108"
+            ? {
+                ...item,
+                extractionJobStatus: null,
+                media: item.media.map((m) =>
+                  m.downloadStatus === "pending"
+                    ? {
+                        ...m,
+                        downloadStatus: "stored",
+                        url: m.recoverUrl ?? "/demo-media/sneakers-white.jpg",
+                      }
+                    : m,
+                ),
+              }
+            : item,
+        ),
+      );
+    }, 1100);
+
+    const t2 = window.setTimeout(() => {
+      setLiveSyncProgress(null);
+      setGroups((prev) =>
+        prev.map((g) => {
+          if (g.groupJid !== jid) return g;
+          const added = g.savedMessageCount === 0 ? 12 : 3;
+          return {
+            ...g,
+            status: "complete",
+            savedMessageCount: g.savedMessageCount + added,
+            importedCount: added,
+            skippedCount: 11,
+            lastSyncedLabel: "الآن",
+            lastError: null,
+          };
+        }),
+      );
+      if (jid === "12036304333@g.us") {
+        setMessages((prev) =>
+          prev.some((m) => m.groupJid === jid)
+            ? prev
+            : [...createShoeGroupImportedMessages(), ...prev],
+        );
+      } else if (jid === "12036304111@g.us") {
+        setMessages((prev) => {
+          if (prev.some((m) => m.id === "msg-live-new")) return prev;
+          return [
+            {
+              id: "msg-live-new",
+              groupJid: jid,
+              dateBucket: "اليوم",
+              timeLabel: "الآن",
+              timestampOrder: 110,
+              senderName: "إدارة متجر النور",
+              senderRole: "merchant",
+              bundleKind: "standalone",
+              messageCount: 1,
+              text: "وصلت الآن: ساعة كاسيو أسود مطفي بإصدار جديد — السعر 19,500 ريال · جاهزة للطلب.",
+              media: [
+                {
+                  id: "m-live-1",
+                  mediaType: "image",
+                  downloadStatus: "stored",
+                  url: "/demo-media/watch-black.jpg",
+                },
+              ],
+              associationSuggestion: null,
+              extractionCoverage: "not_analyzed",
+              extractionJobStatus: null,
+              postId: null,
+              postStatus: null,
+            },
+            ...prev,
+          ];
+        });
+      }
+      showToast({
+        message: "اكتملت المزامنة — تم استيراد رسائل جديدة وتحديث الوسائط",
+        tone: "success",
+      });
+    }, 2300);
+
+    syncTimersRef.current.push(t1, t2);
+  };
+
+  const toggleSelectMessage = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const openLightboxForMessage = (msg: DemoMessageGroup, startMediaId: string, extraImages?: MediaItem[]) => {
+    const sourceList = extraImages ?? msg.media;
+    const storedImages = sourceList
+      .filter((m) => m.downloadStatus === "stored" && m.mediaType === "image" && m.url)
+      .map((m) => ({ id: m.id, url: assetUrl(m.url)! }));
+    if (storedImages.length === 0) return;
+    const startIndex = Math.max(
+      0,
+      storedImages.findIndex((img) => img.id === startMediaId),
+    );
+    setLightboxCaptionVisible(true);
+    setLightbox({
+      images: storedImages,
+      index: startIndex,
+      senderName: msg.senderName,
+      caption: msg.text,
+    });
+  };
+
+  const totalSavedAcrossGroups = groups.reduce((acc, g) => acc + g.savedMessageCount, 0);
+
+  return (
+    <div
+      dir="rtl"
+      className="min-h-screen w-full transition-colors duration-200"
+      style={{
+        fontFamily: "'Cairo', system-ui, -apple-system, sans-serif",
+        backgroundColor: theme === "dark" ? "#070E16" : "#E9EFECE0",
+        color: colors.foreground,
+      }}
+    >
+      {/* Top Studio Control Header */}
+      <div
+        className="sticky top-0 z-30 border-b backdrop-blur-md"
+        style={{
+          backgroundColor:
+            theme === "dark" ? "rgba(13,23,34,0.9)" : "rgba(255,255,255,0.9)",
+          borderColor: colors.border,
+        }}
+      >
+        <div className="max-w-6xl mx-auto px-4 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2.5">
+            <div
+              className="w-8 h-8 rounded-[10px] flex items-center justify-center font-extrabold text-sm shrink-0"
+              style={{
+                backgroundColor: colors.primary,
+                color: colors.primaryForeground,
+              }}
+            >
+              M
+            </div>
+            <div>
+              <div className="text-[14px] font-extrabold leading-tight">
+                MenaFlow — معاينة تفاعلية لرسائل مزامنة المجموعات
+              </div>
+              <div
+                className="text-[11.5px]"
+                style={{ color: colors.mutedForeground }}
+              >
+                جرّب دمج الاقتراحات، إعادة تحميل الوسائط الفاشلة، التحديد المتعدد، والمقارنة مع الوضع الحالي
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Proposed vs Current Toggle */}
+            <div
+              className="inline-flex rounded-xl p-0.5 border"
+              style={{
+                backgroundColor: colors.secondary,
+                borderColor: colors.border,
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => setPreviewMode("proposed")}
+                className="px-3 py-1.5 rounded-[10px] text-[12px] font-bold transition-all cursor-pointer"
+                style={{
+                  backgroundColor:
+                    previewMode === "proposed" ? colors.primary : "transparent",
+                  color:
+                    previewMode === "proposed"
+                      ? colors.primaryForeground
+                      : colors.mutedForeground,
+                }}
+              >
+                التصميم المقترح
+              </button>
+              <button
+                type="button"
+                onClick={() => setPreviewMode("current")}
+                className="px-3 py-1.5 rounded-[10px] text-[12px] font-bold transition-all cursor-pointer"
+                style={{
+                  backgroundColor:
+                    previewMode === "current" ? colors.destructive : "transparent",
+                  color:
+                    previewMode === "current"
+                      ? "#FFFFFF"
+                      : colors.mutedForeground,
+                }}
+              >
+                الوضع الحالي (للمقارنة)
+              </button>
+            </div>
+
+            {previewMode === "proposed" && (
+              <div
+                className="inline-flex rounded-xl p-0.5 border"
+                style={{
+                  backgroundColor: colors.secondary,
+                  borderColor: colors.border,
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={() => setScreen("sync-hub")}
+                  className="px-2.5 py-1.5 rounded-[10px] text-[12px] font-bold cursor-pointer"
+                  style={{
+                    backgroundColor:
+                      screen === "sync-hub" ? colors.card : "transparent",
+                    color:
+                      screen === "sync-hub"
+                        ? colors.primary
+                        : colors.mutedForeground,
+                  }}
+                >
+                  1. مدخل المزامنة
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setScreen("messages")}
+                  className="px-2.5 py-1.5 rounded-[10px] text-[12px] font-bold cursor-pointer"
+                  style={{
+                    backgroundColor:
+                      screen === "messages" ? colors.card : "transparent",
+                    color:
+                      screen === "messages"
+                        ? colors.primary
+                        : colors.mutedForeground,
+                  }}
+                >
+                  2. رسائل المجموعة
+                </button>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => triggerLiveSync()}
+              disabled={Boolean(liveSyncProgress)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[12px] font-bold border cursor-pointer disabled:opacity-50"
+              style={{
+                backgroundColor: colors.accent,
+                borderColor: colors.primary,
+                color: colors.accentForeground,
+              }}
+            >
+              <RefreshCw
+                size={13}
+                className={liveSyncProgress ? "animate-spin" : ""}
+              />
+              <span>محاكاة مزامنة حيّة</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setTheme((t) => (t === "light" ? "dark" : "light"))}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-[12px] font-bold border cursor-pointer"
+              style={{
+                backgroundColor: colors.card,
+                borderColor: colors.border,
+                color: colors.foreground,
+              }}
+              title="تبديل المظهر النهاري / الليلي"
+            >
+              {theme === "light" ? <Moon size={14} /> : <Sun size={14} />}
+              <span>{theme === "light" ? "داكن" : "نهاري"}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={resetDemo}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[12px] font-bold border cursor-pointer"
+              style={{
+                backgroundColor: colors.card,
+                borderColor: colors.border,
+                color: colors.mutedForeground,
+              }}
+              title="إعادة ضبط النموذج"
+            >
+              <RotateCcw size={13} />
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Main Content Area: Interactive Mobile Viewport + Highlights Guide */}
+      <div className="max-w-6xl mx-auto px-4 py-6 flex flex-col lg:flex-row items-start justify-center gap-7">
+        {/* Realistic Mobile Device Frame */}
+        <div className="w-full max-w-[420px] mx-auto lg:mx-0 shrink-0">
+          <div
+            className="relative w-full rounded-[38px] p-[9px] shadow-2xl border"
+            style={{
+              backgroundColor: theme === "dark" ? "#050A10" : "#182836",
+              borderColor: theme === "dark" ? "#263848" : "#2D4253",
+            }}
+          >
+            {/* Inner Phone Screen */}
+            <div
+              className="relative w-full rounded-[30px] overflow-hidden flex flex-col"
+              style={{
+                backgroundColor: colors.background,
+                height: "min(820px, calc(100vh - 118px))",
+                minHeight: 620,
+              }}
+            >
+              {/* Status Bar */}
+              <div
+                className="px-5 pt-2.5 pb-1.5 flex items-center justify-between text-[11px] font-bold select-none shrink-0"
+                style={{
+                  backgroundColor: colors.card,
+                  color: colors.foreground,
+                }}
+              >
+                <span>09:41</span>
+                <div
+                  className="w-20 h-4 rounded-full"
+                  style={{
+                    backgroundColor: theme === "dark" ? "#070E16" : "#152B3B",
+                  }}
+                />
+                <span className="flex items-center gap-1 text-[10.5px]">
+                  <span>5G</span>
+                  <span>100%</span>
+                </span>
+              </div>
+
+              {/* Screen Body */}
+              {previewMode === "current" ? (
+                <CurrentModalComparison
+                  colors={colors}
+                  groupName={activeGroup.groupName}
+                  messages={groupMessages}
+                  onSwitchToProposed={() => setPreviewMode("proposed")}
+                />
+              ) : screen === "sync-hub" ? (
+                <SyncHubScreen
+                  colors={colors}
+                  groups={groups}
+                  messages={messages}
+                  totalSaved={totalSavedAcrossGroups}
+                  liveSyncProgress={liveSyncProgress}
+                  settingsExpanded={settingsExpanded}
+                  onToggleSettingsExpanded={() => setSettingsExpanded((v) => !v)}
+                  syncSettings={syncSettings}
+                  onUpdateSyncSetting={(k, v) =>
+                    setSyncSettings((prev) => ({ ...prev, [k]: v }))
+                  }
+                  onOpenGroup={switchToGroup}
+                  onRunSync={triggerLiveSync}
+                />
+              ) : (
+                <div className="flex-1 flex flex-col min-h-0 relative">
+                  {/* Sticky Proposed Group Messages Header */}
+                  <div
+                    className="px-3.5 pt-2 pb-2.5 border-b shrink-0 flex flex-col gap-2"
+                    style={{
+                      backgroundColor: colors.card,
+                      borderColor: colors.border,
+                    }}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      {/* Right side (RTL start): Back + Group Switcher */}
+                      <div className="flex items-center gap-2 min-w-0 flex-1">
+                        <button
+                          type="button"
+                          onClick={() => setScreen("sync-hub")}
+                          aria-label="العودة إلى سجل المجموعات"
+                          className="w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 cursor-pointer"
+                          style={{
+                            backgroundColor: colors.accent,
+                            borderColor: colors.border,
+                            color: colors.primary,
+                          }}
+                        >
+                          <ArrowRight size={17} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setGroupSwitcherOpen(true)}
+                          className="min-w-0 flex-1 text-right flex items-center gap-1.5 py-1 px-1.5 rounded-xl hover:opacity-85 cursor-pointer"
+                        >
+                          <span
+                            className="text-[15px] font-extrabold truncate"
+                            style={{ color: colors.foreground }}
+                          >
+                            {activeGroup.groupName}
+                          </span>
+                          <ChevronDown
+                            size={16}
+                            className="shrink-0"
+                            style={{ color: colors.primary }}
+                          />
+                        </button>
+                      </div>
+
+                      {/* Left side (RTL end): Multi-select + Manual Refresh */}
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectMode((v) => !v);
+                            setSelectedIds(new Set());
+                          }}
+                          className="h-9 px-2.5 rounded-xl border text-[12px] font-bold cursor-pointer"
+                          style={{
+                            backgroundColor: selectMode
+                              ? colors.primary
+                              : colors.secondary,
+                            borderColor: selectMode ? colors.primary : colors.border,
+                            color: selectMode
+                              ? colors.primaryForeground
+                              : colors.foreground,
+                          }}
+                        >
+                          {selectMode ? "إلغاء" : "تحديد"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleManualRefresh}
+                          disabled={manualRefreshing}
+                          aria-label="تحديث الرسائل"
+                          className="w-9 h-9 rounded-xl border flex items-center justify-center cursor-pointer"
+                          style={{
+                            backgroundColor: colors.background,
+                            borderColor: colors.border,
+                            color: colors.primary,
+                          }}
+                        >
+                          <RefreshCw
+                            size={15}
+                            className={manualRefreshing ? "animate-spin" : ""}
+                          />
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Live Group Status Strip */}
+                    {liveSyncProgress?.groupJid === activeGroup.groupJid ? (
+                      <div
+                        className="rounded-xl px-3 py-2 flex items-center justify-between gap-2 border"
+                        style={{
+                          backgroundColor: colors.accent,
+                          borderColor: colors.primary,
+                        }}
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <Loader2
+                            size={14}
+                            className="animate-spin shrink-0"
+                            style={{ color: colors.primary }}
+                          />
+                          <span
+                            className="text-[12px] font-bold truncate"
+                            style={{ color: colors.accentForeground }}
+                          >
+                            جارٍ المزامنة… استُورد {liveSyncProgress.imported} · تخطّى{" "}
+                            {liveSyncProgress.skipped}
+                          </span>
+                        </div>
+                        <span
+                          className="text-[11px] font-bold shrink-0"
+                          style={{ color: colors.primary }}
+                        >
+                          مباشر
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="flex items-center justify-between gap-2 text-[11.5px]">
+                        <div
+                          className="flex items-center gap-1.5 flex-wrap min-w-0"
+                          style={{ color: colors.mutedForeground }}
+                        >
+                          <span
+                            className="w-2 h-2 rounded-full shrink-0"
+                            style={{
+                              backgroundColor:
+                                activeGroup.status === "complete"
+                                  ? colors.primary
+                                  : activeGroup.status === "partial"
+                                    ? colors.warning
+                                    : colors.mutedForeground,
+                            }}
+                          />
+                          <span>{activeGroup.lastSyncedLabel}</span>
+                          <span>·</span>
+                          <span>{activeGroup.savedMessageCount} رسالة</span>
+                          <span>·</span>
+                          <span
+                            className="font-bold"
+                            style={{
+                              color: activeGroup.productAutoExtract
+                                ? colors.primary
+                                : colors.mutedForeground,
+                            }}
+                          >
+                            {activeGroup.productAutoExtract
+                              ? "تحليل تلقائي"
+                              : "تحليل يدوي"}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => triggerLiveSync(activeGroup.groupJid)}
+                          className="text-[11.5px] font-extrabold shrink-0 cursor-pointer hover:underline"
+                          style={{ color: colors.primary }}
+                        >
+                          مزامنة
+                        </button>
+                      </div>
+                    )}
+
+                    {/* Search + FilterBar (matches MenaFlow FilterBar.tsx) */}
+                    <div className="flex items-center gap-2">
+                      <div
+                        className="flex-1 h-10 rounded-[13px] border px-2.5 flex items-center gap-1.5"
+                        style={{
+                          backgroundColor: colors.background,
+                          borderColor: colors.border,
+                        }}
+                      >
+                        <Search
+                          size={15}
+                          className="shrink-0"
+                          style={{ color: colors.mutedForeground }}
+                        />
+                        <input
+                          type="text"
+                          value={searchQuery}
+                          onChange={(e) => setSearchQuery(e.target.value)}
+                          placeholder="ابحث في النص أو المرسل…"
+                          className="w-full bg-transparent outline-none text-[12.5px] font-medium"
+                          style={{ color: colors.foreground }}
+                        />
+                        {searchQuery && (
+                          <button
+                            type="button"
+                            onClick={() => setSearchQuery("")}
+                            className="p-0.5 cursor-pointer"
+                            style={{ color: colors.mutedForeground }}
+                          >
+                            <X size={14} />
+                          </button>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setFilterSheetOpen(true)}
+                        className="h-10 px-3 rounded-[13px] border flex items-center gap-1.5 text-[12.5px] font-bold shrink-0 cursor-pointer"
+                        style={{
+                          backgroundColor:
+                            activeAdvancedFilterCount > 0
+                              ? colors.accent
+                              : colors.card,
+                          borderColor:
+                            activeAdvancedFilterCount > 0
+                              ? colors.primary
+                              : colors.border,
+                          color: colors.foreground,
+                        }}
+                      >
+                        <Filter
+                          size={14}
+                          style={{
+                            color:
+                              activeAdvancedFilterCount > 0
+                                ? colors.primary
+                                : colors.mutedForeground,
+                          }}
+                        />
+                        <span>تصفية</span>
+                        {activeAdvancedFilterCount > 0 && (
+                          <span
+                            className="w-4 h-4 rounded-full text-[10.5px] font-extrabold flex items-center justify-center"
+                            style={{
+                              backgroundColor: colors.primary,
+                              color: colors.primaryForeground,
+                            }}
+                          >
+                            {activeAdvancedFilterCount}
+                          </span>
+                        )}
+                      </button>
+                    </div>
+
+                    {/* Horizontal Server-Style Filter Chips with Real Live Counts */}
+                    <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
+                      {(
+                        [
+                          { id: "all", label: "الكل", count: chipCounts.all },
+                          {
+                            id: "actionable",
+                            label: "تحتاج قرار",
+                            count: chipCounts.actionable,
+                          },
+                          {
+                            id: "media",
+                            label: "ذات وسائط",
+                            count: chipCounts.media,
+                          },
+                          {
+                            id: "processed",
+                            label: "محوّلة",
+                            count: chipCounts.processed,
+                          },
+                          {
+                            id: "issues",
+                            label: "مشاكل وسائط",
+                            count: chipCounts.issues,
+                          },
+                        ] as const
+                      ).map((chip) => {
+                        const selected = !onlySuggestionsBanner && filterChip === chip.id;
+                        return (
+                          <button
+                            key={chip.id}
+                            type="button"
+                            onClick={() => {
+                              setOnlySuggestionsBanner(false);
+                              setFilterChip(chip.id);
+                            }}
+                            className="h-8 px-2.5 rounded-full text-[11.5px] font-bold flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer"
+                            style={{
+                              backgroundColor: selected
+                                ? colors.primary
+                                : colors.secondary,
+                              color: selected
+                                ? colors.primaryForeground
+                                : colors.mutedForeground,
+                            }}
+                          >
+                            <span>{chip.label}</span>
+                            <span
+                              className="px-1.5 py-0.5 rounded-full text-[10.5px] font-extrabold"
+                              style={{
+                                backgroundColor: selected
+                                  ? "rgba(255,255,255,0.22)"
+                                  : colors.card,
+                                color: selected
+                                  ? colors.primaryForeground
+                                  : colors.foreground,
+                              }}
+                            >
+                              {chip.count}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Scrollable Feed */}
+                  <div className="flex-1 overflow-y-auto px-3 py-3 flex flex-col gap-3">
+                    {/* Pending Associations Quick-Review Banner */}
+                    {pendingSuggestionsCount > 0 && (
+                      <div
+                        className="rounded-2xl px-3 py-2.5 border flex items-center justify-between gap-2"
+                        style={{
+                          backgroundColor: colors.warningSoft,
+                          borderColor:
+                            theme === "dark" ? "#5A441F" : "#F3D39A",
+                        }}
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <Link2
+                            size={15}
+                            className="shrink-0"
+                            style={{ color: colors.warning }}
+                          />
+                          <span
+                            className="text-[12px] font-bold truncate"
+                            style={{ color: colors.foreground }}
+                          >
+                            {pendingSuggestionsCount === 1
+                              ? "اقتراح ربط واحد يحتاج قرارك"
+                              : `${pendingSuggestionsCount} اقتراحات ربط تحتاج قرارك`}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setOnlySuggestionsBanner((v) => !v)}
+                          className="text-[11.5px] font-extrabold px-2.5 py-1 rounded-lg shrink-0 cursor-pointer"
+                          style={{
+                            backgroundColor: onlySuggestionsBanner
+                              ? colors.warning
+                              : colors.card,
+                            color: onlySuggestionsBanner
+                              ? "#FFFFFF"
+                              : colors.warning,
+                          }}
+                        >
+                          {onlySuggestionsBanner ? "عرض الكل" : "عرضها فقط"}
+                        </button>
+                      </div>
+                    )}
+
+                    {/* Partial Sync Notice inside group if applicable */}
+                    {activeGroup.status === "partial" && (
+                      <div
+                        className="rounded-2xl px-3 py-2.5 border flex items-center justify-between gap-2"
+                        style={{
+                          backgroundColor: colors.card,
+                          borderColor: colors.border,
+                        }}
+                      >
+                        <span
+                          className="text-[11.5px] leading-relaxed"
+                          style={{ color: colors.mutedForeground }}
+                        >
+                          اكتملت المزامنة جزئيًا — استُورد {activeGroup.importedCount} رسالة.
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => triggerLiveSync(activeGroup.groupJid)}
+                          className="text-[11.5px] font-extrabold px-2.5 py-1.5 rounded-lg shrink-0 cursor-pointer"
+                          style={{
+                            backgroundColor: colors.accent,
+                            color: colors.primary,
+                          }}
+                        >
+                          متابعة المزامنة
+                        </button>
+                      </div>
+                    )}
+
+                    {/* Empty State */}
+                    {groupedByDate.length === 0 ? (
+                      <div
+                        className="rounded-2xl border p-6 text-center flex flex-col items-center gap-2.5 my-4"
+                        style={{
+                          backgroundColor: colors.card,
+                          borderColor: colors.border,
+                        }}
+                      >
+                        <div
+                          className="w-12 h-12 rounded-2xl flex items-center justify-center"
+                          style={{ backgroundColor: colors.accent }}
+                        >
+                          <MessageCircle size={22} style={{ color: colors.primary }} />
+                        </div>
+                        <div
+                          className="text-[14.5px] font-extrabold"
+                          style={{ color: colors.foreground }}
+                        >
+                          {groupMessages.length === 0
+                            ? "لم تُستورد رسائل هذه المجموعة بعد"
+                            : "لا توجد رسائل مطابقة للتصفية"}
+                        </div>
+                        <div
+                          className="text-[12.5px] leading-relaxed"
+                          style={{ color: colors.mutedForeground }}
+                        >
+                          {groupMessages.length === 0
+                            ? "اضغط «بدء المزامنة» لاستيراد أحدث رسائل المجموعة فورًا."
+                            : "جرّب مسح البحث أو اختيار تصنيف آخر."}
+                        </div>
+                        {groupMessages.length === 0 ? (
+                          <button
+                            type="button"
+                            onClick={() => triggerLiveSync(activeGroup.groupJid)}
+                            className="mt-1 h-10 px-4 rounded-xl text-[13px] font-extrabold flex items-center gap-1.5 cursor-pointer"
+                            style={{
+                              backgroundColor: colors.primary,
+                              color: colors.primaryForeground,
+                            }}
+                          >
+                            <RefreshCw size={14} />
+                            <span>بدء مزامنة المجموعة</span>
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setFilterChip("all");
+                              setSearchQuery("");
+                              setSenderFilter("all");
+                              setOnlySuggestionsBanner(false);
+                            }}
+                            className="mt-1 h-9 px-3.5 rounded-xl border text-[12.5px] font-bold cursor-pointer"
+                            style={{
+                              borderColor: colors.border,
+                              color: colors.primary,
+                            }}
+                          >
+                            إظهار كل الرسائل
+                          </button>
+                        )}
+                      </div>
+                    ) : (
+                      groupedByDate.map((section) => (
+                        <div key={section.bucket} className="flex flex-col gap-2.5">
+                          {/* Date Section Divider */}
+                          <div className="flex items-center gap-2.5 my-0.5">
+                            <div
+                              className="flex-1 h-px"
+                              style={{ backgroundColor: colors.border }}
+                            />
+                            <span
+                              className="px-2.5 py-0.5 rounded-full text-[11px] font-bold"
+                              style={{
+                                backgroundColor: colors.secondary,
+                                color: colors.mutedForeground,
+                              }}
+                            >
+                              {section.bucket}
+                            </span>
+                            <div
+                              className="flex-1 h-px"
+                              style={{ backgroundColor: colors.border }}
+                            />
+                          </div>
+
+                          {/* Clean 4-Layer Message Cards */}
+                          {section.items.map((msg) => (
+                            <ProposedMessageCard
+                              key={msg.id}
+                              msg={msg}
+                              colors={colors}
+                              theme={theme}
+                              selectMode={selectMode}
+                              selected={selectedIds.has(msg.id)}
+                              expanded={expandedTextIds.has(msg.id)}
+                              menuOpen={openCardMenuId === msg.id}
+                              retryingMediaIds={retryingMediaIds}
+                              playingAudioId={playingAudioId}
+                              onToggleSelect={() => toggleSelectMessage(msg.id)}
+                              onToggleExpand={() =>
+                                setExpandedTextIds((prev) => {
+                                  const next = new Set(prev);
+                                  if (next.has(msg.id)) next.delete(msg.id);
+                                  else next.add(msg.id);
+                                  return next;
+                                })
+                              }
+                              onToggleMenu={() =>
+                                setOpenCardMenuId((cur) =>
+                                  cur === msg.id ? null : msg.id,
+                                )
+                              }
+                              onQueue={(reanalyze) =>
+                                handleQueueSingle(msg, reanalyze)
+                              }
+                              onAssociationDecision={(decision) =>
+                                handleAssociationDecision(msg, decision)
+                              }
+                              onRetryMedia={(mediaId) =>
+                                handleRetryFailedMedia(msg.id, mediaId)
+                              }
+                              onPreviewImage={(mediaId, extra) =>
+                                openLightboxForMessage(msg, mediaId, extra)
+                              }
+                              onOpenMedia={(media) => {
+                                if (media.mediaType === "audio") {
+                                  setPlayingAudioId((cur) =>
+                                    cur === media.id ? null : media.id,
+                                  );
+                                } else {
+                                  setDetailSheet({
+                                    kind: "media",
+                                    media,
+                                    senderName: msg.senderName,
+                                    caption: msg.text,
+                                  });
+                                }
+                              }}
+                              onOpenReview={() =>
+                                setDetailSheet({
+                                  kind: "review",
+                                  title: msg.extractedProductName ?? "مراجعة المنتج",
+                                  subtitle:
+                                    "يفتح هذا الزر الاقتراح المستخرج مباشرة في تبويب المنتجات ← الاستخراج والمراجعة.",
+                                  queuedCount: 1,
+                                })
+                              }
+                              onOpenPost={() =>
+                                setDetailSheet({
+                                  kind: "post",
+                                  title:
+                                    msg.postPreviewTitle ?? "منشور مرتبط بالرسالة",
+                                  statusLabel: msg.postStatus
+                                    ? POST_STATUS_AR[msg.postStatus]
+                                    : "قيد المراجعة",
+                                  body: msg.text,
+                                  mediaUrl: assetUrl(msg.media[0]?.url),
+                                })
+                              }
+                            />
+                          ))}
+                        </div>
+                      ))
+                    )}
+
+                    {/* Bottom spacer for sticky bars */}
+                    <div className="h-16" />
+                  </div>
+
+                  {/* Multi-Select Floating Batch Bar */}
+                  {selectMode && (
+                    <div
+                      className="absolute bottom-3 inset-x-3 rounded-2xl p-3 border shadow-xl flex flex-col gap-2 z-20"
+                      style={{
+                        backgroundColor: colors.card,
+                        borderColor: colors.primary,
+                      }}
+                    >
+                      <div className="flex items-center justify-between text-[12px]">
+                        <span
+                          className="font-extrabold"
+                          style={{ color: colors.foreground }}
+                        >
+                          تم تحديد {selectedIds.size} رسائل
+                        </span>
+                        <span style={{ color: colors.mutedForeground }}>
+                          رصيد الذكاء المتبقي:{" "}
+                          <strong style={{ color: colors.primary }}>
+                            {aiQuotaRemaining}
+                          </strong>
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={selectedIds.size === 0}
+                        onClick={handleBatchQueue}
+                        className="h-10 rounded-xl text-[13px] font-extrabold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45"
+                        style={{
+                          backgroundColor: colors.primary,
+                          color: colors.primaryForeground,
+                        }}
+                      >
+                        <Sparkles size={15} />
+                        <span>
+                          إرسال الكل لمراجعة المنتجات ({selectedIds.size})
+                        </span>
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Non-blocking Bottom Toast / Snackbar */}
+                  {toast && !selectMode && (
+                    <div
+                      className="absolute bottom-3 inset-x-3 rounded-2xl px-3.5 py-2.5 shadow-xl flex items-center justify-between gap-2 z-20 border"
+                      style={{
+                        backgroundColor:
+                          theme === "dark" ? "#1D3346" : "#152B3B",
+                        borderColor: "rgba(255,255,255,0.12)",
+                        color: "#FFFFFF",
+                      }}
+                    >
+                      <span className="text-[12px] font-bold leading-snug">
+                        {toast.message}
+                      </span>
+                      {toast.actionLabel && toast.onAction && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            toast.onAction?.();
+                            setToast(null);
+                          }}
+                          className="text-[12px] font-extrabold px-2.5 py-1 rounded-lg shrink-0 cursor-pointer"
+                          style={{
+                            backgroundColor: colors.primary,
+                            color: colors.primaryForeground,
+                          }}
+                        >
+                          {toast.actionLabel}
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Group Switcher Bottom Sheet */}
+                  {groupSwitcherOpen && (
+                    <BottomSheet
+                      title="التبديل بين المجموعات"
+                      colors={colors}
+                      onClose={() => setGroupSwitcherOpen(false)}
+                    >
+                      <div className="flex flex-col gap-2">
+                        {groups.map((g) => {
+                          const isCurrent = g.groupJid === activeGroup.groupJid;
+                          const pendingCount = messages.filter(
+                            (m) =>
+                              m.groupJid === g.groupJid &&
+                              Boolean(m.associationSuggestion),
+                          ).length;
+                          return (
+                            <button
+                              key={g.groupJid}
+                              type="button"
+                              onClick={() => switchToGroup(g.groupJid)}
+                              className="w-full p-3 rounded-2xl border text-right flex items-center justify-between gap-2 cursor-pointer"
+                              style={{
+                                backgroundColor: isCurrent
+                                  ? colors.accent
+                                  : colors.background,
+                                borderColor: isCurrent
+                                  ? colors.primary
+                                  : colors.border,
+                              }}
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div
+                                  className="text-[13.5px] font-extrabold truncate"
+                                  style={{ color: colors.foreground }}
+                                >
+                                  {g.groupName}
+                                </div>
+                                <div
+                                  className="text-[11.5px] mt-0.5 flex items-center gap-1.5 flex-wrap"
+                                  style={{ color: colors.mutedForeground }}
+                                >
+                                  <span>{g.savedMessageCount} رسالة</span>
+                                  <span>·</span>
+                                  <span>{g.lastSyncedLabel}</span>
+                                  {pendingCount > 0 && (
+                                    <span
+                                      className="font-bold"
+                                      style={{ color: colors.warning }}
+                                    >
+                                      · {pendingCount} ربط للمراجعة
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                              <SyncBadge status={g.status} colors={colors} />
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </BottomSheet>
+                  )}
+
+                  {/* Advanced FilterSheet (Sender + Sort) */}
+                  {filterSheetOpen && (
+                    <BottomSheet
+                      title="خيارات التصفية والترتيب"
+                      colors={colors}
+                      onClose={() => setFilterSheetOpen(false)}
+                      action={
+                        activeAdvancedFilterCount > 0 ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSenderFilter("all");
+                              setSortOrder("desc");
+                            }}
+                            className="text-[12.5px] font-bold cursor-pointer"
+                            style={{ color: colors.primary }}
+                          >
+                            مسح الكل
+                          </button>
+                        ) : undefined
+                      }
+                    >
+                      <div className="flex flex-col gap-4">
+                        <div>
+                          <div
+                            className="text-[12.5px] font-bold mb-2"
+                            style={{ color: colors.mutedForeground }}
+                          >
+                            دور المرسل
+                          </div>
+                          <div className="flex flex-wrap gap-2">
+                            {(
+                              [
+                                { id: "all", label: "الكل" },
+                                { id: "merchant", label: "التاجر فقط" },
+                                { id: "customer", label: "العملاء فقط" },
+                              ] as const
+                            ).map((opt) => (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                onClick={() => setSenderFilter(opt.id)}
+                                className="h-10 px-3.5 rounded-xl text-[12.5px] font-bold cursor-pointer"
+                                style={{
+                                  backgroundColor:
+                                    senderFilter === opt.id
+                                      ? colors.primary
+                                      : colors.secondary,
+                                  color:
+                                    senderFilter === opt.id
+                                      ? colors.primaryForeground
+                                      : colors.mutedForeground,
+                                }}
+                              >
+                                {opt.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                        <div>
+                          <div
+                            className="text-[12.5px] font-bold mb-2"
+                            style={{ color: colors.mutedForeground }}
+                          >
+                            الترتيب الزمني
+                          </div>
+                          <div className="flex flex-wrap gap-2">
+                            {(
+                              [
+                                { id: "desc", label: "الأحدث أولًا" },
+                                { id: "asc", label: "الأقدم أولًا" },
+                              ] as const
+                            ).map((opt) => (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                onClick={() => setSortOrder(opt.id)}
+                                className="h-10 px-3.5 rounded-xl text-[12.5px] font-bold cursor-pointer"
+                                style={{
+                                  backgroundColor:
+                                    sortOrder === opt.id
+                                      ? colors.primary
+                                      : colors.secondary,
+                                  color:
+                                    sortOrder === opt.id
+                                      ? colors.primaryForeground
+                                      : colors.mutedForeground,
+                                }}
+                              >
+                                {opt.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setFilterSheetOpen(false)}
+                          className="h-11 rounded-2xl text-[13.5px] font-extrabold flex items-center justify-center gap-1.5 cursor-pointer"
+                          style={{
+                            backgroundColor: colors.primary,
+                            color: colors.primaryForeground,
+                          }}
+                        >
+                          <Check size={16} />
+                          <span>عرض النتائج ({visibleMessages.length})</span>
+                        </button>
+                      </div>
+                    </BottomSheet>
+                  )}
+
+                  {/* Full-Screen Multi-Image Lightbox (No Nested Modal!) */}
+                  {lightbox && (
+                    <div
+                      className="absolute inset-0 z-40 flex flex-col justify-between"
+                      style={{ backgroundColor: "rgba(4, 10, 16, 0.96)" }}
+                    >
+                      <div className="px-4 py-3 flex items-center justify-between text-white">
+                        <button
+                          type="button"
+                          onClick={() => setLightbox(null)}
+                          className="w-9 h-9 rounded-full bg-white/15 flex items-center justify-center cursor-pointer"
+                          aria-label="إغلاق المعاينة"
+                        >
+                          <X size={18} />
+                        </button>
+                        <div className="text-center">
+                          <div className="text-[13px] font-extrabold">
+                            {lightbox.senderName}
+                          </div>
+                          <div className="text-[11px] text-white/70">
+                            صورة {lightbox.index + 1} من {lightbox.images.length}
+                          </div>
+                        </div>
+                        <div className="w-9" />
+                      </div>
+
+                      <div
+                        className="flex-1 relative flex items-center justify-center px-3 cursor-pointer"
+                        onClick={() => setLightboxCaptionVisible((v) => !v)}
+                      >
+                        <img
+                          src={lightbox.images[lightbox.index]?.url}
+                          alt=""
+                          className="max-h-full max-w-full rounded-xl object-contain"
+                        />
+                        {lightbox.images.length > 1 && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setLightbox((cur) =>
+                                  cur
+                                    ? {
+                                        ...cur,
+                                        index:
+                                          (cur.index - 1 + cur.images.length) %
+                                          cur.images.length,
+                                      }
+                                    : null,
+                                );
+                              }}
+                              className="absolute right-3 w-9 h-9 rounded-full bg-black/55 text-white flex items-center justify-center cursor-pointer"
+                              aria-label="الصورة السابقة"
+                            >
+                              <ChevronRight size={19} />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setLightbox((cur) =>
+                                  cur
+                                    ? {
+                                        ...cur,
+                                        index: (cur.index + 1) % cur.images.length,
+                                      }
+                                    : null,
+                                );
+                              }}
+                              className="absolute left-3 w-9 h-9 rounded-full bg-black/55 text-white flex items-center justify-center cursor-pointer"
+                              aria-label="الصورة التالية"
+                            >
+                              <ChevronLeft size={19} />
+                            </button>
+                          </>
+                        )}
+                      </div>
+
+                      <div className="p-3.5 bg-gradient-to-t from-black/90 to-transparent flex flex-col gap-2.5">
+                        {lightbox.images.length > 1 && (
+                          <div className="flex items-center justify-center gap-2">
+                            {lightbox.images.map((img, i) => (
+                              <button
+                                key={img.id}
+                                type="button"
+                                onClick={() =>
+                                  setLightbox((cur) =>
+                                    cur ? { ...cur, index: i } : null,
+                                  )
+                                }
+                                className="w-12 h-12 rounded-lg overflow-hidden border-2 cursor-pointer"
+                                style={{
+                                  borderColor:
+                                    i === lightbox.index
+                                      ? colors.primary
+                                      : "rgba(255,255,255,0.25)",
+                                  opacity: i === lightbox.index ? 1 : 0.6,
+                                }}
+                              >
+                                <img
+                                  src={img.url}
+                                  alt=""
+                                  className="w-full h-full object-cover"
+                                />
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                        {lightboxCaptionVisible && lightbox.caption && (
+                          <p className="text-[12px] text-white/90 leading-relaxed text-right line-clamp-3">
+                            {lightbox.caption}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Context Detail Sheet (Linked Post / Product Review / Video & Document Preview) */}
+                  {detailSheet && (
+                    <BottomSheet
+                      title={
+                        detailSheet.kind === "review"
+                          ? "معاينة الانتقال لمراجعة المنتجات"
+                          : detailSheet.kind === "post"
+                            ? "المنشور المرتبط بهذه الرسالة"
+                            : detailSheet.media.mediaType === "video"
+                              ? "مشغّل الفيديو"
+                              : "معاينة المستند"
+                      }
+                      colors={colors}
+                      onClose={() => setDetailSheet(null)}
+                    >
+                      {detailSheet.kind === "review" ? (
+                        <div className="flex flex-col gap-3">
+                          <div
+                            className="p-3.5 rounded-2xl border flex items-center gap-3"
+                            style={{
+                              backgroundColor: colors.accent,
+                              borderColor: colors.primary,
+                            }}
+                          >
+                            <Package size={22} style={{ color: colors.primary }} />
+                            <div>
+                              <div
+                                className="text-[13.5px] font-extrabold"
+                                style={{ color: colors.foreground }}
+                              >
+                                {detailSheet.title}
+                              </div>
+                              <div
+                                className="text-[12px]"
+                                style={{ color: colors.accentForeground }}
+                              >
+                                {detailSheet.subtitle}
+                              </div>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setDetailSheet(null)}
+                            className="h-10 rounded-xl text-[13px] font-extrabold cursor-pointer"
+                            style={{
+                              backgroundColor: colors.primary,
+                              color: colors.primaryForeground,
+                            }}
+                          >
+                            متابعة تصفح رسائل المجموعة
+                          </button>
+                        </div>
+                      ) : detailSheet.kind === "post" ? (
+                        <div className="flex flex-col gap-3">
+                          <div className="flex items-center justify-between gap-2">
+                            <span
+                              className="text-[14px] font-extrabold"
+                              style={{ color: colors.foreground }}
+                            >
+                              {detailSheet.title}
+                            </span>
+                            <span
+                              className="px-2.5 py-1 rounded-full text-[11px] font-bold shrink-0"
+                              style={{
+                                backgroundColor: colors.accent,
+                                color: colors.primary,
+                              }}
+                            >
+                              {detailSheet.statusLabel}
+                            </span>
+                          </div>
+                          {detailSheet.mediaUrl && (
+                            <img
+                              src={detailSheet.mediaUrl}
+                              alt=""
+                              className="w-full h-36 rounded-xl object-cover"
+                            />
+                          )}
+                          <p
+                            className="text-[12.5px] leading-relaxed"
+                            style={{ color: colors.mutedForeground }}
+                          >
+                            {detailSheet.body}
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => setDetailSheet(null)}
+                            className="h-10 rounded-xl text-[13px] font-extrabold cursor-pointer"
+                            style={{
+                              backgroundColor: colors.primary,
+                              color: colors.primaryForeground,
+                            }}
+                          >
+                            فتح في تبويب المنشورات
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="flex flex-col gap-3">
+                          {detailSheet.media.mediaType === "video" ? (
+                            <div className="relative rounded-2xl overflow-hidden bg-black h-48 flex items-center justify-center">
+                              <img
+                                src={assetUrl(detailSheet.media.thumbnailUrl)}
+                                alt=""
+                                className="w-full h-full object-cover opacity-70"
+                              />
+                              <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-white">
+                                <div className="w-12 h-12 rounded-full bg-white/25 backdrop-blur flex items-center justify-center">
+                                  <Play size={22} fill="#FFFFFF" />
+                                </div>
+                                <span className="text-[12px] font-bold bg-black/60 px-2.5 py-0.5 rounded-full">
+                                  تشغيل الفيديو ({detailSheet.media.durationLabel ?? "0:24"}) عبر مشغّل النظام
+                                </span>
+                              </div>
+                            </div>
+                          ) : (
+                            <div
+                              className="p-4 rounded-2xl border flex items-center gap-3"
+                              style={{
+                                backgroundColor: colors.background,
+                                borderColor: colors.border,
+                              }}
+                            >
+                              <div
+                                className="w-11 h-11 rounded-xl flex items-center justify-center shrink-0"
+                                style={{ backgroundColor: colors.blueSoft }}
+                              >
+                                <FileText size={20} style={{ color: colors.blue }} />
+                              </div>
+                              <div className="min-w-0 flex-1">
+                                <div
+                                  className="text-[13px] font-extrabold truncate"
+                                  style={{ color: colors.foreground }}
+                                >
+                                  {detailSheet.media.fileName}
+                                </div>
+                                <div
+                                  className="text-[11.5px]"
+                                  style={{ color: colors.mutedForeground }}
+                                >
+                                  مستند PDF · {detailSheet.media.sizeLabel} · جاهز للفتح
+                                </div>
+                              </div>
+                            </div>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setDetailSheet(null)}
+                            className="h-10 rounded-xl text-[13px] font-extrabold cursor-pointer"
+                            style={{
+                              backgroundColor: colors.primary,
+                              color: colors.primaryForeground,
+                            }}
+                          >
+                            إغلاق
+                          </button>
+                        </div>
+                      )}
+                    </BottomSheet>
+                  )}
+                </div>
+              )}
+
+              {/* Bottom Home Indicator */}
+              <div
+                className="py-2 flex justify-center shrink-0"
+                style={{ backgroundColor: colors.background }}
+              >
+                <div
+                  className="w-28 h-1 rounded-full opacity-30"
+                  style={{ backgroundColor: colors.foreground }}
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Interactive Walkthrough Sidebar (Desktop) */}
+        <div className="flex-1 w-full max-w-xl mx-auto lg:mx-0 flex flex-col gap-4">
+          <div
+            className="rounded-[20px] border p-5 flex flex-col gap-3.5"
+            style={{ backgroundColor: colors.card, borderColor: colors.border }}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-[16px] font-extrabold">
+                ماذا تجرّب داخل النموذج الآن؟
+              </h2>
+              <span
+                className="px-2.5 py-1 rounded-full text-[11px] font-extrabold"
+                style={{
+                  backgroundColor: colors.accent,
+                  color: colors.accentForeground,
+                }}
+              >
+                تفاعلي بالكامل
+              </span>
+            </div>
+
+            <div className="flex flex-col gap-2.5 text-[13px] leading-relaxed">
+              <ChecklistItem
+                colors={colors}
+                number="1"
+                title="البقاء في السياق (Stay-in-Flow) + التحديد المتعدد"
+                desc="اضغط «إضافة إلى مراجعة المنتجات» في أول بطاقة — لاحظ أنها لا تطردك من الشاشة، بل تحدّث البطاقة وتعرض شريطًا سفليًا مع «فتح المراجعة». وجرّب زر «تحديد» لإرسال عدة رسائل دفعة واحدة مع عرض رصيد الذكاء."
+              />
+              <ChecklistItem
+                colors={colors}
+                number="2"
+                title="اقتراح الربط الذكي مع السبب والتراجع (Undo)"
+                desc="في بطاقة «دهن العود»، يظهر سبب الاقتراح بالعربية ومعاينة الصور مع التعليق المرشح معًا. اضغط «نعم، ادمجهما» لتشاهد الدمج الفوري وإمكانية «تراجع»."
+              />
+              <ChecklistItem
+                colors={colors}
+                number="3"
+                title="إعادة تحميل الوسائط الفاشلة + معالجة الوسائط المنتهية"
+                desc="في بطاقة «شنطة الجلد»، اضغط «إعادة تحميل الوسيط» لاستعادة الصورة حيًّا. وانزل لبطاقة «السنيكرز (قبل 3 أسابيع)» لترى كيف أُصلح انفجار نص الـ 76×76 وأُزيلت أيقونة wifi-off المضللة."
+              />
+              <ChecklistItem
+                colors={colors}
+                number="4"
+                title="معرض صور متكامل + تشغيل الفيديو والمستندات والصوت"
+                desc="اضغط على أي صورة لفتح Lightbox متعدد الصور مع شريط مصغّرات (بدون Modal متداخل)، وجرّب تشغيل الفيديو أو المستند PDF أو الرسالة الصوتية."
+              />
+              <ChecklistItem
+                colors={colors}
+                number="5"
+                title="التبديل السريع + مدخل المزامنة المطوّر"
+                desc="اضغط اسم المجموعة بالأعلى (▾) للتنقل الفوري بين المجموعات، أو انتقل إلى «1. مدخل المزامنة» وجرّب مزامنة مجموعة «موسم العيد» التي كانت مخفية سابقًا لأنها idle."
+              />
+              <ChecklistItem
+                colors={colors}
+                number="6"
+                title="المقارنة المباشرة بالوضع الحالي"
+                desc="اضغط زر «الوضع الحالي (للمقارنة)» في الشريط العلوي لتشاهد الفرق الفوري في المساحة، الفلتر المكسور، تكدس الـ 5 شارات، وانفجار النص داخل مربع 76×76."
+              />
+            </div>
+          </div>
+
+          <div
+            className="rounded-[20px] border p-4 flex items-center justify-between gap-3 flex-wrap"
+            style={{ backgroundColor: colors.card, borderColor: colors.border }}
+          >
+            <div>
+              <div className="text-[13.5px] font-extrabold">
+                مطابق تمامًا لنظام تصميم MenaFlow
+              </div>
+              <div
+                className="text-[12px]"
+                style={{ color: colors.mutedForeground }}
+              >
+                نفس ألوان <code className="font-mono">colors.ts</code> (النهاري والليلي) + خط Cairo + أنماط <code className="font-mono">FilterBar</code> و<code className="font-mono">Ui.tsx</code>.
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5">
+              {[colors.primary, colors.accent, colors.blue, colors.warning, colors.destructive].map(
+                (swatch, idx) => (
+                  <span
+                    key={idx}
+                    className="w-5 h-5 rounded-full border"
+                    style={{ backgroundColor: swatch, borderColor: colors.border }}
+                  />
+                ),
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── Sub-Components ──────────────────────────────────────────────────────────
+
+function ChecklistItem({
+  colors,
+  number,
+  title,
+  desc,
+}: {
+  colors: MenaColors;
+  number: string;
+  title: string;
+  desc: string;
+}) {
+  return (
+    <div
+      className="rounded-2xl p-3 border flex items-start gap-2.5"
+      style={{
+        backgroundColor: colors.background,
+        borderColor: colors.border,
+      }}
+    >
+      <span
+        className="w-6 h-6 rounded-lg text-[12px] font-extrabold flex items-center justify-center shrink-0 mt-0.5"
+        style={{ backgroundColor: colors.accent, color: colors.primary }}
+      >
+        {number}
+      </span>
+      <div className="min-w-0">
+        <div
+          className="text-[13px] font-extrabold"
+          style={{ color: colors.foreground }}
+        >
+          {title}
+        </div>
+        <div
+          className="text-[12px] mt-0.5 leading-relaxed"
+          style={{ color: colors.mutedForeground }}
+        >
+          {desc}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function SyncBadge({
+  status,
+  colors,
+}: {
+  status: DemoSyncGroup["status"];
+  colors: MenaColors;
+}) {
+  const map: Record<
+    DemoSyncGroup["status"],
+    { label: string; bg: string; fg: string }
+  > = {
+    complete: {
+      label: "اكتملت",
+      bg: colors.accent,
+      fg: colors.primary,
+    },
+    running: {
+      label: "جارٍ الاستيراد",
+      bg: colors.blueSoft,
+      fg: colors.blue,
+    },
+    partial: {
+      label: "جزئية",
+      bg: colors.warningSoft,
+      fg: colors.warning,
+    },
+    failed: {
+      label: "فشلت",
+      bg: colors.destructiveSoft,
+      fg: colors.destructive,
+    },
+    idle: {
+      label: "لم تُزامن",
+      bg: colors.secondary,
+      fg: colors.mutedForeground,
+    },
+  };
+  const cfg = map[status];
+  return (
+    <span
+      className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-extrabold shrink-0"
+      style={{ backgroundColor: cfg.bg, color: cfg.fg }}
+    >
+      <span
+        className="w-1.5 h-1.5 rounded-full"
+        style={{ backgroundColor: cfg.fg }}
+      />
+      <span>{cfg.label}</span>
+    </span>
+  );
+}
+
+function SyncHubScreen({
+  colors,
+  groups,
+  messages,
+  totalSaved,
+  liveSyncProgress,
+  settingsExpanded,
+  onToggleSettingsExpanded,
+  syncSettings,
+  onUpdateSyncSetting,
+  onOpenGroup,
+  onRunSync,
+}: {
+  colors: MenaColors;
+  groups: DemoSyncGroup[];
+  messages: DemoMessageGroup[];
+  totalSaved: number;
+  liveSyncProgress: { groupJid: string; imported: number; skipped: number } | null;
+  settingsExpanded: boolean;
+  onToggleSettingsExpanded: () => void;
+  syncSettings: {
+    autoSyncEnabled: boolean;
+    syncMessagesEnabled: boolean;
+    syncImagesEnabled: boolean;
+    syncVideosEnabled: boolean;
+    syncHistory: boolean;
+    historyLimit: string;
+  };
+  onUpdateSyncSetting: (key: string, value: boolean | string) => void;
+  onOpenGroup: (jid: string) => void;
+  onRunSync: (jid?: string) => void;
+}) {
+  return (
+    <div className="flex-1 overflow-y-auto px-3.5 py-3 flex flex-col gap-3.5">
+      {/* Header matching BrandHeader */}
+      <div className="flex items-center justify-between gap-2">
+        <div>
+          <div
+            className="text-[18px] font-extrabold"
+            style={{ color: colors.foreground }}
+          >
+            مصادر البيانات
+          </div>
+          <div
+            className="text-[12px]"
+            style={{ color: colors.mutedForeground }}
+          >
+            مجموعات واتساب ومزامنة المحتوى والمنتجات
+          </div>
+        </div>
+        <div
+          className="h-9 px-3 rounded-xl border flex items-center gap-1.5 text-[12px] font-bold"
+          style={{
+            backgroundColor: colors.card,
+            borderColor: colors.border,
+            color: colors.primary,
+          }}
+        >
+          <Settings size={14} />
+          <span>إدارة المجموعات</span>
+        </div>
+      </div>
+
+      {/* Summary KPI Row */}
+      <div className="grid grid-cols-3 gap-2">
+        {[
+          { label: "مجموعات محددة", value: String(groups.length), icon: Layers },
+          { label: "رسائل محفوظة", value: String(totalSaved), icon: MessageCircle },
+          { label: "آخر مزامنة", value: groups[0]?.lastSyncedLabel ?? "—", icon: RefreshCw },
+        ].map((card) => (
+          <div
+            key={card.label}
+            className="rounded-2xl border p-2.5 flex flex-col gap-1"
+            style={{ backgroundColor: colors.card, borderColor: colors.border }}
+          >
+            <card.icon size={15} style={{ color: colors.primary }} />
+            <div
+              className="text-[14px] font-extrabold truncate"
+              style={{ color: colors.foreground }}
+            >
+              {card.value}
+            </div>
+            <div
+              className="text-[11px] font-semibold"
+              style={{ color: colors.mutedForeground }}
+            >
+              {card.label}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {/* Main Sync Panel */}
+      <div
+        className="rounded-[20px] border p-3.5 flex flex-col gap-3"
+        style={{ backgroundColor: colors.card, borderColor: colors.border }}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <span
+            className="text-[15px] font-extrabold"
+            style={{ color: colors.foreground }}
+          >
+            سجل المجموعات ({groups.length})
+          </span>
+          <button
+            type="button"
+            disabled={Boolean(liveSyncProgress)}
+            onClick={() => onRunSync(groups[0]?.groupJid)}
+            className="h-9 px-3.5 rounded-xl text-[12.5px] font-extrabold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            style={{
+              backgroundColor: colors.primary,
+              color: colors.primaryForeground,
+            }}
+          >
+            <RefreshCw
+              size={13}
+              className={liveSyncProgress ? "animate-spin" : ""}
+            />
+            <span>{liveSyncProgress ? "جارٍ المزامنة…" : "مزامنة الكل"}</span>
+          </button>
+        </div>
+
+        {/* Groups list — now INCLUDING idle groups! */}
+        <div className="flex flex-col gap-2.5">
+          {groups.map((group) => {
+            const isRunning = liveSyncProgress?.groupJid === group.groupJid;
+            const pendingSuggestions = messages.filter(
+              (m) => m.groupJid === group.groupJid && Boolean(m.associationSuggestion),
+            ).length;
+            return (
+              <div
+                key={group.groupJid}
+                className="rounded-2xl border p-3 flex flex-col gap-2 transition-colors"
+                style={{
+                  backgroundColor: colors.background,
+                  borderColor: isRunning ? colors.primary : colors.border,
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={() => onOpenGroup(group.groupJid)}
+                  className="w-full text-right flex items-center justify-between gap-2 cursor-pointer"
+                >
+                  <div className="min-w-0 flex-1 flex flex-col gap-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span
+                        className="text-[13.5px] font-extrabold truncate"
+                        style={{ color: colors.foreground }}
+                      >
+                        {group.groupName}
+                      </span>
+                      <SyncBadge
+                        status={isRunning ? "running" : group.status}
+                        colors={colors}
+                      />
+                    </div>
+                    <div
+                      className="text-[11.5px] flex items-center gap-1.5 flex-wrap"
+                      style={{ color: colors.mutedForeground }}
+                    >
+                      <span>{group.savedMessageCount} رسالة</span>
+                      <span>·</span>
+                      <span>{group.lastSyncedLabel}</span>
+                      <span>·</span>
+                      <span
+                        className="font-bold"
+                        style={{
+                          color: group.productAutoExtract
+                            ? colors.primary
+                            : colors.mutedForeground,
+                        }}
+                      >
+                        {group.productAutoExtract ? "تحليل تلقائي" : "يدوي"}
+                      </span>
+                    </div>
+                    {pendingSuggestions > 0 && (
+                      <div
+                        className="text-[11.5px] font-bold flex items-center gap-1"
+                        style={{ color: colors.warning }}
+                      >
+                        <Link2 size={12} />
+                        <span>
+                          {pendingSuggestions === 1
+                            ? "اقتراح ربط واحد للمراجعة"
+                            : `${pendingSuggestions} اقتراحات ربط للمراجعة`}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                  <ChevronLeft
+                    size={17}
+                    className="shrink-0"
+                    style={{ color: colors.primary }}
+                  />
+                </button>
+
+                {isRunning && liveSyncProgress && (
+                  <div
+                    className="rounded-xl px-2.5 py-1.5 text-[11.5px] font-bold flex items-center gap-2"
+                    style={{
+                      backgroundColor: colors.accent,
+                      color: colors.accentForeground,
+                    }}
+                  >
+                    <Loader2 size={13} className="animate-spin" />
+                    <span>
+                      استُورد {liveSyncProgress.imported} · تخطّى{" "}
+                      {liveSyncProgress.skipped}
+                    </span>
+                  </div>
+                )}
+
+                {!isRunning && group.status === "partial" && (
+                  <div className="flex items-center justify-between gap-2 pt-1 border-t" style={{ borderColor: colors.border }}>
+                    <span
+                      className="text-[11px] leading-snug"
+                      style={{ color: colors.warning }}
+                    >
+                      بلغت حد المدة — استُورد {group.importedCount} رسالة
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onRunSync(group.groupJid)}
+                      className="px-2.5 py-1 rounded-lg text-[11.5px] font-extrabold shrink-0 cursor-pointer"
+                      style={{
+                        backgroundColor: colors.accent,
+                        color: colors.primary,
+                      }}
+                    >
+                      متابعة المزامنة
+                    </button>
+                  </div>
+                )}
+
+                {!isRunning && group.status === "idle" && (
+                  <div className="flex items-center justify-between gap-2 pt-1 border-t" style={{ borderColor: colors.border }}>
+                    <span
+                      className="text-[11px]"
+                      style={{ color: colors.mutedForeground }}
+                    >
+                      مجموعة مختارة جاهزة لأول استيراد
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onRunSync(group.groupJid)}
+                      className="px-2.5 py-1 rounded-lg text-[11.5px] font-extrabold shrink-0 cursor-pointer"
+                      style={{
+                        backgroundColor: colors.primary,
+                        color: colors.primaryForeground,
+                      }}
+                    >
+                      بدء المزامنة
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Collapsible Import Settings (tucked neatly below groups!) */}
+        <div
+          className="border-t pt-2.5"
+          style={{ borderColor: colors.border }}
+        >
+          <button
+            type="button"
+            onClick={onToggleSettingsExpanded}
+            className="w-full flex items-center justify-between py-1 cursor-pointer"
+          >
+            <div className="text-right">
+              <div
+                className="text-[13px] font-extrabold"
+                style={{ color: colors.foreground }}
+              >
+                إعدادات الاستيراد والسجل السابق
+              </div>
+              <div
+                className="text-[11.5px]"
+                style={{ color: colors.mutedForeground }}
+              >
+                مزامنة تلقائية · رسائل، صور، فيديوهات
+              </div>
+            </div>
+            {settingsExpanded ? (
+              <ChevronUp size={17} style={{ color: colors.mutedForeground }} />
+            ) : (
+              <ChevronDown size={17} style={{ color: colors.mutedForeground }} />
+            )}
+          </button>
+
+          {settingsExpanded && (
+            <div className="mt-2 flex flex-col gap-2">
+              {(
+                [
+                  ["autoSyncEnabled", "المزامنة التلقائية"],
+                  ["syncMessagesEnabled", "مزامنة الرسائل"],
+                  ["syncImagesEnabled", "مزامنة الصور"],
+                  ["syncVideosEnabled", "مزامنة الفيديوهات"],
+                  ["syncHistory", "استيراد السجل السابق (حتى 500 رسالة)"],
+                ] as const
+              ).map(([key, label]) => {
+                const checked = Boolean(syncSettings[key]);
+                return (
+                  <label
+                    key={key}
+                    className="flex items-center justify-between py-1.5 text-[12.5px] font-bold cursor-pointer"
+                  >
+                    <span style={{ color: colors.foreground }}>{label}</span>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={checked}
+                      onClick={() => onUpdateSyncSetting(key, !checked)}
+                      className="w-10 h-6 rounded-full p-0.5 transition-colors flex items-center cursor-pointer"
+                      style={{
+                        backgroundColor: checked ? colors.primary : colors.border,
+                        justifyContent: checked ? "flex-start" : "flex-end",
+                      }}
+                    >
+                      <span className="w-5 h-5 rounded-full bg-white shadow" />
+                    </button>
+                  </label>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ProposedMessageCard({
+  msg,
+  colors,
+  theme,
+  selectMode,
+  selected,
+  expanded,
+  menuOpen,
+  retryingMediaIds,
+  playingAudioId,
+  onToggleSelect,
+  onToggleExpand,
+  onToggleMenu,
+  onQueue,
+  onAssociationDecision,
+  onRetryMedia,
+  onPreviewImage,
+  onOpenMedia,
+  onOpenReview,
+  onOpenPost,
+}: {
+  msg: DemoMessageGroup;
+  colors: MenaColors;
+  theme: ThemeMode;
+  selectMode: boolean;
+  selected: boolean;
+  expanded: boolean;
+  menuOpen: boolean;
+  retryingMediaIds: Set<string>;
+  playingAudioId: string | null;
+  onToggleSelect: () => void;
+  onToggleExpand: () => void;
+  onToggleMenu: () => void;
+  onQueue: (reanalyze: boolean) => void;
+  onAssociationDecision: (decision: "accepted" | "rejected") => void;
+  onRetryMedia: (mediaId: string) => void;
+  onPreviewImage: (mediaId: string, extra?: MediaItem[]) => void;
+  onOpenMedia: (media: MediaItem) => void;
+  onOpenReview: () => void;
+  onOpenPost: () => void;
+}) {
+  const isCustomer = msg.senderRole === "customer";
+  const expiredMedia = msg.media.filter(mediaHasExpired);
+  const failedMedia = msg.media.filter(mediaHasRetryableFailure);
+  const visualMedia = msg.media.filter(
+    (m) => m.mediaType === "image" || m.mediaType === "video",
+  );
+  const fileMedia = msg.media.filter(
+    (m) => m.mediaType === "document" || m.mediaType === "audio",
+  );
+  const storedCount = msg.media.filter((m) => m.downloadStatus === "stored").length;
+
+  // Single prioritized primary status pill — replaces the 5-pill vertical pileup!
+  const primaryStatus = (() => {
+    if (msg.extractionJobStatus === "processing" || msg.extractionJobStatus === "pending") {
+      return { label: "قيد التحليل", bg: colors.blueSoft, fg: colors.blue };
+    }
+    if (msg.extractionJobStatus === "waiting_media") {
+      return { label: "ينتظر الوسائط", bg: colors.warningSoft, fg: colors.warning };
+    }
+    if (msg.associationSuggestion) {
+      return { label: "اقتراح ربط", bg: colors.warningSoft, fg: colors.warning };
+    }
+    if (msg.extractionCoverage === "changed") {
+      return { label: "تغيّرت الحزمة", bg: colors.warningSoft, fg: colors.warning };
+    }
+    if (msg.postId) {
+      return { label: "مرتبطة بمنشور", bg: colors.accent, fg: colors.primary };
+    }
+    if (msg.extractionCoverage === "current") {
+      return { label: "تم التحليل", bg: colors.accent, fg: colors.primary };
+    }
+    if (failedMedia.length > 0) {
+      return { label: "وسيط يحتاج إعادة", bg: colors.destructiveSoft, fg: colors.destructive };
+    }
+    if (isCustomer) {
+      return { label: "رسالة عميل", bg: colors.secondary, fg: colors.mutedForeground };
+    }
+    return { label: "جاهزة للمراجعة", bg: colors.secondary, fg: colors.foreground };
+  })();
+
+  const bundleMeta =
+    msg.bundleKind === "bundle"
+      ? `حزمة مدمجة · ${msg.messageCount} رسائل`
+      : msg.bundleKind === "album"
+        ? `ألبوم واتساب · ${msg.media.length} وسائط`
+        : msg.media.length > 0
+          ? `${msg.media.length} مرفقات`
+          : "رسالة نصية";
+
+  const canSelectForBatch =
+    !isCustomer &&
+    !msg.extractionJobStatus &&
+    msg.extractionCoverage !== "current";
+
+  const longText = msg.text.length > 155;
+
+  return (
+    <div
+      onClick={selectMode && canSelectForBatch ? onToggleSelect : undefined}
+      className="relative rounded-[18px] border p-3.5 flex flex-col gap-2.5 transition-all"
+      style={{
+        backgroundColor: isCustomer
+          ? theme === "dark"
+            ? "#121E2A"
+            : "#FAFBFB"
+          : colors.card,
+        borderColor: selected
+          ? colors.primary
+          : msg.associationSuggestion
+            ? theme === "dark"
+              ? "#4D6C5F"
+              : "#A8D5C5"
+            : colors.border,
+        boxShadow: selected
+          ? `0 0 0 1px ${colors.primary}`
+          : "0 2px 10px rgba(10,37,64,0.03)",
+        opacity: selectMode && !canSelectForBatch ? 0.55 : 1,
+        cursor: selectMode && canSelectForBatch ? "pointer" : "default",
+      }}
+    >
+      {/* LAYER 1: Clean Header — Sender + Role + ONE Status Pill */}
+      <div className="flex items-start justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0 flex-1">
+          {selectMode && (
+            <div
+              className="w-5 h-5 rounded-md border flex items-center justify-center shrink-0"
+              style={{
+                backgroundColor: selected ? colors.primary : "transparent",
+                borderColor: selected ? colors.primary : colors.border,
+              }}
+            >
+              {selected && <Check size={13} color={colors.primaryForeground} />}
+            </div>
+          )}
+          <div
+            className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 text-[12px] font-extrabold"
+            style={{
+              backgroundColor: isCustomer ? colors.secondary : colors.accent,
+              color: isCustomer ? colors.mutedForeground : colors.primary,
+            }}
+          >
+            {isCustomer ? <UserRound size={15} /> : msg.senderName.slice(0, 1)}
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5">
+              <span
+                className="text-[13px] font-extrabold truncate"
+                style={{ color: colors.foreground }}
+              >
+                {msg.senderName}
+              </span>
+              {!isCustomer && (
+                <span
+                  className="text-[10px] font-bold px-1.5 py-0.5 rounded-md shrink-0"
+                  style={{
+                    backgroundColor: colors.blueSoft,
+                    color: colors.blue,
+                  }}
+                >
+                  التاجر
+                </span>
+              )}
+            </div>
+            <div
+              className="text-[11px] flex items-center gap-1 flex-wrap"
+              style={{ color: colors.mutedForeground }}
+            >
+              <span>{msg.timeLabel}</span>
+              <span>·</span>
+              <span>{bundleMeta}</span>
+            </div>
+          </div>
+        </div>
+
+        {/* Single clean status pill */}
+        <span
+          className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-extrabold shrink-0"
+          style={{ backgroundColor: primaryStatus.bg, color: primaryStatus.fg }}
+        >
+          <span
+            className="w-1.5 h-1.5 rounded-full"
+            style={{ backgroundColor: primaryStatus.fg }}
+          />
+          <span>{primaryStatus.label}</span>
+        </span>
+      </div>
+
+      {/* Optional WhatsApp Reply Quote */}
+      {msg.replyToQuote && (
+        <div
+          className="rounded-xl px-2.5 py-1.5 border-r-[3px] text-[11.5px] truncate"
+          style={{
+            backgroundColor: colors.secondary,
+            borderRightColor: colors.primary,
+            color: colors.mutedForeground,
+          }}
+        >
+          ↩ ردًا على: «{msg.replyToQuote}»
+        </div>
+      )}
+
+      {/* LAYER 2: Readable Arabic Message Body */}
+      <div className="flex flex-col gap-1">
+        <p
+          className={`text-[13.5px] leading-[1.68] whitespace-pre-line ${
+            longText && !expanded ? "line-clamp-3" : ""
+          }`}
+          style={{ color: colors.foreground }}
+        >
+          {msg.text}
+        </p>
+        {longText && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleExpand();
+            }}
+            className="self-start text-[11.5px] font-extrabold cursor-pointer"
+            style={{ color: colors.primary }}
+          >
+            {expanded ? "عرض أقل" : "عرض المزيد"}
+          </button>
+        )}
+      </div>
+
+      {/* LAYER 3: Adaptive Visual Media Grid + Tappable Files/Audio */}
+      {visualMedia.length > 0 && (
+        <div
+          className={`grid gap-1.5 ${
+            visualMedia.length === 1
+              ? "grid-cols-1"
+              : visualMedia.length === 2
+                ? "grid-cols-2"
+                : "grid-cols-3"
+          }`}
+        >
+          {visualMedia.slice(0, 3).map((item, idx) => {
+            const isExpired = mediaHasExpired(item);
+            const isFailed = mediaHasRetryableFailure(item);
+            const isRetrying = retryingMediaIds.has(item.id);
+            const isPending = item.downloadStatus === "pending" || isRetrying;
+            const tileHeight = visualMedia.length === 1 ? "h-44" : "h-28";
+
+            if (isPending) {
+              return (
+                <div
+                  key={item.id}
+                  className={`${tileHeight} rounded-xl border flex flex-col items-center justify-center gap-1.5 animate-pulse`}
+                  style={{
+                    backgroundColor: colors.muted,
+                    borderColor: colors.border,
+                  }}
+                >
+                  <ImageIcon
+                    size={18}
+                    style={{ color: colors.mutedForeground }}
+                  />
+                  <span
+                    className="text-[11px] font-bold"
+                    style={{ color: colors.mutedForeground }}
+                  >
+                    {isRetrying ? "جارٍ إعادة التحميل…" : "جارٍ التحميل…"}
+                  </span>
+                </div>
+              );
+            }
+
+            if (isExpired || isFailed) {
+              return (
+                <div
+                  key={item.id}
+                  className={`${tileHeight} rounded-xl border px-2 flex flex-col items-center justify-center gap-1.5 text-center overflow-hidden`}
+                  style={{
+                    backgroundColor: isExpired
+                      ? colors.warningSoft
+                      : colors.destructiveSoft,
+                    borderColor: isExpired
+                      ? theme === "dark"
+                        ? "#5A441F"
+                        : "#F3D39A"
+                      : theme === "dark"
+                        ? "#6E2E35"
+                        : "#F5C2C2",
+                  }}
+                >
+                  {isExpired ? (
+                    <Clock3 size={18} style={{ color: colors.warning }} />
+                  ) : (
+                    <AlertCircle size={18} style={{ color: colors.destructive }} />
+                  )}
+                  <span
+                    className="text-[11.5px] font-extrabold leading-tight"
+                    style={{
+                      color: isExpired ? colors.warning : colors.destructive,
+                    }}
+                  >
+                    {isExpired ? "منتهية" : "فشل التحميل"}
+                  </span>
+                </div>
+              );
+            }
+
+            if (item.mediaType === "video") {
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onOpenMedia(item);
+                  }}
+                  className={`${tileHeight} relative rounded-xl overflow-hidden group cursor-pointer`}
+                >
+                  <img
+                    src={assetUrl(item.thumbnailUrl ?? item.url)}
+                    alt=""
+                    className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                  />
+                  <div className="absolute inset-0 bg-black/30 flex items-center justify-center">
+                    <div className="w-9 h-9 rounded-full bg-black/65 text-white flex items-center justify-center">
+                      <Play size={16} fill="#FFFFFF" />
+                    </div>
+                  </div>
+                  {item.durationLabel && (
+                    <span className="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded-md bg-black/70 text-white text-[10px] font-bold">
+                      {item.durationLabel}
+                    </span>
+                  )}
+                </button>
+              );
+            }
+
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onPreviewImage(item.id);
+                }}
+                className={`${tileHeight} relative rounded-xl overflow-hidden group cursor-pointer`}
+              >
+                <img
+                  src={assetUrl(item.url)}
+                  alt=""
+                  className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                />
+                {idx === 2 && visualMedia.length > 3 && (
+                  <div className="absolute inset-0 bg-black/55 text-white font-extrabold text-sm flex items-center justify-center">
+                    +{visualMedia.length - 3}
+                  </div>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Tappable Documents & Voice Notes (Fixed dead boxes!) */}
+      {fileMedia.length > 0 && (
+        <div className="flex flex-col gap-1.5">
+          {fileMedia.map((item) => {
+            const isAudio = item.mediaType === "audio";
+            const isPlaying = playingAudioId === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenMedia(item);
+                }}
+                className="w-full rounded-xl border px-3 py-2 flex items-center justify-between gap-2.5 text-right cursor-pointer"
+                style={{
+                  backgroundColor: colors.background,
+                  borderColor: isPlaying ? colors.primary : colors.border,
+                }}
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div
+                    className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0"
+                    style={{
+                      backgroundColor: isAudio ? colors.accent : colors.blueSoft,
+                      color: isAudio ? colors.primary : colors.blue,
+                    }}
+                  >
+                    {isAudio ? (
+                      isPlaying ? (
+                        <Pause size={15} />
+                      ) : (
+                        <Volume2 size={15} />
+                      )
+                    ) : (
+                      <FileText size={15} />
+                    )}
+                  </div>
+                  <div className="min-w-0">
+                    <div
+                      className="text-[12.5px] font-bold truncate"
+                      style={{ color: colors.foreground }}
+                    >
+                      {item.fileName ?? (isAudio ? "رسالة صوتية" : "مستند مرفق")}
+                    </div>
+                    <div
+                      className="text-[11px]"
+                      style={{ color: colors.mutedForeground }}
+                    >
+                      {isAudio
+                        ? isPlaying
+                          ? `جارٍ التشغيل… (${item.durationLabel})`
+                          : `رسالة صوتية · ${item.durationLabel}`
+                        : `PDF · ${item.sizeLabel}`}
+                    </div>
+                  </div>
+                </div>
+                <span
+                  className="text-[11.5px] font-extrabold shrink-0"
+                  style={{ color: colors.primary }}
+                >
+                  {isAudio ? (isPlaying ? "إيقاف" : "تشغيل") : "فتح"}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Single Honest Media Notice + Actionable Retry Button */}
+      {failedMedia.length > 0 && (
+        <div
+          className="rounded-xl px-3 py-2 flex items-center justify-between gap-2 border"
+          style={{
+            backgroundColor: colors.destructiveSoft,
+            borderColor: theme === "dark" ? "#6E2E35" : "#F5C2C2",
+          }}
+        >
+          <div className="flex items-center gap-1.5 min-w-0">
+            <AlertCircle
+              size={14}
+              className="shrink-0"
+              style={{ color: colors.destructive }}
+            />
+            <span
+              className="text-[11.5px] font-bold"
+              style={{ color: colors.destructive }}
+            >
+              تعذّر تحميل وسيط واحد — يمكنك إعادة المحاولة الآن.
+            </span>
+          </div>
+          <button
+            type="button"
+            disabled={retryingMediaIds.has(failedMedia[0].id)}
+            onClick={(e) => {
+              e.stopPropagation();
+              onRetryMedia(failedMedia[0].id);
+            }}
+            className="px-2.5 py-1 rounded-lg text-[11.5px] font-extrabold shrink-0 flex items-center gap-1 cursor-pointer"
+            style={{
+              backgroundColor: colors.card,
+              color: colors.destructive,
+            }}
+          >
+            <RefreshCw
+              size={12}
+              className={
+                retryingMediaIds.has(failedMedia[0].id) ? "animate-spin" : ""
+              }
+            />
+            <span>إعادة التحميل</span>
+          </button>
+        </div>
+      )}
+
+      {expiredMedia.length > 0 && (
+        <div
+          className="rounded-xl px-3 py-2 flex items-start gap-2 text-[11.5px] leading-relaxed"
+          style={{
+            backgroundColor: colors.warningSoft,
+            color: colors.warning,
+          }}
+        >
+          <Clock3 size={14} className="shrink-0 mt-0.5" />
+          <span>
+            {storedCount > 0
+              ? `انتهت صلاحية ${expiredMedia.length} وسيط لدى واتساب (أقدم من 3 أسابيع) — سيُستخدم النص والوسيط المتاح فقط.`
+              : "انتهت صلاحية الوسائط لدى واتساب — أعد إرسالها في المجموعة لإنشاء منتج بصور."}
+          </span>
+        </div>
+      )}
+
+      {/* Association Merge Suggestion Sub-Card (shows Reason + Media + Caption!) */}
+      {msg.associationSuggestion && (
+        <AssociationSuggestionBox
+          suggestion={msg.associationSuggestion}
+          colors={colors}
+          onPreviewImage={(mediaId) =>
+            onPreviewImage(mediaId, msg.associationSuggestion?.candidateMedia)
+          }
+          onAccept={() => onAssociationDecision("accepted")}
+          onReject={() => onAssociationDecision("rejected")}
+        />
+      )}
+
+      {/* Linked Post Bridge (Translated Arabic status + clickable!) */}
+      {msg.postId && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onOpenPost();
+          }}
+          className="w-full rounded-xl px-3 py-2 border flex items-center justify-between gap-2 cursor-pointer"
+          style={{
+            backgroundColor: colors.blueSoft,
+            borderColor: colors.border,
+          }}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <FileText size={14} style={{ color: colors.blue }} className="shrink-0" />
+            <span
+              className="text-[12px] font-bold truncate"
+              style={{ color: colors.foreground }}
+            >
+              مرتبطة بمنشور ·{" "}
+              <span style={{ color: colors.blue }}>
+                {msg.postStatus ? POST_STATUS_AR[msg.postStatus] : "قيد المراجعة"}
+              </span>
+            </span>
+          </div>
+          <span
+            className="text-[11.5px] font-extrabold flex items-center gap-0.5 shrink-0"
+            style={{ color: colors.blue }}
+          >
+            <span>عرض</span>
+            <ChevronLeft size={14} />
+          </span>
+        </button>
+      )}
+
+      {/* LAYER 4: Single Clear Footer Action */}
+      <div className="pt-1 flex items-center gap-2 relative">
+        {msg.extractionJobStatus === "pending" ||
+        msg.extractionJobStatus === "processing" ? (
+          <div
+            className="flex-1 h-10 rounded-xl px-3 flex items-center justify-center gap-2 text-[12.5px] font-bold"
+            style={{
+              backgroundColor: colors.blueSoft,
+              color: colors.blue,
+            }}
+          >
+            <Loader2 size={14} className="animate-spin" />
+            <span>
+              {msg.extractionJobStatus === "processing"
+                ? "جارٍ تحليل المنتج بالذكاء الاصطناعي…"
+                : "أُضيفت لطابور التحليل…"}
+            </span>
+          </div>
+        ) : msg.extractionJobStatus === "waiting_media" ? (
+          <div
+            className="flex-1 h-10 rounded-xl px-3 flex items-center justify-center gap-2 text-[12px] font-bold"
+            style={{
+              backgroundColor: colors.warningSoft,
+              color: colors.warning,
+            }}
+          >
+            <Clock3 size={14} />
+            <span>التحليل ينتظر اكتمال تحميل الصورة</span>
+          </div>
+        ) : msg.extractionCoverage === "current" ? (
+          <>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenReview();
+              }}
+              className="flex-1 h-10 rounded-xl px-3 flex items-center justify-between gap-2 text-[12px] font-extrabold cursor-pointer"
+              style={{
+                backgroundColor: colors.accent,
+                color: colors.accentForeground,
+              }}
+            >
+              <span className="flex items-center gap-1.5 min-w-0 truncate">
+                <CheckCircle2 size={15} className="shrink-0" />
+                <span className="truncate">
+                  {msg.extractedProductName
+                    ? `تم التحليل: ${msg.extractedProductName}`
+                    : "تم تحليل المجموعة"}
+                </span>
+              </span>
+              <span className="flex items-center gap-0.5 shrink-0">
+                <span>مراجعة</span>
+                <ChevronLeft size={14} />
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleMenu();
+              }}
+              aria-label="خيارات إضافية"
+              className="w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 cursor-pointer"
+              style={{
+                borderColor: colors.border,
+                color: colors.mutedForeground,
+              }}
+            >
+              <MoreHorizontal size={16} />
+            </button>
+          </>
+        ) : msg.extractionCoverage === "changed" ? (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onQueue(true);
+            }}
+            className="flex-1 h-10 rounded-xl px-3 border flex items-center justify-center gap-1.5 text-[12.5px] font-extrabold cursor-pointer"
+            style={{
+              backgroundColor: colors.warningSoft,
+              borderColor: colors.warning,
+              color: colors.warning,
+            }}
+          >
+            <RefreshCw size={14} />
+            <span>تغيّرت الحزمة — إعادة التحليل</span>
+          </button>
+        ) : isCustomer ? (
+          <div className="flex-1 flex items-center justify-between gap-2">
+            <span
+              className="text-[11.5px]"
+              style={{ color: colors.mutedForeground }}
+            >
+              رسالة من عميل — مستثناة تلقائيًا
+            </span>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onQueue(false);
+              }}
+              className="h-8 px-2.5 rounded-lg border text-[11.5px] font-bold cursor-pointer"
+              style={{ borderColor: colors.border, color: colors.foreground }}
+            >
+              إضافة يدويًا
+            </button>
+          </div>
+        ) : (
+          <>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onQueue(false);
+              }}
+              className="flex-1 h-10 rounded-xl px-3 flex items-center justify-center gap-1.5 text-[12.5px] font-extrabold transition-opacity hover:opacity-90 cursor-pointer"
+              style={{
+                backgroundColor: colors.primary,
+                color: colors.primaryForeground,
+              }}
+            >
+              <FilePlus2 size={15} />
+              <span>إضافة إلى مراجعة المنتجات</span>
+            </button>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleMenu();
+              }}
+              aria-label="خيارات إضافية"
+              className="w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 cursor-pointer"
+              style={{
+                borderColor: colors.border,
+                color: colors.mutedForeground,
+              }}
+            >
+              <MoreHorizontal size={16} />
+            </button>
+          </>
+        )}
+
+        {/* Secondary Actions Popover */}
+        {menuOpen && (
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="absolute bottom-11 left-0 z-20 min-w-[180px] rounded-xl border shadow-xl p-1.5 flex flex-col gap-1"
+            style={{
+              backgroundColor: colors.card,
+              borderColor: colors.border,
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => onQueue(true)}
+              className="w-full px-2.5 py-2 rounded-lg text-right text-[12px] font-bold flex items-center gap-2 hover:opacity-80 cursor-pointer"
+              style={{ color: colors.foreground }}
+            >
+              <RefreshCw size={13} style={{ color: colors.primary }} />
+              <span>إعادة تحليل المجموعة</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onToggleMenu();
+                onOpenReview();
+              }}
+              className="w-full px-2.5 py-2 rounded-lg text-right text-[12px] font-bold flex items-center gap-2 hover:opacity-80 cursor-pointer"
+              style={{ color: colors.foreground }}
+            >
+              <Eye size={13} style={{ color: colors.blue }} />
+              <span>عرض في مراجعة المنتجات</span>
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function AssociationSuggestionBox({
+  suggestion,
+  colors,
+  onPreviewImage,
+  onAccept,
+  onReject,
+}: {
+  suggestion: AssociationSuggestion;
+  colors: MenaColors;
+  onPreviewImage: (mediaId: string) => void;
+  onAccept: () => void;
+  onReject: () => void;
+}) {
+  return (
+    <div
+      onClick={(e) => e.stopPropagation()}
+      className="rounded-2xl p-3 border border-dashed flex flex-col gap-2.5"
+      style={{
+        backgroundColor: colors.accent,
+        borderColor: colors.primary,
+      }}
+    >
+      <div className="flex items-start gap-2">
+        <Link2
+          size={15}
+          className="shrink-0 mt-0.5"
+          style={{ color: colors.primary }}
+        />
+        <div className="min-w-0">
+          <div
+            className="text-[12.5px] font-extrabold"
+            style={{ color: colors.foreground }}
+          >
+            هل تتبع هذه الوسائط للرسالة أعلاه؟
+          </div>
+          <div
+            className="text-[11.5px] mt-0.5"
+            style={{ color: colors.accentForeground }}
+          >
+            السبب: {describeAssociationReason(suggestion)}
+          </div>
+        </div>
+      </div>
+
+      {/* Shows BOTH candidate media AND candidate caption simultaneously! */}
+      <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-1.5 shrink-0">
+          {suggestion.candidateMedia.map((cm) => (
+            <button
+              key={cm.id}
+              type="button"
+              onClick={() => onPreviewImage(cm.id)}
+              className="w-14 h-14 rounded-xl overflow-hidden border cursor-pointer"
+              style={{ borderColor: colors.border }}
+            >
+              <img
+                src={assetUrl(cm.url)}
+                alt=""
+                className="w-full h-full object-cover"
+              />
+            </button>
+          ))}
+        </div>
+        {suggestion.candidateText && (
+          <p
+            className="text-[12px] leading-snug line-clamp-3 flex-1"
+            style={{ color: colors.foreground }}
+          >
+            «{suggestion.candidateText}»
+          </p>
+        )}
+      </div>
+
+      {/* High-contrast visual hierarchy between Accept vs Reject */}
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          onClick={onAccept}
+          className="flex-1 h-9 rounded-xl text-[12px] font-extrabold flex items-center justify-center gap-1 cursor-pointer"
+          style={{
+            backgroundColor: colors.primary,
+            color: colors.primaryForeground,
+          }}
+        >
+          <Check size={14} />
+          <span>نعم، ادمجهما</span>
+        </button>
+        <button
+          type="button"
+          onClick={onReject}
+          className="h-9 px-3 rounded-xl border text-[12px] font-bold flex items-center justify-center gap-1 cursor-pointer"
+          style={{
+            backgroundColor: colors.card,
+            borderColor: colors.border,
+            color: colors.mutedForeground,
+          }}
+        >
+          <X size={13} />
+          <span>منفصلتان</span>
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function BottomSheet({
+  title,
+  colors,
+  onClose,
+  action,
+  children,
+}: {
+  title: string;
+  colors: MenaColors;
+  onClose: () => void;
+  action?: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="absolute inset-0 z-30 flex flex-col justify-end">
+      <div
+        onClick={onClose}
+        className="absolute inset-0"
+        style={{ backgroundColor: colors.overlay }}
+      />
+      <div
+        className="relative rounded-t-[24px] border-t px-4 pt-3 pb-5 flex flex-col gap-3 max-h-[78%] overflow-y-auto shadow-2xl"
+        style={{ backgroundColor: colors.card, borderColor: colors.border }}
+      >
+        <div
+          className="w-10 h-1 rounded-full mx-auto opacity-30"
+          style={{ backgroundColor: colors.foreground }}
+        />
+        <div className="flex items-center justify-between gap-2">
+          <div
+            className="text-[15px] font-extrabold"
+            style={{ color: colors.foreground }}
+          >
+            {title}
+          </div>
+          <div className="flex items-center gap-2">
+            {action}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="إغلاق"
+              className="w-8 h-8 rounded-full flex items-center justify-center cursor-pointer"
+              style={{
+                backgroundColor: colors.secondary,
+                color: colors.mutedForeground,
+              }}
+            >
+              <X size={15} />
+            </button>
+          </div>
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+export default WhatsAppGroupMessagesPreview;

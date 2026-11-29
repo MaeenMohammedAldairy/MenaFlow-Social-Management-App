@@ -182,4 +182,12 @@
     color: hsl(var(--muted-foreground));
     pointer-events: none;
   }
+
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+  .no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
 }
