@@ -147,6 +147,112 @@ export type DemoSyncGroup = {
   productAutoExtract: boolean;
 };
 
+export type WhatsAppDirectoryGroup = {
+  groupJid: string;
+  groupName: string;
+  canPost: boolean;
+  memberCount: number;
+};
+
+export const WHATSAPP_GROUPS_DIRECTORY: WhatsAppDirectoryGroup[] = [
+  {
+    groupJid: "12036304111@g.us",
+    groupName: "عروض متجر النور — جملة",
+    canPost: true,
+    memberCount: 214,
+  },
+  {
+    groupJid: "12036304222@g.us",
+    groupName: "وصولات العطور والعود VIP",
+    canPost: true,
+    memberCount: 148,
+  },
+  {
+    groupJid: "12036304333@g.us",
+    groupName: "موسم العيد — قسم الأحذية",
+    canPost: true,
+    memberCount: 96,
+  },
+  {
+    groupJid: "12036304401@g.us",
+    groupName: "متجر تك ستور للتسويق",
+    canPost: true,
+    memberCount: 312,
+  },
+  {
+    groupJid: "12036304402@g.us",
+    groupName: "أحمد نجم للتجارة لماركات الأحذية الرياضية",
+    canPost: true,
+    memberCount: 185,
+  },
+  {
+    groupJid: "12036304403@g.us",
+    groupName: "محلات الشجاع التجاري — ملابس رجالي",
+    canPost: true,
+    memberCount: 264,
+  },
+  {
+    groupJid: "12036304404@g.us",
+    groupName: "ملابس جملة سعر الكرتون 8",
+    canPost: true,
+    memberCount: 410,
+  },
+  {
+    groupJid: "12036304405@g.us",
+    groupName: "مستوردون الساعات والإكسسوارات — صنعاء",
+    canPost: true,
+    memberCount: 173,
+  },
+  {
+    groupJid: "12036304406@g.us",
+    groupName: "شنط وحقائب نسائية — جملة ومفرق",
+    canPost: true,
+    memberCount: 229,
+  },
+  {
+    groupJid: "12036304407@g.us",
+    groupName: "عروض الإلكترونيات والملحقات الذكية",
+    canPost: false,
+    memberCount: 132,
+  },
+  {
+    groupJid: "12036304408@g.us",
+    groupName: "مجموعة بخور وعطور الخليج الأصلية",
+    canPost: true,
+    memberCount: 194,
+  },
+  {
+    groupJid: "12036304409@g.us",
+    groupName: "تصفية المخازن الأسبوعية — عروض حصرية",
+    canPost: true,
+    memberCount: 305,
+  },
+  {
+    groupJid: "12036304410@g.us",
+    groupName: "وكلاء النظارات الشمسية والماركات",
+    canPost: true,
+    memberCount: 88,
+  },
+  {
+    groupJid: "12036304411@g.us",
+    groupName: "مستلزمات المنزل والهدايا الفاخرة",
+    canPost: true,
+    memberCount: 162,
+  },
+  {
+    groupJid: "12036304412@g.us",
+    groupName: "توريدات الأزياء الشبابية — موسم 2026",
+    canPost: false,
+    memberCount: 118,
+  },
+  {
+    groupJid: "12036304413@g.us",
+    groupName: "مبيعات الجملة السريعة — عدن وصنعاء",
+    canPost: true,
+    memberCount: 247,
+  },
+];
+
 export const POST_STATUS_AR: Record<
   NonNullable<DemoMessageGroup["postStatus"]>,
   string
@@ -616,6 +722,64 @@ export function createShoeGroupImportedMessages(): DemoMessageGroup[] {
           url: "/demo-media/sneakers-white.jpg",
         },
       ],
+      associationSuggestion: null,
+      extractionCoverage: "not_analyzed",
+      extractionJobStatus: null,
+      postId: null,
+      postStatus: null,
+    },
+  ];
+}
+
+export function createGenericGroupImportedMessages(
+  groupJid: string,
+  groupName: string,
+): DemoMessageGroup[] {
+  const safeId = groupJid.replace(/[^a-zA-Z0-9]/g, "").slice(-6);
+  return [
+    {
+      id: `msg-gen-${safeId}-1`,
+      groupJid,
+      dateBucket: "اليوم",
+      timeLabel: "الآن",
+      timestampOrder: 108,
+      senderName: `إدارة ${groupName.slice(0, 22)}`,
+      senderRole: "merchant",
+      bundleKind: "album",
+      messageCount: 2,
+      text: `وصول دفعة جديدة في ${groupName} — تشكيلة مختارة بجودة ممتازة وأسعار جملة.\nالكمية محدودة والطلب متاح مباشرة عبر الواتساب.`,
+      media: [
+        {
+          id: `m-gen-${safeId}-1`,
+          mediaType: "image",
+          downloadStatus: "stored",
+          url: "/demo-media/leather-bag.jpg",
+        },
+        {
+          id: `m-gen-${safeId}-2`,
+          mediaType: "image",
+          downloadStatus: "stored",
+          url: "/demo-media/watch-silver.jpg",
+        },
+      ],
+      associationSuggestion: null,
+      extractionCoverage: "not_analyzed",
+      extractionJobStatus: null,
+      postId: null,
+      postStatus: null,
+    },
+    {
+      id: `msg-gen-${safeId}-2`,
+      groupJid,
+      dateBucket: "اليوم",
+      timeLabel: "منذ 18 د",
+      timestampOrder: 94,
+      senderName: "عميل مستفسر",
+      senderRole: "customer",
+      bundleKind: "standalone",
+      messageCount: 1,
+      text: "السلام عليكم، هل يتوفر توصيل للمحافظات وكم أقل كمية للجملة؟",
+      media: [],
       associationSuggestion: null,
       extractionCoverage: "not_analyzed",
       extractionJobStatus: null,
