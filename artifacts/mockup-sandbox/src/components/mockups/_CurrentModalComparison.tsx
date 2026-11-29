@@ -143,12 +143,12 @@ export function CurrentModalComparison({
           </div>
         )}
 
-        {/* Cramped 340px-430px inner ScrollView */}
+        {/* Cramped inner ScrollView (reproduces maxHeight: 430 in WhatsAppGroupMessagesModal.tsx) */}
         <div
-          className="overflow-y-auto flex flex-col gap-2.5 pl-0.5"
-          style={{ maxHeight: 335 }}
+          className="overflow-y-auto flex flex-col gap-2.5 pl-0.5 flex-1 min-h-0"
+          style={{ maxHeight: 360 }}
         >
-          {filtered.slice(0, 5).map((item) => {
+          {filtered.map((item) => {
             const hasExpired = item.media.some(
               (m) =>
                 m.downloadStatus === "failed" &&
