@@ -97,6 +97,7 @@ export function WhatsAppGroupMessagesPreview() {
 
   // Messages screen state
   const [searchQuery, setSearchQuery] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
   const [filterChip, setFilterChip] = useState<FilterChipId>("all");
   const [onlySuggestionsBanner, setOnlySuggestionsBanner] = useState(false);
   const [senderFilter, setSenderFilter] = useState<SenderFilterId>("all");
@@ -113,9 +114,9 @@ export function WhatsAppGroupMessagesPreview() {
 
   // Card UI helpers
   const [expandedTextIds, setExpandedTextIds] = useState<Set<string>>(() => new Set());
+  const [expandedCustomerIds, setExpandedCustomerIds] = useState<Set<string>>(() => new Set());
   const [retryingMediaIds, setRetryingMediaIds] = useState<Set<string>>(() => new Set());
   const [cardActionMsg, setCardActionMsg] = useState<DemoMessageGroup | null>(null);
-  const [manualRefreshing, setManualRefreshing] = useState(false);
 
   // Live sync simulation state
   const [liveSyncProgress, setLiveSyncProgress] = useState<{
@@ -172,6 +173,7 @@ export function WhatsAppGroupMessagesPreview() {
     setMessages(createInitialMessages());
     setActiveGroupJid("12036304111@g.us");
     setSearchQuery("");
+    setSearchOpen(false);
     setFilterChip("all");
     setOnlySuggestionsBanner(false);
     setSenderFilter("all");
@@ -179,6 +181,7 @@ export function WhatsAppGroupMessagesPreview() {
     setSelectMode(false);
     setSelectedIds(new Set());
     setAiQuotaRemaining(42);
+    setExpandedCustomerIds(new Set());
     setRetryingMediaIds(new Set());
     setCardActionMsg(null);
     setGroupPickerOpen(false);
@@ -197,9 +200,11 @@ export function WhatsAppGroupMessagesPreview() {
     setFilterChip("all");
     setOnlySuggestionsBanner(false);
     setSearchQuery("");
+    setSearchOpen(false);
     setSenderFilter("all");
     setSelectMode(false);
     setSelectedIds(new Set());
+    setExpandedCustomerIds(new Set());
     setCardActionMsg(null);
     setGroupSwitcherOpen(false);
     setScreen("messages");
@@ -241,6 +246,11 @@ export function WhatsAppGroupMessagesPreview() {
 
   const hasMediaIssue = (m: DemoMessageGroup) =>
     m.media.some((item) => item.downloadStatus === "failed");
+
+  const customerCountInGroup = useMemo(
+    () => groupMessages.filter((m) => m.senderRole === "customer").length,
+    [groupMessages],
+  );
 
   const pendingSuggestionsCount = useMemo(
     () => groupMessages.filter((m) => Boolean(m.associationSuggestion)).length,
@@ -521,14 +531,13 @@ export function WhatsAppGroupMessagesPreview() {
     syncTimersRef.current.push(timer);
   };
 
-  const handleManualRefresh = () => {
-    if (manualRefreshing) return;
-    setManualRefreshing(true);
-    const timer = window.setTimeout(() => {
-      setManualRefreshing(false);
-      showToast({ message: "تم تحديث رسائل المجموعة", tone: "info" });
-    }, 650);
-    syncTimersRef.current.push(timer);
+  const enterSelectWithMessage = (id: string) => {
+    setSelectMode(true);
+    setSelectedIds(new Set([id]));
+    showToast({
+      message: "تم تفعيل وضع التحديد المتعدد — اضغط على أي بطاقة أخرى لإضافتها",
+      tone: "info",
+    });
   };
 
   const triggerLiveSync = (targetGroupJid?: string) => {
@@ -941,58 +950,120 @@ export function WhatsAppGroupMessagesPreview() {
                 />
               ) : (
                 <div className="flex-1 flex flex-col min-h-0 relative">
-                  {/* Sticky Proposed Group Messages Header */}
+                  {/* Slim 2-Row Sticky Header (saves ~85px vertical space on phones!) */}
                   <div
-                    className="px-3.5 pt-2 pb-2.5 border-b shrink-0 flex flex-col gap-2"
+                    className="px-3 pt-2 pb-2 border-b shrink-0 flex flex-col gap-2"
                     style={{
                       backgroundColor: colors.card,
                       borderColor: colors.border,
                     }}
                   >
-                    <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center justify-between gap-1.5">
                       {/* Right side (RTL start): Back + Group Switcher */}
-                      <div className="flex items-center gap-2 min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5 min-w-0 flex-1">
                         <button
                           type="button"
                           onClick={() => setScreen("sync-hub")}
                           aria-label="العودة إلى سجل المجموعات"
-                          className="w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 cursor-pointer"
+                          className="w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 cursor-pointer"
                           style={{
                             backgroundColor: colors.accent,
                             borderColor: colors.border,
                             color: colors.primary,
                           }}
                         >
-                          <ArrowRight size={17} />
+                          <ArrowRight size={16} />
                         </button>
                         <button
                           type="button"
                           onClick={() => setGroupSwitcherOpen(true)}
-                          className="min-w-0 flex-1 text-right flex items-center gap-1.5 py-1 px-1.5 rounded-xl hover:opacity-85 cursor-pointer"
+                          className="min-w-0 flex-1 text-right flex items-center gap-1 py-0.5 px-1 rounded-xl hover:opacity-85 cursor-pointer"
                         >
                           <span
-                            className="text-[15px] font-extrabold truncate"
+                            className="text-[14.5px] font-extrabold truncate"
                             style={{ color: colors.foreground }}
                           >
                             {activeGroup.groupName}
                           </span>
                           <ChevronDown
-                            size={16}
+                            size={15}
                             className="shrink-0"
                             style={{ color: colors.primary }}
                           />
                         </button>
                       </div>
 
-                      {/* Left side (RTL end): Multi-select + Manual Refresh */}
-                      <div className="flex items-center gap-1.5 shrink-0">
+                      {/* Left side (RTL end): Expandable Search + Filter + Select (zero duplicate Refresh!) */}
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (searchOpen && searchQuery) {
+                              setSearchQuery("");
+                            }
+                            setSearchOpen((v) => !v);
+                          }}
+                          aria-label="بحث في الرسائل"
+                          className="w-8 h-8 rounded-xl border flex items-center justify-center cursor-pointer"
+                          style={{
+                            backgroundColor:
+                              searchOpen || searchQuery
+                                ? colors.accent
+                                : colors.background,
+                            borderColor:
+                              searchOpen || searchQuery
+                                ? colors.primary
+                                : colors.border,
+                            color:
+                              searchOpen || searchQuery
+                                ? colors.primary
+                                : colors.mutedForeground,
+                          }}
+                        >
+                          {searchOpen ? <X size={15} /> : <Search size={15} />}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setFilterSheetOpen(true)}
+                          aria-label="خيارات التصفية والترتيب"
+                          className="relative w-8 h-8 rounded-xl border flex items-center justify-center cursor-pointer"
+                          style={{
+                            backgroundColor:
+                              activeAdvancedFilterCount > 0
+                                ? colors.accent
+                                : colors.background,
+                            borderColor:
+                              activeAdvancedFilterCount > 0
+                                ? colors.primary
+                                : colors.border,
+                            color:
+                              activeAdvancedFilterCount > 0
+                                ? colors.primary
+                                : colors.mutedForeground,
+                          }}
+                        >
+                          <Filter size={15} />
+                          {activeAdvancedFilterCount > 0 && (
+                            <span
+                              className="absolute -top-1 -left-1 w-4 h-4 rounded-full text-[9.5px] font-extrabold flex items-center justify-center"
+                              style={{
+                                backgroundColor: colors.primary,
+                                color: colors.primaryForeground,
+                              }}
+                            >
+                              {activeAdvancedFilterCount}
+                            </span>
+                          )}
+                        </button>
+
                         <button
                           type="button"
                           onClick={() => {
                             setSelectMode((v) => !v);
                             setSelectedIds(new Set());
                           }}
-                          className="h-9 px-2.5 rounded-xl border text-[12px] font-bold cursor-pointer"
+                          className="h-8 px-2.5 rounded-xl border text-[11.5px] font-extrabold cursor-pointer"
                           style={{
                             backgroundColor: selectMode
                               ? colors.primary
@@ -1005,120 +1076,29 @@ export function WhatsAppGroupMessagesPreview() {
                         >
                           {selectMode ? "إلغاء" : "تحديد"}
                         </button>
-                        <button
-                          type="button"
-                          onClick={handleManualRefresh}
-                          disabled={manualRefreshing}
-                          aria-label="تحديث الرسائل"
-                          className="w-9 h-9 rounded-xl border flex items-center justify-center cursor-pointer"
-                          style={{
-                            backgroundColor: colors.background,
-                            borderColor: colors.border,
-                            color: colors.primary,
-                          }}
-                        >
-                          <RefreshCw
-                            size={15}
-                            className={manualRefreshing ? "animate-spin" : ""}
-                          />
-                        </button>
                       </div>
                     </div>
 
-                    {/* Live Group Status Strip */}
-                    {liveSyncProgress?.groupJid === activeGroup.groupJid ? (
+                    {/* Expandable On-Demand Search Bar */}
+                    {(searchOpen || searchQuery) && (
                       <div
-                        className="rounded-xl px-3 py-2 flex items-center justify-between gap-2 border"
+                        className="h-9 rounded-xl border px-2.5 flex items-center gap-1.5"
                         style={{
-                          backgroundColor: colors.accent,
+                          backgroundColor: colors.background,
                           borderColor: colors.primary,
                         }}
                       >
-                        <div className="flex items-center gap-2 min-w-0">
-                          <Loader2
-                            size={14}
-                            className="animate-spin shrink-0"
-                            style={{ color: colors.primary }}
-                          />
-                          <span
-                            className="text-[12px] font-bold truncate"
-                            style={{ color: colors.accentForeground }}
-                          >
-                            جارٍ المزامنة… استُورد {liveSyncProgress.imported} · تخطّى{" "}
-                            {liveSyncProgress.skipped}
-                          </span>
-                        </div>
-                        <span
-                          className="text-[11px] font-bold shrink-0"
-                          style={{ color: colors.primary }}
-                        >
-                          مباشر
-                        </span>
-                      </div>
-                    ) : (
-                      <div className="flex items-center justify-between gap-2 text-[11.5px]">
-                        <div
-                          className="flex items-center gap-1.5 flex-wrap min-w-0"
-                          style={{ color: colors.mutedForeground }}
-                        >
-                          <span
-                            className="w-2 h-2 rounded-full shrink-0"
-                            style={{
-                              backgroundColor:
-                                activeGroup.status === "complete"
-                                  ? colors.primary
-                                  : activeGroup.status === "partial"
-                                    ? colors.warning
-                                    : colors.mutedForeground,
-                            }}
-                          />
-                          <span>{activeGroup.lastSyncedLabel}</span>
-                          <span>·</span>
-                          <span>{activeGroup.savedMessageCount} رسالة</span>
-                          <span>·</span>
-                          <span
-                            className="font-bold"
-                            style={{
-                              color: activeGroup.productAutoExtract
-                                ? colors.primary
-                                : colors.mutedForeground,
-                            }}
-                          >
-                            {activeGroup.productAutoExtract
-                              ? "تحليل تلقائي"
-                              : "تحليل يدوي"}
-                          </span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => triggerLiveSync(activeGroup.groupJid)}
-                          className="text-[11.5px] font-extrabold shrink-0 cursor-pointer hover:underline"
-                          style={{ color: colors.primary }}
-                        >
-                          مزامنة
-                        </button>
-                      </div>
-                    )}
-
-                    {/* Search + FilterBar (matches MenaFlow FilterBar.tsx) */}
-                    <div className="flex items-center gap-2">
-                      <div
-                        className="flex-1 h-10 rounded-[13px] border px-2.5 flex items-center gap-1.5"
-                        style={{
-                          backgroundColor: colors.background,
-                          borderColor: colors.border,
-                        }}
-                      >
                         <Search
-                          size={15}
+                          size={14}
                           className="shrink-0"
-                          style={{ color: colors.mutedForeground }}
+                          style={{ color: colors.primary }}
                         />
                         <input
                           type="text"
+                          autoFocus
                           value={searchQuery}
                           onChange={(e) => setSearchQuery(e.target.value)}
-                          placeholder="ابحث في النص أو المرسل…"
+                          placeholder="ابحث في النص أو اسم المنتج أو المرسل…"
                           className="w-full bg-transparent outline-none text-[12.5px] font-medium"
                           style={{ color: colors.foreground }}
                         />
@@ -1133,45 +1113,7 @@ export function WhatsAppGroupMessagesPreview() {
                           </button>
                         )}
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => setFilterSheetOpen(true)}
-                        className="h-10 px-3 rounded-[13px] border flex items-center gap-1.5 text-[12.5px] font-bold shrink-0 cursor-pointer"
-                        style={{
-                          backgroundColor:
-                            activeAdvancedFilterCount > 0
-                              ? colors.accent
-                              : colors.card,
-                          borderColor:
-                            activeAdvancedFilterCount > 0
-                              ? colors.primary
-                              : colors.border,
-                          color: colors.foreground,
-                        }}
-                      >
-                        <Filter
-                          size={14}
-                          style={{
-                            color:
-                              activeAdvancedFilterCount > 0
-                                ? colors.primary
-                                : colors.mutedForeground,
-                          }}
-                        />
-                        <span>تصفية</span>
-                        {activeAdvancedFilterCount > 0 && (
-                          <span
-                            className="w-4 h-4 rounded-full text-[10.5px] font-extrabold flex items-center justify-center"
-                            style={{
-                              backgroundColor: colors.primary,
-                              color: colors.primaryForeground,
-                            }}
-                          >
-                            {activeAdvancedFilterCount}
-                          </span>
-                        )}
-                      </button>
-                    </div>
+                    )}
 
                     {/* Horizontal Server-Style Filter Chips with Real Live Counts */}
                     <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
@@ -1209,7 +1151,7 @@ export function WhatsAppGroupMessagesPreview() {
                               setOnlySuggestionsBanner(false);
                               setFilterChip(chip.id);
                             }}
-                            className="h-8 px-2.5 rounded-full text-[11.5px] font-bold flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer"
+                            className="h-7 px-2.5 rounded-full text-[11.5px] font-bold flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer"
                             style={{
                               backgroundColor: selected
                                 ? colors.primary
@@ -1221,7 +1163,7 @@ export function WhatsAppGroupMessagesPreview() {
                           >
                             <span>{chip.label}</span>
                             <span
-                              className="px-1.5 py-0.5 rounded-full text-[10.5px] font-extrabold"
+                              className="px-1.5 py-0.5 rounded-full text-[10px] font-extrabold"
                               style={{
                                 backgroundColor: selected
                                   ? "rgba(255,255,255,0.22)"
@@ -1240,7 +1182,118 @@ export function WhatsAppGroupMessagesPreview() {
                   </div>
 
                   {/* Scrollable Feed */}
-                  <div className="flex-1 overflow-y-auto px-3 py-3 flex flex-col gap-3">
+                  <div className="flex-1 overflow-y-auto px-3 py-2.5 flex flex-col gap-2.5">
+                    {/* Scrollable Sync Status Strip — glides away while reading! Single clear Sync CTA */}
+                    {liveSyncProgress?.groupJid === activeGroup.groupJid ? (
+                      <div
+                        className="rounded-2xl px-3 py-2 flex items-center justify-between gap-2 border"
+                        style={{
+                          backgroundColor: colors.accent,
+                          borderColor: colors.primary,
+                        }}
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <Loader2
+                            size={14}
+                            className="animate-spin shrink-0"
+                            style={{ color: colors.primary }}
+                          />
+                          <span
+                            className="text-[12px] font-bold truncate"
+                            style={{ color: colors.accentForeground }}
+                          >
+                            جارٍ المزامنة… استُورد {liveSyncProgress.imported} · تخطّى{" "}
+                            {liveSyncProgress.skipped}
+                          </span>
+                        </div>
+                        <span
+                          className="text-[11px] font-bold shrink-0"
+                          style={{ color: colors.primary }}
+                        >
+                          مباشر
+                        </span>
+                      </div>
+                    ) : (
+                      <div
+                        className="rounded-2xl px-3 py-2 border flex items-center justify-between gap-2 text-[11.5px]"
+                        style={{
+                          backgroundColor: colors.card,
+                          borderColor: colors.border,
+                        }}
+                      >
+                        <div
+                          className="flex items-center gap-1.5 flex-wrap min-w-0"
+                          style={{ color: colors.mutedForeground }}
+                        >
+                          <span
+                            className="w-2 h-2 rounded-full shrink-0"
+                            style={{
+                              backgroundColor:
+                                activeGroup.status === "complete"
+                                  ? colors.primary
+                                  : activeGroup.status === "partial"
+                                    ? colors.warning
+                                    : colors.mutedForeground,
+                            }}
+                          />
+                          <span>{activeGroup.lastSyncedLabel}</span>
+                          <span>·</span>
+                          <span>{activeGroup.savedMessageCount} رسالة</span>
+                          <span>·</span>
+                          <span
+                            className="font-bold"
+                            style={{
+                              color: activeGroup.productAutoExtract
+                                ? colors.primary
+                                : colors.mutedForeground,
+                            }}
+                          >
+                            {activeGroup.productAutoExtract
+                              ? "تلقائي"
+                              : "يدوي"}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {customerCountInGroup > 0 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setSenderFilter((cur) =>
+                                  cur === "merchant" ? "all" : "merchant",
+                                )
+                              }
+                              className="px-2 py-1 rounded-lg text-[11px] font-bold cursor-pointer"
+                              style={{
+                                backgroundColor:
+                                  senderFilter === "merchant"
+                                    ? colors.accent
+                                    : colors.secondary,
+                                color:
+                                  senderFilter === "merchant"
+                                    ? colors.primary
+                                    : colors.mutedForeground,
+                              }}
+                            >
+                              {senderFilter === "merchant"
+                                ? "التاجر فقط ✓"
+                                : `إخفاء العملاء (${customerCountInGroup})`}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => triggerLiveSync(activeGroup.groupJid)}
+                            className="px-2.5 py-1 rounded-lg text-[11.5px] font-extrabold flex items-center gap-1 cursor-pointer"
+                            style={{
+                              backgroundColor: colors.accent,
+                              color: colors.primary,
+                            }}
+                          >
+                            <RefreshCw size={11.5} />
+                            <span>مزامنة</span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
                     {/* Pending Associations Quick-Review Banner */}
                     {pendingSuggestionsCount > 0 && (
                       <div
@@ -1410,11 +1463,21 @@ export function WhatsAppGroupMessagesPreview() {
                               selectMode={selectMode}
                               selected={selectedIds.has(msg.id)}
                               expanded={expandedTextIds.has(msg.id)}
+                              customerExpanded={expandedCustomerIds.has(msg.id)}
                               retryingMediaIds={retryingMediaIds}
                               playingAudioId={playingAudioId}
                               onToggleSelect={() => toggleSelectMessage(msg.id)}
+                              onLongPressSelect={() => enterSelectWithMessage(msg.id)}
                               onToggleExpand={() =>
                                 setExpandedTextIds((prev) => {
+                                  const next = new Set(prev);
+                                  if (next.has(msg.id)) next.delete(msg.id);
+                                  else next.add(msg.id);
+                                  return next;
+                                })
+                              }
+                              onToggleCustomerExpand={() =>
+                                setExpandedCustomerIds((prev) => {
                                   const next = new Set(prev);
                                   if (next.has(msg.id)) next.delete(msg.id);
                                   else next.add(msg.id);
@@ -2164,7 +2227,7 @@ export function WhatsAppGroupMessagesPreview() {
               {/* Mobile Walkthrough Guide Sheet */}
               {mobileGuideOpen && (
                 <BottomSheet
-                  title="ماذا تجرّب داخل النموذج؟"
+                  title="أحدث 5 تحسينات UX في النموذج"
                   colors={colors}
                   onClose={() => setMobileGuideOpen(false)}
                 >
@@ -2172,26 +2235,32 @@ export function WhatsAppGroupMessagesPreview() {
                     <ChecklistItem
                       colors={colors}
                       number="1"
-                      title="البقاء في السياق + التحديد المتعدد"
-                      desc="اضغط «إضافة إلى مراجعة المنتجات» أو «تحديد» بالأعلى لإرسال عدة رسائل دفعة واحدة مع عرض الرصيد."
+                      title="ترويسة رشيقة + بحث عند الطلب"
+                      desc="الترويسة المثبّتة صارت صفّين فقط (+85px مساحة للرسائل). اضغط 🔍 للبحث، ولاحظ اختفاء شريط المزامنة أثناء التمرير."
                     />
                     <ChecklistItem
                       colors={colors}
                       number="2"
-                      title="اقتراح الربط الذكي مع التراجع"
-                      desc="في بطاقة دهن العود اضغط «نعم، ادمجهما» أو «منفصلتان» وجرّب زر «تراجع»."
+                      title="زر «مزامنة» واحد بدون ازدواجية"
+                      desc="أُزيل زر التحديث المربك وبقي زر «مزامنة» واحد واضح بجانب زر «إخفاء العملاء» السريع."
                     />
                     <ChecklistItem
                       colors={colors}
                       number="3"
-                      title="إعادة تحميل الوسيط الفاشل + الوسيط المنتهي"
-                      desc="في بطاقة الشنطة اضغط «إعادة التحميل»، وانزل لبطاقة السنيكرز لرؤية معالجة الوسيط المنتهي."
+                      title="زر أساسي واحد فقط في كل بطاقة"
+                      desc="في بطاقة دهن العود (اقتراح ربط) وشنطة الجلد (وسيط فاشل)، أُزيل تضارب الزرّين المتساويين لتتضح الأولوية فورًا."
                     />
                     <ChecklistItem
                       colors={colors}
                       number="4"
-                      title="المقارنة المباشرة مع الوضع الحالي"
-                      desc="اضغط «الحالي (للمقارنة)» في الشريط العلوي لتقارن فورًا مع الـ Modal الحالي ومشكلاته."
+                      title="هدوء للوضع العادي وبروز للاستثناء"
+                      desc="الرسائل الجاهزة العادية بلا شارات متكررة، بينما تبرز الاستثناءات فقط (اقتراح ربط، وسيط فاشل، تم التحليل)."
+                    />
+                    <ChecklistItem
+                      colors={colors}
+                      number="5"
+                      title="رسائل العملاء مضغوطة + ضغط مطوّل للتحديد"
+                      desc="رسائل سارة وخالد تظهر كسطر هادئ يفتح عند النقر، واضغط مطوّلًا على أي بطاقة تاجر للدخول في التحديد المتعدد."
                     />
                   </div>
                 </BottomSheet>
@@ -2236,38 +2305,38 @@ export function WhatsAppGroupMessagesPreview() {
               <ChecklistItem
                 colors={colors}
                 number="1"
-                title="البقاء في السياق (Stay-in-Flow) + التحديد المتعدد"
-                desc="اضغط «إضافة إلى مراجعة المنتجات» في أول بطاقة — لاحظ أنها لا تطردك من الشاشة، بل تحدّث البطاقة وتعرض شريطًا سفليًا مع «فتح المراجعة». وجرّب زر «تحديد» لإرسال عدة رسائل دفعة واحدة مع عرض رصيد الذكاء."
+                title="ترويسة رشيقة + بحث عند الطلب + زر مزامنة واحد"
+                desc="صفّان مثبّتان فقط (+85px مساحة إضافية للرسائل)، البحث ينفتح من أيقونة 🔍، وشريط المزامنة وزر «إخفاء العملاء» ينزلقان بسلاسة مع التمرير."
               />
               <ChecklistItem
                 colors={colors}
                 number="2"
-                title="اقتراح الربط الذكي مع السبب والتراجع (Undo)"
-                desc="في بطاقة «دهن العود»، يظهر سبب الاقتراح بالعربية ومعاينة الصور مع التعليق المرشح معًا. اضغط «نعم، ادمجهما» لتشاهد الدمج الفوري وإمكانية «تراجع»."
+                title="زر أساسي واحد فقط في كل بطاقة (بلا تضارب)"
+                desc="في بطاقة «دهن العود» زر «نعم، ادمجهما» هو الأساسي الوحيد، وفي «شنطة الجلد» زر «إعادة التحميل» هو الأبرز؛ وفور الحل يعود زر مراجعة المنتجات كإجراء أساسي."
               />
               <ChecklistItem
                 colors={colors}
                 number="3"
-                title="إعادة تحميل الوسائط الفاشلة + معالجة الوسائط المنتهية"
-                desc="في بطاقة «شنطة الجلد»، اضغط «إعادة تحميل الوسيط» لاستعادة الصورة حيًّا. وانزل لبطاقة «السنيكرز (قبل 3 أسابيع)» لترى كيف أُصلح انفجار نص الـ 76×76 وأُزيلت أيقونة wifi-off المضللة."
+                title="هدوء للوضع العادي وبروز للاستثناء"
+                desc="أُزيلت شارة «جاهزة للمراجعة» المكررة عن البطاقات العادية حتى تلتقط العين فورًا الاستثناءات فقط (اقتراح ربط، وسيط يحتاج إعادة، تم التحليل، تغيّرت الحزمة)."
               />
               <ChecklistItem
                 colors={colors}
                 number="4"
-                title="معرض صور متكامل + تشغيل الفيديو والمستندات والصوت"
-                desc="اضغط على أي صورة لفتح Lightbox متعدد الصور مع شريط مصغّرات (بدون Modal متداخل)، وجرّب تشغيل الفيديو أو المستند PDF أو الرسالة الصوتية."
+                title="رسائل العملاء مضغوطة (Compact Rows)"
+                desc="شاهد رسالتَي «سارة العامري» و«خالد المنصوري» كسطر هادئ مضغوط يتوسع عند النقر مع خيار تضمين يدوي، أو أخفِهما بنقرة واحدة."
               />
               <ChecklistItem
                 colors={colors}
                 number="5"
-                title="التبديل السريع + مدخل المزامنة المطوّر"
-                desc="اضغط اسم المجموعة بالأعلى (▾) للتنقل الفوري بين المجموعات، أو انتقل إلى «1. مدخل المزامنة» وجرّب مزامنة مجموعة «موسم العيد» التي كانت مخفية سابقًا لأنها idle."
+                title="البقاء في السياق + الضغط المطوّل للتحديد المتعدد"
+                desc="اضغط مطوّلًا على أي بطاقة تاجر (أو زر «تحديد») لإرسال عدة منتجات دفعة واحدة مع متابعة رصيد الذكاء الاصطناعي."
               />
               <ChecklistItem
                 colors={colors}
                 number="6"
                 title="المقارنة المباشرة بالوضع الحالي"
-                desc="اضغط زر «الوضع الحالي (للمقارنة)» في الشريط العلوي لتشاهد الفرق الفوري في المساحة، الفلتر المكسور، تكدس الـ 5 شارات، وانفجار النص داخل مربع 76×76."
+                desc="اضغط «الحالي (للمقارنة)» بالأعلى لتقارن فورًا بين الهدوء البصري هنا وبين الـ Modal الضيق الحالي."
               />
             </div>
           </div>
@@ -2746,10 +2815,13 @@ function ProposedMessageCard({
   selectMode,
   selected,
   expanded,
+  customerExpanded,
   retryingMediaIds,
   playingAudioId,
   onToggleSelect,
+  onLongPressSelect,
   onToggleExpand,
+  onToggleCustomerExpand,
   onOpenMenu,
   onQueue,
   onAssociationDecision,
@@ -2765,10 +2837,13 @@ function ProposedMessageCard({
   selectMode: boolean;
   selected: boolean;
   expanded: boolean;
+  customerExpanded: boolean;
   retryingMediaIds: Set<string>;
   playingAudioId: string | null;
   onToggleSelect: () => void;
+  onLongPressSelect: () => void;
   onToggleExpand: () => void;
+  onToggleCustomerExpand: () => void;
   onOpenMenu: () => void;
   onQueue: (reanalyze: boolean) => void;
   onAssociationDecision: (decision: "accepted" | "rejected") => void;
@@ -2778,6 +2853,9 @@ function ProposedMessageCard({
   onOpenReview: () => void;
   onOpenPost: () => void;
 }) {
+  const longPressTimerRef = useRef<number | null>(null);
+  const longPressTriggeredRef = useRef(false);
+
   const isCustomer = msg.senderRole === "customer";
   const expiredMedia = msg.media.filter(mediaHasExpired);
   const failedMedia = msg.media.filter(mediaHasRetryableFailure);
@@ -2789,7 +2867,128 @@ function ProposedMessageCard({
   );
   const storedCount = msg.media.filter((m) => m.downloadStatus === "stored").length;
 
-  // Single prioritized primary status pill — replaces the 5-pill vertical pileup!
+  // Compact quiet row for customer messages (saves ~66% vertical space!)
+  if (
+    isCustomer &&
+    !msg.extractionJobStatus &&
+    msg.extractionCoverage !== "current" &&
+    !msg.postId
+  ) {
+    return (
+      <div
+        className="rounded-2xl border px-3 py-2 transition-all"
+        style={{
+          backgroundColor: theme === "dark" ? "#101B26" : "#F8FAFA",
+          borderColor: colors.border,
+          opacity: selectMode ? 0.45 : 1,
+        }}
+      >
+        <button
+          type="button"
+          onClick={onToggleCustomerExpand}
+          className="w-full text-right flex items-center justify-between gap-2 cursor-pointer"
+        >
+          <div className="flex items-center gap-2 min-w-0 flex-1">
+            <div
+              className="w-6 h-6 rounded-full flex items-center justify-center shrink-0"
+              style={{
+                backgroundColor: colors.secondary,
+                color: colors.mutedForeground,
+              }}
+            >
+              <UserRound size={12} />
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5 text-[11.5px]">
+                <span
+                  className="font-bold truncate"
+                  style={{ color: colors.foreground }}
+                >
+                  {msg.senderName}
+                </span>
+                <span
+                  className="text-[10px] px-1.5 py-0.2 rounded shrink-0"
+                  style={{
+                    backgroundColor: colors.secondary,
+                    color: colors.mutedForeground,
+                  }}
+                >
+                  عميل
+                </span>
+                <span
+                  className="text-[10.5px] shrink-0"
+                  style={{ color: colors.mutedForeground }}
+                >
+                  · {msg.timeLabel}
+                </span>
+              </div>
+              {!customerExpanded && (
+                <p
+                  className="text-[12px] truncate mt-0.5"
+                  style={{ color: colors.mutedForeground }}
+                >
+                  {msg.text}
+                </p>
+              )}
+            </div>
+          </div>
+          {customerExpanded ? (
+            <ChevronUp
+              size={14}
+              className="shrink-0"
+              style={{ color: colors.mutedForeground }}
+            />
+          ) : (
+            <ChevronDown
+              size={14}
+              className="shrink-0"
+              style={{ color: colors.mutedForeground }}
+            />
+          )}
+        </button>
+
+        {customerExpanded && (
+          <div
+            className="mt-2 pt-2 border-t flex flex-col gap-2"
+            style={{ borderColor: colors.border }}
+          >
+            <p
+              className="text-[12.5px] leading-relaxed"
+              style={{ color: colors.foreground }}
+            >
+              {msg.text}
+            </p>
+            <div className="flex items-center justify-between gap-2">
+              <span
+                className="text-[11px]"
+                style={{ color: colors.mutedForeground }}
+              >
+                مستثناة تلقائيًا من استخراج المنتجات
+              </span>
+              <button
+                type="button"
+                disabled={selectMode}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onQueue(false);
+                }}
+                className="h-7 px-2.5 rounded-lg border text-[11px] font-bold cursor-pointer"
+                style={{
+                  borderColor: colors.border,
+                  backgroundColor: colors.card,
+                  color: colors.foreground,
+                }}
+              >
+                تضمين يدويًا
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // Calm Default, Highlight Exceptions: NO pill for normal ready-to-review cards!
   const primaryStatus = (() => {
     if (msg.extractionJobStatus === "processing" || msg.extractionJobStatus === "pending") {
       return { label: "قيد التحليل", bg: colors.blueSoft, fg: colors.blue };
@@ -2812,10 +3011,7 @@ function ProposedMessageCard({
     if (failedMedia.length > 0) {
       return { label: "وسيط يحتاج إعادة", bg: colors.destructiveSoft, fg: colors.destructive };
     }
-    if (isCustomer) {
-      return { label: "رسالة عميل", bg: colors.secondary, fg: colors.mutedForeground };
-    }
-    return { label: "جاهزة للمراجعة", bg: colors.secondary, fg: colors.foreground };
+    return null;
   })();
 
   const bundleMeta =
@@ -2833,32 +3029,60 @@ function ProposedMessageCard({
     msg.extractionCoverage !== "current";
 
   const longText = msg.text.length > 155;
+  const hasBlockingSecondary =
+    Boolean(msg.associationSuggestion) || failedMedia.length > 0;
+
+  const startLongPress = () => {
+    if (selectMode || !canSelectForBatch) return;
+    longPressTriggeredRef.current = false;
+    longPressTimerRef.current = window.setTimeout(() => {
+      longPressTriggeredRef.current = true;
+      onLongPressSelect();
+    }, 450);
+  };
+
+  const cancelLongPress = () => {
+    if (longPressTimerRef.current) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+  };
 
   return (
     <div
-      onClick={selectMode && canSelectForBatch ? onToggleSelect : undefined}
-      className="relative rounded-[18px] border p-3.5 flex flex-col gap-2.5 transition-all"
+      onPointerDown={startLongPress}
+      onPointerUp={cancelLongPress}
+      onPointerLeave={cancelLongPress}
+      onPointerCancel={cancelLongPress}
+      onClick={() => {
+        if (longPressTriggeredRef.current) {
+          longPressTriggeredRef.current = false;
+          return;
+        }
+        if (selectMode && canSelectForBatch) onToggleSelect();
+      }}
+      className="relative rounded-[18px] border p-3.5 flex flex-col gap-2.5 transition-all select-none sm:select-auto"
       style={{
-        backgroundColor: isCustomer
-          ? theme === "dark"
-            ? "#121E2A"
-            : "#FAFBFB"
-          : colors.card,
+        backgroundColor: colors.card,
         borderColor: selected
           ? colors.primary
           : msg.associationSuggestion
             ? theme === "dark"
               ? "#4D6C5F"
-              : "#A8D5C5"
-            : colors.border,
+              : "#9AD2BE"
+            : failedMedia.length > 0
+              ? theme === "dark"
+                ? "#6E2E35"
+                : "#F1B8B8"
+              : colors.border,
         boxShadow: selected
-          ? `0 0 0 1px ${colors.primary}`
-          : "0 2px 10px rgba(10,37,64,0.03)",
-        opacity: selectMode && !canSelectForBatch ? 0.55 : 1,
+          ? `0 0 0 1.5px ${colors.primary}`
+          : "0 1px 6px rgba(10,37,64,0.03)",
+        opacity: selectMode && !canSelectForBatch ? 0.5 : 1,
         cursor: selectMode && canSelectForBatch ? "pointer" : "default",
       }}
     >
-      {/* LAYER 1: Clean Header — Sender + Role + ONE Status Pill */}
+      {/* LAYER 1: Clean Header — Sender + Role + Exception Pill ONLY when needed */}
       <div className="flex items-start justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0 flex-1">
           {selectMode && (
@@ -2875,11 +3099,11 @@ function ProposedMessageCard({
           <div
             className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 text-[12px] font-extrabold"
             style={{
-              backgroundColor: isCustomer ? colors.secondary : colors.accent,
-              color: isCustomer ? colors.mutedForeground : colors.primary,
+              backgroundColor: colors.accent,
+              color: colors.primary,
             }}
           >
-            {isCustomer ? <UserRound size={15} /> : msg.senderName.slice(0, 1)}
+            {msg.senderName.slice(0, 1)}
           </div>
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5">
@@ -2912,17 +3136,19 @@ function ProposedMessageCard({
           </div>
         </div>
 
-        {/* Single clean status pill */}
-        <span
-          className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-extrabold shrink-0"
-          style={{ backgroundColor: primaryStatus.bg, color: primaryStatus.fg }}
-        >
+        {/* Exception / active status pill ONLY — normal ready cards stay clean & calm! */}
+        {primaryStatus && (
           <span
-            className="w-1.5 h-1.5 rounded-full"
-            style={{ backgroundColor: primaryStatus.fg }}
-          />
-          <span>{primaryStatus.label}</span>
-        </span>
+            className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-extrabold shrink-0"
+            style={{ backgroundColor: primaryStatus.bg, color: primaryStatus.fg }}
+          >
+            <span
+              className="w-1.5 h-1.5 rounded-full"
+              style={{ backgroundColor: primaryStatus.fg }}
+            />
+            <span>{primaryStatus.label}</span>
+          </span>
+        )}
       </div>
 
       {/* Optional WhatsApp Reply Quote */}
@@ -3198,13 +3424,14 @@ function ProposedMessageCard({
             type="button"
             disabled={retryingMediaIds.has(failedMedia[0].id)}
             onClick={(e) => {
+              if (selectMode) return;
               e.stopPropagation();
               onRetryMedia(failedMedia[0].id);
             }}
-            className="px-2.5 py-1 rounded-lg text-[11.5px] font-extrabold shrink-0 flex items-center gap-1 cursor-pointer"
+            className="px-3 py-1.5 rounded-xl text-[11.5px] font-extrabold shrink-0 flex items-center gap-1 cursor-pointer shadow-xs"
             style={{
-              backgroundColor: colors.card,
-              color: colors.destructive,
+              backgroundColor: colors.destructive,
+              color: "#FFFFFF",
             }}
           >
             <RefreshCw
@@ -3380,26 +3607,46 @@ function ProposedMessageCard({
             <RefreshCw size={14} />
             <span>تغيّرت الحزمة — إعادة التحليل</span>
           </button>
-        ) : isCustomer ? (
-          <div className="flex-1 flex items-center justify-between gap-2">
-            <span
-              className="text-[11.5px]"
-              style={{ color: colors.mutedForeground }}
-            >
-              رسالة من عميل — مستثناة تلقائيًا
-            </span>
+        ) : hasBlockingSecondary ? (
+          /* Single-primary-action rule: when merge suggestion or failed media needs a decision first,
+             keep product review as a calm secondary outline action — never two competing solid CTAs! */
+          <>
             <button
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
                 onQueue(false);
               }}
-              className="h-8 px-2.5 rounded-lg border text-[11.5px] font-bold cursor-pointer"
-              style={{ borderColor: colors.border, color: colors.foreground }}
+              className="flex-1 h-9 rounded-xl px-3 border flex items-center justify-center gap-1.5 text-[12px] font-bold transition-colors hover:opacity-85 cursor-pointer"
+              style={{
+                backgroundColor: colors.background,
+                borderColor: colors.border,
+                color: colors.mutedForeground,
+              }}
             >
-              إضافة يدويًا
+              <FilePlus2 size={14} />
+              <span>
+                {msg.associationSuggestion
+                  ? "تحليل النص فقط بدون دمج"
+                  : "متابعة بالصور المتاحة فقط"}
+              </span>
             </button>
-          </div>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenMenu();
+              }}
+              aria-label="خيارات إضافية"
+              className="w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 cursor-pointer"
+              style={{
+                borderColor: colors.border,
+                color: colors.mutedForeground,
+              }}
+            >
+              <MoreHorizontal size={16} />
+            </button>
+          </>
         ) : (
           <>
             <button
