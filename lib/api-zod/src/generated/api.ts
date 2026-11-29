@@ -536,6 +536,7 @@ export const TestWhatsAppAutoReplyResponse = zod.object({
  */
 export const GetWhatsAppGroupsResponse = zod.object({
   "groups": zod.array(zod.object({
+  "productAutoExtract": zod.boolean().optional().describe('Whether product analysis is automatic for this selected group.'),
   "groupJid": zod.string(),
   "groupId": zod.string().optional().describe('Internal identity ID when already persisted.'),
   "kind": zod.enum(['announcement']),
@@ -552,6 +553,7 @@ export const GetWhatsAppGroupsResponse = zod.object({
  */
 export const GetWhatsAppGroupSelectionsResponse = zod.object({
   "groups": zod.array(zod.object({
+  "productAutoExtract": zod.boolean().optional().describe('Whether product analysis is automatic for this selected group.'),
   "groupJid": zod.string(),
   "groupId": zod.string().describe('Internal identity ID when already persisted.'),
   "kind": zod.enum(['announcement']),
@@ -572,11 +574,13 @@ export const saveWhatsAppGroupSelectionsBodyGroupJidsMax = 500;
 
 
 export const SaveWhatsAppGroupSelectionsBody = zod.object({
+  "productAutoExtractGroupJids": zod.array(zod.string()).optional().describe('Selected group JIDs for automatic product analysis; omit to retain existing settings.'),
   "groupJids": zod.array(zod.string().regex(saveWhatsAppGroupSelectionsBodyGroupJidsItemRegExp)).max(saveWhatsAppGroupSelectionsBodyGroupJidsMax)
 })
 
 export const SaveWhatsAppGroupSelectionsResponse = zod.object({
   "groups": zod.array(zod.object({
+  "productAutoExtract": zod.boolean().optional().describe('Whether product analysis is automatic for this selected group.'),
   "groupJid": zod.string(),
   "groupId": zod.string().describe('Internal identity ID when already persisted.'),
   "kind": zod.enum(['announcement']),
@@ -639,6 +643,7 @@ export const GetWhatsAppProductExtractionsResponse = zod.object({
   "groupKey": zod.string().nullish().describe('Identity of the message group this reading covers (an accepted bundle, an album, or one message), so a client can show that two cards are versions of the same reading rather than two products.'),
   "itemIndex": zod.number().int().optional().describe('Ordinal inside the group\'s answer, 1-based. A group of three products is three rows sharing one `groupKey` and `version`.'),
   "mediaState": zod.enum(['not_applicable', 'included', 'partial', 'pending', 'lost']).optional().describe('What happened to the group\'s photos. `included` means they were read with the text in one request; `partial` and `lost` mean the card\'s values came from text alone even though images existed, which is why a price-less card and an incomplete reading are different problems.'),
+  "sourceMediaPreviewsComplete": zod.boolean().optional().describe('Whether all available source media could be previewed for an exact editor selection.'),
   "mediaStateMessage": zod.string().nullish().describe('The Arabic sentence for `mediaState`, written by the server so every client says the same thing about a missing photo. Null when there were no images to speak of. Note that `partial` — not `included` — is the best a late media relink can reach: relinking proves the images reached the product, not that the model read them.'),
   "overrideReason": zod.string().nullish().describe('Set when the merchant created a product despite a duplicate warning.'),
   "classification": zod.enum(['product', 'not_product']),
@@ -754,6 +759,7 @@ export const GetWhatsAppProductExtractionsResponse = zod.object({
 
 
 /**
+ * Requires a product writer. A message id targets its confirmed group; the legacy request without an id queues a batch.
  * @summary Queue imported WhatsApp messages for product extraction
  */
 export const ExtractWhatsAppProductMessagesBody = zod.object({
@@ -802,6 +808,7 @@ export const CreateProductExtractionDraftBody = zod.object({
   "lowStockThreshold": zod.number().optional(),
   "inventoryReason": zod.string().optional()
 }),zod.null()]).optional().describe('Omit it to accept the extracted values as-is; send it when the merchant corrected them in the editor first.'),
+  "useProvidedMedia": zod.boolean().optional().describe('Opt in to using product.mediaUrls as the exact ordered media selection. Each entry must be a stored source of this suggestion or an existing uploaded product media object in the workspace. If omitted or false, source media is attached automatically for backward compatibility.'),
   "overrideReason": zod.string().optional().describe('Required when the suggestion is `possible_duplicate` and a `product` is sent: it is the merchant\'s stated reason for creating a product that looks like one he already has. Without it the server refuses rather than silently adding a duplicate.')
 })
 
@@ -2236,8 +2243,8 @@ export const RestoreProductExtractionSuggestionResponse = zod.object({
 
 
 /**
- * Bumps the ruleset version and re-runs the extractor over the original message, for when the rules improve or the first pass clearly misread it. The current suggestion stays in place until the new pass replaces it.
- * @summary Queue a suggestion's source message for extraction again
+ * Re-runs the extractor over the current confirmed group. The previous suggestion stays available until a new pass is successfully stored. Conflicting historical sources or an active request require review.
+ * @summary Queue a suggestion's confirmed message group for extraction again
  */
 export const reprocessProductExtractionPathSuggestionIdRegExp = new RegExp('^[0-9a-fA-F-]{36}$');
 
@@ -2526,6 +2533,9 @@ export const ListWhatsAppGroupMessagesResponse = zod.object({
   "mediaGroupId": zod.string().nullish(),
   "mediaGroupSource": zod.enum(['protocol_association', 'provider_album_container']).nullish(),
   "contentBundleId": zod.string().nullish(),
+  "extractionCoverage": zod.enum(['not_analyzed', 'current', 'changed', 'unknown']).optional().describe('Membership coverage of the latest successful analysis; unknown for legacy snapshots or conflicting albums.'),
+  "extractionJobStatus": zod.enum(['processing', 'pending', 'waiting_media', 'waiting_association', 'failed']).nullish(),
+  "extractionJobOutcome": zod.enum(['needs_text']).nullish().describe('Latest settled group job could not find readable text or a usable image.'),
   "contentBundleMedia": zod.array(zod.object({
   "id": zod.string(),
   "mediaIndex": zod.number().int().min(listWhatsAppGroupMessagesResponseMessagesItemContentBundleMediaItemMediaIndexMin).optional(),

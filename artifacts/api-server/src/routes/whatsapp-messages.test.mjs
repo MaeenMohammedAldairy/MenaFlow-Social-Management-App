@@ -1,0 +1,346 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { build } from "esbuild";
+import express from "express";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+// The real route and association grouper are bundled; authentication, storage,
+// and the database are replaced so no real tenant data can be touched.
+const here = path.dirname(fileURLToPath(import.meta.url));
+const tables = ["menaWhatsAppConnections", "menaWhatsAppGroups", "menaWhatsAppGroupSelections",
+  "menaWhatsAppMessageMedia", "menaWhatsAppMessages", "menaWhatsAppContentAssociations", "whatsappProductExtractionJobs", "productExtractionSources", "productExtractionSuggestions", "posts"];
+const column = (field) => (row) => row[field];
+const count = Symbol("count");
+const order = (field, descending) => ({ field, descending });
+const sql = (parts, ...values) => {
+  if (parts.join("?").includes("count(*)")) return count;
+  if (parts.join("?").includes("coalesce")) return (row) => values[0](row) ?? values[1](row);
+  throw new Error(`unexpected SQL in GET: ${parts.join("?")}`);
+};
+const operators = {
+  eq: (field, value) => (row) => field(row) === value,
+  inArray: (field, values) => (row) => values.includes(field(row)),
+  and: (...items) => (row) => items.filter(Boolean).every((item) => item(row)),
+  or: (...items) => (row) => items.filter(Boolean).some((item) => item(row)),
+  gte: (field, value) => (row) => field(row) >= value,
+  lte: (field, value) => (row) => field(row) <= value,
+  asc: (field) => order(field, false),
+  desc: (field) => order(field, true),
+  sql,
+};
+
+class Query {
+  constructor(db, projection) { this.db = db; this.projection = projection; }
+  from(table) { this.table = table.__name; return this; }
+  where(condition) { this.condition = condition; return this; }
+  orderBy(...items) { this.orders = items; return this; }
+  limit(value) { this.max = value; return this; }
+  offset(value) { this.start = value; return this; }
+  groupBy(field) { this.group = field; return this; }
+  then(resolve, reject) {
+    try {
+      this.db.reads.push(this.table);
+      let rows = [...(this.db.rows[this.table] ?? [])].filter(this.condition ?? (() => true));
+      if (this.orders) rows.sort((a, b) => {
+        for (const { field, descending } of this.orders) {
+          const left = field(a), right = field(b);
+          const result = left < right ? -1 : left > right ? 1 : 0;
+          if (result) return descending ? -result : result;
+        }
+        return 0;
+      });
+      if (this.group) {
+        const groups = new Map();
+        for (const row of rows) {
+          const key = this.group(row);
+          const bucket = groups.get(key) ?? [];
+          bucket.push(row);
+          groups.set(key, bucket);
+        }
+        rows = [...groups.values()].map((items) => Object.fromEntries(
+          Object.entries(this.projection).map(([key, field]) => [key, field === count ? items.length : field(items[0])]),
+        ));
+      } else if (this.projection && Object.values(this.projection).includes(count)) {
+        rows = [{ count: rows.length }];
+      } else {
+        rows = rows.slice(this.start ?? 0, this.max == null ? undefined : (this.start ?? 0) + this.max);
+        if (this.projection) rows = rows.map((row) => Object.fromEntries(
+          Object.entries(this.projection).map(([key, field]) => [key, field(row)]),
+        ));
+      }
+      return Promise.resolve(rows).then(resolve, reject);
+    } catch (error) { return Promise.reject(error).then(resolve, reject); }
+  }
+}
+
+const fakeTables = Object.fromEntries(tables.map((name) => [name, new Proxy({ __name: name }, {
+  get: (target, key) => key === "__name" ? target.__name : column(key),
+})]));
+const fixture = { operators, tables: fakeTables, errors: [] };
+function dbFor(rows) {
+  const db = { rows, reads: [], writes: 0 };
+  db.select = (projection) => new Query(db, projection);
+  for (const operation of ["insert", "update", "delete", "transaction"]) db[operation] = () => {
+    db.writes++;
+    throw new Error(`unexpected ${operation} in GET`);
+  };
+  return db;
+}
+
+const mockSources = {
+  "drizzle-orm": `const x=globalThis.__whatsappRouteTest.operators; export const {eq,inArray,and,or,gte,lte,asc,desc,sql}=x;`,
+  "@workspace/db": `const x=globalThis.__whatsappRouteTest; export const db=x.db; export const {${tables.join(",")}}=x.tables;`,
+  "owner-access": `export const requestOwnerId=()=>"owner";`,
+  "workspace-context": `export const requestWorkspaceId=(req)=>req.get("x-workspace"); export const requireWorkspace=(req,res,next)=>req.get("x-workspace") ? next() : res.status(401).json({error:"workspace required"});`,
+  "public-media-url": `export class PublicMediaUrlError extends Error {} export const signedWhatsAppMediaUrl=(id)=>"https://media.example/"+id; export const verifySignedMediaRequest=()=>true;`,
+  "whatsapp-media-storage": `export const resolveWhatsAppMediaStorageRoot=()=>"/tmp"; export const assertMediaObjectPath=()=>{}; export const createMediaJpeg=()=>{}; export const hasMediaObject=()=>{}; export const readMediaObject=()=>{}; export const streamMediaObject=()=>{};`,
+  "whatsapp-direct-media-serving": `export const findStoredDirectAttachmentForServing=()=>null;`,
+  "whatsapp-product-group-reopen": `export const GROUP_REOPEN_MEMBER_LIMIT=50; export const reopenWhatsAppProductExtractionGroup=()=>{throw new Error("GET must not reopen jobs")};`,
+  "logger": `export const logger={error:(context,message)=>globalThis.__whatsappRouteTest.errors.push([context.error?.stack ?? context,message]),warn:()=>{},info:()=>{}};`,
+};
+
+function rowsForScenario() {
+  const workspaceId = "workspace-a", instanceName = "instance-a", groupId = "group-a", groupJid = "group@g.us";
+  const time = Date.parse("2026-10-27T00:00:00Z");
+  const message = (id, offset, extra = {}) => ({
+    id, workspaceId, instanceName, groupId, groupJid, remoteMessageId: `remote-${id}`,
+    senderId: "seller", senderName: "Seller", fromMe: false, messageType: "imageMessage",
+    textBody: null, caption: null, mediaAvailable: true, mediaGroupId: "album-a",
+    mediaGroupSource: "protocol_association", mediaGroupIndex: offset,
+    mediaGroupExpectedCount: 2, mediaDownloadStatus: "stored", mediaDownloadError: null,
+    messageStatus: "received", source: "webhook", replyToRemoteId: null,
+    messageTimestamp: new Date(time + offset * 1000), createdAt: new Date(time + offset * 1000),
+    ...extra,
+  });
+  const photoA = message("photo-a", 1, { mediaGroupSource: "provider_album_container" });
+  const photoB = message("photo-b", 2);
+  const caption = message("caption", 0, { mediaAvailable: false, mediaGroupId: null, mediaGroupSource: null, textBody: "وصف المنتج" });
+  const foreign = message("foreign-photo", 3, { workspaceId: "workspace-b" });
+  const media = (id, messageId, extra = {}) => ({
+    id, workspaceId, instanceName, groupId, messageId, mediaIndex: 0, mediaType: "image",
+    fileName: null, mimeType: "image/jpeg", sizeBytes: 100, storageKey: id,
+    downloadStatus: "stored", failureReason: null, thumbnailPath: null, createdAt: new Date(time),
+    ...extra,
+  });
+  return {
+    menaWhatsAppConnections: [{ workspaceId, instanceName }],
+    menaWhatsAppGroups: [{ id: groupId, workspaceId, instanceName, kind: "group", name: "Group" }],
+    menaWhatsAppGroupSelections: [{ id: "selection", workspaceId, instanceName, groupId, groupJid, groupName: "Group", selected: true }],
+    menaWhatsAppMessages: [caption, photoA, photoB, foreign],
+    menaWhatsAppMessageMedia: [media("media-a", "photo-a"), media("media-b", "photo-b"), media("foreign-media", "foreign-photo", { workspaceId: "workspace-b" })],
+    menaWhatsAppContentAssociations: [{ workspaceId, instanceName, groupId, leftMessageId: "caption", rightMessageId: "photo-a", decision: "accepted", contentBundleId: "bundle-a", createdAt: new Date(time) }],
+    posts: [{ id: "post-a", workspaceId, sourceType: "whatsapp", sourceGroupJid: groupJid, sourceMessageId: "bundle-a", status: "draft" }],
+  };
+}
+
+async function withRoute(rows, run) {
+  fixture.db = dbFor(rows);
+  fixture.errors = [];
+  globalThis.__whatsappRouteTest = fixture;
+  const dir = await mkdtemp(path.join(here, ".whatsapp-route-test-"));
+  const outfile = path.join(dir, "route.mjs");
+  const plugin = {
+    name: "isolated-route-dependencies",
+    setup(builder) {
+      builder.onResolve({ filter: /.*/ }, (args) => {
+        const base = path.basename(args.path).replace(/\.ts$/, "");
+        const name = mockSources[args.path] ? args.path : mockSources[base] ? base : null;
+        return name ? { path: name, namespace: "mock" } : null;
+      });
+      builder.onLoad({ filter: /.*/, namespace: "mock" }, (args) => ({ contents: mockSources[args.path], loader: "js" }));
+    },
+  };
+  let server;
+  try {
+    const built = await build({ entryPoints: [path.join(here, "whatsapp-messages.ts")], bundle: true, write: false,
+      format: "esm", platform: "node", packages: "external", outfile, plugins: [plugin], logLevel: "silent" });
+    await writeFile(outfile, built.outputFiles[0].contents);
+    const route = (await import(pathToFileURL(outfile).href)).default;
+    const app = express();
+    app.use("/api", route);
+    server = app.listen(0, "127.0.0.1");
+    await new Promise((resolve) => server.once("listening", resolve));
+    const { port } = server.address();
+    await run(`http://127.0.0.1:${port}/api/social/whatsapp/groups/group%40g.us/messages?limit=1`, fixture.db);
+  } finally {
+    if (server) await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    delete globalThis.__whatsappRouteTest;
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+test("group GET expands an accepted album bundle across pages without writes or cross-workspace media", async () => {
+  await withRoute(rowsForScenario(), async (url, db) => {
+    const response = await fetch(url, { headers: { "x-workspace": "workspace-a" } });
+    assert.equal(response.status, 200, JSON.stringify(fixture.errors));
+    const body = await response.json();
+    assert.equal(body.totalCount, 3);
+    assert.equal(body.hasNextPage, true);
+    assert.equal(body.messages[0].id, "photo-b");
+    assert.equal(body.messages[0].contentBundleId, "bundle-a");
+    assert.equal(body.messages[0].linkedPostId, "post-a");
+    assert.deepEqual(body.messages[0].contentBundleMedia.map((item) => item.id).sort(), ["media-a", "media-b"]);
+    assert.equal(db.writes, 0);
+    assert.equal(db.reads.filter((table) => table === "menaWhatsAppContentAssociations").length, 1);
+  });
+});
+
+test("group GET compares the full off-page bundle and ignores other workspaces", async () => {
+  const rows = rowsForScenario();
+  rows.productExtractionSources = [
+    { workspaceId: "workspace-a", messageId: "caption", suggestionId: "old" },
+    { workspaceId: "workspace-b", messageId: "caption", suggestionId: "foreign" },
+  ];
+  rows.productExtractionSuggestions = [
+    { id: "old", workspaceId: "workspace-a", createdAt: new Date("2026-10-28"), extractedData: { analyzed_message_ids: ["caption", "photo-a"] } },
+    { id: "foreign", workspaceId: "workspace-b", createdAt: new Date("2026-10-29"), extractedData: { analyzed_message_ids: ["caption", "photo-a", "photo-b"] } },
+  ];
+  rows.whatsappProductExtractionJobs = [
+    { workspaceId: "workspace-a", messageId: "caption", status: "waiting_media", lastError: null, updatedAt: new Date("2026-10-29") },
+    { workspaceId: "workspace-b", messageId: "photo-b", status: "processing", lastError: null, updatedAt: new Date("2026-10-29") },
+  ];
+  await withRoute(rows, async (url, db) => {
+    const response = await fetch(url, { headers: { "x-workspace": "workspace-a" } });
+    assert.equal(response.status, 200, JSON.stringify(fixture.errors));
+    const body = await response.json();
+    assert.equal(body.messages[0].id, "photo-b");
+    assert.equal(body.messages[0].extractionCoverage, "changed");
+    assert.equal(body.messages[0].extractionJobStatus, "waiting_media");
+    assert.equal(db.writes, 0);
+  });
+});
+
+test("group GET reports the latest no-readable-text outcome across pages, scoped to the workspace", async () => {
+  const rows = rowsForScenario();
+  rows.whatsappProductExtractionJobs = [
+    { workspaceId: "workspace-a", messageId: "caption", status: "complete", lastError: "PRODUCT_TEXT_REQUIRED", updatedAt: new Date("2026-10-29") },
+    { workspaceId: "workspace-b", messageId: "photo-b", status: "processing", lastError: null, updatedAt: new Date("2026-10-30") },
+  ];
+  await withRoute(rows, async (url) => {
+    const response = await fetch(url, { headers: { "x-workspace": "workspace-a" } });
+    const message = (await response.json()).messages[0];
+    assert.equal(message.extractionJobStatus, null);
+    assert.equal(message.extractionJobOutcome, "needs_text");
+  });
+});
+
+test("group GET distinguishes a current snapshot from legacy unknown coverage", async () => {
+  const rows = rowsForScenario();
+  rows.productExtractionSources = [{ workspaceId: "workspace-a", messageId: "caption", suggestionId: "s" }];
+  const suggestion = { id: "s", workspaceId: "workspace-a", createdAt: new Date("2026-10-28"), extractedData: { analyzed_message_ids: ["caption", "photo-a", "photo-b"] } };
+  rows.productExtractionSuggestions = [suggestion];
+  await withRoute(rows, async (url) => {
+    const current = await fetch(url, { headers: { "x-workspace": "workspace-a" } });
+    assert.equal((await current.json()).messages[0].extractionCoverage, "current");
+    suggestion.extractedData = {};
+    const legacy = await fetch(url, { headers: { "x-workspace": "workspace-a" } });
+    assert.equal((await legacy.json()).messages[0].extractionCoverage, "unknown");
+  });
+});
+
+test("group GET does not attach a rejected album sibling", async () => {
+  const rows = rowsForScenario();
+  rows.menaWhatsAppContentAssociations.push({
+    workspaceId: "workspace-a", instanceName: "instance-a", groupId: "group-a", leftMessageId: "caption",
+    rightMessageId: "photo-b", decision: "rejected", contentBundleId: null, createdAt: new Date(),
+  });
+  await withRoute(rows, async (url, db) => {
+    const response = await fetch(url, { headers: { "x-workspace": "workspace-a" } });
+    assert.equal(response.status, 200, JSON.stringify(fixture.errors));
+    const body = await response.json();
+    assert.equal(body.messages[0].id, "photo-b");
+    assert.equal(body.messages[0].contentBundleId, null);
+    assert.deepEqual(body.messages[0].contentBundleMedia, []);
+    assert.equal(db.writes, 0);
+  });
+});
+
+test("a text-only page does not inherit media from another accepted bundle in the same album", async () => {
+  const rows = rowsForScenario();
+  const caption = rows.menaWhatsAppMessages.find((row) => row.id === "caption");
+  caption.messageTimestamp = new Date("2026-10-27T00:00:10Z");
+  caption.createdAt = caption.messageTimestamp;
+  rows.menaWhatsAppMessages.push({ ...caption, id: "other-caption", remoteMessageId: "remote-other", messageTimestamp: new Date("2026-10-26T23:59:59Z") });
+  rows.menaWhatsAppContentAssociations.push({
+    workspaceId: "workspace-a", instanceName: "instance-a", groupId: "group-a", leftMessageId: "other-caption",
+    rightMessageId: "photo-b", decision: "accepted", contentBundleId: "bundle-b", createdAt: new Date(),
+  });
+  await withRoute(rows, async (url, db) => {
+    const response = await fetch(url, { headers: { "x-workspace": "workspace-a" } });
+    assert.equal(response.status, 200, JSON.stringify(fixture.errors));
+    const body = await response.json();
+    assert.equal(body.messages[0].id, "caption");
+    assert.equal(body.messages[0].contentBundleId, "bundle-a");
+    assert.deepEqual(body.messages[0].contentBundleMedia.map((item) => item.id), ["media-a"]);
+    assert.equal(db.reads.filter((table) => table === "menaWhatsAppContentAssociations").length, 1);
+    assert.equal(db.writes, 0);
+  });
+});
+
+test("a text page excludes a rejected off-page album sibling", async () => {
+  const rows = rowsForScenario();
+  const caption = rows.menaWhatsAppMessages.find((row) => row.id === "caption");
+  caption.messageTimestamp = new Date("2026-10-27T00:00:10Z");
+  caption.createdAt = caption.messageTimestamp;
+  rows.menaWhatsAppContentAssociations.push({
+    workspaceId: "workspace-a", instanceName: "instance-a", groupId: "group-a", leftMessageId: "caption",
+    rightMessageId: "photo-b", decision: "rejected", contentBundleId: null, createdAt: new Date(),
+  });
+  await withRoute(rows, async (url, db) => {
+    const response = await fetch(url, { headers: { "x-workspace": "workspace-a" } });
+    assert.equal(response.status, 200, JSON.stringify(fixture.errors));
+    const body = await response.json();
+    assert.equal(body.messages[0].id, "caption");
+    assert.deepEqual(body.messages[0].contentBundleMedia.map((item) => item.id), ["media-a"]);
+    assert.equal(db.writes, 0);
+  });
+});
+
+test("an album member retains its own accepted bundle when another member has a competing bundle", async () => {
+  const rows = rowsForScenario();
+  const caption = rows.menaWhatsAppMessages.find((row) => row.id === "caption");
+  rows.menaWhatsAppMessages.push({ ...caption, id: "other-caption", remoteMessageId: "remote-other", messageTimestamp: new Date("2026-10-26T23:59:59Z") });
+  rows.menaWhatsAppContentAssociations.push({
+    workspaceId: "workspace-a", instanceName: "instance-a", groupId: "group-a", leftMessageId: "other-caption",
+    rightMessageId: "photo-b", decision: "accepted", contentBundleId: "bundle-b", createdAt: new Date(),
+  });
+  await withRoute(rows, async (url, db) => {
+    const response = await fetch(url, { headers: { "x-workspace": "workspace-a" } });
+    assert.equal(response.status, 200, JSON.stringify(fixture.errors));
+    const body = await response.json();
+    assert.equal(body.messages[0].id, "photo-b");
+    assert.equal(body.messages[0].contentBundleId, "bundle-b");
+    assert.deepEqual(body.messages[0].contentBundleMedia.map((item) => item.id), ["media-b"]);
+    assert.equal(db.writes, 0);
+  });
+});
+
+// Production's largest observed album has 13 protocol members. This fixture
+// contains no production identifiers, messages, or media.
+test("group GET expands a 13-member protocol album across single-message pages", async () => {
+  const rows = rowsForScenario();
+  const template = rows.menaWhatsAppMessages.find((row) => row.id === "photo-a");
+  const mediaTemplate = rows.menaWhatsAppMessageMedia.find((row) => row.id === "media-a");
+  template.mediaGroupSource = "protocol_association";
+  template.mediaGroupExpectedCount = 13;
+  rows.menaWhatsAppMessages.find((row) => row.id === "photo-b").mediaGroupExpectedCount = 13;
+  for (let index = 3; index <= 13; index++) {
+    const id = `photo-${index}`;
+    rows.menaWhatsAppMessages.push({ ...template, id, remoteMessageId: `remote-${id}`, mediaGroupIndex: index,
+      messageTimestamp: new Date(template.messageTimestamp.getTime() + index * 1000) });
+    rows.menaWhatsAppMessageMedia.push({ ...mediaTemplate, id: `media-${index}`, messageId: id });
+  }
+  await withRoute(rows, async (url, db) => {
+    const response = await fetch(url, { headers: { "x-workspace": "workspace-a" } });
+    assert.equal(response.status, 200, JSON.stringify(fixture.errors));
+    const body = await response.json();
+    assert.equal(body.totalCount, 14);
+    assert.equal(body.messages[0].id, "photo-13");
+    assert.equal(body.messages[0].contentBundleId, "bundle-a");
+    assert.equal(body.messages[0].contentBundleMedia.length, 13);
+    assert.equal(db.reads.filter((table) => table === "menaWhatsAppContentAssociations").length, 1);
+    assert.equal(db.writes, 0);
+  });
+});

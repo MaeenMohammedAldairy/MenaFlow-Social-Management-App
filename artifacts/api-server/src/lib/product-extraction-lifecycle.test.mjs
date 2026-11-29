@@ -258,23 +258,19 @@ test("settled media wakes the bundle, not only the message that finished", () =>
   );
 });
 
-test("a text-only message is complete media", () => {
-  // The gate used to read "no media rows" as "not ready", which made the
-  // merchant's per-message button answer «لم تُضف رسالة جديدة» over a readable
-  // offer.
+test("manual requests are queued and the worker waits for incomplete provider albums", () => {
   const source = read("./whatsapp-product-extraction.ts");
-  const gate = source.slice(
-    source.indexOf("async function hasCompleteWhatsAppProductMedia"),
-    source.indexOf("export async function queueUnprocessedWhatsAppProductMessages"),
-  );
-  assert.ok(gate.length > 400, "the media gate moved; update this guard");
-  const noRows = gate.indexOf("mediaRows.length === 0");
-  assert.ok(noRows > 0, "the no-media case is no longer decided in words");
-  const decision = gate.slice(noRows, noRows + 900);
-  assert.match(
-    decision,
-    /return expectedCount === 0 && !mediaFailed && !mediaPending;/,
-    "no media rows must be complete when nothing was expected, and refused " +
-      "when an album promised photos that never arrived",
-  );
+  assert.match(source, /mediaRows\.length < expectedAlbumMedia/);
+  assert.match(source, /WHATSAPP_ALBUM_MEDIA_INCOMPLETE/);
+  const request = read("./whatsapp-product-group-request.ts");
+  assert.match(request, /reason: "manual_reprocess",\s*skipActive: true/);
+  assert.match(source, /requestWhatsAppProductGroupReview\(/);
+});
+
+test("the manual reprocess route requests a manual rerun rather than group growth", () => {
+  const route = read("../routes/product-extractions.ts");
+  const start = route.indexOf('"/social/products/whatsapp-extractions/:id/reprocess"');
+  const end = route.indexOf('"/social/products/whatsapp-extractions/:id/propose-update"', start);
+  assert.ok(start >= 0 && end > start);
+  assert.match(route.slice(start, end), /requestWhatsAppProductGroupReview\(/);
 });

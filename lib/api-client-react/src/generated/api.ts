@@ -2472,6 +2472,7 @@ export const getExtractWhatsAppProductMessagesUrl = () => {
 }
 
 /**
+ * Requires a product writer. A message id targets its confirmed group; the legacy request without an id queues a batch.
  * @summary Queue imported WhatsApp messages for product extraction
  */
 export const extractWhatsAppProductMessages = async (extractWhatsAppProductsInput?: ExtractWhatsAppProductsInput, options?: Parameters<typeof customFetch>[1]): Promise<ExtractWhatsAppProductsResponse> => {
@@ -5576,8 +5577,8 @@ export const getReprocessProductExtractionUrl = (suggestionId: string,) => {
 }
 
 /**
- * Bumps the ruleset version and re-runs the extractor over the original message, for when the rules improve or the first pass clearly misread it. The current suggestion stays in place until the new pass replaces it.
- * @summary Queue a suggestion's source message for extraction again
+ * Re-runs the extractor over the current confirmed group. The previous suggestion stays available until a new pass is successfully stored. Conflicting historical sources or an active request require review.
+ * @summary Queue a suggestion's confirmed message group for extraction again
  */
 export const reprocessProductExtraction = async (suggestionId: string, options?: Parameters<typeof customFetch>[1]): Promise<ProductExtractionReprocessResponse> => {
 
@@ -5629,7 +5630,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type ReprocessProductExtractionMutationVariables = {suggestionId: string}
 
     /**
- * @summary Queue a suggestion's source message for extraction again
+ * @summary Queue a suggestion's confirmed message group for extraction again
  */
 export const useReprocessProductExtraction = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof reprocessProductExtraction>>, TError,ReprocessProductExtractionMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}

@@ -18,4 +18,5 @@
  * older; rows keep whatever version wrote them, so a comparison across the
  * change is a `group by`, not a guess.
  */
-export const PRODUCT_EXTRACTION_PROMPT_VERSION = "v3";
+// v4 supplies the message identity for each image in attachment order.
+export const PRODUCT_EXTRACTION_PROMPT_VERSION = "v4";

@@ -66,16 +66,23 @@ export function selectWhatsAppProductMediaIds(
     .map((row) => row.mediaId);
 }
 
+type SourceMediaTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
 export async function resolveWhatsAppSourceMediaIds(input: {
   workspaceId: string;
+  /** Use the same transaction as a product approval when applicable. */
+  transaction?: SourceMediaTransaction;
   /** A persisted suggestion: its `product_extraction_sources` define the scope. */
   suggestionId?: string | null;
   /** A not-yet-persisted suggestion: the worker's candidate source list. */
   messageIds?: readonly string[] | null;
+  /** Limit validation to the selected IDs before applying the 20-item cap. */
+  candidateMediaIds?: readonly string[];
 }): Promise<string[]> {
+  const reader = input.transaction ?? db;
   let sourceMessageIds = [...new Set(input.messageIds ?? [])];
   if (input.suggestionId) {
-    const sourceRows = await db
+    const sourceRows = await reader
       .select({ messageId: productExtractionSources.messageId })
       .from(productExtractionSources)
       .where(and(
@@ -84,9 +91,9 @@ export async function resolveWhatsAppSourceMediaIds(input: {
       ));
     sourceMessageIds = [...new Set(sourceRows.map((row) => row.messageId))];
   }
-  if (sourceMessageIds.length === 0) return [];
+  if (sourceMessageIds.length === 0 || input.candidateMediaIds?.length === 0) return [];
 
-  const rows = await db
+  const rows = await reader
     .select({
       mediaId: menaWhatsAppMessageMedia.id,
       messageId: menaWhatsAppMessageMedia.messageId,
@@ -116,6 +123,7 @@ export async function resolveWhatsAppSourceMediaIds(input: {
       eq(menaWhatsAppMessageMedia.downloadStatus, "stored"),
       isNotNull(menaWhatsAppMessages.groupId),
       inArray(menaWhatsAppMessageMedia.messageId, sourceMessageIds),
+      ...(input.candidateMediaIds ? [inArray(menaWhatsAppMessageMedia.id, [...input.candidateMediaIds])] : []),
     ))
     .orderBy(
       asc(menaWhatsAppMessages.messageTimestamp),

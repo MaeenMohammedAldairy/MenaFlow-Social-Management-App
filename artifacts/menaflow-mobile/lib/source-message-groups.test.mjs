@@ -4,6 +4,7 @@ import {
   canConvertWhatsAppMessageGroup,
   whatsAppGroupConversionBlocker,
   groupWhatsAppMessages,
+  mergeLoadedWhatsAppMessages,
 } from "./source-message-groups.ts";
 
 function message(overrides = {}) {
@@ -302,6 +303,7 @@ test("moves confirmed album media into the text group's card", () => {
     }),
     message({
       id: "album-sibling",
+      contentBundleId: "confirmed-bundle",
       mediaGroupId: "confirmed-album",
       mediaGroupSource: "protocol_association",
       media: [{ id: "album-media-2", downloadStatus: "stored" }],
@@ -320,6 +322,27 @@ test("moves confirmed album media into the text group's card", () => {
   );
 });
 
+test("does not infer a bundle for a sibling the server left unlinked", () => {
+  const grouped = groupWhatsAppMessages([
+    message({ id: "text", contentBundleId: "bundle", textBody: "وصف" }),
+    message({ id: "linked-photo", contentBundleId: "bundle", mediaGroupId: "album", mediaGroupSource: "protocol_association" }),
+    message({ id: "unlinked-photo", mediaGroupId: "album", mediaGroupSource: "protocol_association" }),
+  ]);
+  assert.equal(grouped.length, 2);
+  assert.deepEqual(grouped.map((group) => group.messages.map(({ id }) => id)), [
+    ["text", "linked-photo"], ["unlinked-photo"],
+  ]);
+});
+
+test("does not infer a bundle when album members have conflicting bundle ids", () => {
+  const grouped = groupWhatsAppMessages([
+    message({ id: "a", contentBundleId: "bundle-a", mediaGroupId: "album", mediaGroupSource: "protocol_association" }),
+    message({ id: "b", contentBundleId: "bundle-b", mediaGroupId: "album", mediaGroupSource: "protocol_association" }),
+    message({ id: "c", mediaGroupId: "album", mediaGroupSource: "protocol_association" }),
+  ]);
+  assert.deepEqual(grouped.map((group) => group.messages.map(({ id }) => id)), [["a"], ["b"], ["c"]]);
+});
+
 test("shows media fetched through a confirmed content bundle on its message card", () => {
   const grouped = groupWhatsAppMessages([
     message({
@@ -336,7 +359,7 @@ test("shows media fetched through a confirmed content bundle on its message card
   assert.deepEqual(grouped[0].media.map(({ item }) => item.id), ["off-page-image"]);
 });
 
-test("allows conversion only when the group has text and usable media", () => {
+test("allows requests with text while media is pending or absent", () => {
   const complete = {
     text: "نص المنتج",
     media: [
@@ -354,24 +377,22 @@ test("allows conversion only when the group has text and usable media", () => {
     canConvertWhatsAppMessageGroup({ ...complete, text: " " }),
     false,
   );
-  assert.equal(
-    canConvertWhatsAppMessageGroup({ ...complete, media: [] }),
-    false,
-  );
-  assert.equal(
-    canConvertWhatsAppMessageGroup({
-      ...complete,
-      media: [{ item: { downloadStatus: "stored" } }],
-    }),
-    false,
-  );
-  assert.equal(
-    canConvertWhatsAppMessageGroup({
-      ...complete,
-      media: [{ item: { downloadStatus: "pending" } }, complete.media[1]],
-    }),
-    false,
-  );
+  assert.equal(canConvertWhatsAppMessageGroup({ ...complete, media: [] }), true);
+  assert.equal(canConvertWhatsAppMessageGroup({ ...complete, mediaPending: true }), true);
+  assert.equal(canConvertWhatsAppMessageGroup({ ...complete, mediaFailed: true }), true);
+  // An album photo can be on this page while its text is on another.
+  assert.equal(canConvertWhatsAppMessageGroup({ ...complete, text: "", mediaGroupId: "album" }), true);
+  assert.equal(canConvertWhatsAppMessageGroup({ ...complete, text: "", contentBundleId: "bundle" }), true);
+});
+
+test("standalone images can be explicitly requested, including before download", () => {
+  const stored = groupWhatsAppMessages([message({ id: "photo", messageType: "image", mediaAvailable: true, mediaDownloadStatus: "stored", media: [{ id: "photo-media", mediaType: "image", downloadStatus: "stored" }] })])[0];
+  assert.equal(canConvertWhatsAppMessageGroup(stored), true);
+  assert.equal(whatsAppGroupConversionBlocker(stored), null);
+  const pending = groupWhatsAppMessages([message({ id: "pending", messageType: "imageMessage", mediaAvailable: true, mediaDownloadStatus: "pending", media: [] })])[0];
+  assert.equal(canConvertWhatsAppMessageGroup(pending), true);
+  const voice = groupWhatsAppMessages([message({ id: "audio", messageType: "audio", mediaAvailable: true, media: [{ id: "a", mediaType: "audio" }] })])[0];
+  assert.equal(canConvertWhatsAppMessageGroup(voice), false);
 });
 
 test("the conversion blocker explains why the action is unavailable", () => {
@@ -385,8 +406,8 @@ test("the conversion blocker explains why the action is unavailable", () => {
   };
   assert.equal(whatsAppGroupConversionBlocker(base), null);
   assert.ok(whatsAppGroupConversionBlocker({ ...base, text: " " })?.includes("لا يوجد نص"));
-  assert.ok(whatsAppGroupConversionBlocker({ ...base, mediaPending: true })?.includes("التنزيل"));
-  assert.ok(whatsAppGroupConversionBlocker({ ...base, media: [], expiredMediaCount: 1 })?.includes("صلاحية"));
+  assert.equal(whatsAppGroupConversionBlocker({ ...base, mediaPending: true }), null);
+  assert.equal(whatsAppGroupConversionBlocker({ ...base, media: [], expiredMediaCount: 1 }), null);
 });
 
 test("an expired WhatsApp media item does not block conversion of its group", () => {
@@ -434,7 +455,7 @@ test("an expired WhatsApp media item does not block conversion of its group", ()
   ]);
   assert.equal(allExpired[0].mediaExpired, true);
   assert.equal(allExpired[0].mediaFailed, false);
-  assert.equal(canConvertWhatsAppMessageGroup(allExpired[0]), false);
+  assert.equal(canConvertWhatsAppMessageGroup(allExpired[0]), true);
 });
 
 test("a recent failed download is still a failure, not an expiry", () => {
@@ -450,9 +471,24 @@ test("a recent failed download is still a failure, not an expiry", () => {
   ]);
   assert.equal(grouped[0].mediaExpired, false);
   assert.equal(grouped[0].mediaFailed, true);
-  assert.equal(canConvertWhatsAppMessageGroup(grouped[0]), false);
+  assert.equal(canConvertWhatsAppMessageGroup(grouped[0]), true);
 });
 
 test("returns an empty list when there are no messages", () => {
   assert.deepEqual(groupWhatsAppMessages([]), []);
+});
+
+test("refresh after a decision discards stale bundle membership from other pages", () => {
+  const cached = [
+    message({ id: "on-page", contentBundleId: "old-bundle" }),
+    message({ id: "other-page", contentBundleId: "old-bundle" }),
+  ];
+  const fresh = [message({ id: "on-page", contentBundleId: "new-bundle" })];
+  const ordinary = mergeLoadedWhatsAppMessages(cached, fresh, false);
+  assert.deepEqual(ordinary.map((row) => row.id), ["on-page", "other-page"]);
+  assert.equal(ordinary[0].contentBundleId, "new-bundle");
+  const afterDecision = mergeLoadedWhatsAppMessages(cached, fresh, true);
+  assert.deepEqual(afterDecision.map((row) => row.id), ["on-page"]);
+  assert.equal(afterDecision[0].contentBundleId, "new-bundle");
+  assert.deepEqual(cached.map((row) => row.contentBundleId), ["old-bundle", "old-bundle"]);
 });

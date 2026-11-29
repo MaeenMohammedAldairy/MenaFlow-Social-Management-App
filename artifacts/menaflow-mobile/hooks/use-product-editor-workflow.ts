@@ -1,3 +1,5 @@
+import { extractionEditorPrice } from "@/lib/product-review-editor-price";
+import { restoreReviewMedia } from "@/lib/product-review-editor-media";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as ImagePicker from "expo-image-picker";
@@ -67,16 +69,12 @@ export function draftFromExtraction(
   suggestion: ProductExtractionSuggestion,
 ): ProductDraft {
   const { extractedData } = suggestion;
-  const hasPriceAndCurrency = Boolean(
-    extractedData.price && extractedData.currency,
-  );
   return {
     sku: extractedData.sku,
     name: extractedData.name ?? "",
     aliases: extractedData.aliases,
     description: extractedData.description ?? "",
-    price: hasPriceAndCurrency ? extractedData.price : null,
-    currency: hasPriceAndCurrency ? extractedData.currency : null,
+    ...extractionEditorPrice(extractedData),
     availability: extractedData.availability ?? "unknown",
     status: "draft",
     mediaUrls: [],
@@ -123,19 +121,22 @@ export function useProductEditorWorkflow({
     void AsyncStorage.getItem(draftStorageKey(value))
       .then((stored) => {
         if (!stored) return;
-        const parsed = JSON.parse(stored) as Partial<EditorState>;
+        const parsed = JSON.parse(stored) as Partial<EditorState> & { reviewMediaVersion?: number };
         if (!parsed.value || typeof parsed.value.name !== "string") return;
-        setEditor((current) =>
-          current && draftStorageKey(current) === draftStorageKey(value)
-            ? {
-                ...current,
-                value: { ...current.value, ...parsed.value },
-                mediaPreviews: parsed.mediaPreviews ?? current.mediaPreviews,
-                overrideReason: parsed.overrideReason ?? current.overrideReason,
-              }
-            : current,
-        );
-        setAutosavedAt("تمت استعادة المسودة المحفوظة على الجهاز.");
+        setEditor((current) => {
+          if (!current || draftStorageKey(current) !== draftStorageKey(value)) return current;
+          const restoredMedia = current.extractionSuggestionId
+            ? restoreReviewMedia(current.value.mediaUrls, current.mediaPreviews,
+                parsed.value?.mediaUrls ?? [], parsed.mediaPreviews ?? [], parsed.reviewMediaVersion)
+            : null;
+          return {
+            ...current,
+            value: { ...current.value, ...parsed.value, ...(restoredMedia ? { mediaUrls: restoredMedia.ids } : {}) },
+            mediaPreviews: restoredMedia?.previews ?? parsed.mediaPreviews ?? current.mediaPreviews,
+            overrideReason: parsed.overrideReason ?? current.overrideReason,
+          };
+        });
+        setAutosavedAt("تمت استعادة المسودة المحفوظة على الجهاز. إذا تجاوزت الوسائط 20، احذف الزائد قبل الحفظ.");
       })
       .catch(() => {
         // A corrupt or unavailable local draft must not block the editor.
@@ -184,6 +185,7 @@ export function useProductEditorWorkflow({
         value: editor.value,
         mediaPreviews: editor.mediaPreviews,
         overrideReason: editor.overrideReason ?? "",
+        reviewMediaVersion: 1,
       });
       void AsyncStorage.setItem(draftStorageKey(editor), payload)
         .then(() => setAutosavedAt("حُفظت التعديلات محليًا على هذا الجهاز."))
@@ -283,6 +285,10 @@ export function useProductEditorWorkflow({
 
   const saveProduct = async () => {
     if (!editor || save.isPending || mediaUploading) return;
+    if (editor.value.price && !editor.value.currency) {
+      setError("اختر عملة للسعر، أو احذف السعر إذا أردت حفظ المسودة بدونه.");
+      return;
+    }
     try {
       const savedProduct = await save.mutateAsync(editor);
       queryClient.setQueryData<CatalogProduct[]>(catalogKey, (current) =>

@@ -35,3 +35,8 @@ export function canShareWhatsAppMediaGroup(input: {
       isConfirmedWhatsAppMediaGroupSource(input.candidateSource),
   );
 }
+
+/** Album ids are only meaningful within one resolved WhatsApp group. */
+export function whatsappScopedAlbumKey(groupId: string, mediaGroupId: string): string {
+  return JSON.stringify([groupId, mediaGroupId]);
+}

@@ -79,33 +79,35 @@ const singleSource = (candidate, extra = {}) => ({
   ...extra,
 });
 
-test("1 - name, price, colour and image form one bundle and one multi-source candidate", () => {
+test("1 - text continuations and nearby images need review before bundling", () => {
   const messages = [
     message({ id: "name", offset: 0, textBody: "ساعة NAVIFORCE" }),
     message({ id: "price", offset: 1000, textBody: "السعر 25,000 ريال" }),
     message({ id: "color", offset: 2000, textBody: "متوفرة باللون الأسود والفضي" }),
     message({ id: "image", offset: 3000, mediaAvailable: true, mediaCount: 1 }),
   ];
-  const edges = acceptedEdges(messages);
-  const bundle = components(messages, edges).find((set) => set.size === 4);
-  assert.ok(bundle, `expected a four-message bundle, got ${JSON.stringify(edges)}`);
-  assert.deepEqual([...bundle].sort(), ["color", "image", "name", "price"]);
+  assert.deepEqual(acceptedEdges(messages), []);
+  // Simulate a merchant accepting the suggested text-only links.
+  const edges = [...findWhatsAppProductBundleSuggestions(messages).values()].flat()
+    .filter((edge) => edge.reason === WHATSAPP_BUNDLE_REASON.continuation);
+  const bundle = components(messages, edges).find((set) => set.size === 3);
+  assert.ok(bundle, `expected a three-text bundle, got ${JSON.stringify(edges)}`);
+  assert.deepEqual([...bundle].sort(), ["color", "name", "price"]);
+  const suggested = findWhatsAppProductBundleSuggestions(messages).get("name");
+  assert.ok(suggested?.some((item) => item.candidateMessageId === "image" && item.reason === WHATSAPP_BUNDLE_REASON.mediaAfterProduct));
   assert.ok(edges.every((edge) =>
     edge.reason !== WHATSAPP_BUNDLE_REASON.ambiguousMedia));
 
   const sources = [...bundle].sort();
   const bundleId = whatsappProductBundleId(scope, sources);
-  // Four messages, one offer. The reading is not merged into one row by the
-  // server any more — the model returns one candidate for the group and names
-  // the messages it quoted — so what the grouping has to guarantee is that the
-  // four messages share ONE identity and that their answers agree.
+  // Accepted messages retain a stable group identity while media awaits review.
   const keys = new Set(sources.map((id) =>
     whatsappProductExtractionGroupKey(scope, { bundleId, messageId: id })));
   assert.equal(keys.size, 1);
   const [key] = keys;
   assert.ok(key.startsWith("bundle:"));
   const disagreement = detectGroupDisagreement(
-    messages.map((item) => singleSource({ sourceMessageId: item.id }, {
+    messages.filter((item) => bundle.has(item.id)).map((item) => singleSource({ sourceMessageId: item.id }, {
       sourceMessageIds: sources,
       data: {
         name: "ساعة NAVIFORCE",
@@ -119,7 +121,7 @@ test("1 - name, price, colour and image form one bundle and one multi-source can
   assert.deepEqual(disagreement.reasons, []);
 });
 
-test("2 - two different products produce two independent bundles and two suggestions", () => {
+test("2 - text-only product candidates require review", () => {
   const messages = [
     message({ id: "watch-name", offset: 0, textBody: "ساعة NAVIFORCE" }),
     message({ id: "watch-price", offset: 1000, textBody: "السعر 25,000 ريال" }),
@@ -128,25 +130,28 @@ test("2 - two different products produce two independent bundles and two suggest
     message({ id: "shoe-price", offset: 4000, textBody: "السعر 15,000 ريال" }),
     message({ id: "shoe-image", offset: 5000, mediaAvailable: true, mediaCount: 1 }),
   ];
-  const bundles = components(messages).filter((set) => set.size > 1);
+  assert.deepEqual(acceptedEdges(messages), []);
+  const edges = [...findWhatsAppProductBundleSuggestions(messages).values()].flat()
+    .filter((edge) => edge.reason === WHATSAPP_BUNDLE_REASON.continuation);
+  const bundles = components(messages, edges).filter((set) => set.size > 1);
   assert.equal(bundles.length, 2);
-  assert.ok(bundles.some((set) => ["watch-name", "watch-price", "watch-image"]
+  assert.ok(bundles.some((set) => ["watch-name", "watch-price"]
     .every((id) => set.has(id))));
-  assert.ok(bundles.some((set) => ["shoe-name", "shoe-price", "shoe-image"]
+  assert.ok(bundles.some((set) => ["shoe-name", "shoe-price"]
     .every((id) => set.has(id))));
   assert.ok(!bundles.some((set) => set.has("watch-name") && set.has("shoe-name")));
 });
 
-test("3 - a late-arriving name joins an earlier image and price by original order", () => {
+test("3 - a late name near earlier media remains a review suggestion", () => {
   const messages = [
     // Arrival order is reversed; original timestamps stay intact.
     message({ id: "name", offset: 2000, createdAt: new Date(baseTime + 9_000).toISOString(), textBody: "ساعة NAVIFORCE" }),
     message({ id: "price", offset: 1000, createdAt: new Date(baseTime + 8_000).toISOString(), textBody: "السعر 25,000 ريال" }),
     message({ id: "image", offset: 0, createdAt: new Date(baseTime + 7_000).toISOString(), mediaAvailable: true, mediaCount: 1 }),
   ];
-  const bundle = components(messages).find((set) => set.size === 3);
-  assert.ok(bundle, JSON.stringify(acceptedEdges(messages)));
-  assert.deepEqual([...bundle].sort(), ["image", "name", "price"]);
+  assert.equal(acceptedEdges(messages).length, 0);
+  const candidates = [...findWhatsAppProductBundleSuggestions(messages).values()].flat();
+  assert.ok(candidates.some((item) => item.reason === WHATSAPP_BUNDLE_REASON.mediaAfterProduct));
 });
 
 test("4 - a reply reference links to the original product message", () => {
@@ -284,6 +289,130 @@ test("14 - fromMe group messages follow the same group rules", () => {
     message({ id: "price", offset: 1000, textBody: "السعر 25,000 ريال", fromMe: true, senderId: null }),
     message({ id: "image", offset: 2000, mediaAvailable: true, mediaCount: 1, fromMe: true, senderId: null }),
   ];
-  assert.equal(acceptedEdges(messages).length, 2);
-  assert.equal(components(messages)[0].size, 3);
+  assert.equal(acceptedEdges(messages).length, 0);
+  assert.ok([...findWhatsAppProductBundleSuggestions(messages).values()].flat()
+    .some((edge) => edge.reason === WHATSAPP_BUNDLE_REASON.continuation));
+});
+
+
+test("mixed conversation continuations never attach to a different workspace or group", () => {
+  const otherScope = { ...scope, workspaceId: "other-workspace", groupId: "other-group" };
+  const messages = [
+    message({ id: "a-name", offset: 0, textBody: "ساعة NAVIFORCE" }),
+    message({ id: "b-price", offset: 1000, textBody: "السعر 25000 ريال", scope: otherScope }),
+    message({ id: "b-image", offset: 2000, mediaAvailable: true, mediaCount: 1, scope: otherScope }),
+    message({ id: "a-price", offset: 3000, textBody: "السعر 50000 ريال" }),
+  ];
+  const suggestions = findWhatsAppProductBundleSuggestions(messages);
+  const byId = new Map(messages.map((item) => [item.id, item]));
+  for (const items of suggestions.values()) {
+    for (const item of items) {
+      const source = byId.get(item.sourceMessageId);
+      const candidate = byId.get(item.candidateMessageId);
+      assert.equal(source.workspaceId, candidate.workspaceId);
+      assert.equal(source.groupId, candidate.groupId);
+    }
+  }
+  assert.ok(suggestions.get("a-name")?.some((item) => item.candidateMessageId === "a-price"));
+});
+
+test("interleaved identical album ids resolve within their own group", () => {
+  const otherScope = { ...scope, groupId: "group-b", groupJid: "different@g.us" };
+  const album = { mediaAvailable: true, mediaCount: 1, mediaGroupId: "same-id", mediaGroupSource: "protocol_association" };
+  const messages = [
+    message({ id: "a1", offset: 0, ...album }),
+    message({ id: "b1", offset: 100, ...album, scope: otherScope }),
+    message({ id: "a2", offset: 200, ...album }),
+    message({ id: "b2", offset: 300, ...album, scope: otherScope }),
+  ];
+  const suggestions = findWhatsAppProductBundleSuggestions(messages);
+  assert.ok(suggestions.get("a1")?.some((item) => item.candidateMessageId === "a2" && item.reason === WHATSAPP_BUNDLE_REASON.album));
+  assert.ok(suggestions.get("b1")?.some((item) => item.candidateMessageId === "b2" && item.reason === WHATSAPP_BUNDLE_REASON.album));
+});
+
+test("reply references with duplicate remote ids resolve in the same scope", () => {
+  const otherScope = { ...scope, groupId: "group-b", groupJid: "different@g.us" };
+  const messages = [
+    message({ id: "a", offset: 0, remoteMessageId: "shared", textBody: "ساعة NAVIFORCE" }),
+    message({ id: "b", offset: 100, remoteMessageId: "shared", textBody: "حذاء رياضي", scope: otherScope }),
+    message({ id: "reply", offset: 200, textBody: "تفاصيل", replyToRemoteId: "shared" }),
+  ];
+  const suggestions = findWhatsAppProductBundleSuggestions(messages);
+  assert.ok(suggestions.get("a")?.some((item) => item.candidateMessageId === "reply" && item.reason === WHATSAPP_BUNDLE_REASON.reply));
+  assert.ok(!suggestions.get("b")?.some((item) => item.candidateMessageId === "reply"));
+});
+
+test("worker counts all confirmed album source types and ignores unrelated groups", () => {
+  const otherScope = { ...scope, groupId: "group-b", groupJid: "different@g.us" };
+  const album = { mediaAvailable: true, mediaCount: 1, mediaGroupId: "album", mediaGroupSource: "protocol_association" };
+  const messages = [
+    message({ id: "name", offset: 0, textBody: "ساعة NAVIFORCE" }),
+    message({ id: "a", offset: 100, ...album }),
+    message({ id: "b", offset: 200, ...album, mediaGroupSource: "provider_album_container" }),
+    message({ id: "other", offset: 300, ...album, scope: otherScope }),
+  ];
+  const suggestions = findWhatsAppProductBundleSuggestions(messages);
+  assert.equal(suggestions.get("name")?.find((item) => item.candidateMessageId === "a")?.candidateMediaCount, 2);
+});
+
+
+test("confirmed album references use the actual members without creating a synthetic bundle", () => {
+  const album = { mediaAvailable: true, mediaCount: 1, mediaGroupId: "album-1", mediaGroupSource: "protocol_association" };
+  const messages = [
+    message({ id: "text", offset: 0, textBody: "ساعة NAVIFORCE" }),
+    message({ id: "photo1", offset: 1000, ...album }),
+    message({ id: "photo2", offset: 2000, ...album }),
+    message({ id: "photo3", offset: 3000, ...album }),
+  ];
+  const suggestions = findWhatsAppProductBundleSuggestions(messages);
+  assert.deepEqual(suggestions.get("photo1")?.map(({ sourceMessageId, candidateMessageId, reason }) =>
+    [sourceMessageId, candidateMessageId, reason]), [
+    ["photo1", "photo2", WHATSAPP_BUNDLE_REASON.album],
+    ["photo1", "photo3", WHATSAPP_BUNDLE_REASON.album],
+  ]);
+  assert.equal(acceptedEdges(messages).length, 0);
+});
+
+test("reply to a media member links the referenced member, not its nearby product anchor", () => {
+  const messages = [
+    message({ id: "text", offset: 0, textBody: "ساعة NAVIFORCE" }),
+    message({ id: "photo", offset: 1000, mediaAvailable: true, mediaCount: 1 }),
+    message({ id: "reply", offset: 2000, textBody: "شكرا", replyToRemoteId: "remote-photo" }),
+  ];
+  const edges = acceptedEdges(messages);
+  assert.ok(edges.some(({ sourceMessageId, candidateMessageId, reason }) =>
+    sourceMessageId === "photo" && candidateMessageId === "reply" && reason === WHATSAPP_BUNDLE_REASON.reply));
+  assert.ok(!edges.some(({ sourceMessageId, candidateMessageId }) =>
+    sourceMessageId === "text" && (candidateMessageId === "photo" || candidateMessageId === "reply")));
+});
+
+test("shared product words alone do not auto-attach text to a captioned image", () => {
+  const messages = [
+    message({ id: "text", offset: 0, textBody: "ساعة NAVIFORCE" }),
+    message({ id: "photo", offset: 1000, mediaAvailable: true, mediaCount: 1, caption: "ساعة NAVIFORCE" }),
+  ];
+  assert.equal(acceptedEdges(messages).length, 0);
+  assert.ok(findWhatsAppProductBundleSuggestions(messages).get("text")?.some((item) =>
+    item.candidateMessageId === "photo" && item.reason === WHATSAPP_BUNDLE_REASON.mediaAfterProduct));
+});
+
+
+test("a price caption on media is not mistaken for a text continuation", () => {
+  const messages = [
+    message({ id: "text", offset: 0, textBody: "ساعة NAVIFORCE" }),
+    message({ id: "photo", offset: 1000, mediaAvailable: true, mediaCount: 1, caption: "السعر 25000 ريال" }),
+  ];
+  assert.equal(acceptedEdges(messages).length, 0);
+  assert.ok(findWhatsAppProductBundleSuggestions(messages).get("text")?.some((item) =>
+    item.candidateMessageId === "photo" && item.reason === WHATSAPP_BUNDLE_REASON.mediaAfterProduct));
+});
+
+test("distinct product descriptions sharing generic words are never auto-linked", () => {
+  const messages = [
+    message({ id: "containers", offset: 0, textBody: "طقم حافظات ستيل مع غطاء شفاف السعر 1000 ريال" }),
+    message({ id: "mixer", offset: 1000, textBody: "عجانة متعددة السرعات مع وعاء ستيل وغطاء شفاف السعر 45000 ريال" }),
+    message({ id: "diffuser", offset: 2000, textBody: "فواحة عطر ومصباح USB مع إضاءة السعر 1500 ريال" }),
+  ];
+  assert.deepEqual(acceptedEdges(messages), []);
+  assert.equal(components(messages).filter((group) => group.size > 1).length, 0);
 });

@@ -4,7 +4,6 @@ import {
   decideWhatsAppContentAssociation,
   WhatsAppContentAssociationError,
 } from "../lib/whatsapp-content-associations";
-import { requeueWhatsAppProductMessage } from "../lib/whatsapp-product-extraction";
 import { requireWorkspace, requestWorkspaceId, requestWorkspaceUserId } from "../lib/workspace-context";
 import { logger } from "../lib/logger.ts";
 
@@ -51,11 +50,6 @@ router.post(
         secondMessageId,
         decision,
       });
-      const workspaceId = requestWorkspaceId(req);
-      await Promise.all([
-        requeueWhatsAppProductMessage(workspaceId, firstMessageId),
-        requeueWhatsAppProductMessage(workspaceId, secondMessageId),
-      ]);
       res.json(result);
     } catch (error) {
       if (error instanceof WhatsAppContentAssociationError) {
@@ -67,8 +61,10 @@ router.post(
               : error.code === "MESSAGE_NOT_AVAILABLE"
                 ? "إحدى الرسالتين لم تعد متاحة."
                 : error.code === "ASSOCIATION_DECISION_CONFLICT"
-                  ? "سبق حفظ قرار مختلف لهذا الاقتراح."
-                  : "الرسائل لا تنتمي إلى المجموعة ومساحة العمل نفسيهما.",
+                  ? "يتعارض هذا القرار مع ارتباط أو رفض محفوظ سابقًا؛ راجع الروابط الحالية أولًا."
+                  : error.code === "ASSOCIATION_BUNDLE_TOO_LARGE"
+                    ? "تعذّر الربط: المجموعة الناتجة تتجاوز 50 رسالة. راجع الروابط الحالية قبل المحاولة."
+                    : "الرسائل لا تنتمي إلى المجموعة ومساحة العمل نفسيهما.",
           code: error.code,
         });
         return;

@@ -10,7 +10,6 @@ import {
   menaWhatsAppGroupJids,
   menaWhatsAppGroupSelections,
 } from "@workspace/db";
-import { randomUUID } from "node:crypto";
 import { Router, type IRouter } from "express";
 import { requestOwnerId, requireOwnerId } from "../lib/owner-access";
 import { requireWorkspace, requestWorkspaceId } from "../lib/workspace-context";
@@ -49,6 +48,7 @@ import {
   normalizeWhatsAppPhoneDigits,
 } from "../lib/whatsapp-phone-ownership.ts";
 import { logger } from "../lib/logger.ts";
+import { saveWhatsAppGroupSelections } from "../lib/whatsapp-group-selection-save.ts";
 
 const router: IRouter = Router();
 const MAX_WHATSAPP_GROUP_SELECTIONS = 500;
@@ -742,6 +742,7 @@ router.get(
           kind: menaWhatsAppGroups.kind,
           name: menaWhatsAppGroupSelections.groupName,
           selected: menaWhatsAppGroupSelections.selected,
+          productAutoExtract: menaWhatsAppGroupSelections.productAutoExtract,
           verifiedAt: menaWhatsAppGroupSelections.verifiedAt,
         })
         .from(menaWhatsAppGroupSelections)
@@ -774,6 +775,7 @@ router.get(
           kind: group.kind,
           name: group.name,
           selected: group.selected,
+          productAutoExtract: group.productAutoExtract,
           verifiedAt: group.verifiedAt.toISOString(),
         })),
       });
@@ -803,6 +805,15 @@ router.put(
       new Set(groupJids).size !== groupJids.length
     ) {
       res.status(400).json({ error: "قائمة المجموعات المحددة غير صالحة." });
+      return;
+    }
+    const autoJids: unknown = req.body?.productAutoExtractGroupJids;
+    if (autoJids !== undefined && (
+      !Array.isArray(autoJids) ||
+      autoJids.some((jid) => typeof jid !== "string" || !groupJids.includes(jid)) ||
+      new Set(autoJids).size !== autoJids.length
+    )) {
+      res.status(400).json({ error: "إعداد التحليل التلقائي غير صالح." });
       return;
     }
     if (groupJids.length > MAX_WHATSAPP_GROUP_SELECTIONS) {
@@ -857,46 +868,13 @@ router.put(
       );
 
       const verifiedAt = new Date();
-      await db.transaction(async (transaction) => {
-        await transaction.execute(sql`
-          SELECT pg_advisory_xact_lock(
-            hashtextextended(
-              ${`whatsapp-group-selections:${workspaceId}:${connection.instanceName}`},
-              0
-            )
-          )
-        `);
-        await transaction
-          .delete(menaWhatsAppGroupSelections)
-          .where(
-            and(
-              eq(menaWhatsAppGroupSelections.workspaceId, workspaceId),
-              eq(
-                menaWhatsAppGroupSelections.instanceName,
-                connection.instanceName,
-              ),
-            ),
-          );
-        if (selectedInRequestOrder.length > 0) {
-          await transaction.insert(menaWhatsAppGroupSelections).values(
-            selectedInRequestOrder.map((group) => ({
-              id: randomUUID(),
-              ownerId: connection.ownerId,
-              workspaceId: connection.workspaceId,
-              instanceName: connection.instanceName,
-              groupId: group.groupId,
-              groupJid: group.groupJid,
-              groupName: group.name,
-              selected: true,
-              canPublish: true,
-              participantRole: "unknown",
-              announcementOnly: true,
-              participantCount: null,
-              verifiedAt,
-              updatedAt: verifiedAt,
-            })),
-          );
-        }
+      const autoByJid = await saveWhatsAppGroupSelections({
+        workspaceId,
+        instanceName: connection.instanceName,
+        ownerId: connection.ownerId,
+        groups: selectedInRequestOrder,
+        autoJids: Array.isArray(autoJids) ? autoJids as string[] : undefined,
+        verifiedAt,
       });
 
       res.json({
@@ -906,6 +884,7 @@ router.put(
           kind: group.kind,
           name: group.name,
           selected: true,
+          productAutoExtract: autoByJid.get(group.groupJid) ?? false,
           verifiedAt: verifiedAt.toISOString(),
         })),
       });

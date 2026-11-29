@@ -13,6 +13,7 @@ import { metaString } from "../lib/meta-inbox-utils";
 
 import { requireOwnerId } from "../lib/owner-access";
 import { normalizedProductName } from "../lib/product-utils.ts";
+import { reviewedProductPriceMetadata } from "../lib/product-draft-policy.ts";
 import {
   extractWhatsAppProductCandidates,
   type ProductExtractionCandidate,
@@ -529,6 +530,7 @@ router.put(
       .update(products)
       .set({
         ...productInput,
+        ...reviewedProductPriceMetadata(current, productInput),
         availability: nextTracking
           ? nextStock > current.stockReserved
             ? "in_stock"

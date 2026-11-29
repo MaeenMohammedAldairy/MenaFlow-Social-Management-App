@@ -23,6 +23,7 @@ interface WhatsAppSetupModalProps {
   setupError?: string;
   onRetryLoading: () => void;
   onRemoveGroup: (jid: string) => void;
+  onToggleProductAutoExtract: (jid: string) => void;
   onOpenGroupPicker: () => void;
   onSave: () => void;
   onClose: () => void;
@@ -38,6 +39,7 @@ export function WhatsAppSetupModal({
   setupError,
   onRetryLoading,
   onRemoveGroup,
+  onToggleProductAutoExtract,
   onOpenGroupPicker,
   onSave,
   onClose,
@@ -158,6 +160,19 @@ export function WhatsAppSetupModal({
                       {group.name}
                     </Text>
                     <StatusPill label="النشر متاح (آخر تحقق)" tone="green" />
+                    <Pressable
+                      accessibilityRole="switch"
+                      accessibilityState={{ checked: group.productAutoExtract === true }}
+                      accessibilityLabel={`التحليل التلقائي للمنتجات في ${group.name}`}
+                      onPress={() => onToggleProductAutoExtract(group.groupJid)}
+                    >
+                      <Text style={{ color: colors.primary }}>
+                        {group.productAutoExtract ? "التحليل التلقائي: مفعّل" : "التحليل التلقائي: متوقف (يدوي)"}
+                      </Text>
+                      <Text style={{ color: colors.mutedForeground }}>
+                        قد يستهلك التحليل التلقائي رصيد الذكاء الاصطناعي. إيقافه يمنع دورات الجدولة الجديدة بعد الحفظ، لكنه لا يلغي الطلبات المجدولة أو الجارية أو التي بدأت جدولتُها قبل الحفظ.
+                      </Text>
+                    </Pressable>
                   </View>
                 </View>
               ))}

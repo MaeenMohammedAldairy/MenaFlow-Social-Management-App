@@ -22,6 +22,7 @@ const serverRoot = path.resolve(here, "../../api-server/src");
 const NOT_SYNC_STATE_ERRORS = new Map([
   ["WHATSAPP_HISTORY_FILTER_IGNORED_FALLING_BACK_TO_SCAN", "log event name"],
   ["WHATSAPP_HISTORY_SCAN_PAGE_CAP_REACHED", "log event name"],
+  ["WHATSAPP_ALBUM_IDENTITY_CONFLICT", "warning log event; confirmed album identity is preserved, not stored in last_error"],
   [
     // Warn-level log event for a reply postponed by a limit that lifts by
     // itself. The merchant sees the stored `error_code`

@@ -174,7 +174,7 @@ test("the group's photos ride in the same request as its text", async () => {
       { mimeType: "image/jpeg", dataBase64: "QUJD" },
       { mimeType: "image/jpeg", dataBase64: "REVG" },
     ],
-    imageSourceIds: ["0f0f0f0f-0000-4000-8000-000000000001"],
+    imageSourceIds: ["0f0f0f0f-0000-4000-8000-000000000001", "0f0f0f0f-0000-4000-8000-000000000001"],
   });
   const [options] = sent;
   assert.equal(sent.length, 1, "one reading of the group means one request");
@@ -236,6 +236,50 @@ test("the group's photos ride in the same request as its text", async () => {
   assert.equal(result.model, "vision-test-model");
   assert.equal(result.promptVersion, PRODUCT_EXTRACTION_PROMPT_VERSION);
   assert.equal(JSON.parse(result.rawResponse).visibleText.includes("زيت أفغاني"), true);
+});
+
+test("each attached image is mapped in order to a local source id for both providers", async () => {
+  const previous = visionAnswer;
+  const answer = JSON.parse(previous);
+  answer.nonProductMessageIds = ["2"];
+  visionAnswer = JSON.stringify(answer);
+  sent.length = 0;
+  try {
+    const first = groupSource();
+    const second = groupSource({ id: "different-private-message-id", text: "" });
+    await extractWhatsAppProductCandidates("workspace-a", [first, second], {
+      images: [
+        { mimeType: "image/jpeg", dataBase64: "QUJD" },
+        { mimeType: "image/jpeg", dataBase64: "REVG" },
+        { mimeType: "image/jpeg", dataBase64: "R0hJ" },
+      ],
+      imageSourceIds: [second.id, first.id, second.id],
+    });
+    const bodies = [buildGeminiRequestBody(sent[0]), buildOpenAiRequestBody(sent[0])];
+    for (const body of bodies) {
+      const serialized = JSON.stringify(body);
+      assert.match(serialized, /\\\"image\\\":1,\\\"sourceMessageId\\\":\\\"2\\\"/);
+      assert.match(serialized, /\\\"image\\\":2,\\\"sourceMessageId\\\":\\\"1\\\"/);
+      assert.match(serialized, /\\\"image\\\":3,\\\"sourceMessageId\\\":\\\"2\\\"/);
+      assert.doesNotMatch(serialized, /different-private-message-id|0f0f0f0f/);
+    }
+  } finally {
+    visionAnswer = previous;
+  }
+});
+
+test("image source mapping must be complete and reference only the supplied messages", async () => {
+  for (const imageSourceIds of [[], ["unknown"], ["0f0f0f0f-0000-4000-8000-000000000001", "unknown"]]) {
+    sent.length = 0;
+    await assert.rejects(
+      extractWhatsAppProductCandidates("workspace-a", [groupSource()], {
+        images: [{ mimeType: "image/jpeg", dataBase64: "QUJD" }],
+        imageSourceIds,
+      }),
+      /PRODUCT_EXTRACTION_IMAGE_SOURCE_MISMATCH/,
+    );
+    assert.equal(sent.length, 0, "invalid attribution must fail before an AI call");
+  }
 });
 
 test("a fact read off a photo survives; one invented past it does not", async () => {

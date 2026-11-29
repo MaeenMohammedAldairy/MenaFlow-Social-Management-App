@@ -19,10 +19,11 @@
  * whole group rather than by a card that stays half-written.
  */
 
-import { and, desc, eq, inArray, isNotNull } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, or } from "drizzle-orm";
 import {
   db,
   menaWhatsAppGroupSelections,
+  menaWhatsAppGroups,
   menaWhatsAppMessageMedia,
   menaWhatsAppMessages,
 } from "@workspace/db";
@@ -39,6 +40,11 @@ export const WHATSAPP_ASSOCIATION_AUTO_ACCEPT_WINDOW = 60;
 
 /** Groups per workspace per pass, so one busy workspace cannot starve others. */
 export const WHATSAPP_ASSOCIATION_AUTO_ACCEPT_GROUP_LIMIT = 20;
+
+// A process-local cursor keeps passes bounded while rotating through a workspace.
+// It is deliberately bounded; after eviction or restart the rotation starts over.
+const groupCursors = new Map<string, string>();
+const GROUP_CURSOR_WORKSPACE_LIMIT = 10_000;
 
 export type WhatsAppAssociationAutoAcceptResult = {
   groups: number;
@@ -62,19 +68,43 @@ export type WhatsAppAssociationAutoAcceptResult = {
 export async function autoAcceptWhatsAppAssociationsForWorkspace(
   workspaceId: string,
 ): Promise<WhatsAppAssociationAutoAcceptResult> {
-  const selections = await db
-    .select({
-      instanceName: menaWhatsAppGroupSelections.instanceName,
-      groupId: menaWhatsAppGroupSelections.groupId,
+  const cursor = groupCursors.get(workspaceId);
+  // Page actual groups, not selections: a selected community may include an
+  // announcement child. DISTINCT prevents a child selected both directly and
+  // through its parent from being visited twice in the same pass. The cursor is
+  // an actual group id, so large communities remain bounded and rotate fairly.
+  const readPage = (after?: string) => db
+    .selectDistinct({
+      id: menaWhatsAppGroups.id,
+      instanceName: menaWhatsAppGroups.instanceName,
+      groupId: menaWhatsAppGroups.id,
     })
-    .from(menaWhatsAppGroupSelections)
-    .where(and(
-      eq(menaWhatsAppGroupSelections.workspaceId, workspaceId),
+    .from(menaWhatsAppGroups)
+    .innerJoin(menaWhatsAppGroupSelections, and(
+      eq(menaWhatsAppGroupSelections.workspaceId, menaWhatsAppGroups.workspaceId),
+      eq(menaWhatsAppGroupSelections.instanceName, menaWhatsAppGroups.instanceName),
       eq(menaWhatsAppGroupSelections.selected, true),
-      isNotNull(menaWhatsAppGroupSelections.groupId),
+      or(
+        eq(menaWhatsAppGroupSelections.groupId, menaWhatsAppGroups.id),
+        eq(menaWhatsAppGroupSelections.groupId, menaWhatsAppGroups.parentGroupId),
+      ),
     ))
-    .orderBy(desc(menaWhatsAppGroupSelections.updatedAt))
+    .where(and(
+      eq(menaWhatsAppGroups.workspaceId, workspaceId),
+      ...(after ? [gt(menaWhatsAppGroups.id, after)] : []),
+    ))
+    .orderBy(asc(menaWhatsAppGroups.id))
     .limit(WHATSAPP_ASSOCIATION_AUTO_ACCEPT_GROUP_LIMIT);
+  let selections = await readPage(cursor);
+  if (cursor && selections.length === 0) selections = await readPage();
+  groupCursors.delete(workspaceId);
+  if (selections.length > 0) {
+    if (groupCursors.size >= GROUP_CURSOR_WORKSPACE_LIMIT) {
+      const oldest = groupCursors.keys().next().value;
+      if (oldest !== undefined) groupCursors.delete(oldest);
+    }
+    groupCursors.set(workspaceId, selections[selections.length - 1].id);
+  }
 
   const result: WhatsAppAssociationAutoAcceptResult = {
     groups: 0,

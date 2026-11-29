@@ -12,7 +12,7 @@
 
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { db, menaWhatsAppMessageMedia, menaWhatsAppMessages } from "@workspace/db";
-import { assertWorkspaceContext } from "./workspace-record-access";
+import { assertWorkspaceContext } from "./workspace-record-access.ts";
 import { logger } from "./logger.ts";
 
 /** Rows reset per call, so one press of a button cannot rewrite a whole table. */
@@ -37,16 +37,20 @@ export const MEDIA_RESET_BATCH_LIMIT = 200;
  *
  * Returns the number of messages reset.
  */
+type MediaResetTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
 export async function resetFailedWhatsAppMedia(
   workspaceId: string,
   messageIds: readonly string[],
+  transaction?: MediaResetTransaction,
 ): Promise<number> {
   assertWorkspaceContext(workspaceId);
+  const writer = transaction ?? db;
   const ids = [...new Set(messageIds.filter((id) => typeof id === "string" && id))]
     .slice(0, MEDIA_RESET_BATCH_LIMIT);
   if (ids.length === 0) return 0;
 
-  const failedMessages = await db
+  const failedMessages = await writer
     .select({
       id: menaWhatsAppMessages.id,
       hasPayload: sql<boolean>`(${menaWhatsAppMessages.sourceMediaPayload} is not null)`,
@@ -76,7 +80,7 @@ export async function resetFailedWhatsAppMedia(
 
   const resetIds = resettable.map((message) => message.id);
   const now = new Date();
-  await db
+  await writer
     .update(menaWhatsAppMessageMedia)
     .set({
       downloadStatus: "pending",
@@ -91,7 +95,7 @@ export async function resetFailedWhatsAppMedia(
       inArray(menaWhatsAppMessageMedia.messageId, resetIds),
       eq(menaWhatsAppMessageMedia.downloadStatus, "failed"),
     ));
-  await db
+  await writer
     .update(menaWhatsAppMessages)
     .set({
       mediaDownloadStatus: "pending",

@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   PRODUCT_PUBLICATION_REQUIRED_FIELDS,
   acceptedExtractionProductFields,
+  reviewedProductPriceMetadata,
   isProductPublishable,
   missingProductFieldMessages,
   missingProductFields,
@@ -271,4 +272,13 @@ test("a number the extraction never found is not invented at accept", () => {
     }),
     ["price"],
   );
+});
+
+
+test("merchant edits clear stale extraction price evidence without losing unchanged evidence", () => {
+  const original = { price: "10.00", currency: "YER", priceStatus: "unquoted", rawPriceText: "about 10" };
+  assert.deepEqual(reviewedProductPriceMetadata(original, {price: "10", currency: "yer"}), {priceStatus: "unquoted", rawPriceText: "about 10"});
+  assert.deepEqual(reviewedProductPriceMetadata(original, {price: "15", currency: "YER"}), {priceStatus: null, rawPriceText: null});
+  assert.deepEqual(reviewedProductPriceMetadata(original, {price: "10", currency: "SAR"}), {priceStatus: null, rawPriceText: null});
+  assert.deepEqual(reviewedProductPriceMetadata(original, {price: null, currency: null}), {priceStatus: "missing", rawPriceText: null});
 });

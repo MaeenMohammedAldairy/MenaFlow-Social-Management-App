@@ -78,7 +78,7 @@ import {
   META_OAUTH_RETURN_CONTEXT_KEY,
   metaOAuthErrorMessage,
 } from "@/constants/meta-oauth";
-import { groupWhatsAppMessages } from "@/lib/source-message-groups";
+import { groupWhatsAppMessages, mergeLoadedWhatsAppMessages } from "@/lib/source-message-groups";
 import {
   formatArabicDateTime,
   formatArabicNumber,
@@ -324,6 +324,8 @@ function SourcesContent({
     key: string;
     controller: AbortController;
   } | null>(null);
+  // Async decisions must not refresh a dialog that was closed and reopened.
+  const groupMessagesSessionRef = useRef(0);
   const [previewMediaUrl, setPreviewMediaUrl] = useState<string | null>(null);
   const countryNames = useMemo(
     () =>
@@ -838,6 +840,7 @@ function SourcesContent({
       setSelectedWhatsAppGroups([]);
       setGroupSearchSelection([]);
       setGroupMessagesData(null);
+      groupMessagesSessionRef.current += 1;
       groupMessagesRequestRef.current?.controller.abort();
       groupMessagesRequestRef.current = null;
       setGroupMessagesLoading(false);
@@ -910,9 +913,13 @@ function SourcesContent({
   const confirmGroupSelection = () => {
     const availableGroups = groupsQuery.data?.groups ?? [];
     const selected = new Set(groupSearchSelection);
-    setSelectedWhatsAppGroups(
-      availableGroups.filter((group) => selected.has(group.groupJid)),
-    );
+    setSelectedWhatsAppGroups((current) => {
+      const settings = new Map(current.map((group) => [group.groupJid, group.productAutoExtract]));
+      return availableGroups.filter((group) => selected.has(group.groupJid)).map((group) => ({
+        ...group,
+        productAutoExtract: settings.get(group.groupJid) ?? false,
+      }));
+    });
     setGroupPickerOpen(false);
     setGroupsFetchEnabled(false);
   };
@@ -923,6 +930,9 @@ function SourcesContent({
     try {
       const response = await saveWhatsAppGroupSelections({
         groupJids: selectedWhatsAppGroups.map((group) => group.groupJid),
+        productAutoExtractGroupJids: selectedWhatsAppGroups
+          .filter((group) => group.productAutoExtract)
+          .map((group) => group.groupJid),
       });
       setSelectedWhatsAppGroups(response.groups);
       setWhatsappSetupInitialized(true);
@@ -1231,9 +1241,13 @@ function SourcesContent({
     }
   };
 
-  const loadGroupMessages = async (groupJid: string, page = 1) => {
+  const loadGroupMessages = async (
+    groupJid: string,
+    page = 1,
+    options: { replaceCached?: boolean } = {},
+  ) => {
     const requestKey = `${groupJid}:${page}`;
-    if (groupMessagesRequestRef.current?.key === requestKey) return;
+    if (!options.replaceCached && groupMessagesRequestRef.current?.key === requestKey) return;
 
     groupMessagesRequestRef.current?.controller.abort();
     const controller = new AbortController();
@@ -1255,14 +1269,9 @@ function SourcesContent({
       if (controller.signal.aborted) return;
       setGroupMessagesData(response);
       setGroupMessagesPage(page);
-      setLoadedGroupMessages((current) => {
-        const messagesById = new Map(
-          current.map((message) => [message.id, message]),
-        );
-        for (const message of response.messages)
-          messagesById.set(message.id, message);
-        return [...messagesById.values()];
-      });
+      setLoadedGroupMessages((current) =>
+        mergeLoadedWhatsAppMessages(current, response.messages, options.replaceCached === true),
+      );
     } catch (error: unknown) {
       if (controller.signal.aborted) return;
       setGroupMessagesError(
@@ -1296,6 +1305,7 @@ function SourcesContent({
   ]);
 
   const closeGroupMessages = () => {
+    groupMessagesSessionRef.current += 1;
     groupMessagesRequestRef.current?.controller.abort();
     groupMessagesRequestRef.current = null;
     setGroupMessagesLoading(false);
@@ -1319,7 +1329,7 @@ function SourcesContent({
         message:
           result.queuedMessages > 0
             ? "أُضيفت المجموعة إلى طابور تحليل المنتجات. ستظهر النتيجة في قائمة المراجعة عند اكتمالها."
-            : "لم تُضف رسالة جديدة؛ تحقّق من وجود اقتراح سابق مرتبط بهذه المجموعة.",
+            : "لم يُجدول طلب جديد؛ قد تكون المجموعة قيد التحليل بالفعل أو غير متاحة لإعادة التحليل. راجع حالتها واقتراحاتها السابقة.",
         tone: "success",
       });
       closeGroupMessages();
@@ -1354,6 +1364,7 @@ function SourcesContent({
     decision: "accepted" | "rejected",
   ) => {
     const actionKey = `${sourceMessageId}:${candidateMessageId}`;
+    const session = groupMessagesSessionRef.current;
     setAssociationDecisionPending(actionKey);
     setAssociationError("");
     try {
@@ -1362,6 +1373,7 @@ function SourcesContent({
         secondMessageId: candidateMessageId,
         decision,
       });
+      if (session !== groupMessagesSessionRef.current) return;
       setLoadedGroupMessages((current) =>
         current.map((message) => {
           const associationSuggestions = (
@@ -1386,9 +1398,13 @@ function SourcesContent({
         }),
       );
       if (activeGroupJid) {
-        await loadGroupMessages(activeGroupJid, groupMessagesPage);
+        // An accepted edge can change every member's bundle, including messages
+        // cached from earlier pages. Discard those stale memberships only after
+        // a fresh response, and do not reuse a GET started before the decision.
+        await loadGroupMessages(activeGroupJid, groupMessagesPage, { replaceCached: true });
       }
     } catch (error) {
+      if (session !== groupMessagesSessionRef.current) return;
       setAssociationError(
         error instanceof Error
           ? error.message
@@ -1400,6 +1416,7 @@ function SourcesContent({
   };
 
   const openGroupMessages = async (groupJid: string, groupName: string) => {
+    groupMessagesSessionRef.current += 1;
     setGroupMessagesData(null);
     setLoadedGroupMessages([]);
     setActiveGroupJid(groupJid);
@@ -2231,6 +2248,11 @@ function SourcesContent({
             current.filter((item) => item.groupJid !== jid),
           )
         }
+        onToggleProductAutoExtract={(jid) => setSelectedWhatsAppGroups((current) =>
+          current.map((group) => group.groupJid === jid
+            ? { ...group, productAutoExtract: !group.productAutoExtract }
+            : group),
+        )}
         onOpenGroupPicker={openGroupPicker}
         onSave={saveWhatsAppSetup}
         onClose={() => setWhatsappSetupOpen(false)}

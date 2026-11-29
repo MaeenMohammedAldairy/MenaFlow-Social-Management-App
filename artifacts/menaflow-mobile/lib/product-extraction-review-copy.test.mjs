@@ -40,6 +40,12 @@ const contract = readFileSync(
 const mobileClient = read("product-catalog-api.ts");
 const mobileScreen = read("../components/products/ProductCatalogScreen.tsx");
 
+test("WhatsApp product entry opens the source groups instead of bulk AI extraction", () => {
+  assert.match(mobileScreen, /اختيار رسائل واتساب/);
+  assert.match(mobileScreen, /router\.push\("\/\(tabs\)\/more\/sources"\)/);
+  assert.doesNotMatch(mobileScreen, /analyzeWhatsAppMessages\.mutate\(\)/);
+});
+
 /** Quoted string literals inside a captured TypeScript fragment. */
 function literals(fragment) {
   return [...fragment.matchAll(/"([^"]+)"/g)].map(([, value]) => value);
@@ -178,6 +184,7 @@ test("the documented suggestion shape is what the route actually spreads", () =>
     "productExtractionSuggestions",
     [
       "sources",
+      "sourceMediaPreviewsComplete",
       "missingFields",
       "missingFieldMessages",
       "possibleDuplicateProducts",
