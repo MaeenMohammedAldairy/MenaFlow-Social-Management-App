@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 
-import { and, asc, desc, eq, gte, inArray, ne, notInArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNotNull, ne, notInArray, sql } from "drizzle-orm";
 import { Router } from "express";
 import {
   db,
@@ -19,10 +19,11 @@ import {
 } from "@workspace/db";
 import { metaString } from "../lib/meta-inbox-utils";
 import { resolveWhatsAppSourceMediaIds } from "../lib/product-source-media.ts";
+import { existingWorkspaceProductMediaIds, selectedReviewMedia } from "../lib/product-review-media.ts";
 
 import { requestOwnerId, requireOwnerId } from "../lib/owner-access";
 
-import { queueUnprocessedWhatsAppProductMessages } from "../lib/whatsapp-product-extraction";
+import { queueUnprocessedWhatsAppProductMessages, whatsappProductBundleMemberIds } from "../lib/whatsapp-product-extraction";
 import {
   QUOTA_EXHAUSTED_REASON_PREFIX,
   estimateExtractionQuota,
@@ -31,6 +32,7 @@ import { getSubscriptionOverview } from "../lib/subscriptions";
 import { normalizedProductName } from "../lib/product-utils.ts";
 import {
   acceptedExtractionProductFields,
+  reviewedProductPriceMetadata,
   missingProductFieldMessages,
   missingProductFields,
 } from "../lib/product-draft-policy";
@@ -48,7 +50,8 @@ import {
   recordProductChanges,
   requireProductWriter,
 } from "../lib/product-intake-service.ts";
-import { GROUP_REOPEN_MEMBER_LIMIT, reopenWhatsAppProductExtractionGroup } from "../lib/whatsapp-product-group-reopen.ts";
+import { GROUP_REOPEN_MEMBER_LIMIT } from "../lib/whatsapp-product-group-reopen.ts";
+import { requestWhatsAppProductGroupReview } from "../lib/whatsapp-product-group-request.ts";
 import { extractionReasonMessage } from "../lib/product-extraction-reasons.ts";
 import { productExtractionMediaStateMessage } from "../lib/product-extraction-media-policy.ts";
 import type { ProductFact } from "../lib/product-facts.ts";
@@ -286,18 +289,27 @@ router.get(
             mediaType: menaWhatsAppMessageMedia.mediaType,
           })
           .from(menaWhatsAppMessageMedia)
+          .innerJoin(menaWhatsAppMessages, and(
+            eq(menaWhatsAppMessages.id, menaWhatsAppMessageMedia.messageId),
+            eq(menaWhatsAppMessages.workspaceId, menaWhatsAppMessageMedia.workspaceId),
+            eq(menaWhatsAppMessages.instanceName, menaWhatsAppMessageMedia.instanceName),
+            eq(menaWhatsAppMessages.groupId, menaWhatsAppMessageMedia.groupId),
+            eq(menaWhatsAppMessages.groupJid, menaWhatsAppMessageMedia.groupJid),
+          ))
           .where(
             and(
               eq(menaWhatsAppMessageMedia.workspaceId, workspaceId),
               eq(menaWhatsAppMessageMedia.downloadStatus, "stored"),
+              isNotNull(menaWhatsAppMessages.groupId),
+              sql`${menaWhatsAppMessages.groupJid} like ${"%@g.us"}`,
               inArray(menaWhatsAppMessageMedia.messageId, [
                 ...new Set(sourceRows.map(({ messageId }) => messageId)),
               ]),
             ),
           )
           .orderBy(
-            asc(menaWhatsAppMessageMedia.createdAt),
             asc(menaWhatsAppMessageMedia.mediaIndex),
+            asc(menaWhatsAppMessageMedia.createdAt),
           )
       : [];
     // Jobs that are waiting on something the merchant must do (approve an
@@ -362,9 +374,10 @@ router.get(
     };
     const requestOrigin = mediaRequestOrigin(req);
     const sourceMediaByMessageId = new Map<string, ProductMediaPreview[]>();
+    const unpreviewableSourceMessageIds = new Set<string>();
     for (const media of sourceMediaRows) {
       const url = productMediaUrl(media.id, media.mediaType, requestOrigin);
-      if (!url) continue;
+      if (!url) { unpreviewableSourceMessageIds.add(media.messageId); continue; }
       const current = sourceMediaByMessageId.get(media.messageId) ?? [];
       current.push({ id: media.id, url, mediaType: media.mediaType });
       sourceMediaByMessageId.set(media.messageId, current);
@@ -419,6 +432,7 @@ router.get(
         return {
           ...suggestion,
           sources: suggestionSources,
+          sourceMediaPreviewsComplete: !suggestionSources.some((source) => unpreviewableSourceMessageIds.has(source.id)),
           missingFields,
           missingFieldMessages: missingProductFieldMessages(missingFields),
           // What the group's photos did, in words: `partial` and `lost` are
@@ -444,6 +458,7 @@ router.get(
 router.post(
   "/social/products/extract-whatsapp",
   requireWorkspace,
+  requireProductWriter,
   async (req, res) => {
     if (!requireOwnerId(req, res)) return;
     const workspaceId = requestWorkspaceId(req);
@@ -468,6 +483,20 @@ router.post(
         ...(quota ? { quota } : {}),
       });
     } catch (error) {
+      const code = error instanceof Error ? error.message : "PRODUCT_QUEUE_FAILED";
+      if (code === "WHATSAPP_PRODUCT_GROUP_TOO_LARGE" ||
+          code === "WHATSAPP_CONTENT_ASSOCIATION_ALBUM_CONFLICT" ||
+          code === "WHATSAPP_ASSOCIATED_MESSAGE_UNAVAILABLE") {
+        res.status(409).json({
+          code,
+          error: code === "WHATSAPP_PRODUCT_GROUP_TOO_LARGE"
+            ? "تعذّر التحليل: المجموعة تتجاوز 50 رسالة. راجع روابط المجموعة قبل المحاولة."
+            : code === "WHATSAPP_CONTENT_ASSOCIATION_ALBUM_CONFLICT"
+              ? "يوجد تعارض في ربط الألبوم؛ راجع الارتباطات قبل التحليل."
+              : "إحدى رسائل المجموعة لم تعد متاحة؛ حدّث الرسائل ثم حاول مجددًا.",
+        });
+        return;
+      }
       logger.error(
         {
           workspaceId,
@@ -495,6 +524,18 @@ router.post(
     if (!suggestionId) {
       res.status(400).json({ error: "معرّف الاقتراح غير صالح." });
       return;
+    }
+    // Only new clients opt in. Check uploads before locking the suggestion, so
+    // storage latency does not hold a database row lock.
+    const useProvidedMedia = req.body?.useProvidedMedia === true;
+    const rawMedia = req.body?.product?.mediaUrls;
+    const invalidMediaList = useProvidedMedia &&
+      (!Array.isArray(rawMedia) || rawMedia.length > 20 || rawMedia.some((id: unknown) => typeof id !== "string"));
+    let existingUploads = new Set<string>();
+    let storageError: unknown;
+    if (useProvidedMedia && !invalidMediaList) {
+      try { existingUploads = await existingWorkspaceProductMediaIds(rawMedia, workspaceId); }
+      catch (error) { storageError = error; }
     }
     const result = await db.transaction(async (transaction) => {
       const [suggestion] = await transaction
@@ -524,6 +565,9 @@ router.post(
           ? { status: "created" as const, product }
           : { status: "missing" as const };
       }
+      if (suggestion.status === "superseded") return { status: "superseded" as const };
+      if (invalidMediaList) return { status: "invalid_media" as const };
+      if (storageError) throw storageError;
       const manualProduct = req.body?.product;
       const hasManualProduct = manualProduct !== undefined;
       const overrideReason =
@@ -560,9 +604,8 @@ router.post(
         specifications: ProductFact[];
         accessories: ProductFact[];
       }>;
-      // The number and the unit a card carries go to the product as they are:
-      // `priceStatus` and `rawPriceText` below say how sure they are, and
-      // publication refuses a missing currency on its own.
+      // Keep the extracted number while validating: a price without currency
+      // needs merchant correction because the product table requires both.
       const acceptedPrice = acceptedExtractionProductFields({
         price: candidate.price,
         currency: candidate.currency,
@@ -587,12 +630,26 @@ router.post(
               mediaUrls: [],
             },
       );
-      if (!input) return { status: "incomplete" as const };
+      if (!input) {
+        const requestedPrice = hasManualProduct ? manualProduct?.price : acceptedPrice.price;
+        const requestedCurrency = hasManualProduct ? manualProduct?.currency : acceptedPrice.currency;
+        if (requestedPrice != null && String(requestedPrice).trim() && !String(requestedCurrency ?? "").trim()) {
+          return { status: "currency_required" as const };
+        }
+        return { status: "incomplete" as const };
+      }
       const { inventoryReason, ...productInput } = input;
       const sourceMedia = await resolveWhatsAppSourceMediaIds({
         workspaceId,
         suggestionId,
+        transaction,
+        ...(useProvidedMedia ? { candidateMediaIds: productInput.mediaUrls } : {}),
       });
+      const selectedMedia = useProvidedMedia
+        ? selectedReviewMedia(productInput.mediaUrls, sourceMedia, existingUploads)
+        : sourceMedia;
+      if (!selectedMedia) return { status: "invalid_media" as const };
+      const priceMetadata = reviewedProductPriceMetadata(acceptedPrice, productInput);
       const [product] = await transaction
         .insert(products)
         .values({
@@ -611,7 +668,7 @@ router.post(
               : input.inventoryTracked
                 ? "in_stock"
                 : input.availability,
-          mediaUrls: sourceMedia,
+          mediaUrls: selectedMedia,
           // The reading's structured parts come along with the name and the
           // price: a merchant accepting a card should land the same product the
           // automatic path would have written, not a thinner one. Facts keep
@@ -619,8 +676,7 @@ router.post(
           features: candidate.features ?? [],
           specifications: candidate.specifications ?? [],
           accessories: candidate.accessories ?? [],
-          priceStatus: acceptedPrice.priceStatus,
-          rawPriceText: acceptedPrice.rawPriceText,
+          ...priceMetadata,
           verifiedAt: null,
           updatedAt: new Date(),
         })
@@ -658,10 +714,22 @@ router.post(
       res.status(404).json({ error: "لم يتم العثور على اقتراح المنتج." });
       return;
     }
+    if (result.status === "superseded") {
+      res.status(409).json({ error: "تغيّر الاقتراح بعد إعادة التحليل؛ حدّث قائمة المراجعة وافتح النتيجة الأحدث." });
+      return;
+    }
     if (result.status === "conflict") {
       res.status(409).json({
         error: "راجع المنتج المرتبط بالاقتراح أو عالج المطابقة المحتملة أولاً.",
       });
+      return;
+    }
+    if (result.status === "invalid_media") {
+      res.status(422).json({ error: "إحدى الوسائط المحددة غير متاحة أو ليست من مصادر الاقتراح أو مساحة العمل." });
+      return;
+    }
+    if (result.status === "currency_required") {
+      res.status(422).json({ error: "اختر عملة للسعر، أو احذف السعر إذا أردت حفظ المسودة بدونه." });
       return;
     }
     if (result.status === "incomplete") {
@@ -862,11 +930,19 @@ router.post(
             eq(productExtractionSources.workspaceId, workspaceId),
             eq(productExtractionSources.suggestionId, suggestionId),
           ));
-    const messageIds = [...new Set(sourceRows.map((row) => row.messageId))];
-    if (messageIds.length === 0) {
+    const currentMembers = new Set(sourceRows.map((row) => row.messageId));
+    if (currentMembers.size === 0) {
       res.status(422).json({ error: "لا توجد رسالة مصدر يمكن إعادة تحليلها." });
       return;
     }
+    // Historical versions can contain members that no longer belong together.
+    // Never recombine those histories merely because they share a group key.
+    const bundle = await whatsappProductBundleMemberIds(workspaceId, [...currentMembers][0]);
+    if (!bundle || bundle.conflict || [...currentMembers].some((id) => !bundle.memberIds.includes(id))) {
+      res.status(409).json({ error: "تغيّر ربط مصادر الاقتراح؛ أعد التحليل من بطاقة المجموعة الحالية بعد مراجعة الربط." });
+      return;
+    }
+    const messageIds = bundle.memberIds;
     if (messageIds.length > GROUP_REOPEN_MEMBER_LIMIT) {
       res.status(422).json({
         error: "تعذّرت إعادة التحليل لأن مجموعة المصادر تتجاوز 50 رسالة؛ راجع المجموعة قبل المحاولة.",
@@ -898,11 +974,11 @@ router.post(
       });
       return;
     }
-    const reopened = await reopenWhatsAppProductExtractionGroup({
-      workspaceId,
-      messageIds,
-      reason: "manual_reprocess",
-    });
+    const reopened = await requestWhatsAppProductGroupReview(workspaceId, messageIds);
+    if (reopened.reopened + reopened.deferred + reopened.created === 0) {
+      res.status(409).json({ error: "المجموعة قيد التحليل أو لا يمكن إعادة تحليلها الآن." });
+      return;
+    }
     await recordExtractionEvent({
       workspaceId,
       event: "EXTRACTION_REPROCESSED",

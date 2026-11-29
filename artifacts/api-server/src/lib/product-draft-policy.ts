@@ -108,17 +108,10 @@ export function isProductPublishable(product: ProductDraftFields): boolean {
 }
 
 /**
- * What a merchant's decision on an extraction card writes into the catalog.
- *
- * The accept step used to condition the number on the unit
- * (`price && currency ? price : null`), which is how three live products ended
- * up with `raw_price_text = "2500"`, `price = null`, and a publication blocker
- * naming «السعر» — the digits the merchant wrote were thrown away in the one
- * step where a human had just chosen the card. A decision is not a guess: the
- * number is stored, and the fields that say how sure it is travel with it.
- *
- * Publication is still guarded where it belongs — `productPublicationBlockers`
- * requires a currency — so this drops nothing and permits no wrong post.
+ * Preserve the extracted number and the evidence independently while preparing
+ * a decision. The product table still requires a currency for any price, so a
+ * caller must request a merchant correction before persisting a missing unit.
+ * Never silently turn a known number into an empty price.
  */
 export type AcceptedExtractionPriceFields = {
   price: string | null;
@@ -154,6 +147,21 @@ export function acceptedExtractionProductFields(candidate: {
     rawPriceText: text(candidate.rawPriceText),
     priceStatus: price ? status : "missing",
   };
+}
+
+/** Discard extraction price evidence only when a merchant changes its meaning. */
+export function reviewedProductPriceMetadata(
+  original: { price: string | null; currency: string | null; priceStatus: PriceStatus | null; rawPriceText: string | null },
+  edited: { price: string | null; currency: string | null },
+): { priceStatus: PriceStatus | null; rawPriceText: string | null } {
+  // Prices are validated decimal strings (at most 10 integer digits and two
+  // decimals); numeric comparison treats database scale 10.00 and input 10 alike.
+  const samePrice = original.price === edited.price ||
+    (original.price !== null && edited.price !== null && Number(original.price) === Number(edited.price));
+  const sameCurrency = original.currency?.trim().toUpperCase() === edited.currency?.trim().toUpperCase();
+  return samePrice && sameCurrency
+    ? { priceStatus: original.priceStatus, rawPriceText: original.rawPriceText }
+    : { priceStatus: edited.price ? null : "missing", rawPriceText: null };
 }
 
 export type ProductDraftDecisionReason =

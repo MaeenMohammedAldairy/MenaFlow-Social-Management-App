@@ -315,15 +315,17 @@ test("resolver reads the persisted suggestion sources and deduplicates ids", asy
   );
 });
 
-test("worker auto-create persists the same media references", async () => {
+test("worker keeps WhatsApp media on review sources without creating a product", async () => {
   seed();
   await processProductExtractionJob(rowsFor("whatsappProductExtractionJobs")[0]);
-  const created = rowsFor("products");
-  assert.equal(created.length, 1);
-  assert.deepEqual(created[0].mediaUrls, ["media-price", "media-color"]);
+  assert.equal(rowsFor("products").length, 0);
   const suggestion = rowsFor("productExtractionSuggestions")[0];
-  assert.equal(suggestion.status, "draft_created");
-  assert.equal(suggestion.productId, created[0].id);
+  assert.equal(suggestion.status, "review");
+  assert.equal(suggestion.productId, null);
+  assert.deepEqual(
+    await resolveWhatsAppSourceMediaIds({ workspaceId, suggestionId: suggestion.id }),
+    ["media-price", "media-color"],
+  );
 });
 
 test("catalog API turns stored WhatsApp refs into viewable image previews", async () => {

@@ -4,7 +4,6 @@ import {
   decideWhatsAppContentAssociation,
   WhatsAppContentAssociationError,
 } from "../lib/whatsapp-content-associations";
-import { requeueWhatsAppProductMessage } from "../lib/whatsapp-product-extraction";
 import { requireWorkspace, requestWorkspaceId, requestWorkspaceUserId } from "../lib/workspace-context";
 import { logger } from "../lib/logger.ts";
 
@@ -51,15 +50,6 @@ router.post(
         secondMessageId,
         decision,
       });
-      if (decision === "rejected") {
-        // Accepted decisions already schedule the whole bundle atomically.
-        // Rejections instead release the two jobs waiting on that decision.
-        const workspaceId = requestWorkspaceId(req);
-        await Promise.all([
-          requeueWhatsAppProductMessage(workspaceId, firstMessageId),
-          requeueWhatsAppProductMessage(workspaceId, secondMessageId),
-        ]);
-      }
       res.json(result);
     } catch (error) {
       if (error instanceof WhatsAppContentAssociationError) {

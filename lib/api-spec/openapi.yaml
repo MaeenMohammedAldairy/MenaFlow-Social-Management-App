@@ -1021,6 +1021,7 @@ paths:
       security:
         - bearerAuth: []
       summary: Queue imported WhatsApp messages for product extraction
+      description: Requires a product writer. A message id targets its confirmed group; the legacy request without an id queues a batch.
       requestBody:
         required: false
         content:
@@ -1042,6 +1043,18 @@ paths:
                 $ref: "#/components/schemas/ApiError"
         "401":
           description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "403":
+          description: Product writer permission required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: Conflicting, unavailable, or oversized message group
           content:
             application/json:
               schema:
@@ -2540,11 +2553,11 @@ paths:
       tags: [products]
       security:
         - bearerAuth: []
-      summary: Queue a suggestion's source message for extraction again
+      summary: Queue a suggestion's confirmed message group for extraction again
       description: >-
-        Bumps the ruleset version and re-runs the extractor over the original
-        message, for when the rules improve or the first pass clearly misread it.
-        The current suggestion stays in place until the new pass replaces it.
+        Re-runs the extractor over the current confirmed group. The previous
+        suggestion stays available until a new pass is successfully stored.
+        Conflicting historical sources or an active request require review.
       parameters:
         - $ref: "#/components/parameters/ProductSuggestionId"
       responses:
@@ -2572,8 +2585,20 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiError"
+        "403":
+          description: Product writer permission required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: Group membership conflicts or the group already has an active request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
         "422":
-          description: The suggestion has no source message left to re-read
+          description: No usable source message or the group is too large
           content:
             application/json:
               schema:
@@ -4678,6 +4703,19 @@ components:
         contentBundleId:
           type: string
           nullable: true
+        extractionCoverage:
+          type: string
+          enum: [not_analyzed, current, changed, unknown]
+          description: Membership coverage of the latest successful analysis; unknown for legacy snapshots or conflicting albums.
+        extractionJobStatus:
+          type: string
+          enum: [processing, pending, waiting_media, waiting_association, failed]
+          nullable: true
+        extractionJobOutcome:
+          type: string
+          enum: [needs_text]
+          nullable: true
+          description: Latest settled group job could not find readable text or a usable image.
         contentBundleMedia:
           type: array
           items:
@@ -5975,6 +6013,9 @@ components:
     WhatsAppGroup:
       type: object
       properties:
+        productAutoExtract:
+          type: boolean
+          description: Whether product analysis is automatic for this selected group.
         groupJid:
           type: string
         groupId:
@@ -5996,6 +6037,9 @@ components:
     WhatsAppGroupOption:
       type: object
       properties:
+        productAutoExtract:
+          type: boolean
+          description: Whether product analysis is automatic for this selected group.
         groupJid:
           type: string
         groupId:
@@ -6033,6 +6077,12 @@ components:
     WhatsAppGroupSelectionsInput:
       type: object
       properties:
+        productAutoExtractGroupJids:
+          type: array
+          description: Selected group JIDs for automatic product analysis; omit to retain existing settings.
+          uniqueItems: true
+          items:
+            type: string
         groupJids:
           type: array
           maxItems: 500
@@ -6944,6 +6994,9 @@ components:
             with the text in one request; `partial` and `lost` mean the card's
             values came from text alone even though images existed, which is why a
             price-less card and an incomplete reading are different problems.
+        sourceMediaPreviewsComplete:
+          type: boolean
+          description: Whether all available source media could be previewed for an exact editor selection.
         mediaStateMessage:
           type: [string, "null"]
           description: >-
@@ -7292,6 +7345,13 @@ components:
           oneOf:
             - $ref: "#/components/schemas/ProductInput"
             - type: "null"
+        useProvidedMedia:
+          type: boolean
+          description: >-
+            Opt in to using product.mediaUrls as the exact ordered media selection.
+            Each entry must be a stored source of this suggestion or an existing
+            uploaded product media object in the workspace. If omitted or false,
+            source media is attached automatically for backward compatibility.
         overrideReason:
           type: string
           description: >-

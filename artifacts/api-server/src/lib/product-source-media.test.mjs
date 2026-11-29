@@ -170,5 +170,6 @@ test("14 - editor keeps API previews across autosave", () => {
     "artifacts/menaflow-mobile/hooks/use-product-editor-workflow.ts",
     "utf8",
   );
-  assert.ok(workflow.includes("mediaPreviews: parsed.mediaPreviews ?? current.mediaPreviews"));
+  assert.ok(workflow.includes("restoreReviewMedia("));
+  assert.ok(workflow.includes("parsed.mediaPreviews ?? current.mediaPreviews"));
 });

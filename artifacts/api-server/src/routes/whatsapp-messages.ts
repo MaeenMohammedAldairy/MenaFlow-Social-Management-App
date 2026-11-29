@@ -11,6 +11,9 @@ import {
   menaWhatsAppGroupSelections,
   menaWhatsAppMessageMedia,
   menaWhatsAppMessages,
+  productExtractionSources,
+  productExtractionSuggestions,
+  whatsappProductExtractionJobs,
   posts,
 } from "@workspace/db";
 
@@ -44,6 +47,7 @@ import {
 import { canAttachWhatsAppAlbumMember, expandWhatsAppAlbumBundles, groupWhatsAppContentAssociations } from "../lib/whatsapp-content-association-logic.ts";
 import { findStoredDirectAttachmentForServing } from "../lib/whatsapp-direct-media-serving";
 import { logger } from "../lib/logger.ts";
+import { whatsappExtractionCoverage, whatsappGroupJobDisplay } from "../lib/whatsapp-extraction-coverage.ts";
 
 const router: IRouter = Router();
 
@@ -621,6 +625,57 @@ router.get(
         }
       }
 
+      // Resolve each visible card against the whole confirmed component, not
+      // just this page. Keep conflicting album components explicitly unknown.
+      const membersByMessage = new Map<string, string[]>();
+      const ambiguousMessages = new Set<string>();
+      for (const message of rows) {
+        const bundle = bundlesByMessage.get(message.id);
+        if (bundle) {
+          const members = new Set(bundle.messageIds);
+          for (const [id, attached] of bundlesByMessage) {
+            if (attached.id === bundle.id) members.add(id);
+          }
+          membersByMessage.set(message.id, [...members]);
+          for (const albumKey of albumIdsByBundleId.get(bundle.id) ?? []) {
+            if ((bundleIdsByAlbumId.get(albumKey)?.length ?? 0) > 1) ambiguousMessages.add(message.id);
+          }
+        } else if (message.groupId && message.mediaGroupId && isConfirmedWhatsAppMediaGroupSource(message.mediaGroupSource)) {
+          const key = whatsappScopedAlbumKey(message.groupId, message.mediaGroupId);
+          const album = scopedAlbumMembers.filter((item) => item.groupId && item.mediaGroupId &&
+            whatsappScopedAlbumKey(item.groupId, item.mediaGroupId) === key);
+          membersByMessage.set(message.id, album.map((item) => item.id));
+          if (album.some((item) => bundlesByMessage.has(item.id))) ambiguousMessages.add(message.id);
+        } else {
+          membersByMessage.set(message.id, [message.id]);
+        }
+      }
+      const coverageMemberIds = [...new Set([...membersByMessage.values()].flat())];
+      const coverageSources = coverageMemberIds.length ? await db.select({
+        messageId: productExtractionSources.messageId,
+        suggestionId: productExtractionSources.suggestionId,
+      }).from(productExtractionSources).where(and(
+        eq(productExtractionSources.workspaceId, workspaceId),
+        inArray(productExtractionSources.messageId, coverageMemberIds),
+      )) : [];
+      const coverageSuggestionIds = [...new Set(coverageSources.flatMap((item) => item.suggestionId ? [item.suggestionId] : []))];
+      const coverageSuggestions = coverageSuggestionIds.length ? await db.select({
+        id: productExtractionSuggestions.id,
+        createdAt: productExtractionSuggestions.createdAt,
+        extractedData: productExtractionSuggestions.extractedData,
+      }).from(productExtractionSuggestions).where(and(
+        eq(productExtractionSuggestions.workspaceId, workspaceId),
+        inArray(productExtractionSuggestions.id, coverageSuggestionIds),
+      )) : [];
+      const coverageJobs = coverageMemberIds.length ? await db.select({
+        messageId: whatsappProductExtractionJobs.messageId,
+        status: whatsappProductExtractionJobs.status,
+        lastError: whatsappProductExtractionJobs.lastError,
+        updatedAt: whatsappProductExtractionJobs.updatedAt,
+      }).from(whatsappProductExtractionJobs).where(and(
+        eq(whatsappProductExtractionJobs.workspaceId, workspaceId),
+        inArray(whatsappProductExtractionJobs.messageId, coverageMemberIds),
+      )) : [];
       const sourceIds = [
         ...new Set(
           rows.flatMap((message) => [
@@ -668,6 +723,7 @@ router.get(
             : null) ??
           message.id;
         const linkedPost = linkedPostBySourceId.get(JSON.stringify([message.groupJid, linkedSourceId]));
+        const extractionJob = whatsappGroupJobDisplay(membersByMessage.get(message.id) ?? [message.id], coverageJobs);
         return {
           id: message.id,
           remoteMessageId: message.remoteMessageId,
@@ -681,6 +737,14 @@ router.get(
           mediaGroupId: message.mediaGroupId,
           mediaGroupSource: message.mediaGroupSource,
           contentBundleId: contentBundle?.id ?? null,
+          extractionCoverage: whatsappExtractionCoverage(
+            membersByMessage.get(message.id) ?? [message.id],
+            coverageSources,
+            coverageSuggestions,
+            ambiguousMessages.has(message.id),
+          ),
+          extractionJobStatus: extractionJob.status,
+          extractionJobOutcome: extractionJob.outcome,
           contentBundleMedia: [] as ReturnType<
             typeof serializeWhatsAppMessageMedia
           >[],

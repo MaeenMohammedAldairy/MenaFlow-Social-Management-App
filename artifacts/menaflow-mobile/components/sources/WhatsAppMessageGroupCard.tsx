@@ -43,6 +43,18 @@ export function WhatsAppMessageGroupCard({
   ) ?? group.messages[0];
   const converting = Boolean(sourceMessage && convertingMessageIds[sourceMessage.id]);
   const canConvert = canConvertWhatsAppMessageGroup(group);
+  const coverage = (["changed", "unknown", "current", "not_analyzed"] as const)
+    .find((state) => group.messages.some((message) => message.extractionCoverage === state));
+  const jobStatus = (["processing", "pending", "waiting_media", "waiting_association", "failed"] as const)
+    .find((state) => group.messages.some((message) => message.extractionJobStatus === state));
+  const needsText = !jobStatus && group.messages.some((message) => message.extractionJobOutcome === "needs_text");
+  const jobLabel = jobStatus && {
+    processing: "جارٍ التحليل",
+    pending: "بانتظار التحليل",
+    waiting_media: "التحليل ينتظر الوسائط",
+    waiting_association: "التحليل ينتظر مراجعة الربط",
+    failed: "فشل التحليل؛ يمكن المحاولة مجددًا",
+  }[jobStatus];
   return (
     <View style={[styles.card, {
       borderColor: group.mediaExpired || group.mediaFailed ? colors.destructive : colors.border,
@@ -73,6 +85,11 @@ export function WhatsAppMessageGroupCard({
           ) : (
             <StatusPill label="رسالة منفردة" tone="muted" />
           )}
+          {coverage === "changed" ? <StatusPill label="تغيّرت المجموعة بعد التحليل" tone="amber" /> :
+            coverage === "unknown" ? <StatusPill label="تغطية التحليل السابقة غير مؤكدة" tone="amber" /> :
+            coverage === "current" ? <StatusPill label="حُلّلت المجموعة" tone="green" /> : null}
+          {jobLabel ? <StatusPill label={jobLabel} tone="amber" /> : null}
+          {needsText ? <StatusPill label="يلزم نص أو صورة قابلة للتحليل" tone="amber" /> : null}
           <StatusPill
             label={
               group.senderRole === "merchant"
@@ -267,14 +284,16 @@ export function WhatsAppMessageGroupCard({
           حالة المحتوى الناتج: {group.postStatus ?? "قيد المراجعة"}
         </Text>
       ) : null}
-      {(
-        group.media.length > 0 ||
-        group.messages.some((message) => message.mediaAvailable) ||
-        group.mediaFailed ||
-        group.mediaExpired ||
-        group.contentBundleId
-      ) &&
-      canConvert ? (
+      {needsText ? (
+        <Text accessibilityRole="note" style={[styles.meta, { color: colors.warning }]}>
+          لم يُعثر على نص قابل للقراءة أو صورة قابلة للتحليل. أضف وصفًا أو راجع تفعيل تحليل الصور، ثم حاول مجددًا.
+        </Text>
+      ) : !group.text.trim() && canConvert ? (
+        <Text accessibilityRole="note" style={[styles.meta, { color: colors.mutedForeground }]}>
+          إن لم يوجد نص في المجموعة، يعتمد التحليل على توفر الصورة وتفعيل قراءة الصور؛ وقد لا ينتج اقتراحًا.
+        </Text>
+      ) : null}
+      {canConvert ? (
         <Pressable
           accessibilityRole="button"
           disabled={converting}
@@ -298,10 +317,12 @@ export function WhatsAppMessageGroupCard({
               { color: converting ? colors.disabledForeground : colors.primary },
             ]}
           >
-            إضافة إلى مراجعة المنتجات
+            {coverage === "changed" || coverage === "current" || coverage === "unknown"
+              ? "إعادة تحليل المجموعة"
+              : "إضافة إلى مراجعة المنتجات"}
           </Text>
         </Pressable>
-      ) : canConvertWhatsAppMessageGroup(group) ? null : (
+      ) : (
         <Text
           accessibilityRole="note"
           style={[styles.convertBlocker, { color: colors.mutedForeground }]}

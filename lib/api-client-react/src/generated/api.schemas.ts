@@ -413,6 +413,40 @@ export const WhatsAppMessageMediaGroupSource = {
   provider_album_container: 'provider_album_container',
 } as const;
 
+/**
+ * Membership coverage of the latest successful analysis; unknown for legacy snapshots or conflicting albums.
+ */
+export type WhatsAppMessageExtractionCoverage = typeof WhatsAppMessageExtractionCoverage[keyof typeof WhatsAppMessageExtractionCoverage];
+
+
+export const WhatsAppMessageExtractionCoverage = {
+  not_analyzed: 'not_analyzed',
+  current: 'current',
+  changed: 'changed',
+  unknown: 'unknown',
+} as const;
+
+export type WhatsAppMessageExtractionJobStatus = typeof WhatsAppMessageExtractionJobStatus[keyof typeof WhatsAppMessageExtractionJobStatus] | null;
+
+
+export const WhatsAppMessageExtractionJobStatus = {
+  processing: 'processing',
+  pending: 'pending',
+  waiting_media: 'waiting_media',
+  waiting_association: 'waiting_association',
+  failed: 'failed',
+} as const;
+
+/**
+ * Latest settled group job could not find readable text or a usable image.
+ */
+export type WhatsAppMessageExtractionJobOutcome = typeof WhatsAppMessageExtractionJobOutcome[keyof typeof WhatsAppMessageExtractionJobOutcome] | null;
+
+
+export const WhatsAppMessageExtractionJobOutcome = {
+  needs_text: 'needs_text',
+} as const;
+
 export interface WhatsAppMessage {
   id: string;
   remoteMessageId: string;
@@ -425,6 +459,11 @@ export interface WhatsAppMessage {
   mediaGroupId?: string | null;
   mediaGroupSource?: WhatsAppMessageMediaGroupSource;
   contentBundleId?: string | null;
+  /** Membership coverage of the latest successful analysis; unknown for legacy snapshots or conflicting albums. */
+  extractionCoverage?: WhatsAppMessageExtractionCoverage;
+  extractionJobStatus?: WhatsAppMessageExtractionJobStatus;
+  /** Latest settled group job could not find readable text or a usable image. */
+  extractionJobOutcome?: WhatsAppMessageExtractionJobOutcome;
   contentBundleMedia?: WhatsAppMessageMedia[];
   /** @minimum 0 */
   mediaGroupIndex?: number | null;
@@ -1551,6 +1590,8 @@ export const WhatsAppGroupKind = {
 } as const;
 
 export interface WhatsAppGroup {
+  /** Whether product analysis is automatic for this selected group. */
+  productAutoExtract?: boolean;
   groupJid: string;
   /** Internal identity ID when already persisted. */
   groupId: string;
@@ -1569,6 +1610,8 @@ export const WhatsAppGroupOptionKind = {
 } as const;
 
 export interface WhatsAppGroupOption {
+  /** Whether product analysis is automatic for this selected group. */
+  productAutoExtract?: boolean;
   groupJid: string;
   /** Internal identity ID when already persisted. */
   groupId?: string;
@@ -1588,6 +1631,8 @@ export interface WhatsAppGroupSelectionsResponse {
 }
 
 export interface WhatsAppGroupSelectionsInput {
+  /** Selected group JIDs for automatic product analysis; omit to retain existing settings. */
+  productAutoExtractGroupJids?: string[];
   /**
      * @maxItems 500
      * @items.pattern ^[0-9]+(?:-[0-9]+)?@g\.us$
@@ -2515,6 +2560,8 @@ export interface ProductExtractionSuggestion {
   itemIndex?: number;
   /** What happened to the group's photos. `included` means they were read with the text in one request; `partial` and `lost` mean the card's values came from text alone even though images existed, which is why a price-less card and an incomplete reading are different problems. */
   mediaState?: ProductExtractionSuggestionMediaState;
+  /** Whether all available source media could be previewed for an exact editor selection. */
+  sourceMediaPreviewsComplete?: boolean;
   /**
      * The Arabic sentence for `mediaState`, written by the server so every client says the same thing about a missing photo. Null when there were no images to speak of. Note that `partial` — not `included` — is the best a late media relink can reach: relinking proves the images reached the product, not that the model read them.
      * @nullable
@@ -2628,6 +2675,8 @@ export interface ExtractWhatsAppProductsResponse {
 export interface CreateProductDraftInput {
   /** Omit it to accept the extracted values as-is; send it when the merchant corrected them in the editor first. */
   product?: ProductInput | null;
+  /** Opt in to using product.mediaUrls as the exact ordered media selection. Each entry must be a stored source of this suggestion or an existing uploaded product media object in the workspace. If omitted or false, source media is attached automatically for backward compatibility. */
+  useProvidedMedia?: boolean;
   /** Required when the suggestion is `possible_duplicate` and a `product` is sent: it is the merchant's stated reason for creating a product that looks like one he already has. Without it the server refuses rather than silently adding a duplicate. */
   overrideReason?: string;
 }

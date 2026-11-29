@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray } from "drizzle-orm";
 import {
   db,
   menaWhatsAppContentAssociations,
   menaWhatsAppGroupSelections,
   menaWhatsAppGroups,
   menaWhatsAppMessages,
+  whatsappProductExtractionJobs,
 } from "@workspace/db";
 import {
   findWhatsAppProductBundleSuggestions,
@@ -22,6 +23,7 @@ import {
   type WhatsAppContentAssociationDecision,
 } from "./whatsapp-content-association-logic.ts";
 import { GROUP_REOPEN_MEMBER_LIMIT, reopenWhatsAppProductExtractionGroup } from "./whatsapp-product-group-reopen.ts";
+import { WHATSAPP_MEDIA_GROUP_SOURCES, isConfirmedWhatsAppMediaGroupSource } from "./whatsapp-album-relations.ts";
 
 export {
   areWhatsAppMessagesInSameContentScope,
@@ -31,6 +33,108 @@ export {
   whatsappProductBundleId,
 } from "./whatsapp-content-association-logic.ts";
 export type { WhatsAppContentAssociationDecision } from "./whatsapp-content-association-logic.ts";
+
+type AssociationTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+/** Find jobs whose current confirmed component can contain either endpoint.
+ * This is a wake-up scope only: it never accepts an edge or asserts that an
+ * ambiguous album belongs to a bundle. The worker re-resolves that itself. */
+async function affectedAssociationMessageIds(
+  transaction: AssociationTransaction,
+  scope: AssociationScope,
+  endpoints: readonly string[],
+): Promise<string[]> {
+  const edges = await transaction.select({
+    leftMessageId: menaWhatsAppContentAssociations.leftMessageId,
+    rightMessageId: menaWhatsAppContentAssociations.rightMessageId,
+    decision: menaWhatsAppContentAssociations.decision,
+  }).from(menaWhatsAppContentAssociations).where(and(
+    eq(menaWhatsAppContentAssociations.workspaceId, scope.workspaceId),
+    eq(menaWhatsAppContentAssociations.instanceName, scope.instanceName),
+    eq(menaWhatsAppContentAssociations.groupId, scope.groupId),
+  ));
+  const adjacency = new Map<string, string[]>();
+  for (const edge of edges) {
+    if (edge.decision !== "accepted") continue;
+    adjacency.set(edge.leftMessageId, [...(adjacency.get(edge.leftMessageId) ?? []), edge.rightMessageId]);
+    adjacency.set(edge.rightMessageId, [...(adjacency.get(edge.rightMessageId) ?? []), edge.leftMessageId]);
+  }
+  const found = new Set(endpoints);
+  const expandedEdges = new Set<string>();
+  const inspected = new Set<string>();
+  const seenAlbums = new Set<string>();
+  while (true) {
+    const pending = [...found].filter((id) => !expandedEdges.has(id));
+    while (pending.length) {
+      const id = pending.pop()!;
+      if (expandedEdges.has(id)) continue;
+      expandedEdges.add(id);
+      for (const connected of adjacency.get(id) ?? []) {
+        if (!found.has(connected)) { found.add(connected); pending.push(connected); }
+      }
+    }
+    const frontier = [...found].filter((id) => !inspected.has(id));
+    if (!frontier.length) break;
+    frontier.forEach((id) => inspected.add(id));
+    const members = await transaction.select({
+      mediaGroupId: menaWhatsAppMessages.mediaGroupId,
+      mediaGroupSource: menaWhatsAppMessages.mediaGroupSource,
+    }).from(menaWhatsAppMessages).where(and(
+      eq(menaWhatsAppMessages.workspaceId, scope.workspaceId),
+      eq(menaWhatsAppMessages.instanceName, scope.instanceName),
+      eq(menaWhatsAppMessages.groupId, scope.groupId),
+      inArray(menaWhatsAppMessages.id, frontier),
+    ));
+    const albums = [...new Set(members.flatMap((member) =>
+      member.mediaGroupId && isConfirmedWhatsAppMediaGroupSource(member.mediaGroupSource) && !seenAlbums.has(member.mediaGroupId)
+        ? [member.mediaGroupId] : [],
+    ))];
+    if (!albums.length) continue;
+    albums.forEach((id) => seenAlbums.add(id));
+    const siblings = await transaction.select({ id: menaWhatsAppMessages.id }).from(menaWhatsAppMessages).where(and(
+      eq(menaWhatsAppMessages.workspaceId, scope.workspaceId),
+      eq(menaWhatsAppMessages.instanceName, scope.instanceName),
+      eq(menaWhatsAppMessages.groupId, scope.groupId),
+      inArray(menaWhatsAppMessages.mediaGroupId, albums),
+      inArray(menaWhatsAppMessages.mediaGroupSource, [...WHATSAPP_MEDIA_GROUP_SOURCES]),
+    ));
+    siblings.forEach((item) => found.add(item.id));
+  }
+  return [...found].sort();
+}
+
+/** Resume only requests that were already waiting on a decision. A worker that
+ * is still checking associations gets a newer generation, so it cannot park
+ * on the just-resolved decision after this transaction commits. */
+async function resumeRejectedAssociationRequests(
+  transaction: AssociationTransaction,
+  workspaceId: string,
+  messageIds: readonly string[],
+  invalidateCheckingWorkers: boolean,
+  invalidateExtractingWorkers = false,
+): Promise<void> {
+  const jobs = await transaction.select().from(whatsappProductExtractionJobs).where(and(
+    eq(whatsappProductExtractionJobs.workspaceId, workspaceId),
+    inArray(whatsappProductExtractionJobs.messageId, [...messageIds]),
+  )).orderBy(asc(whatsappProductExtractionJobs.id)).for("update");
+  const now = new Date();
+  for (const job of jobs) {
+    const waitingForDecision = job.status === "waiting_association" &&
+      job.lastError === "WHATSAPP_CONTENT_ASSOCIATION_REQUIRES_REVIEW";
+    const checking = invalidateCheckingWorkers && job.status === "processing" &&
+      (invalidateExtractingWorkers || job.stage !== "extraction");
+    if (!waitingForDecision && !checking) continue;
+    await transaction.update(whatsappProductExtractionJobs).set(waitingForDecision ? {
+      status: "pending", stage: "received", lastError: null, reasonCode: null,
+      claimToken: null, nextRunAt: now, updatedAt: now,
+    } : {
+      requestGeneration: job.requestGeneration + 1, updatedAt: now,
+    }).where(and(
+      eq(whatsappProductExtractionJobs.workspaceId, workspaceId),
+      eq(whatsappProductExtractionJobs.id, job.id),
+    ));
+  }
+}
 
 type AssociationScope = {
   workspaceId: string;
@@ -346,17 +450,16 @@ export async function decideWhatsAppContentAssociation(input: {
       leftMessage.groupId,
       group.parentGroupId,
     ].filter((id): id is string => Boolean(id));
-    const [selection] = await transaction
-      .select({ id: menaWhatsAppGroupSelections.id })
+    const selections = await transaction
+      .select({ id: menaWhatsAppGroupSelections.id, productAutoExtract: menaWhatsAppGroupSelections.productAutoExtract })
       .from(menaWhatsAppGroupSelections)
       .where(and(
         eq(menaWhatsAppGroupSelections.workspaceId, input.workspaceId),
         eq(menaWhatsAppGroupSelections.instanceName, leftMessage.instanceName),
         eq(menaWhatsAppGroupSelections.selected, true),
         inArray(menaWhatsAppGroupSelections.groupId, selectableGroupIds),
-      ))
-      .limit(1);
-    if (!selection) {
+      ));
+    if (selections.length === 0) {
       throw new WhatsAppContentAssociationError("GROUP_NOT_SELECTED");
     }
 
@@ -382,6 +485,10 @@ export async function decideWhatsAppContentAssociation(input: {
           "ASSOCIATION_DECISION_CONFLICT",
         );
       }
+      // Repair previously parked requests across the confirmed components too.
+      // A replay does not invalidate an active worker or create new jobs.
+      const affected = await affectedAssociationMessageIds(transaction, scope, [leftMessageId, rightMessageId]);
+      await resumeRejectedAssociationRequests(transaction, input.workspaceId, affected, false);
       return {
         decision: existing.decision,
         contentBundleId: existing.contentBundleId,
@@ -476,14 +583,41 @@ export async function decideWhatsAppContentAssociation(input: {
         contentBundleId,
         decidedBy: input.decidedBy,
       });
+    const affected = await affectedAssociationMessageIds(transaction, scope, [leftMessageId, rightMessageId]);
+    // Reopen and sibling wakeups must acquire every existing job in the same
+    // order as group reopens, before updating either subset.
+    await transaction.select({ id: whatsappProductExtractionJobs.id })
+      .from(whatsappProductExtractionJobs).where(and(
+        eq(whatsappProductExtractionJobs.workspaceId, input.workspaceId),
+        inArray(whatsappProductExtractionJobs.messageId, affected),
+      )).orderBy(asc(whatsappProductExtractionJobs.id)).for("update");
+    if (input.decision === "rejected") {
+      await resumeRejectedAssociationRequests(transaction, input.workspaceId, affected, true);
+    }
     if (input.decision === "accepted" && bundleMemberIds.length > 1) {
-      // Commit the edge and the extraction request together. If scheduling
-      // fails, the decision is rolled back so a retry cannot silently skip it.
-      await reopenWhatsAppProductExtractionGroup({
-        workspaceId: input.workspaceId,
-        messageIds: bundleMemberIds,
-        reason: "association_accepted",
-      }, transaction);
+      // A link is not an extraction request in manual mode. Resume a request
+      // already in flight, but do not revive settled work merely because the
+      // merchant linked messages. Auto mode may schedule the changed bundle.
+      const [activeJob] = await transaction.select({ id: whatsappProductExtractionJobs.id })
+        .from(whatsappProductExtractionJobs)
+        .where(and(
+          eq(whatsappProductExtractionJobs.workspaceId, input.workspaceId),
+          inArray(whatsappProductExtractionJobs.messageId, affected),
+          inArray(whatsappProductExtractionJobs.status, ["pending", "processing", "waiting_media", "waiting_association"]),
+        ))
+        .limit(1);
+      if (selections.some((selection) => selection.productAutoExtract) || activeJob) {
+        await reopenWhatsAppProductExtractionGroup({
+          workspaceId: input.workspaceId,
+          messageIds: bundleMemberIds,
+          reason: "association_accepted",
+        }, transaction);
+      }
+      // Album siblings may carry the only existing request and are not always
+      // explicit graph members. Do not create jobs for them; resume/invalidate
+      // just the existing ones. The worker will re-resolve the new component.
+      const explicit = new Set(bundleMemberIds);
+      await resumeRejectedAssociationRequests(transaction, input.workspaceId, affected.filter((id) => !explicit.has(id)), true, true);
     }
     return { decision: input.decision, contentBundleId };
   });

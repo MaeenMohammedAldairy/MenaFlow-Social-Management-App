@@ -43,63 +43,25 @@ export type DisplayedWhatsAppAssociationSuggestion =
     candidateMedia: Array<{ message: WhatsAppMessage; item: WhatsAppMessageMedia }>;
   };
 
-export function canConvertWhatsAppMessageGroup(
-  group: Pick<
-    DisplayedWhatsAppMessageGroup,
-    | "text"
-    | "media"
-    | "expectedCount"
-    | "expiredMediaCount"
-    | "mediaPending"
-    | "mediaFailed"
-  >,
-): boolean {
-  const storedCount = group.media.filter(
-    ({ item }) => item.downloadStatus === "stored",
-  ).length;
-  return Boolean(
-    group.text.trim() &&
-      storedCount > 0 &&
-      storedCount + group.expiredMediaCount === group.media.length &&
-      group.expectedCount - group.expiredMediaCount <= storedCount &&
-      !group.mediaPending &&
-      !group.mediaFailed,
-  );
+type ConvertibleWhatsAppGroup = Pick<
+  DisplayedWhatsAppMessageGroup,
+  "text" | "media" | "expectedCount" | "expiredMediaCount" | "mediaPending" | "mediaFailed"
+> & Partial<Pick<DisplayedWhatsAppMessageGroup, "contentBundleId" | "mediaGroupId" | "messages">>;
+
+/** Individual photos can be requested too; the worker decides whether vision is
+ * enabled and whether a pending/failed file can be read. */
+export function canConvertWhatsAppMessageGroup(group: ConvertibleWhatsAppGroup): boolean {
+  const hasImage = group.media.some(({ item }) => item.mediaType === "image") ||
+    (group.messages ?? []).some((message) => message.mediaAvailable &&
+      ["image", "imagemessage"].includes(message.messageType?.toLowerCase() ?? ""));
+  return Boolean(group.text.trim() || group.contentBundleId || group.mediaGroupId || hasImage);
 }
 
 /** Tells the merchant why «إضافة إلى مراجعة المنتجات» is unavailable. */
-export function whatsAppGroupConversionBlocker(
-  group: Pick<
-    DisplayedWhatsAppMessageGroup,
-    | "text"
-    | "media"
-    | "expectedCount"
-    | "expiredMediaCount"
-    | "mediaPending"
-    | "mediaFailed"
-  >,
-): string | null {
-  if (!group.text.trim()) {
-    return "لا يوجد نص أو وصف في هذه الرسالة؛ أضف وصف المنتج قبل إرساله للمراجعة.";
-  }
-  if (group.mediaFailed) {
-    return "تعذّر تنزيل بعض الوسائط؛ أعد محاولة التنزيل قبل الإرسال للمراجعة.";
-  }
-  if (group.mediaPending) {
-    return "بعض الوسائط لا تزال قيد التنزيل؛ انتظر اكتمالها ثم أرسل الرسالة للمراجعة.";
-  }
-  const storedCount = group.media.filter(
-    ({ item }) => item.downloadStatus === "stored",
-  ).length;
-  if (!storedCount) {
-    return group.expiredMediaCount
-      ? "انتهت صلاحية جميع وسائط هذه الرسالة لدى واتساب؛ أعد إرسالها قبل المراجعة."
-      : "لا توجد وسائط محفوظة لهذه الرسالة؛ لا يمكن استخراج منتج منها.";
-  }
-  if (group.expectedCount - group.expiredMediaCount > storedCount) {
-    return "بعض وسائط الرسالة غير محفوظة؛ أكمل تنزيلها قبل الإرسال للمراجعة.";
-  }
-  return null;
+export function whatsAppGroupConversionBlocker(group: ConvertibleWhatsAppGroup): string | null {
+  return canConvertWhatsAppMessageGroup(group)
+    ? null
+    : "لا يوجد نص أو صورة قابلة للمراجعة في هذه الرسالة.";
 }
 
 /** Replace stale cross-page membership after a decision; normal paging merges. */

@@ -31,6 +31,7 @@ import {
   whatsappProductExtractionJobs,
 } from "@workspace/db";
 import { logger } from "./logger.ts";
+import { analyzedMessageIds } from "./whatsapp-extraction-coverage.ts";
 
 /** Members per call, so one accepted decision cannot reopen a whole workspace. */
 export const GROUP_REOPEN_MEMBER_LIMIT = 50;
@@ -77,6 +78,8 @@ export async function reopenWhatsAppProductExtractionGroup(input: {
   workspaceId: string;
   messageIds: readonly string[];
   reason: "association_accepted" | "bundle_grown" | "media_arrived" | "manual_reprocess";
+  /** An explicit button press is idempotent while this group is already queued. */
+  skipActive?: boolean;
 }, transaction?: ExtractionTransaction): Promise<GroupReopenResult> {
   if (!transaction) {
     return db.transaction((tx) => reopenWhatsAppProductExtractionGroup(input, tx));
@@ -123,6 +126,7 @@ export async function reopenWhatsAppProductExtractionGroup(input: {
           id: productExtractionSuggestions.id,
           version: productExtractionSuggestions.version,
           productId: productExtractionSuggestions.productId,
+          extractedData: productExtractionSuggestions.extractedData,
         })
         .from(productExtractionSuggestions)
         .where(and(
@@ -179,7 +183,8 @@ export async function reopenWhatsAppProductExtractionGroup(input: {
     input.reason !== "manual_reprocess" &&
     members.size > 0 &&
     priorSuggestions.some((row) => {
-      const covered = coveredBy.get(row.id);
+      if (row.version !== Math.max(...priorSuggestions.map((item) => item.version))) return false;
+      const covered = analyzedMessageIds(row.extractedData) ?? coveredBy.get(row.id);
       return (
         Boolean(covered) &&
         [...members].every((messageId) => covered!.has(messageId)) &&
@@ -225,6 +230,11 @@ export async function reopenWhatsAppProductExtractionGroup(input: {
       .for("update");
     const version = Math.max(reachedVersion, ...jobs.map((job) => groupVersionFrom(job.rulesetVersion))) + 1;
     const rulesetVersion = `v${version}`;
+    if (input.skipActive && jobs.some((job) =>
+      ["pending", "processing", "waiting_media", "waiting_association"].includes(job.status),
+    )) {
+      return { reopened: 0, deferred: 0, rulesetVersion, skippedActive: true };
+    }
     let reopened = 0;
     let deferred = 0;
     for (const job of jobs) {
@@ -249,9 +259,12 @@ export async function reopenWhatsAppProductExtractionGroup(input: {
       if (running) deferred += 1;
       else reopened += 1;
     }
-    return { reopened, deferred, rulesetVersion };
+    return { reopened, deferred, rulesetVersion, skippedActive: false };
   });
   const { reopened, deferred, rulesetVersion } = scheduled;
+  if (scheduled.skippedActive) {
+    return { reopened: 0, deferred: 0, created: 0, rulesetVersion };
+  }
 
   let created = 0;
   // A member with no job at all — imported before extraction existed, or whose

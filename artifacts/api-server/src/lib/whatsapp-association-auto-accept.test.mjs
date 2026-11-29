@@ -2,43 +2,54 @@ import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 
 const table = (name) => new Proxy({ __name: name }, {
-  get: (target, field) => field === "__name" ? target.__name : field,
+  get: (target, field) => field === "__name" ? target.__name : (row) => row[name]?.[field],
 });
-const selections = table("selections"), messages = table("messages"), media = table("media");
-const rows = { selections: [], messages: [], media: [] };
+const selections = table("selections"), groups = table("groups"), messages = table("messages"), media = table("media");
+const rows = { selections: [], groups: [], messages: [], media: [] };
 const visited = [];
 class Query {
-  constructor() { this.predicate = () => true; }
+  constructor(projection, distinct = false) { this.projection = projection; this.distinct = distinct; this.predicate = () => true; }
   from(source) { this.name = source.__name; return this; }
+  innerJoin(source, predicate) { this.join = { name: source.__name, predicate }; return this; }
   where(predicate) { this.predicate = predicate; return this; }
   orderBy(...ordering) { this.ordering = ordering; return this; }
   limit(limit) { this.max = limit; return this; }
   then(resolve, reject) {
-    let result = rows[this.name].filter(this.predicate);
-    if (this.ordering) result = [...result].sort((a, b) => {
+    let result = rows[this.name].map((row) => ({ [this.name]: row }));
+    if (this.join) result = result.flatMap((row) => rows[this.join.name]
+      .map((joined) => ({ ...row, [this.join.name]: joined }))
+      .filter(this.join.predicate));
+    result = result.filter(this.predicate);
+    if (this.ordering) result = result.sort((a, b) => {
       for (const { field, direction } of this.ordering) {
-        if (a[field] < b[field]) return -direction;
-        if (a[field] > b[field]) return direction;
+        if (field(a) < field(b)) return -direction;
+        if (field(a) > field(b)) return direction;
       }
       return 0;
     });
+    result = result.map((row) => this.projection
+      ? Object.fromEntries(Object.entries(this.projection).map(([key, field]) => [key, field(row)]))
+      : row[this.name]);
+    if (this.distinct) result = [...new Map(result.map((row) => [JSON.stringify(row), row])).values()];
     return Promise.resolve(result.slice(0, this.max)).then(resolve, reject);
   }
 }
 const drizzle = await import("drizzle-orm");
+const val = (field, row) => typeof field === "function" ? field(row) : field;
 mock.module("drizzle-orm", { namedExports: {
   ...drizzle,
   and: (...items) => (row) => items.filter(Boolean).every((predicate) => predicate(row)),
-  eq: (field, value) => (row) => row[field] === value,
-  gt: (field, value) => (row) => row[field] > value,
-  isNotNull: (field) => (row) => row[field] != null,
-  inArray: (field, values) => (row) => values.includes(row[field]),
+  or: (...items) => (row) => items.filter(Boolean).some((predicate) => predicate(row)),
+  eq: (left, right) => (row) => val(left, row) != null && val(right, row) != null && val(left, row) === val(right, row),
+  gt: (left, right) => (row) => val(left, row) > val(right, row),
+  inArray: (field, values) => (row) => values.includes(val(field, row)),
   asc: (field) => ({ field, direction: 1 }),
   desc: (field) => ({ field, direction: -1 }),
 } });
 mock.module("@workspace/db", { namedExports: {
-  db: { select: () => new Query() },
+  db: { select: (projection) => new Query(projection), selectDistinct: (projection) => new Query(projection, true) },
   menaWhatsAppGroupSelections: selections,
+  menaWhatsAppGroups: groups,
   menaWhatsAppMessages: messages,
   menaWhatsAppMessageMedia: media,
 } });
@@ -54,6 +65,7 @@ const { autoAcceptWhatsAppAssociationsForWorkspace } = await import("./whatsapp-
 function seed(workspaceId, count) {
   for (let i = 0; i < count; i++) {
     const groupId = `group-${String(i).padStart(3, "0")}`;
+    rows.groups.push({ id: groupId, workspaceId, instanceName: "instance", parentGroupId: null });
     rows.selections.push({ id: `${workspaceId}-${groupId}`, workspaceId, instanceName: "instance", groupId, selected: true, updatedAt: new Date(i) });
     for (let n = 0; n < 2; n++) rows.messages.push({
       id: `${workspaceId}-${groupId}-${n}`, workspaceId, instanceName: "instance", groupId,
@@ -83,4 +95,41 @@ test("rotation survives removal of the cursor row and ignores deselected groups"
   const before = visited.length;
   await autoAcceptWhatsAppAssociationsForWorkspace("workspace-c");
   assert.deepEqual(visited.slice(before), ["workspace-c:group-021", "workspace-c:group-022"]);
+});
+
+
+test("selected communities cover announcement children, deduplicate direct selection, and isolate workspace and instance", async () => {
+  const workspaceId = "community-test";
+  rows.groups.push(
+    { id: "parent", workspaceId, instanceName: "instance", parentGroupId: null },
+    { id: "child-a", workspaceId, instanceName: "instance", parentGroupId: "parent" },
+    { id: "child-b", workspaceId, instanceName: "instance", parentGroupId: "parent" },
+    { id: "foreign-instance", workspaceId, instanceName: "other", parentGroupId: "parent" },
+    { id: "foreign-workspace", workspaceId: "foreign", instanceName: "instance", parentGroupId: "parent" },
+  );
+  rows.selections.push(
+    { id: "s-parent", workspaceId, instanceName: "instance", groupId: "parent", selected: true },
+    { id: "s-child", workspaceId, instanceName: "instance", groupId: "child-a", selected: true },
+  );
+  for (const group of rows.groups.filter((item) => ["child-a", "child-b", "foreign-instance", "foreign-workspace"].includes(item.id))) {
+    for (let i = 0; i < 2; i++) rows.messages.push({ id: `${group.id}-${i}`, workspaceId: group.workspaceId, instanceName: group.instanceName,
+      groupId: group.id, messageStatus: "received", messageTimestamp: new Date(), createdAt: new Date() });
+  }
+  const before = visited.length;
+  await autoAcceptWhatsAppAssociationsForWorkspace(workspaceId);
+  assert.deepEqual(visited.slice(before), ["community-test:child-a", "community-test:child-b"]);
+});
+
+test("a large selected community rotates through children without starvation", async () => {
+  const workspaceId = "large-community";
+  rows.groups.push({ id: "parent", workspaceId, instanceName: "instance", parentGroupId: null });
+  rows.selections.push({ id: "parent-s", workspaceId, instanceName: "instance", groupId: "parent", selected: true });
+  for (let n = 0; n < 45; n++) {
+    const groupId = `child-${String(n).padStart(3, "0")}`;
+    rows.groups.push({ id: groupId, workspaceId, instanceName: "instance", parentGroupId: "parent" });
+    for (let i = 0; i < 2; i++) rows.messages.push({ id: `${groupId}-${i}`, workspaceId, instanceName: "instance", groupId, messageStatus: "received", messageTimestamp: new Date(), createdAt: new Date() });
+  }
+  const before = visited.length;
+  for (let i = 0; i < 3; i++) await autoAcceptWhatsAppAssociationsForWorkspace(workspaceId);
+  assert.equal(new Set(visited.slice(before)).size, 45);
 });

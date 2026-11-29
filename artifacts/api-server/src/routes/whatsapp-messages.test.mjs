@@ -10,7 +10,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 // and the database are replaced so no real tenant data can be touched.
 const here = path.dirname(fileURLToPath(import.meta.url));
 const tables = ["menaWhatsAppConnections", "menaWhatsAppGroups", "menaWhatsAppGroupSelections",
-  "menaWhatsAppMessageMedia", "menaWhatsAppMessages", "menaWhatsAppContentAssociations", "posts"];
+  "menaWhatsAppMessageMedia", "menaWhatsAppMessages", "menaWhatsAppContentAssociations", "whatsappProductExtractionJobs", "productExtractionSources", "productExtractionSuggestions", "posts"];
 const column = (field) => (row) => row[field];
 const count = Symbol("count");
 const order = (field, descending) => ({ field, descending });
@@ -184,6 +184,59 @@ test("group GET expands an accepted album bundle across pages without writes or 
     assert.deepEqual(body.messages[0].contentBundleMedia.map((item) => item.id).sort(), ["media-a", "media-b"]);
     assert.equal(db.writes, 0);
     assert.equal(db.reads.filter((table) => table === "menaWhatsAppContentAssociations").length, 1);
+  });
+});
+
+test("group GET compares the full off-page bundle and ignores other workspaces", async () => {
+  const rows = rowsForScenario();
+  rows.productExtractionSources = [
+    { workspaceId: "workspace-a", messageId: "caption", suggestionId: "old" },
+    { workspaceId: "workspace-b", messageId: "caption", suggestionId: "foreign" },
+  ];
+  rows.productExtractionSuggestions = [
+    { id: "old", workspaceId: "workspace-a", createdAt: new Date("2026-10-28"), extractedData: { analyzed_message_ids: ["caption", "photo-a"] } },
+    { id: "foreign", workspaceId: "workspace-b", createdAt: new Date("2026-10-29"), extractedData: { analyzed_message_ids: ["caption", "photo-a", "photo-b"] } },
+  ];
+  rows.whatsappProductExtractionJobs = [
+    { workspaceId: "workspace-a", messageId: "caption", status: "waiting_media", lastError: null, updatedAt: new Date("2026-10-29") },
+    { workspaceId: "workspace-b", messageId: "photo-b", status: "processing", lastError: null, updatedAt: new Date("2026-10-29") },
+  ];
+  await withRoute(rows, async (url, db) => {
+    const response = await fetch(url, { headers: { "x-workspace": "workspace-a" } });
+    assert.equal(response.status, 200, JSON.stringify(fixture.errors));
+    const body = await response.json();
+    assert.equal(body.messages[0].id, "photo-b");
+    assert.equal(body.messages[0].extractionCoverage, "changed");
+    assert.equal(body.messages[0].extractionJobStatus, "waiting_media");
+    assert.equal(db.writes, 0);
+  });
+});
+
+test("group GET reports the latest no-readable-text outcome across pages, scoped to the workspace", async () => {
+  const rows = rowsForScenario();
+  rows.whatsappProductExtractionJobs = [
+    { workspaceId: "workspace-a", messageId: "caption", status: "complete", lastError: "PRODUCT_TEXT_REQUIRED", updatedAt: new Date("2026-10-29") },
+    { workspaceId: "workspace-b", messageId: "photo-b", status: "processing", lastError: null, updatedAt: new Date("2026-10-30") },
+  ];
+  await withRoute(rows, async (url) => {
+    const response = await fetch(url, { headers: { "x-workspace": "workspace-a" } });
+    const message = (await response.json()).messages[0];
+    assert.equal(message.extractionJobStatus, null);
+    assert.equal(message.extractionJobOutcome, "needs_text");
+  });
+});
+
+test("group GET distinguishes a current snapshot from legacy unknown coverage", async () => {
+  const rows = rowsForScenario();
+  rows.productExtractionSources = [{ workspaceId: "workspace-a", messageId: "caption", suggestionId: "s" }];
+  const suggestion = { id: "s", workspaceId: "workspace-a", createdAt: new Date("2026-10-28"), extractedData: { analyzed_message_ids: ["caption", "photo-a", "photo-b"] } };
+  rows.productExtractionSuggestions = [suggestion];
+  await withRoute(rows, async (url) => {
+    const current = await fetch(url, { headers: { "x-workspace": "workspace-a" } });
+    assert.equal((await current.json()).messages[0].extractionCoverage, "current");
+    suggestion.extractedData = {};
+    const legacy = await fetch(url, { headers: { "x-workspace": "workspace-a" } });
+    assert.equal((await legacy.json()).messages[0].extractionCoverage, "unknown");
   });
 });
 

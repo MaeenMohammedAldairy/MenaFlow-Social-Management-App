@@ -359,7 +359,7 @@ test("shows media fetched through a confirmed content bundle on its message card
   assert.deepEqual(grouped[0].media.map(({ item }) => item.id), ["off-page-image"]);
 });
 
-test("allows conversion only when the group has text and usable media", () => {
+test("allows requests with text while media is pending or absent", () => {
   const complete = {
     text: "نص المنتج",
     media: [
@@ -377,24 +377,22 @@ test("allows conversion only when the group has text and usable media", () => {
     canConvertWhatsAppMessageGroup({ ...complete, text: " " }),
     false,
   );
-  assert.equal(
-    canConvertWhatsAppMessageGroup({ ...complete, media: [] }),
-    false,
-  );
-  assert.equal(
-    canConvertWhatsAppMessageGroup({
-      ...complete,
-      media: [{ item: { downloadStatus: "stored" } }],
-    }),
-    false,
-  );
-  assert.equal(
-    canConvertWhatsAppMessageGroup({
-      ...complete,
-      media: [{ item: { downloadStatus: "pending" } }, complete.media[1]],
-    }),
-    false,
-  );
+  assert.equal(canConvertWhatsAppMessageGroup({ ...complete, media: [] }), true);
+  assert.equal(canConvertWhatsAppMessageGroup({ ...complete, mediaPending: true }), true);
+  assert.equal(canConvertWhatsAppMessageGroup({ ...complete, mediaFailed: true }), true);
+  // An album photo can be on this page while its text is on another.
+  assert.equal(canConvertWhatsAppMessageGroup({ ...complete, text: "", mediaGroupId: "album" }), true);
+  assert.equal(canConvertWhatsAppMessageGroup({ ...complete, text: "", contentBundleId: "bundle" }), true);
+});
+
+test("standalone images can be explicitly requested, including before download", () => {
+  const stored = groupWhatsAppMessages([message({ id: "photo", messageType: "image", mediaAvailable: true, mediaDownloadStatus: "stored", media: [{ id: "photo-media", mediaType: "image", downloadStatus: "stored" }] })])[0];
+  assert.equal(canConvertWhatsAppMessageGroup(stored), true);
+  assert.equal(whatsAppGroupConversionBlocker(stored), null);
+  const pending = groupWhatsAppMessages([message({ id: "pending", messageType: "imageMessage", mediaAvailable: true, mediaDownloadStatus: "pending", media: [] })])[0];
+  assert.equal(canConvertWhatsAppMessageGroup(pending), true);
+  const voice = groupWhatsAppMessages([message({ id: "audio", messageType: "audio", mediaAvailable: true, media: [{ id: "a", mediaType: "audio" }] })])[0];
+  assert.equal(canConvertWhatsAppMessageGroup(voice), false);
 });
 
 test("the conversion blocker explains why the action is unavailable", () => {
@@ -408,8 +406,8 @@ test("the conversion blocker explains why the action is unavailable", () => {
   };
   assert.equal(whatsAppGroupConversionBlocker(base), null);
   assert.ok(whatsAppGroupConversionBlocker({ ...base, text: " " })?.includes("لا يوجد نص"));
-  assert.ok(whatsAppGroupConversionBlocker({ ...base, mediaPending: true })?.includes("التنزيل"));
-  assert.ok(whatsAppGroupConversionBlocker({ ...base, media: [], expiredMediaCount: 1 })?.includes("صلاحية"));
+  assert.equal(whatsAppGroupConversionBlocker({ ...base, mediaPending: true }), null);
+  assert.equal(whatsAppGroupConversionBlocker({ ...base, media: [], expiredMediaCount: 1 }), null);
 });
 
 test("an expired WhatsApp media item does not block conversion of its group", () => {
@@ -457,7 +455,7 @@ test("an expired WhatsApp media item does not block conversion of its group", ()
   ]);
   assert.equal(allExpired[0].mediaExpired, true);
   assert.equal(allExpired[0].mediaFailed, false);
-  assert.equal(canConvertWhatsAppMessageGroup(allExpired[0]), false);
+  assert.equal(canConvertWhatsAppMessageGroup(allExpired[0]), true);
 });
 
 test("a recent failed download is still a failure, not an expiry", () => {
@@ -473,7 +471,7 @@ test("a recent failed download is still a failure, not an expiry", () => {
   ]);
   assert.equal(grouped[0].mediaExpired, false);
   assert.equal(grouped[0].mediaFailed, true);
-  assert.equal(canConvertWhatsAppMessageGroup(grouped[0]), false);
+  assert.equal(canConvertWhatsAppMessageGroup(grouped[0]), true);
 });
 
 test("returns an empty list when there are no messages", () => {

@@ -1,4 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
+import { reviewSourcePreviews } from "@/lib/product-review-editor-media";
+import { extractionRequiresEditor } from "@/lib/product-review-editor-price";
 import { randomUUID } from "expo-crypto";
 import {
   Linking,
@@ -62,10 +64,9 @@ import {
 } from "@/lib/content-utils";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
-  createExtractionProductDraft,
   createCatalogProduct,
+  createExtractionProductDraft,
   dismissProductExtraction,
-  analyzeWhatsAppProductMessages,
   extractScannedPostProduct,
   getProductCandidates,
   getProductCatalog,
@@ -99,7 +100,6 @@ import {
   type WhatsAppProductExtractionsQuery,
   type ProductPublicationSnapshot,
 } from "@/lib/product-catalog-api";
-import { analysisSummaryMessage } from "@/lib/extraction-quota-copy";
 import {
   draftFromExtraction,
   draftFromProduct,
@@ -732,21 +732,6 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
     queryFn: () => getProductChanges(editor!.id!),
     enabled: (isLocalAuthDisabled || Boolean(userId)) && Boolean(editor?.id),
   });
-  const analyzeWhatsAppMessages = useMutation({
-    mutationFn: analyzeWhatsAppProductMessages,
-    onSuccess: async (result) => {
-      await refresh();
-      setError("");
-      setAnalysisSummary(analysisSummaryMessage(result, formatArabicNumber));
-      setScannedPosts([]);
-    },
-    onError: (cause) => {
-      setAnalysisSummary("");
-      setError(
-        cause instanceof Error ? cause.message : "تعذر تحليل رسائل WhatsApp.",
-      );
-    },
-  });
   const scanConnectedPosts = useMutation({
     mutationFn: (platform: AccountPlatform) =>
       getSocialAccountDetails(platform),
@@ -1284,6 +1269,11 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
     product: CatalogProduct | null,
     useExtractedValues: boolean,
   ) => {
+    if (!product && suggestion.sourceMediaPreviewsComplete !== true) {
+      setError("تعذّر تجهيز معاينات وسائط المصادر؛ حدّث الصفحة وحاول مجددًا قبل تعديل الاقتراح.");
+      return;
+    }
+    const sourcePreviews = reviewSourcePreviews(suggestion.sources);
     openEditor(
       product
         ? {
@@ -1294,10 +1284,11 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
           }
         : {
             id: null,
-            value: useExtractedValues
-              ? draftFromExtraction(suggestion)
-              : { ...emptyDraft },
-            mediaPreviews: [],
+            value: {
+              ...(useExtractedValues ? draftFromExtraction(suggestion) : emptyDraft),
+              mediaUrls: sourcePreviews.map((preview) => preview.id),
+            },
+            mediaPreviews: sourcePreviews,
             extractionSuggestionId: suggestion.id,
             sourceContext: suggestion.sources.map((source) => source.text),
           },
@@ -1521,8 +1512,7 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
                         }}
                         disabled={
                           !account.ready ||
-                          scanConnectedPosts.isPending ||
-                          analyzeWhatsAppMessages.isPending
+                          scanConnectedPosts.isPending
                         }
                         onPress={() => {
                           setSelectedScanPlatform(account.platform);
@@ -1677,7 +1667,7 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
                             { color: colors.mutedForeground },
                           ]}
                         >
-                          استخراج المنتجات من الرسائل غير المفحوصة.
+                          اختر مجموعة الرسائل من المصادر وأضفها إلى مراجعة المنتجات.
                         </Text>
                       </View>
                     </Pressable>
@@ -1733,9 +1723,7 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
                   <ActionButton
                     label={
                       activeScanOperation === "messages"
-                        ? analyzeWhatsAppMessages.isPending
-                          ? "جارٍ جدولة رسائل WhatsApp..."
-                          : "بدء فحص الرسائل"
+                        ? "اختيار رسائل واتساب"
                         : scanConnectedPosts.isPending
                           ? "جارٍ جلب المنشورات..."
                           : "بدء فحص المنشورات"
@@ -1743,7 +1731,6 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
                     icon="refresh-cw"
                     disabled={
                       !activeScanAccount.ready ||
-                      analyzeWhatsAppMessages.isPending ||
                       scanConnectedPosts.isPending
                     }
                     onPress={() => {
@@ -1751,7 +1738,7 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
                       setAnalysisSummary("");
                       setScannedPosts([]);
                       if (activeScanOperation === "messages") {
-                        analyzeWhatsAppMessages.mutate();
+                        router.push("/(tabs)/more/sources");
                       } else if (
                         activeScanPlatform &&
                         activeScanPlatform !== "whatsapp"
@@ -2049,8 +2036,7 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
                       })
                     }
                     onCreateDraft={() =>
-                      suggestion.status === "possible_duplicate" ||
-                      !suggestion.extractedData.name?.trim()
+                      extractionRequiresEditor(suggestion)
                         ? openExtractionEditor(suggestion, null, true)
                         : createExtractionDraft.mutate(suggestion.id)
                     }
@@ -2912,6 +2898,11 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
                   />
                 </View>
               </View>
+              {editor?.value.price && !editor.value.currency ? (
+                <Text style={[styles.helper, { color: colors.warning }]}>
+                  اختر عملة للسعر، أو احذف السعر إذا أردت حفظ المسودة بدونه.
+                </Text>
+              ) : null}
               {editor?.value.inventoryTracked ? (
                 <Text
                   style={[styles.helper, { color: colors.mutedForeground }]}

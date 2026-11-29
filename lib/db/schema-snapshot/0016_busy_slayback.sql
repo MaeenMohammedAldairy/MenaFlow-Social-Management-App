@@ -1,0 +1,1 @@
+ALTER TABLE "mena_whatsapp_group_selections" ADD COLUMN "product_auto_extract" boolean DEFAULT false NOT NULL;

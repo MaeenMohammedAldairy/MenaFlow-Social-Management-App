@@ -213,3 +213,10 @@ test("rejects invalid stock balances and audit reasons", () => {
     null,
   );
 });
+
+
+test("a price without currency is rejected for every product status", () => {
+  for (const status of ["draft", "active", "archived"]) {
+    assert.equal(parseProductInput({ ...validProduct, status, currency: null }), null);
+  }
+});

@@ -471,6 +471,7 @@ export const menaWhatsAppGroupSelections = pgTable(
     groupId: text("group_id"),
     groupName: text("group_name").notNull(),
     selected: boolean("selected").notNull().default(true),
+    productAutoExtract: boolean("product_auto_extract").notNull().default(false),
     canPublish: boolean("can_publish").notNull(),
     participantRole: text("participant_role").notNull(),
     announcementOnly: boolean("announcement_only").notNull(),

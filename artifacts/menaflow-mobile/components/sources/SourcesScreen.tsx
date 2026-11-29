@@ -913,9 +913,13 @@ function SourcesContent({
   const confirmGroupSelection = () => {
     const availableGroups = groupsQuery.data?.groups ?? [];
     const selected = new Set(groupSearchSelection);
-    setSelectedWhatsAppGroups(
-      availableGroups.filter((group) => selected.has(group.groupJid)),
-    );
+    setSelectedWhatsAppGroups((current) => {
+      const settings = new Map(current.map((group) => [group.groupJid, group.productAutoExtract]));
+      return availableGroups.filter((group) => selected.has(group.groupJid)).map((group) => ({
+        ...group,
+        productAutoExtract: settings.get(group.groupJid) ?? false,
+      }));
+    });
     setGroupPickerOpen(false);
     setGroupsFetchEnabled(false);
   };
@@ -926,6 +930,9 @@ function SourcesContent({
     try {
       const response = await saveWhatsAppGroupSelections({
         groupJids: selectedWhatsAppGroups.map((group) => group.groupJid),
+        productAutoExtractGroupJids: selectedWhatsAppGroups
+          .filter((group) => group.productAutoExtract)
+          .map((group) => group.groupJid),
       });
       setSelectedWhatsAppGroups(response.groups);
       setWhatsappSetupInitialized(true);
@@ -1322,7 +1329,7 @@ function SourcesContent({
         message:
           result.queuedMessages > 0
             ? "أُضيفت المجموعة إلى طابور تحليل المنتجات. ستظهر النتيجة في قائمة المراجعة عند اكتمالها."
-            : "لم تُضف رسالة جديدة؛ تحقّق من وجود اقتراح سابق مرتبط بهذه المجموعة.",
+            : "لم يُجدول طلب جديد؛ قد تكون المجموعة قيد التحليل بالفعل أو غير متاحة لإعادة التحليل. راجع حالتها واقتراحاتها السابقة.",
         tone: "success",
       });
       closeGroupMessages();
@@ -2241,6 +2248,11 @@ function SourcesContent({
             current.filter((item) => item.groupJid !== jid),
           )
         }
+        onToggleProductAutoExtract={(jid) => setSelectedWhatsAppGroups((current) =>
+          current.map((group) => group.groupJid === jid
+            ? { ...group, productAutoExtract: !group.productAutoExtract }
+            : group),
+        )}
         onOpenGroupPicker={openGroupPicker}
         onSave={saveWhatsAppSetup}
         onClose={() => setWhatsappSetupOpen(false)}

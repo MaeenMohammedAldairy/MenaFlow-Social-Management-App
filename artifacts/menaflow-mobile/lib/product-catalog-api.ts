@@ -305,7 +305,7 @@ export async function createExtractionProductDraft(
   overrideReason?: string,
 ): Promise<CatalogProduct> {
   const created = await createProductExtractionDraft(suggestionId, {
-    ...(product ? { product } : {}),
+    ...(product ? { product, useProvidedMedia: true } : {}),
     ...(overrideReason ? { overrideReason } : {}),
   });
   return created.product;
