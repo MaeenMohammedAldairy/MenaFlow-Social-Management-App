@@ -85,7 +85,7 @@ export function CurrentModalComparison({
         </div>
 
         <div className="text-[13px] text-right" style={{ color: colors.mutedForeground }}>
-          عدد الرسائل المحفوظة: 86 (تُعرض 20 فقط بدون رقم صفحة)
+          عدد الرسائل المحفوظة: {messages.length} (تُعرض بحد أقصى 20 بدون رقم صفحة)
         </div>
 
         {redirectWarning && (

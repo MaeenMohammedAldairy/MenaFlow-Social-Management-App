@@ -13,9 +13,12 @@ export interface MenaColors {
   accent: string;
   accentForeground: string;
   destructive: string;
+  destructiveForeground: string;
   destructiveSoft: string;
   border: string;
+  controlBorder: string;
   warning: string;
+  warningForeground: string;
   warningSoft: string;
   blue: string;
   blueSoft: string;
@@ -38,9 +41,12 @@ export const MENA_COLORS: Record<ThemeMode, MenaColors> = {
     accent: "#DDF3E9",
     accentForeground: "#08644F",
     destructive: "#C62828",
+    destructiveForeground: "#FFFFFF",
     destructiveSoft: "#FDECEC",
     border: "#D7E1DC",
+    controlBorder: "#7B9088",
     warning: "#9A5A00",
+    warningForeground: "#FFFFFF",
     warningSoft: "#FEF5E7",
     blue: "#285FA8",
     blueSoft: "#E5EDF9",
@@ -61,9 +67,12 @@ export const MENA_COLORS: Record<ThemeMode, MenaColors> = {
     accent: "#173D32",
     accentForeground: "#72E0B8",
     destructive: "#FF7A7A",
+    destructiveForeground: "#2B080A",
     destructiveSoft: "#381B1F",
     border: "#354B5C",
+    controlBorder: "#56738A",
     warning: "#F2BF60",
+    warningForeground: "#261A04",
     warningSoft: "#332815",
     blue: "#8DB8F2",
     blueSoft: "#1B3450",
@@ -293,10 +302,37 @@ export function mediaHasRetryableFailure(item: MediaItem): boolean {
 }
 
 /**
+ * Accurate Arabic pluralization helpers (0 / 1 / 2 / 3–10 / 11+).
+ */
+export function formatArabicGroupsCount(count: number): string {
+  if (count === 0) return "0 مجموعات";
+  if (count === 1) return "مجموعة واحدة";
+  if (count === 2) return "مجموعتان";
+  if (count >= 3 && count <= 10) return `${count} مجموعات`;
+  return `${count} مجموعة`;
+}
+
+export function formatArabicGroupsGenitive(count: number): string {
+  if (count === 0) return "0 مجموعات";
+  if (count === 1) return "مجموعة واحدة";
+  if (count === 2) return "مجموعتين";
+  if (count >= 3 && count <= 10) return `${count} مجموعات`;
+  return `${count} مجموعة`;
+}
+
+export function formatArabicMessagesCount(count: number): string {
+  if (count === 0) return "0 رسائل";
+  if (count === 1) return "رسالة واحدة";
+  if (count === 2) return "رسالتان";
+  if (count >= 3 && count <= 10) return `${count} رسائل`;
+  return `${count} رسالة`;
+}
+
+/**
  * Smart compaction rule safe for BOTH store groups AND supplier/wholesale groups:
  * Only treat another participant's message as a quiet short text inquiry when it
  * has NO media, NO merge suggestion, NO active extraction/post, and looks like short
- * text chatter (not a supplier offer with photos/pricing).
+ * text chatter (not a supplier offer with numeric pricing or wholesale units).
  */
 export function isShortTextInquiry(msg: DemoMessageGroup): boolean {
   if (msg.senderRole !== "customer") return false;
@@ -309,11 +345,13 @@ export function isShortTextInquiry(msg: DemoMessageGroup): boolean {
   ) {
     return false;
   }
-  const hasPriceOfferSignal = /\b\d{1,3}[,،]\d{3}\b|ريال|دولار|سعر الكرتون|درزن/.test(
-    msg.text,
-  );
-  if (hasPriceOfferSignal) return false;
-  return msg.text.trim().length <= 160;
+  const text = msg.text.trim();
+  const hasNumericPriceOffer =
+    /(?:^|[^\d])\d{1,3}[,،]\d{3}(?:[^\d]|$)/.test(text) ||
+    /\d+\s*(?:ريال|ر\.س|ر\.ي|دولار|ألف|الف|\$|SAR|USD)/i.test(text) ||
+    /(?:سعر\s+الكرتون|سعر\s+الجملة|عرض\s+المورّد|درزن|كرتون\s*\(\d+)/.test(text);
+  if (hasNumericPriceOffer) return false;
+  return text.length <= 160;
 }
 
 export function createInitialGroups(): DemoSyncGroup[] {
@@ -322,8 +360,8 @@ export function createInitialGroups(): DemoSyncGroup[] {
       groupJid: "12036304111@g.us",
       groupName: "عروض متجر النور — جملة",
       status: "complete",
-      savedMessageCount: 86,
-      importedCount: 14,
+      savedMessageCount: 11,
+      importedCount: 11,
       skippedCount: 72,
       failedCount: 0,
       lastSyncedLabel: "منذ 5 دقائق",
@@ -334,8 +372,8 @@ export function createInitialGroups(): DemoSyncGroup[] {
       groupJid: "12036304222@g.us",
       groupName: "وصولات العطور والعود VIP",
       status: "partial",
-      savedMessageCount: 56,
-      importedCount: 40,
+      savedMessageCount: 2,
+      importedCount: 2,
       skippedCount: 16,
       failedCount: 0,
       lastSyncedLabel: "منذ 24 دقيقة",
