@@ -62,7 +62,7 @@ export const MENA_COLORS: Record<ThemeMode, MenaColors> = {
     accentForeground: "#72E0B8",
     destructive: "#FF7A7A",
     destructiveSoft: "#381B1F",
-    border: "#2C3E4B",
+    border: "#354B5C",
     warning: "#F2BF60",
     warningSoft: "#332815",
     blue: "#8DB8F2",
@@ -292,6 +292,30 @@ export function mediaHasRetryableFailure(item: MediaItem): boolean {
   );
 }
 
+/**
+ * Smart compaction rule safe for BOTH store groups AND supplier/wholesale groups:
+ * Only treat another participant's message as a quiet short text inquiry when it
+ * has NO media, NO merge suggestion, NO active extraction/post, and looks like short
+ * text chatter (not a supplier offer with photos/pricing).
+ */
+export function isShortTextInquiry(msg: DemoMessageGroup): boolean {
+  if (msg.senderRole !== "customer") return false;
+  if (msg.media.length > 0) return false;
+  if (msg.associationSuggestion) return false;
+  if (
+    msg.extractionJobStatus ||
+    msg.extractionCoverage === "current" ||
+    msg.postId
+  ) {
+    return false;
+  }
+  const hasPriceOfferSignal = /\b\d{1,3}[,،]\d{3}\b|ريال|دولار|سعر الكرتون|درزن/.test(
+    msg.text,
+  );
+  if (hasPriceOfferSignal) return false;
+  return msg.text.trim().length <= 160;
+}
+
 export function createInitialGroups(): DemoSyncGroup[] {
   return [
     {
@@ -369,6 +393,37 @@ export function createInitialMessages(): DemoMessageGroup[] {
           url: "/demo-media/watch-silver.jpg",
           thumbnailUrl: "/demo-media/watch-black.jpg",
           durationLabel: "0:24",
+        },
+      ],
+      associationSuggestion: null,
+      extractionCoverage: "not_analyzed",
+      extractionJobStatus: null,
+      postId: null,
+      postStatus: null,
+    },
+    {
+      id: "msg-101b",
+      groupJid: "12036304111@g.us",
+      dateBucket: "اليوم",
+      timeLabel: "02:04 م",
+      timestampOrder: 98,
+      senderName: "أبو طارق — مورّد جملة",
+      senderRole: "customer",
+      bundleKind: "album",
+      messageCount: 2,
+      text: "عرض المورّد اليوم: طقم هدايا عود فاخر بعلبة مخملية — سعر الكرتون (12 حبة): 144,000 ريال · جاهز للشحن الفوري.",
+      media: [
+        {
+          id: "m-101b-1",
+          mediaType: "image",
+          downloadStatus: "stored",
+          url: "/demo-media/oud-box.jpg",
+        },
+        {
+          id: "m-101b-2",
+          mediaType: "image",
+          downloadStatus: "stored",
+          url: "/demo-media/oud-perfume.jpg",
         },
       ],
       associationSuggestion: null,

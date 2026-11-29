@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from "react";
 import {
+  AlertTriangle,
   ArrowRight,
   Check,
   ChevronDown,
@@ -35,9 +36,9 @@ export function AppSwitch({
   size?: "sm" | "md";
 }) {
   const isSm = size === "sm";
-  const trackW = isSm ? 38 : 44;
-  const trackH = isSm ? 22 : 26;
-  const thumb = isSm ? 16 : 20;
+  const trackW = isSm ? 40 : 46;
+  const trackH = isSm ? 24 : 26;
+  const thumb = isSm ? 18 : 20;
   const pad = 2;
   // border-box includes 1px border on each side, so inner travel = trackW - 2 - pad*2 - thumb
   const travel = trackW - 2 - pad * 2 - thumb;
@@ -67,8 +68,8 @@ export function AppSwitch({
         borderColor: checked
           ? colors.primary
           : theme === "dark"
-            ? "#3A4E60"
-            : "#B7C5CB",
+            ? "#41596D"
+            : "#B0C0C7",
       }}
     >
       <span
@@ -105,6 +106,11 @@ export function GroupsManagerView({
   onCancel: () => void;
   onRefreshDirectory: () => void;
 }) {
+  // Snapshot initial selection order on open so toggling NEVER jumps rows under the user's thumb!
+  const [initialPinnedJids] = useState<Set<string>>(
+    () => new Set(currentGroups.map((g) => g.groupJid)),
+  );
+
   const [draftMap, setDraftMap] = useState<Map<string, boolean>>(() => {
     const map = new Map<string, boolean>();
     currentGroups.forEach((g) => map.set(g.groupJid, g.productAutoExtract));
@@ -115,6 +121,7 @@ export function GroupsManagerView({
   const [refreshing, setRefreshing] = useState(false);
   const [onboardingPreview, setOnboardingPreview] = useState(false);
   const [aiNoteExpanded, setAiNoteExpanded] = useState(false);
+  const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
 
   const normalizedQuery = search.trim().toLocaleLowerCase();
 
@@ -131,17 +138,27 @@ export function GroupsManagerView({
     });
   }, [draftMap, normalizedQuery, onlySelected]);
 
-  const selectedFiltered = useMemo(
-    () => filteredDirectory.filter((g) => draftMap.has(g.groupJid)),
-    [filteredDirectory, draftMap],
+  // Stable sections: pinned = initially selected (or all when in "onlySelected" filter), others stay in place!
+  const pinnedSection = useMemo(
+    () =>
+      onlySelected
+        ? filteredDirectory
+        : filteredDirectory.filter((g) => initialPinnedJids.has(g.groupJid)),
+    [filteredDirectory, initialPinnedJids, onlySelected],
   );
-  const unselectedFiltered = useMemo(
-    () => filteredDirectory.filter((g) => !draftMap.has(g.groupJid)),
-    [filteredDirectory, draftMap],
+  const otherSection = useMemo(
+    () =>
+      onlySelected
+        ? []
+        : filteredDirectory.filter((g) => !initialPinnedJids.has(g.groupJid)),
+    [filteredDirectory, initialPinnedJids, onlySelected],
   );
 
   // Accurate 3-state "Select All" scoped to currently visible/searched groups!
-  const visibleSelectedCount = selectedFiltered.length;
+  const visibleSelectedCount = useMemo(
+    () => filteredDirectory.filter((g) => draftMap.has(g.groupJid)).length,
+    [filteredDirectory, draftMap],
+  );
   const allVisibleSelected =
     filteredDirectory.length > 0 &&
     visibleSelectedCount === filteredDirectory.length;
@@ -210,6 +227,14 @@ export function GroupsManagerView({
     }, 650);
   };
 
+  const handleRequestExit = () => {
+    if (hasChanges) {
+      setConfirmDiscardOpen(true);
+    } else {
+      onCancel();
+    }
+  };
+
   const handleConfirmSave = () => {
     const selections: DraftGroupSelection[] = WHATSAPP_GROUPS_DIRECTORY.filter(
       (g) => draftMap.has(g.groupJid),
@@ -236,19 +261,145 @@ export function GroupsManagerView({
             ? `متابعة (${draftMap.size} مجموعات)`
             : `حفظ (${draftMap.size} مجموعات)`;
 
+  const renderGroupRow = (group: (typeof WHATSAPP_GROUPS_DIRECTORY)[number]) => {
+    const selected = draftMap.has(group.groupJid);
+    const autoExtract = Boolean(draftMap.get(group.groupJid));
+
+    return (
+      <div
+        key={group.groupJid}
+        className="rounded-2xl border transition-colors overflow-hidden"
+        style={{
+          backgroundColor: colors.card,
+          borderColor: selected ? colors.primary : colors.border,
+        }}
+      >
+        {/* Main clickable row (>= 48px touch height, stays in place when toggled!) */}
+        <button
+          type="button"
+          onClick={() => toggleGroup(group.groupJid)}
+          className="w-full min-h-[52px] px-3 py-2.5 text-right flex items-center gap-2.5 cursor-pointer"
+        >
+          <span
+            className="w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition-colors"
+            style={{
+              borderColor: selected ? colors.primary : colors.border,
+              backgroundColor: selected ? colors.primary : colors.background,
+            }}
+          >
+            {selected && (
+              <Check size={13} style={{ color: colors.primaryForeground }} />
+            )}
+          </span>
+
+          <div
+            className="w-8 h-8 rounded-full flex items-center justify-center shrink-0"
+            style={{
+              backgroundColor: selected ? colors.accent : colors.secondary,
+              color: colors.primary,
+            }}
+          >
+            <Users size={15} />
+          </div>
+
+          <div className="min-w-0 flex-1">
+            <div
+              className="text-[13.5px] font-extrabold leading-snug"
+              style={{ color: colors.foreground }}
+            >
+              {group.groupName}
+            </div>
+            <div
+              className="text-[11.5px] flex items-center gap-1.5 mt-0.5 flex-wrap"
+              style={{ color: colors.mutedForeground }}
+            >
+              <span>{group.memberCount} عضو</span>
+              {selected && (
+                <>
+                  <span>·</span>
+                  <span
+                    className="inline-flex items-center gap-1 font-bold"
+                    style={{
+                      color: group.canPost
+                        ? colors.primary
+                        : colors.mutedForeground,
+                    }}
+                  >
+                    <span
+                      className="w-1.5 h-1.5 rounded-full"
+                      style={{
+                        backgroundColor: group.canPost
+                          ? colors.primary
+                          : colors.mutedForeground,
+                      }}
+                    />
+                    {group.canPost ? "النشر متاح" : "استيراد فقط"}
+                  </span>
+                </>
+              )}
+            </div>
+          </div>
+        </button>
+
+        {/* Smooth inline Auto-Extract row appears in-place when selected (never jumps!) */}
+        {selected && (
+          <div
+            className="mx-2.5 mb-2.5 rounded-xl px-3 py-2 flex items-center justify-between gap-2 border"
+            style={{
+              backgroundColor: colors.background,
+              borderColor: colors.border,
+            }}
+          >
+            <div className="flex items-center gap-1.5 min-w-0">
+              <Sparkles
+                size={13}
+                className="shrink-0"
+                style={{
+                  color: autoExtract ? colors.primary : colors.mutedForeground,
+                }}
+              />
+              <span
+                className="text-[12px] font-bold"
+                style={{ color: colors.foreground }}
+              >
+                التحليل التلقائي
+              </span>
+              <span
+                className="text-[11.5px] font-semibold shrink-0"
+                style={{
+                  color: autoExtract ? colors.primary : colors.mutedForeground,
+                }}
+              >
+                · {autoExtract ? "تلقائي" : "يدوي"}
+              </span>
+            </div>
+            <AppSwitch
+              checked={autoExtract}
+              onChange={(next) => toggleAutoExtract(group.groupJid, next)}
+              colors={colors}
+              theme={theme}
+              size="sm"
+              label={`التحليل التلقائي في ${group.groupName}`}
+            />
+          </div>
+        )}
+      </div>
+    );
+  };
+
   return (
     <div className="flex-1 flex flex-col min-h-0 relative">
-      {/* Compact Sticky Header — NO fake "الخطوة 2 من 3" during normal management! */}
+      {/* Compact Sticky Header — Generous 40px touch targets, zero crushed subtitle */}
       <div
-        className="px-3.5 pt-2.5 pb-2.5 border-b shrink-0 flex flex-col gap-2"
+        className="px-3.5 pt-2.5 pb-2.5 border-b shrink-0 flex flex-col gap-2.5"
         style={{ backgroundColor: colors.card, borderColor: colors.border }}
       >
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
+        <div className="flex items-start justify-between gap-2">
+          <div className="flex items-start gap-2.5 min-w-0 flex-1">
             <button
               type="button"
-              onClick={onCancel}
-              className="w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 cursor-pointer"
+              onClick={handleRequestExit}
+              className="w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 cursor-pointer"
               style={{
                 backgroundColor: colors.background,
                 borderColor: colors.border,
@@ -256,40 +407,39 @@ export function GroupsManagerView({
               }}
               aria-label="رجوع إلى مصادر البيانات"
             >
-              <ArrowRight size={16} />
+              <ArrowRight size={18} />
             </button>
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1">
               {onboardingPreview && (
                 <div
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold mb-0.5"
+                  className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11.5px] font-extrabold mb-1"
                   style={{
                     backgroundColor: colors.accent,
                     color: colors.accentForeground,
                   }}
                 >
-                  <span>الخطوة 2 من 3 · اختيار المجموعات</span>
+                  الخطوة 2 من 3 · اختيار المجموعات
                 </div>
               )}
               <div
-                className="text-[15.5px] font-extrabold truncate leading-tight"
+                className="text-[16px] font-extrabold leading-snug"
                 style={{ color: colors.foreground }}
               >
                 {onboardingPreview ? "إكمال إعداد واتساب" : "إدارة مجموعات واتساب"}
               </div>
               <div
-                className="text-[11px] truncate"
+                className="text-[12px] leading-snug mt-0.5"
                 style={{ color: colors.mutedForeground }}
               >
-                اختر المجموعات المراد مزامنتها واضبط التحليل التلقائي من مكان واحد
+                حدّد المجموعات واضبط التحليل التلقائي في مكان واحد
               </div>
             </div>
           </div>
 
-          {/* Demo toggle to prove onboarding badge is contextual, not hardcoded */}
           <button
             type="button"
             onClick={() => setOnboardingPreview((v) => !v)}
-            className="px-2 py-1 rounded-lg border text-[10px] font-bold shrink-0 cursor-pointer"
+            className="h-9 px-2.5 rounded-xl border text-[11.5px] font-bold shrink-0 cursor-pointer"
             style={{
               backgroundColor: onboardingPreview
                 ? colors.accent
@@ -305,33 +455,33 @@ export function GroupsManagerView({
           </button>
         </div>
 
-        {/* Single-row Search + Compact Refresh Icon (saves ~90px vs old modal!) */}
-        <div className="flex items-center gap-1.5">
+        {/* Single-row Search + Refresh (40px touch height) */}
+        <div className="flex items-center gap-2">
           <div
-            className="flex-1 h-9 rounded-xl border px-2.5 flex items-center gap-2"
+            className="flex-1 h-10 rounded-xl border px-3 flex items-center gap-2"
             style={{
               backgroundColor: colors.background,
               borderColor: search ? colors.primary : colors.border,
             }}
           >
-            <Search size={14} style={{ color: colors.mutedForeground }} />
+            <Search size={15} style={{ color: colors.mutedForeground }} />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder={`ابحث في ${WHATSAPP_GROUPS_DIRECTORY.length} مجموعة…`}
-              className="flex-1 bg-transparent text-[12.5px] outline-none min-w-0"
+              className="flex-1 bg-transparent text-[13px] outline-none min-w-0"
               style={{ color: colors.foreground }}
             />
             {search && (
               <button
                 type="button"
                 onClick={() => setSearch("")}
-                className="p-0.5 rounded-full cursor-pointer"
+                className="w-7 h-7 rounded-full flex items-center justify-center cursor-pointer"
                 style={{ color: colors.mutedForeground }}
                 aria-label="مسح البحث"
               >
-                <X size={13} />
+                <X size={15} />
               </button>
             )}
           </div>
@@ -339,7 +489,7 @@ export function GroupsManagerView({
             type="button"
             onClick={handleRefresh}
             disabled={refreshing}
-            className="w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-60"
+            className="w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-60"
             style={{
               backgroundColor: colors.background,
               borderColor: colors.border,
@@ -348,21 +498,21 @@ export function GroupsManagerView({
             title="تحديث قائمة المجموعات من واتساب"
             aria-label="تحديث المجموعات"
           >
-            <RefreshCw size={15} className={refreshing ? "animate-spin" : ""} />
+            <RefreshCw size={16} className={refreshing ? "animate-spin" : ""} />
           </button>
         </div>
 
-        {/* Single-row Select-All (accurate 3-state!) + Selected Filter + Counter */}
-        <div className="flex items-center justify-between gap-2 pt-0.5">
+        {/* Accurate 3-state Select-All + Selected Filter (>= 38px touch targets) */}
+        <div className="flex items-center justify-between gap-2">
           <button
             type="button"
             onClick={handleToggleSelectAllVisible}
             disabled={filteredDirectory.length === 0}
-            className="inline-flex items-center gap-2 text-[12px] font-bold cursor-pointer disabled:opacity-45"
+            className="min-h-[38px] inline-flex items-center gap-2 text-[12.5px] font-bold cursor-pointer disabled:opacity-45"
             style={{ color: colors.foreground }}
           >
             <span
-              className="w-[18px] h-[18px] rounded-[5px] border flex items-center justify-center transition-colors shrink-0"
+              className="w-5 h-5 rounded-md border flex items-center justify-center transition-colors shrink-0"
               style={{
                 borderColor:
                   allVisibleSelected || someVisibleSelected
@@ -376,9 +526,9 @@ export function GroupsManagerView({
               }}
             >
               {allVisibleSelected ? (
-                <Check size={12} style={{ color: colors.primaryForeground }} />
+                <Check size={13} style={{ color: colors.primaryForeground }} />
               ) : someVisibleSelected ? (
-                <Minus size={12} style={{ color: colors.primary }} />
+                <Minus size={13} style={{ color: colors.primary }} />
               ) : null}
             </span>
             <span>
@@ -388,35 +538,33 @@ export function GroupsManagerView({
             </span>
           </button>
 
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => setOnlySelected((v) => !v)}
-              className="px-2 py-0.5 rounded-full border text-[11px] font-bold cursor-pointer transition-colors"
-              style={{
-                backgroundColor: onlySelected ? colors.accent : colors.background,
-                borderColor: onlySelected ? colors.primary : colors.border,
-                color: onlySelected
-                  ? colors.accentForeground
-                  : colors.mutedForeground,
-              }}
-            >
-              المحددة فقط ({draftMap.size})
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => setOnlySelected((v) => !v)}
+            className="h-9 px-3 rounded-full border text-[12px] font-bold cursor-pointer transition-colors"
+            style={{
+              backgroundColor: onlySelected ? colors.accent : colors.background,
+              borderColor: onlySelected ? colors.primary : colors.border,
+              color: onlySelected
+                ? colors.accentForeground
+                : colors.mutedForeground,
+            }}
+          >
+            المحددة فقط ({draftMap.size})
+          </button>
         </div>
       </div>
 
-      {/* High-Density Scrollable List (6–7 groups visible cleanly, ZERO clipping!) */}
-      <div className="flex-1 overflow-y-auto px-3 py-2.5 flex flex-col gap-3">
+      {/* Stable Scrollable Group List — Zero jumping when selecting/deselecting! */}
+      <div className="flex-1 overflow-y-auto px-3 py-3 flex flex-col gap-3">
         {filteredDirectory.length === 0 ? (
           <div
-            className="rounded-2xl border p-6 text-center flex flex-col items-center gap-2"
+            className="rounded-2xl border p-6 text-center flex flex-col items-center gap-2.5"
             style={{ backgroundColor: colors.card, borderColor: colors.border }}
           >
-            <Users size={22} style={{ color: colors.mutedForeground }} />
+            <Users size={24} style={{ color: colors.mutedForeground }} />
             <div
-              className="text-[13px] font-extrabold"
+              className="text-[13.5px] font-extrabold"
               style={{ color: colors.foreground }}
             >
               {onlySelected
@@ -429,7 +577,7 @@ export function GroupsManagerView({
                 setSearch("");
                 setOnlySelected(false);
               }}
-              className="px-3 py-1.5 rounded-xl border text-[12px] font-bold cursor-pointer mt-1"
+              className="h-10 px-4 rounded-xl border text-[12.5px] font-bold cursor-pointer mt-1"
               style={{
                 backgroundColor: colors.background,
                 borderColor: colors.border,
@@ -441,219 +589,51 @@ export function GroupsManagerView({
           </div>
         ) : (
           <>
-            {/* Section 1: Selected groups pinned at top with full name + inline real Switch */}
-            {selectedFiltered.length > 0 && (
+            {pinnedSection.length > 0 && (
               <div className="flex flex-col gap-2">
                 <div className="flex items-center justify-between px-1">
                   <span
-                    className="text-[11.5px] font-extrabold"
+                    className="text-[12px] font-extrabold"
                     style={{ color: colors.primary }}
                   >
-                    المجموعات المختارة ({selectedFiltered.length})
+                    {onlySelected
+                      ? `المجموعات المحددة (${pinnedSection.length})`
+                      : `مختارة حاليًا (${pinnedSection.length})`}
                   </span>
                   {autoExtractCount > 0 && (
                     <span
-                      className="text-[10.5px] font-bold inline-flex items-center gap-1"
+                      className="text-[11.5px] font-bold inline-flex items-center gap-1"
                       style={{ color: colors.accentForeground }}
                     >
-                      <Sparkles size={11} />
+                      <Sparkles size={12} />
                       <span>{autoExtractCount} بتحليل تلقائي</span>
                     </span>
                   )}
                 </div>
-
-                {selectedFiltered.map((group) => {
-                  const autoExtract = Boolean(draftMap.get(group.groupJid));
-                  return (
-                    <div
-                      key={group.groupJid}
-                      className="rounded-2xl border p-2.5 flex flex-col gap-2 transition-colors"
-                      style={{
-                        backgroundColor: colors.card,
-                        borderColor: colors.primary,
-                      }}
-                    >
-                      {/* Top row: Group icon + FULL UNCLIPPED NAME + tidy top-left remove X */}
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex items-center gap-2 min-w-0 flex-1">
-                          <div
-                            className="w-8 h-8 rounded-full flex items-center justify-center shrink-0"
-                            style={{
-                              backgroundColor: colors.accent,
-                              color: colors.primary,
-                            }}
-                          >
-                            <Users size={15} />
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <div
-                              className="text-[13px] font-extrabold leading-snug"
-                              style={{ color: colors.foreground }}
-                            >
-                              {group.groupName}
-                            </div>
-                            <div
-                              className="text-[10.5px] flex items-center gap-1.5 mt-0.5"
-                              style={{ color: colors.mutedForeground }}
-                            >
-                              <span
-                                className="inline-flex items-center gap-1 font-bold"
-                                style={{
-                                  color: group.canPost
-                                    ? colors.primary
-                                    : colors.mutedForeground,
-                                }}
-                              >
-                                <span
-                                  className="w-1.5 h-1.5 rounded-full"
-                                  style={{
-                                    backgroundColor: group.canPost
-                                      ? colors.primary
-                                      : colors.mutedForeground,
-                                  }}
-                                />
-                                {group.canPost ? "النشر متاح" : "استيراد فقط"}
-                              </span>
-                              <span>·</span>
-                              <span>{group.memberCount} عضو</span>
-                            </div>
-                          </div>
-                        </div>
-
-                        <button
-                          type="button"
-                          onClick={() => toggleGroup(group.groupJid)}
-                          className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0 cursor-pointer hover:opacity-80"
-                          style={{
-                            backgroundColor: colors.destructiveSoft,
-                            color: colors.destructive,
-                          }}
-                          aria-label={`إزالة ${group.groupName}`}
-                          title="إزالة المجموعة"
-                        >
-                          <X size={14} />
-                        </button>
-                      </div>
-
-                      {/* Compact real Switch sub-row (replaces text-only Pressable + 6-line repeated warning!) */}
-                      <div
-                        className="rounded-xl px-2.5 py-1.5 flex items-center justify-between gap-2"
-                        style={{ backgroundColor: colors.background }}
-                      >
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <Sparkles
-                            size={12}
-                            style={{
-                              color: autoExtract
-                                ? colors.primary
-                                : colors.mutedForeground,
-                            }}
-                          />
-                          <span
-                            className="text-[11.5px] font-bold truncate"
-                            style={{ color: colors.foreground }}
-                          >
-                            التحليل التلقائي للمنتجات
-                          </span>
-                          <span
-                            className="text-[10.5px] font-semibold shrink-0"
-                            style={{
-                              color: autoExtract
-                                ? colors.primary
-                                : colors.mutedForeground,
-                            }}
-                          >
-                            ({autoExtract ? "تلقائي" : "يدوي"})
-                          </span>
-                        </div>
-                        <AppSwitch
-                          checked={autoExtract}
-                          onChange={(next) =>
-                            toggleAutoExtract(group.groupJid, next)
-                          }
-                          colors={colors}
-                          theme={theme}
-                          size="sm"
-                          label={`التحليل التلقائي في ${group.groupName}`}
-                        />
-                      </div>
-                    </div>
-                  );
-                })}
+                {pinnedSection.map(renderGroupRow)}
               </div>
             )}
 
-            {/* Section 2: Compact 1-line unselected rows (NO repetitive "مجموعة إعلانات" pill!) */}
-            {unselectedFiltered.length > 0 && (
-              <div className="flex flex-col gap-1.5">
+            {otherSection.length > 0 && (
+              <div className="flex flex-col gap-2">
                 <div className="px-1 flex items-center justify-between">
                   <span
-                    className="text-[11.5px] font-extrabold"
+                    className="text-[12px] font-extrabold"
                     style={{ color: colors.mutedForeground }}
                   >
-                    {selectedFiltered.length > 0
-                      ? `مجموعات أخرى متاحة (${unselectedFiltered.length})`
-                      : `مجموعات واتساب (${unselectedFiltered.length})`}
+                    {pinnedSection.length > 0
+                      ? `مجموعات أخرى متاحة (${otherSection.length})`
+                      : `مجموعات واتساب (${otherSection.length})`}
                   </span>
                 </div>
-
-                <div
-                  className="rounded-2xl border overflow-hidden divide-y"
-                  style={{
-                    backgroundColor: colors.card,
-                    borderColor: colors.border,
-                    // Tailwind divide color via style on children
-                  }}
-                >
-                  {unselectedFiltered.map((group, idx) => (
-                    <button
-                      key={group.groupJid}
-                      type="button"
-                      onClick={() => toggleGroup(group.groupJid)}
-                      className="w-full px-3 py-2.5 text-right flex items-center gap-2.5 cursor-pointer transition-colors hover:opacity-90"
-                      style={{
-                        borderTopWidth: idx === 0 ? 0 : 1,
-                        borderTopColor: colors.border,
-                      }}
-                    >
-                      <span
-                        className="w-[18px] h-[18px] rounded-[5px] border flex items-center justify-center shrink-0"
-                        style={{
-                          borderColor: colors.border,
-                          backgroundColor: colors.background,
-                        }}
-                      />
-                      <div
-                        className="w-7 h-7 rounded-full flex items-center justify-center shrink-0"
-                        style={{
-                          backgroundColor: colors.secondary,
-                          color: colors.primary,
-                        }}
-                      >
-                        <Users size={13} />
-                      </div>
-                      <span
-                        className="flex-1 text-[12.5px] font-bold truncate"
-                        style={{ color: colors.foreground }}
-                      >
-                        {group.groupName}
-                      </span>
-                      <span
-                        className="text-[10.5px] shrink-0"
-                        style={{ color: colors.mutedForeground }}
-                      >
-                        {group.memberCount}
-                      </span>
-                    </button>
-                  ))}
-                </div>
+                {otherSection.map(renderGroupRow)}
               </div>
             )}
           </>
         )}
       </div>
 
-      {/* Single Concise AI-Credit Footnote ONCE (replaces 6 lines repeated inside every card!) */}
+      {/* Single Concise AI-Credit Footnote ONCE */}
       {draftMap.size > 0 && (
         <div
           className="px-3.5 py-2 border-t shrink-0"
@@ -665,36 +645,36 @@ export function GroupsManagerView({
           <button
             type="button"
             onClick={() => setAiNoteExpanded((v) => !v)}
-            className="w-full flex items-center justify-between gap-2 text-right cursor-pointer"
+            className="w-full min-h-[34px] flex items-center justify-between gap-2 text-right cursor-pointer"
           >
             <div className="flex items-center gap-1.5 min-w-0">
               <Info
-                size={13}
+                size={14}
                 className="shrink-0"
                 style={{ color: colors.mutedForeground }}
               />
               <span
-                className="text-[11px] truncate"
+                className="text-[11.5px] leading-snug"
                 style={{ color: colors.mutedForeground }}
               >
                 التحليل التلقائي يستهلك رصيد الذكاء الاصطناعي للمجموعات المفعّلة فقط.
               </span>
             </div>
             <span
-              className="text-[10.5px] font-bold inline-flex items-center gap-0.5 shrink-0"
+              className="text-[11.5px] font-bold inline-flex items-center gap-0.5 shrink-0"
               style={{ color: colors.primary }}
             >
               <span>{aiNoteExpanded ? "إخفاء" : "تفاصيل"}</span>
               {aiNoteExpanded ? (
-                <ChevronUp size={12} />
+                <ChevronUp size={13} />
               ) : (
-                <ChevronDown size={12} />
+                <ChevronDown size={13} />
               )}
             </span>
           </button>
           {aiNoteExpanded && (
             <p
-              className="text-[11px] leading-relaxed mt-1.5 pr-5"
+              className="text-[11.5px] leading-relaxed mt-1.5 pr-5"
               style={{ color: colors.mutedForeground }}
             >
               إيقاف التحليل التلقائي يمنع دورات الجدولة الجديدة بعد الحفظ، لكنه لا
@@ -704,15 +684,15 @@ export function GroupsManagerView({
         </div>
       )}
 
-      {/* Clean Sticky Footer: ONE clear primary CTA (never wraps!) */}
+      {/* Clean Sticky Footer (44px buttons, ONE single-line primary CTA) */}
       <div
         className="px-3.5 py-2.5 border-t shrink-0 flex items-center gap-2.5"
         style={{ backgroundColor: colors.card, borderColor: colors.border }}
       >
         <button
           type="button"
-          onClick={onCancel}
-          className="h-10 px-4 rounded-xl border text-[13px] font-extrabold shrink-0 cursor-pointer"
+          onClick={handleRequestExit}
+          className="h-11 px-4 rounded-xl border text-[13.5px] font-extrabold shrink-0 cursor-pointer"
           style={{
             borderColor: colors.border,
             color: colors.foreground,
@@ -724,22 +704,89 @@ export function GroupsManagerView({
         <button
           type="button"
           onClick={handleConfirmSave}
-          className="flex-1 h-10 px-4 rounded-xl text-[13px] font-extrabold whitespace-nowrap flex items-center justify-center gap-1.5 cursor-pointer"
+          className="flex-1 h-11 px-4 rounded-xl text-[13.5px] font-extrabold whitespace-nowrap flex items-center justify-center gap-1.5 cursor-pointer"
           style={{
             backgroundColor: colors.primary,
             color: colors.primaryForeground,
           }}
         >
-          <Check size={15} />
+          <Check size={16} />
           <span>{saveLabel}</span>
           {hasChanges && (
             <span
-              className="w-1.5 h-1.5 rounded-full"
+              className="w-2 h-2 rounded-full"
               style={{ backgroundColor: colors.primaryForeground }}
             />
           )}
         </button>
       </div>
+
+      {/* Unsaved-Changes Confirmation Guard */}
+      {confirmDiscardOpen && (
+        <div
+          className="absolute inset-0 z-40 flex items-center justify-center p-4"
+          style={{ backgroundColor: colors.overlay }}
+        >
+          <div
+            className="w-full max-w-[330px] rounded-[20px] border p-4 flex flex-col gap-3 shadow-2xl"
+            style={{ backgroundColor: colors.card, borderColor: colors.border }}
+          >
+            <div className="flex items-center gap-2.5">
+              <div
+                className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0"
+                style={{
+                  backgroundColor: colors.warningSoft,
+                  color: colors.warning,
+                }}
+              >
+                <AlertTriangle size={19} />
+              </div>
+              <div>
+                <div
+                  className="text-[14.5px] font-extrabold"
+                  style={{ color: colors.foreground }}
+                >
+                  تجاهل التعديلات غير المحفوظة؟
+                </div>
+                <div
+                  className="text-[12px] leading-snug mt-0.5"
+                  style={{ color: colors.mutedForeground }}
+                >
+                  قمت بتعديل المجموعات أو التحليل التلقائي ولم تحفظ بعد.
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setConfirmDiscardOpen(false)}
+                className="flex-1 h-11 rounded-xl border text-[13px] font-extrabold cursor-pointer"
+                style={{
+                  borderColor: colors.border,
+                  color: colors.foreground,
+                }}
+              >
+                متابعة التعديل
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setConfirmDiscardOpen(false);
+                  onCancel();
+                }}
+                className="flex-1 h-11 rounded-xl text-[13px] font-extrabold cursor-pointer"
+                style={{
+                  backgroundColor: colors.destructive,
+                  color: "#FFFFFF",
+                }}
+              >
+                تجاهل والخروج
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
