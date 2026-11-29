@@ -393,6 +393,18 @@ export function createInitialGroups(): DemoSyncGroup[] {
       lastError: null,
       productAutoExtract: false,
     },
+    {
+      groupJid: "12036304405@g.us",
+      groupName: "مستوردون الساعات والإكسسوارات — صنعاء",
+      status: "failed",
+      savedMessageCount: 1,
+      importedCount: 1,
+      skippedCount: 0,
+      failedCount: 3,
+      lastSyncedLabel: "منذ ساعة",
+      lastError: "انقطع الاتصال مؤقتًا أثناء جلب الرسائل — أعد المحاولة الآن.",
+      productAutoExtract: false,
+    },
   ];
 }
 
@@ -426,6 +438,12 @@ export function createInitialMessages(): DemoMessageGroup[] {
         },
         {
           id: "m-101-3",
+          mediaType: "image",
+          downloadStatus: "stored",
+          url: "/demo-media/oud-box.jpg",
+        },
+        {
+          id: "m-101-4",
           mediaType: "video",
           downloadStatus: "stored",
           url: "/demo-media/watch-silver.jpg",
@@ -449,7 +467,7 @@ export function createInitialMessages(): DemoMessageGroup[] {
       senderRole: "customer",
       bundleKind: "album",
       messageCount: 2,
-      text: "عرض المورّد اليوم: طقم هدايا عود فاخر بعلبة مخملية — سعر الكرتون (12 حبة): 144,000 ريال · جاهز للشحن الفوري.",
+      text: "عرض المورّد اليوم: طقم هدايا عود فاخر بعلبة مخملية أخضر زمردي (عطر 100 مل + مبخرة + كيس إهداء رسمي).\nسعر الكرتون (12 حبة): 144,000 ريال · أقل طلب نصف كرتون (6 حبات بسعر 75,000 ريال).\nمتوفر الشحن الفوري اليوم إلى صنعاء وعدن وتعز والمكلا مع فحص قبل الاستلام وضمان الثبات لأكثر من 12 ساعة.",
       media: [
         {
           id: "m-101b-1",
@@ -786,6 +804,33 @@ export function createInitialMessages(): DemoMessageGroup[] {
           },
         ],
       },
+      extractionCoverage: "not_analyzed",
+      extractionJobStatus: null,
+      postId: null,
+      postStatus: null,
+    },
+
+    // ── Group 4: مستوردون الساعات والإكسسوارات — صنعاء (failed sync recovery demo) ──
+    {
+      id: "msg-401",
+      groupJid: "12036304405@g.us",
+      dateBucket: "أمس",
+      timeLabel: "05:40 م",
+      timestampOrder: 62,
+      senderName: "مستوردون الساعات — صنعاء",
+      senderRole: "customer",
+      bundleKind: "standalone",
+      messageCount: 1,
+      text: "وصول دفعة ساعات كلاسيك ستانلس جملة — سعر الدرزن (12 ساعة): 185,000 ريال · متوفر الفضي والأسود.",
+      media: [
+        {
+          id: "m-401-1",
+          mediaType: "image",
+          downloadStatus: "stored",
+          url: "/demo-media/watch-silver.jpg",
+        },
+      ],
+      associationSuggestion: null,
       extractionCoverage: "not_analyzed",
       extractionJobStatus: null,
       postId: null,

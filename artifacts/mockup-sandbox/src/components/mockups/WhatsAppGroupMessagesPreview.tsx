@@ -21,6 +21,7 @@ import {
   Layers,
   Link2,
   Loader2,
+  LogOut,
   MessageCircle,
   Moon,
   MoreHorizontal,
@@ -33,12 +34,12 @@ import {
   RotateCcw,
   Search,
   Settings,
-  Share2,
   Sparkles,
   Sun,
   UserRound,
   Users,
   Volume2,
+  WifiOff,
   X,
 } from "lucide-react";
 import {
@@ -126,6 +127,11 @@ export function WhatsAppGroupMessagesPreview() {
   const [filterSheetOpen, setFilterSheetOpen] = useState(false);
   const [groupSwitcherOpen, setGroupSwitcherOpen] = useState(false);
   const [mobileGuideOpen, setMobileGuideOpen] = useState(false);
+  const [whatsappConnected, setWhatsappConnected] = useState(true);
+  const [connectionSheetOpen, setConnectionSheetOpen] = useState(false);
+  const [confirmDisconnect, setConfirmDisconnect] = useState(false);
+  const [checkingConnection, setCheckingConnection] = useState(false);
+  const [studioBarCollapsed, setStudioBarCollapsed] = useState(false);
   const [manageOnboardingPreview, setManageOnboardingPreview] = useState(false);
   const [manageFooterMode, setManageFooterMode] =
     useState<ManageFooterMode>("footnote");
@@ -228,6 +234,9 @@ export function WhatsAppGroupMessagesPreview() {
         setDetailSheet(null);
       } else if (cardActionMsg) {
         setCardActionMsg(null);
+      } else if (connectionSheetOpen) {
+        setConfirmDisconnect(false);
+        setConnectionSheetOpen(false);
       } else if (filterSheetOpen) {
         setFilterSheetOpen(false);
       } else if (groupSwitcherOpen) {
@@ -242,6 +251,7 @@ export function WhatsAppGroupMessagesPreview() {
     lightbox,
     detailSheet,
     cardActionMsg,
+    connectionSheetOpen,
     filterSheetOpen,
     groupSwitcherOpen,
     mobileGuideOpen,
@@ -275,6 +285,10 @@ export function WhatsAppGroupMessagesPreview() {
     setRetryingMediaIds(new Set());
     setCardActionMsg(null);
     setMobileGuideOpen(false);
+    setWhatsappConnected(true);
+    setConnectionSheetOpen(false);
+    setConfirmDisconnect(false);
+    setStudioBarCollapsed(false);
     setLiveSyncProgress(null);
     setLightbox(null);
     setDetailSheet(null);
@@ -479,8 +493,8 @@ export function WhatsAppGroupMessagesPreview() {
       onAction: () =>
         setDetailSheet({
           kind: "review",
-          title: "طابور مراجعة المنتجات",
-          subtitle: `تمت إضافة رسالة «${msg.senderName}» إلى طابور الاستخراج بنجاح.`,
+          title: "قائمة مراجعة المنتجات",
+          subtitle: `تمت إضافة رسالة «${msg.senderName}» إلى قائمة مراجعة المنتجات بنجاح.`,
           queuedCount: 1,
         }),
     });
@@ -532,7 +546,7 @@ export function WhatsAppGroupMessagesPreview() {
       onAction: () =>
         setDetailSheet({
           kind: "review",
-          title: "طابور مراجعة المنتجات",
+          title: "قائمة مراجعة المنتجات",
           subtitle: `تتم معالجة ${ids.length} منتجات جديدة في الخلفية الآن.`,
           queuedCount: ids.length,
         }),
@@ -927,252 +941,304 @@ export function WhatsAppGroupMessagesPreview() {
         color: colors.foreground,
       }}
     >
-      {/* Top Studio Control Header — Zero hidden clipped buttons on 360px phones! */}
-      <div
-        className="sticky top-0 z-30 border-b backdrop-blur-md shrink-0"
-        style={{
-          backgroundColor:
-            theme === "dark" ? "rgba(13,23,34,0.95)" : "rgba(255,255,255,0.95)",
-          borderColor: colors.border,
-        }}
-      >
-        <div className="max-w-6xl mx-auto px-2.5 lg:px-4 py-1.5 lg:py-2.5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-1.5 lg:gap-2">
-          {/* Desktop Brand Title */}
-          <div className="hidden lg:flex items-center gap-2.5">
-            <div
-              className="w-8 h-8 rounded-[10px] flex items-center justify-center font-extrabold text-sm shrink-0"
-              style={{
-                backgroundColor: colors.primary,
-                color: colors.primaryForeground,
-              }}
-            >
-              M
-            </div>
-            <div>
-              <div className="text-[14px] font-extrabold leading-tight">
-                MenaFlow — معاينة تفاعلية كاملة لمصادر البيانات وواتساب
-              </div>
+      {/* Top Studio Control Header — Distinct studio tint + collapsible on mobile for full-screen preview! */}
+      {studioBarCollapsed ? (
+        <div
+          className="lg:hidden sticky top-0 z-30 border-b px-3 py-1.5 flex items-center justify-between gap-2 shrink-0"
+          style={{
+            backgroundColor: theme === "dark" ? "#09111B" : "#DCE5E1",
+            borderColor: colors.border,
+          }}
+        >
+          <span
+            className="text-[11.5px] font-bold"
+            style={{ color: colors.mutedForeground }}
+          >
+            وضع العرض الكامل ·{" "}
+            <strong style={{ color: colors.foreground }}>
+              {screen === "sync-hub"
+                ? "1. المصادر"
+                : screen === "manage-groups"
+                  ? "2. المجموعات"
+                  : "3. الرسائل"}
+            </strong>
+          </span>
+          <button
+            type="button"
+            onClick={() => setStudioBarCollapsed(false)}
+            className="h-8 px-2.5 rounded-lg border text-[11.5px] font-extrabold inline-flex items-center gap-1 cursor-pointer active:scale-[0.97] transition"
+            style={{
+              backgroundColor: colors.card,
+              borderColor: colors.controlBorder,
+              color: colors.primary,
+            }}
+          >
+            <span>إظهار شريط المعاينة</span>
+            <ChevronDown size={14} />
+          </button>
+        </div>
+      ) : (
+        <div
+          className="sticky top-0 z-30 border-b backdrop-blur-md shrink-0"
+          style={{
+            backgroundColor:
+              theme === "dark" ? "rgba(8,15,24,0.97)" : "rgba(232,239,236,0.97)",
+            borderColor: colors.border,
+          }}
+        >
+          <div className="max-w-6xl mx-auto px-2.5 lg:px-4 py-1.5 lg:py-2.5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-1.5 lg:gap-2">
+            {/* Desktop Brand Title */}
+            <div className="hidden lg:flex items-center gap-2.5">
               <div
-                className="text-[11.5px]"
-                style={{ color: colors.mutedForeground }}
+                className="w-8 h-8 rounded-[10px] flex items-center justify-center font-extrabold text-sm shrink-0"
+                style={{
+                  backgroundColor: colors.primary,
+                  color: colors.primaryForeground,
+                }}
               >
-                جرّب الرحلة الكاملة: مصادر البيانات ← إدارة واختيار المجموعات ← رسائل المجموعة (مع مقارنة الوضع الحالي في كل خطوة)
+                M
+              </div>
+              <div>
+                <div className="text-[14px] font-extrabold leading-tight">
+                  MenaFlow — معاينة تفاعلية كاملة لمصادر البيانات وواتساب
+                </div>
+                <div
+                  className="text-[11.5px]"
+                  style={{ color: colors.mutedForeground }}
+                >
+                  جرّب الرحلة الكاملة: مصادر البيانات ← إدارة واختيار المجموعات ← رسائل المجموعة (مع مقارنة الوضع الحالي في كل خطوة)
+                </div>
               </div>
             </div>
-          </div>
 
-          {/* Mobile Row 1 / Desktop Right: Mode Toggle + Utility Buttons (ALL visible on 360px!) */}
-          <div className="flex items-center justify-between lg:justify-end gap-1.5 lg:gap-2 w-full lg:w-auto">
-            {/* Proposed vs Current Toggle */}
-            <div
-              className="inline-flex rounded-xl p-0.5 border shrink-0"
-              style={{
-                backgroundColor: colors.secondary,
-                borderColor: colors.border,
-              }}
-            >
-              <button
-                type="button"
-                onClick={() => setPreviewMode("proposed")}
-                className="h-8 lg:h-9 px-2.5 lg:px-3 rounded-[10px] text-[11.5px] lg:text-[12px] font-bold transition-all cursor-pointer"
+            {/* Mobile Row 1 / Desktop Right: Mode Toggle + Utility Buttons (ALL visible on 360px!) */}
+            <div className="flex items-center justify-between lg:justify-end gap-1.5 lg:gap-2 w-full lg:w-auto">
+              {/* Proposed vs Current Toggle */}
+              <div
+                className="inline-flex rounded-xl p-0.5 border shrink-0"
                 style={{
-                  backgroundColor:
-                    previewMode === "proposed" ? colors.primary : "transparent",
-                  color:
-                    previewMode === "proposed"
-                      ? colors.primaryForeground
-                      : colors.mutedForeground,
+                  backgroundColor: colors.secondary,
+                  borderColor: colors.border,
                 }}
               >
-                المقترح
-              </button>
-              <button
-                type="button"
-                onClick={() => setPreviewMode("current")}
-                className="h-8 lg:h-9 px-2.5 lg:px-3 rounded-[10px] text-[11.5px] lg:text-[12px] font-bold transition-all cursor-pointer"
-                style={{
-                  backgroundColor:
-                    previewMode === "current" ? colors.destructive : "transparent",
-                  color:
-                    previewMode === "current"
-                      ? colors.destructiveForeground
-                      : colors.mutedForeground,
-                }}
-              >
-                الحالي (للمقارنة)
-              </button>
-            </div>
-
-            {/* Desktop-only 3-Step Journey Switcher inline */}
-            <div
-              className="hidden lg:inline-flex rounded-xl p-0.5 border shrink-0"
-              style={{
-                backgroundColor: colors.secondary,
-                borderColor: colors.border,
-              }}
-            >
-              {(
-                [
-                  ["sync-hub", "1. المصادر"],
-                  ["manage-groups", "2. المجموعات"],
-                  ["messages", "3. الرسائل"],
-                ] as const
-              ).map(([id, label]) => (
                 <button
-                  key={id}
                   type="button"
-                  onClick={() => setScreen(id)}
-                  className="h-9 px-2.5 rounded-[10px] text-[12px] font-bold cursor-pointer whitespace-nowrap"
+                  onClick={() => setPreviewMode("proposed")}
+                  className="h-8 lg:h-9 px-2.5 lg:px-3 rounded-[10px] text-[11.5px] lg:text-[12px] font-bold transition-all cursor-pointer"
                   style={{
                     backgroundColor:
-                      screen === id ? colors.card : "transparent",
+                      previewMode === "proposed" ? colors.primary : "transparent",
                     color:
-                      screen === id
-                        ? previewMode === "current"
-                          ? colors.destructive
-                          : colors.primary
+                      previewMode === "proposed"
+                        ? colors.primaryForeground
                         : colors.mutedForeground,
                   }}
                 >
-                  {label}
+                  المقترح
                 </button>
-              ))}
-            </div>
-
-            {/* Studio-level Onboarding Mode preview toggle (shown cleanly only on Screen 2!) */}
-            {previewMode === "proposed" && screen === "manage-groups" && (
-              <button
-                type="button"
-                onClick={() => setManageOnboardingPreview((v) => !v)}
-                className="hidden lg:inline-flex h-9 px-2.5 rounded-xl border text-[11.5px] font-bold items-center shrink-0 cursor-pointer"
-                style={{
-                  backgroundColor: manageOnboardingPreview
-                    ? colors.accent
-                    : colors.card,
-                  borderColor: manageOnboardingPreview
-                    ? colors.primary
-                    : colors.border,
-                  color: manageOnboardingPreview
-                    ? colors.accentForeground
-                    : colors.mutedForeground,
-                }}
-                title="تبديل معاينة الشاشة 2 بين وضع الإدارة اليومية والإعداد الأولي"
-              >
-                {manageOnboardingPreview ? "وضع الإعداد الأولي ✓" : "معاينة الإعداد الأولي"}
-              </button>
-            )}
-
-            {/* Utility Controls: Theme + Guide + Reset (Always visible, never cut off!) */}
-            <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                onClick={() => setTheme((t) => (t === "light" ? "dark" : "light"))}
-                className="h-9 px-2.5 rounded-xl text-[11.5px] lg:text-[12px] font-bold border inline-flex items-center gap-1 shrink-0 cursor-pointer"
-                style={{
-                  backgroundColor: colors.card,
-                  borderColor: colors.controlBorder,
-                  color: colors.foreground,
-                }}
-                title="تبديل المظهر النهاري / الليلي"
-                aria-label={theme === "light" ? "تفعيل الوضع الداكن" : "تفعيل الوضع النهاري"}
-              >
-                {theme === "light" ? <Moon size={14} /> : <Sun size={14} />}
-                <span className="hidden sm:inline">
-                  {theme === "light" ? "داكن" : "نهاري"}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setMobileGuideOpen(true)}
-                className="lg:hidden w-9 h-9 inline-flex items-center justify-center rounded-xl text-[11.5px] font-bold border shrink-0 cursor-pointer"
-                style={{
-                  backgroundColor: colors.card,
-                  borderColor: colors.controlBorder,
-                  color: colors.primary,
-                }}
-                title="ماذا تجرّب؟"
-                aria-label="دليل التجربة"
-              >
-                <HelpCircle size={16} />
-              </button>
-
-              <button
-                type="button"
-                onClick={resetDemo}
-                className="w-9 h-9 inline-flex items-center justify-center rounded-xl text-[12px] font-bold border shrink-0 cursor-pointer"
-                style={{
-                  backgroundColor: colors.card,
-                  borderColor: colors.controlBorder,
-                  color: colors.mutedForeground,
-                }}
-                title="إعادة ضبط النموذج"
-                aria-label="إعادة ضبط النموذج"
-              >
-                <RotateCcw size={14} />
-              </button>
-            </div>
-          </div>
-
-          {/* Mobile Row 2: Full-width 3-Step Journey Switcher (+ Onboarding toggle on Screen 2) */}
-          <div className="flex lg:hidden items-center gap-1.5 w-full">
-            <div
-              className="flex-1 grid grid-cols-3 rounded-xl p-0.5 border"
-              style={{
-                backgroundColor: colors.secondary,
-                borderColor: colors.border,
-              }}
-            >
-              {(
-                [
-                  ["sync-hub", "1. المصادر"],
-                  ["manage-groups", "2. المجموعات"],
-                  ["messages", "3. الرسائل"],
-                ] as const
-              ).map(([id, label]) => (
                 <button
-                  key={id}
                   type="button"
-                  onClick={() => setScreen(id)}
-                  className="h-8 px-1.5 rounded-[9px] text-[11.5px] font-extrabold cursor-pointer whitespace-nowrap"
+                  onClick={() => setPreviewMode("current")}
+                  className="h-8 lg:h-9 px-2.5 lg:px-3 rounded-[10px] text-[11.5px] lg:text-[12px] font-bold transition-all cursor-pointer"
                   style={{
                     backgroundColor:
-                      screen === id ? colors.card : "transparent",
+                      previewMode === "current" ? colors.destructive : "transparent",
                     color:
-                      screen === id
-                        ? previewMode === "current"
-                          ? colors.destructive
-                          : colors.primary
+                      previewMode === "current"
+                        ? colors.destructiveForeground
                         : colors.mutedForeground,
                   }}
                 >
-                  {label}
+                  الحالي (للمقارنة)
                 </button>
-              ))}
-            </div>
-            {previewMode === "proposed" && screen === "manage-groups" && (
-              <button
-                type="button"
-                onClick={() => setManageOnboardingPreview((v) => !v)}
-                className="h-9 px-2.5 rounded-xl border text-[11px] font-extrabold shrink-0 cursor-pointer"
+              </div>
+
+              {/* Desktop-only 3-Step Journey Switcher inline */}
+              <div
+                className="hidden lg:inline-flex rounded-xl p-0.5 border shrink-0"
                 style={{
-                  backgroundColor: manageOnboardingPreview
-                    ? colors.accent
-                    : colors.card,
-                  borderColor: manageOnboardingPreview
-                    ? colors.primary
-                    : colors.controlBorder,
-                  color: manageOnboardingPreview
-                    ? colors.accentForeground
-                    : colors.mutedForeground,
+                  backgroundColor: colors.secondary,
+                  borderColor: colors.border,
                 }}
               >
-                {manageOnboardingPreview ? "إعداد أولي ✓" : "إعداد أولي"}
-              </button>
-            )}
+                {(
+                  [
+                    ["sync-hub", "1. المصادر"],
+                    ["manage-groups", "2. المجموعات"],
+                    ["messages", "3. الرسائل"],
+                  ] as const
+                ).map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setScreen(id)}
+                    className="h-9 px-2.5 rounded-[10px] text-[12px] font-bold cursor-pointer whitespace-nowrap"
+                    style={{
+                      backgroundColor:
+                        screen === id ? colors.card : "transparent",
+                      color:
+                        screen === id
+                          ? previewMode === "current"
+                            ? colors.destructive
+                            : colors.primary
+                          : colors.mutedForeground,
+                    }}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              {/* Studio-level Onboarding Mode preview toggle (shown cleanly only on Screen 2!) */}
+              {previewMode === "proposed" && screen === "manage-groups" && (
+                <button
+                  type="button"
+                  onClick={() => setManageOnboardingPreview((v) => !v)}
+                  className="hidden lg:inline-flex h-9 px-2.5 rounded-xl border text-[11.5px] font-bold items-center shrink-0 cursor-pointer"
+                  style={{
+                    backgroundColor: manageOnboardingPreview
+                      ? colors.accent
+                      : colors.card,
+                    borderColor: manageOnboardingPreview
+                      ? colors.primary
+                      : colors.border,
+                    color: manageOnboardingPreview
+                      ? colors.accentForeground
+                      : colors.mutedForeground,
+                  }}
+                  title="تبديل معاينة الشاشة 2 بين وضع الإدارة اليومية والإعداد الأولي"
+                >
+                  {manageOnboardingPreview ? "وضع الإعداد الأولي ✓" : "معاينة الإعداد الأولي"}
+                </button>
+              )}
+
+              {/* Utility Controls: Theme + Guide + Reset + Collapse (Always visible!) */}
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setTheme((t) => (t === "light" ? "dark" : "light"))}
+                  className="h-9 px-2.5 rounded-xl text-[11.5px] lg:text-[12px] font-bold border inline-flex items-center gap-1 shrink-0 cursor-pointer active:scale-[0.96] transition"
+                  style={{
+                    backgroundColor: colors.card,
+                    borderColor: colors.controlBorder,
+                    color: colors.foreground,
+                  }}
+                  title="تبديل المظهر النهاري / الليلي"
+                  aria-label={theme === "light" ? "تفعيل الوضع الداكن" : "تفعيل الوضع النهاري"}
+                >
+                  {theme === "light" ? <Moon size={14} /> : <Sun size={14} />}
+                  <span className="hidden sm:inline">
+                    {theme === "light" ? "داكن" : "نهاري"}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setMobileGuideOpen(true)}
+                  className="lg:hidden w-9 h-9 inline-flex items-center justify-center rounded-xl text-[11.5px] font-bold border shrink-0 cursor-pointer active:scale-[0.96] transition"
+                  style={{
+                    backgroundColor: colors.card,
+                    borderColor: colors.controlBorder,
+                    color: colors.primary,
+                  }}
+                  title="ماذا تجرّب؟"
+                  aria-label="دليل التجربة"
+                >
+                  <HelpCircle size={15} />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={resetDemo}
+                  className="w-9 h-9 inline-flex items-center justify-center rounded-xl text-[12px] font-bold border shrink-0 cursor-pointer active:scale-[0.96] transition"
+                  style={{
+                    backgroundColor: colors.card,
+                    borderColor: colors.controlBorder,
+                    color: colors.mutedForeground,
+                  }}
+                  title="إعادة ضبط النموذج"
+                  aria-label="إعادة ضبط النموذج"
+                >
+                  <RotateCcw size={14} />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setStudioBarCollapsed(true)}
+                  className="lg:hidden w-9 h-9 inline-flex items-center justify-center rounded-xl border shrink-0 cursor-pointer active:scale-[0.96] transition"
+                  style={{
+                    backgroundColor: colors.card,
+                    borderColor: colors.controlBorder,
+                    color: colors.mutedForeground,
+                  }}
+                  title="طيّ شريط المعاينة للعرض الكامل"
+                  aria-label="طي شريط المعاينة"
+                >
+                  <ChevronUp size={15} />
+                </button>
+              </div>
+            </div>
+
+            {/* Mobile Row 2: Full-width 3-Step Journey Switcher (+ Onboarding toggle on Screen 2) */}
+            <div className="flex lg:hidden items-center gap-1.5 w-full">
+              <div
+                className="flex-1 grid grid-cols-3 rounded-xl p-0.5 border"
+                style={{
+                  backgroundColor: colors.secondary,
+                  borderColor: colors.border,
+                }}
+              >
+                {(
+                  [
+                    ["sync-hub", "1. المصادر"],
+                    ["manage-groups", "2. المجموعات"],
+                    ["messages", "3. الرسائل"],
+                  ] as const
+                ).map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setScreen(id)}
+                    className="h-8 px-1.5 rounded-[9px] text-[11.5px] font-extrabold cursor-pointer whitespace-nowrap"
+                    style={{
+                      backgroundColor:
+                        screen === id ? colors.card : "transparent",
+                      color:
+                        screen === id
+                          ? previewMode === "current"
+                            ? colors.destructive
+                            : colors.primary
+                          : colors.mutedForeground,
+                    }}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              {previewMode === "proposed" && screen === "manage-groups" && (
+                <button
+                  type="button"
+                  onClick={() => setManageOnboardingPreview((v) => !v)}
+                  className="h-9 px-2.5 rounded-xl border text-[11px] font-extrabold shrink-0 cursor-pointer"
+                  style={{
+                    backgroundColor: manageOnboardingPreview
+                      ? colors.accent
+                      : colors.card,
+                    borderColor: manageOnboardingPreview
+                      ? colors.primary
+                      : colors.controlBorder,
+                    color: manageOnboardingPreview
+                      ? colors.accentForeground
+                      : colors.mutedForeground,
+                  }}
+                >
+                  {manageOnboardingPreview ? "إعداد أولي ✓" : "إعداد أولي"}
+                </button>
+              )}
+            </div>
           </div>
         </div>
-      </div>
+      )}
 
       {/* Main Content Area: Full-bleed App on Mobile, Realistic Phone Frame + Guide on Desktop */}
       <div className="flex-1 min-h-0 w-full lg:max-w-6xl lg:mx-auto lg:px-4 lg:py-6 flex flex-col lg:flex-row lg:items-start lg:justify-center lg:gap-7">
@@ -1239,6 +1305,7 @@ export function WhatsAppGroupMessagesPreview() {
                 <SyncHubScreen
                   colors={colors}
                   theme={theme}
+                  whatsappConnected={whatsappConnected}
                   groups={syncedGroups}
                   messages={messages}
                   totalSaved={totalSavedAcrossGroups}
@@ -1259,6 +1326,17 @@ export function WhatsAppGroupMessagesPreview() {
                   onRunSync={triggerLiveSync}
                   onSyncAll={triggerSyncAllGroups}
                   onManageGroups={() => setScreen("manage-groups")}
+                  onOpenConnectionSheet={() => {
+                    setConfirmDisconnect(false);
+                    setConnectionSheetOpen(true);
+                  }}
+                  onReconnectWhatsApp={() => {
+                    setWhatsappConnected(true);
+                    showToast({
+                      message: "تمت إعادة ربط حساب واتساب بنجاح (+967 771 234 567)",
+                      tone: "success",
+                    });
+                  }}
                   onShowToast={showToast}
                 />
               ) : screen === "manage-groups" ? (
@@ -1325,20 +1403,20 @@ export function WhatsAppGroupMessagesPreview() {
                     }}
                   >
                     <div className="flex items-center justify-between gap-1.5">
-                      {/* Right side (RTL start): Back + Group Switcher (40px touch targets) */}
+                      {/* Right side (RTL start): Unified Back Button + Group Switcher (40px touch targets) */}
                       <div className="flex items-center gap-2 min-w-0 flex-1">
                         <button
                           type="button"
                           onClick={() => setScreen("sync-hub")}
                           aria-label="العودة إلى سجل المجموعات"
-                          className="w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 cursor-pointer"
+                          className="w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 cursor-pointer active:scale-[0.96] active:opacity-85 transition"
                           style={{
-                            backgroundColor: colors.accent,
-                            borderColor: colors.border,
-                            color: colors.primary,
+                            backgroundColor: colors.background,
+                            borderColor: colors.controlBorder,
+                            color: colors.foreground,
                           }}
                         >
-                          <ArrowRight size={17} />
+                          <ArrowRight size={18} />
                         </button>
                         <button
                           type="button"
@@ -1359,7 +1437,7 @@ export function WhatsAppGroupMessagesPreview() {
                         </button>
                       </div>
 
-                      {/* Left side (RTL end): Expandable Search + Filter + Select (40px targets!) */}
+                      {/* Left side (RTL end): Expandable Search + Filter + Select (40px targets + controlBorder!) */}
                       <div className="flex items-center gap-1.5 shrink-0">
                         <button
                           type="button"
@@ -1370,7 +1448,8 @@ export function WhatsAppGroupMessagesPreview() {
                             setSearchOpen((v) => !v);
                           }}
                           aria-label="بحث في الرسائل"
-                          className="w-10 h-10 rounded-xl border flex items-center justify-center cursor-pointer"
+                          aria-pressed={Boolean(searchOpen || searchQuery)}
+                          className="w-10 h-10 rounded-xl border flex items-center justify-center cursor-pointer active:scale-[0.96] transition"
                           style={{
                             backgroundColor:
                               searchOpen || searchQuery
@@ -1379,10 +1458,10 @@ export function WhatsAppGroupMessagesPreview() {
                             borderColor:
                               searchOpen || searchQuery
                                 ? colors.primary
-                                : colors.border,
+                                : colors.controlBorder,
                             color:
                               searchOpen || searchQuery
-                                ? colors.primary
+                                ? colors.accentForeground
                                 : colors.mutedForeground,
                           }}
                         >
@@ -1393,7 +1472,7 @@ export function WhatsAppGroupMessagesPreview() {
                           type="button"
                           onClick={() => setFilterSheetOpen(true)}
                           aria-label="خيارات التصفية والترتيب"
-                          className="relative w-10 h-10 rounded-xl border flex items-center justify-center cursor-pointer"
+                          className="relative w-10 h-10 rounded-xl border flex items-center justify-center cursor-pointer active:scale-[0.96] transition"
                           style={{
                             backgroundColor:
                               activeAdvancedFilterCount > 0
@@ -1402,10 +1481,10 @@ export function WhatsAppGroupMessagesPreview() {
                             borderColor:
                               activeAdvancedFilterCount > 0
                                 ? colors.primary
-                                : colors.border,
+                                : colors.controlBorder,
                             color:
                               activeAdvancedFilterCount > 0
-                                ? colors.primary
+                                ? colors.accentForeground
                                 : colors.mutedForeground,
                           }}
                         >
@@ -1425,16 +1504,19 @@ export function WhatsAppGroupMessagesPreview() {
 
                         <button
                           type="button"
+                          aria-pressed={selectMode}
                           onClick={() => {
                             setSelectMode((v) => !v);
                             setSelectedIds(new Set());
                           }}
-                          className="h-10 px-3 rounded-xl border text-[12px] font-extrabold cursor-pointer"
+                          className="h-10 px-3 rounded-xl border text-[12px] font-extrabold cursor-pointer active:scale-[0.96] transition"
                           style={{
                             backgroundColor: selectMode
                               ? colors.primary
                               : colors.secondary,
-                            borderColor: selectMode ? colors.primary : colors.border,
+                            borderColor: selectMode
+                              ? colors.primary
+                              : colors.controlBorder,
                             color: selectMode
                               ? colors.primaryForeground
                               : colors.foreground,
@@ -1514,11 +1596,12 @@ export function WhatsAppGroupMessagesPreview() {
                           <button
                             key={chip.id}
                             type="button"
+                            aria-pressed={selected}
                             onClick={() => {
                               setOnlySuggestionsBanner(false);
                               setFilterChip(chip.id);
                             }}
-                            className="h-9 px-3 rounded-full text-[12px] font-bold flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer"
+                            className="h-9 px-3 rounded-full text-[12px] font-bold flex items-center gap-1.5 shrink-0 active:scale-[0.97] transition cursor-pointer"
                             style={{
                               backgroundColor: selected
                                 ? colors.primary
@@ -1699,7 +1782,9 @@ export function WhatsAppGroupMessagesPreview() {
                                   ? colors.primary
                                   : activeGroup.status === "partial"
                                     ? colors.warning
-                                    : colors.mutedForeground,
+                                    : activeGroup.status === "failed"
+                                      ? colors.destructive
+                                      : colors.mutedForeground,
                             }}
                           />
                           <span>{activeGroup.lastSyncedLabel}</span>
@@ -1782,6 +1867,45 @@ export function WhatsAppGroupMessagesPreview() {
                           }}
                         >
                           {onlySuggestionsBanner ? "عرض الكل" : "عرضها فقط"}
+                        </button>
+                      </div>
+                    )}
+
+                    {/* Failed Sync Error Notice inside group if applicable */}
+                    {activeGroup.status === "failed" && (
+                      <div
+                        className="rounded-2xl px-3 py-2.5 border flex items-center justify-between gap-2"
+                        style={{
+                          backgroundColor: colors.destructiveSoft,
+                          borderColor:
+                            theme === "dark" ? "#6E2E35" : "#F5C2C2",
+                        }}
+                      >
+                        <div className="flex items-start gap-2 min-w-0">
+                          <AlertCircle
+                            size={15}
+                            className="shrink-0 mt-0.5"
+                            style={{ color: colors.destructive }}
+                          />
+                          <span
+                            className="text-[12px] font-bold leading-snug"
+                            style={{ color: colors.destructive }}
+                          >
+                            {activeGroup.lastError ??
+                              "تعذّر إكمال المزامنة الأخيرة — أعد المحاولة الآن."}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={Boolean(liveSyncProgress)}
+                          onClick={() => triggerLiveSync(activeGroup.groupJid)}
+                          className="h-9 px-3 rounded-xl text-[12px] font-extrabold shrink-0 cursor-pointer active:scale-[0.97] transition disabled:opacity-55"
+                          style={{
+                            backgroundColor: colors.destructive,
+                            color: colors.destructiveForeground,
+                          }}
+                        >
+                          إعادة المحاولة
                         </button>
                       </div>
                     )}
@@ -2570,12 +2694,12 @@ export function WhatsAppGroupMessagesPreview() {
                 </div>
               )}
 
-              {/* Shared Non-blocking Bottom Toast — Dynamically lifted above nav / save footer / expanded footnote / batch bar + dismiss button! */}
+              {/* Shared Non-blocking Bottom Toast — Dynamically lifted + dismiss button + smooth slide-in */}
               {toast && (
                 <div
                   role="status"
                   aria-live="polite"
-                  className={`absolute inset-x-3 rounded-2xl px-3.5 py-2.5 shadow-xl flex items-center justify-between gap-2 z-30 border transition-all ${
+                  className={`absolute inset-x-3 rounded-2xl px-3.5 py-2.5 shadow-xl flex items-center justify-between gap-2 z-30 border transition-all animate-in fade-in slide-in-from-bottom-3 duration-200 ${
                     screen === "sync-hub"
                       ? "bottom-[66px]"
                       : screen === "manage-groups"
@@ -2771,10 +2895,233 @@ export function WhatsAppGroupMessagesPreview() {
                 </BottomSheet>
               )}
 
+              {/* WhatsApp Connection Management Bottom Sheet (replaces the empty 2nd tab cleanly!) */}
+              {connectionSheetOpen && (
+                <BottomSheet
+                  title="إدارة اتصال واتساب"
+                  colors={colors}
+                  onClose={() => {
+                    setConfirmDisconnect(false);
+                    setConnectionSheetOpen(false);
+                  }}
+                >
+                  <div className="flex flex-col gap-3">
+                    <div
+                      className="rounded-2xl border p-3.5 flex items-center justify-between gap-2.5"
+                      style={{
+                        backgroundColor: colors.background,
+                        borderColor: colors.border,
+                      }}
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div
+                          className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0"
+                          style={{
+                            backgroundColor: colors.accent,
+                            color: colors.accentForeground,
+                          }}
+                        >
+                          <Phone size={18} />
+                        </div>
+                        <div className="min-w-0">
+                          <div
+                            className="text-[14px] font-extrabold"
+                            style={{ color: colors.foreground }}
+                          >
+                            حساب واتساب للأعمال
+                          </div>
+                          <div
+                            className="text-[12px] font-semibold"
+                            dir="ltr"
+                            style={{
+                              color: colors.mutedForeground,
+                              textAlign: "right",
+                            }}
+                          >
+                            +967 771 234 567
+                          </div>
+                        </div>
+                      </div>
+                      <span
+                        className="px-2.5 py-1 rounded-full text-[11.5px] font-extrabold inline-flex items-center gap-1.5 shrink-0"
+                        style={{
+                          backgroundColor: colors.accent,
+                          color: colors.accentForeground,
+                        }}
+                      >
+                        <span
+                          className="w-1.5 h-1.5 rounded-full"
+                          style={{ backgroundColor: colors.accentForeground }}
+                        />
+                        متصل
+                      </span>
+                    </div>
+
+                    <div
+                      className="text-[12px] leading-relaxed px-0.5"
+                      style={{ color: colors.mutedForeground }}
+                    >
+                      الجلسة نشطة ومرتبطة حاليًا بـ{" "}
+                      <strong style={{ color: colors.foreground }}>
+                        {formatArabicGroupsGenitive(syncedGroups.length)}
+                      </strong>
+                      . يمكنك فحص الجلسة أو تغيير الرقم أو إلغاء الربط في أي وقت.
+                    </div>
+
+                    {confirmDisconnect ? (
+                      <div
+                        className="rounded-2xl border p-3.5 flex flex-col gap-3"
+                        style={{
+                          backgroundColor: colors.destructiveSoft,
+                          borderColor:
+                            theme === "dark" ? "#6E2E35" : "#F5C2C2",
+                        }}
+                      >
+                        <div>
+                          <div
+                            className="text-[13.5px] font-extrabold"
+                            style={{ color: colors.destructive }}
+                          >
+                            تأكيد إلغاء ربط واتساب؟
+                          </div>
+                          <div
+                            className="text-[12px] leading-snug mt-0.5"
+                            style={{ color: colors.foreground }}
+                          >
+                            سيتوقف استيراد الرسائل الجديدة فورًا، بينما تبقى
+                            الرسائل والمنتجات المستخرجة سابقًا محفوظة في حسابك.
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDisconnect(false)}
+                            className="flex-1 h-11 rounded-xl border text-[13px] font-extrabold cursor-pointer active:scale-[0.98] transition"
+                            style={{
+                              backgroundColor: colors.card,
+                              borderColor: colors.controlBorder,
+                              color: colors.foreground,
+                            }}
+                          >
+                            تراجع
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setConfirmDisconnect(false);
+                              setConnectionSheetOpen(false);
+                              setWhatsappConnected(false);
+                              showToast({
+                                message:
+                                  "تم إلغاء ربط واتساب — يمكنك إعادة الربط في أي وقت",
+                                tone: "warning",
+                              });
+                            }}
+                            className="flex-1 h-11 rounded-xl text-[13px] font-extrabold cursor-pointer active:scale-[0.98] transition"
+                            style={{
+                              backgroundColor: colors.destructive,
+                              color: colors.destructiveForeground,
+                            }}
+                          >
+                            إلغاء الربط الآن
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="flex flex-col gap-2">
+                        <button
+                          type="button"
+                          disabled={checkingConnection}
+                          onClick={() => {
+                            setCheckingConnection(true);
+                            window.setTimeout(() => {
+                              setCheckingConnection(false);
+                              setConnectionSheetOpen(false);
+                              showToast({
+                                message: "حالة اتصال واتساب نشطة ومستقرة",
+                                tone: "success",
+                              });
+                            }, 600);
+                          }}
+                          className="w-full min-h-[46px] px-3.5 rounded-2xl border text-right text-[13px] font-extrabold flex items-center justify-between gap-2 cursor-pointer active:scale-[0.99] transition disabled:opacity-60"
+                          style={{
+                            backgroundColor: colors.background,
+                            borderColor: colors.controlBorder,
+                            color: colors.foreground,
+                          }}
+                        >
+                          <span className="flex items-center gap-2.5">
+                            <RefreshCw
+                              size={16}
+                              className={checkingConnection ? "animate-spin" : ""}
+                              style={{ color: colors.primary }}
+                            />
+                            <span>
+                              {checkingConnection
+                                ? "جارٍ فحص حالة الاتصال…"
+                                : "فحص حالة الاتصال"}
+                            </span>
+                          </span>
+                          <ChevronLeft
+                            size={16}
+                            style={{ color: colors.mutedForeground }}
+                          />
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setConnectionSheetOpen(false);
+                            showToast({
+                              message:
+                                "يفتح هذا الخيار نافذة رمز الربط لتغيير الرقم أو تجديد الجلسة",
+                              tone: "info",
+                            });
+                          }}
+                          className="w-full min-h-[46px] px-3.5 rounded-2xl border text-right text-[13px] font-extrabold flex items-center justify-between gap-2 cursor-pointer active:scale-[0.99] transition"
+                          style={{
+                            backgroundColor: colors.background,
+                            borderColor: colors.controlBorder,
+                            color: colors.foreground,
+                          }}
+                        >
+                          <span className="flex items-center gap-2.5">
+                            <Link2 size={16} style={{ color: colors.blue }} />
+                            <span>إعادة الربط أو تغيير الرقم</span>
+                          </span>
+                          <ChevronLeft
+                            size={16}
+                            style={{ color: colors.mutedForeground }}
+                          />
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDisconnect(true)}
+                          className="w-full min-h-[46px] px-3.5 rounded-2xl border text-right text-[13px] font-extrabold flex items-center justify-between gap-2 cursor-pointer active:scale-[0.99] transition"
+                          style={{
+                            backgroundColor: colors.destructiveSoft,
+                            borderColor:
+                              theme === "dark" ? "#6E2E35" : "#F5C2C2",
+                            color: colors.destructive,
+                          }}
+                        >
+                          <span className="flex items-center gap-2.5">
+                            <LogOut size={16} />
+                            <span>إلغاء ربط واتساب</span>
+                          </span>
+                          <ChevronLeft size={16} />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </BottomSheet>
+              )}
+
               {/* Mobile Walkthrough Guide Sheet */}
               {mobileGuideOpen && (
                 <BottomSheet
-                  title="النسخة v6 — تدقيق UI/UX مكتمل"
+                  title="النسخة v7 — جاهزة للإنتاج"
                   colors={colors}
                   onClose={() => setMobileGuideOpen(false)}
                 >
@@ -2782,32 +3129,26 @@ export function WhatsAppGroupMessagesPreview() {
                     <ChecklistItem
                       colors={colors}
                       number="1"
-                      title="تباين WCAG 2.1 AA/AAA مضبوط للداكن والنهاري"
-                      desc="أُصلح تباين أزرار التحذير والحذف في الداكن (7.28:1 و10.06:1)، ونص الشارات النهارية (6.13:1)، وحدود المربعات وحقول الإدخال (> 3:1)."
+                      title="حذف تبويب «اتصال واتساب» + نافذة إدارة اتصال ذكية"
+                      desc="اختفت المساحة الفارغة واسترجعنا 48px؛ اضغط على «واتساب متصل · +967…» في الشاشة 1 لفحص الاتصال أو إعادة الربط أو إلغاء الربط وتجربة حالة الانقطاع."
                     />
                     <ChecklistItem
                       colors={colors}
                       number="2"
-                      title="تصحيح أخطاء التصفية والقوائم والعدّادات"
-                      desc="«مسح الكل» يعيد ضبط إخفاء الاستفسارات، وقائمة «...» تتكيّف مع حالة البطاقة، وشريط البحث يعرض شارة البحث و«يظهر X من Y»."
+                      title="تغطية حالات الحافة الأربع بالكامل"
+                      desc="جرّب: (1) إلغاء ربط واتساب وإعادة ربطه، (2) مجموعة «مستوردون الساعات» بحالة فشل المزامنة وزر إعادة المحاولة، (3) ألبوم 4 وسائط (+1) في البطاقة 1، (4) نص طويل مع «عرض المزيد» في بطاقة المورّد."
                     />
                     <ChecklistItem
                       colors={colors}
                       number="3"
-                      title="الشاشة 2: ترويسة نقية + شارات التعديل + معدود عربي سليم"
-                      desc="فُصل زر معاينة «إعداد أولي» لشريط المعاينة، وأُضيفت شارات «جديدة / ستُزال» وطمأنة الاحتفاظ بالرسائل عند إلغاء التحديد مع «16 مجموعة»."
+                      title="توحيد التصميم البصري + طيّ شريط المعاينة"
+                      desc="زر الرجوع وحدود controlBorder موحّدة عبر الشاشات الثلاث مع توازن زر التنبيهات، وزر لطيّ شريط المعاينة على هاتفك للعرض الكامل."
                     />
                     <ChecklistItem
                       colors={colors}
                       number="4"
-                      title="أهداف لمس مريحة على 360px + سحب باللمس في الصور"
-                      desc="الشريط العلوي يظهر كاملًا بلا قصّ صامت، وAppSwitch يملك مساحة لمس 40×48px، ومعاينة الصور تدعم السحب باللمس وأزرار 44px."
-                    />
-                    <ChecklistItem
-                      colors={colors}
-                      number="5"
-                      title="تحديد متعدد ذكي + Toast قابل للإغلاق + اختصار Esc"
-                      desc="الضغط على بطاقة باهتة يوضح سبب استبعادها، والـ Toast يملك زر × ويرتفع تلقائيًا فوق التفاصيل الموسّعة، مع إغلاق النوافذ بزر Esc."
+                      title="استجابة لمس حيّة + حركة ناعمة + هوامش أمان"
+                      desc="تفاعل active:scale على الأزرار، وانزلاق سلس للنوافذ السفلية والـ Toast، وهواء أمان سفلي، وصياغة عربية طبيعية («قائمة مراجعة المنتجات»)."
                     />
                   </div>
                 </BottomSheet>
@@ -2852,32 +3193,26 @@ export function WhatsAppGroupMessagesPreview() {
               <ChecklistItem
                 colors={colors}
                 number="1"
-                title="تباين WCAG 2.1 AA/AAA مضبوط في الداكن والنهاري"
-                desc="أُصلحت نسب تباين أزرار التحذير والحذف في الوضع الداكن (7.28:1 و10.06:1)، وشارات accent في النهاري (6.13:1)، وحدود المربعات وحقول الإدخال (> 3:1)."
+                title="حذف تبويب «اتصال واتساب» + نافذة إدارة اتصال من البطاقة العلوية"
+                desc="أُلغيت المساحة الفارغة واستُعيد 48px فوق الطية؛ اضغط على «واتساب متصل · +967…» لإدارة الاتصال (فحص، إعادة ربط، أو إلغاء ربط مع معاينة حالة الانقطاع)."
               />
               <ChecklistItem
                 colors={colors}
                 number="2"
-                title="تصحيح منطق التصفية والقوائم والعدّادات"
-                desc="زر «مسح الكل» يمسح إخفاء الاستفسارات أيضًا، وقائمة «...» تتكيّف مع حالة كل رسالة، والبحث يعرض شارة قابلة للإزالة وعدّاد «يظهر X من Y»."
+                title="حالات الحافة الأربع جاهزة للتجربة"
+                desc="مجموعة «مستوردون الساعات» بحالة فشل المزامنة (إعادة المحاولة)، ألبوم 4 وسائط (+1) في البطاقة 1، نص طويل مع «عرض المزيد / أقل» في بطاقة المورّد، وإلغاء ربط واتساب."
               />
               <ChecklistItem
                 colors={colors}
                 number="3"
-                title="الشاشة 2: ترويسة نقية + شارات التعديل + معدود عربي سليم"
-                desc="نُقل زر معاينة الإعداد الأولي لشريط المعاينة، وأُضيفت شارات «جديدة / ستُزال» وطمأنة حفظ الرسائل السابقة عند إلغاء التحديد مع قواعد العدد العربي (16 مجموعة)."
+                title="اتساق التصميم البصري + WCAG 2.1 AA/AAA"
+                desc="توحيد نمط زر الرجوع وحدود controlBorder عبر الشاشات الثلاث، مع تباين 7.28:1 و10.06:1 لأزرار التحذير والحذف و6.13:1 للشارات النهارية."
               />
               <ChecklistItem
                 colors={colors}
                 number="4"
-                title="متوافقة مع مجموعات المتجر والمورّدين معًا + لمس 40–44px"
-                desc="بطاقة المورّد «أبو طارق» جاهزة للتحليل والدفعة، وAppSwitch يملك مساحة لمس 40×48px، ومعاينة الصور تدعم السحب باللمس مع أزرار 44px."
-              />
-              <ChecklistItem
-                colors={colors}
-                number="5"
-                title="تحديد متعدد أوضح + Toast قابل للإغلاق + اختصار Esc"
-                desc="الضغط على بطاقة غير مؤهلة يشرح السبب، والـ Toast قابل للإغلاق بـ × ويتكيّف مع توسعة الحاشية، وكل النوافذ تدعم Esc وaria-modal."
+                title="حركة واستجابة لمس طبيعية + إمكانية الوصول (a11y)"
+                desc="استجابة active:scale، وحركة انزلاق للنوافذ والـ Toast، وfocus-visible وaria-pressed/expanded، وسحب باللمس للصور، وزر لطيّ شريط المعاينة على الجوال."
               />
             </div>
           </div>
@@ -3015,6 +3350,7 @@ function SyncBadge({
 function SyncHubScreen({
   colors,
   theme,
+  whatsappConnected,
   groups,
   messages,
   totalSaved,
@@ -3027,10 +3363,13 @@ function SyncHubScreen({
   onRunSync,
   onSyncAll,
   onManageGroups,
+  onOpenConnectionSheet,
+  onReconnectWhatsApp,
   onShowToast,
 }: {
   colors: MenaColors;
   theme: ThemeMode;
+  whatsappConnected: boolean;
   groups: DemoSyncGroup[];
   messages: DemoMessageGroup[];
   totalSaved: number;
@@ -3057,10 +3396,10 @@ function SyncHubScreen({
   onRunSync: (jid?: string) => void;
   onSyncAll: () => void;
   onManageGroups: () => void;
+  onOpenConnectionSheet: () => void;
+  onReconnectWhatsApp: () => void;
   onShowToast: (next: Omit<ToastState, "id">) => void;
 }) {
-  const [activeTab, setActiveTab] = useState<"sync" | "connection">("sync");
-
   const autoExtractEnabledCount = groups.filter(
     (g) => g.productAutoExtract,
   ).length;
@@ -3086,202 +3425,118 @@ function SyncHubScreen({
 
   return (
     <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
-      {/* Compact Top Header + Segment Tabs (40px touch targets, >=12px Arabic copy) */}
+      {/* Clean Single-Row Sticky Header — No redundant 2nd tab bar! Reclaims ~48px above the fold! */}
       <div
-        className="px-3.5 pt-2.5 pb-2.5 border-b shrink-0 flex flex-col gap-2.5"
+        className="px-3.5 py-2.5 border-b shrink-0 flex items-center justify-between gap-2"
         style={{ backgroundColor: colors.card, borderColor: colors.border }}
       >
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <button
-              type="button"
-              onClick={() =>
-                onShowToast({
-                  message: "في التطبيق الفعلي يعود هذا الزر إلى تبويب «المزيد»",
-                  tone: "info",
-                })
-              }
-              aria-label="العودة إلى المزيد"
-              className="w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 cursor-pointer"
-              style={{
-                backgroundColor: colors.accent,
-                borderColor: colors.border,
-                color: colors.accentForeground,
-              }}
-            >
-              <ArrowRight size={18} />
-            </button>
-            <div className="min-w-0">
-              <div
-                className="text-[16.5px] font-extrabold leading-tight truncate"
-                style={{ color: colors.foreground }}
-              >
-                مصادر البيانات
-              </div>
-              <div
-                className="text-[12px] truncate mt-0.5"
-                style={{ color: colors.mutedForeground }}
-              >
-                مزامنة مجموعات واتساب واستيراد المحتوى
-              </div>
-            </div>
-          </div>
-
+        <div className="flex items-center gap-2.5 min-w-0">
           <button
             type="button"
             onClick={() =>
               onShowToast({
-                message: "لا توجد تنبيهات جديدة لمصادر البيانات",
+                message: "في التطبيق الفعلي يعود هذا الزر إلى تبويب «المزيد»",
                 tone: "info",
               })
             }
-            className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 cursor-pointer"
-            style={{ color: colors.mutedForeground }}
-            aria-label="التنبيهات"
+            aria-label="العودة إلى المزيد"
+            className="w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 cursor-pointer active:scale-[0.96] active:opacity-85 transition"
+            style={{
+              backgroundColor: colors.background,
+              borderColor: colors.controlBorder,
+              color: colors.foreground,
+            }}
           >
-            <Bell size={18} />
+            <ArrowRight size={18} />
           </button>
+          <div className="min-w-0">
+            <div
+              className="text-[16.5px] font-extrabold leading-tight truncate"
+              style={{ color: colors.foreground }}
+            >
+              مصادر البيانات
+            </div>
+            <div
+              className="text-[12px] truncate mt-0.5"
+              style={{ color: colors.mutedForeground }}
+            >
+              مزامنة مجموعات واتساب واستيراد المحتوى
+            </div>
+          </div>
         </div>
 
-        {/* Clean 2-tab bar (38px touch height) */}
-        <div
-          className="grid grid-cols-2 rounded-xl p-0.5 border"
+        <button
+          type="button"
+          onClick={() =>
+            onShowToast({
+              message: "لا توجد تنبيهات جديدة لمصادر البيانات",
+              tone: "info",
+            })
+          }
+          className="w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 cursor-pointer active:scale-[0.96] transition"
           style={{
-            backgroundColor: colors.secondary,
-            borderColor: colors.border,
+            backgroundColor: colors.background,
+            borderColor: colors.controlBorder,
+            color: colors.foreground,
           }}
+          aria-label="التنبيهات"
         >
-          <button
-            type="button"
-            onClick={() => setActiveTab("sync")}
-            className="h-9 rounded-[9px] text-[12.5px] font-extrabold flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
-            style={{
-              backgroundColor:
-                activeTab === "sync" ? colors.card : "transparent",
-              color:
-                activeTab === "sync" ? colors.primary : colors.mutedForeground,
-            }}
-          >
-            <RefreshCw size={14} />
-            <span>المزامنة والمجموعات</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab("connection")}
-            className="h-9 rounded-[9px] text-[12.5px] font-extrabold flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
-            style={{
-              backgroundColor:
-                activeTab === "connection" ? colors.card : "transparent",
-              color:
-                activeTab === "connection"
-                  ? colors.primary
-                  : colors.mutedForeground,
-            }}
-          >
-            <Share2 size={14} />
-            <span>اتصال واتساب</span>
-          </button>
-        </div>
+          <Bell size={18} />
+        </button>
       </div>
 
       {/* Scrollable Body */}
       <div className="flex-1 overflow-y-auto px-3 py-2.5 flex flex-col gap-3">
-        {activeTab === "connection" ? (
+        {!whatsappConnected ? (
+          /* Real Disconnected State — Shown inline directly when WhatsApp is not connected! */
           <div
-            className="rounded-[18px] border p-3.5 flex flex-col gap-3"
-            style={{ backgroundColor: colors.card, borderColor: colors.border }}
+            className="rounded-[18px] border p-5 flex flex-col items-center text-center gap-3 my-2"
+            style={{
+              backgroundColor: colors.card,
+              borderColor: theme === "dark" ? "#6E2E35" : "#F5C2C2",
+            }}
           >
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5">
-                <div
-                  className="w-10 h-10 rounded-2xl flex items-center justify-center shrink-0"
-                  style={{
-                    backgroundColor: colors.accent,
-                    color: colors.primary,
-                  }}
-                >
-                  <Phone size={18} />
-                </div>
-                <div>
-                  <div
-                    className="text-[14px] font-extrabold"
-                    style={{ color: colors.foreground }}
-                  >
-                    حساب واتساب للأعمال
-                  </div>
-                  <div
-                    className="text-[12px] font-semibold"
-                    dir="ltr"
-                    style={{ color: colors.mutedForeground, textAlign: "right" }}
-                  >
-                    +967 771 234 567
-                  </div>
-                </div>
-              </div>
-              <span
-                className="px-2.5 py-1 rounded-full text-[11px] font-extrabold inline-flex items-center gap-1.5"
-                style={{
-                  backgroundColor: colors.accent,
-                  color: colors.accentForeground,
-                }}
-              >
-                <span
-                  className="w-1.5 h-1.5 rounded-full"
-                  style={{ backgroundColor: colors.primary }}
-                />
-                متصل
-              </span>
-            </div>
-
             <div
-              className="rounded-xl p-2.5 text-[12px] leading-relaxed"
+              className="w-14 h-14 rounded-2xl flex items-center justify-center"
               style={{
-                backgroundColor: colors.background,
-                color: colors.mutedForeground,
+                backgroundColor: colors.destructiveSoft,
+                color: colors.destructive,
               }}
             >
-              الاتصال فعّال ومرتبط حاليًا بـ{" "}
-              <strong style={{ color: colors.foreground }}>
-                {formatArabicGroupsGenitive(groups.length)}
-              </strong>
-              . يمكنك تعديل المجموعات أو تحديث حالة الجلسة في أي وقت.
+              <WifiOff size={26} />
             </div>
-
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={onManageGroups}
-                className="flex-1 h-10 rounded-xl text-[12.5px] font-extrabold flex items-center justify-center gap-1.5 cursor-pointer"
-                style={{
-                  backgroundColor: colors.primary,
-                  color: colors.primaryForeground,
-                }}
+            <div className="flex flex-col gap-1">
+              <div
+                className="text-[15.5px] font-extrabold"
+                style={{ color: colors.foreground }}
               >
-                <Users size={14} />
-                <span>إدارة المجموعات</span>
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  onShowToast({
-                    message: "حالة اتصال واتساب نشطة ومستقرة",
-                    tone: "success",
-                  })
-                }
-                className="h-10 px-3.5 rounded-xl border text-[12.5px] font-extrabold flex items-center gap-1.5 cursor-pointer"
-                style={{
-                  borderColor: colors.controlBorder,
-                  color: colors.foreground,
-                }}
+                واتساب غير متصل
+              </div>
+              <div
+                className="text-[12.5px] leading-relaxed max-w-[290px]"
+                style={{ color: colors.mutedForeground }}
               >
-                <RefreshCw size={13} />
-                <span>فحص</span>
-              </button>
+                تم فصل حساب واتساب — أعد ربط حسابك لاستئناف مزامنة المجموعات.
+                تبقى جميع رسائلك المحفوظة ({formatArabicMessagesCount(totalSaved)})
+                آمنة دون تغيير.
+              </div>
             </div>
+            <button
+              type="button"
+              onClick={onReconnectWhatsApp}
+              className="w-full h-11 rounded-xl text-[13.5px] font-extrabold flex items-center justify-center gap-2 cursor-pointer active:scale-[0.98] transition mt-1"
+              style={{
+                backgroundColor: colors.primary,
+                color: colors.primaryForeground,
+              }}
+            >
+              <Link2 size={16} />
+              <span>إعادة ربط واتساب الآن</span>
+            </button>
           </div>
         ) : (
           <>
-            {/* Single Unified Status & Metrics Card (ZERO truncation on 360px + real Sync-All!) */}
+            {/* Single Unified Status & Metrics Card — Tappable connection trigger opens Connection Sheet! */}
             <div
               className="rounded-[18px] border p-3.5 flex flex-col gap-2.5"
               style={{
@@ -3289,9 +3544,14 @@ function SyncHubScreen({
                 borderColor: colors.border,
               }}
             >
-              <div className="flex items-center justify-between gap-2.5">
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={onOpenConnectionSheet}
+                  aria-label="إدارة اتصال واتساب"
+                  className="min-w-0 flex-1 text-right rounded-xl p-1 -m-1 cursor-pointer active:opacity-80 transition"
+                >
+                  <div className="flex items-center gap-1.5 flex-wrap">
                     <span
                       className="w-2 h-2 rounded-full shrink-0"
                       style={{ backgroundColor: colors.primary }}
@@ -3302,19 +3562,26 @@ function SyncHubScreen({
                     >
                       واتساب متصل
                     </span>
+                    <ChevronDown
+                      size={14}
+                      className="shrink-0"
+                      style={{ color: colors.primary }}
+                    />
                   </div>
                   <div
-                    className="text-[12px] mt-0.5"
+                    className="text-[11.5px] font-semibold mt-0.5 flex items-center gap-1.5 flex-wrap"
                     style={{ color: colors.mutedForeground }}
                   >
-                    آخر مزامنة: {latestSyncLabel}
+                    <span dir="ltr">+967 771 234 567</span>
+                    <span>·</span>
+                    <span>آخر مزامنة: {latestSyncLabel}</span>
                   </div>
-                </div>
+                </button>
                 <button
                   type="button"
                   disabled={Boolean(liveSyncProgress) || groups.length === 0}
                   onClick={onSyncAll}
-                  className="h-10 px-3.5 rounded-xl text-[12.5px] font-extrabold flex items-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-45"
+                  className="h-10 px-3.5 rounded-xl text-[12.5px] font-extrabold flex items-center gap-1.5 shrink-0 cursor-pointer active:scale-[0.97] transition disabled:opacity-45"
                   style={{
                     backgroundColor: colors.primary,
                     color: colors.primaryForeground,
@@ -3420,10 +3687,10 @@ function SyncHubScreen({
                 <button
                   type="button"
                   onClick={onManageGroups}
-                  className="h-9 px-3 rounded-xl border flex items-center gap-1.5 text-[12px] font-extrabold cursor-pointer hover:opacity-85 shrink-0"
+                  className="h-9 px-3 rounded-xl border flex items-center gap-1.5 text-[12px] font-extrabold cursor-pointer active:scale-[0.97] transition shrink-0"
                   style={{
                     backgroundColor: colors.background,
-                    borderColor: colors.border,
+                    borderColor: colors.controlBorder,
                     color: colors.primary,
                   }}
                 >
@@ -3603,6 +3870,32 @@ function SyncHubScreen({
                           </div>
                         )}
 
+                        {!isRunning && group.status === "failed" && (
+                          <div
+                            className="flex items-center justify-between gap-2 pt-2 border-t"
+                            style={{ borderColor: colors.border }}
+                          >
+                            <span
+                              className="text-[11.5px] font-bold leading-snug"
+                              style={{ color: colors.destructive }}
+                            >
+                              {group.lastError ?? "تعذّرت المزامنة — أعد المحاولة الآن."}
+                            </span>
+                            <button
+                              type="button"
+                              disabled={Boolean(liveSyncProgress)}
+                              onClick={() => onRunSync(group.groupJid)}
+                              className="h-9 px-3 rounded-xl text-[12px] font-extrabold shrink-0 cursor-pointer active:scale-[0.97] transition disabled:opacity-55"
+                              style={{
+                                backgroundColor: colors.destructive,
+                                color: colors.destructiveForeground,
+                              }}
+                            >
+                              إعادة المحاولة
+                            </button>
+                          </div>
+                        )}
+
                         {!isRunning && group.status === "idle" && (
                           <div
                             className="flex items-center justify-between gap-2 pt-2 border-t"
@@ -3645,8 +3938,9 @@ function SyncHubScreen({
             >
               <button
                 type="button"
+                aria-expanded={settingsExpanded}
                 onClick={onToggleSettingsExpanded}
-                className="w-full flex items-center justify-between gap-2 cursor-pointer text-right"
+                className="w-full flex items-center justify-between gap-2 cursor-pointer text-right active:opacity-80 transition-opacity"
               >
                 <div className="min-w-0">
                   <div
@@ -3804,9 +4098,9 @@ function SyncHubScreen({
         )}
       </div>
 
-      {/* Realistic Interactive MenaFlow Bottom Tab Bar */}
+      {/* Realistic Interactive MenaFlow Bottom Tab Bar (with mobile safe-area inset!) */}
       <div
-        className="px-2 py-1.5 border-t shrink-0 grid grid-cols-5"
+        className="px-2 pt-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] border-t shrink-0 grid grid-cols-5"
         style={{ backgroundColor: colors.card, borderColor: colors.border }}
       >
         {[
@@ -3925,6 +4219,7 @@ function ProposedMessageCard({
       >
         <button
           type="button"
+          aria-expanded={customerExpanded}
           onClick={() => {
             if (selectMode) {
               onIneligibleSelectTap(
@@ -4089,7 +4384,7 @@ function ProposedMessageCard({
       ? "تم تحليل هذه الرسالة مسبقًا — يمكنك مراجعتها أو إعادة تحليلها من قائمة «...»."
       : msg.extractionJobStatus === "waiting_media"
         ? "تنتظر هذه الرسالة اكتمال تحميل وسائطها قبل إرسالها للتحليل."
-        : "هذه الرسالة موجودة بالفعل في طابور التحليل حاليًا.";
+        : "هذه الرسالة قيد التحليل حاليًا.";
 
   const longText = msg.text.length > 155;
   const hasBlockingSecondary =
@@ -4627,7 +4922,7 @@ function ProposedMessageCard({
             <span>
               {msg.extractionJobStatus === "processing"
                 ? "جارٍ تحليل المنتج بالذكاء الاصطناعي…"
-                : "أُضيفت لطابور التحليل…"}
+                : "بانتظار التحليل…"}
             </span>
           </div>
         ) : msg.extractionJobStatus === "waiting_media" ? (
@@ -4675,9 +4970,9 @@ function ProposedMessageCard({
                 onOpenMenu();
               }}
               aria-label="خيارات إضافية"
-              className="w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 cursor-pointer"
+              className="w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 cursor-pointer active:scale-[0.96] transition"
               style={{
-                borderColor: colors.border,
+                borderColor: colors.controlBorder,
                 color: colors.mutedForeground,
               }}
             >
@@ -4691,7 +4986,7 @@ function ProposedMessageCard({
               e.stopPropagation();
               onQueue(true);
             }}
-            className="flex-1 h-10 rounded-xl px-3 border flex items-center justify-center gap-1.5 text-[12.5px] font-extrabold cursor-pointer"
+            className="flex-1 h-10 rounded-xl px-3 border flex items-center justify-center gap-1.5 text-[12.5px] font-extrabold cursor-pointer active:scale-[0.98] transition"
             style={{
               backgroundColor: colors.warningSoft,
               borderColor: colors.warning,
@@ -4711,10 +5006,10 @@ function ProposedMessageCard({
                 e.stopPropagation();
                 onQueue(false);
               }}
-              className="flex-1 h-9 rounded-xl px-3 border flex items-center justify-center gap-1.5 text-[12px] font-bold transition-colors hover:opacity-85 cursor-pointer"
+              className="flex-1 h-10 rounded-xl px-3 border flex items-center justify-center gap-1.5 text-[12px] font-bold active:scale-[0.98] transition cursor-pointer"
               style={{
                 backgroundColor: colors.background,
-                borderColor: colors.border,
+                borderColor: colors.controlBorder,
                 color: colors.mutedForeground,
               }}
             >
@@ -4732,9 +5027,9 @@ function ProposedMessageCard({
                 onOpenMenu();
               }}
               aria-label="خيارات إضافية"
-              className="w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 cursor-pointer"
+              className="w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 cursor-pointer active:scale-[0.96] transition"
               style={{
-                borderColor: colors.border,
+                borderColor: colors.controlBorder,
                 color: colors.mutedForeground,
               }}
             >
@@ -4749,7 +5044,7 @@ function ProposedMessageCard({
                 e.stopPropagation();
                 onQueue(false);
               }}
-              className="flex-1 h-10 rounded-xl px-3 flex items-center justify-center gap-1.5 text-[12.5px] font-extrabold transition-opacity hover:opacity-90 cursor-pointer"
+              className="flex-1 h-10 rounded-xl px-3 flex items-center justify-center gap-1.5 text-[12.5px] font-extrabold active:scale-[0.98] transition hover:opacity-90 cursor-pointer"
               style={{
                 backgroundColor: colors.primary,
                 color: colors.primaryForeground,
@@ -4765,9 +5060,9 @@ function ProposedMessageCard({
                 onOpenMenu();
               }}
               aria-label="خيارات إضافية"
-              className="w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 cursor-pointer"
+              className="w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 cursor-pointer active:scale-[0.96] transition"
               style={{
-                borderColor: colors.border,
+                borderColor: colors.controlBorder,
                 color: colors.mutedForeground,
               }}
             >
@@ -4903,7 +5198,7 @@ function BottomSheet({
       role="dialog"
       aria-modal="true"
       aria-label={title}
-      className="absolute inset-0 z-30 flex flex-col justify-end"
+      className="absolute inset-0 z-30 flex flex-col justify-end animate-in fade-in duration-150"
     >
       <div
         onClick={onClose}
@@ -4911,7 +5206,7 @@ function BottomSheet({
         style={{ backgroundColor: colors.overlay }}
       />
       <div
-        className="relative rounded-t-[24px] border-t px-4 pt-3 pb-5 flex flex-col gap-3 max-h-[78%] overflow-y-auto shadow-2xl"
+        className="relative rounded-t-[24px] border-t px-4 pt-3 pb-[max(1.25rem,env(safe-area-inset-bottom))] flex flex-col gap-3 max-h-[82%] overflow-y-auto shadow-2xl animate-in slide-in-from-bottom-6 duration-200"
         style={{ backgroundColor: colors.card, borderColor: colors.border }}
       >
         <div

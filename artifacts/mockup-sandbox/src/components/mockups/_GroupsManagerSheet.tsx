@@ -325,7 +325,7 @@ export function GroupsManagerView({
         <button
           type="button"
           onClick={() => toggleGroup(group.groupJid)}
-          className="w-full min-h-[52px] px-3 py-2.5 text-right flex items-center gap-2.5 cursor-pointer"
+          className="w-full min-h-[52px] px-3 py-2.5 text-right flex items-center gap-2.5 cursor-pointer active:opacity-80 transition-opacity"
         >
           <span
             className="w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition-colors"
@@ -469,7 +469,7 @@ export function GroupsManagerView({
           <button
             type="button"
             onClick={handleRequestExit}
-            className="w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 cursor-pointer"
+            className="w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 cursor-pointer active:scale-[0.96] active:opacity-85 transition"
             style={{
               backgroundColor: colors.background,
               borderColor: colors.controlBorder,
@@ -591,8 +591,9 @@ export function GroupsManagerView({
 
           <button
             type="button"
+            aria-pressed={onlySelected}
             onClick={() => setOnlySelected((v) => !v)}
-            className="h-10 px-3.5 rounded-full border text-[12px] font-bold cursor-pointer transition-colors"
+            className="h-10 px-3.5 rounded-full border text-[12px] font-bold cursor-pointer active:scale-[0.97] transition"
             style={{
               backgroundColor: onlySelected ? colors.accent : colors.background,
               borderColor: onlySelected ? colors.primary : colors.controlBorder,
@@ -697,8 +698,9 @@ export function GroupsManagerView({
         >
           <button
             type="button"
+            aria-expanded={aiNoteExpanded}
             onClick={() => setAiNoteExpanded((v) => !v)}
-            className="w-full min-h-[38px] flex items-center justify-between gap-2 text-right cursor-pointer"
+            className="w-full min-h-[38px] flex items-center justify-between gap-2 text-right cursor-pointer active:opacity-80 transition-opacity"
           >
             <div className="flex items-center gap-1.5 min-w-0">
               <Info
@@ -752,15 +754,15 @@ export function GroupsManagerView({
         </div>
       )}
 
-      {/* Clean Sticky Footer (44px buttons, ONE single-line primary CTA) */}
+      {/* Clean Sticky Footer (44px buttons, safe-area inset, ONE single-line primary CTA) */}
       <div
-        className="px-3.5 py-2.5 border-t shrink-0 flex items-center gap-2.5"
+        className="px-3.5 pt-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] border-t shrink-0 flex items-center gap-2.5"
         style={{ backgroundColor: colors.card, borderColor: colors.border }}
       >
         <button
           type="button"
           onClick={handleRequestExit}
-          className="h-11 px-4 rounded-xl border text-[13.5px] font-extrabold shrink-0 cursor-pointer"
+          className="h-11 px-4 rounded-xl border text-[13.5px] font-extrabold shrink-0 cursor-pointer active:scale-[0.98] active:opacity-85 transition"
           style={{
             borderColor: colors.controlBorder,
             color: colors.foreground,
@@ -772,7 +774,7 @@ export function GroupsManagerView({
         <button
           type="button"
           onClick={handleConfirmSave}
-          className="flex-1 h-11 px-4 rounded-xl text-[13.5px] font-extrabold whitespace-nowrap flex items-center justify-center gap-1.5 cursor-pointer"
+          className="flex-1 h-11 px-4 rounded-xl text-[13.5px] font-extrabold whitespace-nowrap flex items-center justify-center gap-1.5 cursor-pointer active:scale-[0.98] active:opacity-90 transition"
           style={{
             backgroundColor: colors.primary,
             color: colors.primaryForeground,
@@ -789,17 +791,17 @@ export function GroupsManagerView({
         </button>
       </div>
 
-      {/* Unsaved-Changes Confirmation Guard (WCAG AA contrast + dialog a11y + Esc) */}
+      {/* Unsaved-Changes Confirmation Guard (WCAG AA contrast + dialog a11y + Esc + motion) */}
       {confirmDiscardOpen && (
         <div
           role="dialog"
           aria-modal="true"
           aria-label="تجاهل التعديلات غير المحفوظة"
-          className="absolute inset-0 z-40 flex items-center justify-center p-4"
+          className="absolute inset-0 z-40 flex items-center justify-center p-4 animate-in fade-in duration-150"
           style={{ backgroundColor: colors.overlay }}
         >
           <div
-            className="w-full max-w-[330px] rounded-[20px] border p-4 flex flex-col gap-3 shadow-2xl"
+            className="w-full max-w-[330px] rounded-[20px] border p-4 flex flex-col gap-3 shadow-2xl animate-in zoom-in-95 duration-150"
             style={{ backgroundColor: colors.card, borderColor: colors.border }}
           >
             <div className="flex items-center gap-2.5">

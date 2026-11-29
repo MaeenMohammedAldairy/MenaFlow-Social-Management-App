@@ -168,6 +168,11 @@
   body {
     @apply font-sans antialiased bg-background text-foreground;
   }
+  button:focus-visible,
+  input:focus-visible {
+    outline: 2px solid #35C799;
+    outline-offset: 2px;
+  }
 }
 
 @layer utilities {
