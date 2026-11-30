@@ -14,7 +14,7 @@ access, invitations, member management, or the role guard yet.** Until it is
 requested, the workspace holds exactly one real user (the owner), which is why
 deferring the role guard is safe. Everything under "How to apply" below is what
 to honour *when* the work resumes — and the ordering constraint in
-`docs/audit/menaflow-recommendations-2026-11-22.md` §4.9 still stands: the
+`docs/archive/menaflow-recommendations-2026-11-22.md` §4.9 still stands: the
 central role guard and the `CHECK` constraint on `role` must land before any
 invitation flow, never after.
 
@@ -30,4 +30,4 @@ invitation flow, never after.
 - **No admin action without an audit trail.** Before staff can change settings, add an audit log for privileged operations (role changes, connection changes, deletions, plan changes). Today there is none.
 - **Do not introduce cross-workspace or organization-level concepts** (orgs, teams spanning workspaces, SSO groups). One owner, one workspace, a few members.
 
-**Supersedes:** the previous guidance in `menaflow-single-owner.md` ("MenaFlow is for one business owner… Do not introduce team or member access"), which was deleted on 2026-11-22 because it contradicted both this decision and the code. Context and the full analysis: `docs/audit/menaflow-recommendations-2026-11-22.md` §2, القرار 1.
+**Supersedes:** the previous guidance in `menaflow-single-owner.md` ("MenaFlow is for one business owner… Do not introduce team or member access"), which was deleted on 2026-11-22 because it contradicted both this decision and the code. Context and the full analysis: `docs/archive/menaflow-recommendations-2026-11-22.md` §2, القرار 1.
