@@ -12,11 +12,13 @@
  * extraction and nothing ran again. A read path must not be the trigger for a
  * write; the queue is.
  *
- * So this runs on the auto-queue pass, over the same window of recent messages
- * the screen shows, for the groups the merchant selected. Accepting a pair
- * re-arms the group for extraction inside
- * `decideWhatsAppContentAssociation`, so a link is followed by a re-read of the
- * whole group rather than by a card that stays half-written.
+ * So this runs on the auto-queue pass, for the groups the merchant selected.
+ * The working set is the recent-messages window plus the explicit reply peers
+ * of that window — any peer an explicit reply names, however old — so a reply
+ * to an offer posted more than sixty messages ago is still seen. Accepting a
+ * pair re-arms the group for extraction inside `decideWhatsAppContentAssociation`,
+ * so a link is followed by a re-read of the whole group rather than by a card
+ * that stays half-written.
  */
 
 import { and, asc, desc, eq, gt, or } from "drizzle-orm";
@@ -29,6 +31,7 @@ import {
 import { autoAcceptWhatsAppSuggestions } from "./whatsapp-content-associations.ts";
 import {
   countWhatsAppMediaByMessage,
+  loadExplicitReplyPeerRows,
   toWhatsAppSuggestionMessage,
 } from "./whatsapp-association-context.ts";
 import { logger } from "./logger.ts";
@@ -128,20 +131,31 @@ export async function autoAcceptWhatsAppAssociationsForWorkspace(
         ))
         .orderBy(desc(menaWhatsAppMessages.messageTimestamp))
         .limit(WHATSAPP_ASSOCIATION_AUTO_ACCEPT_WINDOW);
-      if (rows.length < 2) continue;
-      const mediaCounts = await countWhatsAppMediaByMessage(
+      // The recency window picks the working set; an explicit reply to (or from)
+      // an older message is still a fact about the conversation, so the reply
+      // peers inside the group are read regardless of age — exactly what the
+      // extraction gate does for its anchor. Peer rows carry their own media
+      // counts; only the window rows are counted here.
+      const windowIds = new Set(rows.map((row) => row.id));
+      const windowCounts = await countWhatsAppMediaByMessage(
         workspaceId,
         selection.instanceName,
         groupId,
         rows.map((row) => row.id),
       );
-      const messages = rows.map((message) => toWhatsAppSuggestionMessage(
+      const windowMessages = rows.map((message) => toWhatsAppSuggestionMessage(
         {
           ...message,
           groupJid: message.groupJid ?? null,
         },
-        mediaCounts.get(message.id) ?? 0,
+        windowCounts.get(message.id) ?? 0,
       ));
+      const peerMessages = (await loadExplicitReplyPeerRows(
+        { workspaceId, instanceName: selection.instanceName, groupId },
+        rows,
+      )).filter((peer) => !windowIds.has(peer.id));
+      const messages = [...windowMessages, ...peerMessages];
+      if (messages.length < 2) continue;
       const accepted = await autoAcceptWhatsAppSuggestions({
         workspaceId,
         instanceName: selection.instanceName,

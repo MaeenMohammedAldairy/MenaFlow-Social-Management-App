@@ -94,6 +94,69 @@ export function toWhatsAppSuggestionMessage(
   };
 }
 
+/**
+ * Explicit reply peers (either side of an explicit reply edge) regardless of
+ * age. The gate already reads single-anchor peers inline; this is the same
+ * union for a batched pass (auto-accept's window picks recent messages, then
+ * asks for any peer that an explicit reply names, however old it is).
+ *
+ * The caller merges this with its window rows (dedupe by id). Bounded so a
+ * viral reply cannot turn one pass into a full table scan.
+ */
+export async function loadExplicitReplyPeerRows(
+  scope: { workspaceId: string; instanceName: string; groupId: string },
+  seedMessages: readonly { remoteMessageId: string; replyToRemoteId: string | null }[],
+): Promise<WhatsAppSuggestionMessage[]> {
+  const referencedParentIds = [...new Set(seedMessages.flatMap((message) =>
+    message.replyToRemoteId ? [message.replyToRemoteId] : [],
+  ))];
+  const referencedLocalIds = [...new Set(seedMessages.map((message) => message.remoteMessageId))];
+  if (referencedParentIds.length === 0 && referencedLocalIds.length === 0) return [];
+  const rows = await db
+    .select({
+      id: menaWhatsAppMessages.id,
+      workspaceId: menaWhatsAppMessages.workspaceId,
+      instanceName: menaWhatsAppMessages.instanceName,
+      groupId: menaWhatsAppMessages.groupId,
+      groupJid: menaWhatsAppMessages.groupJid,
+      remoteMessageId: menaWhatsAppMessages.remoteMessageId,
+      senderId: menaWhatsAppMessages.senderId,
+      textBody: menaWhatsAppMessages.textBody,
+      caption: menaWhatsAppMessages.caption,
+      mediaAvailable: menaWhatsAppMessages.mediaAvailable,
+      mediaGroupId: menaWhatsAppMessages.mediaGroupId,
+      mediaGroupSource: menaWhatsAppMessages.mediaGroupSource,
+      messageTimestamp: menaWhatsAppMessages.messageTimestamp,
+      createdAt: menaWhatsAppMessages.createdAt,
+      replyToRemoteId: menaWhatsAppMessages.replyToRemoteId,
+    })
+    .from(menaWhatsAppMessages)
+    .where(and(
+      eq(menaWhatsAppMessages.workspaceId, scope.workspaceId),
+      eq(menaWhatsAppMessages.instanceName, scope.instanceName),
+      eq(menaWhatsAppMessages.groupId, scope.groupId),
+      eq(menaWhatsAppMessages.messageStatus, "received"),
+      or(
+        ...(referencedParentIds.length > 0
+          ? [inArray(menaWhatsAppMessages.remoteMessageId, referencedParentIds)]
+          : []),
+        ...(referencedLocalIds.length > 0
+          ? [inArray(menaWhatsAppMessages.replyToRemoteId, referencedLocalIds)]
+          : []),
+      ),
+    ))
+    .orderBy(asc(menaWhatsAppMessages.messageTimestamp))
+    .limit(500);
+  if (rows.length === 0) return [];
+  const mediaCounts = await countWhatsAppMediaByMessage(
+    scope.workspaceId,
+    scope.instanceName,
+    scope.groupId,
+    rows.map((row) => row.id),
+  );
+  return rows.map((row) => toWhatsAppSuggestionMessage(row, mediaCounts.get(row.id) ?? 0));
+}
+
 export type AssociationAnchor = {
   id: string;
   workspaceId: string;

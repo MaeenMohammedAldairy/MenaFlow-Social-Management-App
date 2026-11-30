@@ -53,9 +53,11 @@ mock.module("@workspace/db", { namedExports: {
   menaWhatsAppMessages: messages,
   menaWhatsAppMessageMedia: media,
 } });
+const capturedMessages = [];
 mock.module("./whatsapp-content-associations.ts", { namedExports: {
-  autoAcceptWhatsAppSuggestions: async ({ workspaceId, groupId }) => {
+  autoAcceptWhatsAppSuggestions: async ({ workspaceId, groupId, messages }) => {
     visited.push(`${workspaceId}:${groupId}`);
+    capturedMessages.push({ workspaceId, groupId, ids: (messages ?? []).map((message) => message.id) });
     return { acceptedCount: 0, messageIds: [] };
   },
 } });
@@ -132,4 +134,37 @@ test("a large selected community rotates through children without starvation", a
   const before = visited.length;
   for (let i = 0; i < 3; i++) await autoAcceptWhatsAppAssociationsForWorkspace(workspaceId);
   assert.equal(new Set(visited.slice(before)).size, 45);
+});
+
+test("an explicit reply to a message older than the recency window is still surfaced to the pairer", async () => {
+  const workspaceId = "workspace-p5";
+  const groupId = "group-p5";
+  rows.groups.push({ id: groupId, workspaceId, instanceName: "instance", parentGroupId: null });
+  rows.selections.push({ id: "s-p5", workspaceId, instanceName: "instance", groupId, selected: true });
+  rows.messages.push({
+    id: "offer-ancient", workspaceId, instanceName: "instance", groupId,
+    remoteMessageId: "remote-ancient", replyToRemoteId: null, senderId: "seller",
+    messageStatus: "received", messageTimestamp: new Date("2026-01-01T00:00:00Z"), createdAt: new Date("2026-01-01T00:00:00Z"),
+    textBody: "ساعة NAVIFORCE بسعر 250 ريال", caption: null, mediaAvailable: false,
+  });
+  for (let i = 0; i < 65; i++) {
+    rows.messages.push({
+      id: `filler-${i}`, workspaceId, instanceName: "instance", groupId,
+      remoteMessageId: `remote-filler-${i}`, replyToRemoteId: null, senderId: "seller-2",
+      messageStatus: "received", messageTimestamp: new Date(Date.now() - (65 - i) * 60_000), createdAt: new Date(Date.now() - (65 - i) * 60_000),
+      textBody: `filler ${i}`, caption: null, mediaAvailable: false,
+    });
+  }
+  rows.messages.push({
+    id: "reply-recent", workspaceId, instanceName: "instance", groupId,
+    remoteMessageId: "remote-reply-recent", replyToRemoteId: "remote-ancient", senderId: "customer",
+    messageStatus: "received", messageTimestamp: new Date(), createdAt: new Date(),
+    textBody: "أكدي التوصيل مجاني؟", caption: null, mediaAvailable: false,
+  });
+  capturedMessages.length = 0;
+  await autoAcceptWhatsAppAssociationsForWorkspace(workspaceId);
+  const pass = capturedMessages.find((entry) => entry.groupId === groupId);
+  assert.ok(pass, "expected the pass to run for group-p5");
+  assert.ok(pass.ids.includes("reply-recent"), "the window member must be passed");
+  assert.ok(pass.ids.includes("offer-ancient"), "the replied-to offer outside the recency window must be surfaced as a peer");
 });
