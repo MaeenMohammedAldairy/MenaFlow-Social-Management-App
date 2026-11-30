@@ -54,6 +54,8 @@ export type InboundDiagnosticIssue = DiagnosticIssue;
 /** The "all" tab is a client-side union; the wire only knows the two platforms. */
 export type InboxPlatform = "all" | MetaInboxPlatform | "whatsapp";
 
+export { metaInboxAwaitingReply } from "./inbox-awaiting";
+
 export function metaInboxPersonId(item: MetaInboxItem): string {
   return (
     item.actorId ||

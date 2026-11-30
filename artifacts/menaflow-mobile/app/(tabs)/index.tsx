@@ -61,7 +61,11 @@ import {
   getActivityPostStatusTone,
   getActivityPostTitle,
 } from "@/lib/activity-formatting";
-import { getMetaInbox, metaInboxPersonId } from "@/lib/meta-inbox-api";
+import {
+  getMetaInbox,
+  metaInboxAwaitingReply,
+  metaInboxPersonId,
+} from "@/lib/meta-inbox-api";
 import { getOrderSummary } from "@/lib/orders-api";
 import { getProductCatalog } from "@/lib/product-catalog-api";
 import { mediaUrlForApp, postMediaType } from "@/lib/content-utils";
@@ -703,6 +707,11 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
           (post) => post.status === "failed",
         ).length;
         const draftOrders = orderSummaryQuery.data?.draft ?? 0;
+        // Same helper the inbox uses, so this number and the inbox slice can
+        // never disagree.
+        const awaitingReplies = inboxQuery.data
+          ? inboxQuery.data.items.filter(metaInboxAwaitingReply).length
+          : 0;
         const scheduledCount = posts.filter(
           (post) => post.status === "scheduled",
         ).length;
@@ -733,6 +742,16 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
                     pathname: "/(tabs)/content",
                     params: { status: "failed" },
                   } as never),
+              }
+            : null,
+          awaitingReplies > 0
+            ? {
+                key: "replies",
+                icon: "message-circle" as const,
+                label: "رسائل وتعليقات بانتظار رد",
+                count: awaitingReplies,
+                tone: "primary" as const,
+                onPress: () => router.push("/(tabs)/inbox" as never),
               }
             : null,
           draftOrders > 0

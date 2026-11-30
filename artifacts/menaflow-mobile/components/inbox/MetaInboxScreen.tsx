@@ -35,6 +35,7 @@ import {
 import { formatArabicDateTime, formatArabicNumber } from "@/lib/formatting";
 import {
   getMetaInbox,
+  metaInboxAwaitingReply as awaitingReply,
   metaInboxPersonId,
   type InboxPlatform,
   type MetaInboxItem,
@@ -47,10 +48,11 @@ import {
   type WhatsAppDirectConversation,
 } from "@/lib/whatsapp-direct-inbox-api";
 
-type InboxFilter = "all" | MetaInboxKind;
+type InboxFilter = "all" | MetaInboxKind | "awaiting";
 
 const filters: Array<{ key: InboxFilter; label: string }> = [
   { key: "all", label: "كل الأنواع" },
+  { key: "awaiting", label: "بانتظار رد" },
   { key: "message", label: "الرسائل" },
   { key: "comment", label: "التعليقات" },
 ];
@@ -215,7 +217,9 @@ function MetaInboxContent({ userId }: { userId: string | null }) {
   const filteredItems =
     loadedItems.filter((item) => {
       if (platform !== "all" && item.platform !== platform) return false;
-      return filter === "all" || item.kind === filter;
+      if (filter === "all") return true;
+      if (filter === "awaiting") return awaitingReply(item);
+      return item.kind === filter;
     }) ?? [];
   const normalizedSearch = search.trim().toLocaleLowerCase();
   const visibleItems = normalizedSearch
@@ -230,7 +234,7 @@ function MetaInboxContent({ userId }: { userId: string | null }) {
     : filteredItems;
   const groups = groupInboxItems(visibleItems);
   const visibleWhatsAppConversations =
-    showsWhatsApp && filter !== "comment"
+    showsWhatsApp && filter !== "comment" && filter !== "awaiting"
       ? whatsappConversations.filter((conversation) =>
           normalizedSearch
             ? [
@@ -264,13 +268,18 @@ function MetaInboxContent({ userId }: { userId: string | null }) {
   };
   const [filtersOpen, setFiltersOpen] = useState(false);
   const filterCounts = filters.reduce<Record<string, number>>((counts, option) => {
+    const platformItems = loadedItems.filter(
+      (item) => platform === "all" || item.platform === platform,
+    );
+    const metaCount =
+      option.key === "all"
+        ? platformItems.length
+        : option.key === "awaiting"
+          ? platformItems.filter(awaitingReply).length
+          : platformItems.filter((item) => item.kind === option.key).length;
     counts[option.key] =
-      loadedItems.filter(
-        (item) =>
-          (platform === "all" || item.platform === platform) &&
-          (option.key === "all" || item.kind === option.key),
-      ).length +
-      (showsWhatsApp && option.key !== "comment"
+      metaCount +
+      (showsWhatsApp && option.key !== "comment" && option.key !== "awaiting"
         ? whatsappConversations.length
         : 0);
     return counts;
@@ -617,16 +626,20 @@ function MetaInboxContent({ userId }: { userId: string | null }) {
       ) : rows.length === 0 &&
       (inbox.isError || (platform === "all" && whatsappInbox.isError)) ? null : rows.length === 0 ? (
         <EmptyState
-          icon="message-square"
+          icon={filter === "awaiting" ? "check-check" : "message-square"}
           title={
             search
               ? "لا توجد نتائج"
-              : "لا توجد محادثات بعد"
+              : filter === "awaiting"
+                ? "لا شيء بانتظار ردك"
+                : "لا توجد محادثات بعد"
           }
           body={
             search
               ? "جرّب البحث باسم مختلف أو جزء من نص الرسالة."
-              : "ستظهر هنا الرسائل والتعليقات الواردة إلى حساباتك المتصلة."
+              : filter === "awaiting"
+                ? "كل الرسائل والتعليقات الواردة حصلت على رد. لا حاجة لفعل شيء الآن."
+                : "ستظهر هنا الرسائل والتعليقات الواردة إلى حساباتك المتصلة."
           }
         />
       ) : null}
