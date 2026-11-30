@@ -961,6 +961,178 @@ function PublishSheet({
 /*  Detail sheet — "التفاصيل": open the post, edit, retry, delete      */
 /* ------------------------------------------------------------------ */
 
+function FilterSheet({
+  colors,
+  resultCount,
+  platform,
+  source,
+  sort,
+  onPlatform,
+  onSource,
+  onSort,
+  onReset,
+  onClose,
+}: {
+  colors: Colors;
+  resultCount: number;
+  platform: "all" | V2Channel;
+  source: "all" | "whatsapp" | "manual";
+  sort: "priority" | "newest";
+  onPlatform: (next: "all" | V2Channel) => void;
+  onSource: (next: "all" | "whatsapp" | "manual") => void;
+  onSort: (next: "priority" | "newest") => void;
+  onReset: () => void;
+  onClose: () => void;
+}) {
+  const panelRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(panelRef);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  const row = (label: string, children: React.ReactNode) => (
+    <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+      <span style={{ fontSize: 12, fontWeight: 800, color: colors.mutedForeground }}>{label}</span>
+      <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>{children}</div>
+    </div>
+  );
+
+  const chip = (isActive: boolean, label: string, onClick: () => void, icon?: React.ReactNode) => (
+    <button
+      key={label}
+      type="button"
+      onClick={onClick}
+      aria-pressed={isActive}
+      className="mf-tap"
+      style={{
+        minHeight: 44,
+        borderRadius: 999,
+        border: `1px solid ${isActive ? colors.primary : colors.controlBorder}`,
+        background: isActive ? colors.accent : colors.card,
+        color: isActive ? colors.accentForeground : colors.secondaryForeground,
+        fontFamily: "inherit",
+        fontSize: 12.5,
+        fontWeight: 800,
+        padding: "0 13px",
+        cursor: "pointer",
+        whiteSpace: "nowrap",
+        display: "inline-flex",
+        alignItems: "center",
+        gap: 6,
+      }}
+    >
+      {icon}
+      {label}
+    </button>
+  );
+
+  return (
+    <div
+      style={{
+        position: "absolute",
+        inset: 0,
+        zIndex: 60,
+        background: "rgba(6,16,26,.46)",
+        display: "flex",
+        alignItems: "flex-end",
+        justifyContent: "center",
+      }}
+      onClick={onClose}
+    >
+      <div
+        ref={panelRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="filter-title"
+        tabIndex={-1}
+        onClick={(event) => event.stopPropagation()}
+        style={{
+          width: "100%",
+          background: colors.card,
+          borderRadius: "22px 22px 0 0",
+          padding: "16px 16px 18px",
+          display: "flex",
+          flexDirection: "column",
+          gap: 16,
+          boxShadow: "0 -12px 40px rgba(0,0,0,.25)",
+        }}
+      >
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <h3 id="filter-title" style={{ margin: 0, fontSize: 16, fontWeight: 800, color: colors.foreground }}>
+            تصفية المنشورات
+          </h3>
+          <span style={{ flex: 1 }} />
+          <IconButton label="إغلاق" onClick={onClose} colors={colors}>
+            <X size={17} />
+          </IconButton>
+        </div>
+
+        {row(
+          "المنصة",
+          <>
+            {chip(platform === "all", "كل المنصات", () => onPlatform("all"))}
+            {chip(
+              platform === "facebook",
+              "فيسبوك",
+              () => onPlatform("facebook"),
+              <PlatformIcon platform="facebook" size={13} />,
+            )}
+            {chip(
+              platform === "instagram",
+              "إنستغرام",
+              () => onPlatform("instagram"),
+              <PlatformIcon platform="instagram" size={13} />,
+            )}
+          </>,
+        )}
+
+        {row(
+          "المصدر",
+          <>
+            {chip(source === "all", "كل المصادر", () => onSource("all"))}
+            {chip(source === "whatsapp", "واتساب", () => onSource("whatsapp"), <PlatformIcon platform="whatsapp" size={13} />)}
+            {chip(source === "manual", "إنشاء يدوي", () => onSource("manual"))}
+          </>,
+        )}
+
+        {row(
+          "الترتيب",
+          <>
+            {chip(sort === "priority", "الأولوية", () => onSort("priority"))}
+            {chip(sort === "newest", "الأحدث", () => onSort("newest"))}
+          </>,
+        )}
+
+        <div style={{ display: "flex", gap: 8 }}>
+          <div style={{ flex: 1 }}>
+            <PrimaryButton
+              label={
+                resultCount === 0
+                  ? "لا نتائج — امسح التصفية"
+                  : `اعرض ${pluralArabic(resultCount, {
+                      one: "منشوراً واحداً",
+                      two: "منشورين",
+                      few: "منشورات",
+                      many: "منشوراً",
+                    })}`
+              }
+              onClick={onClose}
+              colors={colors}
+              icon={<CheckCheck size={16} />}
+            />
+          </div>
+          <SecondaryButton label="مسح التصفية" onClick={onReset} colors={colors} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function DetailSheet({
   post,
   colors,
@@ -1033,7 +1205,16 @@ function DetailSheet({
           </IconButton>
         </header>
 
-        <div style={{ padding: "0 16px", display: "flex", gap: 7, overflowX: "auto" }}>
+        <div
+          style={{
+            padding: "0 16px",
+            display: "flex",
+            gap: 7,
+            overflowX: "auto",
+            scrollbarWidth: "none",
+            scrollSnapType: "x proximity",
+          }}
+        >
           {post.channels.map((channel) => {
             const active = tab === channel;
             return (
@@ -1780,6 +1961,8 @@ export default function ContentPostsScreenV2Preview() {
   const [deleteTarget, setDeleteTarget] = useState<V2Post | null>(null);
 
   const [toast, setToast] = useState<ToastState | null>(null);
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [notesOpen, setNotesOpen] = useState(false);
   const [publishingId, setPublishingId] = useState<string | null>(null);
   /** review card waiting for the publish animation before the queue moves on */
   const pendingAdvance = useRef<{ postId: string; finished: boolean } | null>(null);
@@ -1814,6 +1997,9 @@ export default function ContentPostsScreenV2Preview() {
     },
     [],
   );
+
+  const activeFilters =
+    (platform !== "all" ? 1 : 0) + (source !== "all" ? 1 : 0) + (sort !== "priority" ? 1 : 0);
 
   const counts = useMemo(() => {
     const next: Record<QueueTab, number> = {
@@ -2080,6 +2266,11 @@ export default function ContentPostsScreenV2Preview() {
           outline-offset: 2px;
         }
         .mf-tap { transition: filter .15s ease, transform .1s ease, background .15s ease, border-color .15s ease; }
+        .mf-rail { scrollbar-width: none; -ms-overflow-style: none; }
+        .mf-rail::-webkit-scrollbar { display: none; }
+        @media (max-width: 600px) {
+          .mf-rail { mask-image: linear-gradient(to left, #000 0, #000 calc(100% - 18px), transparent 100%); }
+        }
         .mf-tap:hover { filter: brightness(1.05); }
         .mf-tap:active { transform: scale(.98); }
         .mf-search::placeholder { color: ${colors.mutedForeground}; opacity: 1; }
@@ -2088,12 +2279,29 @@ export default function ContentPostsScreenV2Preview() {
           .mf-tap { transition: none; }
           .mf-tap:active { transform: none; }
         }
-        @media (max-width: 470px) {
-          .mf-stage { padding: 12px !important; }
+        @media (max-width: 900px) {
           .mf-notes { display: none !important; }
+          .mf-notes[data-open="true"] { display: flex !important; width: 100% !important; }
+          .mf-notes-toggle { display: inline-flex !important; }
+        }
+        @media (max-width: 600px) {
+          /* on a real phone the mockup should be the app, not a framed canvas */
+          .mf-stage { padding: 0 !important; gap: 0 !important; }
+          .mf-phone {
+            width: 100% !important;
+            max-width: none !important;
+            height: auto !important;
+            min-height: calc(100dvh - 62px) !important;
+            border: none !important;
+            border-radius: 0 !important;
+            box-shadow: none !important;
+          }
+          .mf-appbar { padding: 10px 12px 0 !important; gap: 8px !important; }
+          .mf-notes-toggle { display: none !important; }
         }`}</style>
 
       <header
+        className="mf-demo-header"
         style={{
           position: "sticky",
           top: 0,
@@ -2107,11 +2315,16 @@ export default function ContentPostsScreenV2Preview() {
           flexWrap: "wrap",
         }}
       >
+        <style>{`@media (max-width: 600px) {
+          .mf-demo-header { padding: 8px 12px !important; }
+          .mf-demo-header h1 { font-size: 14px !important; }
+          .mf-demo-sub { display: none !important; }
+        }`}</style>
         <div style={{ flex: 1, minWidth: 240 }}>
           <h1 style={{ margin: 0, fontSize: 18, fontWeight: 800, color: colors.foreground }}>
             MenaFlow — المنشورات v2
           </h1>
-          <p style={{ margin: "2px 0 0", fontSize: 12.5, color: colors.mutedForeground }}>
+          <p className="mf-demo-sub" style={{ margin: "2px 0 0", fontSize: 12.5, color: colors.mutedForeground }}>
             طابور قرارات: «راجع التالي» + فحص مسبق قبل النشر + إعادة محاولة للقناة الفاشلة فقط.
           </p>
         </div>
@@ -2140,6 +2353,7 @@ export default function ContentPostsScreenV2Preview() {
       <div
         className="mf-stage"
         style={{
+          position: "relative",
           display: "flex",
           gap: 26,
           padding: 26,
@@ -2149,6 +2363,7 @@ export default function ContentPostsScreenV2Preview() {
         }}
       >
         <div
+          className="mf-phone"
           style={{
             width: 430,
             maxWidth: "100%",
@@ -2166,6 +2381,7 @@ export default function ContentPostsScreenV2Preview() {
         >
           {/* App bar */}
           <div
+            className="mf-appbar"
             style={{
               padding: "16px 16px 10px",
               display: "flex",
@@ -2314,198 +2530,153 @@ export default function ContentPostsScreenV2Preview() {
             </button>
           </div>
 
-          {/* Tabs */}
-          <div
-            role="tablist"
-            aria-label="تصفية المنشورات"
-            style={{
-              display: "flex",
-              gap: 6,
-              padding: "0 16px 10px",
-              overflowX: "auto",
-              background: colors.background,
-            }}
-          >
-            {DECISION_TABS.map((item) => {
-              const active = tab === item;
-              const urgent = item === "decision" && counts.decision > 0;
-              return (
-                <button
-                  key={item}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => setTab(item)}
-                  className="mf-tap"
-                  style={{
-                    minHeight: 44,
-                    borderRadius: 12,
-                    border: active ? "none" : `1px solid ${colors.controlBorder}`,
-                    background: active ? colors.primary : colors.card,
-                    color: active ? colors.primaryForeground : colors.secondaryForeground,
-                    fontFamily: "inherit",
-                    fontSize: 12.5,
-                    fontWeight: 800,
-                    padding: "0 12px",
-                    cursor: "pointer",
-                    whiteSpace: "nowrap",
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: 6,
-                  }}
-                >
-                  {TAB_LABEL[item]}
-                  <span
-                    aria-hidden
-                    style={{
-                      background: active
-                        ? colors.primaryForeground
-                        : urgent
-                          ? colors.destructive
-                          : colors.secondary,
-                      color: active
-                        ? colors.primary
-                        : urgent
-                          ? colors.destructiveForeground
-                          : colors.secondaryForeground,
-                      borderRadius: 999,
-                      padding: "1px 7px",
-                      fontSize: 12,
-                      fontWeight: 800,
-                    }}
-                  >
-                    {arNum(counts[item])}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-
-          {/* One filter line, no third layer */}
+          {/* Filters — one rail instead of three stacked rows.
+              Tabs/counts stay visible; platform, source and sort fold into a
+              «تصفية» sheet so the phone keeps a single scrolling line. */}
           <div
             style={{
               display: "flex",
               gap: 6,
-              padding: "0 16px 10px",
-              overflowX: "auto",
-              background: colors.background,
               alignItems: "center",
+              padding: "0 16px 10px",
+              background: colors.background,
             }}
           >
-            {(
-              [
-                { id: "all", label: "كل المنصات" },
-                { id: "facebook", label: "فيسبوك" },
-                { id: "instagram", label: "إنستغرام" },
-              ] as Array<{ id: "all" | V2Channel; label: string }>
-            ).map((chip) => {
-              const active = platform === chip.id;
-              return (
-                <button
-                  key={chip.id}
-                  type="button"
-                  onClick={() => setPlatform(chip.id)}
-                  aria-pressed={active}
-                  className="mf-tap"
-                  style={{
-                    minHeight: 44,
-                    borderRadius: 999,
-                    border: `1px solid ${active ? colors.primary : colors.controlBorder}`,
-                    background: active ? colors.accent : colors.card,
-                    color: active ? colors.accentForeground : colors.secondaryForeground,
-                    fontFamily: "inherit",
-                    fontSize: 12,
-                    fontWeight: 800,
-                    padding: "0 11px",
-                    cursor: "pointer",
-                    whiteSpace: "nowrap",
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: 5,
-                  }}
-                >
-                  {chip.id !== "all" && <ChannelGlyph channel={chip.id} size={11} />}
-                  {chip.label}
-                </button>
-              );
-            })}
-            <span style={{ flex: 1 }} />
-            <button
-              type="button"
-              onClick={() => setSort(sort === "priority" ? "newest" : "priority")}
-              aria-pressed={sort === "newest"}
-              className="mf-tap"
+            <div
+              role="tablist"
+              aria-label="تصفية المنشورات"
+              className="mf-rail"
               style={{
-                minHeight: 44,
-                borderRadius: 999,
-                border: `1px solid ${colors.controlBorder}`,
-                background: colors.card,
-                color: colors.secondaryForeground,
-                fontFamily: "inherit",
-                fontSize: 12,
-                fontWeight: 800,
-                padding: "0 11px",
-                cursor: "pointer",
-                whiteSpace: "nowrap",
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 5,
+                flex: 1,
+                minWidth: 0,
+                display: "flex",
+                gap: 6,
+                overflowX: "auto",
+                scrollbarWidth: "none",
+                scrollSnapType: "x proximity",
               }}
             >
-              <Filter size={11} />
-              {sort === "priority" ? "الأولوية" : "الأحدث"}
-            </button>
-          </div>
+              <div style={{ display: "flex", gap: 6, paddingInline: 2 }}>
+              {DECISION_TABS.map((item) => {
+                const active = tab === item;
+                const urgent = item === "decision" && counts.decision > 0;
+                return (
+                  <button
+                    key={item}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setTab(item)}
+                    className="mf-tap"
+                    style={{
+                      flex: "0 0 auto",
+                      scrollSnapAlign: "start",
+                      minHeight: 44,
+                      borderRadius: 12,
+                      border: active ? "none" : `1px solid ${colors.controlBorder}`,
+                      background: active ? colors.primary : colors.card,
+                      color: active ? colors.primaryForeground : colors.secondaryForeground,
+                      fontFamily: "inherit",
+                      fontSize: 12.5,
+                      fontWeight: 800,
+                      padding: "0 12px",
+                      cursor: "pointer",
+                      whiteSpace: "nowrap",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 6,
+                    }}
+                  >
+                    {TAB_LABEL[item]}
+                    <span
+                      aria-hidden
+                      style={{
+                        background: active
+                          ? colors.primaryForeground
+                          : urgent
+                            ? colors.destructive
+                            : colors.secondary,
+                        color: active
+                          ? colors.primary
+                          : urgent
+                            ? colors.destructiveForeground
+                            : colors.secondaryForeground,
+                        borderRadius: 999,
+                        minWidth: 26,
+                        height: 26,
+                        display: "inline-flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        fontSize: 12.5,
+                        fontWeight: 800,
+                        padding: "0 6px",
+                      }}
+                    >
+                      {arNum(counts[item])}
+                    </span>
+                  </button>
+                );
+              })}
+              </div>
+            </div>
 
-          {/* Source filter — whatsapp is a source, not a channel.
-              The row hides itself when nothing in the demo comes from anywhere
-              else, so the phone keeps one filter line, not three. */}
-          <div
-            style={{
-              display: posts.some((post) => post.sourceType === "whatsapp") ? "flex" : "none",
-              gap: 6,
-              padding: "0 16px 10px",
-              overflowX: "auto",
-              background: colors.background,
-            }}
-          >
-            {(
-              [
-                { id: "all", label: "كل المصادر" },
-                { id: "whatsapp", label: "واتساب" },
-                { id: "manual", label: "إنشاء يدوي" },
-              ] as Array<{ id: "all" | "whatsapp" | "manual"; label: string }>
-            ).map((chip) => {
-              const active = source === chip.id;
-              return (
-                <button
-                  key={chip.id}
-                  type="button"
-                  onClick={() => setSource(chip.id)}
-                  aria-pressed={active}
-                  className="mf-tap"
+            <button
+              type="button"
+              onClick={() => setFilterOpen(true)}
+              aria-label="تصفية المنشورات"
+              aria-expanded={filterOpen}
+              className="mf-tap"
+              style={{
+                position: "relative",
+                flex: "0 0 auto",
+                width: 44,
+                height: 44,
+                borderRadius: 12,
+                border: `1px solid ${
+                  platform !== "all" || source !== "all" || sort !== "priority"
+                    ? colors.primary
+                    : colors.controlBorder
+                }`,
+                background:
+                  platform !== "all" || source !== "all" || sort !== "priority"
+                    ? colors.accent
+                    : colors.card,
+                color:
+                  platform !== "all" || source !== "all" || sort !== "priority"
+                    ? colors.accentForeground
+                    : colors.secondaryForeground,
+                display: "inline-flex",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: 2,
+                cursor: "pointer",
+              }}
+            >
+              <Filter size={16} />
+              {activeFilters > 0 && (
+                <span
+                  aria-hidden
                   style={{
-                    minHeight: 44,
+                    position: "absolute",
+                    top: 3,
+                    insetInlineStart: 3,
+                    minWidth: 15,
+                    height: 15,
+                    padding: "0 3px",
                     borderRadius: 999,
-                    border: `1px solid ${active ? colors.primary : colors.controlBorder}`,
-                    background: active ? colors.accent : colors.card,
-                    color: active ? colors.accentForeground : colors.secondaryForeground,
-                    fontFamily: "inherit",
-                    fontSize: 12,
+                    background: colors.primary,
+                    color: colors.primaryForeground,
+                    fontSize: 9.5,
                     fontWeight: 800,
-                    padding: "0 11px",
-                    cursor: "pointer",
-                    whiteSpace: "nowrap",
                     display: "inline-flex",
                     alignItems: "center",
-                    gap: 5,
+                    justifyContent: "center",
                   }}
                 >
-                  {chip.id === "whatsapp" && <PlatformIcon platform="whatsapp" size={11} />}
-                  {chip.label}
-                </button>
-              );
-            })}
+                  {arNum(activeFilters)}
+                </span>
+              )}
+            </button>
           </div>
 
           {/* List */}
@@ -2734,6 +2905,25 @@ export default function ContentPostsScreenV2Preview() {
             />
           )}
 
+          {filterOpen && (
+            <FilterSheet
+              colors={colors}
+              resultCount={visible.length}
+              platform={platform}
+              source={source}
+              sort={sort}
+              onPlatform={setPlatform}
+              onSource={setSource}
+              onSort={setSort}
+              onReset={() => {
+                setPlatform("all");
+                setSource("all");
+                setSort("priority");
+              }}
+              onClose={() => setFilterOpen(false)}
+            />
+          )}
+
           {schedulePost && (
             <ScheduleSheet
               post={schedulePost}
@@ -2820,6 +3010,7 @@ export default function ContentPostsScreenV2Preview() {
         {/* Notes */}
         <aside
           className="mf-notes"
+          data-open={notesOpen ? "true" : "false"}
           style={{ width: 340, maxWidth: "100%", display: "flex", flexDirection: "column", gap: 12 }}
         >
           <div style={{ background: colors.card, border: `1px solid ${colors.border}`, borderRadius: 18, padding: 16 }}>
@@ -2886,6 +3077,37 @@ export default function ContentPostsScreenV2Preview() {
             بتأكيد صريح (الخادم لا يوفّر استرجاعاً).
           </div>
         </aside>
+
+        {/* Notes are hidden below 900px; this is the only way back to them.
+            Absolute inside the stage, so it can never float over the phone. */}
+        <button
+          type="button"
+          className="mf-notes-toggle"
+          aria-expanded={notesOpen}
+          onClick={() => setNotesOpen((open) => !open)}
+          style={{
+            display: "none",
+            position: "absolute",
+            top: 12,
+            insetInlineStart: 12,
+            zIndex: 5,
+            width: 44,
+            height: 44,
+            borderRadius: 12,
+            border: `1px solid ${colors.controlBorder}`,
+            background: colors.card,
+            color: colors.foreground,
+            alignItems: "center",
+            justifyContent: "center",
+            cursor: "pointer",
+            boxShadow: "0 4px 14px rgba(10,37,64,.14)",
+          }}
+        >
+          {notesOpen ? <X size={17} /> : <ListChecks size={17} />}
+          <span style={{ position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0 0 0 0)" }}>
+            {notesOpen ? "إخفاء الملاحظات" : "عرض ملاحظات التصميم"}
+          </span>
+        </button>
       </div>
     </div>
   );
