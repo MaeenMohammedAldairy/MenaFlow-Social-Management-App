@@ -22,6 +22,7 @@ import {
   Layers,
   ListChecks,
   Loader2,
+  MoreHorizontal,
   Moon,
   Pencil,
   Play,
@@ -84,6 +85,14 @@ interface ToastState {
   actionLabel?: string;
   onAction?: () => void;
 }
+
+
+/**
+ * Counters only. Cairo's ٥ is nearly a closed ring at small bold sizes and
+ * reads as ٠, so a decision count must not be set in Arabic-Indic digits.
+ * Tabular figures keep the width stable while the number changes.
+ */
+const counter = (value: number) => String(value);
 
 const DECISION_TABS: QueueTab[] = ["decision", "scheduled", "published", "drafts", "all"];
 
@@ -669,26 +678,52 @@ function PostCard({
             icon={action.icon}
           />
         )}
-        <SecondaryButton
-          label="التفاصيل"
+        {/* Details is a secondary inspection, not a second decision: a quiet
+            44px icon keeps the row's visual weight on the one real action. */}
+        <button
+          type="button"
           onClick={onOpen}
-          colors={colors}
-          icon={<ChevronLeft size={15} />}
-        />
+          aria-label={`تفاصيل المنشور: ${post.title}`}
+          title="التفاصيل"
+          className="mf-tap"
+          style={{
+            width: 44,
+            height: 44,
+            flexShrink: 0,
+            borderRadius: 12,
+            border: `1px solid ${colors.controlBorder}`,
+            background: colors.card,
+            color: colors.secondaryForeground,
+            display: "inline-flex",
+            alignItems: "center",
+            justifyContent: "center",
+            cursor: "pointer",
+            marginInlineStart: "auto",
+          }}
+        >
+          <MoreHorizontal size={18} />
+        </button>
       </div>
     </article>
   );
 }
 
 function primaryAction(post: V2Post): { label: string; icon: React.ReactNode } | null {
+  // Answer "إلى أين سيُنشر؟" on the button itself — the owner should not have
+  // to open a sheet to learn the destination.
+  const ready = post.channels.filter(
+    (channel) => post.results[channel]?.status !== "published",
+  );
+  const channels =
+    ready.length > 0 ? ` · ${ready.map((channel) => CHANNEL_LABEL[channel]).join(" و")}` : "";
   switch (post.status) {
     case "review":
-      return { label: "راجع واعتمد", icon: <ListChecks size={16} /> };
+      return { label: `راجع واعتمد${channels}`, icon: <ListChecks size={16} /> };
     case "failed":
       return { label: "أصلح وأعد المحاولة", icon: <RotateCcw size={16} /> };
     case "approved":
     case "scheduled":
-      return { label: "نشر الآن", icon: <Send size={16} /> };
+      return { label: `نشر الآن${channels}`, icon: <Send size={16} /> };
     case "draft":
       return { label: "أكمل التجهيز", icon: <Pencil size={16} /> };
     case "published":
@@ -2444,7 +2479,7 @@ export default function ContentPostsScreenV2Preview() {
                   })}
                   {" · "}
                   {counts.decision > 0
-                    ? `${arNum(counts.decision)} بانتظار قرارك`
+                    ? `${counter(counts.decision)} بانتظار قرارك`
                     : "لا قرارات معلّقة"}
                 </span>
               </div>
@@ -2519,6 +2554,75 @@ export default function ContentPostsScreenV2Preview() {
               </div>
             )}
 
+            {/* Workload at a glance: how many decisions are *review* vs *broken*.
+                One number ("5") hides the difference between "approve" and
+                "fix", which are different jobs. */}
+            {counts.decision > 0 && (
+              <div style={{ display: "flex", gap: 6 }}>
+                {(
+                  [
+                    {
+                      key: "review",
+                      label: "مراجعة",
+                      value: posts.filter(
+                        (post) => post.status === "review" && TAB_STATUSES.decision.includes(post.status),
+                      ).length,
+                      color: colors.accentForeground,
+                      soft: colors.accent,
+                    },
+                    {
+                      key: "failed",
+                      label: "تحتاج إصلاحاً",
+                      value: posts.filter((post) => post.status === "failed").length,
+                      color: colors.destructive,
+                      soft: colors.destructiveSoft,
+                    },
+                  ] as const
+                ).map((item) =>
+                  item.value === 0 ? null : (
+                    <button
+                      key={item.key}
+                      type="button"
+                      onClick={() => {
+                        setTab("decision");
+                        setPlatform("all");
+                        setSource("all");
+                      }}
+                      className="mf-tap"
+                      style={{
+                        flex: 1,
+                        minHeight: 44,
+                        borderRadius: 12,
+                        /* the fill alone is too close to the page background,
+                           and controlBorder drops under 3:1 on these tints —
+                           the tone colour is the only boundary that passes */
+                        border: `1px solid ${item.color}`,
+                        background: item.soft,
+                        color: item.color,
+                        fontFamily: "inherit",
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 8,
+                        padding: "0 12px",
+                        cursor: "pointer",
+                      }}
+                    >
+                      <span
+                        style={{
+                          fontSize: 16,
+                          fontWeight: 800,
+                          fontVariantNumeric: "tabular-nums",
+                        }}
+                      >
+                        {counter(item.value)}
+                      </span>
+                      <span style={{ fontSize: 12, fontWeight: 700 }}>{item.label}</span>
+                    </button>
+                  ),
+                )}
+              </div>
+            )}
+
             {/* The one action that defines the screen */}
             <button
               ref={nextButtonRef}
@@ -2552,17 +2656,18 @@ export default function ContentPostsScreenV2Preview() {
                   background: counts.decision > 0 ? colors.primaryForeground : colors.secondary,
                   color: counts.decision > 0 ? colors.primary : colors.mutedForeground,
                   borderRadius: 999,
-                  minWidth: 26,
+                  minWidth: 28,
                   height: 26,
                   display: "inline-flex",
                   alignItems: "center",
                   justifyContent: "center",
-                  fontSize: 12.5,
+                  fontSize: 14,
                   fontWeight: 800,
+                  fontVariantNumeric: "tabular-nums",
                   padding: "0 6px",
                 }}
               >
-                {arNum(counts.decision)}
+                {counter(counts.decision)}
               </span>
             </button>
           </div>
@@ -2639,17 +2744,18 @@ export default function ContentPostsScreenV2Preview() {
                             ? colors.destructiveForeground
                             : colors.secondaryForeground,
                         borderRadius: 999,
-                        minWidth: 26,
+                        minWidth: 28,
                         height: 26,
                         display: "inline-flex",
                         alignItems: "center",
                         justifyContent: "center",
-                        fontSize: 12.5,
+                        fontSize: 14,
                         fontWeight: 800,
+                        fontVariantNumeric: "tabular-nums",
                         padding: "0 6px",
                       }}
                     >
-                      {arNum(counts[item])}
+                      {counter(counts[item])}
                     </span>
                   </button>
                 );
