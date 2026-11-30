@@ -8,6 +8,8 @@ import {
   menaWhatsAppGroupSelections,
   menaWhatsAppMessages,
   menaWhatsAppSyncStates,
+  posts,
+  productExtractionSources,
 } from "@workspace/db";
 
 import { Router, type IRouter } from "express";
@@ -68,6 +70,10 @@ router.post("/social/whatsapp/sync-now", requireWorkspace, async (req, res) => {
   if (!ownerId) return;
   const includeHistory = req.body?.includeHistory !== false;
   const requestedHistoryLimit = req.body?.historyLimit;
+  const requestedGroupJid =
+    typeof req.body?.groupJid === "string" && req.body.groupJid.trim()
+      ? req.body.groupJid.trim()
+      : null;
   if (
     includeHistory &&
     requestedHistoryLimit !== undefined &&
@@ -196,12 +202,35 @@ router.post("/social/whatsapp/sync-now", requireWorkspace, async (req, res) => {
     const jidByGroupId = new Map(
       targetJids.map(({ groupId, groupJid }) => [groupId, groupJid]),
     );
-    const syncGroups = syncTargets.flatMap((group) => {
+    const allSyncGroups = syncTargets.flatMap((group) => {
       const groupJid = jidByGroupId.get(group.id);
       return groupJid ? [{ ...group, groupJid }] : [];
     });
-    if (syncGroups.length !== syncTargets.length) {
+    if (allSyncGroups.length !== syncTargets.length) {
       throw new Error("WHATSAPP_GROUP_IDENTITY_JID_MISSING");
+    }
+    const requestedGroupIds = requestedGroupJid
+      ? new Set([
+          ...targetJids
+            .filter(({ groupJid }) => groupJid === requestedGroupJid)
+            .map(({ groupId }) => groupId),
+          ...groups
+            .filter(({ groupJid, groupId }) => groupJid === requestedGroupJid && groupId)
+            .map(({ groupId }) => groupId!),
+        ])
+      : null;
+    const syncGroups = requestedGroupJid
+      ? allSyncGroups.filter(
+          (group) =>
+            group.groupJid === requestedGroupJid ||
+            Boolean(requestedGroupIds?.has(group.id)),
+        )
+      : allSyncGroups;
+    if (requestedGroupJid && syncGroups.length === 0) {
+      res.status(404).json({
+        error: "المجموعة المطلوبة غير موجودة ضمن المجموعات المحددة للمزامنة.",
+      });
+      return;
     }
 
     const syncStartedAt = new Date();
@@ -381,6 +410,7 @@ router.get(
           .select({
             groupId: menaWhatsAppGroupSelections.groupId,
             groupJid: menaWhatsAppGroupSelections.groupJid,
+            productAutoExtract: menaWhatsAppGroupSelections.productAutoExtract,
           })
           .from(menaWhatsAppGroupSelections)
           .where(
@@ -483,6 +513,23 @@ router.get(
               .select({
                 groupJid: menaWhatsAppMessages.groupJid,
                 count: sql<number>`count(*)::int`,
+                actionableCount: sql<number>`count(*) filter (
+                  where (
+                    ${menaWhatsAppMessages.mediaAvailable} = true
+                    or char_length(trim(coalesce(nullif(trim(${menaWhatsAppMessages.textBody}), ''), ${menaWhatsAppMessages.caption}, ''))) >= 15
+                  )
+                  and not exists (
+                    select 1 from ${posts}
+                    where ${posts.workspaceId} = ${workspaceId}
+                      and ${posts.sourceType} = 'whatsapp'
+                      and ${posts.sourceMessageId} = ${menaWhatsAppMessages.id}
+                  )
+                  and not exists (
+                    select 1 from ${productExtractionSources}
+                    where ${productExtractionSources.workspaceId} = ${workspaceId}
+                      and ${productExtractionSources.messageId} = ${menaWhatsAppMessages.id}
+                  )
+                )::int`,
               })
               .from(menaWhatsAppMessages)
               .where(
@@ -500,6 +547,36 @@ router.get(
       const savedMessageCountByGroupJid = new Map(
         savedMessageCounts.map(({ groupJid, count }) => [groupJid, count]),
       );
+      const actionableMessageCountByGroupJid = new Map(
+        savedMessageCounts.map(({ groupJid, actionableCount }) => [
+          groupJid,
+          actionableCount,
+        ]),
+      );
+
+      const productAutoExtractByGroupId = new Map<string, boolean>();
+      for (const selection of selections) {
+        if (selection.groupId) {
+          productAutoExtractByGroupId.set(
+            selection.groupId,
+            Boolean(selection.productAutoExtract),
+          );
+        }
+      }
+      // For communities expanded to child announcement groups, inherit the
+      // parent selection's productAutoExtract preference cleanly.
+      for (const target of selectedGroups) {
+        if (
+          !productAutoExtractByGroupId.has(target.id) &&
+          target.parentGroupId &&
+          productAutoExtractByGroupId.has(target.parentGroupId)
+        ) {
+          productAutoExtractByGroupId.set(
+            target.id,
+            Boolean(productAutoExtractByGroupId.get(target.parentGroupId)),
+          );
+        }
+      }
 
       res.json({
         autoSyncEnabled: connection.autoSyncEnabled,
@@ -514,6 +591,8 @@ router.get(
           states,
           groupJidByGroupId,
           savedMessageCountByGroupJid,
+          actionableMessageCountByGroupJid,
+          productAutoExtractByGroupId,
         }),
       });
     } catch (error) {

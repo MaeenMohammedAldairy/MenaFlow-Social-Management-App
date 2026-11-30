@@ -71,7 +71,14 @@ export function CountryPickerModal({
       onRequestClose={onClose}
     >
       <View style={[styles.modalOverlay, { backgroundColor: colors.overlay }]}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="إغلاق قائمة الدول"
+          onPress={onClose}
+          style={styles.backdropHit}
+        />
         <View
+          accessibilityViewIsModal
           style={[
             styles.countryPickerDialog,
             { backgroundColor: colors.card, borderColor: colors.border },
@@ -183,9 +190,17 @@ export function CountryPickerModal({
 const styles = StyleSheet.create({
   modalOverlay: {
     flex: 1,
+    direction: "rtl",
     justifyContent: "center",
     alignItems: "center",
     padding: 24,
+  },
+  backdropHit: {
+    position: "absolute",
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
   },
   countryPickerDialog: {
     width: "100%",

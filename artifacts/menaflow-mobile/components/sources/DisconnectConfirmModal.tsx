@@ -45,6 +45,14 @@ export function DisconnectConfirmModal({
       }}
     >
       <View style={[styles.modalOverlay, { backgroundColor: colors.overlay }]}>
+        {dialog.status !== "pending" ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="إغلاق نافذة التأكيد"
+            onPress={onClose}
+            style={styles.backdropHit}
+          />
+        ) : null}
         <View
           accessibilityViewIsModal
           style={[
@@ -172,9 +180,17 @@ export function DisconnectConfirmModal({
 const styles = StyleSheet.create({
   modalOverlay: {
     flex: 1,
+    direction: "rtl",
     justifyContent: "center",
     alignItems: "center",
     padding: 24,
+  },
+  backdropHit: {
+    position: "absolute",
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
   },
   whatsappDialog: {
     width: "100%",

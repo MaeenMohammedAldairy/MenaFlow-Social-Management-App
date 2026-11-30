@@ -13,11 +13,28 @@ export {
   WhatsAppSyncStatusPanel,
   type WhatsAppSyncSettingKey,
 } from "./WhatsAppSyncStatusPanel";
-export { WhatsAppGroupMessagesModal } from "./WhatsAppGroupMessagesModal";
+export {
+  WhatsAppConnectionSheet,
+  type WhatsAppConnectionCheckResult,
+} from "./WhatsAppConnectionSheet";
+export {
+  WhatsAppGroupsManagerModal,
+  type ManagedWhatsAppGroupDraft,
+} from "./WhatsAppGroupsManagerModal";
+export {
+  WhatsAppGroupMessagesModal,
+  type GroupMessagesFilter,
+  type GroupMessagesInlineNotice,
+  type GroupMessagesSenderFilter,
+  type SwitchableWhatsAppGroup,
+} from "./WhatsAppGroupMessagesModal";
 export { WhatsAppGroupPickerModal } from "./WhatsAppGroupPickerModal";
 export { WhatsAppSetupModal } from "./WhatsAppSetupModal";
 export {
   WhatsAppPairingModal,
   type WhatsAppInputState,
 } from "./WhatsAppPairingModal";
-export { WhatsAppMessageGroupCard } from "./WhatsAppMessageGroupCard";
+export {
+  WhatsAppMessageGroupCard,
+  type LightboxMediaItem,
+} from "./WhatsAppMessageGroupCard";
