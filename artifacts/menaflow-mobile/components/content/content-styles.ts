@@ -189,7 +189,6 @@ export const styles = StyleSheet.create({
   },
   mediaVideoLabel: { fontSize: 12.5, fontWeight: "700" },
   mediaLabel: { fontSize: 13, fontWeight: "700" },
-  missingMedia: { textAlign: "right", fontSize: 13.5 },
   postBody: { textAlign: "right", fontSize: 14, lineHeight: 22 },
   sourceText: { textAlign: "right", fontSize: 13, lineHeight: 19 },
   postFooter: {
@@ -336,12 +335,6 @@ export const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     gap: 5,
-  },
-  previewCloseAction: {
-    alignSelf: "flex-end",
-    minHeight: 44,
-    justifyContent: "center",
-    paddingHorizontal: 10,
   },
   expandContentButton: {
     alignSelf: "flex-end",
