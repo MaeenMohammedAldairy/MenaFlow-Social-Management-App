@@ -34,7 +34,7 @@ import {
   resolveWhatsAppMediaStorageRoot,
   streamMediaObject,
 } from "../lib/whatsapp-media-storage";
-import { findWhatsAppAssociationSuggestions, WHATSAPP_ASSOCIATION_SUGGESTION_WINDOW_MS } from "../lib/whatsapp-association-suggestions";
+import { findWhatsAppProductBundleSuggestions, WHATSAPP_PRODUCT_BUNDLE_WINDOW_MS, type WhatsAppSuggestionMessage } from "../lib/whatsapp-association-suggestions";
 import {
   getWhatsAppPageAssociations,
   whatsappAssociationPairKey,
@@ -905,8 +905,8 @@ router.get(
           : new Date(message.createdAt);
         const groupId = groupIdByMessage.get(message.id);
         if (!groupId || !message.senderId || !Number.isFinite(timestamp.getTime())) return [];
-        const rangeStart = new Date(timestamp.getTime() - WHATSAPP_ASSOCIATION_SUGGESTION_WINDOW_MS);
-        const rangeEnd = new Date(timestamp.getTime() + WHATSAPP_ASSOCIATION_SUGGESTION_WINDOW_MS);
+        const rangeStart = new Date(timestamp.getTime() - WHATSAPP_PRODUCT_BUNDLE_WINDOW_MS);
+        const rangeEnd = new Date(timestamp.getTime() + WHATSAPP_PRODUCT_BUNDLE_WINDOW_MS);
         const effectiveTimestamp = sql`coalesce(${menaWhatsAppMessages.messageTimestamp}, ${menaWhatsAppMessages.createdAt})`;
         return [and(
           eq(menaWhatsAppMessages.groupId, groupId),
@@ -972,11 +972,11 @@ router.get(
       );
       const suggestionMessagesByGroup = new Map<
         string,
-        Parameters<typeof findWhatsAppAssociationSuggestions>[0]
+        WhatsAppSuggestionMessage[]
       >();
       const appendSuggestionMessage = (
         messageGroupId: string | undefined,
-        suggestionMessage: Parameters<typeof findWhatsAppAssociationSuggestions>[0][number],
+        suggestionMessage: WhatsAppSuggestionMessage,
       ) => {
         if (!messageGroupId) return;
         const groupMessages = suggestionMessagesByGroup.get(messageGroupId) ?? [];
@@ -1030,7 +1030,7 @@ router.get(
       >();
       for (const groupMessages of suggestionMessagesByGroup.values()) {
         for (const [messageId, suggestions] of
-          findWhatsAppAssociationSuggestions(groupMessages)) {
+          findWhatsAppProductBundleSuggestions(groupMessages)) {
           const current = suggestionsByMessage.get(messageId) ?? [];
           current.push(...suggestions.map((suggestion) => ({
             ...suggestion,

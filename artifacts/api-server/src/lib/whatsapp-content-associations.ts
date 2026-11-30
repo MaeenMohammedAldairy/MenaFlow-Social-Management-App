@@ -192,28 +192,6 @@ export async function getWhatsAppContentAssociationDecisions(
   ]));
 }
 
-export async function getWhatsAppContentBundles(
-  scope: AssociationScope,
-  messageIds: string[],
-): Promise<Map<string, { id: string; messageIds: string[] }>> {
-  const rows = await db
-    .select({
-      leftMessageId: menaWhatsAppContentAssociations.leftMessageId,
-      rightMessageId: menaWhatsAppContentAssociations.rightMessageId,
-      decision: menaWhatsAppContentAssociations.decision,
-      contentBundleId: menaWhatsAppContentAssociations.contentBundleId,
-      createdAt: menaWhatsAppContentAssociations.createdAt,
-    })
-    .from(menaWhatsAppContentAssociations)
-    .where(and(
-      eq(menaWhatsAppContentAssociations.workspaceId, scope.workspaceId),
-      eq(menaWhatsAppContentAssociations.instanceName, scope.instanceName),
-      eq(menaWhatsAppContentAssociations.groupId, scope.groupId),
-      eq(menaWhatsAppContentAssociations.decision, "accepted"),
-    ));
-  return groupWhatsAppContentAssociations(messageIds, rows);
-}
-
 /** Load decisions once for every group represented on a page. */
 export async function getWhatsAppPageAssociations(
   scope: { workspaceId: string; instanceName: string },

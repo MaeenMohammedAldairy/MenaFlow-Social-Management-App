@@ -54,6 +54,7 @@ const stubs = {
   "owner-access": `export const requireOwnerId=(req,res)=>req.get('x-owner')?req.get('x-owner'):(res.status(401).json({error:'owner required'}),false); export const requestOwnerId=req=>req.get('x-owner');`,
   "workspace-context": `export const requestWorkspaceId=req=>req.get('x-workspace'); export const requireWorkspace=(req,res,next)=>req.get('x-workspace')?next():res.status(401).json({error:'workspace required'});`,
   "whatsapp-product-extraction": `const x=globalThis.__productRouteFixture; export const queueUnprocessedWhatsAppProductMessages=async(w,id,_intent,onGroups)=>{x.queue.push({w,id}); if(x.queueError)throw Error(x.queueError); onGroups?.([id[0]]); return 1;}; export const whatsappProductBundleMemberIds=async(w,id)=>{x.lookups.push({w,id}); return x.bundle;};`,
+  "whatsapp-product-group": `const x=globalThis.__productRouteFixture; export const resolveProductGroup=async(w,id)=>{x.lookups.push({w,id}); return x.bundle;};`,
   "whatsapp-product-group-request": `const x=globalThis.__productRouteFixture; export const requestWhatsAppProductGroupReview=async(w,ids)=>{x.requests.push({w,ids}); return x.requestResult;};`,
   "whatsapp-product-group-reopen": `export const GROUP_REOPEN_MEMBER_LIMIT=50; export const ACTIVE_GROUP_REPROCESS_STATUSES=["pending","processing","waiting_media","waiting_association"];`,
   "extraction-quota-policy": `export const QUOTA_EXHAUSTED_REASON_PREFIX='quota'; export const estimateExtractionQuota=()=>null;`,

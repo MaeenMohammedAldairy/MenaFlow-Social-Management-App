@@ -23,7 +23,8 @@ import { existingWorkspaceProductMediaIds, selectedReviewMedia } from "../lib/pr
 
 import { requestOwnerId, requireOwnerId } from "../lib/owner-access";
 
-import { queueUnprocessedWhatsAppProductMessages, whatsappProductBundleMemberIds } from "../lib/whatsapp-product-extraction";
+import { queueUnprocessedWhatsAppProductMessages } from "../lib/whatsapp-product-extraction";
+import { resolveProductGroup } from "../lib/whatsapp-product-group.ts";
 import {
   QUOTA_EXHAUSTED_REASON_PREFIX,
   estimateExtractionQuota,
@@ -127,7 +128,7 @@ router.get(
       res.status(400).json({ error: "معرّف الرسالة غير صالح." });
       return;
     }
-    const bundle = sourceMessageId ? await whatsappProductBundleMemberIds(workspaceId, sourceMessageId) : null;
+    const bundle = sourceMessageId ? await resolveProductGroup(workspaceId, sourceMessageId) : null;
     const targetedMembers = bundle && !bundle.conflict ? bundle.memberIds : sourceMessageId ? [sourceMessageId] : [];
     const [targetedSource] = sourceMessageId ? await db
       .select({ groupJid: menaWhatsAppMessages.groupJid })
@@ -993,7 +994,7 @@ router.post(
     }
     // Historical versions can contain members that no longer belong together.
     // Never recombine those histories merely because they share a group key.
-    const bundle = await whatsappProductBundleMemberIds(workspaceId, [...currentMembers][0]);
+    const bundle = await resolveProductGroup(workspaceId, [...currentMembers][0]);
     if (!bundle || bundle.conflict || [...currentMembers].some((id) => !bundle.memberIds.includes(id))) {
       res.status(409).json({ error: "تغيّر ربط مصادر الاقتراح؛ أعد التحليل من بطاقة المجموعة الحالية بعد مراجعة الربط." });
       return;

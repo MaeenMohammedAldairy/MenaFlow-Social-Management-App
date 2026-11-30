@@ -34,6 +34,22 @@
  * testable and the caller decides what to write.
  */
 
+/**
+ * How long an album may sit in `waiting_media` with no media activity at all
+ * before the extraction job stops waiting and reads what survived.
+ *
+ * The provider declares the album's expected count up front; siblings that
+ * never arrive (Evolution breaks, upstream drops them, WhatsApp expires them)
+ * previously parked the job forever: it never failed, never retried, and never
+ * reached a state the merchant could act on. Sealing is deliberately narrow — it
+ * only fires after ten minutes without a single media row being written for the
+ * bundle, and never while any sibling's download is still genuinely in flight —
+ * so a slow-but-alive download is never cut off. When it fires, the merchant
+ * gets the offer they can see (with `media_state = "partial"`) instead of a
+ * silent waiting_media that outlives the offer.
+ */
+export const WHATSAPP_ALBUM_SEAL_AFTER_MS = 10 * 60_000;
+
 /** The subset of a source message the media gate reads. */
 export type MediaGateMessage = {
   id: string;

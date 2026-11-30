@@ -35,3 +35,45 @@ test("group status favors active work, then the newest terminal outcome", async 
   assert.deepEqual(whatsappGroupJobDisplay(["a", "b"], [needsText, job("b", "failed", "x", "03")]), { status: "failed", outcome: null });
   assert.deepEqual(whatsappGroupJobDisplay(["b"], [needsText]), { status: null, outcome: null });
 });
+
+test("fingerprint helpers normalize exactly what the extractor reads", async () => {
+  const { messageTextForExtraction, contentFingerprintForMessages, messageContentFingerprint } =
+    await import("./whatsapp-extraction-coverage.ts");
+  assert.equal(messageTextForExtraction({ textBody: "  سعر 150  ", caption: null }), "سعر 150");
+  assert.equal(messageTextForExtraction({ textBody: null, caption: "  صورة  " }), "صورة");
+  assert.equal(messageTextForExtraction({ textBody: "أ", caption: "أ" }), "أ");
+  assert.equal(messageTextForExtraction({ textBody: "أ", caption: "ب" }), "أ\nب");
+  const fp = contentFingerprintForMessages([
+    { id: "a", text: messageTextForExtraction({ textBody: "نفس النص", caption: null }) },
+    { id: "b", text: messageTextForExtraction({ textBody: null, caption: "أخرى" }) },
+  ]);
+  assert.deepEqual(fp, {
+    a: messageContentFingerprint("نفس النص"),
+    b: messageContentFingerprint("أخرى"),
+  });
+});
+
+test("a stored content fingerprint decides coverage, and a legacy row invalidates nothing", async () => {
+  const { analyzedContentFingerprints, contentFingerprintState, contentFingerprintForMessages } =
+    await import("./whatsapp-extraction-coverage.ts");
+  const current = contentFingerprintForMessages([
+    { id: "a", text: "بسعر 150" },
+    { id: "b", text: "صورة" },
+  ]);
+  // Legacy reading: no fingerprints stored — the member set still speaks, nothing is invalidated.
+  assert.equal(analyzedContentFingerprints({}), null);
+  assert.deepEqual(contentFingerprintState({ extractedData: { analyzed_message_ids: ["a", "b"] } }, current),
+    { legacy: true, changed: [] });
+  const matching = { analyzed_message_ids: ["a", "b"], analyzed_content_fingerprints: current };
+  assert.deepEqual(contentFingerprintState({ extractedData: matching }, current),
+    { legacy: false, changed: [] });
+  const drifted = contentFingerprintForMessages([
+    { id: "a", text: "بسعر 200" },
+    { id: "b", text: "صورة" },
+  ]);
+  assert.deepEqual(contentFingerprintState({ extractedData: matching }, drifted),
+    { legacy: false, changed: ["a"] });
+  // A stored member missing from the fingerprint map is drift, not a match.
+  assert.deepEqual(contentFingerprintState({ extractedData: { ...matching, analyzed_content_fingerprints: { b: current.b } } }, current),
+    { legacy: false, changed: ["a"] });
+});

@@ -416,3 +416,26 @@ test("distinct product descriptions sharing generic words are never auto-linked"
   assert.deepEqual(acceptedEdges(messages), []);
   assert.equal(components(messages).filter((group) => group.size > 1).length, 0);
 });
+
+test("a price call-out with ب prefix attaches to the active product run as a continuation", () => {
+  for (const textBody of ["بسعر 150 ريال", "بالسعر 150 ريال"]) {
+    const messages = [
+      message({ id: "name", offset: 0, textBody: "ساعة NAVIFORCE" }),
+      message({ id: "price", offset: 1000, textBody }),
+    ];
+    const edges = [...findWhatsAppProductBundleSuggestions(messages).values()].flat()
+      .filter((edge) => edge.candidateMessageId === "price");
+    assert.equal(edges.length, 1, `expected exactly one suggestion for ${textBody}`);
+    assert.equal(edges[0].reason, WHATSAPP_BUNDLE_REASON.continuation);
+  }
+});
+
+test("a بسعر price call-out naming a distinctive product is not a continuation", () => {
+  const messages = [
+    message({ id: "name", offset: 0, textBody: "ساعة NAVIFORCE" }),
+    message({ id: "price", offset: 1000, textBody: "بسعر سكوتر كهربائي" }),
+  ];
+  const edges = [...findWhatsAppProductBundleSuggestions(messages).values()].flat();
+  assert.ok(edges.every((edge) =>
+    edge.candidateMessageId !== "price" || edge.reason !== WHATSAPP_BUNDLE_REASON.continuation));
+});

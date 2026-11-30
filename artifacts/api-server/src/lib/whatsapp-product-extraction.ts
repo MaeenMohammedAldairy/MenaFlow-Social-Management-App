@@ -6,7 +6,6 @@ import {
   desc,
   eq,
   gt,
-  gte,
   inArray,
   isNotNull,
   isNull,
@@ -51,6 +50,7 @@ import {
   decideWhatsAppExtractionMediaState,
   decideWhatsAppMediaGate,
   shouldResetMediaForRequeue,
+  WHATSAPP_ALBUM_SEAL_AFTER_MS,
   type ProductExtractionMediaState,
 } from "./product-extraction-media-policy.ts";
 import { resetFailedWhatsAppMedia } from "./whatsapp-media-reset.ts";
@@ -75,7 +75,9 @@ import {
   requiresReasonForTransition,
   type ExtractionReasonCode,
 } from "./product-extraction-reasons.ts";
-import { canAttachWhatsAppAlbumMember, connectedWhatsAppMessageIds, whatsappProductExtractionGroupKey } from "./whatsapp-content-association-logic.ts";
+import { connectedWhatsAppMessageIds, whatsappProductExtractionGroupKey } from "./whatsapp-content-association-logic.ts";
+import { resolveProductGroup, type ProductGroupResolution } from "./whatsapp-product-group.ts";
+import { loadAssociationContextRows } from "./whatsapp-association-context.ts";
 import { WHATSAPP_MEDIA_GROUP_SOURCES, isConfirmedWhatsAppMediaGroupSource } from "./whatsapp-album-relations.ts";
 import {
   PRODUCT_FACT_KINDS,
@@ -96,7 +98,6 @@ import { recordExtractionEvent } from "./product-intake-service.ts";
 import {
   getWhatsAppContentAssociationDecisions,
   getWhatsAppContentBundle,
-  getWhatsAppPageAssociations,
   whatsappAssociationPairKey,
 } from "./whatsapp-content-associations.ts";
 import {
@@ -119,7 +120,7 @@ import { resolveWhatsAppSourceMediaIds } from "./product-source-media.ts";
 import { whatsappProductJobClaimCondition } from "./whatsapp-product-job-claim.ts";
 import { GROUP_REOPEN_MEMBER_LIMIT } from "./whatsapp-product-group-reopen.ts";
 import { requestWhatsAppProductGroupsReview } from "./whatsapp-product-group-request.ts";
-import { analyzedMessageIds } from "./whatsapp-extraction-coverage.ts";
+import { analyzedMessageIds, contentFingerprintForMessages, contentFingerprintState, messageTextForExtraction as messageText } from "./whatsapp-extraction-coverage.ts";
 import { resolveWhatsAppExtractionBatch } from "./whatsapp-extraction-batch.ts";
 import { claimWhatsAppProductGroupExtraction } from "./whatsapp-product-group-claim.ts";
 
@@ -320,116 +321,15 @@ export async function requeueWhatsAppProductMessage(
 }
 
 /**
- * The messages that make up one product group, in the order they were sent.
- *
- * One rule, three callers: the media gate, the extraction pass, and the wake-up
- * a finished download has to trigger. It is a single function because the day the
- * definitions differ is the day a bundle is extracted by one rule and revived by
- * another — which is what left six of thirteen jobs parked: the download worker
- * woke the job of the message it had just stored, and every other member of the
- * group stayed asleep.
- *
- * An accepted content bundle wins over an album: a merchant (or the auto-accept
- * rule) that linked a caption to its photos has said something the provider's
- * album id has not.
+ * Compatibility wrapper for existing callers (routes + tests). The single
+ * grouping authority is `resolveProductGroup` in `./whatsapp-product-group.ts`;
+ * new code must call that directly.
  */
 export async function whatsappProductBundleMemberIds(
   workspaceId: string,
   messageId: string,
-): Promise<{
-  instanceName: string;
-  groupId: string | null;
-  memberIds: string[];
-  bundleId: string | null;
-  conflict: boolean;
-} | null> {
-  const [message] = await db
-    .select({
-      instanceName: menaWhatsAppMessages.instanceName,
-      groupId: menaWhatsAppMessages.groupId,
-      mediaGroupId: menaWhatsAppMessages.mediaGroupId,
-      mediaGroupSource: menaWhatsAppMessages.mediaGroupSource,
-    })
-    .from(menaWhatsAppMessages)
-    .where(and(
-      eq(menaWhatsAppMessages.id, messageId),
-      eq(menaWhatsAppMessages.workspaceId, workspaceId),
-    ))
-    .limit(1);
-  if (!message) return null;
-  const result = {
-    instanceName: message.instanceName,
-    groupId: message.groupId,
-    memberIds: [messageId],
-    bundleId: null as string | null,
-    conflict: false,
-  };
-  if (!message.groupId) return result;
-  const scope = { workspaceId, instanceName: message.instanceName, groupId: message.groupId };
-  const loadAlbumMembers = async (albumIds: string[]) => albumIds.length === 0 ? [] : db
-    .select({
-      id: menaWhatsAppMessages.id,
-      mediaGroupId: menaWhatsAppMessages.mediaGroupId,
-    })
-    .from(menaWhatsAppMessages)
-    .where(and(
-      eq(menaWhatsAppMessages.workspaceId, workspaceId),
-      eq(menaWhatsAppMessages.instanceName, message.instanceName),
-      eq(menaWhatsAppMessages.groupId, message.groupId!),
-      inArray(menaWhatsAppMessages.mediaGroupId, albumIds),
-      inArray(menaWhatsAppMessages.mediaGroupSource, [...WHATSAPP_MEDIA_GROUP_SOURCES]),
-    ));
-
-  let bundle = await getWhatsAppContentBundle(scope, messageId);
-  // An album member may have no explicit edge while another sibling is linked
-  // to a caption. Look up all siblings together before treating it as standalone.
-  if (!bundle && message.mediaGroupId && isConfirmedWhatsAppMediaGroupSource(message.mediaGroupSource)) {
-    const members = await loadAlbumMembers([message.mediaGroupId]);
-    const associations = await getWhatsAppPageAssociations(scope, new Map([[message.groupId, members.map((item) => item.id)]]));
-    const bundles = new Map<string, { id: string; messageIds: string[] }>();
-    for (const member of members) {
-      const found = associations.bundlesByMessage.get(member.id);
-      if (found) bundles.set(found.id, found);
-    }
-    if (bundles.size > 1) return { ...result, conflict: true };
-    bundle = bundles.values().next().value ?? null;
-    if (!bundle) return { ...result, memberIds: members.map((item) => item.id) };
-  }
-  if (!bundle) return result;
-
-  // Expand only albums actually represented by the accepted component. Verify
-  // every candidate against explicit decisions and other accepted components.
-  const acceptedMembers = await db
-    .select({ mediaGroupId: menaWhatsAppMessages.mediaGroupId, mediaGroupSource: menaWhatsAppMessages.mediaGroupSource })
-    .from(menaWhatsAppMessages)
-    .where(and(
-      eq(menaWhatsAppMessages.workspaceId, workspaceId),
-      eq(menaWhatsAppMessages.instanceName, message.instanceName),
-      eq(menaWhatsAppMessages.groupId, message.groupId),
-      inArray(menaWhatsAppMessages.id, bundle.messageIds),
-    ));
-  const albumIds = [...new Set(acceptedMembers.flatMap((member) =>
-    member.mediaGroupId && isConfirmedWhatsAppMediaGroupSource(member.mediaGroupSource)
-      ? [member.mediaGroupId]
-      : [],
-  ))];
-  const albumMembers = await loadAlbumMembers(albumIds);
-  if (albumMembers.length > 0) {
-    const associations = await getWhatsAppPageAssociations(scope, new Map([[message.groupId, albumMembers.map((item) => item.id)]]));
-    const decisions = associations.decisionsByGroup.get(message.groupId);
-    for (const member of albumMembers) {
-      const existing = associations.bundlesByMessage.get(member.id);
-      if ((existing && existing.id !== bundle.id) ||
-        !canAttachWhatsAppAlbumMember(member.id, bundle, decisions)) {
-        return { ...result, bundleId: bundle.id, conflict: true };
-      }
-    }
-  }
-  return {
-    ...result,
-    bundleId: bundle.id,
-    memberIds: [...new Set([...bundle.messageIds, ...albumMembers.map((item) => item.id)])],
-  };
+): Promise<ProductGroupResolution | null> {
+  return resolveProductGroup(workspaceId, messageId);
 }
 
 /**
@@ -451,7 +351,7 @@ export async function requeueWhatsAppProductBundle(
   workspaceId: string,
   messageId: string,
 ): Promise<number> {
-  const bundle = await whatsappProductBundleMemberIds(workspaceId, messageId);
+  const bundle = await resolveProductGroup(workspaceId, messageId);
   const siblings = (bundle?.memberIds ?? []).filter(
     (id) => id !== messageId,
   );
@@ -593,7 +493,7 @@ export async function queueUnprocessedWhatsAppProductMessages(
   if (targetedManual && targetIds) {
     const groups = await resolveWhatsAppExtractionBatch(
       targetIds,
-      (id) => whatsappProductBundleMemberIds(workspaceId, id),
+      (id) => resolveProductGroup(workspaceId, id),
       GROUP_REOPEN_MEMBER_LIMIT,
     );
     const results = await requestWhatsAppProductGroupsReview(workspaceId, groups);
@@ -655,17 +555,6 @@ export async function queueUnprocessedWhatsAppProductMessages(
   return messages.length;
 }
 
-function messageText(message: {
-  textBody: string | null;
-  caption: string | null;
-}): string {
-  return [...new Set(
-    [message.textBody, message.caption]
-      .map((text) => text?.trim())
-      .filter((text): text is string => Boolean(text)),
-  )].join("\n").slice(0, 6000);
-}
-
 async function hasUnresolvedAssociation(message: {
   id: string;
   workspaceId: string;
@@ -677,55 +566,8 @@ async function hasUnresolvedAssociation(message: {
   createdAt: Date;
 }, confirmedMembers: ReadonlySet<string>): Promise<boolean> {
   if (!message.groupId) return false;
-  const timestamp = message.messageTimestamp ?? message.createdAt;
-  const start = new Date(timestamp.getTime() - WHATSAPP_PRODUCT_BUNDLE_WINDOW_MS);
-  const end = new Date(timestamp.getTime() + WHATSAPP_PRODUCT_BUNDLE_WINDOW_MS);
-  const rows = await db
-    .select({
-      id: menaWhatsAppMessages.id,
-      workspaceId: menaWhatsAppMessages.workspaceId,
-      instanceName: menaWhatsAppMessages.instanceName,
-      groupId: menaWhatsAppMessages.groupId,
-      groupJid: menaWhatsAppMessages.groupJid,
-      remoteMessageId: menaWhatsAppMessages.remoteMessageId,
-      senderId: menaWhatsAppMessages.senderId,
-      textBody: menaWhatsAppMessages.textBody,
-      caption: menaWhatsAppMessages.caption,
-      mediaAvailable: menaWhatsAppMessages.mediaAvailable,
-      mediaGroupId: menaWhatsAppMessages.mediaGroupId,
-      mediaGroupSource: menaWhatsAppMessages.mediaGroupSource,
-      messageTimestamp: menaWhatsAppMessages.messageTimestamp,
-      createdAt: menaWhatsAppMessages.createdAt,
-      replyToRemoteId: menaWhatsAppMessages.replyToRemoteId,
-      mediaCount: sql<number>`(
-        SELECT count(*)::int FROM mena_whatsapp_message_media
-        WHERE mena_whatsapp_message_media.workspace_id = ${message.workspaceId}
-          AND mena_whatsapp_message_media.message_id = ${menaWhatsAppMessages.id}
-      )`,
-    })
-    .from(menaWhatsAppMessages)
-    .where(and(
-      eq(menaWhatsAppMessages.workspaceId, message.workspaceId),
-      eq(menaWhatsAppMessages.instanceName, message.instanceName),
-      eq(menaWhatsAppMessages.groupId, message.groupId),
-      eq(menaWhatsAppMessages.messageStatus, "received"),
-      // Center the context on the job, not on the oldest messages in the group.
-      // Explicit replies can be older than the time window and must still be seen.
-      or(
-        eq(menaWhatsAppMessages.id, message.id),
-        and(gte(menaWhatsAppMessages.messageTimestamp, start), lte(menaWhatsAppMessages.messageTimestamp, end)),
-        and(isNull(menaWhatsAppMessages.messageTimestamp), gte(menaWhatsAppMessages.createdAt, start), lte(menaWhatsAppMessages.createdAt, end)),
-        ...(message.replyToRemoteId ? [eq(menaWhatsAppMessages.remoteMessageId, message.replyToRemoteId)] : []),
-        eq(menaWhatsAppMessages.replyToRemoteId, message.remoteMessageId),
-      ),
-    ))
-    .orderBy(asc(menaWhatsAppMessages.messageTimestamp));
-  const suggestions = findWhatsAppProductBundleSuggestions(rows.map((item) => ({
-    ...item,
-    textBody: item.textBody ?? item.caption,
-    messageTimestamp: item.messageTimestamp?.toISOString() ?? null,
-    createdAt: item.createdAt.toISOString(),
-  })));
+  const rows = await loadAssociationContextRows(message, WHATSAPP_PRODUCT_BUNDLE_WINDOW_MS);
+  const suggestions = findWhatsAppProductBundleSuggestions(rows);
   const candidates = selectAutoAcceptableProductBundleSuggestions(suggestions)
     .filter((suggestion) =>
       suggestion.sourceMessageId === message.id ||
@@ -1195,7 +1037,7 @@ export async function processProductExtractionJob(
     return;
   }
 
-  const group = await whatsappProductBundleMemberIds(job.workspaceId, message.id);
+  const group = await resolveProductGroup(job.workspaceId, message.id);
   if (group?.conflict) {
     await updateJob(job, {
       status: "waiting_association",
@@ -1220,6 +1062,13 @@ export async function processProductExtractionJob(
       inArray(menaWhatsAppMessages.id, sourceMessageIds),
     ))
     .orderBy(asc(menaWhatsAppMessages.messageTimestamp));
+  // What this reading will actually consume, fingerprinted per message. A
+  // member whose words changed since the last reading is a new input even if
+  // the message id is the same — the offer must be read again, not skipped
+  // behind a silent `complete`.
+  const currentContentFingerprints = contentFingerprintForMessages(
+    sourceMessages.map((item) => ({ id: item.id, text: messageText(item) })),
+  );
   if (sourceMessages.length !== sourceMessageIds.length) {
     await updateJob(job, {
       status: "failed",
@@ -1314,10 +1163,15 @@ export async function processProductExtractionJob(
   // Evidence may cite only a subset of messages. For new readings use the
   // complete input snapshot; retain the historic fallback for legacy rows.
   const snapshot = analyzedMessageIds(priorGroupSuggestion?.extractedData);
+  // A member whose text changed is not covered, even if the id was read
+  // before: the fingerprint of what was read is on the row. Legacy readings
+  // carry none and are not invalidated by missing data.
+  const contentState = contentFingerprintState(priorGroupSuggestion, currentContentFingerprints);
   const coveredMessageIds = snapshot ?? new Set(coverage.coveredMessageIds);
   const uncoveredMessages = sourceMessages.filter((item) => !coveredMessageIds.has(item.id));
   const sameMembership = uncoveredMessages.length === 0 &&
-    (!snapshot || snapshot.size === sourceMessages.length);
+    (!snapshot || snapshot.size === sourceMessages.length) &&
+    contentState.changed.length === 0;
   if (sameMembership &&
       priorGroupSuggestion &&
       priorGroupSuggestion.rulesetVersion === job.rulesetVersion) {
@@ -1348,19 +1202,48 @@ export async function processProductExtractionJob(
     .filter((item) => isConfirmedWhatsAppMediaGroupSource(item.mediaGroupSource))
     .map((item) => item.mediaGroupExpectedCount ?? 0));
   if (expectedAlbumMedia > 0 && !sourceMessages.some((item) => item.mediaDownloadStatus === "failed")) {
-    const mediaRows = await db.select({ id: menaWhatsAppMessageMedia.id })
+    const mediaTimestamps = await db.select({ updatedAt: menaWhatsAppMessageMedia.updatedAt })
       .from(menaWhatsAppMessageMedia).where(and(
         eq(menaWhatsAppMessageMedia.workspaceId, job.workspaceId),
         inArray(menaWhatsAppMessageMedia.messageId, sourceMessageIds),
       ));
-    if (mediaRows.length < expectedAlbumMedia) {
-      await updateJob(job, {
-        status: "waiting_media", stage: "media", reasonCode: "WAITING_MEDIA",
-        lastError: "WHATSAPP_ALBUM_MEDIA_INCOMPLETE",
-        nextRunAt: new Date(Date.now() + PRODUCT_MEDIA_WAIT_INTERVAL_MS),
-        attempts: sql`greatest(${whatsappProductExtractionJobs.attempts} - 1, 0)`,
-      });
-      return;
+    if (mediaTimestamps.length < expectedAlbumMedia) {
+      const anythingPending = sourceMessages.some((item) =>
+        item.mediaAvailable &&
+        item.mediaDownloadStatus !== "stored" &&
+        item.mediaDownloadStatus !== "failed");
+      const latestActivity = mediaTimestamps.reduce(
+        (best, row) => {
+          const touched = new Date(row.updatedAt);
+          return touched > best ? touched : best;
+        },
+        new Date(job.createdAt),
+      );
+      // Seal the album when WhatsApp has said all it will say: no media row
+      // for the bundle has been touched in ten minutes, and nothing is still
+      // being downloaded. The merchant gets the partial offer instead of an
+      // offer that never arrives.
+      const stalled = Date.now() - latestActivity.getTime() >= WHATSAPP_ALBUM_SEAL_AFTER_MS;
+      if (stalled && !anythingPending) {
+        logger.warn(
+          {
+            workspaceId: job.workspaceId,
+            jobId: job.id,
+            messageIds: sourceMessageIds,
+            expectedAlbumMedia,
+            storedMediaRows: mediaTimestamps.length,
+          },
+          "PRODUCT_EXTRACTION_ALBUM_SEALED_MEDIA_PARTIAL",
+        );
+      } else {
+        await updateJob(job, {
+          status: "waiting_media", stage: "media", reasonCode: "WAITING_MEDIA",
+          lastError: "WHATSAPP_ALBUM_MEDIA_INCOMPLETE",
+          nextRunAt: new Date(Date.now() + PRODUCT_MEDIA_WAIT_INTERVAL_MS),
+          attempts: sql`greatest(${whatsappProductExtractionJobs.attempts} - 1, 0)`,
+        });
+        return;
+      }
     }
   }
   const mediaGate = decideWhatsAppMediaGate(
@@ -1489,9 +1372,11 @@ export async function processProductExtractionJob(
   );
   const freshSnapshot = analyzedMessageIds(freshLatest?.extractedData);
   const freshMembers = freshSnapshot ?? new Set(freshCoverage.coveredMessageIds);
+  const freshContent = contentFingerprintState(freshLatest, currentContentFingerprints);
   if (freshLatest?.rulesetVersion === job.rulesetVersion &&
     sourceMessageIds.every((id) => freshMembers.has(id)) &&
-    (!freshSnapshot || freshSnapshot.size === sourceMessageIds.length)) {
+    (!freshSnapshot || freshSnapshot.size === sourceMessageIds.length) &&
+    freshContent.changed.length === 0) {
     await updateJob(job, {
       status: "complete", stage: "persistence", reasonCode: "SKIPPED_ALREADY_COVERED", lastError: null,
       event: { event: extractionEventForReason("SKIPPED_ALREADY_COVERED"), suggestionId: freshLatest.id,
@@ -1668,9 +1553,11 @@ export async function processProductExtractionJob(
     );
     const storedSnapshot = analyzedMessageIds(priorGroupSuggestion?.extractedData);
     const priorMembers = storedSnapshot ?? storedCoverage;
+    const storedContent = contentFingerprintState(priorGroupSuggestion, currentContentFingerprints);
     if (
       sourceMessageIds.every((id) => priorMembers.has(id)) &&
       (!storedSnapshot || storedSnapshot.size === sourceMessageIds.length) &&
+      storedContent.changed.length === 0 &&
       priorGroupSuggestion?.rulesetVersion === job.rulesetVersion
     ) {
       // Another member wrote the same complete input at this version while we
@@ -1886,6 +1773,7 @@ export async function processProductExtractionJob(
           // so a later UI can compare membership without misclassifying multi-item
           // answers or silently guessing for older suggestions.
           analyzed_message_ids: sourceMessageIds,
+          analyzed_content_fingerprints: currentContentFingerprints,
           re_extracted: isReprocess,
           disagreement: disagreement.reasons,
           mixed_group: disagreement.mixedGroup,

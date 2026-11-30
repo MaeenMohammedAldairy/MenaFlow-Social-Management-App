@@ -112,10 +112,23 @@ export function describeAssociationReasonAr(reason?: string | null): string {
     case "nearby_same_sender":
       return "أُرسلت الرسالتان من نفس المرسل خلال وقت قصير وقد تخصان المنتج نفسه.";
     case "reply_reference":
+    case "WHATSAPP_REPLY_REFERENCE":
       return "هذه الرسالة ردّ مباشر على الرسالة المرشحة.";
     case "caption_without_media":
     case "text_after_media":
       return "وصف نصي قريب من صور أُرسلت قبل لحظات.";
+    case "WHATSAPP_ALBUM_REFERENCE":
+      return "تنتمي هذه الرسالة إلى ألبوم أُرسل مسبقًا ضمن عرض واحد.";
+    case "WHATSAPP_PRODUCT_NAME_REFERENCE":
+      return "تذكر هذه الرسالة الاسم نفسه الموجود في الرسالة المرشحة.";
+    case "WHATSAPP_PRODUCT_CONTINUATION":
+      return "هذه الرسالة تكملة لعرض سابق من نفس المرسل (مثل السعر أو التفاصيل اللاحقة).";
+    case "WHATSAPP_MEDIA_FOLLOWS_PRODUCT_ANCHOR":
+      return "هذه الصور أو الألبوم تأتي بعد رسالة المنتج ضمن التسلسل نفسه.";
+    case "WHATSAPP_MEDIA_SEQUENCE_REQUIRES_REVIEW":
+      return "صور متتابعة من نفس المرسل — قد تخص هذا العرض، لكنها تحتاج قرارك.";
+    case "WHATSAPP_PRODUCT_NAME_REQUIRES_REVIEW":
+      return "تشابه اسم المنتج يحتاج قرارك — لن تُربط تلقائيًا.";
     default:
       return "قد ترتبط هذه الرسالة بالوسائط أو النص المجاور ضمن عرض واحد.";
   }

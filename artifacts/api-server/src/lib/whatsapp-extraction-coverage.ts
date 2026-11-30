@@ -1,4 +1,71 @@
+import { createHash } from "node:crypto";
+
 export type WhatsAppExtractionCoverage = "not_analyzed" | "current" | "changed" | "unknown";
+
+/** Deterministic fingerprint of exactly what the extractor would read. */
+export function messageContentFingerprint(text: string): string {
+  return createHash("sha256").update(text).digest("hex");
+}
+
+/** One fingerprint per message; the unit the coverage decision compares. */
+export function contentFingerprintForMessages(
+  messages: readonly { id: string; text: string }[],
+): Record<string, string> {
+  const fingerprints: Record<string, string> = {};
+  for (const message of messages) {
+    fingerprints[message.id] = messageContentFingerprint(message.text);
+  }
+  return fingerprints;
+}
+
+/**
+ * Stored fingerprints of everything a reading consumed, from the same
+ * `extracted_data` JSON object that keeps `analyzed_message_ids`. Legacy rows
+ * have none and parse to null, which means "do not invalidate" — old records
+ * keep behaving exactly as they did when the fingerprint did not exist.
+ */
+export function analyzedContentFingerprints(
+  data: Record<string, unknown> | null | undefined,
+): Record<string, string> | null {
+  const raw = data?.analyzed_content_fingerprints;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const fingerprints: Record<string, string> = {};
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (Boolean(key) && typeof value === "string" && value.length > 0) {
+      fingerprints[key] = value;
+    }
+  }
+  return Object.keys(fingerprints).length > 0 ? fingerprints : null;
+}
+
+/** The exact text the extractor reads, per message. What is fingerprinted at
+ * write time and what is fingerprinted at coverage time must be the same
+ * string, or every read is invalidated by drift instead of by change. */
+export function messageTextForExtraction(message: {
+  textBody: string | null;
+  caption: string | null;
+}): string {
+  return [...new Set(
+    [message.textBody, message.caption]
+      .map((text) => text?.trim())
+      .filter((text): text is string => Boolean(text)),
+  )].join("\n").slice(0, 6000);
+}
+
+/** Compare the fingerprints stored on the latest reading to what the group
+ * holds now. A reading from before fingerprints existed is `legacy` and its
+ * absence of data invalidates nothing — old rows behave exactly as before. */
+export function contentFingerprintState(
+  latest: { extractedData: Record<string, unknown> } | null | undefined,
+  current: Record<string, string>,
+): { legacy: boolean; changed: string[] } {
+  const stored = analyzedContentFingerprints(latest?.extractedData);
+  if (!stored) return { legacy: true, changed: [] };
+  return {
+    legacy: false,
+    changed: Object.keys(current).filter((id) => stored[id] !== current[id]),
+  };
+}
 
 export function analyzedMessageIds(data: Record<string, unknown> | null | undefined): Set<string> | null {
   const snapshot = data?.analyzed_message_ids;

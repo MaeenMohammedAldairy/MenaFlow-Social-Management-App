@@ -17,7 +17,6 @@ import {
 } from "./whatsapp-content-association-logic.ts";
 import {
   findWhatsAppAssociationSuggestions,
-  selectAutoAcceptableWhatsAppAssociations,
 } from "./whatsapp-association-suggestions.ts";
 
 const groupJid = "120363012345678901@g.us";
@@ -164,39 +163,30 @@ test("a one-to-one proximity suggestion remains for review", () => {
     createdAt: new Date(time + 500).toISOString(),
   });
   const suggestions = findWhatsAppAssociationSuggestions([text, media]);
-  const auto = selectAutoAcceptableWhatsAppAssociations(suggestions);
   assert.equal(suggestions.get("text")?.[0].candidateMessageId, "media");
-  assert.equal(auto.length, 0);
 
   // Two candidate media items for one text, or one candidate for two texts,
-  // are genuinely ambiguous and stay in the manual review queue.
+  // are genuinely ambiguous: the screen shows review cards, never a silent merge.
   const secondMedia = {
     ...media,
     id: "media-two",
     remoteMessageId: "media-two-remote",
     messageTimestamp: new Date(time + 900).toISOString(),
   };
-  assert.equal(
-    selectAutoAcceptableWhatsAppAssociations(
-      findWhatsAppAssociationSuggestions([text, media, secondMedia]),
-    ).length,
-    0,
-  );
+  const ambiguousCandidates = findWhatsAppAssociationSuggestions([text, media, secondMedia]);
+  assert.equal((ambiguousCandidates.get("text") ?? []).length, 2);
   const secondText = {
     ...text,
     id: "text-two",
     remoteMessageId: "text-two-remote",
     messageTimestamp: new Date(time + 800).toISOString(),
   };
-  assert.equal(
-    selectAutoAcceptableWhatsAppAssociations(
-      findWhatsAppAssociationSuggestions([text, secondText, media]),
-    ).length,
-    0,
-  );
+  const ambiguousSources = findWhatsAppAssociationSuggestions([text, secondText, media]);
+  assert.equal((ambiguousSources.get("text") ?? []).length, 1);
+  assert.equal((ambiguousSources.get("text-two") ?? []).length, 1);
 });
 
-test("a greeting beside a captioned product is left for review", () => {
+test("a greeting beside a captioned product still shows one suggestion", () => {
   const time = Date.parse("2026-10-27T00:00:00.000Z");
   const greeting = suggestionMessage({
     id: "greeting",
@@ -214,7 +204,6 @@ test("a greeting beside a captioned product is left for review", () => {
   });
   const suggestions = findWhatsAppAssociationSuggestions([greeting, product]);
   assert.equal(suggestions.get("greeting")?.length, 1);
-  assert.equal(selectAutoAcceptableWhatsAppAssociations(suggestions).length, 0);
 });
 
 test("does not suggest across different or missing sender identities", () => {

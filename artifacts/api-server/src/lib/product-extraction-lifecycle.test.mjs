@@ -260,7 +260,7 @@ test("settled media wakes the bundle, not only the message that finished", () =>
 
 test("manual requests are queued and the worker waits for incomplete provider albums", () => {
   const source = read("./whatsapp-product-extraction.ts");
-  assert.match(source, /mediaRows\.length < expectedAlbumMedia/);
+  assert.match(source, /mediaTimestamps\.length < expectedAlbumMedia/);
   assert.match(source, /WHATSAPP_ALBUM_MEDIA_INCOMPLETE/);
   const request = read("./whatsapp-product-group-request.ts");
   assert.match(request, /reason: "manual_reprocess",\s*skipActive: true/);

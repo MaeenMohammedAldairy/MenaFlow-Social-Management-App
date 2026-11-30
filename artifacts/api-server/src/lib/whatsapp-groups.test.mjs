@@ -28,22 +28,25 @@ import {
   isWhatsAppAlbumContainer,
 } from "./whatsapp-message-scope.ts";
 import {
-  albumNeedsSettleWait,
-  groupWhatsAppAlbumItems,
-  hasPreviouslyProcessedAlbumItems,
-  whatsappMediaRetryDue,
-  whatsappAlbumMediaReady,
-  whatsappAlbumProcessingLockKey,
   resolveWhatsAppAlbumSource,
-  whatsappAlbumCompletionState,
-  whatsappAlbumSettleMs,
-  whatsappAlbumMaxWaitMs,
-  whatsappAlbumWaitExpired,
   whatsappAlbumId,
-  whatsappTextNeedsAssociationWait,
-  whatsappTextSettleMs,
-  whatsappStandaloneMediaNeedsAssociationWait,
 } from "./whatsapp-albums.ts";
+
+// Local copy of the grouping rule used by the scenario assertions below — the
+// shared implementation was removed because production code no longer uses it.
+const CONFIRMED_ALBUM_SOURCES = new Set(["protocol_association", "provider_album_container"]);
+function groupAlbumRows(rows) {
+  const groups = new Map();
+  for (const item of rows) {
+    const sourceId = item.mediaGroupId && CONFIRMED_ALBUM_SOURCES.has(item.mediaGroupSource)
+      ? item.mediaGroupId
+      : `message:${item.messageId}`;
+    const group = groups.get(sourceId) ?? [];
+    group.push(item);
+    groups.set(sourceId, group);
+  }
+  return [...groups].map(([sourceId, groupedItems]) => ({ sourceId, items: groupedItems }));
+}
 import { findWhatsAppAssociationSuggestions } from "./whatsapp-association-suggestions.ts";
 
 const phoneNumber = "+967777187184";
@@ -438,7 +441,7 @@ test("one six-image WhatsApp album with one caption forms one source post with s
   assert.ok(extracted.every((item) => item.caption === album.conversation));
 
   const groupId = `album:${"remote-album-message"}`;
-  const grouped = groupWhatsAppAlbumItems(extracted.map((item, index) => ({
+  const grouped = groupAlbumRows(extracted.map((item, index) => ({
     ...item,
     messageId: "remote-album-message",
     mediaGroupId: groupId,
@@ -534,7 +537,7 @@ test("Evolution text and six associated image upserts aggregate to one complete 
     [textEvent, ...imageEvents, ...imageEvents],
   ]) {
     const rows = normalized(events);
-    const groups = groupWhatsAppAlbumItems(rows);
+    const groups = groupAlbumRows(rows);
     const completed = new Map(groups.map((group) => [group.sourceId, group.items]));
     assert.equal(completed.size, 1);
     assert.equal(completed.get(mediaGroupId).length, 7);
@@ -546,42 +549,6 @@ test("Evolution text and six associated image upserts aggregate to one complete 
     assert.equal(extractWhatsAppMediaGroupExpectedCount(imageEvents[0]), 6);
     assert.equal(new Set(groups.map((group) => group.sourceId)).size, 1);
   }
-});
-
-test("text without a known association waits briefly while unrelated messages remain separate", () => {
-  const createdAt = new Date("2026-10-12T10:00:00Z");
-  const settleMs = whatsappTextSettleMs(5_000);
-  assert.equal(whatsappTextNeedsAssociationWait({
-    hasMediaGroup: false,
-    hasMedia: false,
-    hasText: true,
-    createdAt,
-    now: new Date("2026-10-12T10:00:04Z"),
-    settleMs,
-  }), true);
-  assert.equal(whatsappTextNeedsAssociationWait({
-    hasMediaGroup: false,
-    hasMedia: false,
-    hasText: true,
-    createdAt,
-    now: new Date("2026-10-12T10:00:05Z"),
-    settleMs,
-  }), false);
-  assert.equal(whatsappTextNeedsAssociationWait({
-    hasMediaGroup: false,
-    hasMedia: false,
-    hasText: true,
-    createdAt,
-    now: new Date("2026-10-12T10:00:01Z"),
-    settleMs,
-  }), true);
-
-  const groups = groupWhatsAppAlbumItems([
-    { messageId: "independent-text-1", mediaGroupId: null, mediaType: "text", caption: "وسادة" },
-    { messageId: "independent-text-2", mediaGroupId: null, mediaType: "text", caption: "وسادة" },
-    { messageId: "independent-image-1", mediaGroupId: null, mediaType: "image", caption: "وسادة" },
-  ]);
-  assert.equal(groups.length, 3);
 });
 
 test("nearby messages produce review suggestions without merging independent identities", () => {
@@ -624,31 +591,6 @@ test("nearby messages produce review suggestions without merging independent ide
     ["image-one", "image-two"],
   );
   assert.ok(messages.slice(1).every((item) => item.mediaGroupId === null));
-});
-
-test("standalone media waits through the association window before individual draft processing", () => {
-  const createdAt = new Date("2026-10-12T10:00:00Z");
-  assert.equal(whatsappStandaloneMediaNeedsAssociationWait({
-    hasKnownGroup: false,
-    createdAt,
-    now: new Date("2026-10-12T10:00:14Z"),
-    settleMs: 5_000,
-    associationWindowMs: 5_000,
-  }), true);
-  assert.equal(whatsappStandaloneMediaNeedsAssociationWait({
-    hasKnownGroup: false,
-    createdAt,
-    now: new Date("2026-10-12T10:00:15Z"),
-    settleMs: 5_000,
-    associationWindowMs: 5_000,
-  }), false);
-  assert.equal(whatsappStandaloneMediaNeedsAssociationWait({
-    hasKnownGroup: true,
-    createdAt,
-    now: new Date("2026-10-12T10:00:01Z"),
-    settleMs: 5_000,
-    associationWindowMs: 5_000,
-  }), false);
 });
 
 test("a standalone text near an album remains a review suggestion, not an album relation", () => {
@@ -704,13 +646,13 @@ test("a standalone text near an album remains a review suggestion, not an album 
 });
 
 test("two independent WhatsApp images stay in separate source posts", () => {
-  const groups = groupWhatsAppAlbumItems([
+  const groups = groupAlbumRows([
     { messageId: "image-one", mediaGroupId: null, mediaType: "image", caption: "وصف متطابق", senderId: "same-sender" },
     { messageId: "image-two", mediaGroupId: null, mediaType: "image", caption: "وصف متطابق", senderId: "same-sender" },
   ]);
   assert.equal(groups.length, 2);
   assert.deepEqual(groups.map((group) => group.items.length), [1, 1]);
-  const uncaptionedGroups = groupWhatsAppAlbumItems([
+  const uncaptionedGroups = groupAlbumRows([
     { messageId: "standalone-one", mediaGroupId: null, mediaType: "image", caption: null, senderId: "same-sender" },
     { messageId: "standalone-two", mediaGroupId: null, mediaType: "image", caption: null, senderId: "same-sender" },
   ]);
@@ -786,7 +728,7 @@ test("Baileys MEDIA_ALBUM parent key groups individual MESSAGES_UPSERT events", 
       mediaGroupIndex: association.messageIndex,
     };
   });
-  const groups = groupWhatsAppAlbumItems(indexedItems);
+  const groups = groupAlbumRows(indexedItems);
   assert.equal(groups.length, 1);
   assert.equal(groups[0].items.length, 6);
   const sourcePosts = new Map();
@@ -811,7 +753,7 @@ test("Baileys MEDIA_ALBUM parent key groups individual MESSAGES_UPSERT events", 
   const upserted = new Map();
   for (const event of [...albums, ...albums]) upserted.set(event.data.key.id, event);
   assert.equal(upserted.size, 6);
-  assert.equal(groupWhatsAppAlbumItems([...upserted.values()].map((event) => ({
+  assert.equal(groupAlbumRows([...upserted.values()].map((event) => ({
     messageId: event.data.key.id,
     mediaGroupId,
     mediaGroupSource: "protocol_association",
@@ -822,220 +764,11 @@ test("Baileys MEDIA_ALBUM parent key groups individual MESSAGES_UPSERT events", 
 });
 
 test("legacy mediaGroupId values without a known source remain separate", () => {
-  const groups = groupWhatsAppAlbumItems([
+  const groups = groupAlbumRows([
     { messageId: "legacy-one", mediaGroupId: "legacy-id", mediaType: "image", caption: null },
     { messageId: "legacy-two", mediaGroupId: "legacy-id", mediaType: "image", caption: null },
   ]);
   assert.equal(groups.length, 2);
-});
-
-test("album processing waits for late media, but processes a complete expected batch immediately", () => {
-  const now = new Date("2026-10-12T10:00:10Z");
-  assert.equal(albumNeedsSettleWait({
-    expectedCount: 6,
-    actualCount: 5,
-    latestUpdate: new Date("2026-10-12T10:00:09Z"),
-    now,
-    settleMs: 5_000,
-  }), true);
-  assert.equal(whatsappAlbumMediaReady({
-    expectedCount: 6,
-    storedCount: 5,
-    pendingOrFailedDownload: false,
-  }), false);
-  assert.equal(albumNeedsSettleWait({
-    expectedCount: 6,
-    actualCount: 5,
-    latestUpdate: new Date("2026-10-12T10:00:09Z"),
-    now: new Date("2026-10-12T10:05:00Z"),
-    settleMs: 5_000,
-  }), true);
-  assert.equal(albumNeedsSettleWait({
-    expectedCount: 6,
-    actualCount: 6,
-    latestUpdate: new Date("2026-10-12T10:00:09Z"),
-    now,
-    settleMs: 5_000,
-  }), false);
-  assert.equal(albumNeedsSettleWait({
-    expectedCount: 0,
-    actualCount: 5,
-    latestUpdate: new Date("2026-10-12T10:00:00Z"),
-    now: new Date("2026-10-12T10:00:04Z"),
-    settleMs: 5_000,
-  }), true);
-  assert.equal(albumNeedsSettleWait({
-    expectedCount: 0,
-    actualCount: 6,
-    latestUpdate: new Date("2026-10-12T10:00:00Z"),
-    now: new Date("2026-10-12T10:30:00Z"),
-    settleMs: 5_000,
-  }), false);
-  assert.equal(albumNeedsSettleWait({
-    expectedCount: 0,
-    actualCount: 1,
-    latestUpdate: new Date("2026-10-12T10:00:00Z"),
-    now: new Date("2026-10-12T10:30:00Z"),
-    settleMs: 5_000,
-  }), false);
-  assert.equal(whatsappAlbumMediaReady({
-    expectedCount: 6,
-    storedCount: 6,
-    pendingOrFailedDownload: false,
-  }), true);
-  assert.equal(whatsappAlbumMediaReady({
-    expectedCount: 6,
-    storedCount: 6,
-    pendingOrFailedDownload: true,
-  }), false);
-});
-
-test("album media-download failures stay blocked and group lock is shared across message jobs", () => {
-  assert.equal(whatsappAlbumMediaReady({
-    expectedCount: 5,
-    storedCount: 4,
-    pendingOrFailedDownload: true,
-  }), false);
-  const failedAt = new Date("2026-10-12T10:00:00Z");
-  assert.equal(whatsappMediaRetryDue("failed", failedAt, new Date("2026-10-12T10:00:29Z")), false);
-  assert.equal(whatsappMediaRetryDue("failed", failedAt, new Date("2026-10-12T10:00:30Z")), true);
-  assert.equal(whatsappMediaRetryDue("stored", failedAt, new Date("2026-10-12T10:01:00Z")), false);
-  const parentGroup = "album:stable";
-  assert.equal(
-    whatsappAlbumProcessingLockKey("owner-1", parentGroup, "message-one"),
-    whatsappAlbumProcessingLockKey("owner-1", parentGroup, "message-two"),
-  );
-  assert.notEqual(
-    whatsappAlbumProcessingLockKey("owner-1", parentGroup, "message-one"),
-    whatsappAlbumProcessingLockKey("owner-1", null, "message-one"),
-  );
-  assert.equal(
-    hasPreviouslyProcessedAlbumItems("album-source", ["message-1", "message-2"], ["message-1"]),
-    true,
-  );
-  assert.equal(
-    hasPreviouslyProcessedAlbumItems("album-source", ["message-1", "message-2"], ["album-source"]),
-    false,
-  );
-});
-
-test("incomplete albums are never complete by timeout and become review drafts instead", () => {
-  const firstSeenAt = new Date("2026-10-12T10:00:00Z");
-  const maxWaitMs = 30 * 60_000;
-  const base = {
-    expectedCount: 10,
-    storedCount: 9,
-    isAlbum: true,
-    hasAlbumContainer: false,
-    hasMediaGroup: true,
-    hasPendingDownload: false,
-    hasMissingMessageMedia: false,
-    hasTerminalDownloadFailure: true,
-    firstSeenAt,
-    latestUpdate: firstSeenAt,
-    settleMs: 5_000,
-    maxWaitMs,
-  };
-
-  const beforeTimeout = whatsappAlbumCompletionState({
-    ...base,
-    now: new Date(firstSeenAt.getTime() + maxWaitMs - 1),
-  });
-  assert.equal(beforeTimeout.shouldWait, true);
-  assert.equal(beforeTimeout.reviewRequired, false);
-  assert.equal(beforeTimeout.mediaReady, false);
-
-  const afterTimeout = whatsappAlbumCompletionState({
-    ...base,
-    now: new Date(firstSeenAt.getTime() + maxWaitMs),
-  });
-  assert.equal(afterTimeout.reviewRequired, true);
-  assert.equal(afterTimeout.mediaReady, false);
-
-  const stillDownloading = whatsappAlbumCompletionState({
-    ...base,
-    hasPendingDownload: true,
-    now: new Date(firstSeenAt.getTime() + maxWaitMs),
-  });
-  assert.equal(stillDownloading.reviewRequired, false);
-  assert.equal(stillDownloading.shouldWait, true);
-});
-
-test("unknown album counts require review, while exact advertised counts prove completion", () => {
-  const firstSeenAt = new Date("2026-10-12T10:00:00Z");
-  const now = new Date(firstSeenAt.getTime() + 30 * 60_000);
-  const unknown = whatsappAlbumCompletionState({
-    expectedCount: 0,
-    storedCount: 2,
-    isAlbum: true,
-    hasAlbumContainer: false,
-    hasMediaGroup: true,
-    hasPendingDownload: false,
-    hasMissingMessageMedia: false,
-    hasTerminalDownloadFailure: false,
-    firstSeenAt,
-    latestUpdate: firstSeenAt,
-    now,
-    settleMs: 5_000,
-    maxWaitMs: 30 * 60_000,
-  });
-  assert.equal(unknown.reviewRequired, true);
-  assert.equal(unknown.mediaReady, false);
-
-  const complete = whatsappAlbumCompletionState({
-    expectedCount: 2,
-    storedCount: 2,
-    isAlbum: true,
-    hasAlbumContainer: false,
-    hasMediaGroup: true,
-    hasPendingDownload: false,
-    hasMissingMessageMedia: false,
-    hasTerminalDownloadFailure: false,
-    firstSeenAt,
-    latestUpdate: firstSeenAt,
-    now,
-    settleMs: 5_000,
-    maxWaitMs: 30 * 60_000,
-  });
-  assert.equal(complete.shouldWait, false);
-  assert.equal(complete.reviewRequired, false);
-  assert.equal(complete.mediaReady, true);
-
-  const failedItem = whatsappAlbumCompletionState({
-    expectedCount: 2,
-    storedCount: 2,
-    isAlbum: true,
-    hasAlbumContainer: false,
-    hasMediaGroup: true,
-    hasPendingDownload: false,
-    hasMissingMessageMedia: false,
-    hasTerminalDownloadFailure: true,
-    firstSeenAt,
-    latestUpdate: firstSeenAt,
-    now,
-    settleMs: 5_000,
-    maxWaitMs: 30 * 60_000,
-  });
-  assert.equal(failedItem.mediaReady, false);
-});
-
-test("album grouping and settle windows are bounded and configurable", () => {
-  assert.equal(whatsappAlbumSettleMs("8000"), 8_000);
-  assert.equal(whatsappAlbumSettleMs("invalid"), 5_000);
-  assert.equal(whatsappAlbumSettleMs("100"), 1_000);
-  assert.equal(whatsappAlbumMaxWaitMs("3600000"), 3_600_000);
-  assert.equal(whatsappAlbumMaxWaitMs("invalid"), 30 * 60_000);
-  assert.equal(whatsappAlbumWaitExpired({
-    firstSeenAt: new Date("2026-10-12T10:00:00Z"),
-    now: new Date("2026-10-12T10:29:59Z"),
-    maxWaitMs: 30 * 60_000,
-  }), false);
-  assert.equal(whatsappAlbumWaitExpired({
-    firstSeenAt: new Date("2026-10-12T10:00:00Z"),
-    now: new Date("2026-10-12T10:30:00Z"),
-    maxWaitMs: 30 * 60_000,
-  }), true);
-  assert.equal(whatsappAlbumSettleMs("60000"), 30_000);
 });
 
 test("provider album IDs and declared media counts survive nested webhook envelopes", () => {

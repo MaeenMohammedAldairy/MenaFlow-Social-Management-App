@@ -536,5 +536,8 @@ test("translateLinkedPostStatusAr and describeAssociationReasonAr return clean A
   assert.equal(translateLinkedPostStatusAr(null), "قيد المراجعة");
   assert.ok(describeAssociationReasonAr("adjacent_same_sender").includes("المرسل"));
   assert.ok(describeAssociationReasonAr(null).includes("المنتج"));
+  assert.ok(describeAssociationReasonAr("WHATSAPP_REPLY_REFERENCE").includes("ردّ"));
+  assert.ok(describeAssociationReasonAr("WHATSAPP_PRODUCT_CONTINUATION").includes("تكملة"));
+  assert.ok(describeAssociationReasonAr("WHATSAPP_MEDIA_SEQUENCE_REQUIRES_REVIEW").includes("صور متتابعة"));
 });
 
