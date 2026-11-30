@@ -13,10 +13,18 @@ import { ActionButton, BrandHeader, confirmDiscardChanges, navigateBack, Panel, 
 import { useStudio, type Channel } from '@/context/StudioContext';
 import { useColors } from '@/hooks/useColors';
 import { uploadProductMedia } from '@/lib/product-catalog-api';
+import { formatArabicDateTime } from '@/lib/formatting';
 import { blockingIssues, preflightIssues } from '@/lib/preflight';
+import { PreSubmitReview } from '@/components/compose/PreSubmitReview';
 import { useGenerateAiContent } from '@workspace/api-client-react';
 
-type SelectedMedia = { id: string; url: string; mediaType: string };
+type SelectedMedia = {
+  id: string;
+  url: string;
+  mediaType: string;
+  /** The real MIME the picker reported; pre-flight must not guess it. */
+  mimeType: string;
+};
 
 const channelOptions: { key: Channel; label: string; icon: LucideIconName }[] = [
   { key: 'instagram', label: 'إنستغرام', icon: 'instagram' },
@@ -54,6 +62,8 @@ export default function ComposeScreen() {
   const [scheduleDate, setScheduleDate] = useState('');
   const [scheduleTime, setScheduleTime] = useState('');
   const [scheduleError, setScheduleError] = useState('');
+  // Confirm step: review/schedule never fire straight from the form.
+  const [confirmTarget, setConfirmTarget] = useState<'review' | 'scheduled' | null>(null);
   const allowRemovalRef = useRef(false);
   const aiGeneration = useGenerateAiContent();
 
@@ -195,6 +205,7 @@ export default function ComposeScreen() {
             id: uploaded.id,
             url: uploaded.mediaPreview!.url,
             mediaType: uploaded.mediaType,
+            mimeType: asset.mimeType!,
           },
         ]);
       }
@@ -246,10 +257,12 @@ export default function ComposeScreen() {
     channels: selected,
     mediaUrls: media.map((item) => item.id),
     metadata: {
+      // The real MIME from the picker, never a guess: an unknown type must
+      // skip the mime checks instead of being reported as JPEG/MP4.
       sourceMedia: media.map((item) => ({
         id: item.id,
         mediaType: item.mediaType,
-        mimeType: item.mediaType === 'image' ? 'image/jpeg' : 'video/mp4',
+        mimeType: item.mimeType,
       })),
     },
   };
@@ -640,13 +653,25 @@ export default function ComposeScreen() {
                 ? 'جارٍ الحفظ…'
                 : draftBlocks.length > 0
                   ? `${draftBlocks.length} مانع — أصلحه`
-                  : 'إرسال للمراجعة'
+                  : 'راجع وأرسل للمراجعة'
             }
             icon={draftBlocks.length > 0 ? 'alert-circle' : 'check'}
-            onPress={() => submit('review')}
+            onPress={() => setConfirmTarget('review')}
             disabled={!body.trim() || saving || mediaUploading || draftBlocks.length > 0}
           />
-          <ActionButton label={saving ? 'جارٍ الحفظ…' : 'جدولة'} icon="clock" onPress={() => submit('scheduled')} disabled={!body.trim() || saving || mediaUploading || draftBlocks.length > 0} />
+          <ActionButton
+            label={saving ? 'جارٍ الحفظ…' : 'جدولة…'}
+            icon="calendar-clock"
+            onPress={() => {
+              if (!scheduleDate.trim() || !scheduleTime.trim()) {
+                setScheduleOpen(true);
+                setHasUnsavedChanges(true);
+                return;
+              }
+              setConfirmTarget('scheduled');
+            }}
+            disabled={!body.trim() || saving || mediaUploading || draftBlocks.length > 0}
+          />
         </View>
         <View style={[styles.disclaimerBox, { backgroundColor: colors.secondary }]}>
           <Icon name="info" size={15} color={colors.mutedForeground} />
@@ -655,6 +680,32 @@ export default function ComposeScreen() {
           </Text>
         </View>
       </Panel>
+      <PreSubmitReview
+        visible={confirmTarget !== null}
+        target={confirmTarget}
+        title={title}
+        body={body}
+        channels={selected}
+        media={media}
+        scheduleLabel={(() => {
+          if (confirmTarget !== 'scheduled') return null;
+          const instant = scheduledInstant();
+          return instant
+            ? formatArabicDateTime(instant.toISOString())
+            : scheduleDate && scheduleTime
+              ? `${scheduleDate} · ${scheduleTime}`
+              : null;
+        })()}
+        issues={draftIssues}
+        submitting={saving}
+        onClose={() => setConfirmTarget(null)}
+        onConfirm={() => {
+          const target = confirmTarget;
+          if (!target) return;
+          setConfirmTarget(null);
+          void submit(target);
+        }}
+      />
     </KeyboardAwareScrollViewCompat>
   );
 }

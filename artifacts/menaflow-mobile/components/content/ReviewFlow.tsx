@@ -36,6 +36,10 @@ type ReviewFlowProps = {
   onSkip: () => void;
   onSaveEdit: (post: Post, text: string, channel: MetaChannel) => void;
   onEdit: (post: Post) => void;
+  /** Re-checks Facebook for an uncertain publish before any retry. */
+  onVerify?: (postId: string) => void;
+  verifying?: boolean;
+  verificationNote?: string | null;
 };
 
 function metaChannelsOf(post: Post): MetaChannel[] {
@@ -75,6 +79,9 @@ export function ReviewFlow({
   onSkip,
   onSaveEdit,
   onEdit,
+  onVerify,
+  verifying,
+  verificationNote,
 }: ReviewFlowProps) {
   const colors = useColors();
   const post = queue[index] ?? null;
@@ -106,6 +113,16 @@ export function ReviewFlow({
       )
     : null;
   const progress = queue.length > 0 ? (index + 1) / queue.length : 0;
+  // An "unknown" result means Facebook may or may not have the post. Retrying
+  // blind risks a duplicate, so the honest next step is to look first.
+  const unknownResults = channels.filter((channel) => {
+    const result = post.publishResults?.[channel];
+    return (
+      result !== null &&
+      typeof result === "object" &&
+      (result as Record<string, unknown>).status === "unknown"
+    );
+  });
 
   return (
     <Modal
@@ -381,6 +398,41 @@ export function ReviewFlow({
             ) : null}
           </View>
 
+          {unknownResults.length > 0 ? (
+            <View
+              style={[
+                styles.preflightLine,
+                { backgroundColor: colors.warningSoft, alignItems: "center" },
+              ]}
+            >
+              <Icon name="help-circle" size={15} color={colors.warning} />
+              <Text style={[styles.preflightText, { color: colors.warning }]}>
+                {`لم يتأكد نشر المنشور على ${unknownResults.map(platformLabel).join(" و")} — تحقّق أولاً لتجنب نسخة مكررة`}
+              </Text>
+              {onVerify ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="تحقق من حالة النشر على المنصة"
+                  accessibilityState={{ busy: Boolean(verifying), disabled: Boolean(verifying) }}
+                  disabled={Boolean(verifying)}
+                  onPress={() => onVerify(post.id)}
+                  style={styles.preflightReview}
+                >
+                  <Text style={[styles.preflightReviewText, { color: colors.warning }]}>
+                    {verifying ? "جارٍ التحقق…" : "تحقّق"}
+                  </Text>
+                </Pressable>
+              ) : null}
+            </View>
+          ) : null}
+          {verificationNote ? (
+            <Text
+              accessibilityLiveRegion="polite"
+              style={[styles.reviewFlowSubtitle, { color: colors.mutedForeground }]}
+            >
+              {verificationNote}
+            </Text>
+          ) : null}
           {issues.length > 0 ? (
             <View style={{ gap: 8 }}>
               {issues.map((issue) => (

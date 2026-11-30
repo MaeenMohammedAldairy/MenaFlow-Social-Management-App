@@ -1217,18 +1217,22 @@ export function ContentPostList({
           ready && visiblePosts.length === 0 && !loadingMorePosts ? (
       <>
         <EmptyState
-          icon="file-plus"
+          icon={filter === "decision" ? "check-check" : "file-plus"}
           title={
-            !hasActiveFilters && filter === "all"
-              ? "لا توجد منشورات بعد"
-              : hasActiveFilters
-                ? "لا توجد نتائج"
-                : "لا توجد عناصر في هذا القسم"
+            filter === "decision"
+              ? "لا شيء ينتظر قرارك"
+              : !hasActiveFilters && filter === "all"
+                ? "لا توجد منشورات بعد"
+                : hasActiveFilters
+                  ? "لا توجد نتائج"
+                  : "لا توجد عناصر في هذا القسم"
           }
           body={
-            !hasActiveFilters
-              ? "أنشئ منشوراً جديداً أو قم بتحويل رسالة واتساب إلى محتوى تسويقي."
-              : "لا توجد منشورات تطابق البحث والمرشحات الحالية."
+            filter === "decision"
+              ? "كل المنشورات معتمدة أو منشورة أو مجدولة. لا حاجة لفعل شيء الآن."
+              : !hasActiveFilters
+                ? "أنشئ منشوراً جديداً أو قم بتحويل رسالة واتساب إلى محتوى تسويقي."
+                : "لا توجد منشورات تطابق البحث والمرشحات الحالية."
           }
         />
         {hasActiveFilters ? (

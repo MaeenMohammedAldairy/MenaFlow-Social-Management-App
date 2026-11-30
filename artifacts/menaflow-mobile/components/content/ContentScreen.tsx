@@ -1198,6 +1198,9 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
             closeFlow();
             onEdit(post);
           }}
+          onVerify={onVerifyFacebookStatus}
+          verifying={verifyingPostId === flowPost.id}
+          verificationNote={verificationFeedback[flowPost.id] ?? null}
         />
       ) : null}
       <ScheduleSheet
