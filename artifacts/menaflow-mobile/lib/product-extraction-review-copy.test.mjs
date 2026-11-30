@@ -395,3 +395,11 @@ test("source-linked results stay in a separate section with explicit review", ()
   assert.ok(mobileScreen.includes("<ProductReviewSummaryCard"));
   assert.doesNotMatch(mobileScreen, /autoOpenedTargetSuggestionRef|extractionsForDisplay/);
 });
+
+test("refresh errors preserve loaded catalog and review lists", () => {
+  const screen = read("../components/products/ProductCatalogScreen.tsx");
+  for (const query of ["catalog", "extractions"]) {
+    assert.match(screen, new RegExp(`${query}\\.isRefetchError && ${query}\\.data !== undefined`));
+    assert.match(screen, new RegExp(`${query}\\.isError && ${query}\\.data === undefined`));
+  }
+});

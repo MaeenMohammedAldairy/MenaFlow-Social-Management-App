@@ -225,12 +225,16 @@ function SourcesContent({
     returnTo,
     view,
     section,
+    reviewGroupJid, reviewGroupFilter, reviewRequestId,
   } = useLocalSearchParams<{
     connect?: string;
     reconnect?: string;
     returnTo?: string;
     view?: string;
     section?: string;
+    reviewGroupJid?: string;
+    reviewGroupFilter?: string;
+    reviewRequestId?: string;
   }>();
   const isPublishingAccounts =
     forcePublishing ||
@@ -1685,6 +1689,16 @@ function SourcesContent({
       sender: "all",
     });
   };
+
+  const openedReviewRequest = useRef<string | null>(null);
+  useEffect(() => {
+    if (!scopeReady || isPublishingAccounts || typeof reviewRequestId !== "string" ||
+        typeof reviewGroupJid !== "string" || !/^\d+(?:-\d+)?@g\.us$/.test(reviewGroupJid) ||
+        openedReviewRequest.current === reviewRequestId) return;
+    openedReviewRequest.current = reviewRequestId;
+    const groupName = allSyncGroups.find((group) => group.groupJid === reviewGroupJid)?.groupName;
+    void openGroupMessages(reviewGroupJid, groupName || "مجموعة واتساب", reviewGroupFilter === "issues" ? "issues" : "all");
+  }, [scopeReady, isPublishingAccounts, reviewGroupJid, reviewGroupFilter, reviewRequestId, allSyncGroups, openGroupMessages]);
 
   // ─── Status helpers ──────────────────────────────────────────────────────────
   // The rules themselves — what "connected" means for each platform, and the words

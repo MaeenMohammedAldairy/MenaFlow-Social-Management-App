@@ -129,6 +129,14 @@ router.get(
     }
     const bundle = sourceMessageId ? await whatsappProductBundleMemberIds(workspaceId, sourceMessageId) : null;
     const targetedMembers = bundle && !bundle.conflict ? bundle.memberIds : sourceMessageId ? [sourceMessageId] : [];
+    const [targetedSource] = sourceMessageId ? await db
+      .select({ groupJid: menaWhatsAppMessages.groupJid })
+      .from(menaWhatsAppMessages)
+      .where(and(
+        eq(menaWhatsAppMessages.workspaceId, workspaceId),
+        eq(menaWhatsAppMessages.id, sourceMessageId),
+      ))
+      .limit(1) : [];
     const targetedJobs = sourceMessageId ? await db.select({
       messageId: whatsappProductExtractionJobs.messageId,
       status: whatsappProductExtractionJobs.status,
@@ -475,7 +483,7 @@ router.get(
             : {}),
         };
       }),
-      ...(sourceMessageId ? { sourceJob: whatsappGroupJobDisplay(targetedMembers, targetedJobs) } : {}),
+      ...(sourceMessageId ? { sourceJob: { ...whatsappGroupJobDisplay(targetedMembers, targetedJobs), ...(targetedSource?.groupJid?.endsWith("@g.us") ? { groupJid: targetedSource.groupJid } : {}) } } : {}),
       pendingJobs,
       suggestionCounts,
       pagination,

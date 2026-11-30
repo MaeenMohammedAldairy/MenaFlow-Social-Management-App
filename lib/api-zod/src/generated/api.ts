@@ -735,6 +735,7 @@ export const GetWhatsAppProductExtractionsResponse = zod.object({
 }))
 }).describe('One message\'s extraction. The server returns the whole suggestion row, so the bookkeeping fields (`version`, `matchStrategy`, `senderRole`, the evidence spans) are on the wire alongside the extracted values, and the client uses them to explain *why* a suggestion looks the way it does.')),
   "sourceJob": zod.object({
+  "groupJid": zod.string().optional().describe('WhatsApp group containing the workspace-scoped source message, when available.'),
   "status": zod.union([zod.literal('processing'),zod.literal('pending'),zod.literal('waiting_media'),zod.literal('waiting_association'),zod.literal('failed'),zod.literal(null)]).nullable(),
   "outcome": zod.union([zod.literal('needs_text'),zod.literal(null)]).nullable()
 }).optional(),
