@@ -12,6 +12,7 @@ import {
   CheckCheck,
   CheckCircle2,
   ChevronLeft,
+  ChevronDown,
   ChevronRight,
   ExternalLink,
   Filter,
@@ -2268,6 +2269,9 @@ export default function ContentPostsScreenV2Preview() {
         .mf-tap { transition: filter .15s ease, transform .1s ease, background .15s ease, border-color .15s ease; }
         .mf-rail { scrollbar-width: none; -ms-overflow-style: none; }
         .mf-rail::-webkit-scrollbar { display: none; }
+        .mf-phone, .mf-phone * { scrollbar-width: none; -ms-overflow-style: none; }
+        .mf-phone *::-webkit-scrollbar { display: none; }
+        .mf-phone { overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
         @media (max-width: 600px) {
           .mf-rail { mask-image: linear-gradient(to left, #000 0, #000 calc(100% - 18px), transparent 100%); }
         }
@@ -2679,11 +2683,36 @@ export default function ContentPostsScreenV2Preview() {
             </button>
           </div>
 
+          {visible.length > 0 && (
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 6,
+                padding: "0 18px 6px",
+                fontSize: 11.5,
+                fontWeight: 700,
+                color: colors.mutedForeground,
+              }}
+            >
+              <ChevronDown size={13} />
+              {pluralArabic(visible.length, {
+                one: "منشور واحد في الطابور",
+                two: "منشوران في الطابور",
+                few: "منشورات في الطابور",
+                many: "منشوراً في الطابور",
+              })}
+              {" · "}
+              مرتّبة حسب {sort === "priority" ? "الأولوية" : "الأحدث"}
+            </div>
+          )}
+
           {/* List */}
           <div
             style={{
               flex: 1,
               overflowY: "auto",
+              overflowX: "hidden",
               padding: "0 16px 96px",
               display: "flex",
               flexDirection: "column",
@@ -2732,7 +2761,7 @@ export default function ContentPostsScreenV2Preview() {
               aria-live="polite"
               style={{
                 position: "absolute",
-                bottom: detailPost || publishPost || scheduleId ? 176 : 18,
+                bottom: detailPost || publishPost || scheduleId ? 176 : "max(18px, env(safe-area-inset-bottom))",
                 right: 14,
                 left: 14,
                 background: theme === "light" ? "#12222E" : "#050B12",
