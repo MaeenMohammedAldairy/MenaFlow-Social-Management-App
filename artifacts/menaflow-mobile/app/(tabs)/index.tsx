@@ -691,6 +691,154 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
         </View>
       </View>
 
+      {(() => {
+        // Attention board: only work that has a real, named action behind it.
+        // No vanity metrics, no invented "engagement". When there is nothing
+        // to decide the board says so in one calm line instead of showing
+        // four zeroes.
+        const reviewCount = posts.filter(
+          (post) => post.status === "review",
+        ).length;
+        const failedCount = posts.filter(
+          (post) => post.status === "failed",
+        ).length;
+        const draftOrders = orderSummaryQuery.data?.draft ?? 0;
+        const scheduledCount = posts.filter(
+          (post) => post.status === "scheduled",
+        ).length;
+        const items = [
+          reviewCount > 0
+            ? {
+                key: "review",
+                icon: "list-checks" as const,
+                label: "منشورات بانتظار اعتمادك",
+                count: reviewCount,
+                tone: "primary" as const,
+                onPress: () =>
+                  router.push({
+                    pathname: "/(tabs)/content",
+                    params: { status: "review" },
+                  } as never),
+              }
+            : null,
+          failedCount > 0
+            ? {
+                key: "failed",
+                icon: "alert-circle" as const,
+                label: "منشورات فشل نشرها",
+                count: failedCount,
+                tone: "destructive" as const,
+                onPress: () =>
+                  router.push({
+                    pathname: "/(tabs)/content",
+                    params: { status: "failed" },
+                  } as never),
+              }
+            : null,
+          draftOrders > 0
+            ? {
+                key: "orders",
+                icon: "shopping-bag" as const,
+                label: "طلبات مسودة تحتاج تأكيداً",
+                count: draftOrders,
+                tone: "warning" as const,
+                onPress: () => router.push("/(tabs)/more/orders" as never),
+              }
+            : null,
+          scheduledCount > 0
+            ? {
+                key: "scheduled",
+                icon: "calendar-clock" as const,
+                label: "منشورات مجدولة قادمة",
+                count: scheduledCount,
+                tone: "muted" as const,
+                onPress: () =>
+                  router.push({
+                    pathname: "/(tabs)/content",
+                    params: { status: "scheduled" },
+                  } as never),
+              }
+            : null,
+        ].filter((item): item is NonNullable<typeof item> => item !== null);
+        return (
+          <Panel>
+            <SectionTitle
+              title="يحتاج قرارك"
+              action={
+                items.length > 0 ? (
+                  <Text style={[styles.attentionHint, { color: colors.mutedForeground }]}>
+                    {`${items.length} ${items.length === 1 ? "بند" : "بنود"}`}
+                  </Text>
+                ) : undefined
+              }
+            />
+            {items.length === 0 ? (
+              <View style={styles.attentionEmpty}>
+                <Icon name="check-circle" size={18} color={colors.primary} />
+                <Text
+                  style={[styles.attentionEmptyText, { color: colors.mutedForeground }]}
+                >
+                  لا شيء ينتظر قرارك الآن. كل المنشورات والطلبات تحت السيطرة.
+                </Text>
+              </View>
+            ) : (
+              <View style={{ gap: 8 }}>
+                {items.map((item) => {
+                  const accent =
+                    item.tone === "destructive"
+                      ? colors.destructive
+                      : item.tone === "warning"
+                        ? colors.warning
+                        : item.tone === "primary"
+                          ? colors.primary
+                          : colors.mutedForeground;
+                  const soft =
+                    item.tone === "destructive"
+                      ? colors.destructiveSoft
+                      : item.tone === "warning"
+                        ? colors.warningSoft
+                        : colors.accent;
+                  return (
+                    <Pressable
+                      key={item.key}
+                      accessibilityRole="button"
+                      accessibilityLabel={`${item.label}: ${item.count}`}
+                      onPress={item.onPress}
+                      style={({ pressed }) => [
+                        styles.attentionRow,
+                        {
+                          backgroundColor: colors.card,
+                          borderColor: colors.border,
+                          opacity: pressed ? 0.8 : 1,
+                        },
+                      ]}
+                    >
+                      <View style={[styles.attentionIcon, { backgroundColor: soft }]}>
+                        <Icon name={item.icon} size={17} color={accent} />
+                      </View>
+                      <Text
+                        numberOfLines={2}
+                        style={[styles.attentionLabel, { color: colors.foreground }]}
+                      >
+                        {item.label}
+                      </Text>
+                      <Text style={[styles.attentionCount, { color: accent }]}>
+                        {item.count}
+                      </Text>
+                      <Icon
+                        name="chevron-left"
+                        size={16}
+                        color={colors.mutedForeground}
+                      />
+                    </Pressable>
+                  );
+                })}
+              </View>
+            )}
+          </Panel>
+        );
+      })()}
+
       <View style={styles.metricsRow}>
         {[
           {
@@ -1775,4 +1923,42 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
   },
   reviewButtonLabel: { fontSize: 13, fontWeight: "700" },
+  attentionHint: { fontSize: 12, fontWeight: "700" },
+  attentionEmpty: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 9,
+    paddingVertical: 6,
+  },
+  attentionEmptyText: {
+    flex: 1,
+    fontSize: 13,
+    lineHeight: 20,
+    textAlign: "right",
+  },
+  attentionRow: {
+    minHeight: 56,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    borderWidth: 1,
+    borderRadius: 14,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  attentionIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  attentionLabel: {
+    flex: 1,
+    fontSize: 13.5,
+    fontWeight: "700",
+    lineHeight: 20,
+    textAlign: "right",
+  },
+  attentionCount: { fontSize: 18, fontWeight: "800" },
 });

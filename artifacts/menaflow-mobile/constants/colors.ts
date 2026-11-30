@@ -115,6 +115,45 @@ const colors = {
   // Border radius (in px). Sync from the sibling web artifact's --radius
   // CSS variable. This value applies to cards, buttons, inputs, and modals.
   radius: 18,
+
+  /**
+   * Unified radius scale. Every surface in the app should use one of these
+   * five values instead of inventing its own: chips/inputs 12, cards 16,
+   * panels/sheets 20, hero media 24, pills 999. The legacy `radius` above
+   * stays for backward compatibility with existing call sites.
+   */
+  radiusScale: {
+    sm: 12,
+    md: 16,
+    lg: 20,
+    xl: 24,
+    pill: 999,
+  },
+
+  /** 8pt spacing grid. */
+  spacing: {
+    xs: 4,
+    sm: 8,
+    md: 12,
+    lg: 16,
+    xl: 20,
+    xxl: 24,
+  },
+
+  /**
+   * Arabic type scale. 12px is the floor for supporting text — Cairo below
+   * that loses legibility in Arabic. Numbers stay Latin (tabular) so counts
+   * never shift width while they change.
+   */
+  type: {
+    caption: 12,
+    body: 14,
+    title: 16,
+    heading: 20,
+  },
+
+  /** Minimum touch target (px). Every interactive element meets this. */
+  touchTarget: 44,
 };
 
 export default colors;

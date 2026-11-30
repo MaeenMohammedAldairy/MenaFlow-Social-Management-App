@@ -19,5 +19,12 @@ export function useColors() {
   const appearanceMode = useAppearanceMode();
   const activeScheme = appearanceMode === 'system' ? scheme : appearanceMode;
   const palette = activeScheme === 'dark' ? colors.dark : colors.light;
-  return { ...palette, radius: colors.radius };
+  return {
+    ...palette,
+    radius: colors.radius,
+    radiusScale: colors.radiusScale,
+    spacing: colors.spacing,
+    type: colors.type,
+    touchTarget: colors.touchTarget,
+  };
 }

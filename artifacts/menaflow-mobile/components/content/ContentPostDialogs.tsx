@@ -24,6 +24,7 @@ import {
   publishReasonLabel,
   postMediaType,
 } from "@/lib/content-utils";
+import { blockingIssues, preflightIssues } from "@/lib/preflight";
 import { styles } from "./content-styles";
 
 type MetaChannel = Extract<Channel, "facebook" | "instagram">;
@@ -123,6 +124,13 @@ export function ContentPostDialogs({
   const selectablePublishChannels = connectedChannels.filter(
     (channel) => !alreadyPublishedChannels.has(channel),
   );
+  // Pre-flight for the channels the merchant has selected: the same rules
+  // the server enforces, shown before the publish tap instead of after a
+  // failed result.
+  const publishPreflight = publishDialogPost
+    ? preflightIssues(publishDialogPost, selectedPublishChannels)
+    : [];
+  const publishBlocks = blockingIssues(publishPreflight);
   const [saving, setSaving] = useState(false);
   const editingBaseline = useRef<{
     postId: string;
@@ -653,13 +661,57 @@ export function ContentPostDialogs({
                     </Text>
                   ) : null}
                 </View>
+                {publishPreflight.length > 0 ? (
+                  <View style={{ gap: 6 }}>
+                    {publishPreflight.map((issue) => (
+                      <View
+                        key={`${issue.id}-${issue.channel}`}
+                        style={[
+                          styles.preflightLine,
+                          {
+                            backgroundColor:
+                              issue.severity === "block"
+                                ? colors.destructiveSoft
+                                : colors.warningSoft,
+                          },
+                        ]}
+                      >
+                        <Icon
+                          name="alert-circle"
+                          size={15}
+                          color={
+                            issue.severity === "block"
+                              ? colors.destructive
+                              : colors.warning
+                          }
+                        />
+                        <Text
+                          style={[
+                            styles.preflightText,
+                            {
+                              color:
+                                issue.severity === "block"
+                                  ? colors.destructive
+                                  : colors.warning,
+                            },
+                          ]}
+                        >
+                          {issue.title}
+                        </Text>
+                      </View>
+                    ))}
+                  </View>
+                ) : null}
                 {(() => {
                   const disabled =
                     publishing ||
                     !connectionsLoaded ||
-                    selectedPublishChannels.length === 0;
+                    selectedPublishChannels.length === 0 ||
+                    publishBlocks.length > 0;
                   const buttonFg =
-                    selectedPublishChannels.length > 0 && !publishing
+                    selectedPublishChannels.length > 0 &&
+                    !publishing &&
+                    publishBlocks.length === 0
                       ? colors.primaryForeground
                       : colors.disabledForeground;
                   return (
@@ -682,7 +734,9 @@ export function ContentPostDialogs({
                         styles.publishNowButton,
                         {
                           backgroundColor:
-                            selectedPublishChannels.length > 0 && !publishing
+                            selectedPublishChannels.length > 0 &&
+                            !publishing &&
+                            publishBlocks.length === 0
                               ? colors.primary
                               : colors.disabled,
                         },
@@ -705,9 +759,11 @@ export function ContentPostDialogs({
                       >
                         {publishing
                           ? "جارٍ النشر والتحقق…"
-                          : selectedPublishChannels.length > 0
-                            ? `نشر على ${selectedPublishChannels.map(platformLabel).join(" و")}`
-                            : "اختر منصة للنشر"}
+                          : publishBlocks.length > 0
+                            ? `${publishBlocks.length} مانع — أصلحه أولاً`
+                            : selectedPublishChannels.length > 0
+                              ? `نشر على ${selectedPublishChannels.map(platformLabel).join(" و")}`
+                              : "اختر منصة للنشر"}
                       </Text>
                     </Pressable>
                   );

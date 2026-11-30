@@ -38,6 +38,8 @@ import {
 import { isLocalAuthDisabled } from "@/constants/auth";
 import { ContentPostDialogs } from "@/components/content/ContentPostDialogs";
 import { ContentPostList } from "@/components/content/ContentPostList";
+import { ReviewFlow } from "@/components/content/ReviewFlow";
+import { ScheduleSheet } from "@/components/content/ScheduleSheet";
 import { styles } from "@/components/content/content-styles";
 import {
   useContentPublishingWorkflow,
@@ -51,8 +53,16 @@ import {
   platformLabel,
   statusInfo,
 } from "@/lib/content-utils";
+import {
+  blockingIssues,
+  decisionQueue,
+  preflightIssues,
+} from "@/lib/preflight";
 
 const CONTENT_FILTERS_STORAGE_KEY = "menaflow:content-filters:v1";
+
+/** "decision" is a quick-access slice (review + failed), not a stored status. */
+type FilterValue = PostStatus | "all" | "decision";
 
 function isPostStatus(value: string | undefined): value is PostStatus {
   return (
@@ -64,6 +74,10 @@ function isPostStatus(value: string | undefined): value is PostStatus {
     value === "publishing" ||
     value === "failed"
   );
+}
+
+function isFilterValue(value: string | undefined): value is FilterValue {
+  return value === "decision" || value === "all" || isPostStatus(value);
 }
 
 const postStatusPriority: Record<PostStatus, number> = {
@@ -112,7 +126,7 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
     syncError,
     autoPublishSettings,
   } = useStudio();
-  const [filter, setFilter] = useState<PostStatus | "all">("all");
+  const [filter, setFilter] = useState<FilterValue>("all");
   const [autoPublish, setAutoPublish] = useState(autoPublishSettings.enabled);
   const [autoPublishChannels, setAutoPublishChannels] = useState<Channel[]>(
     autoPublishSettings.channels,
@@ -221,7 +235,9 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
 
   const visiblePosts = posts
     .filter((post) => {
-      if (filter !== "all" && post.status !== filter) return false;
+      if (filter === "decision") {
+        if (post.status !== "review" && post.status !== "failed") return false;
+      } else if (filter !== "all" && post.status !== filter) return false;
       if (platformFilter !== "all" && !post.channels.includes(platformFilter))
         return false;
       if (dateFilter !== "all") {
@@ -447,6 +463,82 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
     if (done > 0) await refreshPosts();
   };
 
+  // Full-screen decision flow ("راجع التالي"). The queue is the decision
+  // slice (review + failed) of the currently visible posts. Handled posts
+  // are tracked by id, not by index: the queue re-derives from the server
+  // after every action, so an index would skip a post once the decided one
+  // drops out of the list (same pattern as the review round above).
+  const [flowHandledIds, setFlowHandledIds] = useState<string[]>([]);
+  const flowQueue = useMemo(
+    () =>
+      decisionQueue(visiblePosts).filter(
+        (post) => !flowHandledIds.includes(post.id),
+      ),
+    [visiblePosts, flowHandledIds],
+  );
+  const [flowOpen, setFlowOpen] = useState(false);
+  const [flowPublishingId, setFlowPublishingId] = useState<string | null>(null);
+  const [schedulePostId, setSchedulePostId] = useState<string | null>(null);
+  const flowPost = flowOpen ? (flowQueue[0] ?? null) : null;
+
+  const markFlowHandled = (postId: string) => {
+    setFlowHandledIds((current) =>
+      current.includes(postId) ? current : [...current, postId],
+    );
+  };
+
+  const closeFlow = () => {
+    setFlowOpen(false);
+    setFlowHandledIds([]);
+  };
+
+  const onFlowApproveAndPublish = (post: Post) => {
+    if (flowPublishingId) return;
+    const channels = post.channels.filter(
+      (channel): channel is "facebook" | "instagram" =>
+        channel === "facebook" || channel === "instagram",
+    );
+    const blocked = blockingIssues(preflightIssues(post, channels));
+    markFlowHandled(post.id);
+    if (blocked.length > 0) {
+      // A mixed-channel retry still needs the publish sheet so the channel
+      // choice is explicit; the sheet shows the pre-flight blocks.
+      if (post.status === "review") void onApprove(post, { silent: true });
+      onPublish(post);
+      return;
+    }
+    setFlowPublishingId(post.id);
+    void (async () => {
+      if (post.status === "review") await onApprove(post, { silent: true });
+      onPublish(post);
+      setFlowPublishingId(null);
+    })();
+  };
+
+  const onFlowApproveAndSchedule = (post: Post) => {
+    markFlowHandled(post.id);
+    if (post.status === "review") void onApprove(post, { silent: true });
+    setSchedulePostId(post.id);
+  };
+
+  const onFlowSaveEdit = (post: Post, text: string, channel: "facebook" | "instagram") => {
+    void updatePost(post.id, {
+      body: channel === "instagram" ? post.body : text,
+      metadata: {
+        ...post.metadata,
+        ...(channel === "instagram" ? { instagramBody: text } : {}),
+      },
+    }).catch(() => {});
+  };
+
+  const onScheduleConfirm = (post: Post, scheduledAt: string) => {
+    setSchedulePostId(null);
+    markFlowHandled(post.id);
+    void updatePost(post.id, { status: "scheduled", scheduledAt })
+      .then(() => refreshPosts())
+      .catch(() => {});
+  };
+
   useEffect(() => {
     if (routeStatus === "all" || isPostStatus(routeStatus)) {
       setFilter(routeStatus);
@@ -466,15 +558,15 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
       .then((stored) => {
         if (!stored) return;
         const parsed = JSON.parse(stored) as Partial<{
-          filter: PostStatus | "all";
+          filter: FilterValue;
           platformFilter: "all" | "facebook" | "instagram";
           dateFilter: "all" | "7" | "30";
           sortMode: "priority" | "newest" | "oldest";
         }>;
         if (
           routeStatus === undefined &&
-          (parsed.filter === "all" ||
-            (parsed.filter != null && isPostStatus(parsed.filter)))
+          parsed.filter != null &&
+          isFilterValue(parsed.filter)
         ) {
           setFilter(parsed.filter);
         }
@@ -576,6 +668,85 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
           ) : null}
         </FilterBar>
 
+        <View style={styles.decisionTabs}>
+          {(
+            [
+              {
+                key: "decision" as const,
+                label: "يحتاج قرارك",
+                count:
+                  (statusCounts["review"] ?? 0) +
+                  (statusCounts["failed"] ?? 0),
+              },
+              {
+                key: "scheduled" as const,
+                label: "مجدول",
+                count: statusCounts["scheduled"] ?? 0,
+              },
+              {
+                key: "published" as const,
+                label: "منشور",
+                count: statusCounts["published"] ?? 0,
+              },
+              {
+                key: "draft" as const,
+                label: "مسودات",
+                count: statusCounts["draft"] ?? 0,
+              },
+              {
+                key: "all" as const,
+                label: "الكل",
+                count: posts.length,
+              },
+            ] as const
+          ).map((tab) => {
+            const active = filter === tab.key;
+            return (
+              <Pressable
+                key={tab.key}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: active }}
+                accessibilityLabel={`${tab.label}: ${tab.count}`}
+                onPress={() => setFilter(tab.key)}
+                style={[
+                  styles.decisionTab,
+                  {
+                    borderColor: active
+                      ? colors.primary
+                      : colors.controlBorder,
+                    backgroundColor: active ? colors.accent : colors.card,
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.decisionTabLabel,
+                    {
+                      color: active
+                        ? colors.accentForeground
+                        : colors.secondaryForeground,
+                    },
+                  ]}
+                >
+                  {tab.label}
+                </Text>
+                <Text
+                  style={[
+                    styles.decisionTabCount,
+                    {
+                      color: active
+                        ? colors.accentForeground
+                        : colors.mutedForeground,
+                    },
+                  ]}
+                >
+                  {tab.count}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+
         {(() => {
           const activeChips: Array<{
             key: string;
@@ -585,7 +756,10 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
           if (filter !== "all") {
             activeChips.push({
               key: "status",
-              label: statusInfo(filter).label,
+              label:
+                filter === "decision"
+                  ? "يحتاج قرارك"
+                  : statusInfo(filter).label,
               onClear: () => setFilter("all"),
             });
           }
@@ -763,6 +937,18 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
               />
             </View>
           ) : null}
+          {flowQueue.length > 0 ? (
+            <ActionButton
+              label={`راجع التالي · ${flowQueue.length}`}
+              icon="list-checks"
+              compact
+              disabled={bulkApproving}
+              onPress={() => {
+                setFlowHandledIds([]);
+                setFlowOpen(true);
+              }}
+            />
+          ) : null}
         </View>
       ) : null}
       <View style={styles.resultsSummary}>
@@ -890,6 +1076,7 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
             onApprove={onApprove}
             updatePostStatus={updatePostStatus}
             deletePost={deletePost}
+            onSchedule={(post) => setSchedulePostId(post.id)}
       />
       <ContentPostDialogs
         posts={posts}
@@ -934,9 +1121,16 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
         <FilterChipGroup
           title="الحالة"
           selected={filter}
-          onSelect={(key) => setFilter(key as PostStatus | "all")}
+          onSelect={(key) => setFilter(key as FilterValue)}
           options={[
             { key: "all", label: "الكل", count: posts.length },
+            {
+              key: "decision",
+              label: "يحتاج قرارك",
+              count:
+                (statusCounts["review"] ?? 0) +
+                (statusCounts["failed"] ?? 0),
+            },
             ...(
               [
                 "review",
@@ -989,6 +1183,28 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
           ]}
         />
       </FilterSheet>
+      {flowOpen && flowPost ? (
+        <ReviewFlow
+          queue={flowQueue}
+          index={0}
+          mediaPreviewUrls={mediaPreviewUrls}
+          pendingPostId={flowPublishingId}
+          onClose={closeFlow}
+          onApproveAndPublish={onFlowApproveAndPublish}
+          onApproveAndSchedule={onFlowApproveAndSchedule}
+          onSkip={() => markFlowHandled(flowPost.id)}
+          onSaveEdit={onFlowSaveEdit}
+          onEdit={(post) => {
+            closeFlow();
+            onEdit(post);
+          }}
+        />
+      ) : null}
+      <ScheduleSheet
+        post={posts.find((post) => post.id === schedulePostId) ?? null}
+        onClose={() => setSchedulePostId(null)}
+        onConfirm={onScheduleConfirm}
+      />
     </Page>
   );
 }

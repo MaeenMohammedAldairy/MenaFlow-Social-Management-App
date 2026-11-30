@@ -13,6 +13,7 @@ import { ActionButton, BrandHeader, confirmDiscardChanges, navigateBack, Panel, 
 import { useStudio, type Channel } from '@/context/StudioContext';
 import { useColors } from '@/hooks/useColors';
 import { uploadProductMedia } from '@/lib/product-catalog-api';
+import { blockingIssues, preflightIssues } from '@/lib/preflight';
 import { useGenerateAiContent } from '@workspace/api-client-react';
 
 type SelectedMedia = { id: string; url: string; mediaType: string };
@@ -234,6 +235,30 @@ export default function ComposeScreen() {
       setAiError(error instanceof Error ? error.message : 'تعذر إنشاء المسودة. حاول مرة أخرى.');
     }
   };
+
+  // Live pre-flight while composing: the same server rules the queue uses,
+  // applied to the draft so a channel is never chosen and then rejected. The
+  // draft is passed in the structural shape `preflightIssues` accepts, so no
+  // rules are duplicated here.
+  const draftSubject = {
+    title,
+    body,
+    channels: selected,
+    mediaUrls: media.map((item) => item.id),
+    metadata: {
+      sourceMedia: media.map((item) => ({
+        id: item.id,
+        mediaType: item.mediaType,
+        mimeType: item.mediaType === 'image' ? 'image/jpeg' : 'video/mp4',
+      })),
+    },
+  };
+  const draftMetaChannels = selected.filter(
+    (channel): channel is 'facebook' | 'instagram' =>
+      channel === 'facebook' || channel === 'instagram',
+  );
+  const draftIssues = preflightIssues(draftSubject, draftMetaChannels);
+  const draftBlocks = blockingIssues(draftIssues);
 
   return (
     <KeyboardAwareScrollViewCompat
@@ -578,10 +603,50 @@ export default function ComposeScreen() {
             </View>
           ) : null}
         </View>
+        {draftIssues.length > 0 ? (
+          <View style={styles.preflightBox}>
+            {draftIssues.map((issue) => (
+              <View
+                key={`${issue.id}-${issue.channel}`}
+                style={[
+                  styles.preflightLine,
+                  {
+                    backgroundColor: issue.severity === 'block' ? colors.destructiveSoft : colors.warningSoft,
+                  },
+                ]}
+              >
+                <Icon
+                  name="alert-circle"
+                  size={15}
+                  color={issue.severity === 'block' ? colors.destructive : colors.warning}
+                />
+                <Text
+                  style={[
+                    styles.preflightLineText,
+                    { color: issue.severity === 'block' ? colors.destructive : colors.warning },
+                  ]}
+                >
+                  {issue.title}
+                </Text>
+              </View>
+            ))}
+          </View>
+        ) : null}
         <View style={styles.formActions}>
           <ActionButton label={saving ? 'جارٍ الحفظ…' : 'حفظ كمسودة'} icon="save" secondary onPress={() => submit('draft')} disabled={!body.trim() || saving || mediaUploading} />
-          <ActionButton label={saving ? 'جارٍ الحفظ…' : 'إرسال للمراجعة'} icon="check" onPress={() => submit('review')} disabled={!body.trim() || saving || mediaUploading} />
-          <ActionButton label={saving ? 'جارٍ الحفظ…' : 'جدولة'} icon="clock" onPress={() => submit('scheduled')} disabled={!body.trim() || saving || mediaUploading} />
+          <ActionButton
+            label={
+              saving
+                ? 'جارٍ الحفظ…'
+                : draftBlocks.length > 0
+                  ? `${draftBlocks.length} مانع — أصلحه`
+                  : 'إرسال للمراجعة'
+            }
+            icon={draftBlocks.length > 0 ? 'alert-circle' : 'check'}
+            onPress={() => submit('review')}
+            disabled={!body.trim() || saving || mediaUploading || draftBlocks.length > 0}
+          />
+          <ActionButton label={saving ? 'جارٍ الحفظ…' : 'جدولة'} icon="clock" onPress={() => submit('scheduled')} disabled={!body.trim() || saving || mediaUploading || draftBlocks.length > 0} />
         </View>
         <View style={[styles.disclaimerBox, { backgroundColor: colors.secondary }]}>
           <Icon name="info" size={15} color={colors.mutedForeground} />
@@ -596,6 +661,16 @@ export default function ComposeScreen() {
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
+  preflightBox: { gap: 6 },
+  preflightLine: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+  preflightLineText: { flex: 1, fontSize: 12.5, fontWeight: '700', lineHeight: 19, textAlign: 'right' },
   aiPanel: { gap: 12 },
   contentPanel: { gap: 13 },
   content: { flexGrow: 1, paddingHorizontal: 18, gap: 18 },

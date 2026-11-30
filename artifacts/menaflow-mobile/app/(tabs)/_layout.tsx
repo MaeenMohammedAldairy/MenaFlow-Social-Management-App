@@ -22,13 +22,13 @@ function NativeTabLayout() {
         />
         <NativeTabs.Trigger.Label>الرئيسية</NativeTabs.Trigger.Label>
       </NativeTabs.Trigger>
-      <NativeTabs.Trigger name="products">
-        <NativeTabs.Trigger.Icon sf="shippingbox" md="inventory_2" />
-        <NativeTabs.Trigger.Label>المنتجات</NativeTabs.Trigger.Label>
-      </NativeTabs.Trigger>
       <NativeTabs.Trigger name="content">
         <NativeTabs.Trigger.Icon sf="square.and.pencil" md="edit_note" />
         <NativeTabs.Trigger.Label>المنشورات</NativeTabs.Trigger.Label>
+      </NativeTabs.Trigger>
+      <NativeTabs.Trigger name="products">
+        <NativeTabs.Trigger.Icon sf="shippingbox" md="inventory_2" />
+        <NativeTabs.Trigger.Label>المنتجات</NativeTabs.Trigger.Label>
       </NativeTabs.Trigger>
       <NativeTabs.Trigger name="inbox">
         <NativeTabs.Trigger.Icon sf="bubble.left.and.bubble.right" md="forum" />
@@ -112,20 +112,20 @@ function ClassicTabLayout() {
         }}
       />
       <Tabs.Screen
+        name="content"
+        options={{
+          title: "المنشورات",
+          tabBarIcon: ({ color }) => (
+            <Icon name="edit-3" size={21} color={color} />
+          ),
+        }}
+      />
+      <Tabs.Screen
         name="products"
         options={{
           title: "المنتجات",
           tabBarIcon: ({ color }) => (
             <Icon name="package" size={21} color={color} />
-          ),
-        }}
-      />
-      <Tabs.Screen
-        name="content"
-        options={{
-          title: "المنشورات",
-          tabBarIcon: ({ color }) => (
-            <Icon name="file-text" size={21} color={color} />
           ),
         }}
       />

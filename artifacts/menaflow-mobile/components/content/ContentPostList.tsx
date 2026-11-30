@@ -37,6 +37,12 @@ import {
   statusInfo,
   whatsappMediaIdFromUrl,
 } from "@/lib/content-utils";
+import {
+  blockingIssues,
+  channelStateLabel,
+  preflightIssues,
+  type MetaChannel as PreflightChannel,
+} from "@/lib/preflight";
 import { styles } from "./content-styles";
 
 type ContentPostListProps = {
@@ -46,7 +52,8 @@ type ContentPostListProps = {
   onScroll?: ScrollViewProps["onScroll"];
   visiblePosts: Post[];
   groupedPosts: Array<{ key: string; title: string; posts: Post[] }>;
-  filter: PostStatus | "all";
+  /** "decision" is the quick-access slice (review + failed). */
+  filter: PostStatus | "all" | "decision";
   hasActiveFilters: boolean;
   onClearFilters: () => void;
   onCreatePost: () => void;
@@ -65,6 +72,8 @@ type ContentPostListProps = {
   onApprove: (post: Post, options?: { silent?: boolean }) => Promise<boolean>;
   updatePostStatus: (postId: string, status: PostStatus) => Promise<void>;
   deletePost: (postId: string) => Promise<void>;
+  /** Opens the schedule-presets sheet for this post. */
+  onSchedule?: (post: Post) => void;
 };
 
 type MetaChannel = Extract<Post["channels"][number], "facebook" | "instagram">;
@@ -170,6 +179,7 @@ export function ContentPostList({
   onApprove,
   updatePostStatus,
   deletePost,
+  onSchedule,
 }: ContentPostListProps) {
   const colors = useColors();
   const insets = useSafeAreaInsets();
@@ -285,6 +295,65 @@ export function ContentPostList({
         : null;
     const showsFailureState =
       post.status === "failed" && !allChannelsPublished;
+    // Pre-flight: what will block this post, before the merchant taps publish.
+    const metaChannels = post.channels.filter(
+      (channel): channel is PreflightChannel =>
+        channel === "facebook" || channel === "instagram",
+    );
+    const cardIssues = preflightIssues(post, metaChannels);
+    const cardBlocks = blockingIssues(cardIssues);
+    const firstIssue = cardBlocks[0] ?? cardIssues[0] ?? null;
+    const showPreflight =
+      firstIssue !== null &&
+      ["review", "failed", "approved", "scheduled"].includes(post.status);
+    // Hero media: first item full-width, status pill overlaid on it.
+    const heroMediaUrl = post.mediaUrls?.[0] ?? null;
+    const heroMediaType = heroMediaUrl
+      ? postMediaType(post, heroMediaUrl)
+      : null;
+    const heroPreviewUrl = heroMediaUrl
+      ? mediaPreviewUrl(
+          heroMediaUrl,
+          post.mediaPreviewUrls?.[0],
+          mediaPreviewUrls,
+        )
+      : null;
+    const heroVideoThumb =
+      heroMediaType === "video" && heroMediaUrl
+        ? videoThumbnailUrl(post, heroMediaUrl, 0, mediaPreviewUrls)
+        : null;
+    const heroVideoThumbFailed =
+      heroVideoThumb != null && failedMediaUrls.has(heroVideoThumb);
+    const heroFailed =
+      heroPreviewUrl != null && failedMediaUrls.has(heroPreviewUrl);
+    // Primary action names its destination so the owner never opens a sheet
+    // just to learn where the post will go.
+    const pendingChannels = metaChannels.filter((channel) => {
+      const result = post.publishResults?.[channel];
+      return !(
+        result &&
+        typeof result === "object" &&
+        (result as Record<string, unknown>).status === "published"
+      );
+    });
+    const destinationSuffix =
+      pendingChannels.length > 0
+        ? ` · ${pendingChannels.map(platformLabel).join(" و")}`
+        : "";
+    const primaryLabel =
+      primaryAction === "preview"
+        ? `راجع واعتمد${destinationSuffix}`
+        : primaryAction === "submit"
+          ? "أكمل التجهيز"
+          : post.status === "failed"
+            ? cardBlocks.length > 0
+              ? "أصلح ثم أعد المحاولة"
+              : `أعد المحاولة${destinationSuffix}`
+            : `نشر الآن${destinationSuffix}`;
+    const openPreview = () => {
+      setPreviewChannel(previewChannels(post)[0] ?? "facebook");
+      setPreviewPost(post);
+    };
     return (
       <View
         key={post.id}
@@ -299,20 +368,155 @@ export function ContentPostList({
             : null,
         ]}
       >
-        <View style={styles.postHeader}>
-          <StatusPill
-            label={displayedStatus.label}
-            tone={displayedStatus.tone}
-          />
-          <View style={styles.postTitleWrap}>
-            {hasOwnTitle ? (
-              <Text
-                style={[styles.postTitle, { color: colors.foreground }]}
-                numberOfLines={2}
+        {heroMediaUrl ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`فتح معاينة المنشور: ${displayTitle}`}
+            onPress={openPreview}
+            style={styles.mediaHero}
+          >
+            {heroMediaType === "video" &&
+            heroVideoThumb != null &&
+            !heroVideoThumbFailed ? (
+              <>
+                <Image
+                  source={{ uri: heroVideoThumb }}
+                  style={styles.mediaHeroImage}
+                  contentFit="cover"
+                  cachePolicy="disk"
+                  priority="low"
+                  accessibilityLabel="مصغّر فيديو للمنشور"
+                  onError={() => markMediaFailed(heroVideoThumb)}
+                />
+                <View
+                  style={[
+                    styles.mediaVideoBadge,
+                    { backgroundColor: colors.primary },
+                  ]}
+                >
+                  <Icon
+                    name="play"
+                    size={12}
+                    color={colors.primaryForeground}
+                  />
+                  <Text
+                    style={[
+                      styles.mediaVideoLabel,
+                      { color: colors.primaryForeground },
+                    ]}
+                  >
+                    فيديو
+                  </Text>
+                </View>
+              </>
+            ) : heroMediaType === "video" ? (
+              <View
+                style={[
+                  styles.mediaHeroImage,
+                  {
+                    backgroundColor: colors.accent,
+                    alignItems: "center",
+                    justifyContent: "center",
+                    gap: 6,
+                  },
+                ]}
               >
-                {displayTitle}
-              </Text>
+                <Icon name="play" size={28} color={colors.primary} />
+                <Text
+                  style={[
+                    styles.mediaVideoLabel,
+                    { color: colors.primary },
+                  ]}
+                >
+                  فيديو
+                </Text>
+              </View>
+            ) : heroFailed ? (
+              <View
+                style={[
+                  styles.mediaHeroImage,
+                  {
+                    backgroundColor: colors.accent,
+                    alignItems: "center",
+                    justifyContent: "center",
+                    gap: 6,
+                  },
+                ]}
+              >
+                <Icon
+                  name="alert-circle"
+                  size={24}
+                  color={colors.destructive}
+                />
+                <Text
+                  style={[
+                    styles.mediaVideoLabel,
+                    { color: colors.destructive },
+                  ]}
+                >
+                  تعذر التحميل
+                </Text>
+              </View>
+            ) : (
+              <Image
+                source={{ uri: heroPreviewUrl ?? undefined }}
+                style={styles.mediaHeroImage}
+                contentFit="cover"
+                cachePolicy="disk"
+                priority="low"
+                accessibilityLabel="وسيط المنشور"
+                onError={() =>
+                  heroPreviewUrl && markMediaFailed(heroPreviewUrl)
+                }
+              />
+            )}
+            <View style={styles.mediaHeroStatus}>
+              <StatusPill
+                label={displayedStatus.label}
+                tone={displayedStatus.tone}
+              />
+            </View>
+            {(post.mediaUrls?.length ?? 0) > 1 ? (
+              <View style={styles.mediaHeroCount}>
+                <Icon name="layers" size={12} color="#FFFFFF" />
+                <Text style={styles.mediaHeroCountText}>
+                  {`+${formatArabicNumber((post.mediaUrls?.length ?? 1) - 1)}`}
+                </Text>
+              </View>
             ) : null}
+          </Pressable>
+        ) : (
+          <View style={styles.postHeader}>
+            <StatusPill
+              label={displayedStatus.label}
+              tone={displayedStatus.tone}
+            />
+            <View style={styles.postTitleWrap}>
+              <Text
+                style={[
+                  styles.postDate,
+                  { color: colors.mutedForeground },
+                ]}
+              >
+                {post.status === "scheduled" && post.scheduledAt
+                  ? `سيُنشر ${formatArabicDateTime(post.scheduledAt) ?? ""}`
+                  : (formatArabicDate(
+                      post.sourceMessageDate ?? post.createdAt,
+                    ) ?? "غير محدد")}
+              </Text>
+            </View>
+          </View>
+        )}
+        <View style={styles.postTitleWrap}>
+          {hasOwnTitle ? (
+            <Text
+              style={[styles.postTitle, { color: colors.foreground }]}
+              numberOfLines={2}
+            >
+              {displayTitle}
+            </Text>
+          ) : null}
+          {heroMediaUrl ? (
             <Text
               style={[
                 styles.postDate,
@@ -325,7 +529,7 @@ export function ContentPostList({
                     post.sourceMessageDate ?? post.createdAt,
                   ) ?? "غير محدد")}
             </Text>
-          </View>
+          ) : null}
         </View>
 
         {reviewReason &&
@@ -402,154 +606,110 @@ export function ContentPostList({
           </View>
         ) : null}
 
-        {post.mediaUrls && post.mediaUrls.length > 0 && (
-          <View style={styles.mediaPreview}>
-            <View style={styles.mediaImages}>
-              {post.mediaUrls.slice(0, 3).map((mediaUrl, index) => {
-                const mediaType = postMediaType(post, mediaUrl);
-                const previewUrl = mediaPreviewUrl(
-                  mediaUrl,
-                  post.mediaPreviewUrls?.[index],
-                  mediaPreviewUrls,
-                );
-                const videoThumb =
-                  mediaType === "video"
-                    ? videoThumbnailUrl(
-                        post,
-                        mediaUrl,
-                        index,
-                        mediaPreviewUrls,
-                      )
-                    : null;
-                const videoThumbFailed =
-                  videoThumb != null && failedMediaUrls.has(videoThumb);
-                return mediaType === "video" &&
-                  videoThumb != null &&
-                  !videoThumbFailed ? (
-                  <View key={`${mediaUrl}-${index}`}>
-                    <Image
-                      source={{ uri: videoThumb }}
-                      style={styles.mediaImage}
-                      contentFit="cover"
-                      cachePolicy="disk"
-                      priority="low"
-                      accessibilityLabel={`مصغّر فيديو ${index + 1} للمنشور`}
-                      onError={() => markMediaFailed(videoThumb)}
-                    />
-                    <View
-                      style={[
-                        styles.mediaVideoBadge,
-                        { backgroundColor: colors.primary },
-                      ]}
-                    >
-                      <Icon
-                        name="play"
-                        size={12}
-                        color={colors.primaryForeground}
-                      />
-                      <Text
-                        style={[
-                          styles.mediaVideoLabel,
-                          { color: colors.primaryForeground },
-                        ]}
-                      >
-                        فيديو
-                      </Text>
-                    </View>
-                  </View>
-                ) : mediaType === "video" ? (
-                  <View
-                    key={`${mediaUrl}-${index}`}
-                    style={[
-                      styles.mediaVideo,
-                      { backgroundColor: colors.accent },
-                    ]}
-                  >
-                    <Icon
-                      name="play"
-                      size={22}
-                      color={colors.primary}
-                    />
-                    <Text
-                      style={[
-                        styles.mediaVideoLabel,
-                        { color: colors.primary },
-                      ]}
-                    >
-                      فيديو
-                    </Text>
-                  </View>
-                ) : mediaType === "image" ? (
-                  failedMediaUrls.has(previewUrl) ? (
-                    <View
-                      key={`${mediaUrl}-${index}`}
-                      accessibilityLabel="تعذر تحميل الوسيط"
-                      style={[
-                        styles.mediaVideo,
-                        { backgroundColor: colors.accent },
-                      ]}
-                    >
-                      <Icon
-                        name="alert-circle"
-                        size={20}
-                        color={colors.destructive}
-                      />
-                      <Text
-                        style={[
-                          styles.mediaVideoLabel,
-                          { color: colors.destructive },
-                        ]}
-                      >
-                        تعذر التحميل
-                      </Text>
-                    </View>
-                  ) : (
-                    <Image
-                      key={`${mediaUrl}-${index}`}
-                      source={{ uri: previewUrl }}
-                      style={styles.mediaImage}
-                      contentFit="cover"
-                      cachePolicy="disk"
-                      priority="low"
-                      accessibilityLabel={`وسيط ${index + 1} للمنشور`}
-                      onError={() => markMediaFailed(previewUrl)}
-                    />
-                  )
-                ) : (
-                  <View
-                    key={`${mediaUrl}-${index}`}
-                    style={[
-                      styles.mediaVideo,
-                      { backgroundColor: colors.accent },
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.mediaVideoLabel,
-                        { color: colors.primary },
-                      ]}
-                    >
-                      مستند
-                    </Text>
-                  </View>
-                );
-              })}
-            </View>
-            {post.mediaUrls.length > 3 ? (
+        {showPreflight && firstIssue ? (
+          <View
+            style={[
+              styles.preflightLine,
+              {
+                backgroundColor:
+                  firstIssue.severity === "block"
+                    ? colors.warningSoft
+                    : colors.blueSoft,
+              },
+            ]}
+          >
+            <Icon
+              name="alert-circle"
+              size={15}
+              color={
+                firstIssue.severity === "block" ? colors.warning : colors.blue
+              }
+            />
+            <Text
+              style={[
+                styles.preflightText,
+                {
+                  color:
+                    firstIssue.severity === "block"
+                      ? colors.warning
+                      : colors.blue,
+                },
+              ]}
+            >
+              {firstIssue.title}
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`راجع سبب الفحص: ${firstIssue.title}`}
+              onPress={openPreview}
+              style={styles.preflightReview}
+            >
               <Text
-                style={[styles.mediaLabel, { color: colors.mutedForeground }]}
+                style={[
+                  styles.preflightReviewText,
+                  {
+                    color:
+                      firstIssue.severity === "block"
+                        ? colors.warning
+                        : colors.blue,
+                  },
+                ]}
               >
-                {`+${formatArabicNumber(post.mediaUrls.length - 3)} أخرى`}
+                راجع
               </Text>
-            ) : null}
+            </Pressable>
           </View>
-        )}
+        ) : null}
         <Text
           style={[styles.postBody, { color: colors.foreground }]}
-          numberOfLines={expanded ? undefined : 4}
+          numberOfLines={expanded ? undefined : 2}
         >
           {post.body || "لا يوجد نص للمنشور"}
         </Text>
+
+        {metaChannels.length > 0 ? (
+          <View style={styles.channelStateRow}>
+            {metaChannels.map((channel) => {
+              const { text, state } = channelStateLabel(post, channel);
+              const stateColor =
+                state === "published"
+                  ? colors.accentForeground
+                  : state === "failed"
+                    ? colors.destructive
+                    : state === "pending"
+                      ? colors.blue
+                      : colors.mutedForeground;
+              return (
+                <View
+                  key={channel}
+                  accessibilityLabel={`${platformLabel(channel)}: ${text}`}
+                  style={[
+                    styles.channelStateChip,
+                    { backgroundColor: colors.secondary },
+                  ]}
+                >
+                  <SocialPlatformIcon platform={channel} size={13} />
+                  <Text
+                    style={[
+                      styles.channelStateText,
+                      { color: colors.secondaryForeground },
+                    ]}
+                  >
+                    {platformLabel(channel)}
+                  </Text>
+                  <Text
+                    style={[
+                      styles.channelStateText,
+                      { color: stateColor, fontWeight: "800" },
+                    ]}
+                  >
+                    {`· ${text}`}
+                  </Text>
+                </View>
+              );
+            })}
+          </View>
+        ) : null}
 
         {post.sourceGroupName ? (
           <Text
@@ -744,38 +904,6 @@ export function ContentPostList({
         ) : null}
 
         <View style={styles.postFooter}>
-          {post.channels.length > 0 ? (
-            <View style={styles.postChannels}>
-              {post.channels.map((channel) => (
-                <View
-                  key={channel}
-                  accessibilityLabel={`منصة ${platformLabel(channel)}`}
-                  style={[
-                    styles.postChannelBadge,
-                    { borderColor: colors.border },
-                  ]}
-                >
-                  <SocialPlatformIcon platform={channel} size={16} />
-                  <Text
-                    style={[
-                      styles.postChannel,
-                      {
-                        color:
-                          channel === "facebook"
-                            ? colors.facebook
-                            : channel === "instagram"
-                              ? colors.instagram
-                              : colors.green,
-                      },
-                    ]}
-                  >
-                    {platformLabel(channel)}
-                  </Text>
-                </View>
-              ))}
-            </View>
-          ) : null}
-
           <View style={styles.postActions}>
             {primaryAction ? (
               (() => {
@@ -784,15 +912,7 @@ export function ContentPostList({
                 return (
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel={
-                      primaryAction === "preview"
-                        ? "معاينة ومراجعة المنشور"
-                        : primaryAction === "submit"
-                          ? "إرسال المنشور للمراجعة"
-                          : post.status === "failed"
-                            ? "إعادة محاولة النشر"
-                            : "نشر المنشور"
-                    }
+                    accessibilityLabel={primaryLabel}
                     disabled={actionDisabled}
                     accessibilityState={{
                       disabled: actionDisabled,
@@ -807,10 +927,7 @@ export function ContentPostList({
                     ]}
                     onPress={() => {
                   if (primaryAction === "preview") {
-                    setPreviewChannel(
-                      previewChannels(post)[0] ?? "facebook",
-                    );
-                    setPreviewPost(post);
+                    openPreview();
                   } else if (primaryAction === "submit") {
                     void updatePostStatus(post.id, "review").catch(
                       (error) =>
@@ -838,13 +955,7 @@ export function ContentPostList({
                     },
                   ]}
                 >
-                  {primaryAction === "preview"
-                    ? "مراجعة المنشور"
-                    : primaryAction === "submit"
-                      ? "إرسال للمراجعة"
-                      : post.status === "failed"
-                        ? "إعادة المحاولة"
-                        : "نشر الآن"}
+                  {primaryLabel}
                 </Text>
               </Pressable>
                 );
@@ -899,36 +1010,108 @@ export function ContentPostList({
                 </Text>
               </Pressable>
             ) : null}
-            <Pressable
-              accessibilityRole="button"
-              accessibilityState={{ expanded: actionsExpanded }}
-              onPress={() =>
-                setExpandedActionPostIds((current) => {
-                  const next = new Set(current);
-                  if (next.has(post.id)) next.delete(post.id);
-                  else next.add(post.id);
-                  return next;
-                })
-              }
-              style={[
-                styles.morePostActionsButton,
-                { borderColor: colors.border },
-              ]}
-            >
-              <Text
+            <View style={styles.iconActionRow}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="معاينة المنشور"
+                onPress={openPreview}
                 style={[
-                  styles.reviewAction,
-                  { color: colors.foreground },
+                  styles.iconActionButton,
+                  { borderColor: colors.controlBorder },
                 ]}
               >
-                المزيد
-              </Text>
-              <Icon
-                name={actionsExpanded ? "chevron-up" : "chevron-down"}
-                size={15}
-                color={colors.mutedForeground}
-              />
-            </Pressable>
+                <Icon name="eye" size={18} color={colors.foreground} />
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="تعديل المنشور"
+                onPress={() => onEdit(post)}
+                style={[
+                  styles.iconActionButton,
+                  { borderColor: colors.controlBorder },
+                ]}
+              >
+                <Icon name="edit-3" size={18} color={colors.foreground} />
+              </Pressable>
+              {onSchedule &&
+              post.status !== "published" &&
+              post.status !== "publishing" ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="جدولة النشر"
+                  onPress={() => onSchedule(post)}
+                  style={[
+                    styles.iconActionButton,
+                    { borderColor: colors.controlBorder },
+                  ]}
+                >
+                  <Icon
+                    name="calendar-clock"
+                    size={18}
+                    color={colors.foreground}
+                  />
+                </Pressable>
+              ) : null}
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="حذف المنشور"
+                style={[
+                  styles.iconActionButton,
+                  { borderColor: colors.controlBorder },
+                ]}
+                onPress={() =>
+                  Alert.alert(
+                    "حذف المنشور؟",
+                    post.status === "published"
+                      ? "سيُحذف سجل المنشور من مساحة العمل والخادم فقط؛ وسيبقى المنشور على المنصة."
+                      : "سيُحذف هذا المنشور نهائياً من مساحة العمل والخادم.",
+                    [
+                      { text: "إلغاء", style: "cancel" },
+                      {
+                        text: "حذف",
+                        style: "destructive",
+                        onPress: () =>
+                          void deletePost(post.id).catch((error) =>
+                            showAppNotice({
+                              title: "تعذر حذف المنشور",
+                              message:
+                                error instanceof Error
+                                  ? error.message
+                                  : "تعذر حذف المنشور من مساحة العمل.",
+                              tone: "error",
+                            }),
+                          ),
+                      },
+                    ],
+                  )
+                }
+              >
+                <Icon name="trash-2" size={18} color={colors.destructive} />
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ expanded: actionsExpanded }}
+                accessibilityLabel="إجراءات إضافية"
+                onPress={() =>
+                  setExpandedActionPostIds((current) => {
+                    const next = new Set(current);
+                    if (next.has(post.id)) next.delete(post.id);
+                    else next.add(post.id);
+                    return next;
+                  })
+                }
+                style={[
+                  styles.iconActionButton,
+                  { borderColor: colors.controlBorder },
+                ]}
+              >
+                <Icon
+                  name={actionsExpanded ? "chevron-up" : "more-horizontal"}
+                  size={18}
+                  color={colors.mutedForeground}
+                />
+              </Pressable>
+            </View>
             {actionsExpanded ? (
               <View
                 style={[
@@ -936,46 +1119,6 @@ export function ContentPostList({
                   { borderTopColor: colors.border },
                 ]}
               >
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={() => onEdit(post)}
-                  style={[
-                    styles.postActionButton,
-                    { borderColor: colors.border },
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.reviewAction,
-                      { color: colors.primary },
-                    ]}
-                  >
-                    تعديل
-                  </Text>
-                </Pressable>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="معاينة المنشور والنتيجة"
-                  onPress={() => {
-                    setPreviewChannel(
-                      previewChannels(post)[0] ?? "facebook",
-                    );
-                    setPreviewPost(post);
-                  }}
-                  style={[
-                    styles.postActionButton,
-                    { borderColor: colors.border },
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.reviewAction,
-                      { color: colors.primary },
-                    ]}
-                  >
-                    المعاينة
-                  </Text>
-                </Pressable>
                 {post.status !== "published" &&
                 post.status !== "publishing" &&
                 post.status !== "failed" ? (
@@ -989,7 +1132,7 @@ export function ContentPostList({
                     style={[
                       styles.postActionButton,
                       {
-                        borderColor: colors.border,
+                        borderColor: colors.controlBorder,
                         backgroundColor: readinessMessage
                           ? colors.disabled
                           : "transparent",
@@ -1030,7 +1173,7 @@ export function ContentPostList({
                     }
                     style={[
                       styles.postActionButton,
-                      { borderColor: colors.border },
+                      { borderColor: colors.controlBorder },
                     ]}
                   >
                     <Text
@@ -1043,43 +1186,6 @@ export function ContentPostList({
                     </Text>
                   </Pressable>
                 ) : null}
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="حذف المنشور"
-                  style={styles.deleteActionButton}
-                  onPress={() =>
-                    Alert.alert(
-                      "حذف المنشور؟",
-                      post.status === "published"
-                        ? "سيُحذف سجل المنشور من مساحة العمل والخادم فقط؛ وسيبقى المنشور على المنصة."
-                        : "سيُحذف هذا المنشور نهائياً من مساحة العمل والخادم.",
-                      [
-                        { text: "إلغاء", style: "cancel" },
-                        {
-                          text: "حذف",
-                          style: "destructive",
-                          onPress: () =>
-                            void deletePost(post.id).catch((error) =>
-                              showAppNotice({
-                                title: "تعذر حذف المنشور",
-                                message:
-                                  error instanceof Error
-                                    ? error.message
-                                    : "تعذر حذف المنشور من مساحة العمل.",
-                                tone: "error",
-                              }),
-                            ),
-                        },
-                      ],
-                    )
-                  }
-                >
-                  <Icon
-                    name="trash-2"
-                    size={16}
-                    color={colors.destructive}
-                  />
-                </Pressable>
               </View>
             ) : null}
           </View>
@@ -1322,143 +1428,231 @@ export function ContentPostList({
                 >
                   <View
                     style={[
-                      styles.previewBodyCard,
-                      { backgroundColor: colors.accent },
+                      styles.platformFrame,
+                      {
+                        backgroundColor: colors.card,
+                        borderColor: colors.border,
+                      },
                     ]}
                   >
-                    {previewTextLines(
-                      previewText(previewPost, previewChannel),
-                    ).map(({ text, isBullet, isHeading }, index) => (
+                    <View style={styles.platformFrameHeader}>
                       <View
-                        key={`${index}-${text}`}
                         style={[
-                          isBullet
-                            ? styles.previewBulletRow
-                            : styles.previewLine,
-                          isHeading && styles.previewSectionHeading,
+                          styles.platformFrameAvatar,
+                          { borderColor: colors.border },
                         ]}
                       >
-                        {isBullet ? (
-                          <Text
-                            style={[
-                              styles.previewBullet,
-                              { color: colors.primary },
-                            ]}
-                          >
-                            •
-                          </Text>
-                        ) : null}
+                        <SocialPlatformIcon
+                          platform={previewChannel}
+                          size={30}
+                        />
+                      </View>
+                      <View style={{ flex: 1, minWidth: 0 }}>
                         <Text
-                          selectable
                           style={[
-                            styles.previewBody,
+                            styles.platformFrameName,
                             { color: colors.foreground },
-                            isHeading && styles.previewHeadingText,
                           ]}
                         >
-                          {text}
+                          {previewChannel === "instagram"
+                            ? "حساب إنستغرام"
+                            : "صفحة فيسبوك"}
+                        </Text>
+                        <Text
+                          style={[
+                            styles.platformFrameMeta,
+                            { color: colors.mutedForeground },
+                          ]}
+                        >
+                          {formatArabicDateTime(
+                            previewPost.sourceMessageDate ??
+                              previewPost.createdAt,
+                          ) ?? "غير محدد"}
                         </Text>
                       </View>
-                    ))}
-                  </View>
-                  {previewPost.mediaUrls?.length ? (
-                    <View style={styles.previewMediaSection}>
-                      <Text
-                        style={[styles.mediaLabel, { color: colors.primary }]}
+                      <View
+                        style={[
+                          styles.platformFrameBadge,
+                          { borderColor: colors.controlBorder },
+                        ]}
                       >
-                        الوسائط ({previewPost.mediaUrls.length})
-                      </Text>
-                      <View style={styles.previewMediaList}>
-                        {previewPost.mediaUrls.map((mediaUrl, index) => {
-                          const mediaType = postMediaType(
-                            previewPost,
-                            mediaUrl,
-                          );
-                          const videoThumb =
-                            mediaType === "video"
-                              ? videoThumbnailUrl(
-                                  previewPost,
-                                  mediaUrl,
-                                  index,
-                                  mediaPreviewUrls,
-                                )
-                              : null;
-                          return mediaType === "image" ? (
-                            <Image
-                              key={`${mediaUrl}-${index}`}
-                              source={{
-                                uri: mediaPreviewUrl(
-                                  mediaUrl,
-                                  previewPost.mediaPreviewUrls?.[index],
-                                  mediaPreviewUrls,
-                                ),
-                              }}
-                              style={styles.mediaImage}
-                              contentFit="cover"
-                              cachePolicy="disk"
-                              accessibilityLabel={`وسيط ${index + 1} للمنشور`}
-                            />
-                          ) : mediaType === "video" &&
-                            videoThumb != null &&
-                            !failedMediaUrls.has(videoThumb) ? (
-                            <View key={`${mediaUrl}-${index}`}>
-                              <Image
-                                source={{ uri: videoThumb }}
-                                style={styles.mediaImage}
-                                contentFit="cover"
-                                cachePolicy="disk"
-                                accessibilityLabel={`مصغّر فيديو ${index + 1} للمنشور`}
-                                onError={() => markMediaFailed(videoThumb)}
-                              />
-                              <View
-                                style={[
-                                  styles.mediaVideoBadge,
-                                  { backgroundColor: colors.primary },
-                                ]}
-                              >
-                                <Icon
-                                  name="play"
-                                  size={12}
-                                  color={colors.primaryForeground}
-                                />
-                                <Text
-                                  style={[
-                                    styles.mediaVideoLabel,
-                                    { color: colors.primaryForeground },
-                                  ]}
-                                >
-                                  فيديو
-                                </Text>
-                              </View>
-                            </View>
-                          ) : (
-                            <View
-                              key={`${mediaUrl}-${index}`}
-                              style={[
-                                styles.previewMediaPlaceholder,
-                                { backgroundColor: colors.accent },
-                              ]}
-                            >
-                              <Icon
-                                name={
-                                  mediaType === "video" ? "play" : "file-text"
-                                }
-                                size={18}
-                                color={colors.primary}
-                              />
-                              <Text
-                                style={[
-                                  styles.mediaVideoLabel,
-                                  { color: colors.primary },
-                                ]}
-                              >
-                                {mediaType === "video" ? "فيديو" : "مستند"}
-                              </Text>
-                            </View>
-                          );
-                        })}
+                        <Text
+                          style={[
+                            styles.platformFrameBadgeText,
+                            { color: colors.mutedForeground },
+                          ]}
+                        >
+                          معاينة
+                        </Text>
                       </View>
                     </View>
+                    <View style={{ paddingHorizontal: 12, paddingBottom: 10 }}>
+                      {previewTextLines(
+                        previewText(previewPost, previewChannel),
+                      ).map(({ text, isBullet, isHeading }, index) => (
+                        <View
+                          key={`${index}-${text}`}
+                          style={[
+                            isBullet
+                              ? styles.previewBulletRow
+                              : styles.previewLine,
+                            isHeading && styles.previewSectionHeading,
+                          ]}
+                        >
+                          {isBullet ? (
+                            <Text
+                              style={[
+                                styles.previewBullet,
+                                { color: colors.primary },
+                              ]}
+                            >
+                              •
+                            </Text>
+                          ) : null}
+                          <Text
+                            selectable
+                            style={[
+                              styles.previewBody,
+                              { color: colors.foreground },
+                              isHeading && styles.previewHeadingText,
+                            ]}
+                          >
+                            {text}
+                          </Text>
+                        </View>
+                      ))}
+                    </View>
+                    {previewPost.mediaUrls?.[0] ? (
+                      (() => {
+                        const firstUrl = previewPost.mediaUrls[0];
+                        const firstType = postMediaType(previewPost, firstUrl);
+                        const firstThumb =
+                          firstType === "video"
+                            ? videoThumbnailUrl(
+                                previewPost,
+                                firstUrl,
+                                0,
+                                mediaPreviewUrls,
+                              )
+                            : null;
+                        return firstType === "image" ? (
+                          <Image
+                            source={{
+                              uri: mediaPreviewUrl(
+                                firstUrl,
+                                previewPost.mediaPreviewUrls?.[0],
+                                mediaPreviewUrls,
+                              ),
+                            }}
+                            style={styles.platformFrameMedia}
+                            contentFit="cover"
+                            cachePolicy="disk"
+                            accessibilityLabel="وسيط المنشور كما سيظهر على المنصة"
+                          />
+                        ) : firstThumb != null &&
+                          !failedMediaUrls.has(firstThumb) ? (
+                          <Image
+                            source={{ uri: firstThumb }}
+                            style={styles.platformFrameMedia}
+                            contentFit="cover"
+                            cachePolicy="disk"
+                            accessibilityLabel="فيديو المنشور كما سيظهر على المنصة"
+                            onError={() => markMediaFailed(firstThumb)}
+                          />
+                        ) : (
+                          <View
+                            style={[
+                              styles.platformFrameMedia,
+                              {
+                                backgroundColor: colors.accent,
+                                alignItems: "center",
+                                justifyContent: "center",
+                                gap: 6,
+                              },
+                            ]}
+                          >
+                            <Icon
+                              name={
+                                firstType === "video" ? "play" : "file-text"
+                              }
+                              size={24}
+                              color={colors.primary}
+                            />
+                            <Text
+                              style={[
+                                styles.mediaVideoLabel,
+                                { color: colors.primary },
+                              ]}
+                            >
+                              {firstType === "video" ? "فيديو" : "مستند"}
+                            </Text>
+                          </View>
+                        );
+                      })()
+                    ) : null}
+                    <View
+                      style={[
+                        styles.platformFrameActions,
+                        { borderTopColor: colors.border },
+                      ]}
+                    >
+                      {previewChannel === "instagram" ? (
+                        <>
+                          <Icon
+                            name="heart"
+                            size={16}
+                            color={colors.mutedForeground}
+                          />
+                          <Icon
+                            name="message-circle"
+                            size={16}
+                            color={colors.mutedForeground}
+                          />
+                          <Icon
+                            name="send"
+                            size={16}
+                            color={colors.mutedForeground}
+                          />
+                        </>
+                      ) : (
+                        <>
+                          <Icon
+                            name="heart"
+                            size={16}
+                            color={colors.mutedForeground}
+                          />
+                          <Icon
+                            name="message-circle"
+                            size={16}
+                            color={colors.mutedForeground}
+                          />
+                          <Icon
+                            name="send"
+                            size={16}
+                            color={colors.mutedForeground}
+                          />
+                        </>
+                      )}
+                      <View style={{ flex: 1 }} />
+                      <Text
+                        style={[
+                          styles.platformFrameActionLabel,
+                          { color: colors.mutedForeground },
+                        ]}
+                      >
+                        {platformLabel(previewChannel)}
+                      </Text>
+                    </View>
+                  </View>
+                  {(previewPost.mediaUrls?.length ?? 0) > 1 ? (
+                    <Text
+                      style={[
+                        styles.mediaLabel,
+                        { color: colors.mutedForeground },
+                      ]}
+                    >
+                      {`+${formatArabicNumber((previewPost.mediaUrls?.length ?? 1) - 1)} وسائط إضافية في المنشور`}
+                    </Text>
                   ) : null}
                 </ScrollView>
                 <View
