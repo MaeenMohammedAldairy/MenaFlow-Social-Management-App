@@ -50,6 +50,7 @@ import {
   decideWhatsAppExtractionMediaState,
   decideWhatsAppMediaGate,
   shouldResetMediaForRequeue,
+  WHATSAPP_ALBUM_SEAL_AFTER_MS,
   type ProductExtractionMediaState,
 } from "./product-extraction-media-policy.ts";
 import { resetFailedWhatsAppMedia } from "./whatsapp-media-reset.ts";
@@ -1200,19 +1201,48 @@ export async function processProductExtractionJob(
     .filter((item) => isConfirmedWhatsAppMediaGroupSource(item.mediaGroupSource))
     .map((item) => item.mediaGroupExpectedCount ?? 0));
   if (expectedAlbumMedia > 0 && !sourceMessages.some((item) => item.mediaDownloadStatus === "failed")) {
-    const mediaRows = await db.select({ id: menaWhatsAppMessageMedia.id })
+    const mediaTimestamps = await db.select({ updatedAt: menaWhatsAppMessageMedia.updatedAt })
       .from(menaWhatsAppMessageMedia).where(and(
         eq(menaWhatsAppMessageMedia.workspaceId, job.workspaceId),
         inArray(menaWhatsAppMessageMedia.messageId, sourceMessageIds),
       ));
-    if (mediaRows.length < expectedAlbumMedia) {
-      await updateJob(job, {
-        status: "waiting_media", stage: "media", reasonCode: "WAITING_MEDIA",
-        lastError: "WHATSAPP_ALBUM_MEDIA_INCOMPLETE",
-        nextRunAt: new Date(Date.now() + PRODUCT_MEDIA_WAIT_INTERVAL_MS),
-        attempts: sql`greatest(${whatsappProductExtractionJobs.attempts} - 1, 0)`,
-      });
-      return;
+    if (mediaTimestamps.length < expectedAlbumMedia) {
+      const anythingPending = sourceMessages.some((item) =>
+        item.mediaAvailable &&
+        item.mediaDownloadStatus !== "stored" &&
+        item.mediaDownloadStatus !== "failed");
+      const latestActivity = mediaTimestamps.reduce(
+        (best, row) => {
+          const touched = new Date(row.updatedAt);
+          return touched > best ? touched : best;
+        },
+        new Date(job.createdAt),
+      );
+      // Seal the album when WhatsApp has said all it will say: no media row
+      // for the bundle has been touched in ten minutes, and nothing is still
+      // being downloaded. The merchant gets the partial offer instead of an
+      // offer that never arrives.
+      const stalled = Date.now() - latestActivity.getTime() >= WHATSAPP_ALBUM_SEAL_AFTER_MS;
+      if (stalled && !anythingPending) {
+        logger.warn(
+          {
+            workspaceId: job.workspaceId,
+            jobId: job.id,
+            messageIds: sourceMessageIds,
+            expectedAlbumMedia,
+            storedMediaRows: mediaTimestamps.length,
+          },
+          "PRODUCT_EXTRACTION_ALBUM_SEALED_MEDIA_PARTIAL",
+        );
+      } else {
+        await updateJob(job, {
+          status: "waiting_media", stage: "media", reasonCode: "WAITING_MEDIA",
+          lastError: "WHATSAPP_ALBUM_MEDIA_INCOMPLETE",
+          nextRunAt: new Date(Date.now() + PRODUCT_MEDIA_WAIT_INTERVAL_MS),
+          attempts: sql`greatest(${whatsappProductExtractionJobs.attempts} - 1, 0)`,
+        });
+        return;
+      }
     }
   }
   const mediaGate = decideWhatsAppMediaGate(

@@ -1381,3 +1381,66 @@ test("rejected links across components do not leave the group waiting for auto-a
   await processProductExtractionJob(job());
   assert.notEqual(job().status, "waiting_association");
 });
+
+function seedAlbumWithPartialMedia(updatedAt) {
+  seed();
+  const messages = rowsFor("menaWhatsAppMessages");
+  for (const row of messages) {
+    if (row.id === "name" || row.id === "image") {
+      row.mediaGroupId = "album-seal";
+      row.mediaGroupSource = "protocol_association";
+      row.mediaGroupExpectedCount = 4;
+    }
+  }
+  const image = messages.find((row) => row.id === "image");
+  image.mediaAvailable = true;
+  image.mediaDownloadStatus = updatedAt === null ? "stored" : "pending";
+  image.messageType = "imageMessage";
+  rowsFor("menaWhatsAppMessageMedia").push({
+    id: "media-1",
+    ownerId: "owner",
+    workspaceId,
+    instanceName: "instance-a",
+    groupJid: "120363012345678901@g.us",
+    groupId: "group-a",
+    messageId: "image",
+    mediaIndex: 0,
+    mediaType: "image",
+    storageKey: "key-1",
+    storagePath: "path-1",
+    downloadStatus: "stored",
+    createdAt: updatedAt ?? new Date(),
+    updatedAt: updatedAt ?? new Date(),
+  });
+}
+
+test("an album with fresh media activity keeps waiting for the declared siblings", async () => {
+  seedAlbumWithPartialMedia(new Date());
+  await processProductExtractionJob(job());
+  assert.equal(job().status, "waiting_media");
+  assert.equal(job().lastError, "WHATSAPP_ALBUM_MEDIA_INCOMPLETE");
+});
+
+test("an album with no media activity for ten minutes extracts the partial album", async () => {
+  seedAlbumWithPartialMedia(new Date(Date.now() - 20 * 60_000));
+  const image = rowsFor("menaWhatsAppMessages").find((row) => row.id === "image");
+  image.mediaDownloadStatus = "stored";
+  await processProductExtractionJob(job());
+  assert.equal(job().status, "complete");
+  assert.ok(suggestions().length >= 1, "expected a suggestion for the partial album");
+});
+
+test("an album whose media never arrived still extracts (seals) instead of waiting forever", async () => {
+  seed();
+  const messages = rowsFor("menaWhatsAppMessages");
+  for (const row of messages) {
+    if (row.id === "name" || row.id === "image") {
+      row.mediaGroupId = "album-seal";
+      row.mediaGroupSource = "protocol_association";
+      row.mediaGroupExpectedCount = 4;
+    }
+  }
+  await processProductExtractionJob(job());
+  assert.equal(job().status, "complete");
+  assert.ok(suggestions().length >= 1, "expected a suggestion for the sealed album");
+});
