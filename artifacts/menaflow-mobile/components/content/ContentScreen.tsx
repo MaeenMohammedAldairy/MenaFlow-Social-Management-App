@@ -7,6 +7,7 @@ import {
   TextInput,
   View,
 } from "react-native";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useAuth } from "@clerk/expo";
 import { useQuery } from "@tanstack/react-query";
 import { CairoText as Text } from "@/components/CairoTypography";
@@ -43,6 +44,10 @@ import {
   type MetaChannel,
 } from "@/hooks/use-content-publishing-workflow";
 import { useWhatsAppMediaPreviewRefresh } from "@/hooks/use-whatsapp-media-preview-refresh";
+import { arabicCountPhrase } from "@/lib/formatting";
+import { platformLabel, statusInfo } from "@/lib/content-utils";
+
+const CONTENT_FILTERS_STORAGE_KEY = "menaflow:content-filters:v1";
 
 function isPostStatus(value: string | undefined): value is PostStatus {
   return (
@@ -269,6 +274,24 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
     counts[post.status] = (counts[post.status] ?? 0) + 1;
     return counts;
   }, {});
+  const resultsSummaryText =
+    visiblePosts.length === 0
+      ? hasActiveFilters
+        ? "لا توجد منشورات مطابقة"
+        : "لا توجد منشورات بعد"
+      : hasActiveFilters
+        ? arabicCountPhrase(visiblePosts.length, {
+            one: "منشور واحد مطابق",
+            two: "منشوران مطابقان",
+            few: "منشورات مطابقة",
+            many: "منشورًا مطابقًا",
+          })
+        : arabicCountPhrase(visiblePosts.length, {
+            one: "منشور واحد",
+            two: "منشوران",
+            few: "منشورات",
+            many: "منشورًا",
+          });
 
   const loadMoreContent = useCallback(
     async (retry = false) => {
@@ -355,6 +378,60 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
     }
   }, [routeDate]);
 
+  // Restore the owner's last filters once. Deep links win over restored
+  // values, so dimensions the route specifies are left untouched.
+  useEffect(() => {
+    void AsyncStorage.getItem(CONTENT_FILTERS_STORAGE_KEY)
+      .then((stored) => {
+        if (!stored) return;
+        const parsed = JSON.parse(stored) as Partial<{
+          filter: PostStatus | "all";
+          platformFilter: "all" | "facebook" | "instagram";
+          dateFilter: "all" | "7" | "30";
+          sortMode: "priority" | "newest" | "oldest";
+        }>;
+        if (
+          routeStatus === undefined &&
+          (parsed.filter === "all" ||
+            (parsed.filter != null && isPostStatus(parsed.filter)))
+        ) {
+          setFilter(parsed.filter);
+        }
+        if (
+          parsed.platformFilter === "all" ||
+          parsed.platformFilter === "facebook" ||
+          parsed.platformFilter === "instagram"
+        ) {
+          setPlatformFilter(parsed.platformFilter);
+        }
+        if (
+          routeDate === undefined &&
+          (parsed.dateFilter === "all" ||
+            parsed.dateFilter === "7" ||
+            parsed.dateFilter === "30")
+        ) {
+          setDateFilter(parsed.dateFilter);
+        }
+        if (
+          parsed.sortMode === "priority" ||
+          parsed.sortMode === "newest" ||
+          parsed.sortMode === "oldest"
+        ) {
+          setSortMode(parsed.sortMode);
+        }
+      })
+      .catch(() => {});
+    // Mount-only on purpose: re-running would clobber in-session changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    void AsyncStorage.setItem(
+      CONTENT_FILTERS_STORAGE_KEY,
+      JSON.stringify({ filter, platformFilter, dateFilter, sortMode }),
+    ).catch(() => {});
+  }, [filter, platformFilter, dateFilter, sortMode]);
+
   return (
     <Page scroll={false}>
       <ContentPostList
@@ -418,6 +495,80 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
           ) : null}
         </FilterBar>
 
+        {(() => {
+          const activeChips: Array<{
+            key: string;
+            label: string;
+            onClear: () => void;
+          }> = [];
+          if (filter !== "all") {
+            activeChips.push({
+              key: "status",
+              label: statusInfo(filter).label,
+              onClear: () => setFilter("all"),
+            });
+          }
+          if (platformFilter !== "all") {
+            activeChips.push({
+              key: "platform",
+              label: platformLabel(platformFilter),
+              onClear: () => setPlatformFilter("all"),
+            });
+          }
+          if (dateFilter !== "all") {
+            activeChips.push({
+              key: "date",
+              label: dateFilter === "7" ? "آخر 7 أيام" : "آخر 30 يومًا",
+              onClear: () => setDateFilter("all"),
+            });
+          }
+          const trimmedSearch = search.trim();
+          if (trimmedSearch) {
+            activeChips.push({
+              key: "search",
+              label:
+                trimmedSearch.length > 24
+                  ? `بحث: ${trimmedSearch.slice(0, 24)}…`
+                  : `بحث: ${trimmedSearch}`,
+              onClear: () => setSearch(""),
+            });
+          }
+          if (activeChips.length === 0) return null;
+          return (
+            <View style={styles.activeFilterRow}>
+              {activeChips.map((chip) => (
+                <Pressable
+                  key={chip.key}
+                  accessibilityRole="button"
+                  accessibilityLabel={`إزالة التصفية: ${chip.label}`}
+                  onPress={chip.onClear}
+                  style={[
+                    styles.activeFilterChip,
+                    {
+                      borderColor: colors.border,
+                      backgroundColor: colors.card,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.activeFilterChipText,
+                      { color: colors.foreground },
+                    ]}
+                  >
+                    {chip.label}
+                  </Text>
+                  <Icon
+                    name="x"
+                    size={13}
+                    color={colors.mutedForeground}
+                  />
+                </Pressable>
+              ))}
+            </View>
+          );
+        })()}
+
       {connectionLoadError ? (
         <View
           style={[
@@ -480,8 +631,11 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
         </View>
       ) : null}
       <View style={styles.resultsSummary}>
-        <Text style={[styles.intro, { color: colors.mutedForeground }]}>
-          المنشورات المطابقة المحمّلة: {visiblePosts.length}
+        <Text
+          accessibilityLiveRegion="polite"
+          style={[styles.intro, { color: colors.mutedForeground }]}
+        >
+          {resultsSummaryText}
         </Text>
         <View style={styles.resultsSummaryActions}>
           <Pressable
@@ -641,37 +795,26 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
         onClear={clearContentFilters}
       >
         <FilterChipGroup
-          title="بحاجة إلى متابعة"
-          selected={filter}
-          onSelect={(key) => setFilter(key as PostStatus | "all")}
-          options={[
-            {
-              key: "review",
-              label: "بانتظار المراجعة",
-              count: statusCounts.review ?? 0,
-            },
-            {
-              key: "failed",
-              label: "فشل النشر",
-              count: statusCounts.failed ?? 0,
-            },
-            {
-              key: "scheduled",
-              label: "مجدولة",
-              count: statusCounts.scheduled ?? 0,
-            },
-          ]}
-        />
-        <FilterChipGroup
           title="الحالة"
           selected={filter}
           onSelect={(key) => setFilter(key as PostStatus | "all")}
           options={[
-            { key: "all", label: "الكل" },
-            { key: "draft", label: "مسودات" },
-            { key: "approved", label: "معتمد للنشر التلقائي" },
-            { key: "published", label: "تم النشر" },
-            { key: "publishing", label: "قيد الإرسال" },
+            { key: "all", label: "الكل", count: posts.length },
+            ...(
+              [
+                "review",
+                "failed",
+                "scheduled",
+                "publishing",
+                "approved",
+                "draft",
+                "published",
+              ] as const
+            ).map((status) => ({
+              key: status,
+              label: statusInfo(status).label,
+              count: statusCounts[status] ?? 0,
+            })),
           ]}
         />
         <FilterChipGroup

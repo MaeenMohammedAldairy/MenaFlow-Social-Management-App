@@ -184,7 +184,7 @@ export function ContentPostDialogs({
       : status === "unknown"
         ? "غير مؤكدة"
         : status === "publishing"
-          ? "قيد الإرسال"
+          ? "جارٍ النشر…"
           : "فشل";
   const publishStatusColor = (status: string) =>
     status === "published"

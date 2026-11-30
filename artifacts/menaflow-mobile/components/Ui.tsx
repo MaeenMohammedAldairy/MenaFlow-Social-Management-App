@@ -556,11 +556,11 @@ export function StatusPill({
   style,
 }: {
   label: string;
-  tone?: 'green' | 'amber' | 'blue' | 'muted';
+  tone?: 'green' | 'amber' | 'blue' | 'red' | 'muted';
   style?: StyleProp<ViewStyle>;
 }) {
   const colors = useColors();
-  const color = tone === 'green' ? colors.primary : tone === 'amber' ? colors.warning : tone === 'blue' ? colors.blue : colors.secondaryForeground;
+  const color = tone === 'green' ? colors.primary : tone === 'amber' ? colors.warning : tone === 'blue' ? colors.blue : tone === 'red' ? colors.destructive : colors.secondaryForeground;
   return (
     <View style={[styles.pill, style, { backgroundColor: tone === 'green' ? colors.accent : colors.secondary }]}>
       <View style={[styles.pillDot, { backgroundColor: color }]} />
