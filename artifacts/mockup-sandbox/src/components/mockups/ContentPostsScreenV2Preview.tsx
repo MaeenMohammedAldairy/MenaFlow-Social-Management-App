@@ -2290,8 +2290,8 @@ export default function ContentPostsScreenV2Preview() {
           .mf-phone {
             width: 100% !important;
             max-width: none !important;
-            height: auto !important;
-            min-height: calc(100dvh - 62px) !important;
+            height: calc(100dvh - 61px) !important;
+            min-height: 0 !important;
             border: none !important;
             border-radius: 0 !important;
             box-shadow: none !important;
