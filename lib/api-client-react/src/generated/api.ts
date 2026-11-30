@@ -169,6 +169,26 @@ type AwaitedInput<T> = PromiseLike<T> | T;
 type SecondParameter<T extends (...args: never) => unknown> = Parameters<T>[1];
 
 
+const getHeaders = (...sources: (RequestInit['headers'] | Record<string, string | number | boolean | bigint | readonly string[] | undefined>)[]) => {
+  const seen = new Set<string>();
+  const layers: [string, string | readonly string[]][][] = [];
+  for (const source of sources.reverse()) {
+    if (!source) continue;
+    const entries = source instanceof Headers
+      ? source.entries()
+      : Symbol.iterator in source
+        ? Array.from(source as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string])
+        : Object.entries<string | number | boolean | bigint | readonly string[] | undefined>(source);
+    const layer: [string, string | readonly string[]][] = [];
+    for (const [name, value] of entries) {
+      if (value !== undefined && !seen.has(name.toLowerCase())) layer.push([name, typeof value === 'object' ? value : String(value)]);
+    }
+    for (const [name] of layer) seen.add(name.toLowerCase());
+    layers.push(layer);
+  }
+  return Object.fromEntries(layers.reverse().flat()) as Extract<RequestInit['headers'], Record<string, unknown>>;
+};
+
 
 const withQueryKey = <T extends object, K>(query: T, queryKey: K): T & { queryKey: K } => {
   const result = { queryKey } as T & { queryKey: K };
@@ -242,9 +262,9 @@ export type HealthCheckQueryError = ErrorType<unknown>
 
 
 /**
+ * Returns server health status
  * @summary Health check
  */
-
 export function useHealthCheck<TData = Awaited<ReturnType<typeof healthCheck>>, TError = ErrorType<unknown>>(
   options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof healthCheck>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
 
@@ -277,25 +297,11 @@ export const getGenerateAiContentUrl = () => {
  */
 export const generateAiContent = async (aiContentInput: AiContentInput, options?: Parameters<typeof customFetch>[1]): Promise<AiContentResponse> => {
 
-    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
-    if (!h) return {};
-    if (h instanceof Headers) return Object.fromEntries(h.entries());
-    if (Symbol.iterator in h) {
-      return Object.fromEntries(
-        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
-      );
-    }
-    const headers: Record<string, string | readonly string[]> = {};
-    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
-      if (value !== undefined) headers[name] = value;
-    }
-    return headers;
-  };
-return customFetch<AiContentResponse>(getGenerateAiContentUrl(),
+  return customFetch<AiContentResponse>(getGenerateAiContentUrl(),
   {
     ...options,
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
     body: JSON.stringify(aiContentInput)
   }
 );}
@@ -339,6 +345,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type GenerateAiContentMutationVariables = {data: BodyType<AiContentInput>}
 
     /**
+ * Generates a draft using a server-side AI provider key. Requires an authenticated owner session.
  * @summary Generate Arabic social media content
  */
 export const useGenerateAiContent = <TError = ErrorType<ApiError>,
@@ -407,10 +414,7 @@ export type GetOwnerAccessQueryResult = NonNullable<Awaited<ReturnType<typeof ge
 export type GetOwnerAccessQueryError = ErrorType<ApiError>
 
 
-/**
- * @summary Get access and onboarding status for the signed-in user
- */
-
+/** @summary Get access and onboarding status for the signed-in user */
 export function useGetOwnerAccess<TData = Awaited<ReturnType<typeof getOwnerAccess>>, TError = ErrorType<ApiError>>(
   options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getOwnerAccess>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
 
@@ -484,10 +488,7 @@ export type ListWorkspacesQueryResult = NonNullable<Awaited<ReturnType<typeof li
 export type ListWorkspacesQueryError = ErrorType<ApiError>
 
 
-/**
- * @summary List workspaces the signed-in user belongs to
- */
-
+/** @summary List workspaces the signed-in user belongs to */
 export function useListWorkspaces<TData = Awaited<ReturnType<typeof listWorkspaces>>, TError = ErrorType<ApiError>>(
   options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listWorkspaces>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
 
@@ -563,9 +564,9 @@ export type GetWorkspaceCurrentQueryError = ErrorType<ApiError>
 
 
 /**
+ * Resolves the `x-workspace-id` header, or the caller's only workspace when the header is absent. The app uses it to label the switcher and to learn the caller's role, which decides what the settings screens allow.
  * @summary The workspace the request is scoped to
  */
-
 export function useGetWorkspaceCurrent<TData = Awaited<ReturnType<typeof getWorkspaceCurrent>>, TError = ErrorType<ApiError>>(
   options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceCurrent>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
 
@@ -598,25 +599,11 @@ export const getUpdateWorkspaceCurrentUrl = () => {
  */
 export const updateWorkspaceCurrent = async (workspaceUpdateInput: WorkspaceUpdateInput, options?: Parameters<typeof customFetch>[1]): Promise<WorkspaceSummary> => {
 
-    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
-    if (!h) return {};
-    if (h instanceof Headers) return Object.fromEntries(h.entries());
-    if (Symbol.iterator in h) {
-      return Object.fromEntries(
-        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
-      );
-    }
-    const headers: Record<string, string | readonly string[]> = {};
-    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
-      if (value !== undefined) headers[name] = value;
-    }
-    return headers;
-  };
-return customFetch<WorkspaceSummary>(getUpdateWorkspaceCurrentUrl(),
+  return customFetch<WorkspaceSummary>(getUpdateWorkspaceCurrentUrl(),
   {
     ...options,
     method: 'PATCH',
-    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
     body: JSON.stringify(workspaceUpdateInput)
   }
 );}
@@ -660,6 +647,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type UpdateWorkspaceCurrentMutationVariables = {data: BodyType<WorkspaceUpdateInput>}
 
     /**
+ * Owner-only. Backs the concise post-signup setup and the dashboard checklist edit path.
  * @summary Update the current workspace's business name and type
  */
 export const useUpdateWorkspaceCurrent = <TError = ErrorType<ApiError>,
@@ -728,10 +716,7 @@ export type GetWorkspaceDeletionRequestQueryResult = NonNullable<Awaited<ReturnT
 export type GetWorkspaceDeletionRequestQueryError = ErrorType<ApiError>
 
 
-/**
- * @summary Get the current workspace deletion request, if any
- */
-
+/** @summary Get the current workspace deletion request, if any */
 export function useGetWorkspaceDeletionRequest<TData = Awaited<ReturnType<typeof getWorkspaceDeletionRequest>>, TError = ErrorType<ApiError>>(
   options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceDeletionRequest>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
 
@@ -810,9 +795,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type CreateWorkspaceDeletionRequestMutationError = ErrorType<ApiError>
 
 
-    /**
- * @summary Record an owner deletion request; the worker erases the workspace after a 30-day grace period
- */
+    /** @summary Record an owner deletion request; the worker erases the workspace after a 30-day grace period */
 export const useCreateWorkspaceDeletionRequest = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createWorkspaceDeletionRequest>>, TError,void, TContext>, request?: SecondParameter<typeof customFetch>}
  ): UseMutationResult<
@@ -881,9 +864,9 @@ export type ExportWorkspaceDataQueryError = ErrorType<ApiError>
 
 
 /**
+ * Owner-only. Produces a single JSON document with the workspace profile, members, posts, products, orders, inbox conversations and subscription state. Secrets (Meta/WhatsApp tokens) are never included — connections appear as masked metadata only.
  * @summary Export the current workspace's merchant data as a JSON download
  */
-
 export function useExportWorkspaceData<TData = Awaited<ReturnType<typeof exportWorkspaceData>>, TError = ErrorType<ApiError>>(
   options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof exportWorkspaceData>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
 
@@ -957,10 +940,7 @@ export type GetSubscriptionQueryResult = NonNullable<Awaited<ReturnType<typeof g
 export type GetSubscriptionQueryError = ErrorType<ApiError>
 
 
-/**
- * @summary Get the current workspace plan and monthly usage
- */
-
+/** @summary Get the current workspace plan and monthly usage */
 export function useGetSubscription<TData = Awaited<ReturnType<typeof getSubscription>>, TError = ErrorType<ApiError>>(
   options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getSubscription>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
 
@@ -1034,10 +1014,7 @@ export type GetOnboardingStatusQueryResult = NonNullable<Awaited<ReturnType<type
 export type GetOnboardingStatusQueryError = ErrorType<ApiError>
 
 
-/**
- * @summary Get onboarding progress for the current workspace
- */
-
+/** @summary Get onboarding progress for the current workspace */
 export function useGetOnboardingStatus<TData = Awaited<ReturnType<typeof getOnboardingStatus>>, TError = ErrorType<ApiError>>(
   options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getOnboardingStatus>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
 
@@ -1069,25 +1046,11 @@ export const getUpdateOnboardingProgressUrl = () => {
  */
 export const updateOnboardingProgress = async (onboardingProgressInput: OnboardingProgressInput, options?: Parameters<typeof customFetch>[1]): Promise<OnboardingStatus> => {
 
-    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
-    if (!h) return {};
-    if (h instanceof Headers) return Object.fromEntries(h.entries());
-    if (Symbol.iterator in h) {
-      return Object.fromEntries(
-        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
-      );
-    }
-    const headers: Record<string, string | readonly string[]> = {};
-    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
-      if (value !== undefined) headers[name] = value;
-    }
-    return headers;
-  };
-return customFetch<OnboardingStatus>(getUpdateOnboardingProgressUrl(),
+  return customFetch<OnboardingStatus>(getUpdateOnboardingProgressUrl(),
   {
     ...options,
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
     body: JSON.stringify(onboardingProgressInput)
   }
 );}
@@ -1130,9 +1093,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type UpdateOnboardingProgressMutationError = ErrorType<ApiError>
     export type UpdateOnboardingProgressMutationVariables = {data: BodyType<OnboardingProgressInput>}
 
-    /**
- * @summary Save onboarding progress for the current workspace
- */
+    /** @summary Save onboarding progress for the current workspace */
 export const useUpdateOnboardingProgress = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateOnboardingProgress>>, TError,UpdateOnboardingProgressMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
  ): UseMutationResult<
@@ -1204,9 +1165,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type CompleteSocialAccountsSetupMutationError = ErrorType<ApiError>
 
 
-    /**
- * @summary Mark social account setup complete for the current workspace
- */
+    /** @summary Mark social account setup complete for the current workspace */
 export const useCompleteSocialAccountsSetup = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof completeSocialAccountsSetup>>, TError,void, TContext>, request?: SecondParameter<typeof customFetch>}
  ): UseMutationResult<
@@ -1275,9 +1234,9 @@ export type GetSocialAccountDetailsQueryError = ErrorType<ApiError>
 
 
 /**
+ * Asks the platform for the profile, permissions, metrics and recent posts, so a permissions problem shows as a missing permission rather than an empty chart. Every platform answers the same core shape; the extras are marked below with the platform that sends them. Field values that the platform did not provide are null, not missing.
  * @summary One connected account as the platform sees it
  */
-
 export function useGetSocialAccountDetails<TData = Awaited<ReturnType<typeof getSocialAccountDetails>>, TError = ErrorType<ApiError>>(
  platform: 'facebook' | 'instagram' | 'whatsapp', options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getSocialAccountDetails>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
 
@@ -1351,10 +1310,7 @@ export type GetSocialConnectionsQueryResult = NonNullable<Awaited<ReturnType<typ
 export type GetSocialConnectionsQueryError = ErrorType<ApiError>
 
 
-/**
- * @summary Get the owner's connected social accounts
- */
-
+/** @summary Get the owner's connected social accounts */
 export function useGetSocialConnections<TData = Awaited<ReturnType<typeof getSocialConnections>>, TError = ErrorType<ApiError>>(
   options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getSocialConnections>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
 
@@ -1386,25 +1342,11 @@ export const getPostMetaConnectUrl = () => {
  */
 export const postMetaConnect = async (metaConnectInput?: MetaConnectInput, options?: Parameters<typeof customFetch>[1]): Promise<MetaConnectResponse> => {
 
-    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
-    if (!h) return {};
-    if (h instanceof Headers) return Object.fromEntries(h.entries());
-    if (Symbol.iterator in h) {
-      return Object.fromEntries(
-        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
-      );
-    }
-    const headers: Record<string, string | readonly string[]> = {};
-    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
-      if (value !== undefined) headers[name] = value;
-    }
-    return headers;
-  };
-return customFetch<MetaConnectResponse>(getPostMetaConnectUrl(),
+  return customFetch<MetaConnectResponse>(getPostMetaConnectUrl(),
   {
     ...options,
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
     body: JSON.stringify(metaConnectInput)
   }
 );}
@@ -1447,9 +1389,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type PostMetaConnectMutationError = ErrorType<ApiError>
     export type PostMetaConnectMutationVariables = {data?: BodyType<MetaConnectInput>}
 
-    /**
- * @summary Start Facebook or Instagram account authorization
- */
+    /** @summary Start Facebook or Instagram account authorization */
 export const usePostMetaConnect = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postMetaConnect>>, TError,PostMetaConnectMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
  ): UseMutationResult<
@@ -1528,9 +1468,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type DeleteMetaConnectionMutationError = ErrorType<ApiError>
     export type DeleteMetaConnectionMutationVariables = {params?: DeleteMetaConnectionParams}
 
-    /**
- * @summary Disconnect a Meta platform account owned by the authenticated user
- */
+    /** @summary Disconnect a Meta platform account owned by the authenticated user */
 export const useDeleteMetaConnection = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteMetaConnection>>, TError,DeleteMetaConnectionMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
  ): UseMutationResult<
@@ -1597,10 +1535,7 @@ export type MetaOAuthCallbackQueryResult = NonNullable<Awaited<ReturnType<typeof
 export type MetaOAuthCallbackQueryError = ErrorType<void>
 
 
-/**
- * @summary Complete the Meta authorization callback
- */
-
+/** @summary Complete the Meta authorization callback */
 export function useMetaOAuthCallback<TData = Awaited<ReturnType<typeof metaOAuthCallback>>, TError = ErrorType<void>>(
   options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof metaOAuthCallback>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
 
@@ -1632,25 +1567,11 @@ export const getPostWhatsAppPairingCodeUrl = () => {
  */
 export const postWhatsAppPairingCode = async (whatsAppPairingCodeInput: WhatsAppPairingCodeInput, options?: Parameters<typeof customFetch>[1]): Promise<WhatsAppPairingCodeResponse> => {
 
-    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
-    if (!h) return {};
-    if (h instanceof Headers) return Object.fromEntries(h.entries());
-    if (Symbol.iterator in h) {
-      return Object.fromEntries(
-        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
-      );
-    }
-    const headers: Record<string, string | readonly string[]> = {};
-    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
-      if (value !== undefined) headers[name] = value;
-    }
-    return headers;
-  };
-return customFetch<WhatsAppPairingCodeResponse>(getPostWhatsAppPairingCodeUrl(),
+  return customFetch<WhatsAppPairingCodeResponse>(getPostWhatsAppPairingCodeUrl(),
   {
     ...options,
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
     body: JSON.stringify(whatsAppPairingCodeInput)
   }
 );}
@@ -1693,9 +1614,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type PostWhatsAppPairingCodeMutationError = ErrorType<ApiError>
     export type PostWhatsAppPairingCodeMutationVariables = {data: BodyType<WhatsAppPairingCodeInput>}
 
-    /**
- * @summary Reuse or create a workspace Evolution instance and request phone-code or QR pairing
- */
+    /** @summary Reuse or create a workspace Evolution instance and request phone-code or QR pairing */
 export const usePostWhatsAppPairingCode = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postWhatsAppPairingCode>>, TError,PostWhatsAppPairingCodeMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
  ): UseMutationResult<
@@ -1769,10 +1688,7 @@ export type GetWhatsAppConnectionStatusQueryResult = NonNullable<Awaited<ReturnT
 export type GetWhatsAppConnectionStatusQueryError = ErrorType<ApiError>
 
 
-/**
- * @summary Check the live Evolution API connection state for the owner's pending instance
- */
-
+/** @summary Check the live Evolution API connection state for the owner's pending instance */
 export function useGetWhatsAppConnectionStatus<TData = Awaited<ReturnType<typeof getWhatsAppConnectionStatus>>, TError = ErrorType<ApiError>>(
  params: GetWhatsAppConnectionStatusParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppConnectionStatus>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
 
@@ -1846,10 +1762,7 @@ export type GetWhatsAppAutoReplySettingsQueryResult = NonNullable<Awaited<Return
 export type GetWhatsAppAutoReplySettingsQueryError = ErrorType<ApiError>
 
 
-/**
- * @summary Get the current workspace WhatsApp automatic-reply settings
- */
-
+/** @summary Get the current workspace WhatsApp automatic-reply settings */
 export function useGetWhatsAppAutoReplySettings<TData = Awaited<ReturnType<typeof getWhatsAppAutoReplySettings>>, TError = ErrorType<ApiError>>(
   options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppAutoReplySettings>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
 
@@ -1881,25 +1794,11 @@ export const getSaveWhatsAppAutoReplySettingsUrl = () => {
  */
 export const saveWhatsAppAutoReplySettings = async (whatsAppAutoReplySettings: WhatsAppAutoReplySettings, options?: Parameters<typeof customFetch>[1]): Promise<WhatsAppAutoReplySettings> => {
 
-    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
-    if (!h) return {};
-    if (h instanceof Headers) return Object.fromEntries(h.entries());
-    if (Symbol.iterator in h) {
-      return Object.fromEntries(
-        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
-      );
-    }
-    const headers: Record<string, string | readonly string[]> = {};
-    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
-      if (value !== undefined) headers[name] = value;
-    }
-    return headers;
-  };
-return customFetch<WhatsAppAutoReplySettings>(getSaveWhatsAppAutoReplySettingsUrl(),
+  return customFetch<WhatsAppAutoReplySettings>(getSaveWhatsAppAutoReplySettingsUrl(),
   {
     ...options,
     method: 'PUT',
-    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
     body: JSON.stringify(whatsAppAutoReplySettings)
   }
 );}
@@ -1942,9 +1841,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type SaveWhatsAppAutoReplySettingsMutationError = ErrorType<ApiError>
     export type SaveWhatsAppAutoReplySettingsMutationVariables = {data: BodyType<WhatsAppAutoReplySettings>}
 
-    /**
- * @summary Save and optionally enable tested WhatsApp automatic replies
- */
+    /** @summary Save and optionally enable tested WhatsApp automatic replies */
 export const useSaveWhatsAppAutoReplySettings = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof saveWhatsAppAutoReplySettings>>, TError,SaveWhatsAppAutoReplySettingsMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
  ): UseMutationResult<
@@ -1969,25 +1866,11 @@ export const getTestWhatsAppAutoReplyUrl = () => {
  */
 export const testWhatsAppAutoReply = async (whatsAppAutoReplyTestInput: WhatsAppAutoReplyTestInput, options?: Parameters<typeof customFetch>[1]): Promise<TestWhatsAppAutoReply200> => {
 
-    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
-    if (!h) return {};
-    if (h instanceof Headers) return Object.fromEntries(h.entries());
-    if (Symbol.iterator in h) {
-      return Object.fromEntries(
-        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
-      );
-    }
-    const headers: Record<string, string | readonly string[]> = {};
-    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
-      if (value !== undefined) headers[name] = value;
-    }
-    return headers;
-  };
-return customFetch<TestWhatsAppAutoReply200>(getTestWhatsAppAutoReplyUrl(),
+  return customFetch<TestWhatsAppAutoReply200>(getTestWhatsAppAutoReplyUrl(),
   {
     ...options,
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
     body: JSON.stringify(whatsAppAutoReplyTestInput)
   }
 );}
@@ -2030,9 +1913,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type TestWhatsAppAutoReplyMutationError = ErrorType<ApiError>
     export type TestWhatsAppAutoReplyMutationVariables = {data: BodyType<WhatsAppAutoReplyTestInput>}
 
-    /**
- * @summary Generate a test preview without sending a WhatsApp message
- */
+    /** @summary Generate a test preview without sending a WhatsApp message */
 export const useTestWhatsAppAutoReply = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof testWhatsAppAutoReply>>, TError,TestWhatsAppAutoReplyMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
  ): UseMutationResult<
@@ -2099,10 +1980,7 @@ export type GetWhatsAppGroupsQueryResult = NonNullable<Awaited<ReturnType<typeof
 export type GetWhatsAppGroupsQueryError = ErrorType<ApiError>
 
 
-/**
- * @summary Fetch WhatsApp announcement groups for the owner's connected account
- */
-
+/** @summary Fetch WhatsApp announcement groups for the owner's connected account */
 export function useGetWhatsAppGroups<TData = Awaited<ReturnType<typeof getWhatsAppGroups>>, TError = ErrorType<ApiError>>(
   options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppGroups>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
 
@@ -2176,10 +2054,7 @@ export type GetWhatsAppGroupSelectionsQueryResult = NonNullable<Awaited<ReturnTy
 export type GetWhatsAppGroupSelectionsQueryError = ErrorType<ApiError>
 
 
-/**
- * @summary Get the current owner's saved WhatsApp group selections
- */
-
+/** @summary Get the current owner's saved WhatsApp group selections */
 export function useGetWhatsAppGroupSelections<TData = Awaited<ReturnType<typeof getWhatsAppGroupSelections>>, TError = ErrorType<ApiError>>(
   options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppGroupSelections>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
 
@@ -2211,25 +2086,11 @@ export const getSaveWhatsAppGroupSelectionsUrl = () => {
  */
 export const saveWhatsAppGroupSelections = async (whatsAppGroupSelectionsInput: WhatsAppGroupSelectionsInput, options?: Parameters<typeof customFetch>[1]): Promise<WhatsAppGroupSelectionsResponse> => {
 
-    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
-    if (!h) return {};
-    if (h instanceof Headers) return Object.fromEntries(h.entries());
-    if (Symbol.iterator in h) {
-      return Object.fromEntries(
-        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
-      );
-    }
-    const headers: Record<string, string | readonly string[]> = {};
-    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
-      if (value !== undefined) headers[name] = value;
-    }
-    return headers;
-  };
-return customFetch<WhatsAppGroupSelectionsResponse>(getSaveWhatsAppGroupSelectionsUrl(),
+  return customFetch<WhatsAppGroupSelectionsResponse>(getSaveWhatsAppGroupSelectionsUrl(),
   {
     ...options,
     method: 'PUT',
-    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
     body: JSON.stringify(whatsAppGroupSelectionsInput)
   }
 );}
@@ -2272,9 +2133,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type SaveWhatsAppGroupSelectionsMutationError = ErrorType<ApiError>
     export type SaveWhatsAppGroupSelectionsMutationVariables = {data: BodyType<WhatsAppGroupSelectionsInput>}
 
-    /**
- * @summary Save selected announcement group JIDs for the current WhatsApp instance
- */
+    /** @summary Save selected announcement group JIDs for the current WhatsApp instance */
 export const useSaveWhatsAppGroupSelections = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof saveWhatsAppGroupSelections>>, TError,SaveWhatsAppGroupSelectionsMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
  ): UseMutationResult<
@@ -2353,9 +2212,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type DeleteWhatsAppConnectionMutationError = ErrorType<ApiError>
     export type DeleteWhatsAppConnectionMutationVariables = {params?: DeleteWhatsAppConnectionParams}
 
-    /**
- * @summary Disconnect WhatsApp or cancel a pending pairing
- */
+    /** @summary Disconnect WhatsApp or cancel a pending pairing */
 export const useDeleteWhatsAppConnection = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteWhatsAppConnection>>, TError,DeleteWhatsAppConnectionMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
  ): UseMutationResult<
@@ -2439,9 +2296,9 @@ export type GetWhatsAppProductExtractionsQueryError = ErrorType<ApiError>
 
 
 /**
+ * Returns one page of the review queue together with the extraction job counters and the queue's own totals, so a client can explain why nothing new appeared (a pending download, an association decision the merchant owes, or a failure) and can badge the number of suggestions that actually hold a product instead of counting every message the importer saw. Dismissed suggestions are never returned and cannot be asked for.
  * @summary List product suggestions extracted from WhatsApp messages
  */
-
 export function useGetWhatsAppProductExtractions<TData = Awaited<ReturnType<typeof getWhatsAppProductExtractions>>, TError = ErrorType<ApiError>>(
  params?: GetWhatsAppProductExtractionsParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppProductExtractions>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
 
@@ -2474,25 +2331,11 @@ export const getExtractWhatsAppProductMessagesUrl = () => {
  */
 export const extractWhatsAppProductMessages = async (extractWhatsAppProductsInput?: ExtractWhatsAppProductsInput, options?: Parameters<typeof customFetch>[1]): Promise<ExtractWhatsAppProductsResponse> => {
 
-    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
-    if (!h) return {};
-    if (h instanceof Headers) return Object.fromEntries(h.entries());
-    if (Symbol.iterator in h) {
-      return Object.fromEntries(
-        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
-      );
-    }
-    const headers: Record<string, string | readonly string[]> = {};
-    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
-      if (value !== undefined) headers[name] = value;
-    }
-    return headers;
-  };
-return customFetch<ExtractWhatsAppProductsResponse>(getExtractWhatsAppProductMessagesUrl(),
+  return customFetch<ExtractWhatsAppProductsResponse>(getExtractWhatsAppProductMessagesUrl(),
   {
     ...options,
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
     body: JSON.stringify(extractWhatsAppProductsInput)
   }
 );}
@@ -2536,6 +2379,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type ExtractWhatsAppProductMessagesMutationVariables = {data?: BodyType<ExtractWhatsAppProductsInput>}
 
     /**
+ * Requires a product writer. A message id targets its confirmed group; the legacy request without an id queues a batch.
  * @summary Queue imported WhatsApp messages for product extraction
  */
 export const useExtractWhatsAppProductMessages = <TError = ErrorType<ApiError>,
@@ -2564,25 +2408,11 @@ export const getCreateProductExtractionDraftUrl = (suggestionId: string,) => {
 export const createProductExtractionDraft = async (suggestionId: string,
     createProductDraftInput?: CreateProductDraftInput, options?: Parameters<typeof customFetch>[1]): Promise<ProductDraftResponse> => {
 
-    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
-    if (!h) return {};
-    if (h instanceof Headers) return Object.fromEntries(h.entries());
-    if (Symbol.iterator in h) {
-      return Object.fromEntries(
-        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
-      );
-    }
-    const headers: Record<string, string | readonly string[]> = {};
-    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
-      if (value !== undefined) headers[name] = value;
-    }
-    return headers;
-  };
-return customFetch<ProductDraftResponse>(getCreateProductExtractionDraftUrl(suggestionId),
+  return customFetch<ProductDraftResponse>(getCreateProductExtractionDraftUrl(suggestionId),
   {
     ...options,
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
     body: JSON.stringify(createProductDraftInput)
   }
 );}
@@ -2626,6 +2456,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type CreateProductExtractionDraftMutationVariables = {suggestionId: string;data?: BodyType<CreateProductDraftInput>}
 
     /**
+ * Without a body the extracted data is used as-is. A `product` body creates a draft from merchant-supplied values, which is also the way to resolve a possible duplicate or to keep a message the model classified as not-a-product.
  * @summary Turn a suggestion into a product draft
  */
 export const useCreateProductExtractionDraft = <TError = ErrorType<ApiError>,
@@ -2699,9 +2530,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type DismissProductExtractionSuggestionMutationError = ErrorType<ApiError>
     export type DismissProductExtractionSuggestionMutationVariables = {suggestionId: string}
 
-    /**
- * @summary Dismiss a suggestion that is not a product
- */
+    /** @summary Dismiss a suggestion that is not a product */
 export const useDismissProductExtractionSuggestion = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof dismissProductExtractionSuggestion>>, TError,DismissProductExtractionSuggestionMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
  ): UseMutationResult<
@@ -2728,25 +2557,11 @@ export const getReviewProductExtractionSuggestionUrl = (suggestionId: string,) =
 export const reviewProductExtractionSuggestion = async (suggestionId: string,
     productExtractionReviewInput: ProductExtractionReviewInput, options?: Parameters<typeof customFetch>[1]): Promise<ProductExtractionReviewResponse> => {
 
-    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
-    if (!h) return {};
-    if (h instanceof Headers) return Object.fromEntries(h.entries());
-    if (Symbol.iterator in h) {
-      return Object.fromEntries(
-        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
-      );
-    }
-    const headers: Record<string, string | readonly string[]> = {};
-    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
-      if (value !== undefined) headers[name] = value;
-    }
-    return headers;
-  };
-return customFetch<ProductExtractionReviewResponse>(getReviewProductExtractionSuggestionUrl(suggestionId),
+  return customFetch<ProductExtractionReviewResponse>(getReviewProductExtractionSuggestionUrl(suggestionId),
   {
     ...options,
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
     body: JSON.stringify(productExtractionReviewInput)
   }
 );}
@@ -2790,6 +2605,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type ReviewProductExtractionSuggestionMutationVariables = {suggestionId: string;data: BodyType<ProductExtractionReviewInput>}
 
     /**
+ * Field-level feedback is stored on the suggestion and feeds the extraction benchmark, so a model change can be measured against merchant verdicts.
  * @summary Record whether one extracted field was correct
  */
 export const useReviewProductExtractionSuggestion = <TError = ErrorType<ApiError>,
@@ -2816,25 +2632,11 @@ export const getPublishCatalogProductsUrl = () => {
  */
 export const publishCatalogProducts = async (publishCatalogProductsInput: PublishCatalogProductsInput, options?: Parameters<typeof customFetch>[1]): Promise<ProductPublicationSnapshot> => {
 
-    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
-    if (!h) return {};
-    if (h instanceof Headers) return Object.fromEntries(h.entries());
-    if (Symbol.iterator in h) {
-      return Object.fromEntries(
-        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
-      );
-    }
-    const headers: Record<string, string | readonly string[]> = {};
-    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
-      if (value !== undefined) headers[name] = value;
-    }
-    return headers;
-  };
-return customFetch<ProductPublicationSnapshot>(getPublishCatalogProductsUrl(),
+  return customFetch<ProductPublicationSnapshot>(getPublishCatalogProductsUrl(),
   {
     ...options,
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
     body: JSON.stringify(publishCatalogProductsInput)
   }
 );}
@@ -2877,9 +2679,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type PublishCatalogProductsMutationError = ErrorType<ApiError | ProductPublicationConflict>
     export type PublishCatalogProductsMutationVariables = {data: BodyType<PublishCatalogProductsInput>}
 
-    /**
- * @summary Queue approved products for publication to Meta channels
- */
+    /** @summary Queue approved products for publication to Meta channels */
 export const usePublishCatalogProducts = <TError = ErrorType<ApiError | ProductPublicationConflict>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof publishCatalogProducts>>, TError,PublishCatalogProductsMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
  ): UseMutationResult<
@@ -2953,6 +2753,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
 
     /**
+ * Pairing already configures the webhook; this covers the cases that break it afterwards (a rotated secret, a moved API domain) without re-pairing. The response carries the exact URL that was registered. It also sweeps orphaned Evolution instances bound to the same phone number — sessions left behind by workspaces that were deleted or migrated away, which keep receiving the inbound events this workspace needs — and reports each instance it considered. The sweep is best effort: it never fails the re-registration.
  * @summary Re-register the Evolution webhook for this workspace instance
  */
 export const useReconfigureWhatsAppWebhook = <TError = ErrorType<ApiError>,
@@ -3021,10 +2822,7 @@ export type GetMetaAutoReplySettingsQueryResult = NonNullable<Awaited<ReturnType
 export type GetMetaAutoReplySettingsQueryError = ErrorType<ApiError>
 
 
-/**
- * @summary Get Meta automatic-reply settings, readiness and inbound facts
- */
-
+/** @summary Get Meta automatic-reply settings, readiness and inbound facts */
 export function useGetMetaAutoReplySettings<TData = Awaited<ReturnType<typeof getMetaAutoReplySettings>>, TError = ErrorType<ApiError>>(
   options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getMetaAutoReplySettings>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
 
@@ -3057,25 +2855,11 @@ export const getSaveMetaAutoReplySettingsUrl = () => {
  */
 export const saveMetaAutoReplySettings = async (metaAutoReplySettings: MetaAutoReplySettings, options?: Parameters<typeof customFetch>[1]): Promise<MetaAutoReplySettings> => {
 
-    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
-    if (!h) return {};
-    if (h instanceof Headers) return Object.fromEntries(h.entries());
-    if (Symbol.iterator in h) {
-      return Object.fromEntries(
-        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
-      );
-    }
-    const headers: Record<string, string | readonly string[]> = {};
-    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
-      if (value !== undefined) headers[name] = value;
-    }
-    return headers;
-  };
-return customFetch<MetaAutoReplySettings>(getSaveMetaAutoReplySettingsUrl(),
+  return customFetch<MetaAutoReplySettings>(getSaveMetaAutoReplySettingsUrl(),
   {
     ...options,
     method: 'PUT',
-    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
     body: JSON.stringify(metaAutoReplySettings)
   }
 );}
@@ -3119,6 +2903,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type SaveMetaAutoReplySettingsMutationVariables = {data: BodyType<MetaAutoReplySettings>}
 
     /**
+ * A full replace, not a patch: every field is required, so a client that omits one resets it rather than leaving it alone. Settings can be saved before Meta is connected, but not before a connection exists at all.
  * @summary Replace the Meta automatic-reply settings
  */
 export const useSaveMetaAutoReplySettings = <TError = ErrorType<ApiError>,
@@ -3192,9 +2977,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type ActivateMetaWebhookSubscriptionsMutationError = ErrorType<ApiError | MetaWebhookSubscriptionsResponse>
 
 
-    /**
- * @summary Renew the Meta webhook subscriptions for the connected accounts
- */
+    /** @summary Renew the Meta webhook subscriptions for the connected accounts */
 export const useActivateMetaWebhookSubscriptions = <TError = ErrorType<ApiError | MetaWebhookSubscriptionsResponse>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof activateMetaWebhookSubscriptions>>, TError,void, TContext>, request?: SecondParameter<typeof customFetch>}
  ): UseMutationResult<
@@ -3261,10 +3044,7 @@ export type GetPostsQueryResult = NonNullable<Awaited<ReturnType<typeof getPosts
 export type GetPostsQueryError = ErrorType<ApiError>
 
 
-/**
- * @summary Get all posts for the current owner
- */
-
+/** @summary Get all posts for the current owner */
 export function useGetPosts<TData = Awaited<ReturnType<typeof getPosts>>, TError = ErrorType<ApiError>>(
   options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getPosts>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
 
@@ -3296,25 +3076,11 @@ export const getCreatePostUrl = () => {
  */
 export const createPost = async (createPostInput: CreatePostInput, options?: Parameters<typeof customFetch>[1]): Promise<PostItem> => {
 
-    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
-    if (!h) return {};
-    if (h instanceof Headers) return Object.fromEntries(h.entries());
-    if (Symbol.iterator in h) {
-      return Object.fromEntries(
-        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
-      );
-    }
-    const headers: Record<string, string | readonly string[]> = {};
-    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
-      if (value !== undefined) headers[name] = value;
-    }
-    return headers;
-  };
-return customFetch<PostItem>(getCreatePostUrl(),
+  return customFetch<PostItem>(getCreatePostUrl(),
   {
     ...options,
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
     body: JSON.stringify(createPostInput)
   }
 );}
@@ -3357,9 +3123,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type CreatePostMutationError = ErrorType<ApiError>
     export type CreatePostMutationVariables = {data: BodyType<CreatePostInput>}
 
-    /**
- * @summary Create a new post
- */
+    /** @summary Create a new post */
 export const useCreatePost = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createPost>>, TError,CreatePostMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
  ): UseMutationResult<
@@ -3433,10 +3197,7 @@ export type GetPostsPageQueryResult = NonNullable<Awaited<ReturnType<typeof getP
 export type GetPostsPageQueryError = ErrorType<ApiError>
 
 
-/**
- * @summary Get a page of posts for the active workspace
- */
-
+/** @summary Get a page of posts for the active workspace */
 export function useGetPostsPage<TData = Awaited<ReturnType<typeof getPostsPage>>, TError = ErrorType<ApiError>>(
  params?: GetPostsPageParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getPostsPage>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
 
@@ -3517,10 +3278,7 @@ export type GetPostReportSummaryQueryResult = NonNullable<Awaited<ReturnType<typ
 export type GetPostReportSummaryQueryError = ErrorType<ApiError>
 
 
-/**
- * @summary Get workspace post report totals
- */
-
+/** @summary Get workspace post report totals */
 export function useGetPostReportSummary<TData = Awaited<ReturnType<typeof getPostReportSummary>>, TError = ErrorType<ApiError>>(
  params: GetPostReportSummaryParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getPostReportSummary>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
 
@@ -3552,25 +3310,11 @@ export const getGetKnownPostIdsUrl = () => {
  */
 export const getKnownPostIds = async (knownPostIdsInput: KnownPostIdsInput, options?: Parameters<typeof customFetch>[1]): Promise<GetKnownPostIds200> => {
 
-    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
-    if (!h) return {};
-    if (h instanceof Headers) return Object.fromEntries(h.entries());
-    if (Symbol.iterator in h) {
-      return Object.fromEntries(
-        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
-      );
-    }
-    const headers: Record<string, string | readonly string[]> = {};
-    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
-      if (value !== undefined) headers[name] = value;
-    }
-    return headers;
-  };
-return customFetch<GetKnownPostIds200>(getGetKnownPostIdsUrl(),
+  return customFetch<GetKnownPostIds200>(getGetKnownPostIdsUrl(),
   {
     ...options,
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
     body: JSON.stringify(knownPostIdsInput)
   }
 );}
@@ -3613,9 +3357,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type GetKnownPostIdsMutationError = ErrorType<ApiError>
     export type GetKnownPostIdsMutationVariables = {data: BodyType<KnownPostIdsInput>}
 
-    /**
- * @summary Check cached post IDs in the active workspace
- */
+    /** @summary Check cached post IDs in the active workspace */
 export const useGetKnownPostIds = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof getKnownPostIds>>, TError,GetKnownPostIdsMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
  ): UseMutationResult<
@@ -3642,25 +3384,11 @@ export const getUpdatePostUrl = (id: string,) => {
 export const updatePost = async (id: string,
     updatePostInput: UpdatePostInput, options?: Parameters<typeof customFetch>[1]): Promise<PostItem> => {
 
-    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
-    if (!h) return {};
-    if (h instanceof Headers) return Object.fromEntries(h.entries());
-    if (Symbol.iterator in h) {
-      return Object.fromEntries(
-        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
-      );
-    }
-    const headers: Record<string, string | readonly string[]> = {};
-    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
-      if (value !== undefined) headers[name] = value;
-    }
-    return headers;
-  };
-return customFetch<PostItem>(getUpdatePostUrl(id),
+  return customFetch<PostItem>(getUpdatePostUrl(id),
   {
     ...options,
     method: 'PATCH',
-    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
     body: JSON.stringify(updatePostInput)
   }
 );}
@@ -3704,6 +3432,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type UpdatePostMutationVariables = {id: string;data: BodyType<UpdatePostInput>}
 
     /**
+ * Owner-only. Only the properties present are changed. Content edits (title, body, channels, mediaUrls, metadata) are refused with 409 while the post is being published. Moving a post to "approved" runs the readiness check, and "scheduled" (or a non-null scheduledAt) requires a future instant.
  * @summary Update a post
  */
 export const useUpdatePost = <TError = ErrorType<ApiError>,
@@ -3777,9 +3506,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type DeletePostMutationError = ErrorType<ApiError>
     export type DeletePostMutationVariables = {id: string}
 
-    /**
- * @summary Delete a post
- */
+    /** @summary Delete a post */
 export const useDeletePost = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deletePost>>, TError,DeletePostMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
  ): UseMutationResult<
@@ -3805,25 +3532,11 @@ export const getRegisterPushTokenUrl = () => {
  */
 export const registerPushToken = async (pushTokenInput: PushTokenInput, options?: Parameters<typeof customFetch>[1]): Promise<PushTokenRegisteredResponse> => {
 
-    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
-    if (!h) return {};
-    if (h instanceof Headers) return Object.fromEntries(h.entries());
-    if (Symbol.iterator in h) {
-      return Object.fromEntries(
-        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
-      );
-    }
-    const headers: Record<string, string | readonly string[]> = {};
-    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
-      if (value !== undefined) headers[name] = value;
-    }
-    return headers;
-  };
-return customFetch<PushTokenRegisteredResponse>(getRegisterPushTokenUrl(),
+  return customFetch<PushTokenRegisteredResponse>(getRegisterPushTokenUrl(),
   {
     ...options,
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
     body: JSON.stringify(pushTokenInput)
   }
 );}
@@ -3867,6 +3580,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type RegisterPushTokenMutationVariables = {data: BodyType<PushTokenInput>}
 
     /**
+ * Records an Expo push token for the signed-in user. Idempotent by design: the client re-registers on every cold start, so an existing token refreshes its last-seen timestamp instead of creating a second row. At most ten devices are kept per user and the least recently seen is evicted, because every alert fans out to all of a recipient's tokens.
  * @summary Register this device for push notifications
  */
 export const useRegisterPushToken = <TError = ErrorType<ApiError>,
@@ -3949,6 +3663,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type UnregisterPushTokenMutationVariables = {params: UnregisterPushTokenParams}
 
     /**
+ * Called on sign-out. A user can only remove their own tokens; removing somebody else's is refused by scoping the delete to the caller.
  * @summary Remove a push token belonging to the signed-in user
  */
 export const useUnregisterPushToken = <TError = ErrorType<ApiError>,
@@ -4017,10 +3732,7 @@ export type ListPushTokensQueryResult = NonNullable<Awaited<ReturnType<typeof li
 export type ListPushTokensQueryError = ErrorType<ApiError>
 
 
-/**
- * @summary List the devices registered to the signed-in user
- */
-
+/** @summary List the devices registered to the signed-in user */
 export function useListPushTokens<TData = Awaited<ReturnType<typeof listPushTokens>>, TError = ErrorType<ApiError>>(
   options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listPushTokens>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
 
@@ -4094,10 +3806,7 @@ export type GetOrderSummaryQueryResult = NonNullable<Awaited<ReturnType<typeof g
 export type GetOrderSummaryQueryError = ErrorType<ApiError>
 
 
-/**
- * @summary Counts of orders per status for the current workspace
- */
-
+/** @summary Counts of orders per status for the current workspace */
 export function useGetOrderSummary<TData = Awaited<ReturnType<typeof getOrderSummary>>, TError = ErrorType<ApiError>>(
   options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getOrderSummary>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
 
@@ -4178,10 +3887,7 @@ export type ListOrdersQueryResult = NonNullable<Awaited<ReturnType<typeof listOr
 export type ListOrdersQueryError = ErrorType<ApiError>
 
 
-/**
- * @summary List the workspace orders, newest first
- */
-
+/** @summary List the workspace orders, newest first */
 export function useListOrders<TData = Awaited<ReturnType<typeof listOrders>>, TError = ErrorType<ApiError>>(
  params?: ListOrdersParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listOrders>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
 
@@ -4213,25 +3919,11 @@ export const getCreateOrderUrl = () => {
  */
 export const createOrder = async (createOrderRequest: CreateOrderRequest, options?: Parameters<typeof customFetch>[1]): Promise<OrderResponse> => {
 
-    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
-    if (!h) return {};
-    if (h instanceof Headers) return Object.fromEntries(h.entries());
-    if (Symbol.iterator in h) {
-      return Object.fromEntries(
-        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
-      );
-    }
-    const headers: Record<string, string | readonly string[]> = {};
-    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
-      if (value !== undefined) headers[name] = value;
-    }
-    return headers;
-  };
-return customFetch<OrderResponse>(getCreateOrderUrl(),
+  return customFetch<OrderResponse>(getCreateOrderUrl(),
   {
     ...options,
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
     body: JSON.stringify(createOrderRequest)
   }
 );}
@@ -4274,9 +3966,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type CreateOrderMutationError = ErrorType<ApiError>
     export type CreateOrderMutationVariables = {data: BodyType<CreateOrderRequest>}
 
-    /**
- * @summary Create a draft order for the workspace
- */
+    /** @summary Create a draft order for the workspace */
 export const useCreateOrder = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createOrder>>, TError,CreateOrderMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
  ): UseMutationResult<
@@ -4302,25 +3992,11 @@ export const getUpdateOrderStatusUrl = (id: string,) => {
 export const updateOrderStatus = async (id: string,
     orderStatusUpdateRequest: OrderStatusUpdateRequest, options?: Parameters<typeof customFetch>[1]): Promise<OrderResponse> => {
 
-    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
-    if (!h) return {};
-    if (h instanceof Headers) return Object.fromEntries(h.entries());
-    if (Symbol.iterator in h) {
-      return Object.fromEntries(
-        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
-      );
-    }
-    const headers: Record<string, string | readonly string[]> = {};
-    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
-      if (value !== undefined) headers[name] = value;
-    }
-    return headers;
-  };
-return customFetch<OrderResponse>(getUpdateOrderStatusUrl(id),
+  return customFetch<OrderResponse>(getUpdateOrderStatusUrl(id),
   {
     ...options,
     method: 'PATCH',
-    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
     body: JSON.stringify(orderStatusUpdateRequest)
   }
 );}
@@ -4363,9 +4039,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type UpdateOrderStatusMutationError = ErrorType<ApiError>
     export type UpdateOrderStatusMutationVariables = {id: string;data: BodyType<OrderStatusUpdateRequest>}
 
-    /**
- * @summary Move an order to a new status
- */
+    /** @summary Move an order to a new status */
 export const useUpdateOrderStatus = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateOrderStatus>>, TError,UpdateOrderStatusMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
  ): UseMutationResult<
@@ -4391,25 +4065,11 @@ export const getUpdateOrderDeliveryUrl = (id: string,) => {
 export const updateOrderDelivery = async (id: string,
     orderDeliveryUpdateRequest: OrderDeliveryUpdateRequest, options?: Parameters<typeof customFetch>[1]): Promise<OrderResponse> => {
 
-    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
-    if (!h) return {};
-    if (h instanceof Headers) return Object.fromEntries(h.entries());
-    if (Symbol.iterator in h) {
-      return Object.fromEntries(
-        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
-      );
-    }
-    const headers: Record<string, string | readonly string[]> = {};
-    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
-      if (value !== undefined) headers[name] = value;
-    }
-    return headers;
-  };
-return customFetch<OrderResponse>(getUpdateOrderDeliveryUrl(id),
+  return customFetch<OrderResponse>(getUpdateOrderDeliveryUrl(id),
   {
     ...options,
     method: 'PATCH',
-    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
     body: JSON.stringify(orderDeliveryUpdateRequest)
   }
 );}
@@ -4452,9 +4112,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type UpdateOrderDeliveryMutationError = ErrorType<ApiError>
     export type UpdateOrderDeliveryMutationVariables = {id: string;data: BodyType<OrderDeliveryUpdateRequest>}
 
-    /**
- * @summary Update delivery, tracking and collection details
- */
+    /** @summary Update delivery, tracking and collection details */
 export const useUpdateOrderDelivery = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateOrderDelivery>>, TError,UpdateOrderDeliveryMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
  ): UseMutationResult<
@@ -4530,9 +4188,9 @@ export type ListCatalogProductsQueryError = ErrorType<ApiError>
 
 
 /**
+ * Returns every matching product, newest-updated first, each with the fields it is still missing and the publication history that actually went live. The list is not paginated: it is the merchant's whole catalog, which the product editor needs in memory to match against.
  * @summary List the workspace's product catalog
  */
-
 export function useListCatalogProducts<TData = Awaited<ReturnType<typeof listCatalogProducts>>, TError = ErrorType<ApiError>>(
  params?: ListCatalogProductsParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listCatalogProducts>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
 
@@ -4565,25 +4223,11 @@ export const getCreateCatalogProductUrl = () => {
  */
 export const createCatalogProduct = async (createCatalogProductInput: CreateCatalogProductInput, options?: Parameters<typeof customFetch>[1]): Promise<ProductWriteResponse> => {
 
-    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
-    if (!h) return {};
-    if (h instanceof Headers) return Object.fromEntries(h.entries());
-    if (Symbol.iterator in h) {
-      return Object.fromEntries(
-        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
-      );
-    }
-    const headers: Record<string, string | readonly string[]> = {};
-    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
-      if (value !== undefined) headers[name] = value;
-    }
-    return headers;
-  };
-return customFetch<ProductWriteResponse>(getCreateCatalogProductUrl(),
+  return customFetch<ProductWriteResponse>(getCreateCatalogProductUrl(),
   {
     ...options,
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
     body: JSON.stringify(createCatalogProductInput)
   }
 );}
@@ -4627,6 +4271,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type CreateCatalogProductMutationVariables = {data: BodyType<CreateCatalogProductInput>}
 
     /**
+ * Creates the product, records an opening-balance movement if it starts with stock, and optionally links a Meta post that is already live. Sending `importedMetaPost` for a post that was published through MenaFlow reuses that post instead of creating a second one.
  * @summary Add a product to the catalog
  */
 export const useCreateCatalogProduct = <TError = ErrorType<ApiError>,
@@ -4697,9 +4342,9 @@ export type ListProductCandidatesQueryError = ErrorType<ApiError>
 
 
 /**
+ * The picker behind "import a post". A candidate is a post that actually went live on Facebook or Instagram and is not linked to any product, so the merchant can turn an existing listing into a catalog entry instead of retyping it. Newest first, at most 50. Posts with neither a title nor a body are dropped: there is nothing in them to extract.
  * @summary Published posts that are not products yet
  */
-
 export function useListProductCandidates<TData = Awaited<ReturnType<typeof listProductCandidates>>, TError = ErrorType<ApiError>>(
   options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listProductCandidates>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
 
@@ -4732,25 +4377,11 @@ export const getExtractScannedPostProductUrl = () => {
  */
 export const extractScannedPostProduct = async (scannedPostExtractionInput: ScannedPostExtractionInput, options?: Parameters<typeof customFetch>[1]): Promise<ScannedPostExtraction> => {
 
-    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
-    if (!h) return {};
-    if (h instanceof Headers) return Object.fromEntries(h.entries());
-    if (Symbol.iterator in h) {
-      return Object.fromEntries(
-        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
-      );
-    }
-    const headers: Record<string, string | readonly string[]> = {};
-    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
-      if (value !== undefined) headers[name] = value;
-    }
-    return headers;
-  };
-return customFetch<ScannedPostExtraction>(getExtractScannedPostProductUrl(),
+  return customFetch<ScannedPostExtraction>(getExtractScannedPostProductUrl(),
   {
     ...options,
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
     body: JSON.stringify(scannedPostExtractionInput)
   }
 );}
@@ -4794,6 +4425,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type ExtractScannedPostProductMutationVariables = {data: BodyType<ScannedPostExtractionInput>}
 
     /**
+ * Runs the same extraction the WhatsApp queue uses, but synchronously and against one post, so the editor can pre-fill a product from a competitor's listing or from the merchant's own older post. Nothing is written.
  * @summary Read product fields out of a post without storing anything
  */
 export const useExtractScannedPostProduct = <TError = ErrorType<ApiError>,
@@ -4869,6 +4501,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type ImportPostAsProductMutationVariables = {postId: string}
 
     /**
+ * Creates a product from a post that is already live and links the two, so the catalog can show where the listing came from. Extraction failing degrades to an empty draft rather than failing the import: the merchant can still fill the fields in by hand.
  * @summary Turn a published post into a catalog product
  */
 export const useImportPostAsProduct = <TError = ErrorType<ApiError>,
@@ -4904,25 +4537,11 @@ export const getUploadProductMediaUrl = (params?: UploadProductMediaParams,) => 
 export const uploadProductMedia = async (uploadProductMediaBody: Blob,
     params?: UploadProductMediaParams, options?: Parameters<typeof customFetch>[1]): Promise<ProductMediaUploadResponse> => {
 
-    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
-    if (!h) return {};
-    if (h instanceof Headers) return Object.fromEntries(h.entries());
-    if (Symbol.iterator in h) {
-      return Object.fromEntries(
-        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
-      );
-    }
-    const headers: Record<string, string | readonly string[]> = {};
-    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
-      if (value !== undefined) headers[name] = value;
-    }
-    return headers;
-  };
-return customFetch<ProductMediaUploadResponse>(getUploadProductMediaUrl(params),
+  return customFetch<ProductMediaUploadResponse>(getUploadProductMediaUrl(params),
   {
     ...options,
     method: 'POST',
-    headers: { 'Content-Type': 'application/octet-stream', ...getHeaders(options?.headers) },
+    headers: getHeaders({ 'Content-Type': 'application/octet-stream' }, options?.headers),
     body: uploadProductMediaBody
   }
 );}
@@ -4966,6 +4585,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type UploadProductMediaMutationVariables = {data: BodyType<Blob>;params?: UploadProductMediaParams}
 
     /**
+ * The body is the file itself, not JSON. Two ways to say what it is: send the file's own content type, or send `application/octet-stream` and name the type in `mediaType` — the latter is what a generated client does, since it has to pin one content type and a wildcard is not a real one. The bytes are validated either way (an image is decoded, a video is checked for an `ftyp` box), so a wrong `mediaType` is refused rather than stored mislabelled. The returned media id is what `mediaUrls` holds, and the preview is a signed link the client can render without another request.
  * @summary Upload an image or video to attach to a product
  */
 export const useUploadProductMedia = <TError = ErrorType<ApiError>,
@@ -5047,9 +4667,9 @@ export type GetProductPublicMediaQueryError = ErrorType<ApiError>
 
 
 /**
+ * No bearer token: `mediaPreviews[].url` points here and is rendered directly by an image tag, so access is granted by the signature instead. The signature covers the media id, the expiry and the variant, which is why a thumbnail link cannot be swapped for the original. The content type follows the stored file — `image/webp` for thumbnails, `image/jpeg` for the Instagram variant, otherwise the original's.
  * @summary Serve a product's media over a signed link
  */
-
 export function useGetProductPublicMedia<TData = Awaited<ReturnType<typeof getProductPublicMedia>>, TError = ErrorType<ApiError>>(
  mediaId: string,
     params: GetProductPublicMediaParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getProductPublicMedia>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
@@ -5084,25 +4704,11 @@ export const getUpdateCatalogProductUrl = (id: string,) => {
 export const updateCatalogProduct = async (id: string,
     productInput: ProductInput, options?: Parameters<typeof customFetch>[1]): Promise<ProductWriteResponse> => {
 
-    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
-    if (!h) return {};
-    if (h instanceof Headers) return Object.fromEntries(h.entries());
-    if (Symbol.iterator in h) {
-      return Object.fromEntries(
-        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
-      );
-    }
-    const headers: Record<string, string | readonly string[]> = {};
-    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
-      if (value !== undefined) headers[name] = value;
-    }
-    return headers;
-  };
-return customFetch<ProductWriteResponse>(getUpdateCatalogProductUrl(id),
+  return customFetch<ProductWriteResponse>(getUpdateCatalogProductUrl(id),
   {
     ...options,
     method: 'PUT',
-    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
     body: JSON.stringify(productInput)
   }
 );}
@@ -5146,6 +4752,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type UpdateCatalogProductMutationVariables = {id: string;data: BodyType<ProductInput>}
 
     /**
+ * A full replace, not a patch: omitted optional fields go back to their defaults, which is why `ProductInput` marks the merchant's fields required. Stock is checked against reservations before anything is written, and a stock change is recorded as an inventory movement.
  * @summary Replace a product's editable fields
  */
 export const useUpdateCatalogProduct = <TError = ErrorType<ApiError>,
@@ -5216,9 +4823,9 @@ export type ListInventoryMovementsQueryError = ErrorType<ApiError>
 
 
 /**
+ * Opening balances, manual adjustments, and the reservations orders place and release. Newest first, at most 20 — a receipt to explain the current stock, not a ledger export.
  * @summary The newest stock movements of one product
  */
-
 export function useListInventoryMovements<TData = Awaited<ReturnType<typeof listInventoryMovements>>, TError = ErrorType<ApiError>>(
  id: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listInventoryMovements>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
 
@@ -5294,9 +4901,9 @@ export type ListProductChangesQueryError = ErrorType<ApiError>
 
 
 /**
+ * The audit trail. Each record carries the source — a manual edit, an accepted extraction proposal, an order, or publication — which is what lets the merchant tell "I changed this price" from "the customer's message did". Newest first, at most 200.
  * @summary Who changed what on a product, and from where
  */
-
 export function useListProductChanges<TData = Awaited<ReturnType<typeof listProductChanges>>, TError = ErrorType<ApiError>>(
  id: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listProductChanges>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
 
@@ -5379,9 +4986,9 @@ export type ListProductChangeProposalsQueryError = ErrorType<ApiError>
 
 
 /**
+ * Each proposal is a diff against a product that already exists, with the message evidence behind it, so the merchant can accept or reject a price change without retyping it. Newest first, at most 100.
  * @summary Updates the extraction queue proposed for existing products
  */
-
 export function useListProductChangeProposals<TData = Awaited<ReturnType<typeof listProductChangeProposals>>, TError = ErrorType<ApiError>>(
  params?: ListProductChangeProposalsParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listProductChangeProposals>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
 
@@ -5415,25 +5022,11 @@ export const getDecideProductChangeProposalUrl = (proposalId: string,) => {
 export const decideProductChangeProposal = async (proposalId: string,
     productChangeDecisionInput: ProductChangeDecisionInput, options?: Parameters<typeof customFetch>[1]): Promise<ProductChangeDecisionResponse> => {
 
-    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
-    if (!h) return {};
-    if (h instanceof Headers) return Object.fromEntries(h.entries());
-    if (Symbol.iterator in h) {
-      return Object.fromEntries(
-        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
-      );
-    }
-    const headers: Record<string, string | readonly string[]> = {};
-    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
-      if (value !== undefined) headers[name] = value;
-    }
-    return headers;
-  };
-return customFetch<ProductChangeDecisionResponse>(getDecideProductChangeProposalUrl(proposalId),
+  return customFetch<ProductChangeDecisionResponse>(getDecideProductChangeProposalUrl(proposalId),
   {
     ...options,
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
     body: JSON.stringify(productChangeDecisionInput)
   }
 );}
@@ -5477,6 +5070,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type DecideProductChangeProposalMutationVariables = {proposalId: string;data: BodyType<ProductChangeDecisionInput>}
 
     /**
+ * Accepting writes the diff onto the product and records each field as a change; rejecting only closes the proposal. Either way the suggestion that produced it leaves the queue, and a proposal can only be decided once.
  * @summary Accept or reject a proposed product update
  */
 export const useDecideProductChangeProposal = <TError = ErrorType<ApiError>,
@@ -5552,6 +5146,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type RestoreProductExtractionSuggestionMutationVariables = {suggestionId: string}
 
     /**
+ * Undoes a dismissal. Only a `dismissed` suggestion can be restored: once a suggestion has become a draft it is past this, and the product is edited instead.
  * @summary Return a dismissed suggestion to the review queue
  */
 export const useRestoreProductExtractionSuggestion = <TError = ErrorType<ApiError>,
@@ -5627,6 +5222,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type ReprocessProductExtractionMutationVariables = {suggestionId: string}
 
     /**
+ * Re-runs the extractor over the current confirmed group. The previous suggestion stays available until a new pass is successfully stored. Conflicting historical sources or an active request require review.
  * @summary Queue a suggestion's confirmed message group for extraction again
  */
 export const useReprocessProductExtraction = <TError = ErrorType<ApiError>,
@@ -5655,25 +5251,11 @@ export const getProposeProductUpdateUrl = (suggestionId: string,) => {
 export const proposeProductUpdate = async (suggestionId: string,
     productUpdateProposalInput?: ProductUpdateProposalInput, options?: Parameters<typeof customFetch>[1]): Promise<ProductUpdateProposalResponse> => {
 
-    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
-    if (!h) return {};
-    if (h instanceof Headers) return Object.fromEntries(h.entries());
-    if (Symbol.iterator in h) {
-      return Object.fromEntries(
-        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
-      );
-    }
-    const headers: Record<string, string | readonly string[]> = {};
-    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
-      if (value !== undefined) headers[name] = value;
-    }
-    return headers;
-  };
-return customFetch<ProductUpdateProposalResponse>(getProposeProductUpdateUrl(suggestionId),
+  return customFetch<ProductUpdateProposalResponse>(getProposeProductUpdateUrl(suggestionId),
   {
     ...options,
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
     body: JSON.stringify(productUpdateProposalInput)
   }
 );}
@@ -5717,6 +5299,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type ProposeProductUpdateMutationVariables = {suggestionId: string;data?: BodyType<ProductUpdateProposalInput>}
 
     /**
+ * For a message that describes a product already in the catalog — a new price, a corrected description. Nothing is applied yet: this records the proposal for the merchant to accept or reject. A suggestion with no matching product cannot propose anything.
  * @summary Turn a suggestion into a diff against an existing product
  */
 export const useProposeProductUpdate = <TError = ErrorType<ApiError>,
@@ -5787,9 +5370,9 @@ export type GetProductExtractionMetricsQueryError = ErrorType<ApiError>
 
 
 /**
+ * How many messages were read, how many became products, and how many proposed updates were accepted. The window is fixed at seven days: this is a health glance for the review screen, not reporting.
  * @summary Extraction counters for the last seven days
  */
-
 export function useGetProductExtractionMetrics<TData = Awaited<ReturnType<typeof getProductExtractionMetrics>>, TError = ErrorType<ApiError>>(
   options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getProductExtractionMetrics>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
 
@@ -5872,9 +5455,9 @@ export type GetProductPublicationJobsQueryError = ErrorType<ApiError>
 
 
 /**
+ * Same shape as the publish response, so a screen can poll without branching. The request key is what ties the jobs to the click that started them.
  * @summary Poll the jobs a publish request created
  */
-
 export function useGetProductPublicationJobs<TData = Awaited<ReturnType<typeof getProductPublicationJobs>>, TError = ErrorType<ApiError>>(
  params: GetProductPublicationJobsParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getProductPublicationJobs>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
 
@@ -5907,25 +5490,11 @@ export const getRetryProductPublicationJobsUrl = () => {
  */
 export const retryProductPublicationJobs = async (productPublicationRetryInput: ProductPublicationRetryInput, options?: Parameters<typeof customFetch>[1]): Promise<ProductPublicationRetryResponse> => {
 
-    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
-    if (!h) return {};
-    if (h instanceof Headers) return Object.fromEntries(h.entries());
-    if (Symbol.iterator in h) {
-      return Object.fromEntries(
-        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
-      );
-    }
-    const headers: Record<string, string | readonly string[]> = {};
-    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
-      if (value !== undefined) headers[name] = value;
-    }
-    return headers;
-  };
-return customFetch<ProductPublicationRetryResponse>(getRetryProductPublicationJobsUrl(),
+  return customFetch<ProductPublicationRetryResponse>(getRetryProductPublicationJobsUrl(),
   {
     ...options,
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
     body: JSON.stringify(productPublicationRetryInput)
   }
 );}
@@ -5969,6 +5538,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type RetryProductPublicationJobsMutationVariables = {data: BodyType<ProductPublicationRetryInput>}
 
     /**
+ * Only jobs that actually failed are retried; queued and published ones are left alone. The response covers every job sharing a request key with the ones retried, so the counters still describe the whole batch.
  * @summary Re-queue failed publication jobs
  */
 export const useRetryProductPublicationJobs = <TError = ErrorType<ApiError>,
@@ -6039,9 +5609,9 @@ export type GetWhatsAppSyncStatusQueryError = ErrorType<ApiError>
 
 
 /**
+ * Selected groups are listed even before their first sync run, with status "idle" and zero counters, so the client can offer "sync now" on a fresh workspace instead of disabling it forever.
  * @summary Per-group sync state and the workspace's sync switches
  */
-
 export function useGetWhatsAppSyncStatus<TData = Awaited<ReturnType<typeof getWhatsAppSyncStatus>>, TError = ErrorType<ApiError>>(
   options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppSyncStatus>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
 
@@ -6074,25 +5644,11 @@ export const getUpdateWhatsAppSyncSettingsUrl = () => {
  */
 export const updateWhatsAppSyncSettings = async (whatsAppSyncSettings: WhatsAppSyncSettings, options?: Parameters<typeof customFetch>[1]): Promise<WhatsAppSyncSettings> => {
 
-    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
-    if (!h) return {};
-    if (h instanceof Headers) return Object.fromEntries(h.entries());
-    if (Symbol.iterator in h) {
-      return Object.fromEntries(
-        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
-      );
-    }
-    const headers: Record<string, string | readonly string[]> = {};
-    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
-      if (value !== undefined) headers[name] = value;
-    }
-    return headers;
-  };
-return customFetch<WhatsAppSyncSettings>(getUpdateWhatsAppSyncSettingsUrl(),
+  return customFetch<WhatsAppSyncSettings>(getUpdateWhatsAppSyncSettingsUrl(),
   {
     ...options,
     method: 'PUT',
-    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
     body: JSON.stringify(whatsAppSyncSettings)
   }
 );}
@@ -6136,6 +5692,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type UpdateWhatsAppSyncSettingsMutationVariables = {data: BodyType<WhatsAppSyncSettings>}
 
     /**
+ * Partial update: only the keys present are changed. Any unknown key is rejected rather than ignored.
  * @summary Update which WhatsApp content types are synced automatically
  */
 export const useUpdateWhatsAppSyncSettings = <TError = ErrorType<ApiError>,
@@ -6163,25 +5720,11 @@ export const getTriggerWhatsAppSyncUrl = () => {
  */
 export const triggerWhatsAppSync = async (triggerWhatsAppSyncBody?: TriggerWhatsAppSyncBody, options?: Parameters<typeof customFetch>[1]): Promise<WhatsAppSyncTriggerResponse> => {
 
-    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
-    if (!h) return {};
-    if (h instanceof Headers) return Object.fromEntries(h.entries());
-    if (Symbol.iterator in h) {
-      return Object.fromEntries(
-        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
-      );
-    }
-    const headers: Record<string, string | readonly string[]> = {};
-    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
-      if (value !== undefined) headers[name] = value;
-    }
-    return headers;
-  };
-return customFetch<WhatsAppSyncTriggerResponse>(getTriggerWhatsAppSyncUrl(),
+  return customFetch<WhatsAppSyncTriggerResponse>(getTriggerWhatsAppSyncUrl(),
   {
     ...options,
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
     body: JSON.stringify(triggerWhatsAppSyncBody)
   }
 );}
@@ -6225,6 +5768,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type TriggerWhatsAppSyncMutationVariables = {data?: BodyType<TriggerWhatsAppSyncBody>}
 
     /**
+ * 202 means the work is queued; poll sync-status for progress. A 200 with a status other than "started" explains why nothing was queued.
  * @summary Start a sync of the selected WhatsApp groups
  */
 export const useTriggerWhatsAppSync = <TError = ErrorType<ApiError>,
@@ -6304,10 +5848,7 @@ export type ListWhatsAppGroupMessagesQueryResult = NonNullable<Awaited<ReturnTyp
 export type ListWhatsAppGroupMessagesQueryError = ErrorType<ApiError>
 
 
-/**
- * @summary Page through a WhatsApp group's stored messages
- */
-
+/** @summary Page through a WhatsApp group's stored messages */
 export function useListWhatsAppGroupMessages<TData = Awaited<ReturnType<typeof listWhatsAppGroupMessages>>, TError = ErrorType<ApiError>>(
  groupJid: string,
     params?: ListWhatsAppGroupMessagesParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listWhatsAppGroupMessages>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
@@ -6391,9 +5932,9 @@ export type ListMetaInboxQueryError = ErrorType<ApiError>
 
 
 /**
+ * Messages and comments from both platforms in one feed, newest first, at most 100 per page. The response opens with the webhook's own state, so a screen can say "Meta has not called us since Tuesday" instead of showing an empty inbox with no explanation.
  * @summary The Facebook and Instagram inbox
  */
-
 export function useListMetaInbox<TData = Awaited<ReturnType<typeof listMetaInbox>>, TError = ErrorType<ApiError>>(
  params?: ListMetaInboxParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listMetaInbox>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
 
@@ -6427,25 +5968,11 @@ export const getSendMetaInboxReplyUrl = (id: string,) => {
 export const sendMetaInboxReply = async (id: string,
     metaInboxReplyInput: MetaInboxReplyInput, options?: Parameters<typeof customFetch>[1]): Promise<MetaInboxReplyResponse> => {
 
-    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
-    if (!h) return {};
-    if (h instanceof Headers) return Object.fromEntries(h.entries());
-    if (Symbol.iterator in h) {
-      return Object.fromEntries(
-        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
-      );
-    }
-    const headers: Record<string, string | readonly string[]> = {};
-    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
-      if (value !== undefined) headers[name] = value;
-    }
-    return headers;
-  };
-return customFetch<MetaInboxReplyResponse>(getSendMetaInboxReplyUrl(id),
+  return customFetch<MetaInboxReplyResponse>(getSendMetaInboxReplyUrl(id),
   {
     ...options,
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
     body: JSON.stringify(metaInboxReplyInput)
   }
 );}
@@ -6489,6 +6016,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type SendMetaInboxReplyMutationVariables = {id: string;data: BodyType<MetaInboxReplyInput>}
 
     /**
+ * Sends through the Graph API and records the reply on the item. A failure the server cannot classify comes back as `META_SEND_RESULT_UNKNOWN` rather than a plain error: the reply may or may not have landed, so the app must not retry it blindly.
  * @summary Reply to a message or comment as the page
  */
 export const useSendMetaInboxReply = <TError = ErrorType<ApiError>,
@@ -6564,6 +6092,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type RetryMetaInboxAutoReplyMutationVariables = {id: string}
 
     /**
+ * For an item whose automatic reply failed or was skipped. Does nothing once a reply exists — manual and automatic replies share one slot, so re-queuing would send a second answer to the same customer.
  * @summary Re-queue the automatic reply for one item
  */
 export const useRetryMetaInboxAutoReply = <TError = ErrorType<ApiError>,
@@ -6639,6 +6168,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type ConfirmMetaInboxReplyNotSentMutationVariables = {id: string}
 
     /**
+ * Clears an unresolved send attempt so the merchant can try again. Only an item whose reply status is still unknown can be cleared, and only once.
  * @summary Record that a reply with an unknown outcome never arrived
  */
 export const useConfirmMetaInboxReplyNotSent = <TError = ErrorType<ApiError>,
@@ -6709,9 +6239,9 @@ export type GetMetaAutoReplyHistoricalPostsQueryError = ErrorType<ApiError>
 
 
 /**
+ * Per platform, whether the feature is ready and why not if it is not, plus the posts with comments old enough to answer. `posts` is empty when `ready` is false, so the picker can show the reason instead of a dead list.
  * @summary Published posts that could receive automatic comment replies
  */
-
 export function useGetMetaAutoReplyHistoricalPosts<TData = Awaited<ReturnType<typeof getMetaAutoReplyHistoricalPosts>>, TError = ErrorType<ApiError>>(
   options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getMetaAutoReplyHistoricalPosts>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
 
@@ -6744,25 +6274,11 @@ export const getQueueMetaAutoReplyHistoricalCommentsUrl = () => {
  */
 export const queueMetaAutoReplyHistoricalComments = async (metaAutoReplyHistoricalQueueInput: MetaAutoReplyHistoricalQueueInput, options?: Parameters<typeof customFetch>[1]): Promise<MetaAutoReplyHistoricalQueueResponse> => {
 
-    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
-    if (!h) return {};
-    if (h instanceof Headers) return Object.fromEntries(h.entries());
-    if (Symbol.iterator in h) {
-      return Object.fromEntries(
-        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
-      );
-    }
-    const headers: Record<string, string | readonly string[]> = {};
-    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
-      if (value !== undefined) headers[name] = value;
-    }
-    return headers;
-  };
-return customFetch<MetaAutoReplyHistoricalQueueResponse>(getQueueMetaAutoReplyHistoricalCommentsUrl(),
+  return customFetch<MetaAutoReplyHistoricalQueueResponse>(getQueueMetaAutoReplyHistoricalCommentsUrl(),
   {
     ...options,
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
     body: JSON.stringify(metaAutoReplyHistoricalQueueInput)
   }
 );}
@@ -6806,6 +6322,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type QueueMetaAutoReplyHistoricalCommentsMutationVariables = {data: BodyType<MetaAutoReplyHistoricalQueueInput>}
 
     /**
+ * Either `allEligible` or an explicit `postIds` list, never both. Replies are queued in batches, so the response reports how many were queued and how many batches that became.
  * @summary Queue every eligible comment on the selected posts for an automatic reply
  */
 export const useQueueMetaAutoReplyHistoricalComments = <TError = ErrorType<ApiError>,
@@ -6833,25 +6350,11 @@ export const getTestMetaAutoReplyUrl = () => {
  */
 export const testMetaAutoReply = async (metaAutoReplyTestInput: MetaAutoReplyTestInput, options?: Parameters<typeof customFetch>[1]): Promise<MetaAutoReplyTestResponse> => {
 
-    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
-    if (!h) return {};
-    if (h instanceof Headers) return Object.fromEntries(h.entries());
-    if (Symbol.iterator in h) {
-      return Object.fromEntries(
-        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
-      );
-    }
-    const headers: Record<string, string | readonly string[]> = {};
-    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
-      if (value !== undefined) headers[name] = value;
-    }
-    return headers;
-  };
-return customFetch<MetaAutoReplyTestResponse>(getTestMetaAutoReplyUrl(),
+  return customFetch<MetaAutoReplyTestResponse>(getTestMetaAutoReplyUrl(),
   {
     ...options,
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
     body: JSON.stringify(metaAutoReplyTestInput)
   }
 );}
@@ -6895,6 +6398,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type TestMetaAutoReplyMutationVariables = {data: BodyType<MetaAutoReplyTestInput>}
 
     /**
+ * Runs the same composition the worker uses, against settings the merchant has not saved yet, so the settings screen can show what a reply would look like. Nothing is sent and nothing is stored.
  * @summary Draft a reply to a sample message, without sending it
  */
 export const useTestMetaAutoReply = <TError = ErrorType<ApiError>,
@@ -6976,9 +6480,9 @@ export type GetWhatsAppMediaUrlQueryError = ErrorType<ApiError>
 
 
 /**
+ * Signed URLs expire; this re-issues one without re-downloading. The file itself is served by the public signed endpoint.
  * @summary Mint a fresh signed URL for a stored WhatsApp media file
  */
-
 export function useGetWhatsAppMediaUrl<TData = Awaited<ReturnType<typeof getWhatsAppMediaUrl>>, TError = ErrorType<ApiError>>(
  mediaId: string,
     params?: GetWhatsAppMediaUrlParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppMediaUrl>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
@@ -7055,9 +6559,9 @@ export type GetWhatsAppMediaQueryError = ErrorType<ApiError>
 
 
 /**
+ * The authenticated counterpart of the public signed link, for callers that already hold a session — the app uses it where it has a token and no signature to hand. Returns the original file; thumbnails come from the public endpoint with `variant=thumbnail`.
  * @summary Serve a stored WhatsApp attachment to a signed-in member
  */
-
 export function useGetWhatsAppMedia<TData = Awaited<ReturnType<typeof getWhatsAppMedia>>, TError = ErrorType<ApiError>>(
  mediaId: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppMedia>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
 
@@ -7144,9 +6648,9 @@ export type GetWhatsAppPublicMediaQueryError = ErrorType<ApiError>
 
 
 /**
+ * No bearer token: message media previews point here and are rendered directly by an image tag, so access is granted by the signature instead. The signature covers the media id, the expiry and the variant, which is why a thumbnail link cannot be swapped for the original.
  * @summary Serve a WhatsApp attachment over a signed link
  */
-
 export function useGetWhatsAppPublicMedia<TData = Awaited<ReturnType<typeof getWhatsAppPublicMedia>>, TError = ErrorType<ApiError>>(
  mediaId: string,
     params: GetWhatsAppPublicMediaParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppPublicMedia>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
@@ -7223,9 +6727,9 @@ export type ListWhatsAppDirectConversationsQueryError = ErrorType<ApiError>
 
 
 /**
+ * One row per customer number, newest message first, at most 100. Only conversations with a message still inside the retention window appear, and every row carries the preview and the last delivery status so the list can be rendered without a second request per conversation.
  * @summary The workspace's one-to-one WhatsApp conversations
  */
-
 export function useListWhatsAppDirectConversations<TData = Awaited<ReturnType<typeof listWhatsAppDirectConversations>>, TError = ErrorType<ApiError>>(
   options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listWhatsAppDirectConversations>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
 
@@ -7308,9 +6812,9 @@ export type ListWhatsAppDirectMessagesQueryError = ErrorType<ApiError>
 
 
 /**
+ * At most 100 per page. `nextCursor` is `null` once the conversation is exhausted. Duplicates of the same provider message are collapsed, and messages whose encrypted content can no longer be read are skipped rather than failing the page.
  * @summary One conversation's messages, newest first
  */
-
 export function useListWhatsAppDirectMessages<TData = Awaited<ReturnType<typeof listWhatsAppDirectMessages>>, TError = ErrorType<ApiError>>(
  params: ListWhatsAppDirectMessagesParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listWhatsAppDirectMessages>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
 
@@ -7343,25 +6847,11 @@ export const getSendWhatsAppDirectReplyUrl = () => {
  */
 export const sendWhatsAppDirectReply = async (whatsAppDirectReplyInput: WhatsAppDirectReplyInput, options?: Parameters<typeof customFetch>[1]): Promise<WhatsAppDirectReplyResponse> => {
 
-    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
-    if (!h) return {};
-    if (h instanceof Headers) return Object.fromEntries(h.entries());
-    if (Symbol.iterator in h) {
-      return Object.fromEntries(
-        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
-      );
-    }
-    const headers: Record<string, string | readonly string[]> = {};
-    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
-      if (value !== undefined) headers[name] = value;
-    }
-    return headers;
-  };
-return customFetch<WhatsAppDirectReplyResponse>(getSendWhatsAppDirectReplyUrl(),
+  return customFetch<WhatsAppDirectReplyResponse>(getSendWhatsAppDirectReplyUrl(),
   {
     ...options,
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
     body: JSON.stringify(whatsAppDirectReplyInput)
   }
 );}
@@ -7405,6 +6895,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type SendWhatsAppDirectReplyMutationVariables = {data: BodyType<WhatsAppDirectReplyInput>}
 
     /**
+ * Idempotent on `clientRequestId`: replaying the same request returns the message it created the first time, with `duplicate: true`, instead of sending a second reply. A request id reused with different text is refused rather than silently sending the new text.
  * @summary Reply to a customer in a one-to-one WhatsApp conversation
  */
 export const useSendWhatsAppDirectReply = <TError = ErrorType<ApiError | WhatsAppDirectReplyUncertain>,
@@ -7480,6 +6971,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type ConfirmWhatsAppDirectReplyNotSentMutationVariables = {id: string}
 
     /**
+ * Closes out a message the provider never confirmed. Only an outbound message still in `unknown` can be confirmed, and only once — this is what stops a retry from sending the same reply twice.
  * @summary Record that a reply with an unknown outcome never arrived
  */
 export const useConfirmWhatsAppDirectReplyNotSent = <TError = ErrorType<ApiError>,
@@ -7507,25 +6999,11 @@ export const getDecideWhatsAppContentAssociationUrl = () => {
  */
 export const decideWhatsAppContentAssociation = async (whatsAppContentAssociationInput: WhatsAppContentAssociationInput, options?: Parameters<typeof customFetch>[1]): Promise<WhatsAppContentAssociationDecision> => {
 
-    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
-    if (!h) return {};
-    if (h instanceof Headers) return Object.fromEntries(h.entries());
-    if (Symbol.iterator in h) {
-      return Object.fromEntries(
-        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
-      );
-    }
-    const headers: Record<string, string | readonly string[]> = {};
-    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
-      if (value !== undefined) headers[name] = value;
-    }
-    return headers;
-  };
-return customFetch<WhatsAppContentAssociationDecision>(getDecideWhatsAppContentAssociationUrl(),
+  return customFetch<WhatsAppContentAssociationDecision>(getDecideWhatsAppContentAssociationUrl(),
   {
     ...options,
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
     body: JSON.stringify(whatsAppContentAssociationInput)
   }
 );}
@@ -7569,6 +7047,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type DecideWhatsAppContentAssociationMutationVariables = {data: BodyType<WhatsAppContentAssociationInput>}
 
     /**
+ * When a customer sends a photo and its caption as two messages, the extractor cannot know they belong together. The merchant decides here. Accepting links them into one content bundle; both messages are then re-queued so the product is extracted from the pair.
  * @summary Record whether two messages are one piece of content
  */
 export const useDecideWhatsAppContentAssociation = <TError = ErrorType<ApiError>,
@@ -7639,9 +7118,9 @@ export type ListPlansQueryError = ErrorType<unknown>
 
 
 /**
+ * Public and cacheable for five minutes — it is the same for everyone and changes only when the pricing does. `paymentAvailable` says whether this deployment can take a payment at all, so the app can hide an upgrade button it could not complete.
  * @summary The subscription plans and the trial on offer
  */
-
 export function useListPlans<TData = Awaited<ReturnType<typeof listPlans>>, TError = ErrorType<unknown>>(
   options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listPlans>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
 
@@ -7717,9 +7196,9 @@ export type GetReadinessQueryError = ErrorType<ReadinessResponse>
 
 
 /**
+ * Distinct from `/healthz`: this one answers 503 when the database is unreachable or when a column the code needs is absent, which is the state a half-applied migration leaves behind. `missingSchema` names the exact columns so the operator knows what to run.
  * @summary Whether the server can serve, and which migrations are missing
  */
-
 export function useGetReadiness<TData = Awaited<ReturnType<typeof getReadiness>>, TError = ErrorType<ReadinessResponse>>(
   options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getReadiness>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
 
@@ -7809,6 +7288,9 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type RunWorkerTickMutationVariables = {params?: RunWorkerTickParams}
 
     /**
+ * Every queue in this product (WhatsApp media downloads, product extraction, publication, auto-replies, push) is normally driven by a timer inside the API process. On a serverless deployment that timer only advances while an instance stays warm, so work that is *due* waits for a customer: measured on 2026-11-27, four media rows sat past `next_attempt_at` and thirteen extraction jobs past `next_run_at`.
+ * This route is the door a scheduler knocks on — Vercel Cron, a container entrypoint with `MENA_WORKER_RUN_ONCE=true`, a GitHub Action. It runs each enabled worker once and reports what happened; it reads no workspace's records and returns none, so the secret can be handed to a scheduler without handing over the data.
+ * Authenticated by `Authorization: Bearer <MENA_WORKER_TICK_SECRET>` (or `CRON_SECRET` when no dedicated name is configured), which is why it carries no `bearerAuth` security: a cron sends no session. With no secret configured the route answers 503 `TICK_DISABLED` rather than running — a deployment that has not decided is a deployment that is closed. `busy` lists workers still running from an earlier pass (never doubled), and `deferred` lists the ones the time budget did not reach.
  * @summary Run one pass over the background queues, now
  */
 export const useRunWorkerTick = <TError = ErrorType<WorkerTickError>,
@@ -7879,9 +7361,9 @@ export type SubscribeToPostEventsQueryError = ErrorType<ApiError>
 
 
 /**
+ * Emits `posts_changed` whenever a post in this workspace is created, edited or published, so the app can refetch instead of polling. Heartbeat comments every 25 seconds keep proxies from closing an idle connection.
  * @summary A server-sent-events stream that says when posts change
  */
-
 export function useSubscribeToPostEvents<TData = Awaited<ReturnType<typeof subscribeToPostEvents>>, TError = ErrorType<ApiError>>(
   options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof subscribeToPostEvents>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
 
@@ -7955,10 +7437,7 @@ export type GetAutoPublishSettingsQueryResult = NonNullable<Awaited<ReturnType<t
 export type GetAutoPublishSettingsQueryError = ErrorType<ApiError>
 
 
-/**
- * @summary Whether approved posts are published without a click, and where
- */
-
+/** @summary Whether approved posts are published without a click, and where */
 export function useGetAutoPublishSettings<TData = Awaited<ReturnType<typeof getAutoPublishSettings>>, TError = ErrorType<ApiError>>(
   options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getAutoPublishSettings>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
 
@@ -7991,25 +7470,11 @@ export const getUpdateAutoPublishSettingsUrl = () => {
  */
 export const updateAutoPublishSettings = async (autoPublishSettingsInput: AutoPublishSettingsInput, options?: Parameters<typeof customFetch>[1]): Promise<AutoPublishSettings> => {
 
-    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
-    if (!h) return {};
-    if (h instanceof Headers) return Object.fromEntries(h.entries());
-    if (Symbol.iterator in h) {
-      return Object.fromEntries(
-        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
-      );
-    }
-    const headers: Record<string, string | readonly string[]> = {};
-    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
-      if (value !== undefined) headers[name] = value;
-    }
-    return headers;
-  };
-return customFetch<AutoPublishSettings>(getUpdateAutoPublishSettingsUrl(),
+  return customFetch<AutoPublishSettings>(getUpdateAutoPublishSettingsUrl(),
   {
     ...options,
     method: 'PUT',
-    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
     body: JSON.stringify(autoPublishSettingsInput)
   }
 );}
@@ -8053,6 +7518,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type UpdateAutoPublishSettingsMutationVariables = {data: BodyType<AutoPublishSettingsInput>}
 
     /**
+ * Turning it on publishes the posts already sitting in `approved` as well, and reports how that went in `initialPublish` — otherwise the merchant would enable the setting and watch nothing happen.
  * @summary Turn automatic publishing on or off, and choose the channels
  */
 export const useUpdateAutoPublishSettings = <TError = ErrorType<ApiError>,
@@ -8081,25 +7547,11 @@ export const getPublishPostUrl = (id: string,) => {
 export const publishPost = async (id: string,
     publishPostInput: PublishPostInput, options?: Parameters<typeof customFetch>[1]): Promise<PostPublishResponse> => {
 
-    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
-    if (!h) return {};
-    if (h instanceof Headers) return Object.fromEntries(h.entries());
-    if (Symbol.iterator in h) {
-      return Object.fromEntries(
-        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
-      );
-    }
-    const headers: Record<string, string | readonly string[]> = {};
-    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
-      if (value !== undefined) headers[name] = value;
-    }
-    return headers;
-  };
-return customFetch<PostPublishResponse>(getPublishPostUrl(id),
+  return customFetch<PostPublishResponse>(getPublishPostUrl(id),
   {
     ...options,
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
     body: JSON.stringify(publishPostInput)
   }
 );}
@@ -8143,6 +7595,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type PublishPostMutationVariables = {id: string;data: BodyType<PublishPostInput>}
 
     /**
+ * Claims the post, publishes to each channel in turn and records every outcome as it lands, so a failure part-way leaves a post with one channel live and the result saying which. The response is `400` when any channel failed, but still carries `results` and `post` — read them, do not show a generic error over a half-successful publish.
  * @summary Publish a post to Facebook and Instagram
  */
 export const usePublishPost = <TError = ErrorType<PostPublishResponse | ApiError>,
@@ -8218,6 +7671,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type VerifyFacebookPostMutationVariables = {id: string}
 
     /**
+ * Closes out a publish whose result the server never learned. Three outcomes, and the difference matters: `found` means it is live and the post is marked published, `not-found` means it is not and the post is marked failed, `unavailable` means Facebook would not say — the post must stay unresolved rather than be retried into a duplicate.
  * @summary Ask Facebook whether a post it never confirmed actually went live
  */
 export const useVerifyFacebookPost = <TError = ErrorType<ApiError>,
