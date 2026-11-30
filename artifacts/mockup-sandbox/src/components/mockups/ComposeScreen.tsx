@@ -12,7 +12,6 @@ import {
   FlaskConical,
   Hash,
   Heart,
-  Home,
   ImagePlus,
   Info,
   ListFilter,
@@ -384,24 +383,14 @@ export function Preview() {
                   <FileText size={17} />
                   عرض في المنشورات
                 </a>
-                <div className="flex gap-2">
-                  <a
-                    href={previewUrl("TodayScreen")}
-                    className="flex h-11 flex-1 items-center justify-center gap-1.5 rounded-2xl border text-[13px] font-bold"
-                    style={{ borderColor: "var(--mf-border)", color: "var(--mf-fg)" }}
-                  >
-                    <Home size={15} />
-                    العودة لليوم
-                  </a>
-                  <button
-                    onClick={resetAll}
-                    className="flex h-11 flex-1 items-center justify-center gap-1.5 rounded-2xl border text-[13px] font-bold transition active:scale-[.98]"
-                    style={{ borderColor: "var(--mf-border)", color: "var(--mf-fg)" }}
-                  >
-                    <Plus size={15} />
-                    إنشاء آخر
-                  </button>
-                </div>
+                <button
+                  onClick={resetAll}
+                  className="flex h-11 w-full items-center justify-center gap-1.5 rounded-2xl border text-[13px] font-bold transition active:scale-[.98]"
+                  style={{ borderColor: "var(--mf-border)", color: "var(--mf-fg)" }}
+                >
+                  <Plus size={15} />
+                  إنشاء منشور آخر
+                </button>
               </div>
             </div>
           ) : (
@@ -1101,14 +1090,6 @@ function DemoControls(props: {
   return (
     <div className="flex flex-col gap-2 pb-1">
       <div className="mb-1 flex gap-2">
-        <a
-          href={previewUrl("TodayScreen")}
-          className="flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl border text-[12.5px] font-bold transition active:scale-[.98]"
-          style={{ borderColor: "var(--mf-border)", color: "var(--mf-fg)" }}
-        >
-          <Home size={15} />
-          اليوم
-        </a>
         <a
           href={previewUrl("PostsScreen")}
           className="flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl border text-[12.5px] font-bold transition active:scale-[.98]"
