@@ -7,6 +7,7 @@ import React, {
 } from "react";
 import {
   AlertCircle,
+  ArrowDown,
   CalendarClock,
   Check,
   CheckCheck,
@@ -17,6 +18,10 @@ import {
   ChevronRight,
   ExternalLink,
   Filter,
+  Globe,
+  ThumbsUp,
+  MessageCircle,
+  Heart,
   ImageOff,
   Inbox,
   Layers,
@@ -567,27 +572,83 @@ function PostCard({
   colors,
   onOpen,
   onPrimary,
+  onSwipeApprove,
 }: {
   post: V2Post;
   colors: Colors;
   onOpen: () => void;
   onPrimary: () => void;
+  /** swipe-in-RTL gesture: only offered for clean review cards */
+  onSwipeApprove?: () => void;
 }) {
   const action = primaryAction(post);
+  const swipeable = Boolean(onSwipeApprove);
+  const [dx, setDx] = useState(0);
+  const swipeStart = useRef<number | null>(null);
+  const SWIPE_DONE = 96;
+
+  const onTouchStart = (event: React.TouchEvent<HTMLElement>) => {
+    if (!swipeable) return;
+    swipeStart.current = event.touches[0]?.clientX ?? null;
+  };
+  const onTouchMove = (event: React.TouchEvent<HTMLElement>) => {
+    if (!swipeable || swipeStart.current === null) return;
+    const delta = (event.touches[0]?.clientX ?? 0) - swipeStart.current;
+    // RTL: swiping right (positive) reveals the approve action
+    if (delta > 0) setDx(Math.min(132, delta * 0.7));
+    else if (delta < -8) setDx(0);
+  };
+  const onTouchEnd = () => {
+    if (!swipeable) return;
+    const committed = dx >= SWIPE_DONE;
+    swipeStart.current = null;
+    setDx(0);
+    if (committed) onSwipeApprove?.();
+  };
+
   return (
-    <article
-      style={{
-        background: colors.card,
-        border: "1px solid " + colors.border,
-        borderInlineStart: post.status === "failed" ? `3px solid ${colors.destructive}` : undefined,
-        borderRadius: 16,
-        padding: 12,
-        display: "flex",
-        flexDirection: "column",
-        gap: 10,
-        textAlign: "right",
-      }}
-    >
+    <div style={{ position: "relative" }}>
+      {swipeable && dx > 0 && (
+        <div
+          aria-hidden
+          style={{
+            position: "absolute",
+            inset: 0,
+            borderRadius: 16,
+            background: colors.accent,
+            color: colors.accentForeground,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "flex-start",
+            gap: 8,
+            paddingInlineStart: 18,
+            fontSize: 13,
+            fontWeight: 800,
+          }}
+        >
+          <CheckCheck size={18} />
+          {dx >= SWIPE_DONE ? "أفلت للاعتماد" : "اعتماد"}
+        </div>
+      )}
+      <article
+        onTouchStart={onTouchStart}
+        onTouchMove={onTouchMove}
+        onTouchEnd={onTouchEnd}
+        style={{
+          position: "relative",
+          transform: dx ? `translateX(${dx}px)` : undefined,
+          transition: swipeStart.current === null ? "transform .18s ease" : undefined,
+          background: colors.card,
+          border: "1px solid " + colors.border,
+          borderInlineStart: post.status === "failed" ? `3px solid ${colors.destructive}` : undefined,
+          borderRadius: 16,
+          padding: 12,
+          display: "flex",
+          flexDirection: "column",
+          gap: 10,
+          textAlign: "right",
+        }}
+      >
       <PostMedia post={post} colors={colors} onOpen={onOpen} />
 
       <h3
@@ -704,7 +765,8 @@ function PostCard({
           <MoreHorizontal size={18} />
         </button>
       </div>
-    </article>
+      </article>
+    </div>
   );
 }
 
@@ -1726,7 +1788,70 @@ function ReviewFlow({
         ref={panelRef}
         style={{ flex: 1, overflowY: "auto", padding: "12px 14px 140px", display: "flex", flexDirection: "column", gap: 10 }}
       >
-        <PostMedia post={post} colors={colors} onOpen={() => undefined} height={190} />
+        {/* Round D — the post as the platform will render it, not as a generic
+            card. The header/action bar are the platform's own furniture. */}
+        <div
+          style={{
+            background: colors.card,
+            border: `1px solid ${colors.border}`,
+            borderRadius: 16,
+            overflow: "hidden",
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: 9, padding: "10px 12px" }}>
+            <PlatformIcon platform={tab} size={32} />
+            <div style={{ minWidth: 0, flex: 1 }}>
+              <div style={{ fontSize: 13, fontWeight: 800, color: colors.foreground }}>
+                {tab === "instagram" ? "menaflow.store" : "متجر MenaFlow"}
+              </div>
+              <div style={{ fontSize: 11, color: colors.mutedForeground, display: "flex", alignItems: "center", gap: 4 }}>
+                <Globe size={11} />
+                {tab === "instagram" ? "Instagram" : "Facebook"} · مُعاينة
+              </div>
+            </div>
+            <span
+              style={{
+                fontSize: 10.5,
+                fontWeight: 800,
+                color: colors.mutedForeground,
+                border: `1px solid ${colors.controlBorder}`,
+                borderRadius: 999,
+                padding: "2px 8px",
+              }}
+            >
+              معاينة
+            </span>
+          </div>
+          <PostMedia post={post} colors={colors} interactive={false} height={190} />
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 14,
+              padding: "9px 12px",
+              borderTop: `1px solid ${colors.border}`,
+              color: colors.mutedForeground,
+            }}
+          >
+            {tab === "instagram" ? (
+              <>
+                <Heart size={16} />
+                <MessageCircle size={16} />
+                <Send size={16} />
+              </>
+            ) : (
+              <>
+                <ThumbsUp size={16} />
+                <MessageCircle size={16} />
+                <Send size={16} />
+              </>
+            )}
+            <span style={{ flex: 1 }} />
+            <span style={{ fontSize: 11, fontWeight: 700 }}>
+              {CHANNEL_LABEL[tab]}
+            </span>
+          </div>
+        </div>
 
         <div style={{ display: "flex", gap: 7, overflowX: "auto" }}>
           {post.channels.map((channel) => {
@@ -2038,6 +2163,10 @@ export default function ContentPostsScreenV2Preview() {
   const toastTimer = useRef<number | null>(null);
   const publishTimer = useRef<number | null>(null);
   const nextButtonRef = useRef<HTMLButtonElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const [pulling, setPulling] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
+  const pullStart = useRef<number | null>(null);
   const deleteDialogRef = useRef<HTMLDivElement>(null);
   useFocusTrap(deleteDialogRef);
 
@@ -2229,6 +2358,7 @@ export default function ContentPostsScreenV2Preview() {
     });
   };
 
+  /** Approves without a toast; the caller decides whether it can be undone. */
   const approveForPublish = (post: V2Post) =>
     patchPost(post.id, { status: "approved" });
 
@@ -2248,6 +2378,89 @@ export default function ContentPostsScreenV2Preview() {
       actionLabel: "تراجع",
       onAction: () => restore(snap),
     });
+  };
+
+
+
+  /* ---------------- pull to refresh (round B) ---------------- */
+
+  const PULL_TRIGGER = 64;
+
+  const onPullStart = (event: React.TouchEvent<HTMLDivElement>) => {
+    if (refreshing) return;
+    if ((listRef.current?.scrollTop ?? 0) > 0) return;
+    pullStart.current = event.touches[0]?.clientY ?? null;
+  };
+
+  const onPullMove = (event: React.TouchEvent<HTMLDivElement>) => {
+    if (pullStart.current === null || refreshing) return;
+    if ((listRef.current?.scrollTop ?? 0) > 0) {
+      pullStart.current = null;
+      setPulling(0);
+      return;
+    }
+    const delta = (event.touches[0]?.clientY ?? 0) - pullStart.current;
+    // resistance: the pull never travels as far as the finger
+    setPulling(delta > 0 ? Math.min(90, delta * 0.55) : 0);
+  };
+
+  const onPullEnd = () => {
+    const distance = pulling;
+    pullStart.current = null;
+    if (distance < PULL_TRIGGER) {
+      setPulling(0);
+      return;
+    }
+    setPulling(PULL_TRIGGER);
+    setRefreshing(true);
+    window.setTimeout(() => {
+      setRefreshing(false);
+      setPulling(0);
+      showToast({ message: "حُدِّثت القائمة — لا تغييرات جديدة", tone: "info" });
+    }, 900);
+  };
+
+  /* ---------------- bulk approval (round C) ---------------- */
+
+  /** Posts that can go out right now without opening a single sheet. */
+  const bulkReady = useMemo(
+    () =>
+      posts.filter(
+        (post) =>
+          post.status === "review" &&
+          blockingIssues(preflightIssues(post, post.channels)).length === 0,
+      ),
+    [posts],
+  );
+
+  const approveMany = (targets: V2Post[]) => {
+    if (targets.length === 0) return;
+    const snap = snapshot();
+    const ids = new Set(targets.map((post) => post.id));
+    setPosts((current) =>
+      current.map((post) => (ids.has(post.id) ? { ...post, status: "approved" as const } : post)),
+    );
+    showToast({
+      message:
+        targets.length === 1
+          ? "اعتُمد منشور واحد — جاهز للنشر"
+          : `اعتُمد ${pluralArabic(targets.length, {
+              one: "منشور واحد",
+              two: "منشوران",
+              few: "منشورات",
+              many: "منشوراً",
+            })} — جاهزة للنشر`,
+      tone: "success",
+      actionLabel: "تراجع",
+      onAction: () => restore(snap),
+    });
+  };
+
+  const clearFilters = () => {
+    setPlatform("all");
+    setSource("all");
+    setSort("priority");
+    setQuery("");
   };
 
   const fixIssue = (post: V2Post, issue: PreflightIssue) => {
@@ -2623,6 +2836,39 @@ export default function ContentPostsScreenV2Preview() {
               </div>
             )}
 
+            {/* Bulk path — only clean cards, always undoable as one step */}
+            {bulkReady.length > 1 && (
+              <button
+                type="button"
+                onClick={() => approveMany(bulkReady)}
+                className="mf-tap"
+                style={{
+                  minHeight: 44,
+                  borderRadius: 13,
+                  border: `1px solid ${colors.primary}`,
+                  background: colors.accent,
+                  color: colors.accentForeground,
+                  fontFamily: "inherit",
+                  fontSize: 13,
+                  fontWeight: 800,
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: 8,
+                  cursor: "pointer",
+                }}
+              >
+                <CheckCheck size={16} />
+                اعتمد {pluralArabic(bulkReady.length, {
+                  one: "الواحد الجاهز",
+                  two: "الاثنين الجاهزين",
+                  few: "الجاهزة",
+                  many: "الجاهزاً",
+                })}{" "}
+                ({counter(bulkReady.length)})
+              </button>
+            )}
+
             {/* The one action that defines the screen */}
             <button
               ref={nextButtonRef}
@@ -2855,11 +3101,7 @@ export default function ContentPostsScreenV2Preview() {
               {activeFilters > 0 && (
                 <button
                   type="button"
-                  onClick={() => {
-                    setPlatform("all");
-                    setSource("all");
-                    setSort("priority");
-                  }}
+                  onClick={clearFilters}
                   className="mf-tap"
                   style={{
                     minHeight: 32,
@@ -2884,6 +3126,11 @@ export default function ContentPostsScreenV2Preview() {
 
           {/* List */}
           <div
+            ref={listRef}
+            onTouchStart={onPullStart}
+            onTouchMove={onPullMove}
+            onTouchEnd={onPullEnd}
+            aria-busy={refreshing}
             style={{
               flex: 1,
               overflowY: "auto",
@@ -2892,8 +3139,32 @@ export default function ContentPostsScreenV2Preview() {
               display: "flex",
               flexDirection: "column",
               gap: 12,
+              overscrollBehaviorY: "contain",
             }}
           >
+            {/* pull indicator travels with the finger, then snaps back */}
+            <div
+              aria-hidden={pulling === 0 && !refreshing}
+              style={{
+                height: pulling,
+                overflow: "hidden",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: 6,
+                fontSize: 11.5,
+                fontWeight: 700,
+                color: colors.mutedForeground,
+                transition: pullStart.current === null ? "height .2s ease" : undefined,
+              }}
+            >
+              {refreshing ? <Loader2 size={14} className="spin" /> : <ArrowDown size={14} />}
+              {refreshing
+                ? "جارٍ التحديث…"
+                : pulling >= PULL_TRIGGER
+                  ? "أفلت للتحديث"
+                  : "اسحب للتحديث"}
+            </div>
             {visible.length === 0 ? (
               <EmptyState
                 tab={tab}
@@ -2911,6 +3182,12 @@ export default function ContentPostsScreenV2Preview() {
                   post={post}
                   colors={colors}
                   onOpen={() => setDetailId(post.id)}
+                  onSwipeApprove={
+                    post.status === "review" &&
+                    blockingIssues(preflightIssues(post, post.channels)).length === 0
+                      ? () => approveMany([post])
+                      : undefined
+                  }
                   onPrimary={() => {
                     if (post.status === "review") {
                       setReviewIndex(0);
@@ -3119,11 +3396,7 @@ export default function ContentPostsScreenV2Preview() {
               onPlatform={setPlatform}
               onSource={setSource}
               onSort={setSort}
-              onReset={() => {
-                setPlatform("all");
-                setSource("all");
-                setSort("priority");
-              }}
+              onReset={clearFilters}
               onClose={() => setFilterOpen(false)}
             />
           )}
