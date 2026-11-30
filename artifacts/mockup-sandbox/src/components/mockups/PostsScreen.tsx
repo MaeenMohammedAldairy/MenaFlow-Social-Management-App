@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import {
+  ArrowUpDown,
   BadgeCheck,
   Bell,
   Bookmark,
@@ -115,6 +117,15 @@ const TABS: { key: TabKey; label: string }[] = [
 
 function seedPosts(): Post[] {
   return [
+    {
+      id: "p12",
+      body: "تشكيلة العسل الملكي الجديدة\nينشر الآن على فيسبوك",
+      channels: ["facebook"],
+      status: "publishing",
+      source: "واتساب · مجموعة العروض",
+      ago: "الآن",
+      media: [{ kind: "image", src: "dates.jpg" }],
+    },
     {
       id: "p1",
       body: "عسل سدر دوعني ملكي، قطفة الموسم الجديد\nالكميات محدودة والتوصيل لجميع المحافظات\nللطلب راسلونا على الخاص",
@@ -316,6 +327,13 @@ function asset(file: string): string {
   return `${base}mockup-posts/${file}`;
 }
 
+function postCount(n: number): string {
+  if (n === 1) return "منشور واحد";
+  if (n === 2) return "منشوران";
+  if (n <= 10) return `${n} منشورات`;
+  return `${n} منشوراً`;
+}
+
 function FacebookIcon({ size = 15 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
@@ -362,7 +380,7 @@ function Sheet({
   onClose,
   labelledBy,
 }: {
-  children: React.ReactNode;
+  children: ReactNode;
   onClose: () => void;
   labelledBy?: string;
 }) {
@@ -385,7 +403,7 @@ function Dialog({
   onClose,
   labelledBy,
 }: {
-  children: React.ReactNode;
+  children: ReactNode;
   onClose: () => void;
   labelledBy?: string;
 }) {
@@ -411,6 +429,9 @@ export function Preview() {
   const [day, setDay] = useState<number | "all">("all");
   const [selectMode, setSelectMode] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
+  const [collapsed, setCollapsed] = useState(false);
+  const [sortMode, setSortMode] = useState<"newest" | "oldest">("newest");
+  const [loadingDemo, setLoadingDemo] = useState(false);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [menuId, setMenuId] = useState<string | null>(null);
 
@@ -441,6 +462,8 @@ export function Preview() {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const toastSeq = useRef(0);
   const listRef = useRef<HTMLDivElement>(null);
+  const lastScrollTop = useRef(0);
+  const tabBtnRefs = useRef<Record<string, HTMLButtonElement | null>>({});
 
   useEffect(() => {
     if (document.getElementById("mf-cairo-font")) return;
@@ -450,6 +473,26 @@ export function Preview() {
     link.href = "https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800;900&display=swap";
     document.head.appendChild(link);
   }, []);
+
+  useEffect(() => {
+    tabBtnRefs.current[tab]?.scrollIntoView({ inline: "center", block: "nearest", behavior: "smooth" });
+  }, [tab]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (delIds) setDelIds(null);
+      else if (editId) setEditId(null);
+      else if (composeOpen) setComposeOpen(false);
+      else if (demoOpen) setDemoOpen(false);
+      else if (notifOpen) setNotifOpen(false);
+      else if (pubId && pubPhase !== "working") setPubId(null);
+      else if (menuId) setMenuId(null);
+      else if (reviewId) setReviewId(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
 
   const pushToast = (title: string, desc?: string, kind: Toast["kind"] = "ok") => {
     const id = ++toastSeq.current;
@@ -486,35 +529,67 @@ export function Preview() {
 
   const visible = useMemo(() => {
     const q = query.trim();
-    return posts.filter((p) => {
+    const filtered = posts.filter((p) => {
       if (tab !== "all" && p.status !== tab) return false;
       if (platform !== "all" && !p.channels.includes(platform)) return false;
       if (tab === "scheduled" && day !== "all" && p.dayIndex !== day) return false;
       if (q && !`${p.body} ${p.source}`.includes(q)) return false;
       return true;
     });
-  }, [posts, tab, platform, day, query]);
+    return sortMode === "oldest" ? [...filtered].reverse() : filtered;
+  }, [posts, tab, platform, day, query, sortMode]);
 
   const reviewPost = posts.find((p) => p.id === reviewId) ?? null;
   const pubPost = posts.find((p) => p.id === pubId) ?? null;
   const editPost = posts.find((p) => p.id === editId) ?? null;
   const actionable = counts.review + counts.failed;
+  const menuPost = posts.find((p) => p.id === menuId) ?? null;
+  const menuActions: Array<{ icon: ReactNode; label: string; danger: boolean; fn: () => void }> = menuPost
+    ? [
+        { icon: <Eye size={18} />, label: "المعاينة والمراجعة", danger: false, fn: () => openReview(menuPost) },
+        { icon: <Pencil size={18} />, label: "تعديل النص", danger: false, fn: () => openEdit(menuPost) },
+        ...(menuPost.status !== "published" && menuPost.status !== "publishing"
+          ? [{ icon: <CalendarDays size={18} />, label: "جدولة النشر", danger: false, fn: () => openReview(menuPost, { schedule: true }) }]
+          : []),
+        ...(menuPost.status === "review"
+          ? [{ icon: <BadgeCheck size={18} />, label: "اعتماد سريع", danger: false, fn: () => { approvePost(menuPost); setMenuId(null); } }]
+          : []),
+        ...(menuPost.status !== "draft" && menuPost.status !== "published" && menuPost.status !== "publishing"
+          ? [{
+              icon: <FileText size={18} />,
+              label: "حفظ كمسودة",
+              danger: false,
+              fn: () => { updatePost(menuPost.id, { status: "draft" }); setMenuId(null); pushToast("حفظ كمسودة"); },
+            }]
+          : []),
+        { icon: <Trash2 size={18} />, label: "حذف المنشور", danger: true, fn: () => askDelete([menuPost.id]) },
+      ]
+    : [];
 
   const switchTab = (t: TabKey) => {
     setTab(t);
     setMenuId(null);
+    setCollapsed(false);
     if (t !== "scheduled") setDay("all");
     listRef.current?.scrollTo({ top: 0 });
+  };
+
+  const onListScroll = (e: React.UIEvent<HTMLDivElement>) => {
+    const top = e.currentTarget.scrollTop;
+    const last = lastScrollTop.current;
+    if (top > 140 && top > last + 4) setCollapsed(true);
+    else if (top < last - 4 || top <= 40) setCollapsed(false);
+    lastScrollTop.current = top;
   };
 
   const updatePost = (id: string, patch: Partial<Post>) => {
     setPosts((ps) => ps.map((p) => (p.id === id ? { ...p, ...patch } : p)));
   };
 
-  const openReview = (post: Post) => {
+  const openReview = (post: Post, opts?: { schedule?: boolean }) => {
     setReviewId(post.id);
     setReviewPlatform(post.channels[0] ?? "facebook");
-    setSchedOpen(false);
+    setSchedOpen(Boolean(opts?.schedule));
     setMenuId(null);
   };
 
@@ -600,7 +675,7 @@ export function Preview() {
   const confirmSchedule = () => {
     if (!reviewPost) return;
     if (!schedTime.trim()) {
-      pushToast("حدد وقت النشر", "أدخل الوقت مثل 8:00 م.", "err");
+      pushToast("حدد وقت النشر", "اختر وقتاً من القائمة أو أدخل وقتاً مخصصاً.", "err");
       return;
     }
     updatePost(reviewPost.id, {
@@ -626,7 +701,7 @@ export function Preview() {
     setSelected((s) => s.filter((id) => !delIds.includes(id)));
     if (delIds.includes(reviewId ?? "")) setReviewId(null);
     setDelIds(null);
-    pushToast(delIds.length > 1 ? `تم حذف ${delIds.length} منشورات` : "تم حذف المنشور");
+    pushToast(delIds.length > 1 ? `تم حذف ${postCount(delIds.length)}` : "تم حذف المنشور");
   };
 
   const createPost = (dest: "draft" | "review") => {
@@ -674,7 +749,13 @@ export function Preview() {
     );
     setSelected([]);
     setSelectMode(false);
-    pushToast(`تم اعتماد ${eligible.length} منشورات`);
+    pushToast(`تم اعتماد ${postCount(eligible.length)}`);
+  };
+
+  const simulateLoading = () => {
+    setLoadingDemo(true);
+    listRef.current?.scrollTo({ top: 0 });
+    window.setTimeout(() => setLoadingDemo(false), 2200);
   };
 
   const resetDemo = () => {
@@ -714,8 +795,10 @@ export function Preview() {
   const vars = themeVars(dark);
 
   return (
-    <div dir="rtl" style={{ ...vars, fontFamily: "'Cairo', system-ui, sans-serif", background: "var(--mf-page)", minHeight: "100vh" }}>
+    <div dir="rtl" className="mf-scope" style={{ ...vars, fontFamily: "'Cairo', system-ui, sans-serif", background: "var(--mf-page)", minHeight: "100vh" }}>
       <style>{`
+        .mf-scope button:focus-visible, .mf-scope a:focus-visible, .mf-scope input:focus-visible, .mf-scope textarea:focus-visible, .mf-scope select:focus-visible { outline: 2.5px solid var(--mf-primary); outline-offset: 2px; }
+        .mf-collapse { overflow: hidden; transition: max-height .25s ease, opacity .2s ease, visibility .2s; }
         .mf-sheet { animation: mfUp .28s cubic-bezier(.32,.72,.35,1); }
         .mf-pop { animation: mfPop .22s cubic-bezier(.32,.72,.35,1); }
         .mf-fade { animation: mfFade .2s ease-out; }
@@ -739,7 +822,7 @@ export function Preview() {
           className="relative flex w-full max-w-[430px] flex-col overflow-hidden lg:rounded-[2.6rem] lg:border-[10px] lg:border-black lg:shadow-2xl"
           style={{ background: "var(--mf-bg)", color: "var(--mf-fg)", height: "100dvh", maxHeight: "920px" }}
         >
-          <div ref={listRef} className="mf-thinscroll flex-1 overflow-y-auto">
+          <div ref={listRef} onScroll={onListScroll} className="mf-thinscroll flex-1 overflow-y-auto">
             {/* Header */}
             <div className="sticky top-0 z-20 px-4 pb-3 pt-4" style={{ background: "var(--mf-bg)" }}>
               <div className="flex items-center justify-between gap-2">
@@ -748,8 +831,8 @@ export function Preview() {
                     <Store size={20} color="var(--mf-primary-fg)" />
                   </div>
                   <div className="min-w-0">
-                    <h1 className="truncate text-[20px] font-800 leading-tight" style={{ fontWeight: 800 }}>المنشورات</h1>
-                    <p className="truncate text-[12.5px]" style={{ color: "var(--mf-muted)" }}>متجر المسار · {posts.length} منشورات</p>
+                    <h1 className="truncate text-[20px] font-extrabold leading-tight">المنشورات</h1>
+                    <p className="truncate text-[12.5px]" style={{ color: "var(--mf-muted)" }}>متجر المسار · {postCount(posts.length)}</p>
                   </div>
                 </div>
                 <div className="flex shrink-0 items-center gap-1.5">
@@ -819,6 +902,7 @@ export function Preview() {
                   return (
                     <button
                       key={t.key}
+                      ref={(el) => { tabBtnRefs.current[t.key] = el; }}
                       onClick={() => switchTab(t.key)}
                       className="flex h-10 shrink-0 items-center gap-1.5 rounded-xl border px-3 text-[13px] font-bold transition active:scale-95"
                       style={{
@@ -829,9 +913,8 @@ export function Preview() {
                     >
                       {t.label}
                       <span
-                        className="flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 text-[11px] font-800"
+                        className="flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 text-[11px] font-extrabold"
                         style={{
-                          fontWeight: 800,
                           background: active ? "var(--mf-bg)" : "var(--mf-accent)",
                           color: active ? "var(--mf-fg)" : "var(--mf-primary)",
                           opacity: n === 0 ? 0.45 : 1,
@@ -844,7 +927,15 @@ export function Preview() {
                 })}
               </div>
 
-              {/* Search + controls */}
+              {/* Search + controls (collapse on scroll down) */}
+              <div
+                className="mf-collapse"
+                style={{
+                  maxHeight: collapsed ? 0 : 170,
+                  opacity: collapsed ? 0 : 1,
+                  visibility: collapsed ? "hidden" : "visible",
+                }}
+              >
               <div className="mt-2.5 flex items-center gap-2">
                 <div className="flex h-11 flex-1 items-center gap-2 rounded-xl border px-3" style={{ background: "var(--mf-input)", borderColor: "var(--mf-border)" }}>
                   <Search size={17} style={{ color: "var(--mf-muted)", flexShrink: 0 }} />
@@ -861,6 +952,19 @@ export function Preview() {
                     </button>
                   )}
                 </div>
+                <button
+                  aria-label={sortMode === "newest" ? "الترتيب: الأحدث أولاً. اضغط للتبديل" : "الترتيب: الأقدم أولاً. اضغط للتبديل"}
+                  title={sortMode === "newest" ? "الأحدث أولاً" : "الأقدم أولاً"}
+                  onClick={() => {
+                    const next = sortMode === "newest" ? "oldest" : "newest";
+                    setSortMode(next);
+                    pushToast(next === "newest" ? "الترتيب: الأحدث أولاً" : "الترتيب: الأقدم أولاً", undefined, "info");
+                  }}
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border transition active:scale-95"
+                  style={{ background: "var(--mf-card)", borderColor: "var(--mf-border)", color: "var(--mf-muted)" }}
+                >
+                  <ArrowUpDown size={19} />
+                </button>
                 <button
                   aria-label="التحديد المتعدد"
                   onClick={() => { setSelectMode((m) => !m); setSelected([]); }}
@@ -884,7 +988,7 @@ export function Preview() {
                       <button
                         key={k}
                         onClick={() => setPlatform(k)}
-                        className="flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[12.5px] font-bold transition active:scale-95"
+                        className="flex h-10 items-center gap-1.5 rounded-xl px-2.5 text-[12.5px] font-bold transition active:scale-95"
                         style={{ background: active ? "var(--mf-accent)" : "transparent", color: active ? "var(--mf-primary)" : "var(--mf-muted)" }}
                       >
                         {k !== "all" && <PlatformMark platform={k} size={14} />}
@@ -901,6 +1005,7 @@ export function Preview() {
                   <Zap size={14} />
                   {autoPublish ? "تلقائي مفعّل" : "تلقائي متوقف"}
                 </button>
+              </div>
               </div>
 
               {/* Week strip (scheduled tab) */}
@@ -921,7 +1026,7 @@ export function Preview() {
                         }}
                       >
                         <span className="text-[11.5px] font-semibold" style={{ color: active ? "var(--mf-primary-fg)" : "var(--mf-muted)" }}>{d.day}</span>
-                        <span className="text-[16px] font-800" style={{ fontWeight: 800 }}>{d.num}</span>
+                        <span className="text-[16px] font-extrabold">{d.num}</span>
                         <span
                           className="flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 text-[11px] font-bold"
                           style={{ background: active ? "var(--mf-primary-fg)" : "var(--mf-accent)", color: active ? "var(--mf-primary)" : "var(--mf-primary)", opacity: n === 0 ? 0.4 : 1 }}
@@ -937,7 +1042,20 @@ export function Preview() {
 
             {/* List */}
             <div className="flex flex-col gap-3 px-4 pb-28 pt-1">
-              {visible.length === 0 ? (
+              {loadingDemo ? (
+                <>
+                  {[0, 1].map((i) => (
+                    <div key={i} className="overflow-hidden rounded-3xl border" style={{ background: "var(--mf-card)", borderColor: "var(--mf-border)" }}>
+                      <div className="aspect-[16/10] w-full animate-pulse" style={{ background: "var(--mf-border)", opacity: 0.45 }} />
+                      <div className="flex flex-col gap-2.5 p-4">
+                        <div className="h-3.5 w-11/12 animate-pulse rounded-full" style={{ background: "var(--mf-border)", opacity: 0.6 }} />
+                        <div className="h-3.5 w-3/4 animate-pulse rounded-full" style={{ background: "var(--mf-border)", opacity: 0.6 }} />
+                        <div className="h-12 w-full animate-pulse rounded-2xl" style={{ background: "var(--mf-border)", opacity: 0.45 }} />
+                      </div>
+                    </div>
+                  ))}
+                </>
+              ) : visible.length === 0 ? (
                 (() => {
                   const e = emptyState(tab);
                   return (
@@ -945,7 +1063,7 @@ export function Preview() {
                       <div className="flex h-14 w-14 items-center justify-center rounded-2xl" style={{ background: "var(--mf-accent)", color: "var(--mf-primary)" }}>
                         {e.icon}
                       </div>
-                      <p className="text-[16px]" style={{ fontWeight: 800 }}>{e.title}</p>
+                      <p className="text-[16px] font-extrabold">{e.title}</p>
                       <p className="text-[13.5px] leading-6" style={{ color: "var(--mf-muted)" }}>{e.desc}</p>
                       {e.action && (
                         <button
@@ -1006,21 +1124,21 @@ export function Preview() {
                             )}
                           </div>
                         ) : (
-                          <div className="flex aspect-[16/7] w-full flex-col items-center justify-center gap-1.5 border-b border-dashed" style={{ borderColor: "var(--mf-border)", background: "var(--mf-bg)" }}>
+                          <div className="flex aspect-[16/10] w-full flex-col items-center justify-center gap-1.5 border-b border-dashed" style={{ borderColor: "var(--mf-border)", background: "var(--mf-bg)" }}>
                             <ImagePlus size={24} style={{ color: "var(--mf-muted)" }} />
                             <p className="text-[12.5px] font-semibold" style={{ color: "var(--mf-muted)" }}>بدون وسائط</p>
                           </div>
                         )}
                         {/* Status badge */}
                         <span
-                          className="absolute right-3 top-3 flex h-8 items-center gap-1.5 rounded-full px-3 text-[12.5px] font-800"
-                          style={{ fontWeight: 800, background: st.bg, color: st.fg, boxShadow: "0 2px 10px rgba(0,0,0,.18)" }}
+                          className="absolute right-3 top-3 flex h-8 items-center gap-1.5 rounded-full px-3 text-[12.5px] font-extrabold"
+                          style={{ background: st.bg, color: st.fg, boxShadow: "0 2px 10px rgba(0,0,0,.18)" }}
                         >
                           <span className={`h-2 w-2 rounded-full ${post.status === "publishing" ? "mf-pulse-dot" : ""}`} style={{ background: "currentColor" }} />
                           {st.label}
                         </span>
                         {/* Platforms */}
-                        <span className="absolute left-3 top-3 flex h-8 items-center gap-2 rounded-full px-2.5" style={{ background: "rgba(10,22,32,.62)", backdropFilter: "blur(6px)" }}>
+                        <span className="absolute left-3 top-3 flex h-8 items-center gap-2 rounded-full px-2.5" style={{ background: "rgba(10,22,32,.74)", backdropFilter: "blur(6px)", border: "1px solid rgba(255,255,255,.25)" }}>
                           {post.channels.map((c) => (
                             <span key={c} style={{ color: "#fff", lineHeight: 0 }}>
                               {c === "facebook" ? <FacebookIcon size={15} /> : <InstagramIcon size={15} />}
@@ -1028,7 +1146,7 @@ export function Preview() {
                           ))}
                         </span>
                         {extra > 0 && (
-                          <span className="absolute bottom-3 left-3 flex h-7 items-center rounded-full px-2.5 text-[12px] font-bold" style={{ background: "rgba(10,22,32,.62)", color: "#fff" }}>
+                          <span className="absolute bottom-3 left-3 flex h-7 items-center rounded-full px-2.5 text-[12px] font-bold" style={{ background: "rgba(10,22,32,.74)", color: "#fff", border: "1px solid rgba(255,255,255,.25)" }}>
                             +{extra}
                           </span>
                         )}
@@ -1054,7 +1172,7 @@ export function Preview() {
                           {post.body}
                         </p>
                         {post.body.length > 90 && (
-                          <button onClick={() => setExpanded((e) => ({ ...e, [post.id]: !e[post.id] }))} className="flex items-center gap-1 self-start text-[12.5px] font-bold" style={{ color: "var(--mf-primary)" }}>
+                          <button onClick={() => setExpanded((e) => ({ ...e, [post.id]: !e[post.id] }))} className="flex min-h-[40px] items-center gap-1 self-start px-1 text-[12.5px] font-bold" style={{ color: "var(--mf-primary)" }}>
                             {isOpen ? "عرض أقل" : "عرض النص كاملاً"}
                             <ChevronDown size={14} style={{ transform: isOpen ? "rotate(180deg)" : "none" }} />
                           </button>
@@ -1105,31 +1223,31 @@ export function Preview() {
                         {!selectMode && (
                           <div className="relative mt-1 flex items-center gap-2">
                             {post.status === "review" && (
-                              <button onClick={() => openReview(post)} className="flex h-12 flex-1 items-center justify-center gap-1.5 rounded-2xl text-[14px] font-800 transition active:scale-[.98]" style={{ fontWeight: 800, background: "var(--mf-primary)", color: "var(--mf-primary-fg)" }}>
+                              <button onClick={() => openReview(post)} className="flex h-12 flex-1 items-center justify-center gap-1.5 rounded-2xl text-[14px] font-extrabold transition active:scale-[.98]" style={{ background: "var(--mf-primary)", color: "var(--mf-primary-fg)" }}>
                                 <Eye size={17} />
                                 مراجعة المنشور
                               </button>
                             )}
                             {post.status === "draft" && (
-                              <button onClick={() => openReview(post)} className="flex h-12 flex-1 items-center justify-center gap-1.5 rounded-2xl text-[14px] font-800 transition active:scale-[.98]" style={{ fontWeight: 800, background: "var(--mf-primary)", color: "var(--mf-primary-fg)" }}>
+                              <button onClick={() => openReview(post)} className="flex h-12 flex-1 items-center justify-center gap-1.5 rounded-2xl text-[14px] font-extrabold transition active:scale-[.98]" style={{ background: "var(--mf-primary)", color: "var(--mf-primary-fg)" }}>
                                 <Send size={16} />
                                 إكمال وإرسال
                               </button>
                             )}
                             {(post.status === "approved" || post.status === "scheduled") && (
-                              <button onClick={() => openPublish(post)} className="flex h-12 flex-1 items-center justify-center gap-1.5 rounded-2xl text-[14px] font-800 transition active:scale-[.98]" style={{ fontWeight: 800, background: "var(--mf-primary)", color: "var(--mf-primary-fg)" }}>
+                              <button onClick={() => openPublish(post)} className="flex h-12 flex-1 items-center justify-center gap-1.5 rounded-2xl text-[14px] font-extrabold transition active:scale-[.98]" style={{ background: "var(--mf-primary)", color: "var(--mf-primary-fg)" }}>
                                 <Send size={16} />
                                 نشر الآن
                               </button>
                             )}
                             {post.status === "failed" && (
-                              <button onClick={() => openPublish(post)} className="flex h-12 flex-1 items-center justify-center gap-1.5 rounded-2xl text-[14px] font-800 transition active:scale-[.98]" style={{ fontWeight: 800, background: "var(--mf-primary)", color: "var(--mf-primary-fg)" }}>
+                              <button onClick={() => openPublish(post)} className="flex h-12 flex-1 items-center justify-center gap-1.5 rounded-2xl text-[14px] font-extrabold transition active:scale-[.98]" style={{ background: "var(--mf-primary)", color: "var(--mf-primary-fg)" }}>
                                 <RefreshCw size={16} />
                                 إعادة المحاولة
                               </button>
                             )}
                             {post.status === "published" && (
-                              <button onClick={() => pushToast("فتح المنشور الأصلي", "في التطبيق الحقيقي يفتح رابط المنصة.", "info")} className="flex h-12 flex-1 items-center justify-center gap-1.5 rounded-2xl border text-[14px] font-800 transition active:scale-[.98]" style={{ fontWeight: 800, borderColor: "var(--mf-border)", color: "var(--mf-primary)" }}>
+                              <button onClick={() => pushToast("فتح المنشور الأصلي", "في التطبيق الحقيقي يفتح رابط المنصة.", "info")} className="flex h-12 flex-1 items-center justify-center gap-1.5 rounded-2xl border text-[14px] font-extrabold transition active:scale-[.98]" style={{ borderColor: "var(--mf-border)", color: "var(--mf-primary)" }}>
                                 <ExternalLink size={16} />
                                 عرض على المنصة
                               </button>
@@ -1144,35 +1262,10 @@ export function Preview() {
                               aria-label="خيارات أخرى"
                               onClick={() => setMenuId(menuId === post.id ? null : post.id)}
                               className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border transition active:scale-95"
-                              style={{ borderColor: "var(--mf-border)", color: "var(--mf-fg)", background: menuId === post.id ? "var(--mf-accent)" : "transparent" }}
+                              style={{ borderColor: "var(--mf-border)", color: "var(--mf-fg)" }}
                             >
                               <Ellipsis size={20} />
                             </button>
-                            {menuId === post.id && (
-                              <>
-                                <div className="fixed inset-0 z-30" onClick={() => setMenuId(null)} />
-                                <div className="mf-pop absolute bottom-14 left-0 z-40 w-48 overflow-hidden rounded-2xl border shadow-xl" style={{ background: "var(--mf-card)", borderColor: "var(--mf-border)" }}>
-                                  {[
-                                    { icon: <Eye size={16} />, label: "المعاينة", fn: () => openReview(post) },
-                                    { icon: <Pencil size={16} />, label: "تعديل النص", fn: () => openEdit(post) },
-                                    ...(post.status !== "draft" && post.status !== "published" && post.status !== "publishing"
-                                      ? [{ icon: <FileText size={16} />, label: "حفظ كمسودة", fn: () => { updatePost(post.id, { status: "draft" }); pushToast("حفظ كمسودة"); } }]
-                                      : []),
-                                    ...(post.status === "review" ? [{ icon: <BadgeCheck size={16} />, label: "اعتماد سريع", fn: () => approvePost(post) }] : []),
-                                  ].map((a) => (
-                                    <button key={a.label} onClick={a.fn} className="flex h-11 w-full items-center gap-2.5 px-4 text-[13.5px] font-bold transition hover:opacity-70" style={{ color: "var(--mf-fg)" }}>
-                                      <span style={{ color: "var(--mf-primary)" }}>{a.icon}</span>
-                                      {a.label}
-                                    </button>
-                                  ))}
-                                  <div style={{ borderTop: "1px solid var(--mf-border)" }} />
-                                  <button onClick={() => askDelete([post.id])} className="flex h-11 w-full items-center gap-2.5 px-4 text-[13.5px] font-bold" style={{ color: "var(--mf-danger)" }}>
-                                    <Trash2 size={16} />
-                                    حذف المنشور
-                                  </button>
-                                </div>
-                              </>
-                            )}
                           </div>
                         )}
                       </div>
@@ -1186,7 +1279,7 @@ export function Preview() {
           {/* Bulk bar */}
           {selectMode && (
             <div className="mf-sheet absolute inset-x-3 bottom-3 z-30 flex items-center gap-2 rounded-2xl border p-2.5 shadow-2xl" style={{ background: "var(--mf-card)", borderColor: "var(--mf-border)" }}>
-              <span className="flex h-9 min-w-9 items-center justify-center rounded-xl px-2 text-[13px] font-800" style={{ fontWeight: 800, background: "var(--mf-accent)", color: "var(--mf-primary)" }}>
+              <span className="flex h-9 min-w-9 items-center justify-center rounded-xl px-2 text-[13px] font-extrabold" style={{ background: "var(--mf-accent)", color: "var(--mf-primary)" }}>
                 {selected.length}
               </span>
               <button onClick={bulkApprove} disabled={selected.length === 0} className="flex h-11 flex-1 items-center justify-center gap-1.5 rounded-xl text-[13px] font-bold transition active:scale-95 disabled:opacity-40" style={{ background: "var(--mf-primary)", color: "var(--mf-primary-fg)" }}>
@@ -1210,7 +1303,7 @@ export function Preview() {
                 {t.kind === "err" && <CircleAlert size={19} color="#FF8A8A" style={{ flexShrink: 0, marginTop: 1 }} />}
                 {t.kind === "info" && <Info size={19} color="#8DB8F2" style={{ flexShrink: 0, marginTop: 1 }} />}
                 <div className="min-w-0">
-                  <p className="text-[13.5px] font-800" style={{ fontWeight: 800 }}>{t.title}</p>
+                  <p className="text-[13.5px] font-extrabold">{t.title}</p>
                   {t.desc && <p className="text-[12.5px] leading-5 opacity-80">{t.desc}</p>}
                 </div>
               </div>
@@ -1237,9 +1330,9 @@ export function Preview() {
                     <button aria-label="رجوع" onClick={() => setReviewId(null)} className="flex h-10 w-10 items-center justify-center rounded-xl border transition active:scale-95" style={{ background: "var(--mf-card)", borderColor: "var(--mf-border)" }}>
                       <ChevronLeft size={19} style={{ transform: "scaleX(-1)" }} />
                     </button>
-                    <h2 className="text-[17px]" style={{ fontWeight: 800 }}>مراجعة المنشور</h2>
+                    <h2 className="text-[17px] font-extrabold">مراجعة المنشور</h2>
                   </div>
-                  <span className="flex h-8 items-center gap-1.5 rounded-full px-3 text-[12px] font-800" style={{ fontWeight: 800, background: st.bg, color: st.fg }}>
+                  <span className="flex h-8 items-center gap-1.5 rounded-full px-3 text-[12px] font-extrabold" style={{ background: st.bg, color: st.fg }}>
                     {st.label}
                   </span>
                 </div>
@@ -1270,11 +1363,11 @@ export function Preview() {
                   {/* Platform-faithful preview */}
                   <div className="mt-3 overflow-hidden rounded-3xl border" style={{ background: "var(--mf-card)", borderColor: "var(--mf-border)" }}>
                     <div className="flex items-center gap-2.5 p-3.5">
-                      <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-[17px]" style={{ background: "var(--mf-primary)", color: "var(--mf-primary-fg)", fontWeight: 800 }}>
+                      <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-[17px] font-extrabold" style={{ background: "var(--mf-primary)", color: "var(--mf-primary-fg)" }}>
                         م
                       </div>
                       <div className="min-w-0 flex-1">
-                        <p className="flex items-center gap-1 text-[14px]" style={{ fontWeight: 800 }}>
+                        <p className="flex items-center gap-1 text-[14px] font-extrabold">
                           متجر المسار
                           <BadgeCheck size={15} style={{ color: "var(--mf-fb)" }} />
                         </p>
@@ -1337,7 +1430,7 @@ export function Preview() {
 
                   {/* Readiness checklist */}
                   <div className="mt-2 flex flex-col gap-2 rounded-3xl border p-3.5" style={{ background: "var(--mf-card)", borderColor: "var(--mf-border)" }}>
-                    <p className="text-[13px] font-800" style={{ fontWeight: 800 }}>قائمة الجاهزية</p>
+                    <p className="text-[13px] font-extrabold">قائمة الجاهزية</p>
                     {checks.map((c) => (
                       <div key={c.label} className="flex items-center gap-2 text-[13px] font-semibold" style={{ color: c.ok ? "var(--mf-fg)" : "var(--mf-danger)" }}>
                         {c.ok ? <CircleCheck size={17} style={{ color: "var(--mf-primary)", flexShrink: 0 }} /> : <CircleAlert size={17} style={{ flexShrink: 0 }} />}
@@ -1349,26 +1442,43 @@ export function Preview() {
                   {/* Schedule form */}
                   {schedOpen && (
                     <div className="mf-card-in mt-3 flex flex-col gap-2.5 rounded-3xl border p-3.5" style={{ background: "var(--mf-card)", borderColor: "var(--mf-primary)" }}>
-                      <p className="text-[13.5px] font-800" style={{ fontWeight: 800 }}>جدولة النشر</p>
-                      <div className="flex gap-2">
-                        <select
-                          value={schedDay}
-                          onChange={(e) => setSchedDay(Number(e.target.value))}
-                          className="h-11 flex-1 rounded-xl border bg-transparent px-2 text-[13.5px] font-bold outline-none"
-                          style={{ borderColor: "var(--mf-border)", color: "var(--mf-fg)", background: "var(--mf-input)" }}
-                        >
-                          {WEEK.map((d, i) => (
-                            <option key={d.day} value={i}>{d.day}</option>
-                          ))}
-                        </select>
-                        <input
-                          value={schedTime}
-                          onChange={(e) => setSchedTime(e.target.value)}
-                          placeholder="8:00 م"
-                          className="h-11 w-28 rounded-xl border px-3 text-center text-[13.5px] font-bold outline-none"
-                          style={{ borderColor: "var(--mf-border)", color: "var(--mf-fg)", background: "var(--mf-input)" }}
-                        />
+                      <p className="text-[13.5px] font-extrabold">جدولة النشر</p>
+                      <select
+                        value={schedDay}
+                        onChange={(e) => setSchedDay(Number(e.target.value))}
+                        className="h-11 w-full rounded-xl border bg-transparent px-2 text-[13.5px] font-bold outline-none"
+                        style={{ borderColor: "var(--mf-border)", color: "var(--mf-fg)", background: "var(--mf-input)" }}
+                      >
+                        {WEEK.map((d, i) => (
+                          <option key={d.day} value={i}>{d.day}</option>
+                        ))}
+                      </select>
+                      <div className="flex flex-wrap gap-1.5">
+                        {["9:00 ص", "1:00 م", "6:30 م", "8:00 م"].map((t) => {
+                          const on = schedTime === t;
+                          return (
+                            <button
+                              key={t}
+                              onClick={() => setSchedTime(t)}
+                              className="flex h-10 flex-1 items-center justify-center rounded-xl border px-2 text-[13px] font-bold transition active:scale-95"
+                              style={{
+                                background: on ? "var(--mf-accent)" : "transparent",
+                                borderColor: on ? "var(--mf-primary)" : "var(--mf-border)",
+                                color: on ? "var(--mf-primary)" : "var(--mf-muted)",
+                              }}
+                            >
+                              {t}
+                            </button>
+                          );
+                        })}
                       </div>
+                      <input
+                        value={schedTime}
+                        onChange={(e) => setSchedTime(e.target.value)}
+                        placeholder="أو أدخل وقتاً مخصصاً"
+                        className="h-11 w-full rounded-xl border px-3 text-[13.5px] font-bold outline-none"
+                        style={{ borderColor: "var(--mf-border)", color: "var(--mf-fg)", background: "var(--mf-input)" }}
+                      />
                       <p className="text-[12px]" style={{ color: "var(--mf-muted)" }}>بتوقيت جهازك. سينشر تلقائياً عند حلول الموعد.</p>
                       <button onClick={confirmSchedule} className="flex h-11 items-center justify-center gap-1.5 rounded-xl text-[13.5px] font-bold transition active:scale-[.98]" style={{ background: "var(--mf-primary)", color: "var(--mf-primary-fg)" }}>
                         <CalendarDays size={16} />
@@ -1391,8 +1501,8 @@ export function Preview() {
                       <button
                         onClick={() => { approvePost(reviewPost); setReviewId(null); }}
                         disabled={!canApprove}
-                        className="flex h-12 flex-1 items-center justify-center gap-1.5 rounded-2xl text-[14px] font-800 transition active:scale-[.98] disabled:opacity-40"
-                        style={{ fontWeight: 800, background: "var(--mf-primary)", color: "var(--mf-primary-fg)" }}
+                        className="flex h-12 flex-1 items-center justify-center gap-1.5 rounded-2xl text-[14px] font-extrabold transition active:scale-[.98] disabled:opacity-40"
+                        style={{ background: "var(--mf-primary)", color: "var(--mf-primary-fg)" }}
                       >
                         <BadgeCheck size={17} />
                         اعتماد
@@ -1402,8 +1512,8 @@ export function Preview() {
                       <button
                         onClick={() => { setReviewId(null); openPublish(reviewPost); }}
                         disabled={!canApprove}
-                        className="flex h-12 flex-1 items-center justify-center gap-1.5 rounded-2xl border text-[14px] font-800 transition active:scale-[.98] disabled:opacity-40"
-                        style={{ fontWeight: 800, borderColor: "var(--mf-primary)", color: "var(--mf-primary)" }}
+                        className="flex h-12 flex-1 items-center justify-center gap-1.5 rounded-2xl border text-[14px] font-extrabold transition active:scale-[.98] disabled:opacity-40"
+                        style={{ borderColor: "var(--mf-primary)", color: "var(--mf-primary)" }}
                       >
                         <Send size={16} />
                         نشر الآن
@@ -1433,10 +1543,35 @@ export function Preview() {
             );
           })()}
 
+          {/* ---------------- Card actions sheet ---------------- */}
+          {menuPost && (
+            <Sheet onClose={() => setMenuId(null)} labelledBy="mf-menu-title">
+              <h3 id="mf-menu-title" className="text-[15px] font-extrabold">
+                خيارات المنشور
+              </h3>
+              <p className="mt-0.5 line-clamp-1 text-[12.5px]" style={{ color: "var(--mf-muted)" }}>
+                {menuPost.body.split("\n")[0]}
+              </p>
+              <div className="mt-3 flex flex-col gap-1.5 pb-1">
+                {menuActions.map((a) => (
+                  <button
+                    key={a.label}
+                    onClick={a.fn}
+                    className="flex h-[52px] w-full items-center gap-3 rounded-2xl border px-4 text-[14px] font-bold transition active:scale-[.99]"
+                    style={{ borderColor: "var(--mf-border)", color: a.danger ? "var(--mf-danger)" : "var(--mf-fg)" }}
+                  >
+                    <span style={{ color: a.danger ? "var(--mf-danger)" : "var(--mf-primary)" }}>{a.icon}</span>
+                    {a.label}
+                  </button>
+                ))}
+              </div>
+            </Sheet>
+          )}
+
           {/* ---------------- Publish sheet ---------------- */}
           {pubPost && (
             <Sheet onClose={() => pubPhase !== "working" && setPubId(null)} labelledBy="mf-pub-title">
-              <h3 id="mf-pub-title" className="text-[17px]" style={{ fontWeight: 800 }}>
+              <h3 id="mf-pub-title" className="text-[17px] font-extrabold">
                 {pubPhase === "done" ? "نتيجة النشر" : "النشر اليدوي"}
               </h3>
               <p className="mt-1 line-clamp-1 text-[13px]" style={{ color: "var(--mf-muted)" }}>
@@ -1456,9 +1591,8 @@ export function Preview() {
                           key={c}
                           disabled={pubPhase === "working"}
                           onClick={() => setPubSel((s) => (s.includes(c) ? s.filter((x) => x !== c) : [...s, c]))}
-                          className="flex h-[68px] flex-1 items-center justify-center gap-2 rounded-2xl border text-[14px] font-800 transition active:scale-[.98]"
+                          className="flex h-[68px] flex-1 items-center justify-center gap-2 rounded-2xl border text-[14px] font-extrabold transition active:scale-[.98]"
                           style={{
-                            fontWeight: 800,
                             background: on ? "var(--mf-accent)" : "transparent",
                             borderColor: on ? "var(--mf-primary)" : "var(--mf-border)",
                             color: "var(--mf-fg)",
@@ -1474,8 +1608,8 @@ export function Preview() {
                   <button
                     onClick={runPublish}
                     disabled={pubSel.length === 0 || pubPhase === "working"}
-                    className="mt-3 flex h-[52px] w-full items-center justify-center gap-2 rounded-2xl text-[15px] font-800 transition active:scale-[.99] disabled:opacity-50"
-                    style={{ fontWeight: 800, background: "var(--mf-primary)", color: "var(--mf-primary-fg)" }}
+                    className="mt-3 flex h-[52px] w-full items-center justify-center gap-2 rounded-2xl text-[15px] font-extrabold transition active:scale-[.99] disabled:opacity-50"
+                    style={{ background: "var(--mf-primary)", color: "var(--mf-primary-fg)" }}
                   >
                     {pubPhase === "working" ? (
                       <>
@@ -1505,10 +1639,10 @@ export function Preview() {
                         <PlatformMark platform={r.platform} size={22} />
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center justify-between gap-2">
-                            <p className="text-[14px]" style={{ fontWeight: 800 }}>
+                            <p className="text-[14px] font-extrabold">
                               {r.platform === "facebook" ? "فيسبوك" : "إنستغرام"}
                             </p>
-                            <span className="text-[12.5px] font-800" style={{ fontWeight: 800, color: r.ok ? "var(--mf-primary)" : "var(--mf-danger)" }}>
+                            <span className="text-[12.5px] font-extrabold" style={{ color: r.ok ? "var(--mf-primary)" : "var(--mf-danger)" }}>
                               {r.ok ? "تم النشر" : "فشل"}
                             </span>
                           </div>
@@ -1543,7 +1677,7 @@ export function Preview() {
           {/* ---------------- Edit dialog ---------------- */}
           {editPost && (
             <Dialog onClose={() => setEditId(null)} labelledBy="mf-edit-title">
-              <h3 id="mf-edit-title" className="text-[16px]" style={{ fontWeight: 800 }}>تعديل نص المنشور</h3>
+              <h3 id="mf-edit-title" className="text-[16px] font-extrabold">تعديل نص المنشور</h3>
               <textarea
                 value={editBody}
                 onChange={(e) => setEditBody(e.target.value)}
@@ -1570,8 +1704,8 @@ export function Preview() {
                 <div className="flex h-12 w-12 items-center justify-center rounded-2xl" style={{ background: "var(--mf-bg)" }}>
                   <Trash2 size={22} style={{ color: "var(--mf-danger)" }} />
                 </div>
-                <h3 id="mf-del-title" className="text-[16px]" style={{ fontWeight: 800 }}>
-                  حذف {delIds.length > 1 ? `${delIds.length} منشورات` : "المنشور"}؟
+                <h3 id="mf-del-title" className="text-[16px] font-extrabold">
+                  حذف {delIds.length > 1 ? postCount(delIds.length) : "المنشور"}؟
                 </h3>
                 <p className="text-[13px] leading-6" style={{ color: "var(--mf-muted)" }}>
                   سيحذف نهائياً من مساحة العمل. المنشورات المنشورة تبقى على المنصة.
@@ -1591,7 +1725,7 @@ export function Preview() {
           {/* ---------------- Compose sheet ---------------- */}
           {composeOpen && (
             <Sheet onClose={() => setComposeOpen(false)} labelledBy="mf-compose-title">
-              <h3 id="mf-compose-title" className="text-[17px]" style={{ fontWeight: 800 }}>منشور جديد</h3>
+              <h3 id="mf-compose-title" className="text-[17px] font-extrabold">منشور جديد</h3>
               <textarea
                 value={composeBody}
                 onChange={(e) => setComposeBody(e.target.value)}
@@ -1637,7 +1771,7 @@ export function Preview() {
           {/* ---------------- Notifications sheet ---------------- */}
           {notifOpen && (
             <Sheet onClose={() => setNotifOpen(false)} labelledBy="mf-notif-title">
-              <h3 id="mf-notif-title" className="text-[17px]" style={{ fontWeight: 800 }}>الإشعارات</h3>
+              <h3 id="mf-notif-title" className="text-[17px] font-extrabold">الإشعارات</h3>
               <p className="mt-0.5 text-[13px]" style={{ color: "var(--mf-muted)" }}>المهام التي تحتاج إلى إجراء</p>
               <div className="mt-3 flex flex-col gap-2 pb-1">
                 {counts.review > 0 && (
@@ -1650,8 +1784,8 @@ export function Preview() {
                       <Eye size={20} style={{ color: "var(--mf-primary)" }} />
                     </div>
                     <div className="min-w-0 flex-1">
-                      <p className="text-[14px]" style={{ fontWeight: 800 }}>منشورات بانتظار المراجعة</p>
-                      <p className="text-[12.5px]" style={{ color: "var(--mf-muted)" }}>{counts.review} تحتاج إلى اعتماد أو تعديل</p>
+                      <p className="text-[14px] font-extrabold">منشورات بانتظار المراجعة</p>
+                      <p className="text-[12.5px]" style={{ color: "var(--mf-muted)" }}>{postCount(counts.review)} بانتظار الاعتماد</p>
                     </div>
                     <ChevronLeft size={18} style={{ color: "var(--mf-primary)" }} />
                   </button>
@@ -1666,8 +1800,8 @@ export function Preview() {
                       <CircleAlert size={20} style={{ color: "var(--mf-danger)" }} />
                     </div>
                     <div className="min-w-0 flex-1">
-                      <p className="text-[14px]" style={{ fontWeight: 800 }}>تعذّر نشر بعض المنشورات</p>
-                      <p className="text-[12.5px]" style={{ color: "var(--mf-muted)" }}>{counts.failed} تحتاج إلى مراجعة النتيجة</p>
+                      <p className="text-[14px] font-extrabold">تعذّر نشر بعض المنشورات</p>
+                      <p className="text-[12.5px]" style={{ color: "var(--mf-muted)" }}>{postCount(counts.failed)} بانتظار مراجعة النتيجة</p>
                     </div>
                     <ChevronLeft size={18} style={{ color: "var(--mf-primary)" }} />
                   </button>
@@ -1691,6 +1825,7 @@ export function Preview() {
                 failNextDemo={failNextDemo} setFailNextDemo={setFailNextDemo}
                 autoPublish={autoPublish} setAutoPublish={setAutoPublish}
                 resetDemo={resetDemo}
+                simulateLoading={simulateLoading}
               />
             </Sheet>
           )}
@@ -1701,7 +1836,7 @@ export function Preview() {
           <div className="rounded-3xl border p-5" style={{ background: "var(--mf-card)", borderColor: "var(--mf-border)", color: "var(--mf-fg)" }}>
             <div className="flex items-center gap-2">
               <FlaskConical size={19} style={{ color: "var(--mf-primary)" }} />
-              <h2 className="text-[16px]" style={{ fontWeight: 800 }}>لوحة التحكم بالعرض</h2>
+              <h2 className="text-[16px] font-extrabold">لوحة التحكم بالعرض</h2>
             </div>
             <p className="mt-1 text-[12.5px] leading-5" style={{ color: "var(--mf-muted)" }}>
               نموذج تفاعلي للتصميم المقترح. كل الأزرار تعمل والبيانات تتحدث مباشرة.
@@ -1713,6 +1848,7 @@ export function Preview() {
                 failNextDemo={failNextDemo} setFailNextDemo={setFailNextDemo}
                 autoPublish={autoPublish} setAutoPublish={setAutoPublish}
                 resetDemo={resetDemo}
+                simulateLoading={simulateLoading}
               />
             </div>
           </div>
@@ -1720,7 +1856,7 @@ export function Preview() {
           <div className="rounded-3xl border p-5" style={{ background: "var(--mf-card)", borderColor: "var(--mf-border)", color: "var(--mf-fg)" }}>
             <div className="flex items-center gap-2">
               <ListFilter size={18} style={{ color: "var(--mf-primary)" }} />
-              <h2 className="text-[15px]" style={{ fontWeight: 800 }}>جرّب هذه السيناريوهات</h2>
+              <h2 className="text-[15px] font-extrabold">جرّب هذه السيناريوهات</h2>
             </div>
             <ul className="mt-3 flex flex-col gap-2.5">
               {[
@@ -1730,10 +1866,11 @@ export function Preview() {
                 "أعد محاولة الفاشل فقط من شاشة النتيجة",
                 "استخدم زر التحديد لاعتماد دفعة واحدة",
                 "افتح تبويب المجدولة واضغط على يوم في الشريط",
-                "بدّل الوضع الليلي وجرّب البحث والفلاتر",
+                "بدّل الوضع الليلي وجرّب البحث والترتيب",
+                "مرر للأسفل ولاحظ انطواء البحث، وجرّب زر ESC",
               ].map((t, i) => (
                 <li key={t} className="flex items-start gap-2 text-[13px] font-semibold leading-6" style={{ color: "var(--mf-muted)" }}>
-                  <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px]" style={{ background: "var(--mf-accent)", color: "var(--mf-primary)", fontWeight: 800, marginTop: 2 }}>
+                  <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-extrabold" style={{ background: "var(--mf-accent)", color: "var(--mf-primary)", marginTop: 2 }}>
                     {i + 1}
                   </span>
                   {t}
@@ -1757,8 +1894,9 @@ function DemoControls(props: {
   autoPublish: boolean;
   setAutoPublish: (v: boolean | ((d: boolean) => boolean)) => void;
   resetDemo: () => void;
+  simulateLoading: () => void;
 }) {
-  const { dark, setDark, syncErrorDemo, setSyncErrorDemo, failNextDemo, setFailNextDemo, autoPublish, setAutoPublish, resetDemo } = props;
+  const { dark, setDark, syncErrorDemo, setSyncErrorDemo, failNextDemo, setFailNextDemo, autoPublish, setAutoPublish, resetDemo, simulateLoading } = props;
   const rows = [
     { label: "الوضع الليلي", desc: "تجربة ألوان الثيم الداكن", value: dark, set: setDark, icon: dark ? <Sun size={17} /> : <Moon size={17} /> },
     { label: "محاكاة خطأ المزامنة", desc: "إظهار شريط انقطاع الخادم", value: syncErrorDemo, set: setSyncErrorDemo, icon: <WifiOff size={17} /> },
@@ -1776,17 +1914,25 @@ function DemoControls(props: {
         >
           <span style={{ color: r.value ? "var(--mf-primary)" : "var(--mf-muted)" }}>{r.icon}</span>
           <span className="min-w-0 flex-1">
-            <span className="block text-[13.5px]" style={{ fontWeight: 800 }}>{r.label}</span>
+            <span className="block text-[13.5px] font-extrabold">{r.label}</span>
             <span className="block text-[12px]" style={{ color: "var(--mf-muted)" }}>{r.desc}</span>
           </span>
           <span
             className="flex h-7 w-12 shrink-0 items-center rounded-full p-1 transition"
-            style={{ background: r.value ? "var(--mf-primary)" : "var(--mf-border)", justifyContent: r.value ? "flex-start" : "flex-end" }}
+            style={{ background: r.value ? "var(--mf-primary)" : "var(--mf-border)", justifyContent: r.value ? "flex-end" : "flex-start" }}
           >
             <span className="h-5 w-5 rounded-full" style={{ background: "#fff" }} />
           </span>
         </button>
       ))}
+      <button
+        onClick={simulateLoading}
+        className="mt-1 flex h-11 items-center justify-center gap-2 rounded-2xl border text-[13.5px] font-bold transition active:scale-[.99]"
+        style={{ borderColor: "var(--mf-border)", color: "var(--mf-fg)" }}
+      >
+        <RefreshCw size={16} />
+        معاينة حالة التحميل
+      </button>
       <button
         onClick={resetDemo}
         className="mt-1 flex h-11 items-center justify-center gap-2 rounded-2xl border text-[13.5px] font-bold transition active:scale-[.99]"
