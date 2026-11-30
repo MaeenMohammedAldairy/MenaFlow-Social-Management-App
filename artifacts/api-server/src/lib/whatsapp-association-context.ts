@@ -11,11 +11,11 @@
  * `findWhatsAppProductBundleSuggestions` / `findWhatsAppAssociationSuggestions`,
  * and accepting/rejecting a pair lives in `decideWhatsAppContentAssociation`.
  *
- * PR-2 scope: identical queries as the previous inline implementations, in one
- * place. The ±window is a caller choice; explicit-reply peers are always read
+ * The ±window is a caller choice; explicit-reply peers are always read
  * regardless of age (an old reply is still answerable to its sender). The
- * review screen intentionally keeps its own batched page-level query for now —
- * switching the screen to this module rides with the UI engine-switch PR.
+ * review screen owns its own batched page-level query (a page of the selected
+ * conversation) but runs the same bundle engine, scoped to the same 10-minute
+ * window, as the extraction worker.
  */
 import { and, asc, eq, gte, inArray, isNull, lte, or } from "drizzle-orm";
 import {
