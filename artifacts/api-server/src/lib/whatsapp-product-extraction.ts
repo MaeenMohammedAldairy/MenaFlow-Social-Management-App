@@ -6,7 +6,6 @@ import {
   desc,
   eq,
   gt,
-  gte,
   inArray,
   isNotNull,
   isNull,
@@ -77,6 +76,7 @@ import {
 } from "./product-extraction-reasons.ts";
 import { connectedWhatsAppMessageIds, whatsappProductExtractionGroupKey } from "./whatsapp-content-association-logic.ts";
 import { resolveProductGroup, type ProductGroupResolution } from "./whatsapp-product-group.ts";
+import { loadAssociationContextRows } from "./whatsapp-association-context.ts";
 import { WHATSAPP_MEDIA_GROUP_SOURCES, isConfirmedWhatsAppMediaGroupSource } from "./whatsapp-album-relations.ts";
 import {
   PRODUCT_FACT_KINDS,
@@ -576,55 +576,8 @@ async function hasUnresolvedAssociation(message: {
   createdAt: Date;
 }, confirmedMembers: ReadonlySet<string>): Promise<boolean> {
   if (!message.groupId) return false;
-  const timestamp = message.messageTimestamp ?? message.createdAt;
-  const start = new Date(timestamp.getTime() - WHATSAPP_PRODUCT_BUNDLE_WINDOW_MS);
-  const end = new Date(timestamp.getTime() + WHATSAPP_PRODUCT_BUNDLE_WINDOW_MS);
-  const rows = await db
-    .select({
-      id: menaWhatsAppMessages.id,
-      workspaceId: menaWhatsAppMessages.workspaceId,
-      instanceName: menaWhatsAppMessages.instanceName,
-      groupId: menaWhatsAppMessages.groupId,
-      groupJid: menaWhatsAppMessages.groupJid,
-      remoteMessageId: menaWhatsAppMessages.remoteMessageId,
-      senderId: menaWhatsAppMessages.senderId,
-      textBody: menaWhatsAppMessages.textBody,
-      caption: menaWhatsAppMessages.caption,
-      mediaAvailable: menaWhatsAppMessages.mediaAvailable,
-      mediaGroupId: menaWhatsAppMessages.mediaGroupId,
-      mediaGroupSource: menaWhatsAppMessages.mediaGroupSource,
-      messageTimestamp: menaWhatsAppMessages.messageTimestamp,
-      createdAt: menaWhatsAppMessages.createdAt,
-      replyToRemoteId: menaWhatsAppMessages.replyToRemoteId,
-      mediaCount: sql<number>`(
-        SELECT count(*)::int FROM mena_whatsapp_message_media
-        WHERE mena_whatsapp_message_media.workspace_id = ${message.workspaceId}
-          AND mena_whatsapp_message_media.message_id = ${menaWhatsAppMessages.id}
-      )`,
-    })
-    .from(menaWhatsAppMessages)
-    .where(and(
-      eq(menaWhatsAppMessages.workspaceId, message.workspaceId),
-      eq(menaWhatsAppMessages.instanceName, message.instanceName),
-      eq(menaWhatsAppMessages.groupId, message.groupId),
-      eq(menaWhatsAppMessages.messageStatus, "received"),
-      // Center the context on the job, not on the oldest messages in the group.
-      // Explicit replies can be older than the time window and must still be seen.
-      or(
-        eq(menaWhatsAppMessages.id, message.id),
-        and(gte(menaWhatsAppMessages.messageTimestamp, start), lte(menaWhatsAppMessages.messageTimestamp, end)),
-        and(isNull(menaWhatsAppMessages.messageTimestamp), gte(menaWhatsAppMessages.createdAt, start), lte(menaWhatsAppMessages.createdAt, end)),
-        ...(message.replyToRemoteId ? [eq(menaWhatsAppMessages.remoteMessageId, message.replyToRemoteId)] : []),
-        eq(menaWhatsAppMessages.replyToRemoteId, message.remoteMessageId),
-      ),
-    ))
-    .orderBy(asc(menaWhatsAppMessages.messageTimestamp));
-  const suggestions = findWhatsAppProductBundleSuggestions(rows.map((item) => ({
-    ...item,
-    textBody: item.textBody ?? item.caption,
-    messageTimestamp: item.messageTimestamp?.toISOString() ?? null,
-    createdAt: item.createdAt.toISOString(),
-  })));
+  const rows = await loadAssociationContextRows(message, WHATSAPP_PRODUCT_BUNDLE_WINDOW_MS);
+  const suggestions = findWhatsAppProductBundleSuggestions(rows);
   const candidates = selectAutoAcceptableProductBundleSuggestions(suggestions)
     .filter((suggestion) =>
       suggestion.sourceMessageId === message.id ||

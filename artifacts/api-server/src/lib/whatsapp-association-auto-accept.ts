@@ -19,16 +19,18 @@
  * whole group rather than by a card that stays half-written.
  */
 
-import { and, asc, desc, eq, gt, inArray, or } from "drizzle-orm";
+import { and, asc, desc, eq, gt, or } from "drizzle-orm";
 import {
   db,
   menaWhatsAppGroupSelections,
   menaWhatsAppGroups,
-  menaWhatsAppMessageMedia,
   menaWhatsAppMessages,
 } from "@workspace/db";
 import { autoAcceptWhatsAppSuggestions } from "./whatsapp-content-associations.ts";
-import type { WhatsAppSuggestionMessage } from "./whatsapp-association-suggestions.ts";
+import {
+  countWhatsAppMediaByMessage,
+  toWhatsAppSuggestionMessage,
+} from "./whatsapp-association-context.ts";
 import { logger } from "./logger.ts";
 
 /**
@@ -127,30 +129,19 @@ export async function autoAcceptWhatsAppAssociationsForWorkspace(
         .orderBy(desc(menaWhatsAppMessages.messageTimestamp))
         .limit(WHATSAPP_ASSOCIATION_AUTO_ACCEPT_WINDOW);
       if (rows.length < 2) continue;
-      const mediaCounts = await countMediaByMessage(
+      const mediaCounts = await countWhatsAppMediaByMessage(
         workspaceId,
         selection.instanceName,
         groupId,
         rows.map((row) => row.id),
       );
-      const messages: WhatsAppSuggestionMessage[] = rows.map((message) => ({
-        id: message.id,
-        remoteMessageId: message.remoteMessageId,
-        senderId: message.senderId,
-        textBody: message.textBody,
-        caption: message.caption,
-        mediaAvailable: message.mediaAvailable,
-        mediaGroupId: message.mediaGroupId,
-        mediaGroupSource: message.mediaGroupSource,
-        messageTimestamp: message.messageTimestamp?.toISOString() ?? null,
-        createdAt: message.createdAt.toISOString(),
-        replyToRemoteId: message.replyToRemoteId,
-        mediaCount: mediaCounts.get(message.id) ?? 0,
-        workspaceId: message.workspaceId,
-        instanceName: message.instanceName,
-        groupId: message.groupId,
-        groupJid: message.groupJid,
-      }));
+      const messages = rows.map((message) => toWhatsAppSuggestionMessage(
+        {
+          ...message,
+          groupJid: message.groupJid ?? null,
+        },
+        mediaCounts.get(message.id) ?? 0,
+      ));
       const accepted = await autoAcceptWhatsAppSuggestions({
         workspaceId,
         instanceName: selection.instanceName,
@@ -181,25 +172,3 @@ export async function autoAcceptWhatsAppAssociationsForWorkspace(
   return result;
 }
 
-async function countMediaByMessage(
-  workspaceId: string,
-  instanceName: string,
-  groupId: string,
-  messageIds: string[],
-): Promise<Map<string, number>> {
-  if (messageIds.length === 0) return new Map();
-  const rows = await db
-    .select({ messageId: menaWhatsAppMessageMedia.messageId })
-    .from(menaWhatsAppMessageMedia)
-    .where(and(
-      eq(menaWhatsAppMessageMedia.workspaceId, workspaceId),
-      eq(menaWhatsAppMessageMedia.instanceName, instanceName),
-      eq(menaWhatsAppMessageMedia.groupId, groupId),
-      inArray(menaWhatsAppMessageMedia.messageId, messageIds),
-    ));
-  const counts = new Map<string, number>();
-  for (const row of rows) {
-    counts.set(row.messageId, (counts.get(row.messageId) ?? 0) + 1);
-  }
-  return counts;
-}
