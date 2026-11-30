@@ -102,6 +102,38 @@ export function postReadiness(post: Post): {
   return { hasText, hasMedia };
 }
 
+// Titles the sync pipeline invents when a message has no headline of its own.
+const GENERIC_POST_TITLES = [
+  "محتوى يحتاج إلى مراجعة",
+  "محتوى من واتساب",
+  "منشور بدون عنوان",
+];
+
+export function hasPostTitle(post: Post): boolean {
+  const title = post.title.trim();
+  return Boolean(title) && !GENERIC_POST_TITLES.includes(title);
+}
+
+/** The line a card (or a decision row) should show as this post's name. */
+export function displayPostTitle(post: Post): string {
+  if (hasPostTitle(post)) return post.title.trim();
+  return (
+    (post.body || post.sourceText || "")
+      .trim()
+      .split(/\r?\n/)
+      .find(Boolean)
+      ?.replace(/^[*#\s]+/, "")
+      .slice(0, 72) ||
+    (post.sourceType === "whatsapp" ? "منشور واتساب" : "منشور بدون عنوان")
+  );
+}
+
+/** True when the post has everything the server's readiness check requires. */
+export function isPostReadyToApprove(post: Post): boolean {
+  const { hasText, hasMedia } = postReadiness(post);
+  return hasText && hasMedia;
+}
+
 export function platformLabel(channel: Channel): string {
   switch (channel) {
     case "instagram":

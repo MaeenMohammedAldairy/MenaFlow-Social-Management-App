@@ -115,26 +115,34 @@ export function useContentPublishingWorkflow({
     );
   };
 
-  const onApprove = async (post: Post) => {
+  const onApprove = async (post: Post, options?: { silent?: boolean }) => {
     try {
       await updatePostStatus(post.id, "approved");
       await refreshPosts();
-      showAppNotice({
-        title: "تم اعتماد المنشور",
-        message: autoPublish
-          ? "تم اعتماد المنشور، وسيبدأ نشره على المنصات المختارة."
-          : "حُفظ ضمن المنشورات المعتمدة، وسيُنشر عند تفعيل النشر التلقائي.",
-        tone: "success",
-      });
+      // Batch approval reports one summary itself; per-card toasts would
+      // otherwise queue up ten of them.
+      if (!options?.silent) {
+        showAppNotice({
+          title: "تم اعتماد المنشور",
+          message: autoPublish
+            ? "تم اعتماد المنشور، وسيبدأ نشره على المنصات المختارة."
+            : "حُفظ ضمن المنشورات المعتمدة، وسيُنشر عند تفعيل النشر التلقائي.",
+          tone: "success",
+        });
+      }
+      return true;
     } catch (error) {
-      showAppNotice({
-        title: "تعذر اعتماد المنشور",
-        message:
-          error instanceof Error
-            ? error.message
-            : "تحقق من النص والوسائط ثم أعد المحاولة.",
-        tone: "error",
-      });
+      if (!options?.silent) {
+        showAppNotice({
+          title: "تعذر اعتماد المنشور",
+          message:
+            error instanceof Error
+              ? error.message
+              : "تحقق من النص والوسائط ثم أعد المحاولة.",
+          tone: "error",
+        });
+      }
+      return false;
     }
   };
 
