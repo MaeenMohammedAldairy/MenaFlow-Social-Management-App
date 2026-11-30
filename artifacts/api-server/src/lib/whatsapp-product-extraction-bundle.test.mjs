@@ -893,6 +893,27 @@ test("a second member does not re-read a group when candidate evidence omitted s
   }
 });
 
+test("a caption edited after the reading is read again, not skipped as covered", async () => {
+  // WhatsApp lets a merchant edit what they wrote; the message id does not
+  // change. Coverage is decided from what was read, not from the id alone.
+  seed();
+  let calls = 0;
+  globalThis.__onAlbumExtraction = async () => { calls++; };
+  try {
+    await processProductExtractionJob(job());
+    assert.equal(calls, 1);
+    const price = rowsFor("menaWhatsAppMessages").find((row) => row.id === "price");
+    price.textBody = "السعر 22,000 ريال";
+    const second = { ...job(), id: "second-job", messageId: "price", status: "processing", stage: "received", claimToken: "second", idempotencyKey: "second" };
+    rowsFor("whatsappProductExtractionJobs").push(second);
+    await processProductExtractionJob(second);
+    assert.equal(calls, 2);
+    assert.equal(suggestions().length, 2);
+  } finally {
+    delete globalThis.__onAlbumExtraction;
+  }
+});
+
 test("a rejected answer is kept, not just counted", async () => {
   // «الاستخراج سيء» used to be the whole record of a failure, and the answer
   // that was refused vanished with it. The rejection has to reach the job row,

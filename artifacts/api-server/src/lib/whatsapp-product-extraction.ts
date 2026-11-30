@@ -120,7 +120,7 @@ import { resolveWhatsAppSourceMediaIds } from "./product-source-media.ts";
 import { whatsappProductJobClaimCondition } from "./whatsapp-product-job-claim.ts";
 import { GROUP_REOPEN_MEMBER_LIMIT } from "./whatsapp-product-group-reopen.ts";
 import { requestWhatsAppProductGroupsReview } from "./whatsapp-product-group-request.ts";
-import { analyzedMessageIds } from "./whatsapp-extraction-coverage.ts";
+import { analyzedMessageIds, contentFingerprintForMessages, contentFingerprintState, messageTextForExtraction as messageText } from "./whatsapp-extraction-coverage.ts";
 import { resolveWhatsAppExtractionBatch } from "./whatsapp-extraction-batch.ts";
 import { claimWhatsAppProductGroupExtraction } from "./whatsapp-product-group-claim.ts";
 
@@ -553,17 +553,6 @@ export async function queueUnprocessedWhatsAppProductMessages(
       ));
   }
   return messages.length;
-}
-
-function messageText(message: {
-  textBody: string | null;
-  caption: string | null;
-}): string {
-  return [...new Set(
-    [message.textBody, message.caption]
-      .map((text) => text?.trim())
-      .filter((text): text is string => Boolean(text)),
-  )].join("\n").slice(0, 6000);
 }
 
 async function hasUnresolvedAssociation(message: {
@@ -1073,6 +1062,13 @@ export async function processProductExtractionJob(
       inArray(menaWhatsAppMessages.id, sourceMessageIds),
     ))
     .orderBy(asc(menaWhatsAppMessages.messageTimestamp));
+  // What this reading will actually consume, fingerprinted per message. A
+  // member whose words changed since the last reading is a new input even if
+  // the message id is the same — the offer must be read again, not skipped
+  // behind a silent `complete`.
+  const currentContentFingerprints = contentFingerprintForMessages(
+    sourceMessages.map((item) => ({ id: item.id, text: messageText(item) })),
+  );
   if (sourceMessages.length !== sourceMessageIds.length) {
     await updateJob(job, {
       status: "failed",
@@ -1167,10 +1163,15 @@ export async function processProductExtractionJob(
   // Evidence may cite only a subset of messages. For new readings use the
   // complete input snapshot; retain the historic fallback for legacy rows.
   const snapshot = analyzedMessageIds(priorGroupSuggestion?.extractedData);
+  // A member whose text changed is not covered, even if the id was read
+  // before: the fingerprint of what was read is on the row. Legacy readings
+  // carry none and are not invalidated by missing data.
+  const contentState = contentFingerprintState(priorGroupSuggestion, currentContentFingerprints);
   const coveredMessageIds = snapshot ?? new Set(coverage.coveredMessageIds);
   const uncoveredMessages = sourceMessages.filter((item) => !coveredMessageIds.has(item.id));
   const sameMembership = uncoveredMessages.length === 0 &&
-    (!snapshot || snapshot.size === sourceMessages.length);
+    (!snapshot || snapshot.size === sourceMessages.length) &&
+    contentState.changed.length === 0;
   if (sameMembership &&
       priorGroupSuggestion &&
       priorGroupSuggestion.rulesetVersion === job.rulesetVersion) {
@@ -1371,9 +1372,11 @@ export async function processProductExtractionJob(
   );
   const freshSnapshot = analyzedMessageIds(freshLatest?.extractedData);
   const freshMembers = freshSnapshot ?? new Set(freshCoverage.coveredMessageIds);
+  const freshContent = contentFingerprintState(freshLatest, currentContentFingerprints);
   if (freshLatest?.rulesetVersion === job.rulesetVersion &&
     sourceMessageIds.every((id) => freshMembers.has(id)) &&
-    (!freshSnapshot || freshSnapshot.size === sourceMessageIds.length)) {
+    (!freshSnapshot || freshSnapshot.size === sourceMessageIds.length) &&
+    freshContent.changed.length === 0) {
     await updateJob(job, {
       status: "complete", stage: "persistence", reasonCode: "SKIPPED_ALREADY_COVERED", lastError: null,
       event: { event: extractionEventForReason("SKIPPED_ALREADY_COVERED"), suggestionId: freshLatest.id,
@@ -1550,9 +1553,11 @@ export async function processProductExtractionJob(
     );
     const storedSnapshot = analyzedMessageIds(priorGroupSuggestion?.extractedData);
     const priorMembers = storedSnapshot ?? storedCoverage;
+    const storedContent = contentFingerprintState(priorGroupSuggestion, currentContentFingerprints);
     if (
       sourceMessageIds.every((id) => priorMembers.has(id)) &&
       (!storedSnapshot || storedSnapshot.size === sourceMessageIds.length) &&
+      storedContent.changed.length === 0 &&
       priorGroupSuggestion?.rulesetVersion === job.rulesetVersion
     ) {
       // Another member wrote the same complete input at this version while we
@@ -1768,6 +1773,7 @@ export async function processProductExtractionJob(
           // so a later UI can compare membership without misclassifying multi-item
           // answers or silently guessing for older suggestions.
           analyzed_message_ids: sourceMessageIds,
+          analyzed_content_fingerprints: currentContentFingerprints,
           re_extracted: isReprocess,
           disagreement: disagreement.reasons,
           mixed_group: disagreement.mixedGroup,

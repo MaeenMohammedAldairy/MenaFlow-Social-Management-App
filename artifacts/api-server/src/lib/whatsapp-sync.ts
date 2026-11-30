@@ -788,20 +788,26 @@ async function persistImportedMessage(
       const now = new Date();
       await transaction
         .insert(whatsappProductExtractionJobs)
-        .values([...extractionMessageIds].map((messageId) => ({
-          id: createHash("sha256")
+        .values([...extractionMessageIds].map((messageId) => {
+          const jobId = createHash("sha256")
             .update(`whatsapp-product:${workspaceId}:${messageId}`)
-            .digest("hex"),
-          ownerId,
-          workspaceId,
-          messageId,
-          status: "pending" as const,
-          stage: "received" as const,
-          attempts: 0,
-          nextRunAt: now,
-          createdAt: now,
-          updatedAt: now,
-        })))
+            .digest("hex");
+          return {
+            id: jobId,
+            ownerId,
+            workspaceId,
+            messageId,
+            // The same deterministic identity the requeue path already writes,
+            // so a replayed delivery is a no-op instead of a second job.
+            idempotencyKey: jobId,
+            status: "pending" as const,
+            stage: "received" as const,
+            attempts: 0,
+            nextRunAt: now,
+            createdAt: now,
+            updatedAt: now,
+          };
+        }))
         .onConflictDoNothing();
     }
     return saved ?? null;
