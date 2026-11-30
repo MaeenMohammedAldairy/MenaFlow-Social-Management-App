@@ -450,6 +450,42 @@ re-submitting the same `requestKey` is a no-op rather than a duplicate post.
 (`notifyPublishFailure`), which needs `EXPO_PUSH_ACCESS_TOKEN`; without it the
 alert is dropped and the merchant only sees the state in the app.
 
+### The same alert covers posts (`mena_posts`)
+
+Products are not the only thing that publishes. A post to Facebook or Instagram
+can fail too, and it used to fail silently: the merchant only discovered it on
+their next visit to the content screen. `markPostPublishFailed`
+(`routes/posts-domain.ts`) now raises the same `notifyPublishFailure` alert,
+with `subjectKind: "post"`.
+
+| Where a post fails | Entry point | Log event |
+| --- | --- | --- |
+| Manual publish from the app (`POST /api/posts/:id/publish`) | the `catch` around `publishPostToMeta` | `Post publish request completed` |
+| The same route, failing before the publish runs | its outer `catch` | `Error publishing post` |
+| Auto-publish of approved posts | `publishApprovedPosts` | — (records in the returned summary) |
+| Scheduled posts when `scheduled_at` passes | `processScheduledPostsQueue` | `Scheduled post publish failed` |
+
+The alert differs from a product's in exactly two ways: it is titled
+**فشل نشر منشور** and it deep-links to `/(tabs)/content` instead of the products
+tab. Everything else — the reason text, the one-alert-per-subject-per-hour
+dedupe, and the `EXPO_PUSH_ACCESS_TOKEN` requirement — is shared.
+
+Two things to know when diagnosing:
+
+- **The alert is not sent when Facebook verification *repairs* a post.** The
+  `not-found → failed` branch inside `verify-facebook` rewrites an existing
+  result; it is not a new failure, so it stays silent on purpose.
+- **No `recipientUserId` is passed**, so the alert reaches every workspace
+  member, exactly as product failures, orders and customer messages already do.
+  Sending it to the one owner who pressed "publish" would be a different feature,
+  and a deliberate one.
+
+The route is allow-listed in the app
+(`artifacts/menaflow-mobile/lib/alert-routes.ts`). Removing `/(tabs)/content`
+from that list would cause the alert to arrive and then be dropped with
+`Ignoring an alert route outside the allowlist` — the merchant would see a
+notification that opens nothing.
+
 ### Publish request preconditions (`POST /api/social/products/publish`)
 
 - `requestKey` matches `^[A-Za-z0-9._:-]{8,128}$`;
@@ -690,7 +726,7 @@ behaviour stays fixed.
 | `OPENAI_MODEL`, `GEMINI_MODEL` | Default models |
 | `AI_EXTRACTION_OPENAI_MODEL`, `AI_EXTRACTION_GEMINI_MODEL` | Per-purpose override for extraction |
 | `AI_PROVIDER_COOLDOWN_MS`, `AI_PROVIDER_CREDENTIAL_COOLDOWN_MS` | Backoff after throttling / credential errors |
-| `EXPO_PUSH_ACCESS_TOKEN` | Required for publish-failure alerts |
+| `EXPO_PUSH_ACCESS_TOKEN` | Required for publish-failure alerts — **products and posts**. Without it `isPushDeliveryConfigured()` is false, the alert is logged as `not_configured` and dropped, and the `push-notifications` worker disables itself. |
 | `WHATSAPP_EVOLUTION_WEBHOOK_SECRET` | Inbound WhatsApp webhook auth |
 | `WHATSAPP_EVOLUTION_WEBHOOK_URL`, `EXPO_PUBLIC_DOMAIN` | Public webhook URL resolution |
 | `MENA_META_WEBHOOK_VERIFY_TOKEN`, `FACEBOOK_APP_SECRET` | Meta webhook verification and signature check |
