@@ -89,6 +89,9 @@ test("production auth configuration rejects the local bypass", () => {
       CLERK_SECRET_KEY: "secret",
       CLERK_PUBLISHABLE_KEY: "publishable",
       ENCRYPTION_KEY: "a-production-encryption-key-with-at-least-32-chars",
+      SUPABASE_URL: "https://project.supabase.co",
+      SUPABASE_SERVICE_ROLE_KEY: "service-role-key",
+      SUPABASE_STORAGE_BUCKET: "whatsapp-media",
     },
     () =>
       assert.throws(
@@ -107,6 +110,9 @@ test("production auth configuration requires both Clerk keys", () => {
       CLERK_PUBLISHABLE_KEY: "publishable",
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: undefined,
       ENCRYPTION_KEY: "a-production-encryption-key-with-at-least-32-chars",
+      SUPABASE_URL: "https://project.supabase.co",
+      SUPABASE_SERVICE_ROLE_KEY: "service-role-key",
+      SUPABASE_STORAGE_BUCKET: "whatsapp-media",
     },
     () =>
       assert.throws(
@@ -125,6 +131,9 @@ test("production auth configuration accepts configured Clerk keys", () => {
       CLERK_PUBLISHABLE_KEY: undefined,
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "publishable",
       ENCRYPTION_KEY: "a-production-encryption-key-with-at-least-32-chars",
+      SUPABASE_URL: "https://project.supabase.co",
+      SUPABASE_SERVICE_ROLE_KEY: "service-role-key",
+      SUPABASE_STORAGE_BUCKET: "whatsapp-media",
     },
     () => assert.doesNotThrow(() => assertProductionConfiguration()),
   );
@@ -139,6 +148,9 @@ test("production auth configuration rejects Clerk development keys", () => {
       CLERK_SECRET_KEY: "sk_test_development",
       CLERK_PUBLISHABLE_KEY: "pk_test_development",
       ENCRYPTION_KEY: "a-production-encryption-key-with-at-least-32-chars",
+      SUPABASE_URL: "https://project.supabase.co",
+      SUPABASE_SERVICE_ROLE_KEY: "service-role-key",
+      SUPABASE_STORAGE_BUCKET: "whatsapp-media",
     },
     () =>
       assert.throws(
@@ -173,6 +185,9 @@ test("production configuration requires a sufficiently long previous key when su
       CLERK_SECRET_KEY: "secret",
       CLERK_PUBLISHABLE_KEY: "publishable",
       ENCRYPTION_KEY: "a-production-encryption-key-with-at-least-32-chars",
+      SUPABASE_URL: "https://project.supabase.co",
+      SUPABASE_SERVICE_ROLE_KEY: "service-role-key",
+      SUPABASE_STORAGE_BUCKET: "whatsapp-media",
       ENCRYPTION_KEY_PREVIOUS: "short",
     },
     () =>
@@ -190,6 +205,8 @@ test("production CORS origins must be exact HTTPS origins", () => {
     CLERK_SECRET_KEY: "secret",
     CLERK_PUBLISHABLE_KEY: "publishable",
     ENCRYPTION_KEY: "a-production-encryption-key-with-at-least-32-chars",
+    SUPABASE_URL: "https://project.supabase.co",
+    SUPABASE_SERVICE_ROLE_KEY: "service-role-key",
   };
   withEnvironment(
     { ...common, MENA_CORS_ORIGINS: "https://app.example.com" },
@@ -220,6 +237,8 @@ test("production Evolution configuration refuses to reuse the admin key as the w
     CLERK_SECRET_KEY: "secret",
     CLERK_PUBLISHABLE_KEY: "publishable",
     ENCRYPTION_KEY: "a-production-encryption-key-with-at-least-32-chars",
+    SUPABASE_URL: "https://project.supabase.co",
+    SUPABASE_SERVICE_ROLE_KEY: "service-role-key",
     // Clear anything the surrounding environment may already set, so these
     // assertions do not depend on the machine running them.
     WHATSAPP_EVOLUTION_API_KEY: undefined,
@@ -276,6 +295,46 @@ test("production Evolution configuration refuses to reuse the admin key as the w
       assert.throws(
         () => assertProductionConfiguration(),
         /WHATSAPP_EVOLUTION_WEBHOOK_SECRET must be configured in production/,
+      ),
+  );
+});
+
+test("production refuses to start without object storage, so uploads cannot fail per-request", () => {
+  const base = {
+    NODE_ENV: "production",
+    MENA_AUTH_DISABLED: undefined,
+    CLERK_SECRET_KEY: "secret",
+    CLERK_PUBLISHABLE_KEY: "publishable",
+    ENCRYPTION_KEY: "a-production-encryption-key-with-at-least-32-chars",
+    SUPABASE_URL: undefined,
+    SUPABASE_SERVICE_ROLE_KEY: undefined,
+    SUPABASE_STORAGE_BUCKET: undefined,
+    WHATSAPP_EVOLUTION_API_KEY: undefined,
+  };
+  withEnvironment(base, () =>
+    assert.throws(
+      () => assertProductionConfiguration(),
+      /HTTPS object storage in production \(media storage: missing\)/,
+    ),
+  );
+  // Half a configuration is a typo, not a feature flag.
+  withEnvironment({ ...base, SUPABASE_URL: "https://project.supabase.co" }, () =>
+    assert.throws(
+      () => assertProductionConfiguration(),
+      /media storage: incomplete/,
+    ),
+  );
+  // Plain HTTP would let media be fetched by Meta over an unencrypted hop.
+  withEnvironment(
+    {
+      ...base,
+      SUPABASE_URL: "http://project.supabase.co",
+      SUPABASE_SERVICE_ROLE_KEY: "service-role-key",
+    },
+    () =>
+      assert.throws(
+        () => assertProductionConfiguration(),
+        /media storage: insecure/,
       ),
   );
 });

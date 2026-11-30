@@ -135,6 +135,8 @@ Configure these API variables in the hosting provider's secret/configuration man
 
 Production startup rejects disabled Clerk auth, missing Clerk keys, short encryption keys, short supplied previous keys, malformed/non-HTTPS CORS origins, and — when `WHATSAPP_EVOLUTION_API_KEY` is set — a missing `WHATSAPP_EVOLUTION_WEBHOOK_SECRET` or one equal to the admin key. Meta media and Evolution callbacks do not use app-domain, localhost, or Docker-host fallbacks in production. Keep database and provider credentials server-side; only `EXPO_PUBLIC_*` values are embedded into the app.
 
+**Media storage is a startup requirement (BUG-009).** Production refuses to boot unless `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` and `SUPABASE_STORAGE_BUCKET` resolve to an HTTPS bucket, checked in `assertProductionConfiguration()`. Before this, the upload path failed closed *per request*: the server started fine and a merchant's product photo failed only when it was uploaded, with nothing in the deploy log. If you run media on another object store, that is a deliberate change to `whatsapp-media-storage.ts` and its test — not a configuration toggle.
+
 ### Subscription plans
 
 Apply `supabase/migrations/20261104001000_workspace_subscriptions.sql` before deploying the plan and quota screens. Existing workspaces are assigned the free plan; newly created workspaces receive a seven-day Growth trial, then fall back to Free. Monthly post limits are enforced in PostgreSQL for all post creation paths, and AI-generation limits are enforced by the API. The current USD catalog is Free (10 posts, 10 AI generations, 2 channels), Starter ($9; 100 posts, 100 AI generations, 3 channels), and Growth ($29; 500 posts, 500 AI generations, 3 channels).
