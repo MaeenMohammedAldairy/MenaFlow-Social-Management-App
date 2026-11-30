@@ -103,6 +103,15 @@ function Gallery() {
       key.replace(/^\.\/components\/mockups\//, "").replace(/\.tsx$/, ""),
     )
     .sort();
+  if (previews.length === 1) {
+    return (
+      <PreviewRenderer
+        componentPath={previews[0]}
+        modules={discoveredModules}
+      />
+    );
+  }
+
   return (
     <div className="min-h-screen bg-gray-50 flex items-center justify-center p-8">
       <div className="text-center max-w-md w-full">

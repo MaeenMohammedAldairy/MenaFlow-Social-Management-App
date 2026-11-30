@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   canConvertWhatsAppMessageGroup,
+  describeAssociationReasonAr,
+  isShortTextInquiry,
+  translateLinkedPostStatusAr,
   whatsAppGroupConversionBlocker,
   groupWhatsAppMessages,
   mergeLoadedWhatsAppMessages,
@@ -492,3 +495,46 @@ test("refresh after a decision discards stale bundle membership from other pages
   assert.equal(afterDecision[0].contentBundleId, "new-bundle");
   assert.deepEqual(cached.map((row) => row.contentBundleId), ["old-bundle", "old-bundle"]);
 });
+
+test("isShortTextInquiry compacts only short text-only messages from other participants", () => {
+  const shortQuestion = groupWhatsAppMessages([
+    message({ id: "q1", senderId: "9665@s.whatsapp.net", textBody: "بكم السعر لو سمحت؟" }),
+  ])[0];
+  assert.equal(isShortTextInquiry(shortQuestion), true);
+
+  const wholesaleOfferWithPhoto = groupWhatsAppMessages([
+    message({
+      id: "w1",
+      senderId: "9665@s.whatsapp.net",
+      caption: "ساعة أصلية 299 ريال",
+      mediaAvailable: true,
+      media: [{ id: "m1", mediaType: "image", downloadStatus: "stored" }],
+    }),
+  ])[0];
+  assert.equal(isShortTextInquiry(wholesaleOfferWithPhoto), false);
+
+  const detailedSupplierList = groupWhatsAppMessages([
+    message({
+      id: "w2",
+      senderId: "9665@s.whatsapp.net",
+      textBody:
+        "قائمة عروض الجملة الجديدة لهذا الأسبوع:\n١- عطر عود فاخر 100مل بسعر 180 ريال\n٢- حقيبة جلد طبيعي متعددة الألوان بسعر 240 ريال\n٣- ساعة كرونوغراف أصلية بسعر 310 ريال مع ضمان سنتين",
+    }),
+  ])[0];
+  assert.equal(isShortTextInquiry(detailedSupplierList), false);
+
+  const merchantShortMessage = groupWhatsAppMessages([
+    message({ id: "m1", fromMe: true, textBody: "تم التوصيل" }),
+  ])[0];
+  assert.equal(isShortTextInquiry(merchantShortMessage), false);
+});
+
+test("translateLinkedPostStatusAr and describeAssociationReasonAr return clean Arabic labels", () => {
+  assert.equal(translateLinkedPostStatusAr("draft"), "مسودة");
+  assert.equal(translateLinkedPostStatusAr("review"), "قيد المراجعة");
+  assert.equal(translateLinkedPostStatusAr("published"), "منشور");
+  assert.equal(translateLinkedPostStatusAr(null), "قيد المراجعة");
+  assert.ok(describeAssociationReasonAr("adjacent_same_sender").includes("المرسل"));
+  assert.ok(describeAssociationReasonAr(null).includes("المنتج"));
+});
+

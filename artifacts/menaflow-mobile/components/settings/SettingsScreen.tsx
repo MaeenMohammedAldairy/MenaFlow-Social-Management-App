@@ -3,7 +3,6 @@ import {
   ActivityIndicator,
   Pressable,
   StyleSheet,
-  Switch,
   View,
 } from "react-native";
 import { AppAlert as Alert, showAppNotice } from "@/components/AppFeedback";
@@ -12,7 +11,7 @@ import {
   LucideIcon as Icon,
   type LucideIconName,
 } from "@/components/LucideIcon";
-import { BrandHeader, Page, Panel } from "@/components/Ui";
+import { AppSwitch, BrandHeader, Page, Panel } from "@/components/Ui";
 import { useStudio } from "@/context/StudioContext";
 import { useWorkspace } from "@/context/WorkspaceContext";
 import { useColors } from "@/hooks/useColors";
@@ -129,13 +128,11 @@ function SettingRow({
         ) : null}
       </View>
       {onValueChange ? (
-        <Switch
+        <AppSwitch
           accessibilityLabel={title}
           accessibilityHint={subtitle}
-          value={value}
+          value={Boolean(value)}
           onValueChange={onValueChange}
-          trackColor={{ false: colors.border, true: colors.primary }}
-          thumbColor={colors.card}
         />
       ) : busy ? (
         <ActivityIndicator size="small" color={colors.destructive} />

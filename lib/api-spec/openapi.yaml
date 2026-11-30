@@ -2852,6 +2852,10 @@ paths:
                   type: integer
                   minimum: 1
                   description: Only read when includeHistory is true
+                groupJid:
+                  type: string
+                  minLength: 1
+                  description: Optional target group JID to sync only one selected group instead of all selected groups
       responses:
         "200":
           description: Nothing to do, or a sync is already running
@@ -2922,6 +2926,26 @@ paths:
           schema:
             type: string
             enum: [asc, desc]
+        - name: q
+          in: query
+          required: false
+          description: Optional case-insensitive text search across message body, caption, and sender name
+          schema:
+            type: string
+        - name: filter
+          in: query
+          required: false
+          description: Optional message category filter applied before pagination
+          schema:
+            type: string
+            enum: [all, actionable, media, processed, issues]
+        - name: sender
+          in: query
+          required: false
+          description: Optional sender origin filter (merchant = fromMe true, customer = fromMe false)
+          schema:
+            type: string
+            enum: [all, merchant, customer]
       responses:
         "200":
           description: A page of messages
@@ -4531,6 +4555,13 @@ components:
           type: string
           format: date-time
           nullable: true
+        productAutoExtract:
+          type: boolean
+          description: Whether automatic AI product extraction is enabled for this selected group
+        actionableMessageCount:
+          type: integer
+          minimum: 0
+          description: Count of unreviewed messages with media or product-length text ready for product review
     WhatsAppSyncStatusResponse:
       type: object
       required:

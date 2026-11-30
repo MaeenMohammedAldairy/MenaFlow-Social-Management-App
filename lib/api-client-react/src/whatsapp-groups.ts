@@ -57,10 +57,14 @@ export async function triggerWhatsAppSyncNow(
   includeHistory = false,
   options?: Parameters<typeof customFetch>[1],
   historyLimit?: number,
+  groupJid?: string,
 ): Promise<WhatsAppSyncTriggerResponse> {
   const body: TriggerWhatsAppSyncBody = { includeHistory };
   if (includeHistory && historyLimit !== undefined) {
     body.historyLimit = historyLimit;
+  }
+  if (groupJid) {
+    body.groupJid = groupJid;
   }
   return triggerWhatsAppSync(body, options);
 }

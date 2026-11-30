@@ -43,6 +43,8 @@ export type WhatsAppSyncStatusGroup = {
   lastError: string | null;
   startedAt: string | null;
   completedAt: string | null;
+  productAutoExtract?: boolean;
+  actionableMessageCount?: number;
 };
 
 export const IDLE_WHATSAPP_SYNC_STATUS = "idle";
@@ -56,9 +58,13 @@ export function buildWhatsAppSyncStatusGroups(input: {
   states: readonly WhatsAppSyncStatusState[];
   groupJidByGroupId: ReadonlyMap<string, string>;
   savedMessageCountByGroupJid?: ReadonlyMap<string, number>;
+  actionableMessageCountByGroupJid?: ReadonlyMap<string, number>;
+  productAutoExtractByGroupId?: ReadonlyMap<string, boolean>;
 }): WhatsAppSyncStatusGroup[] {
   const messageCounts =
     input.savedMessageCountByGroupJid ?? new Map<string, number>();
+  const actionableCounts = input.actionableMessageCountByGroupJid;
+  const autoExtractMap = input.productAutoExtractByGroupId;
   const groups: WhatsAppSyncStatusGroup[] = [];
   const emittedJids = new Set<string>();
 
@@ -84,6 +90,12 @@ export function buildWhatsAppSyncStatusGroups(input: {
       lastError: state?.lastError ?? null,
       startedAt: toIso(state?.startedAt),
       completedAt: toIso(state?.completedAt),
+      ...(autoExtractMap
+        ? { productAutoExtract: Boolean(autoExtractMap.get(target.id)) }
+        : {}),
+      ...(actionableCounts
+        ? { actionableMessageCount: actionableCounts.get(groupJid) ?? 0 }
+        : {}),
     });
   }
 

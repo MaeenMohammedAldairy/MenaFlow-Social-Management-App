@@ -13,13 +13,13 @@ import {
   ActivityIndicator,
   Pressable,
   StyleSheet,
-  Switch,
   TextInput,
   View,
 } from "react-native";
 import { CairoText as Text } from "@/components/CairoTypography";
 import {
   ActionButton,
+  AppSwitch,
   EmptyState,
   navigateBack,
   Panel,
@@ -262,14 +262,10 @@ function WhatsAppReplyContent({
                   {settings.enabled ? "الرد التلقائي مفعّل" : "متوقف حتى تفعيله بعد الاختبار"}
                 </Text>
               </View>
-              <Switch
+              <AppSwitch
                 accessibilityLabel="تفعيل الردود بالذكاء الاصطناعي"
-                accessibilityRole="switch"
-                accessibilityState={{ checked: settings.enabled, disabled: saving }}
                 value={settings.enabled}
                 onValueChange={(enabled) => updateSettings({ enabled })}
-                trackColor={{ false: colors.border, true: colors.primary }}
-                thumbColor={colors.card}
                 disabled={saving}
               />
             </View>

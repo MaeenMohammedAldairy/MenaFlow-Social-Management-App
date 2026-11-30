@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import {
   ActivityIndicator,
   Image,
@@ -6,10 +6,12 @@ import {
   Modal,
   Platform,
   Pressable,
+  Share,
   StyleSheet,
   ScrollView,
   View,
 } from "react-native";
+import * as Haptics from "expo-haptics";
 import { CairoText as Text, CairoTextInput } from "@/components/CairoTypography";
 import { LucideIcon as Icon } from "@/components/LucideIcon";
 import { useColors } from "@/hooks/useColors";
@@ -55,8 +57,62 @@ export function WhatsAppPairingModal({
   onClose,
 }: WhatsAppPairingModalProps) {
   const colors = useColors();
+  const [copiedCode, setCopiedCode] = useState(false);
+
+  useEffect(() => {
+    setCopiedCode(false);
+  }, [input?.pairingCode]);
+
+  useEffect(() => {
+    if (!copiedCode) return;
+    const timer = setTimeout(() => setCopiedCode(false), 2500);
+    return () => clearTimeout(timer);
+  }, [copiedCode]);
 
   if (!input) return null;
+
+  const handleCopyPairingCode = async () => {
+    const code = input.pairingCode?.trim();
+    if (!code) return;
+    if (Platform.OS === "web") {
+      try {
+        if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(code);
+          setCopiedCode(true);
+          return;
+        }
+      } catch {
+        // Fallback below
+      }
+      if (typeof document !== "undefined") {
+        const el = document.createElement("textarea");
+        el.value = code;
+        el.setAttribute("readonly", "");
+        el.style.position = "absolute";
+        el.style.left = "-9999px";
+        document.body.appendChild(el);
+        el.select();
+        try {
+          document.execCommand("copy");
+          setCopiedCode(true);
+        } finally {
+          document.body.removeChild(el);
+        }
+      }
+      return;
+    }
+    try {
+      await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    } catch {
+      // Haptics optional
+    }
+    try {
+      await Share.share({ message: code });
+      setCopiedCode(true);
+    } catch {
+      // User dismissed share sheet
+    }
+  };
 
   return (
     <Modal
@@ -80,7 +136,9 @@ export function WhatsAppPairingModal({
             showsVerticalScrollIndicator={false}
             contentContainerStyle={styles.dialogContent}
           >
-            <StepBadge step={1} total={3} label="ربط الرقم" />
+            {!isExistingConnection ? (
+              <StepBadge step={1} total={2} label="ربط الرقم" />
+            ) : null}
             <Text style={[styles.dialogTitle, { color: colors.foreground }]}>
               {input.pairingCode || input.qrCodeBase64
                 ? "تأكيد الربط"
@@ -101,15 +159,63 @@ export function WhatsAppPairingModal({
                   : "من واتساب: الأجهزة المرتبطة ← ربط جهاز، ثم امسح الرمز."}
               </Text>
               {input.pairingCode ? (
-                <Text
-                  selectable
-                  style={[
-                    styles.pairingCode,
-                    { color: colors.primary, backgroundColor: colors.accent },
-                  ]}
-                >
-                  {input.pairingCode}
-                </Text>
+                <View style={styles.pairingCodeBox}>
+                  <Text
+                    selectable
+                    style={[
+                      styles.pairingCode,
+                      {
+                        color: colors.accentForeground,
+                        backgroundColor: colors.accent,
+                      },
+                    ]}
+                  >
+                    {input.pairingCode}
+                  </Text>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      copiedCode ? "تم نسخ رمز الربط" : "نسخ رمز الربط"
+                    }
+                    onPress={() => void handleCopyPairingCode()}
+                    style={({ pressed }) => [
+                      styles.copyCodeBtn,
+                      {
+                        backgroundColor: copiedCode
+                          ? colors.primary
+                          : colors.background,
+                        borderColor: copiedCode
+                          ? colors.primary
+                          : colors.controlBorder,
+                        opacity: pressed ? 0.84 : 1,
+                      },
+                    ]}
+                  >
+                    <Icon
+                      name={copiedCode ? "check" : "copy"}
+                      size={15}
+                      color={
+                        copiedCode ? colors.primaryForeground : colors.primary
+                      }
+                    />
+                    <Text
+                      style={[
+                        styles.copyCodeLabel,
+                        {
+                          color: copiedCode
+                            ? colors.primaryForeground
+                            : colors.primary,
+                        },
+                      ]}
+                    >
+                      {copiedCode
+                        ? "تم النسخ"
+                        : Platform.OS === "web"
+                          ? "نسخ الرمز"
+                          : "نسخ / مشاركة الرمز"}
+                    </Text>
+                  </Pressable>
+                </View>
               ) : null}
               <Text
                 style={[
@@ -328,7 +434,7 @@ export function WhatsAppPairingModal({
                 <Text
                   style={[
                     styles.existingNumberNoteText,
-                    { color: colors.mutedForeground },
+                    { color: colors.accentForeground },
                   ]}
                 >
                   الرقم المرتبط بحساب آخر لا يُنقل تلقائيًا؛ افصله من الحساب
@@ -405,6 +511,7 @@ export function WhatsAppPairingModal({
 const styles = StyleSheet.create({
   modalOverlay: {
     flex: 1,
+    direction: "rtl",
     justifyContent: "center",
     alignItems: "center",
     padding: 24,
@@ -421,14 +528,32 @@ const styles = StyleSheet.create({
   fieldLabel: { fontSize: 14, fontWeight: "700", textAlign: "right" },
   dialogTitle: { fontSize: 18, fontWeight: "800", textAlign: "right" },
   dialogDescription: { fontSize: 14, lineHeight: 21, textAlign: "right" },
+  pairingCodeBox: {
+    gap: 8,
+  },
   pairingCode: {
     paddingVertical: 16,
     paddingHorizontal: 20,
     borderRadius: 14,
     textAlign: "center",
+    writingDirection: "ltr",
     fontSize: 28,
     fontWeight: "800",
     letterSpacing: 3,
+  },
+  copyCodeBtn: {
+    minHeight: 42,
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 7,
+  },
+  copyCodeLabel: {
+    fontSize: 13.5,
+    fontWeight: "800",
   },
   pairingPhoneNumber: { fontSize: 13, lineHeight: 20, textAlign: "center" },
   pairingQr: {
