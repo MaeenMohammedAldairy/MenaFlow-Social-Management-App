@@ -1477,15 +1477,15 @@ function SourcesContent({
     setGroupMessagesOpen(false);
   };
 
-  const openProductsForMessage = (messageId: string, queuedMessages?: number) => {
+  const openProductsForMessage = (messageId: string, groupSourceMessageIds?: string[]) => {
     closeGroupMessages();
     router.push({
       pathname: "/(tabs)/products",
       params: {
         tab: "extractions",
         sourceMessageId: messageId,
-        ...(queuedMessages !== undefined
-          ? { queuedMessages: String(queuedMessages) }
+        ...(groupSourceMessageIds?.length
+          ? { groupSourceMessageIds: JSON.stringify(groupSourceMessageIds) }
           : {}),
       },
     });
@@ -1545,7 +1545,7 @@ function SourcesContent({
             : "هذه الرسالة قيد التحليل حاليًا أو سبقت مراجعتها.",
         tone: "success",
         actionLabel: "عرض في المنتجات",
-        onAction: () => openProductsForMessage(messageId, result.queuedMessages),
+        onAction: () => openProductsForMessage(messageId),
       });
     } catch (error: unknown) {
       showGroupMessagesFeedback(session, {
@@ -1570,7 +1570,7 @@ function SourcesContent({
     const session = groupMessagesSessionRef.current;
     setBatchConvertingWhatsApp(true);
     try {
-      const { queuedMessages } = await analyzeWhatsAppProductMessages(messageIds);
+      const { queuedMessages, groupSourceMessageIds } = await analyzeWhatsAppProductMessages(messageIds);
       if (activeGroupJid && session === groupMessagesSessionRef.current) {
         void loadGroupMessages(activeGroupJid, 1, { silent: true });
       }
@@ -1582,7 +1582,14 @@ function SourcesContent({
           : "الرسائل المحددة قيد التحليل حاليًا أو سبقت مراجعتها.",
         tone: "success",
         actionLabel: "عرض في المنتجات",
-        onAction: () => openProductsForMessage(messageIds[0], queuedMessages),
+        onAction: () => {
+          if (groupSourceMessageIds?.length) {
+            openProductsForMessage(groupSourceMessageIds[0], groupSourceMessageIds);
+          } else {
+            closeGroupMessages();
+            router.push({ pathname: "/(tabs)/products", params: { tab: "extractions" } });
+          }
+        },
       });
     } catch (error: unknown) {
       showGroupMessagesFeedback(session, {

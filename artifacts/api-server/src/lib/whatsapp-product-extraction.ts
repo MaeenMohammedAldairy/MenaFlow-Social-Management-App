@@ -489,6 +489,7 @@ export async function queueUnprocessedWhatsAppProductMessages(
   workspaceId: string,
   target?: string | readonly string[],
   intent: ProductQueueIntent = "manual",
+  onResolvedGroups?: (sourceIds: string[]) => void,
 ): Promise<number> {
   const targetIds = typeof target === "string" ? [target] : target;
   const targetedManual = Boolean(targetIds && intent === "manual");
@@ -596,6 +597,7 @@ export async function queueUnprocessedWhatsAppProductMessages(
       GROUP_REOPEN_MEMBER_LIMIT,
     );
     const results = await requestWhatsAppProductGroupsReview(workspaceId, groups);
+    onResolvedGroups?.(groups.map((members) => targetIds.find((id) => members.includes(id)) ?? members[0]));
     return results.reduce((count, result) => count + result.reopened + result.deferred + result.created, 0);
   }
   // Legacy bulk and automatic paths keep their existing per-message reset.

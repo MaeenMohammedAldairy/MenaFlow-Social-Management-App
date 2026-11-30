@@ -50,7 +50,7 @@ import {
   recordProductChanges,
   requireProductWriter,
 } from "../lib/product-intake-service.ts";
-import { GROUP_REOPEN_MEMBER_LIMIT } from "../lib/whatsapp-product-group-reopen.ts";
+import { ACTIVE_GROUP_REPROCESS_STATUSES, GROUP_REOPEN_MEMBER_LIMIT } from "../lib/whatsapp-product-group-reopen.ts";
 import { requestWhatsAppProductGroupReview } from "../lib/whatsapp-product-group-request.ts";
 import { extractionReasonMessage } from "../lib/product-extraction-reasons.ts";
 import { productExtractionMediaStateMessage } from "../lib/product-extraction-media-policy.ts";
@@ -511,14 +511,16 @@ router.post(
       messageIds = [...new Set(rawIds.map((id: string) => id.trim()))];
     }
     try {
-      const queuedMessages =
-        await queueUnprocessedWhatsAppProductMessages(
-          workspaceId,
-          messageIds ?? (messageId || undefined),
-        );
+      let groupSourceMessageIds: string[] | undefined;
+      const queuedMessages = messageIds
+        ? await queueUnprocessedWhatsAppProductMessages(workspaceId, messageIds, "manual", (ids) => {
+            groupSourceMessageIds = ids;
+          })
+        : await queueUnprocessedWhatsAppProductMessages(workspaceId, messageId || undefined);
       const quota = await extractionQuotaEstimate(workspaceId, queuedMessages);
       res.status(202).json({
         queuedMessages,
+        ...(groupSourceMessageIds ? { groupSourceMessageIds } : {}),
         ...(quota ? { quota } : {}),
       });
     } catch (error) {
@@ -915,6 +917,13 @@ router.post(
   },
 );
 
+const reprocessActiveMessages = {
+  pending: "هذه المجموعة في طابور التحليل بالفعل.",
+  processing: "يجري تحليل هذه المجموعة الآن.",
+  waiting_media: "التحليل بانتظار تنزيل وسائط المجموعة.",
+  waiting_association: "التحليل بانتظار تأكيد ربط الرسائل في مصادر البيانات.",
+} satisfies Record<(typeof ACTIVE_GROUP_REPROCESS_STATUSES)[number], string>;
+
 router.post(
   "/social/products/whatsapp-extractions/:id/reprocess",
   requireWorkspace,
@@ -990,32 +999,28 @@ router.post(
       return;
     }
     const active = await db
-      .select({
-        messageId: whatsappProductExtractionJobs.messageId,
-        status: whatsappProductExtractionJobs.status,
-      })
+      .select({ status: whatsappProductExtractionJobs.status })
       .from(whatsappProductExtractionJobs)
       .where(and(
         eq(whatsappProductExtractionJobs.workspaceId, workspaceId),
         inArray(whatsappProductExtractionJobs.messageId, messageIds),
-        inArray(whatsappProductExtractionJobs.status, ["pending", "processing"]),
-      ))
-      .limit(1);
-    if (active.length > 0) {
-      // Telling the merchant the group is already being read, instead of
-      // accepting a second request that a unique index would quietly drop: the
-      // insert used to be `onConflictDoNothing`, so a reprocess of a message
-      // with a live job answered 202 «queued» and never ran.
-      res.status(409).json({
-        error: "هذه المجموعة قيد التحليل بالفعل.",
-        status: active[0].status,
-        messageId: active[0].messageId,
-      });
+        inArray(whatsappProductExtractionJobs.status, [...ACTIVE_GROUP_REPROCESS_STATUSES]),
+      ));
+    const activeStatus = ACTIVE_GROUP_REPROCESS_STATUSES.find((status) => active.some((job) => job.status === status));
+    if (activeStatus) {
+      res.status(409).json({ code: "WHATSAPP_REPROCESS_ALREADY_ACTIVE", error: reprocessActiveMessages[activeStatus], status: activeStatus });
       return;
     }
     const reopened = await requestWhatsAppProductGroupReview(workspaceId, messageIds);
+    if (reopened.activeStatus) {
+      res.status(409).json({ code: "WHATSAPP_REPROCESS_ALREADY_ACTIVE", error: reprocessActiveMessages[reopened.activeStatus], status: reopened.activeStatus });
+      return;
+    }
     if (reopened.reopened + reopened.deferred + reopened.created === 0) {
-      res.status(409).json({ error: "المجموعة قيد التحليل أو لا يمكن إعادة تحليلها الآن." });
+      res.status(409).json({
+        code: "WHATSAPP_REPROCESS_NO_ELIGIBLE_SOURCES",
+        error: "لا توجد مصادر قابلة لإعادة التحليل لهذا الاقتراح. راجع المنتج المرتبط أو الرسائل الأصلية.",
+      });
       return;
     }
     await recordExtractionEvent({

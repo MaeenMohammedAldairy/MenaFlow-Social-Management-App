@@ -296,6 +296,7 @@ export async function analyzeWhatsAppProductMessages(
   target?: string | string[],
 ): Promise<{
   queuedMessages: number;
+  groupSourceMessageIds?: string[];
   quota?: ExtractionQuotaEstimate;
 }> {
   return extractWhatsAppProductMessages(Array.isArray(target) ? { messageIds: target } : target ? { messageId: target } : {});

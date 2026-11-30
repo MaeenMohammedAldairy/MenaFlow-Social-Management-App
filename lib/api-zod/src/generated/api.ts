@@ -788,6 +788,7 @@ export const ExtractWhatsAppProductMessagesBody = zod.object({
 
 export const ExtractWhatsAppProductMessagesResponse = zod.object({
   "queuedMessages": zod.number().int(),
+  "groupSourceMessageIds": zod.array(zod.string()).optional().describe('One selected source message per confirmed group in a manual batch, including groups already queued.'),
   "quota": zod.object({
   "messages": zod.number().int(),
   "estimatedGenerations": zod.number().int(),
