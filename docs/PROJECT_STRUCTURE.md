@@ -56,6 +56,7 @@ Keep generated API contracts and database access at their existing package bound
 ## Repository-specific notes
 
 - `artifacts/` is the configured location for deployable applications, not disposable generated output.
+- Deployment: `Dockerfile` + `compose.yml` + `.env.production.example` define one API process and the WhatsApp bridge; the database and media stay on Supabase (the code refuses other hosts). `scripts/db-backup.mjs` takes, verifies and restores backups; `scripts/deploy-contract.test.mjs` keeps the definition honest. The API takes a PostgreSQL advisory lock (`lib/queue-driver-lock.ts`) before starting any worker, so two processes can never consume the same queue.
 - `artifacts/mockup-sandbox` (a standalone Vite design sandbox deployed to Vercel) was removed on 2026-11-30: every feature was being designed twice and parts of the previews never reached the app. Design is reviewed in the real app on a device; `docs/CONTENT_POSTS_*.md` still describe the previews as historical references.
 - `lib/` contains active workspace packages and generated API contract outputs.
 - `.agents/` contains owner-scope guidance for coding agents; retain it as project instructions, not runtime application code.

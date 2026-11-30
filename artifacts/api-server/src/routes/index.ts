@@ -24,7 +24,6 @@ import subscriptionsRouter from "./subscriptions";
 import ordersRouter from "./orders";
 import ownerRouter from "./owner";
 import plansRouter from "./plans";
-import legalPagesRouter from "./legal-pages";
 import pushNotificationsRouter from "./push-notifications";
 
 const router: IRouter = Router();
@@ -32,9 +31,6 @@ const router: IRouter = Router();
 router.use("/owner", ownerRouter);
 // Public: the plan catalog carries no workspace data.
 router.use(plansRouter);
-// Public: legal pages are plain HTML so a store listing or Meta review has a
-// stable URL. No workspace data, no auth, no JavaScript.
-router.use(legalPagesRouter);
 router.use(accessRouter);
 router.use(socialRouter);
 router.use(whatsappMessagesRouter);

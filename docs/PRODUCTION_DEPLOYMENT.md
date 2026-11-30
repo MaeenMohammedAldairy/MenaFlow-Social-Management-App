@@ -255,6 +255,75 @@ Only the marketing route is public. Do not publish dashboard routes in a sitemap
 
 Keep the currently configured `ENCRYPTION_KEY` unchanged until the target database and stored tokens have been reviewed. If the previous encryption key is safely available, set it as `ENCRYPTION_KEY_PREVIOUS` in the deployment secret manager while the new key is `ENCRYPTION_KEY`; normal account-detail and publishing requests will re-encrypt decryptable tokens with the current key. Verify all connections are usable and rotated before removing the previous key. If the old key is unavailable or a stored value is not a supported ciphertext, the affected account needs to be reconnected. Never put either key in source control or logs.
 
+## Deployment definition (Docker Compose)
+
+The repository now carries a deployment, not only instructions: `Dockerfile`, `compose.yml`, `.env.production.example`, and `scripts/db-backup.mjs`. This section is the operator's path through them.
+
+```sh
+cp .env.production.example .env      # fill every REQUIRED value
+docker compose up -d --build          # api + evolution (database is Supabase)
+docker compose logs -f api            # the first line that names a missing variable is the one to fix
+```
+
+What the file guarantees, and why each decision is written down:
+
+- **One API process.** Every worker is a `setInterval` inside the API. A second replica would consume the same rows; the compose file therefore declares exactly one `api` service, and `scripts/deploy-contract.test.mjs` fails if a replica is added without a deliberate decision.
+- **The database is bound to `127.0.0.1`.** Published on all interfaces it is reachable from the internet and is the smallest possible proof that this file was written by accident.
+- **Data lives in named volumes** (`menaflow_postgres_data`, `menaflow_evolution_instances`), not bind mounts: a bind mount inherits host permissions and is the usual way a Postgres container "loses" its data between restarts.
+- **Evolution is pinned** (`EVOLUTION_IMAGE`). `latest` turns a restart into a silent upgrade of the component that talks to WhatsApp.
+- **No Postgres service.** `lib/db/src/index.ts` refuses any host other than `*.supabase.co` / `*.pooler.supabase.com`. The database is managed at Supabase because the media bucket lives there too; a compose Postgres would pass its health check and then fail on the first query. `scripts/deploy-contract.test.mjs` fails if one is added back.
+- **The image carries no `pg_dump`.** A backup tool inside the application container with the production credentials is a second way into the database from an HTTP-bug surface. Backups run from an operator machine or a scheduled job.
+
+The API still refuses to start when production configuration is missing — that includes object storage (BUG-009), Clerk keys, `ENCRYPTION_KEY`, CORS origins, and the Evolution webhook secret. The refusal is the feature; read the log.
+
+## Backups and restore
+
+A backup that has never been restored is a belief. This repository has one migration that drops a table (`20261130120000`) and a workspace-deletion path that erases 49 tables in one transaction; either makes an untested restore an operational risk, not a chore.
+
+### Taking a backup
+
+```sh
+# From a machine with PostgreSQL client tools; MENA_BACKUP_DIR must survive the
+# container or the host. Never /tmp.
+export DATABASE_URL='postgresql://...'
+export MENA_BACKUP_DIR=/srv/backups/menaflow
+node scripts/db-backup.mjs backup
+```
+
+The script:
+
+1. writes a custom-format dump named `menaflow-YYYYMMDD-HHMMSS.dump`;
+2. **verifies it** — `pg_restore --list` must find at least 40 table-data entries and the file must be at least 64 KB. A truncated or empty dump fails loudly instead of sitting in a directory looking like a backup;
+3. prunes older dumps beyond `MENA_BACKUP_RETAIN` (default 7).
+
+A backup is not finished until it is copied off the host (object storage or another machine). The script says so and does not claim otherwise.
+
+### Testing a restore (do this once per release, and record the date)
+
+```sh
+# 1. Create an empty scratch database — never the production one.
+# 2. Restore into it. The script refuses a target whose host+database match
+#    DATABASE_URL, so this cannot be pointed at production by mistake.
+node scripts/db-backup.mjs restore /srv/backups/menaflow-20261130-120000.dump \
+  --into 'postgresql://user:pass@db.example.com:5432/menaflow_restore_test'
+```
+
+The script verifies the dump first, restores with `--clean --if-exists`, then queries `information_schema.tables` and requires at least 40 tables. Success prints the table count; anything else exits non-zero with the reason.
+
+After a successful restore, apply `supabase/migrations/` **in order** to the scratch database and confirm the schema matches what Drizzle expects (`pnpm --filter @workspace/db run generate` must produce no diff). That second step is what proves the backup plus the migrations reproduce the current schema, not just an older one.
+
+### Why not automatic
+
+Automatic backups belong to whoever owns the storage — Supabase's own PITR on the managed plan, or a cron job on the host. The repository provides the tool and the verification, not a scheduler that would silently stop when a container is replaced. If you add a scheduler, alert on *its* absence: the owner console's red banner does not watch cron.
+
+## Single queue driver
+
+The API takes a PostgreSQL advisory lock before it starts any worker (`artifacts/api-server/src/lib/queue-driver-lock.ts`). The first process to start owns the queues; a second one serves HTTP and logs that it did not start them. The lock is released when its connection ends, so a crashed deploy cannot block the next one.
+
+This is what makes overlapping deploys safe without a "run exactly one instance" instruction nobody can enforce. It also means a deliberate second replica is possible later — it will simply be an HTTP replica — but moving the queues out of the API is the real step, and it is not done yet.
+
+Override the lock key with `MENAFLOW_WORKER_LOCK_KEY` if a second deployment must share the same database without sharing queues.
+
 ## Deployment status
 
 The repository changes and local checks do not prove a deployment. Confirm the API and Expo services, provider callbacks, database readiness, and real Meta/Evolution operations in a staging environment before calling a release deployed.

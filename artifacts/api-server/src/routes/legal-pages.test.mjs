@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import express from "express";
 import legal from "./legal-pages.ts";
@@ -70,6 +71,23 @@ test("an unfilled operator field is announced, never rendered as finished text",
     assert.ok(unfilledFields().length > 0);
     assert.ok(OPERATOR_FIELDS.length > 0);
   }
+});
+
+test("the pages are mounted ahead of the session middleware", () => {
+  // A store or Meta reviewer has no account. Behind `clerkMiddleware` these pages
+  // 500 when Clerk keys are absent and demand a session when they are present —
+  // verified live on 2026-11-30, which is why this assertion is a source check
+  // rather than only an HTTP one: it fails at the mount site, where the mistake
+  // would be made.
+  const app = readFileSync(new URL("../app.ts", import.meta.url), "utf8");
+  const legalAt = app.indexOf('app.use("/api", legalPagesRouter)');
+  const clerkAt = app.indexOf("clerkMiddleware(");
+  assert.ok(legalAt > 0, "the legal router must be mounted");
+  assert.ok(clerkAt > 0, "clerkMiddleware must be present");
+  assert.ok(
+    legalAt < clerkAt,
+    "legal pages must be mounted BEFORE clerkMiddleware or a reviewer without a session cannot open them",
+  );
 });
 
 test("the policy states facts the code actually implements", async () => {

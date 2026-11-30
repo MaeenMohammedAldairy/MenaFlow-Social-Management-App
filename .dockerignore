@@ -1,0 +1,34 @@
+# Everything the build does not need, so the image cannot accidentally contain a
+# secret, a local database, or someone's node_modules.
+
+.git
+.gitignore
+.github
+
+node_modules
+**/node_modules
+
+# Build output is produced inside the image; copying it in is how a stale bundle
+# ends up running a container.
+dist
+**/dist
+*.tsbuildinfo
+
+# Local state and backups
+.env
+.env.*
+!.env.production.example
+storage
+**/storage
+backups
+*.dump
+*.log
+
+# Editor and OS noise
+.DS_Store
+.vscode
+.idea
+
+# Documentation and audits are not needed to build the server.
+docs
+*.md
