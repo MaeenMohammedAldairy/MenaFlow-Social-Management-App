@@ -167,6 +167,9 @@ importers:
       '@workspace/db':
         specifier: workspace:*
         version: link:../../lib/db
+      '@workspace/legal':
+        specifier: workspace:*
+        version: link:../../lib/legal
       cors:
         specifier: ^2.8.6
         version: 2.8.6
@@ -234,6 +237,9 @@ importers:
       '@react-native-async-storage/async-storage':
         specifier: 3.1.1
         version: 3.1.1(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.1)(supports-color@8.1.1))(react@19.3.1)
+      '@workspace/legal':
+        specifier: workspace:*
+        version: link:../../lib/legal
       expo-auth-session:
         specifier: ~58.0.19
         version: 58.0.19(expo@58.0.26)(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.1)(supports-color@8.1.1))(react@19.3.1)(supports-color@8.1.1)(typescript@6.0.3)
@@ -452,6 +458,8 @@ importers:
       drizzle-kit:
         specifier: ^0.31.11
         version: 0.31.11
+
+  lib/legal: {}
 
   scripts:
     devDependencies:

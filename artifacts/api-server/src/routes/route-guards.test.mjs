@@ -221,6 +221,18 @@ function collectRegistrations() {
  * `<file> <METHOD> <path>`, each with the protection that applies instead.
  */
 const EXEMPT = new Map([
+  // Legal pages: static, session-free HTML that a store reviewer, a Meta
+  // reviewer, or any shopper must be able to open. They read no tenant record —
+  // the text is a build-time constant — so there is nothing to scope. They are
+  // deliberately outside the JSON API contract for the same reason.
+  ["routes/legal-pages.ts GET /legal", "public legal page: constant text, no tenant data"],
+  ["routes/legal-pages.ts GET /legal/privacy", "public legal page: constant text, no tenant data"],
+  ["routes/legal-pages.ts GET /legal/terms", "public legal page: constant text, no tenant data"],
+  ["routes/legal-pages.ts GET /legal/deletion", "public legal page: constant text, no tenant data"],
+  ["routes/legal-pages.ts GET /privacy", "public legal page alias: constant text, no tenant data"],
+  ["routes/legal-pages.ts GET /terms", "public legal page alias: constant text, no tenant data"],
+  ["routes/legal-pages.ts GET /data-deletion", "public legal page alias: constant text, no tenant data"],
+
   // Liveness/readiness probes must answer with no session at all.
   ["routes/health.ts GET /healthz", "public probe: no data, used by the platform's health check"],
   ["routes/health.ts GET /readyz", "public probe: reports dependency readiness without tenant data"],
