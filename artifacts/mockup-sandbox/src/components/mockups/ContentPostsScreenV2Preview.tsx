@@ -489,7 +489,10 @@ function PreflightLine({
           fontWeight: 800,
           textDecoration: "underline",
           cursor: "pointer",
-          padding: "2px 0",
+          padding: "0 6px",
+          minHeight: 44,
+          minWidth: 44,
+          marginBlock: -10,
           flexShrink: 0,
         }}
       >
@@ -867,7 +870,7 @@ function PublishSheet({
                     onClick={() => onFix(issue)}
                     className="mf-tap"
                     style={{
-                      minHeight: 32,
+                      minHeight: 44,
                       border: "none",
                       background: issue.severity === "block" ? colors.destructive : colors.warning,
                       color: issue.severity === "block" ? colors.destructiveForeground : colors.warningForeground,
@@ -897,7 +900,7 @@ function PublishSheet({
                   : "انشر الآن"
                 : `${arNum(blocked.length)} مانع قبل النشر`
             }
-            onClick={() => ready && onPublish(selected)}
+            onClick={() => (ready ? onPublish(selected) : undefined)}
             disabled={!ready}
             colors={colors}
             icon={ready ? <Send size={16} /> : <AlertCircle size={16} />}
@@ -1106,7 +1109,7 @@ function DetailSheet({
                       onClick={() => onFix(issue)}
                       className="mf-tap"
                       style={{
-                        minHeight: 32,
+                        minHeight: 44,
                         border: "none",
                         background: issue.severity === "block" ? colors.destructive : colors.warning,
                         color: issue.severity === "block" ? colors.destructiveForeground : colors.warningForeground,
@@ -1519,7 +1522,7 @@ function ReviewFlow({
                     onClick={() => onFix(issue)}
                     className="mf-tap"
                     style={{
-                      minHeight: 32,
+                      minHeight: 44,
                       border: "none",
                       background: issue.severity === "block" ? colors.destructive : colors.warning,
                       color: issue.severity === "block" ? colors.destructiveForeground : colors.warningForeground,
@@ -1558,7 +1561,7 @@ function ReviewFlow({
         <div style={{ display: "flex", gap: 8 }}>
           <PrimaryButton
             label={blocked.length > 0 ? `${arNum(blocked.length)} مانع — أصلحه` : "اعتمد ونشر الآن"}
-            onClick={onApproveAndPublish}
+            onClick={() => (blocked.length > 0 ? undefined : onApproveAndPublish())}
             disabled={blocked.length > 0}
             colors={colors}
             icon={blocked.length > 0 ? <AlertCircle size={16} /> : <CheckCheck size={16} />}
@@ -1697,6 +1700,8 @@ export default function ContentPostsScreenV2Preview() {
   const [toast, setToast] = useState<ToastState | null>(null);
   const toastTimer = useRef<number | null>(null);
   const publishTimer = useRef<number | null>(null);
+  const deleteDialogRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(deleteDialogRef);
 
   const showToast = useCallback((next: Omit<ToastState, "id">) => {
     if (toastTimer.current) window.clearTimeout(toastTimer.current);
@@ -2133,7 +2138,7 @@ export default function ContentPostsScreenV2Preview() {
                     fontSize: 13.5,
                     color: colors.foreground,
                     textAlign: "right",
-                    minHeight: 40,
+                    minHeight: 44,
                   }}
                 />
                 {query && (
@@ -2142,8 +2147,8 @@ export default function ContentPostsScreenV2Preview() {
                     onClick={() => setQuery("")}
                     aria-label="مسح البحث"
                     style={{
-                      width: 32,
-                      height: 32,
+                      width: 44,
+                      height: 44,
                       border: "none",
                       background: "transparent",
                       color: colors.mutedForeground,
@@ -2300,7 +2305,7 @@ export default function ContentPostsScreenV2Preview() {
                   aria-pressed={active}
                   className="mf-tap"
                   style={{
-                    minHeight: 40,
+                    minHeight: 44,
                     borderRadius: 999,
                     border: `1px solid ${active ? colors.primary : colors.controlBorder}`,
                     background: active ? colors.accent : colors.card,
@@ -2328,7 +2333,7 @@ export default function ContentPostsScreenV2Preview() {
               aria-pressed={sort === "newest"}
               className="mf-tap"
               style={{
-                minHeight: 40,
+                minHeight: 44,
                 borderRadius: 999,
                 border: `1px solid ${colors.controlBorder}`,
                 background: colors.card,
@@ -2375,7 +2380,7 @@ export default function ContentPostsScreenV2Preview() {
                   aria-pressed={active}
                   className="mf-tap"
                   style={{
-                    minHeight: 40,
+                    minHeight: 44,
                     borderRadius: 999,
                     border: `1px solid ${active ? colors.primary : colors.controlBorder}`,
                     background: active ? colors.accent : colors.card,
@@ -2594,9 +2599,11 @@ export default function ContentPostsScreenV2Preview() {
           {/* Delete = explicit confirmation, never a fake undo */}
           {deleteTarget && (
             <div
+              ref={deleteDialogRef}
               role="alertdialog"
               aria-modal="true"
               aria-labelledby="delete-title"
+              tabIndex={-1}
               style={{
                 position: "absolute",
                 inset: 0,
