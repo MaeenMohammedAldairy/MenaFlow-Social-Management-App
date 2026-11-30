@@ -5,7 +5,6 @@ import {
   type BackgroundWorkerLoopHandle,
 } from "./background-worker-loop";
 import { runWorkerPass, type WorkerPassResult } from "./app-worker-pass.ts";
-import { processWhatsAppMarketingQueue } from "./whatsapp-marketing";
 import {
   processWhatsAppMediaDownloadQueue,
   processWhatsAppMediaThumbnailQueue,
@@ -54,8 +53,7 @@ type WorkerName =
   | "media-download"
   | "media-thumbnails"
   | "push-notifications"
-  | "push-notification-retention"
-  | "whatsapp-marketing";
+  | "push-notification-retention";
 
 type WorkerDefinition = {
   name: WorkerName;
@@ -274,15 +272,6 @@ const workers: WorkerDefinition[] = [
     run: purgeSettledPushNotifications,
     disabledMessage: "",
     errorMessage: "Push notification retention purge failed",
-  },
-  {
-    name: "whatsapp-marketing",
-    intervalMs: 3_000,
-    enabled: () => process.env.WHATSAPP_MARKETING_WORKER_ENABLED === "true",
-    run: processWhatsAppMarketingQueue,
-    disabledMessage:
-      "WhatsApp content queue worker disabled; use manual conversion from message groups",
-    errorMessage: "WhatsApp content queue poll failed",
   },
 ];
 

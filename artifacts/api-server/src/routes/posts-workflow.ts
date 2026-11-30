@@ -7,8 +7,6 @@ import { requireWorkspace, requestWorkspaceId } from "../lib/workspace-context";
 
 import { unconnectedMetaChannels } from "../lib/meta-channel-routing";
 
-import { processWhatsAppBacklog } from "../lib/whatsapp-marketing";
-
 const router: IRouter = Router();
 import { normalizeChannels, publishApprovedPosts } from "./posts-domain";
 import { logger } from "../lib/logger.ts";
@@ -127,34 +125,6 @@ router.put(
     } catch (error) {
       logger.error({ error }, "Error saving auto-publish settings");
       res.status(500).json({ error: "تعذر حفظ إعدادات النشر التلقائي." });
-    }
-  },
-);
-
-router.post(
-  "/posts/process-whatsapp-backlog",
-  requireWorkspace,
-  async (req, res) => {
-    const ownerId = requireOwnerId(req, res);
-    const workspaceId = requestWorkspaceId(req);
-    if (!ownerId) return;
-    const requestedLimit = Number(req.body?.limit ?? 50);
-    if (
-      !Number.isInteger(requestedLimit) ||
-      requestedLimit < 1 ||
-      requestedLimit > 100
-    ) {
-      res
-        .status(400)
-        .json({ error: "الحد الأقصى للتحليل هو 100 رسالة في الطلب." });
-      return;
-    }
-    try {
-      const result = await processWhatsAppBacklog(workspaceId, requestedLimit);
-      res.json(result);
-    } catch (error) {
-      logger.error({ error }, "Error processing WhatsApp backlog");
-      res.status(500).json({ error: "تعذر تحليل الرسائل القديمة." });
     }
   },
 );

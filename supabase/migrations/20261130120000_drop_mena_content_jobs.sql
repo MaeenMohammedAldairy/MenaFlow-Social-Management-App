@@ -1,0 +1,11 @@
+-- The automatic message-to-post pipeline that owned this queue was removed on
+-- 2026-11-30 (whatsapp-marketing worker, POST /posts/process-whatsapp-backlog,
+-- POST /posts/from-message). Nothing writes or reads the table since: the rows
+-- it held were only ever consumed by that worker, which had been disabled by
+-- default, so every synced group message had been adding a pending row that no
+-- process would ever claim.
+--
+-- Apply only after every API instance and standalone worker has been updated to
+-- a build without the marketing worker: an older instance started with
+-- WHATSAPP_MARKETING_WORKER_ENABLED=true would still try to claim from it.
+DROP TABLE IF EXISTS public.mena_content_jobs;

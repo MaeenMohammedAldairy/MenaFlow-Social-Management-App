@@ -1,0 +1,86 @@
+# MenaFlow — one host, two processes.
+#
+# What runs here:
+#   api        the Express process (HTTP + the 19 in-process workers)
+#   evolution  the WhatsApp bridge the API talks to
+#
+# What deliberately does NOT run here:
+#   - PostgreSQL. `lib/db/src/index.ts` refuses any host that is not `*.supabase.co`
+#     or `*.pooler.supabase.com`; the database is managed at Supabase, and it has
+#     to be, because that is where the media bucket lives too. A compose-local
+#     Postgres was the obvious design and it cannot connect — the guard is there
+#     on purpose, so this file respects it instead of shipping a service that
+#     starts and then exits on its first query.
+#   - a second `api` replica. Every worker is a `setInterval` inside the API; a
+#     second replica would consume the same rows. `queue-driver-lock.ts` makes
+#     that safe anyway (the loser serves HTTP without queues), but one is enough.
+#   - backups. `scripts/db-backup.mjs` runs from an operator machine or a
+#     scheduled job, not from the application container.
+#
+# Start: cp .env.production.example .env && docker compose up -d --build
+
+services:
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: menaflow-api:local
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      PORT: "8080"
+      # Inside the compose network the bridge is reached by service name.
+      WHATSAPP_EVOLUTION_BASE_URL: ${WHATSAPP_EVOLUTION_BASE_URL:-http://evolution:8080}
+    ports:
+      - "${API_PORT:-8080}:8080"
+    depends_on:
+      evolution:
+        condition: service_started
+        required: false
+    healthcheck:
+      # Readiness, not liveness: a container in front of a database it cannot
+      # read is not healthy, and `/readyz` is the probe that says so.
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:8080/api/readyz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 30s
+      timeout: 5s
+      start_period: 45s
+      retries: 3
+    # Long enough for shutdown() to stop the workers, close the server and release
+    # the queue advisory lock; shorter than every platform's grace period.
+    stop_grace_period: 25s
+    logging:
+      driver: json-file
+      # Without this a busy day fills the host disk and takes the API down with it.
+      options:
+        max-size: "20m"
+        max-file: "5"
+
+  evolution:
+    # Pinned on purpose: `latest` turns a restart into a silent upgrade of the
+    # component that talks to WhatsApp, and that is the component most likely to
+    # break a working number.
+    image: ${EVOLUTION_IMAGE:-atendai/evolution-api:v2.2.3}
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      # Evolution keeps its own store (instances, session keys, message cache) in
+      # SQLite on the mounted volume. It is a replaceable bridge; its data is not
+      # MenaFlow's record of truth, and it must not share the application schema.
+      DATABASE_PROVIDER: sqlite
+      DATABASE_CONNECTION_URI: file:/evolution/instances/evolution.db
+      CACHE_REDIS_ENABLED: "false"
+      AUTHENTICATION_API_KEY: ${WHATSAPP_EVOLUTION_API_KEY:?WHATSAPP_EVOLUTION_API_KEY is required}
+      SERVER_URL: ${EVOLUTION_PUBLIC_URL:-http://localhost:8082}
+    ports:
+      - "127.0.0.1:${EVOLUTION_PORT:-8082}:8080"
+    volumes:
+      - evolution_instances:/evolution/instances
+
+volumes:
+  evolution_instances:
+    name: menaflow_evolution_instances

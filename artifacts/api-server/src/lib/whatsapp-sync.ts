@@ -19,7 +19,6 @@ import {
   menaWhatsAppConnections,
   menaWhatsAppAutoReplyEvents,
   menaWhatsAppDirectMessages,
-  menaContentJobs,
   menaWhatsAppGroups,
   menaWhatsAppGroupJids,
   menaWhatsAppGroupSelections,
@@ -29,7 +28,6 @@ import {
   whatsappProductExtractionJobs,
 } from "@workspace/db";
 import { createHash, randomUUID } from "node:crypto";
-import { enqueueWhatsAppMessage } from "../lib/whatsapp-marketing";
 import { storeWhatsAppDirectMediaForMessage } from "./whatsapp-direct-media-store.ts";
 import { stripInlineMediaData } from "./whatsapp-direct-media.ts";
 
@@ -142,7 +140,7 @@ import {
   whatsappDirectMessagePlaceholder,
 } from "../lib/whatsapp-direct-messages";
 import { asRecord, queryString } from "./value-utils.ts";
-import { resolveMessageSenderId } from "../lib/whatsapp-marketing-safety";
+import { resolveMessageSenderId } from "./whatsapp-message-sender.ts";
 import { logger } from "./logger.ts";
 
 export const WHATSAPP_SYNC_STALE_THRESHOLD_MS = 10 * 60 * 1000;
@@ -784,56 +782,6 @@ async function persistImportedMessage(
       if (parent) {
         relatedMessageIds.add(parent.id);
       }
-    }
-    if (saved) {
-      const now = new Date();
-      await transaction
-        .insert(menaContentJobs)
-        .values({
-          id: createHash("sha256")
-            .update(`${workspaceId}:${saved.id}`)
-            .digest("hex"),
-          ownerId,
-          workspaceId: connection.workspaceId,
-          messageId: saved.id,
-          status: "pending",
-          attempts: 0,
-          nextRunAt: now,
-          createdAt: now,
-          updatedAt: now,
-        })
-        .onConflictDoNothing();
-    }
-    if (relatedMessageIds.size > 0) {
-      const now = new Date();
-      await transaction
-        .insert(menaContentJobs)
-        .values(
-          [...relatedMessageIds].map((id) => ({
-            id: createHash("sha256")
-              .update(`${workspaceId}:${id}`)
-              .digest("hex"),
-            ownerId,
-            workspaceId: connection.workspaceId,
-            messageId: id,
-            status: "pending",
-            attempts: 0,
-            nextRunAt: now,
-            createdAt: now,
-            updatedAt: now,
-          })),
-        )
-        .onConflictDoUpdate({
-          target: menaContentJobs.id,
-          setWhere: eq(menaContentJobs.workspaceId, connection.workspaceId),
-          set: {
-            status: "pending",
-            attempts: 0,
-            lastError: null,
-            nextRunAt: now,
-            updatedAt: now,
-          },
-        });
     }
     if (saved && effectiveRow.messageStatus === "received") {
       const extractionMessageIds = new Set([saved.id, ...relatedMessageIds]);
@@ -2606,11 +2554,5 @@ export async function processAcceptedWhatsAppWebhookEvent(body: unknown): Promis
       "Ignored webhook event outside allowed group scope",
     );
     return;
-  }
-  if (persisted.messageId) {
-    await enqueueWhatsAppMessage(connection.workspaceId, persisted.messageId);
-  }
-  for (const relatedMessageId of persisted.relatedMessageIds ?? []) {
-    await enqueueWhatsAppMessage(connection.workspaceId, relatedMessageId);
   }
 }

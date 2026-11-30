@@ -11,7 +11,6 @@ const tenantTables = [
   "mena_whatsapp_message_media",
   "mena_posts",
   "mena_content_settings",
-  "mena_content_jobs",
   "mena_post_activity_events",
 ];
 

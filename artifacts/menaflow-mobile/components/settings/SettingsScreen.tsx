@@ -861,14 +861,26 @@ function SettingsContent({
         </Pressable>
         <Pressable
           accessibilityRole="button"
-          onPress={() =>
-            Alert.alert(
-              "الخصوصية",
-              "تُخزّن المسودات الحالية على هذا الجهاز. لا يتم إرسالها إلى منصات التواصل من دون ربط الحساب والموافقة.",
-            )
-          }
+          onPress={() => router.push("/(auth)/privacy")}
         >
-          <SettingRow icon="shield" title="الخصوصية والأمان" showChevron />
+          <SettingRow icon="shield" title="سياسة الخصوصية" showChevron />
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => router.push("/(auth)/terms")}
+        >
+          <SettingRow icon="file-text" title="الشروط والأحكام" showChevron />
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => router.push("/(auth)/data-deletion")}
+        >
+          <SettingRow
+            icon="trash-2"
+            title="حذف بياناتي"
+            subtitle="كيف نطلب حذف الحساب وما يُحذف"
+            showChevron
+          />
         </Pressable>
         <Pressable
           accessibilityRole="button"

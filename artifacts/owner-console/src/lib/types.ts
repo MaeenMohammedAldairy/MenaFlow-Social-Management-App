@@ -135,3 +135,17 @@ export type WorkspaceDetailResponse = {
   orders: number;
   autoReplies7d: { whatsapp: StatusCount[]; meta: StatusCount[] };
 };
+
+export type OwnerAlert = {
+  code: string;
+  severity: "critical" | "warning";
+  message: string;
+  hint: string;
+};
+
+export type AlertsResponse = {
+  generatedAt: string;
+  alerts: OwnerAlert[];
+  critical: number;
+  warnings: number;
+};

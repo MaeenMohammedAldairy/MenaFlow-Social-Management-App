@@ -443,6 +443,15 @@ export default function SignUpScreen() {
                 >
                   سياسة الخصوصية
                 </Text>
+                {" و"}
+                <Text
+                  accessibilityRole="link"
+                  accessibilityLabel="قراءة سياسة حذف البيانات"
+                  onPress={() => router.push("/(auth)/data-deletion")}
+                  style={[styles.legalLink, { color: theme.link }]}
+                >
+                  سياسة حذف البيانات
+                </Text>
               </Text>
             </View>
 

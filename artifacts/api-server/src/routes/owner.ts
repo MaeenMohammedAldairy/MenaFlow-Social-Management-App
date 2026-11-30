@@ -30,6 +30,7 @@ import {
 } from "@workspace/db";
 import { getAuth } from "@clerk/express";
 import { backgroundWorkerSnapshots } from "../lib/background-worker-loop";
+import { computeOwnerAlerts } from "../lib/owner-alerts";
 import { metaAutoReplyPausedCodes } from "../lib/meta-auto-reply";
 import {
   clampOwnerLimit,
@@ -114,6 +115,49 @@ router.get("/session", (req, res) => {
     mode: res.locals["ownerMode"],
     scope: "read-only",
     serverTime: new Date().toISOString(),
+  });
+});
+
+/**
+ * Operational alerts for the owner console's red banner.
+ *
+ * The console is the one place the operator looks before a merchant complains,
+ * so this answers a single question: is anything in this deployment silently
+ * broken? The rules live in lib/owner-alerts.ts so they can be tested without a
+ * database; this handler only gathers what they need.
+ *
+ * Not a monitoring product: no history, no paging, no thresholds beyond the
+ * staleness the Workers page already uses. Those belong to Sentry and an uptime
+ * check, which the plan adds separately.
+ */
+router.get("/alerts", async (_req, res) => {
+  let databaseOk = false;
+  let schemaPresent = false;
+  try {
+    await db.execute(sql`select 1`);
+    databaseOk = true;
+    const result = await db.execute(sql`
+      SELECT count(*)::int AS present
+      FROM information_schema.tables
+      WHERE table_schema = 'public' AND table_name = 'mena_workspaces'
+    `);
+    schemaPresent = Boolean((result.rows as { present?: number }[])[0]?.present);
+  } catch {
+    // databaseOk stays false and the rules report it once.
+  }
+
+  const alerts = computeOwnerAlerts({
+    databaseOk,
+    schemaPresent,
+    workers: backgroundWorkerSnapshots(),
+    env: process.env,
+  });
+
+  res.json({
+    generatedAt: new Date().toISOString(),
+    alerts,
+    critical: alerts.filter((entry) => entry.severity === "critical").length,
+    warnings: alerts.filter((entry) => entry.severity === "warning").length,
   });
 });
 

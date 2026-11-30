@@ -1,99 +1,24 @@
 import React from "react";
 import { Pressable, ScrollView, StyleSheet, View } from "react-native";
-import { router } from "expo-router";
 import { ArrowRight } from "lucide-react-native";
 import { CairoText as Text } from "@/components/CairoTypography";
 import { navigateBack } from "@/components/Ui";
 import { useColors } from "@/hooks/useColors";
-
-type LegalSection = {
-  title: string;
-  description: string;
-};
-
-const documents = {
-  terms: {
-    title: "الشروط والأحكام",
-    sections: [
-      {
-        title: "الجهة المقدمة للخدمة",
-        description:
-          "أضف الاسم القانوني لمشغّل MenaFlow وعنوانه ووسائل التواصل الرسمية قبل نشر هذه الشروط.",
-      },
-      {
-        title: "الخدمة والحساب",
-        description:
-          "وضّح الخدمات التي يقدمها MenaFlow، ومتطلبات إنشاء الحساب، ومسؤولية المستخدم عن بيانات الدخول ودقة معلوماته.",
-      },
-      {
-        title: "الاستخدام المقبول والمحتوى",
-        description:
-          "حدد الاستخدامات المحظورة، وحقوق المستخدم على المحتوى الذي يقدمه، والتراخيص اللازمة لتشغيل الخدمة والتكاملات.",
-      },
-      {
-        title: "الخطط والرسوم",
-        description:
-          "أكمل تفاصيل التجربة والخطط والأسعار والفوترة والإلغاء والتجديد قبل إتاحة أي اشتراك مدفوع.",
-      },
-      {
-        title: "التعليق والإنهاء",
-        description:
-          "اشرح الحالات التي يمكن فيها تعليق الحساب أو إنهاؤه، وكيفية تنزيل بيانات المستخدم أو حذفها عند انتهاء الخدمة.",
-      },
-      {
-        title: "المسؤولية والتغييرات",
-        description:
-          "أضف أحكام الضمان والمسؤولية والقانون المختص وآلية إخطار المستخدمين بالتغييرات بعد مراجعة قانونية.",
-      },
-    ],
-  },
-  privacy: {
-    title: "سياسة الخصوصية",
-    sections: [
-      {
-        title: "المتحكم وبيانات التواصل",
-        description:
-          "أضف اسم الجهة القانونية المسؤولة عن بيانات المستخدمين وعنوانها والبريد المخصص لطلبات الخصوصية.",
-      },
-      {
-        title: "البيانات التي نجمعها",
-        description:
-          "وثّق بدقة بيانات الحساب ومساحات العمل والمحتوى وبيانات الاستخدام والتشخيص التي يجمعها MenaFlow.",
-      },
-      {
-        title: "أغراض المعالجة",
-        description:
-          "اشرح سبب استخدام كل فئة من البيانات والأساس النظامي المعتمد لكل غرض وفق الأنظمة المنطبقة.",
-      },
-      {
-        title: "المعالجون والمشاركة والنقل",
-        description:
-          "أدرج مزودي الاستضافة والمصادقة والتحليلات والتكاملات، وأوضح متى تُشارك البيانات أو تُنقل عبر الحدود.",
-      },
-      {
-        title: "الاحتفاظ والأمان",
-        description:
-          "حدد مدد الاحتفاظ ومعايير الحذف والضمانات الأمنية المطبقة، دون ذكر ضمانات لا يطبقها النظام فعليًا.",
-      },
-      {
-        title: "حقوق المستخدمين",
-        description:
-          "بيّن حقوق أصحاب البيانات وطريقة تقديم الطلبات والتحقق منها والرد عليها، وأي قيود نظامية ذات صلة.",
-      },
-    ],
-  },
-} satisfies Record<
-  "terms" | "privacy",
-  { title: string; sections: LegalSection[] }
->;
+import {
+  LEGAL_DOCUMENTS,
+  OPERATOR,
+  legalTextsComplete,
+  type LegalDocumentKey,
+} from "@workspace/legal";
 
 export function LegalDocumentScreen({
   document,
 }: {
-  document: keyof typeof documents;
+  document: LegalDocumentKey;
 }) {
   const colors = useColors();
-  const content = documents[document];
+  const content = LEGAL_DOCUMENTS[document];
+  const complete = legalTextsComplete();
 
   return (
     <View style={[styles.root, { backgroundColor: colors.background }]}>
@@ -103,7 +28,7 @@ export function LegalDocumentScreen({
       >
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="العودة إلى إنشاء الحساب"
+          accessibilityLabel="العودة"
           onPress={() => navigateBack("/(auth)/sign-up")}
           style={({ pressed }) => [
             styles.backButton,
@@ -115,31 +40,39 @@ export function LegalDocumentScreen({
         >
           <ArrowRight size={18} color={colors.primary} />
           <Text style={[styles.backText, { color: colors.primary }]}>
-            العودة إلى التسجيل
+            العودة
           </Text>
         </Pressable>
 
         <Text style={[styles.title, { color: colors.foreground }]}>
           {content.title}
         </Text>
+        <Text style={[styles.updated, { color: colors.mutedForeground }]}>
+          آخر تحديث: {OPERATOR.updatedOn}
+        </Text>
 
-        <View
-          accessibilityRole="alert"
-          accessibilityLiveRegion="polite"
-          style={[
-            styles.notice,
-            { backgroundColor: colors.accent, borderColor: colors.border },
-          ]}
-        >
-          <Text style={[styles.noticeTitle, { color: colors.foreground }]}>
-            مسودة غير معتمدة للنشر
-          </Text>
-          <Text style={[styles.noticeText, { color: colors.mutedForeground }]}>
-            هذه مسودة هيكلية وليست سياسة قانونية مكتملة، ولا تصف بالضرورة
-            ممارسات MenaFlow الحالية. يجب استكمالها بمعلومات دقيقة ومراجعتها
-            قانونيًا قبل النشر أو الاعتماد عليها.
-          </Text>
-        </View>
+        {!complete ? (
+          <View
+            accessibilityRole="alert"
+            style={[
+              styles.notice,
+              { backgroundColor: colors.accent, borderColor: colors.border },
+            ]}
+          >
+            <Text style={[styles.noticeTitle, { color: colors.foreground }]}>
+              مسودة — تنقصها بيانات المشغّل
+            </Text>
+            <Text style={[styles.noticeText, { color: colors.mutedForeground }]}>
+              النص يصف ما يفعله النظام فعلاً، لكنه يبقى غير مكتمل حتى تُعبّأ
+              بيانات المشغّل القانونية (الاسم والعنوان والبريد) في
+              lib/legal-texts.ts. لا يُنشر ولا يُقدَّم لمراجعة Meta قبله.
+            </Text>
+          </View>
+        ) : null}
+
+        <Text style={[styles.summary, { color: colors.foreground }]}>
+          {content.summary}
+        </Text>
 
         {content.sections.map((section) => (
           <View
@@ -152,9 +85,14 @@ export function LegalDocumentScreen({
             <Text style={[styles.sectionTitle, { color: colors.foreground }]}>
               {section.title}
             </Text>
-            <Text style={[styles.sectionText, { color: colors.mutedForeground }]}>
-              {section.description}
-            </Text>
+            {section.paragraphs.map((paragraph, index) => (
+              <Text
+                key={index}
+                style={[styles.sectionText, { color: colors.mutedForeground }]}
+              >
+                {paragraph}
+              </Text>
+            ))}
           </View>
         ))}
       </ScrollView>
@@ -197,4 +135,6 @@ const styles = StyleSheet.create({
   section: { borderWidth: 1, borderRadius: 16, padding: 16, gap: 8 },
   sectionTitle: { fontSize: 16, fontWeight: "800", textAlign: "right" },
   sectionText: { fontSize: 14, lineHeight: 22, textAlign: "right" },
+  updated: { fontSize: 13, textAlign: "right" },
+  summary: { fontSize: 15, lineHeight: 24, fontWeight: "700", textAlign: "right" },
 });
