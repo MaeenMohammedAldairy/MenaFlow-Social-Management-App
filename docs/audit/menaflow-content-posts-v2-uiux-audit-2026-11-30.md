@@ -200,3 +200,15 @@ v2 اجتاز **كل بوابات النص في WCAG AA** في الوضعين، 
 | لا مؤشر على أن الطابور يمتد أسفل الشاشة | سطر فوق القائمة: «٦ منشورات في الطابور · مرتّبة حسب الأولوية» مع سهم للأسفل |
 | `overflow-x` غير محبوس في القائمة | `overflowX: hidden` على حاوية القائمة (لا تمرير أفقي عرضي) |
 | التنبيه قد يلامس شريط الإيماءات | `bottom: max(18px, env(safe-area-inset-bottom))` |
+
+---
+
+## 12. النشر على Vercel (تنفيذ)
+
+| البند | النتيجة |
+|---|---|
+| سبب الرابط القديم | إنتاج `menaflow-content-posts-preview` كان مثبّتاً على `4ca192d` (دمج PR #119)؛ الفرع كان يُنتج **معاينات** فقط (STAGED) |
+| نسخة إنتاج من رأس الفرع | `dpl_CYvQeF3oDFaLKfpDG25pTH8xMJuU` → **READY · PROMOTED** على `47fe774`، ورُبط بالدومين الأساسي `menaflow-content-posts-preview.vercel.app` |
+| مشروع المعاينة الثاني | `menaflow-posts-mockup` كان إنتاجه على `22ec56b`؛ نُشر إنتاج جديد `dpl_EL2cvEsvVAFqrTsPucZqH3RehqTv` (**READY · PROMOTED**) |
+| دومين يعيش مع الفرع | أُضيف `menaflow-posts-v2.vercel.app` مربوطاً بفرع `arena/4683b2be-…` → كل دفعة تحدّثه تلقائياً بلا ترقية يدوية |
+| ملاحظة | بوابة SSO للمشروع (`all_except_custom_domains`) تحدّ من الوصول المجهول؛ الفتح من المتصفح المسجّل يعمل |
