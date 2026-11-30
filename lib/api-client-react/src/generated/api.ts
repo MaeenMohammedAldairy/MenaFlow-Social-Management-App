@@ -29,7 +29,6 @@ import type {
   CatalogProductListResponse,
   CreateCatalogProductInput,
   CreateOrderRequest,
-  CreatePostFromMessageInput,
   CreatePostInput,
   CreateProductDraftInput,
   CurrentWorkspace,
@@ -85,8 +84,6 @@ import type {
   PostItem,
   PostPublishResponse,
   PostReportSummary,
-  ProcessWhatsAppBacklogInput,
-  ProcessWhatsAppBacklogResult,
   ProductCandidateListResponse,
   ProductChangeDecisionInput,
   ProductChangeDecisionResponse,
@@ -7903,95 +7900,6 @@ export function useSubscribeToPostEvents<TData = Awaited<ReturnType<typeof subsc
 
 
 
-export const getCreatePostFromWhatsAppMessageUrl = () => {
-
-
-
-
-  return `/api/posts/from-message`
-}
-
-/**
- * Runs the same intake the backlog worker uses, but for a single message the merchant picked. `201` when a post was created, `200` when the message already had one. Automatic publishing is deliberately off here: the merchant is reviewing this message by hand.
- * @summary Turn one WhatsApp message into a post
- */
-export const createPostFromWhatsAppMessage = async (createPostFromMessageInput: CreatePostFromMessageInput, options?: Parameters<typeof customFetch>[1]): Promise<PostItem> => {
-
-    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
-    if (!h) return {};
-    if (h instanceof Headers) return Object.fromEntries(h.entries());
-    if (Symbol.iterator in h) {
-      return Object.fromEntries(
-        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
-      );
-    }
-    const headers: Record<string, string | readonly string[]> = {};
-    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
-      if (value !== undefined) headers[name] = value;
-    }
-    return headers;
-  };
-return customFetch<PostItem>(getCreatePostFromWhatsAppMessageUrl(),
-  {
-    ...options,
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
-    body: JSON.stringify(createPostFromMessageInput)
-  }
-);}
-
-
-
-
-
-export const getCreatePostFromWhatsAppMessageMutationKey = () => ['createPostFromWhatsAppMessage'] as const;
-
-export const getCreatePostFromWhatsAppMessageMutationOptions = <TError = ErrorType<ApiError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createPostFromWhatsAppMessage>>, TError,CreatePostFromWhatsAppMessageMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
-): UseMutationOptions<Awaited<ReturnType<typeof createPostFromWhatsAppMessage>>, TError,CreatePostFromWhatsAppMessageMutationVariables, TContext> => {
-
-const mutationKey = getCreatePostFromWhatsAppMessageMutationKey();
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createPostFromWhatsAppMessage>>, CreatePostFromWhatsAppMessageMutationVariables> = (props) => {
-          const {data} = props ?? {};
-
-          return  createPostFromWhatsAppMessage(data,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type CreatePostFromWhatsAppMessageMutationResult = NonNullable<Awaited<ReturnType<typeof createPostFromWhatsAppMessage>>>
-    export type CreatePostFromWhatsAppMessageMutationBody = BodyType<CreatePostFromMessageInput>
-    export type CreatePostFromWhatsAppMessageMutationError = ErrorType<ApiError>
-    export type CreatePostFromWhatsAppMessageMutationVariables = {data: BodyType<CreatePostFromMessageInput>}
-
-    /**
- * @summary Turn one WhatsApp message into a post
- */
-export const useCreatePostFromWhatsAppMessage = <TError = ErrorType<ApiError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createPostFromWhatsAppMessage>>, TError,CreatePostFromWhatsAppMessageMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
- ): UseMutationResult<
-        Awaited<ReturnType<typeof createPostFromWhatsAppMessage>>,
-        TError,
-        CreatePostFromWhatsAppMessageMutationVariables,
-        TContext
-      > => {
-      return useMutation(getCreatePostFromWhatsAppMessageMutationOptions(options));
-    }
-
 export const getGetAutoPublishSettingsUrl = () => {
 
 
@@ -8156,95 +8064,6 @@ export const useUpdateAutoPublishSettings = <TError = ErrorType<ApiError>,
         TContext
       > => {
       return useMutation(getUpdateAutoPublishSettingsMutationOptions(options));
-    }
-
-export const getProcessWhatsAppBacklogUrl = () => {
-
-
-
-
-  return `/api/posts/process-whatsapp-backlog`
-}
-
-/**
- * The manual counterpart of the scheduled sweep. Reports what it found in each bucket, so the merchant can tell "nothing new" from "everything was skipped" — the two look identical without the counts.
- * @summary Sweep unprocessed WhatsApp messages for posts
- */
-export const processWhatsAppBacklog = async (processWhatsAppBacklogInput?: ProcessWhatsAppBacklogInput, options?: Parameters<typeof customFetch>[1]): Promise<ProcessWhatsAppBacklogResult> => {
-
-    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
-    if (!h) return {};
-    if (h instanceof Headers) return Object.fromEntries(h.entries());
-    if (Symbol.iterator in h) {
-      return Object.fromEntries(
-        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
-      );
-    }
-    const headers: Record<string, string | readonly string[]> = {};
-    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
-      if (value !== undefined) headers[name] = value;
-    }
-    return headers;
-  };
-return customFetch<ProcessWhatsAppBacklogResult>(getProcessWhatsAppBacklogUrl(),
-  {
-    ...options,
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
-    body: JSON.stringify(processWhatsAppBacklogInput)
-  }
-);}
-
-
-
-
-
-export const getProcessWhatsAppBacklogMutationKey = () => ['processWhatsAppBacklog'] as const;
-
-export const getProcessWhatsAppBacklogMutationOptions = <TError = ErrorType<ApiError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof processWhatsAppBacklog>>, TError,ProcessWhatsAppBacklogMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
-): UseMutationOptions<Awaited<ReturnType<typeof processWhatsAppBacklog>>, TError,ProcessWhatsAppBacklogMutationVariables, TContext> => {
-
-const mutationKey = getProcessWhatsAppBacklogMutationKey();
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof processWhatsAppBacklog>>, ProcessWhatsAppBacklogMutationVariables> = (props) => {
-          const {data} = props ?? {};
-
-          return  processWhatsAppBacklog(data,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type ProcessWhatsAppBacklogMutationResult = NonNullable<Awaited<ReturnType<typeof processWhatsAppBacklog>>>
-    export type ProcessWhatsAppBacklogMutationBody = BodyType<ProcessWhatsAppBacklogInput> | undefined
-    export type ProcessWhatsAppBacklogMutationError = ErrorType<ApiError>
-    export type ProcessWhatsAppBacklogMutationVariables = {data?: BodyType<ProcessWhatsAppBacklogInput>}
-
-    /**
- * @summary Sweep unprocessed WhatsApp messages for posts
- */
-export const useProcessWhatsAppBacklog = <TError = ErrorType<ApiError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof processWhatsAppBacklog>>, TError,ProcessWhatsAppBacklogMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
- ): UseMutationResult<
-        Awaited<ReturnType<typeof processWhatsAppBacklog>>,
-        TError,
-        ProcessWhatsAppBacklogMutationVariables,
-        TContext
-      > => {
-      return useMutation(getProcessWhatsAppBacklogMutationOptions(options));
     }
 
 export const getPublishPostUrl = (id: string,) => {

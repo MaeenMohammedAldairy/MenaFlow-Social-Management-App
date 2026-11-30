@@ -6,13 +6,11 @@ import {
   deletePost as apiDeletePost,
   getAutoPublishSettings,
   getPostsPage,
-  processWhatsAppBacklog,
   publishPost as apiPublishPost,
   updateAutoPublishSettings as apiUpdateAutoPublishSettings,
   updatePost,
   type AutoPublishSettings,
   type PostItem,
-  type ProcessWhatsAppBacklogResult,
   type PostPublishResponse,
 } from '@workspace/api-client-react';
 import { AppState, Platform } from 'react-native';
@@ -154,7 +152,6 @@ interface StudioContextValue extends StudioState {
   updatePostStatus: (id: string, status: PostStatus) => Promise<void>;
   publishPost: (id: string, channels?: Channel[], retryUncertain?: boolean) => Promise<PostPublishResponse>;
   updateAutoPublishSettings: (enabled: boolean, channels: Channel[]) => Promise<AutoPublishSettings>;
-  analyzeWhatsAppBacklog: () => Promise<ProcessWhatsAppBacklogResult>;
   deletePost: (id: string) => Promise<void>;
   updatePreference: (key: keyof Preferences, value: boolean) => void;
   refreshPosts: () => Promise<void>;
@@ -745,11 +742,6 @@ export function StudioProvider({
       const saved = await apiUpdateAutoPublishSettings({ enabled, channels: validChannels });
       commit((current) => ({ ...current, autoPublishSettings: saved }));
       return saved;
-    },
-    analyzeWhatsAppBacklog: async () => {
-      const result = await processWhatsAppBacklog({ limit: 50 });
-      await syncWithServer();
-      return result;
     },
     deletePost: async (id) => {
       let deletedPost: Post | undefined;

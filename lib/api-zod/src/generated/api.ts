@@ -3116,45 +3116,6 @@ export const SubscribeToPostEventsResponse = zod.unknown()
 
 
 /**
- * Runs the same intake the backlog worker uses, but for a single message the merchant picked. `201` when a post was created, `200` when the message already had one. Automatic publishing is deliberately off here: the merchant is reviewing this message by hand.
- * @summary Turn one WhatsApp message into a post
- */
-export const CreatePostFromWhatsAppMessageBody = zod.object({
-  "messageId": zod.string()
-})
-
-export const CreatePostFromWhatsAppMessageResponse = zod.object({
-  "id": zod.string(),
-  "title": zod.string(),
-  "body": zod.string(),
-  "channels": zod.array(zod.enum(['instagram', 'facebook', 'whatsapp'])),
-  "status": zod.enum(['draft', 'review', 'approved', 'scheduled', 'publishing', 'published', 'failed']).describe('`publishing` while a publish attempt is in flight, `failed` when one failed — the two the app needs most and the contract used to omit.'),
-  "sourceType": zod.string().describe('How the post came to exist; "manual" unless it came from a message.'),
-  "sourceMessageId": zod.string().nullable(),
-  "sourceGroupJid": zod.string().nullable(),
-  "sourceGroupName": zod.string().nullable(),
-  "sourceMessageDate": zod.string().datetime({"offset":true}).nullable(),
-  "sourceText": zod.string().nullable(),
-  "metadata": zod.record(zod.string(), zod.unknown()),
-  "mediaUrls": zod.array(zod.string()).describe('Signed URLs, valid for a limited time; re-fetch rather than cache.'),
-  "mediaPreviewUrls": zod.array(zod.string()),
-  "autoPublish": zod.boolean(),
-  "autoPublishChannels": zod.array(zod.enum(['facebook', 'instagram', 'whatsapp'])),
-  "publishResults": zod.record(zod.string(), zod.object({
-  "status": zod.enum(['published', 'failed', 'unknown', 'publishing', 'skipped']).describe('`unknown` means the platform was asked but did not answer; the post may be live. Verify before retrying or the merchant gets a duplicate.'),
-  "postId": zod.string().optional(),
-  "url": zod.string().nullish(),
-  "reason": zod.string().optional(),
-  "attemptedAt": zod.string().datetime({"offset":true}).optional()
-})).describe('The last publish attempt per channel.'),
-  "scheduledAt": zod.string().datetime({"offset":true}).nullable().describe('Due time for posts with status "scheduled"; null otherwise.'),
-  "error": zod.string().nullable().describe('Why the last publish failed, already worded for the merchant.'),
-  "createdAt": zod.string().datetime({"offset":true}),
-  "updatedAt": zod.string().datetime({"offset":true}).nullable()
-})
-
-
-/**
  * @summary Whether approved posts are published without a click, and where
  */
 export const GetAutoPublishSettingsResponse = zod.object({
@@ -3187,25 +3148,6 @@ export const UpdateAutoPublishSettingsResponse = zod.object({
   "published": zod.number().int(),
   "failed": zod.number().int()
 }).optional().describe('Present only on the save that turned the setting on: what happened to the posts already waiting in `approved`.')
-})
-
-
-/**
- * The manual counterpart of the scheduled sweep. Reports what it found in each bucket, so the merchant can tell "nothing new" from "everything was skipped" — the two look identical without the counts.
- * @summary Sweep unprocessed WhatsApp messages for posts
- */
-export const processWhatsAppBacklogBodyLimitDefault = 50;
-
-export const ProcessWhatsAppBacklogBody = zod.object({
-  "limit": zod.number().int().default(processWhatsAppBacklogBodyLimitDefault)
-})
-
-export const ProcessWhatsAppBacklogResponse = zod.object({
-  "scanned": zod.number().int(),
-  "created": zod.number().int(),
-  "existing": zod.number().int(),
-  "skipped": zod.number().int(),
-  "deferred": zod.number().int()
 })
 
 

@@ -957,10 +957,6 @@ export interface FacebookPostVerification {
   post: PostItem;
 }
 
-export interface CreatePostFromMessageInput {
-  messageId: string;
-}
-
 /**
  * Present only on the save that turned the setting on: what happened to the posts already waiting in `approved`.
  */
@@ -994,18 +990,6 @@ export interface AutoPublishSettings {
 export interface AutoPublishSettingsInput {
   enabled: boolean;
   channels?: AutoPublishChannels;
-}
-
-export interface ProcessWhatsAppBacklogInput {
-  limit?: number;
-}
-
-export interface ProcessWhatsAppBacklogResult {
-  scanned: number;
-  created: number;
-  existing: number;
-  skipped: number;
-  deferred: number;
 }
 
 export interface SubscriptionUsage {

@@ -36,8 +36,20 @@ const root = new URL("..", import.meta.url).pathname;
 const routesDir = join(root, "artifacts", "api-server", "src", "routes");
 const specPath = join(root, "lib", "api-spec", "openapi.yaml");
 
-/** Highest coverage reached so far: 100 of 105. Raise it, never lower it. */
-const MINIMUM_COVERED = 100;
+/**
+ * Highest coverage reached so far: 98 of 103. Raise it, never lower it.
+ *
+ * It was 100 of 105 until 2026-11-30, when two *documented* operations
+ * (`POST /posts/from-message`, `POST /posts/process-whatsapp-backlog`) left the
+ * server together with the automatic message-to-post pipeline. Nothing became
+ * undocumented — the denominator shrank with the numerator — so the floor
+ * follows the operations out. The gap itself is pinned by MAX_UNDOCUMENTED,
+ * which is the number that must never grow.
+ */
+const MINIMUM_COVERED = 98;
+
+/** Merchant-facing operations allowed outside the contract. Shrink it; do not grow it. */
+const MAX_UNDOCUMENTED = 5;
 
 /**
  * Paths excluded from the count. The owner console is an internal read-only SPA
@@ -134,6 +146,11 @@ test("contract coverage never regresses", () => {
   assert.ok(
     covered.length >= MINIMUM_COVERED,
     `contract covers ${covered.length} of ${operations.length} merchant-facing operations; the floor is ${MINIMUM_COVERED}`,
+  );
+  const undocumented = operations.length - covered.length;
+  assert.ok(
+    undocumented <= MAX_UNDOCUMENTED,
+    `${undocumented} merchant-facing operations are outside the contract; at most ${MAX_UNDOCUMENTED} are allowed`,
   );
 });
 

@@ -29,7 +29,7 @@ workers. Its supported values are
 `whatsapp-order-confirmations`,
 `whatsapp-direct-message-retention`, `meta-webhook-subscriptions`,
 `product-extraction`, `product-publication`, `media-download`,
-`media-thumbnails`, or `whatsapp-marketing` to run a single worker family.
+or `media-thumbnails` to run a single worker family.
 Keep one replica for `meta-webhook-subscriptions` until its reconciliation
 work is protected by a cross-process claim.
 `GET /api/readyz` returns a `workers` array describing every started loop
