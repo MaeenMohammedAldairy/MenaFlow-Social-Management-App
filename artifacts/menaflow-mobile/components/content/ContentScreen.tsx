@@ -500,6 +500,10 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
     );
     const blocked = blockingIssues(preflightIssues(post, channels));
     markFlowHandled(post.id);
+    // The publish sheet is a sibling modal rendered *before* this flow, so it
+    // would open underneath it. Close the flow first, then hand over: the
+    // handled ids survive, so reopening "راجع التالي" resumes at the next post.
+    setFlowOpen(false);
     if (blocked.length > 0) {
       // A mixed-channel retry still needs the publish sheet so the channel
       // choice is explicit; the sheet shows the pre-flight blocks.
@@ -1187,6 +1191,8 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
         <ReviewFlow
           queue={flowQueue}
           index={0}
+          handled={flowHandledIds.length}
+          total={flowHandledIds.length + flowQueue.length}
           mediaPreviewUrls={mediaPreviewUrls}
           pendingPostId={flowPublishingId}
           onClose={closeFlow}

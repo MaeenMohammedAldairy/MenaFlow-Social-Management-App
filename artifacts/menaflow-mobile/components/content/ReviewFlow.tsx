@@ -28,6 +28,10 @@ import { styles } from "./content-styles";
 type ReviewFlowProps = {
   queue: Post[];
   index: number;
+  /** Decisions already made in this sitting; drives the "N of M" header. */
+  handled?: number;
+  /** Decisions this sitting started with. */
+  total?: number;
   mediaPreviewUrls: Record<string, string>;
   pendingPostId: string | null;
   onClose: () => void;
@@ -71,6 +75,8 @@ function channelText(post: Post, channel: MetaChannel): string {
 export function ReviewFlow({
   queue,
   index,
+  handled = 0,
+  total,
   mediaPreviewUrls,
   pendingPostId,
   onClose,
@@ -112,7 +118,9 @@ export function ReviewFlow({
         mediaPreviewUrls,
       )
     : null;
-  const progress = queue.length > 0 ? (index + 1) / queue.length : 0;
+  const totalCount = total ?? queue.length + handled;
+  const progress =
+    totalCount > 0 ? Math.min(1, (handled + 1) / totalCount) : 0;
   // An "unknown" result means Facebook may or may not have the post. Retrying
   // blind risks a duplicate, so the honest next step is to look first.
   const unknownResults = channels.filter((channel) => {
@@ -164,12 +172,12 @@ export function ReviewFlow({
                 { color: colors.mutedForeground },
               ]}
             >
-              {`${index + 1} من ${queue.length} · ${post.sourceGroupName ?? displayPostTitle(post)}`}
+              {`${Math.min(handled + 1, totalCount)} من ${totalCount} · ${post.sourceGroupName ?? displayPostTitle(post)}`}
             </Text>
           </View>
           <View
             accessibilityRole="progressbar"
-            accessibilityValue={{ min: 0, max: queue.length, now: index + 1 }}
+            accessibilityValue={{ min: 0, max: totalCount, now: handled + 1 }}
             style={[
               styles.reviewFlowProgress,
               { backgroundColor: colors.secondary },
