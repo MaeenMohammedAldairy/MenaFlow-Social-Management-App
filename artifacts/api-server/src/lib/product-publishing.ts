@@ -60,7 +60,7 @@ async function updateJob(
   if (values.status === "failed" || values.status === "action_required") {
     await notifyPublishFailure({
       workspaceId: job.workspaceId,
-      productName: (await resolveProductName(job)) ?? "منتج",
+      subjectName: (await resolveProductName(job)) ?? "منتج",
       reason: values.lastError ?? null,
       jobId: job.id,
     });
@@ -291,7 +291,7 @@ export async function processProductPublicationQueue(): Promise<void> {
       // one the merchant has stopped watching the screen for.
       await notifyPublishFailure({
         workspaceId: job.workspaceId,
-        productName: (await resolveProductName(job)) ?? "منتج",
+        subjectName: (await resolveProductName(job)) ?? "منتج",
         reason: "PUBLISH_RESULT_UNCERTAIN",
         jobId: job.id,
       });

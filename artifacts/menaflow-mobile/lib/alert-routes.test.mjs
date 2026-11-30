@@ -63,3 +63,12 @@ test("malformed payloads are refused instead of crashing", () => {
     assert.equal(routeFromAlertData(data), null, JSON.stringify(data));
   }
 });
+
+test("the content route the server sends for a failed post is accepted", () => {
+  // The API server builds this exact string in notification-content.ts. If the
+  // two drift apart the alert arrives and is silently dropped, and the only
+  // symptom is a merchant who never learns why their post did not publish.
+  assert.deepEqual(routeFromAlertData({ route: "/(tabs)/content" }), {
+    route: "/(tabs)/content",
+  });
+});

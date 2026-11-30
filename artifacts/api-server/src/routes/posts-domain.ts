@@ -22,6 +22,7 @@ import {
 import { postReadinessIssue } from "../lib/post-readiness";
 
 import { notifyPostsChanged } from "../lib/post-events";
+import { notifyPublishFailure } from "../lib/push-notifications";
 
 import {
   makePostActivityEvent,
@@ -197,33 +198,39 @@ export async function publishApprovedPosts(
               })
               .filter(Boolean)
               .join("; ");
-        await db
-          .update(posts)
-          .set({
-            status: fullyPublished ? "published" : "failed",
+        if (fullyPublished) {
+          await db
+            .update(posts)
+            .set({
+              status: "published",
+              publishResults: latestResults,
+              error,
+              updatedAt: new Date(),
+            })
+            .where(
+              and(eq(posts.id, claimed.id), eq(posts.workspaceId, workspaceId)),
+            );
+          summary.published += 1;
+        } else {
+          await markPostPublishFailed({
+            postId: claimed.id,
+            workspaceId,
+            ownerId,
+            message: error || "AUTO_PUBLISH_PARTIAL",
             publishResults: latestResults,
-            error,
-            updatedAt: new Date(),
-          })
-          .where(
-            and(eq(posts.id, claimed.id), eq(posts.workspaceId, workspaceId)),
-          );
-        if (fullyPublished) summary.published += 1;
-        else summary.failed += 1;
+          });
+          summary.failed += 1;
+        }
       } catch (error) {
         const message =
           error instanceof Error ? error.message : "AUTO_PUBLISH_FAILED";
-        await db
-          .update(posts)
-          .set({
-            status: "failed",
-            publishResults: latestResults,
-            error: message,
-            updatedAt: new Date(),
-          })
-          .where(
-            and(eq(posts.id, claimed.id), eq(posts.workspaceId, workspaceId)),
-          );
+        await markPostPublishFailed({
+          postId: claimed.id,
+          workspaceId,
+          ownerId,
+          message,
+          publishResults: latestResults,
+        });
         summary.failed += 1;
       }
     }
@@ -349,6 +356,61 @@ export async function workspaceMediaIds(
     for (const row of rows) authorizedIds.add(row.id);
   }
   return authorizedIds;
+}
+
+/**
+ * Marks a post as failed and tells the merchant.
+ *
+ * Publishing a post is silent until it works — the app only finds out the
+ * next time someone opens the list. Products already alert on failure
+ * (`notifyPublishFailure` in `product-publishing.ts`); posts were the gap.
+ *
+ * `notifyPublishFailure` never throws and writes through the shared pool, so
+ * this is safe to call from any of these catch blocks (none of them run inside
+ * a transaction).
+ */
+export async function markPostPublishFailed(input: {
+  postId: string;
+  workspaceId: string;
+  ownerId: string;
+  message: string;
+  publishResults?: Record<string, unknown>;
+}): Promise<void> {
+  await db
+    .update(posts)
+    .set({
+      status: "failed",
+      error: input.message,
+      updatedAt: new Date(),
+      ...(input.publishResults ? { publishResults: input.publishResults } : {}),
+    })
+    .where(
+      and(eq(posts.id, input.postId), eq(posts.workspaceId, input.workspaceId)),
+    );
+
+  let subjectName = "منشور";
+  try {
+    const [row] = await db
+      .select({ title: posts.title, body: posts.body })
+      .from(posts)
+      .where(
+        and(eq(posts.id, input.postId), eq(posts.workspaceId, input.workspaceId)),
+      )
+      .limit(1);
+    const candidate = row?.title?.trim() || row?.body?.trim().split(/\r?\n/)[0];
+    if (candidate) subjectName = candidate.slice(0, 60);
+  } catch {
+    // The alert is advisory; a missing title must not turn a publish failure
+    // into a crash. "منشور" is a usable fallback.
+  }
+
+  await notifyPublishFailure({
+    workspaceId: input.workspaceId,
+    subjectKind: "post",
+    subjectName,
+    reason: input.message,
+    jobId: input.postId,
+  });
 }
 
 export async function postReadinessIssueForRow(
