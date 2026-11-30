@@ -43,20 +43,6 @@ export const menaContentSettings = pgTable("mena_content_settings", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [uniqueIndex("mena_content_settings_workspace_key").on(table.workspaceId)]);
 
-export const menaContentJobs = pgTable("mena_content_jobs", {
-  id: text("id").primaryKey(),
-  ownerId: text("owner_id").notNull(),
-  workspaceId: text("workspace_id").notNull().references(() => workspaces.id, { onDelete: "restrict" }),
-  messageId: text("message_id").notNull(),
-  status: text("status").notNull().default("pending"),
-  attempts: integer("attempts").notNull().default(0),
-  nextRunAt: timestamp("next_run_at", { withTimezone: true }).notNull().defaultNow(),
-  lastError: text("last_error"),
-  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
-}, (table) => [
-  index("mena_content_jobs_workspace_pending_idx").on(table.workspaceId, table.status, table.nextRunAt),
-]);
 
 export const menaPostActivityEvents = pgTable("mena_post_activity_events", {
   id: text("id").primaryKey(),

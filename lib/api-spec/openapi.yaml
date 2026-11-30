@@ -3811,61 +3811,6 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiError"
-  /posts/from-message:
-    post:
-      operationId: createPostFromWhatsAppMessage
-      tags: [posts]
-      security:
-        - bearerAuth: []
-      summary: Turn one WhatsApp message into a post
-      description: >-
-        Runs the same intake the backlog worker uses, but for a single message the
-        merchant picked. `201` when a post was created, `200` when the message
-        already had one. Automatic publishing is deliberately off here: the
-        merchant is reviewing this message by hand.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/CreatePostFromMessageInput"
-      responses:
-        "200":
-          description: The message already had a post; here it is
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/PostItem"
-        "201":
-          description: Post created
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/PostItem"
-        "400":
-          description: No message id in the body
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiError"
-        "401":
-          description: Authentication required
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiError"
-        "422":
-          description: The message holds nothing that can become a post, with the reason
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiError"
-        "500":
-          description: The post could not be created
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiError"
   /posts/auto-publish-settings:
     get:
       operationId: getAutoPublishSettings
@@ -3930,42 +3875,6 @@ paths:
                 $ref: "#/components/schemas/ApiError"
         "500":
           description: The settings could not be saved
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiError"
-  /posts/process-whatsapp-backlog:
-    post:
-      operationId: processWhatsAppBacklog
-      tags: [posts]
-      security:
-        - bearerAuth: []
-      summary: Sweep unprocessed WhatsApp messages for posts
-      description: >-
-        The manual counterpart of the scheduled sweep. Reports what it found in
-        each bucket, so the merchant can tell "nothing new" from "everything was
-        skipped" — the two look identical without the counts.
-      requestBody:
-        required: false
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/ProcessWhatsAppBacklogInput"
-      responses:
-        "200":
-          description: What the sweep did
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ProcessWhatsAppBacklogResult"
-        "401":
-          description: Authentication required
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiError"
-        "500":
-          description: The sweep failed
           content:
             application/json:
               schema:
@@ -5240,13 +5149,6 @@ components:
           enum: [FACEBOOK_PAGES_READ_ENGAGEMENT_REQUIRED, FACEBOOK_RESULT_CANNOT_BE_VERIFIED, FACEBOOK_POST_NOT_FOUND_AFTER_VERIFICATION, "null"]
         post:
           $ref: "#/components/schemas/PostItem"
-    CreatePostFromMessageInput:
-      type: object
-      required: [messageId]
-      properties:
-        messageId:
-          type: string
-      additionalProperties: false
     AutoPublishSettings:
       type: object
       required: [enabled, channels, enabledAt]
@@ -5286,27 +5188,6 @@ components:
         channels:
           $ref: "#/components/schemas/AutoPublishChannels"
       additionalProperties: false
-    ProcessWhatsAppBacklogInput:
-      type: object
-      properties:
-        limit:
-          type: integer
-          default: 50
-      additionalProperties: false
-    ProcessWhatsAppBacklogResult:
-      type: object
-      required: [scanned, created, existing, skipped, deferred]
-      properties:
-        scanned:
-          type: integer
-        created:
-          type: integer
-        existing:
-          type: integer
-        skipped:
-          type: integer
-        deferred:
-          type: integer
     SubscriptionPlan:
       type: object
       properties:

@@ -1,4 +1,5 @@
 import { getAuth } from "@clerk/express";
+import { mediaStorageConfigurationStatus } from "./whatsapp-media-storage.ts";
 import type { Request, RequestHandler, Response } from "express";
 
 export function isLocalAuthDisabled(): boolean {
@@ -79,6 +80,18 @@ export function assertProductionConfiguration(): void {
   // stores the webhook secret in the provider's webhook configuration, so
   // reusing the admin key would widen a webhook leak into full control over
   // every WhatsApp instance.
+  // Media storage is the difference between a product photo that publishes and
+  // one that silently disappears into a container's ephemeral disk. The upload
+  // path already throws in production without Supabase Storage (BUG-009); that
+  // turned a deployment mistake into a per-request 500 that only the merchant
+  // saw. Refusing to start makes it visible in the deploy log instead.
+  const mediaStorage = mediaStorageConfigurationStatus();
+  if (!mediaStorage.configured) {
+    throw new Error(
+      `SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY and SUPABASE_STORAGE_BUCKET must configure HTTPS object storage in production (media storage: ${mediaStorage.reason}).`,
+    );
+  }
+
   const evolutionApiKey = process.env.WHATSAPP_EVOLUTION_API_KEY?.trim();
   if (evolutionApiKey) {
     const evolutionWebhookSecret =

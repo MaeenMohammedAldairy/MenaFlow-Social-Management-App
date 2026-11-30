@@ -157,8 +157,10 @@ export interface OrderSummary {
 
 export interface OrderItem {
   id: string;
+  /** @nullable */
   productId: string | null;
   productName: string;
+  /** @nullable */
   productSku: string | null;
   /** @minimum 1 */
   quantity: number;
@@ -180,6 +182,9 @@ export interface OrderDeliveryEvent {
   createdAt: string;
 }
 
+/**
+ * @nullable
+ */
 export type OrderSourcePlatform = typeof OrderSourcePlatform[keyof typeof OrderSourcePlatform] | null;
 
 
@@ -193,28 +198,41 @@ export interface Order {
   id: string;
   orderNumber: string;
   customerName: string;
+  /** @nullable */
   customerPhone: string | null;
+  /** @nullable */
   deliveryAddress: string | null;
   notes: string;
+  /** @nullable */
   sourceMetaInboxItemId: string | null;
+  /** @nullable */
   sourcePlatform: OrderSourcePlatform;
+  /** @nullable */
   sourceConversationId: string | null;
+  /** @nullable */
   sourceWhatsAppInstanceName: string | null;
   metaConfirmationStatus: MetaConfirmationStatus;
+  /** @nullable */
   metaConfirmationError: string | null;
+  /** @nullable */
   metaConfirmationSentAt: string | null;
   whatsappConfirmationStatus: WhatsAppConfirmationStatus;
+  /** @nullable */
   whatsappConfirmationError: string | null;
+  /** @nullable */
   whatsappConfirmationSentAt: string | null;
   status: OrderStatus;
   deliveryStatus: DeliveryStatus;
+  /** @nullable */
   deliveryProvider: string | null;
+  /** @nullable */
   trackingNumber: string | null;
   /** Decimal as a string */
   deliveryFee: string;
   collectionStatus: CollectionStatus;
   /** Decimal as a string */
   collectedAmount: string;
+  /** @nullable */
   deliveredAt: string | null;
   currency: string;
   /** Decimal as a string */
@@ -228,6 +246,7 @@ export interface Order {
 
 export interface OrderListResponse {
   orders: Order[];
+  /** @nullable */
   nextCursor: string | null;
 }
 
@@ -278,9 +297,15 @@ export interface OrderStatusUpdateRequest {
 
 export interface OrderDeliveryUpdateRequest {
   deliveryStatus?: DeliveryStatus;
-  /** @maxLength 200 */
+  /**
+     * @maxLength 200
+     * @nullable
+     */
   deliveryProvider?: string | null;
-  /** @maxLength 200 */
+  /**
+     * @maxLength 200
+     * @nullable
+     */
   trackingNumber?: string | null;
   /** Decimal as a string */
   deliveryFee?: string;
@@ -318,9 +343,13 @@ export interface WhatsAppSyncStatusGroup {
   skippedCount: number;
   /** @minimum 0 */
   failedCount: number;
+  /** @nullable */
   lastSyncedAt: string | null;
+  /** @nullable */
   lastError: string | null;
+  /** @nullable */
   startedAt: string | null;
+  /** @nullable */
   completedAt: string | null;
   /** Whether automatic AI product extraction is enabled for this selected group */
   productAutoExtract?: boolean;
@@ -376,19 +405,34 @@ export interface WhatsAppMessageMedia {
   /** @minimum 0 */
   mediaIndex?: number;
   mediaType: string;
+  /** @nullable */
   fileName?: string | null;
+  /** @nullable */
   mimeType?: string | null;
-  /** @minimum 0 */
+  /**
+     * @minimum 0
+     * @nullable
+     */
   sizeBytes?: number | null;
+  /** @nullable */
   downloadStatus?: string | null;
+  /** @nullable */
   failureReason?: string | null;
+  /** @nullable */
   accessError?: string | null;
+  /** @nullable */
   url?: string | null;
+  /** @nullable */
   thumbnailUrl?: string | null;
+  /** @nullable */
   storageKey?: string | null;
+  /** @nullable */
   createdAt?: string | null;
 }
 
+/**
+ * @nullable
+ */
 export type WhatsAppAssociationSuggestionDecision = typeof WhatsAppAssociationSuggestionDecision[keyof typeof WhatsAppAssociationSuggestionDecision] | null;
 
 
@@ -404,14 +448,20 @@ export interface WhatsAppAssociationSuggestion {
   sourceMessageId: string;
   candidateMessageId: string;
   candidateGroupKey: string;
+  /** @nullable */
   candidateMediaGroupId: string | null;
+  /** @nullable */
   candidateText: string | null;
   /** @minimum 0 */
   candidateMediaCount: number;
   reason: string;
+  /** @nullable */
   decision: WhatsAppAssociationSuggestionDecision;
 }
 
+/**
+ * @nullable
+ */
 export type WhatsAppMessageMediaGroupSource = typeof WhatsAppMessageMediaGroupSource[keyof typeof WhatsAppMessageMediaGroupSource] | null;
 
 
@@ -433,6 +483,9 @@ export const WhatsAppMessageExtractionCoverage = {
   unknown: 'unknown',
 } as const;
 
+/**
+ * @nullable
+ */
 export type WhatsAppMessageExtractionJobStatus = typeof WhatsAppMessageExtractionJobStatus[keyof typeof WhatsAppMessageExtractionJobStatus] | null;
 
 
@@ -446,6 +499,7 @@ export const WhatsAppMessageExtractionJobStatus = {
 
 /**
  * Latest settled group job could not find readable text or a usable image.
+ * @nullable
  */
 export type WhatsAppMessageExtractionJobOutcome = typeof WhatsAppMessageExtractionJobOutcome[keyof typeof WhatsAppMessageExtractionJobOutcome] | null;
 
@@ -457,33 +511,59 @@ export const WhatsAppMessageExtractionJobOutcome = {
 export interface WhatsAppMessage {
   id: string;
   remoteMessageId: string;
+  /** @nullable */
   senderId?: string | null;
+  /** @nullable */
   senderName?: string | null;
   messageType: string;
+  /** @nullable */
   textBody?: string | null;
+  /** @nullable */
   caption?: string | null;
   mediaAvailable: boolean;
+  /** @nullable */
   mediaGroupId?: string | null;
+  /** @nullable */
   mediaGroupSource?: WhatsAppMessageMediaGroupSource;
+  /** @nullable */
   contentBundleId?: string | null;
   /** Membership coverage of the latest successful analysis; unknown for legacy snapshots or conflicting albums. */
   extractionCoverage?: WhatsAppMessageExtractionCoverage;
+  /** @nullable */
   extractionJobStatus?: WhatsAppMessageExtractionJobStatus;
-  /** Latest settled group job could not find readable text or a usable image. */
+  /**
+     * Latest settled group job could not find readable text or a usable image.
+     * @nullable
+     */
   extractionJobOutcome?: WhatsAppMessageExtractionJobOutcome;
   contentBundleMedia?: WhatsAppMessageMedia[];
-  /** @minimum 0 */
+  /**
+     * @minimum 0
+     * @nullable
+     */
   mediaGroupIndex?: number | null;
-  /** @minimum 0 */
+  /**
+     * @minimum 0
+     * @nullable
+     */
   mediaGroupExpectedCount?: number | null;
+  /** @nullable */
   mediaDownloadStatus?: string | null;
+  /** @nullable */
   mediaDownloadError?: string | null;
+  /** @nullable */
   messageStatus?: string | null;
+  /** @nullable */
   source?: string | null;
+  /** @nullable */
   messageTimestamp?: string | null;
+  /** @nullable */
   createdAt?: string | null;
+  /** @nullable */
   replyToRemoteId?: string | null;
+  /** @nullable */
   linkedPostId?: string | null;
+  /** @nullable */
   linkedPostStatus?: string | null;
   media: WhatsAppMessageMedia[];
   associationSuggestions?: WhatsAppAssociationSuggestion[];
@@ -520,8 +600,10 @@ export const ProductPublicationHistoryChannel = {
 export interface ProductPublicationHistory {
   channel: ProductPublicationHistoryChannel;
   accountId: string;
+  /** @nullable */
   permalink: string | null;
   createdAt: string;
+  /** @nullable */
   completedAt: string | null;
 }
 
@@ -585,19 +667,30 @@ export interface CatalogProduct {
   /** The user who created the product; the workspace is the tenant */
   ownerId: string;
   workspaceId: string;
+  /** @nullable */
   sku: string | null;
   name: string;
-  /** Match key used to spot duplicates */
+  /**
+     * Match key used to spot duplicates
+     * @nullable
+     */
   normalizedName: string | null;
   /** Who supplied the data, so the UI can flag customer-sourced prices */
   sourceTrust: CatalogProductSourceTrust;
+  /** @nullable */
   lastExtractionSuggestionId: string | null;
+  /** @nullable */
   updatedBy: string | null;
+  /** @nullable */
   updatedReason: string | null;
   aliases: string[];
   description: string;
-  /** Decimal as a string, to keep exact money arithmetic on the client */
+  /**
+     * Decimal as a string, to keep exact money arithmetic on the client
+     * @nullable
+     */
   price: string | null;
+  /** @nullable */
   currency: string | null;
   availability: CatalogProductAvailability;
   inventoryTracked: boolean;
@@ -610,6 +703,7 @@ export interface CatalogProduct {
      * @maxItems 20
      */
   mediaUrls: string[];
+  /** @nullable */
   verifiedAt: string | null;
   createdAt: string;
   updatedAt: string;
@@ -653,8 +747,12 @@ export interface AuthAccessResponse {
 export interface WorkspaceSummary {
   id: string;
   name: string;
+  /** @nullable */
   businessType?: string | null;
-  /** ISO 3166-1 alpha-2 country code. */
+  /**
+     * ISO 3166-1 alpha-2 country code.
+     * @nullable
+     */
   country?: string | null;
   /** IANA timezone used to display and capture scheduled times. */
   timezone?: string;
@@ -702,6 +800,7 @@ export interface WorkspaceDeletionRequest {
   id: string;
   status: WorkspaceDeletionRequestStatus;
   requestedAt: string;
+  /** @nullable */
   completedAt?: string | null;
 }
 
@@ -938,7 +1037,10 @@ export interface PostItem {
   autoPublishChannels: PostItemAutoPublishChannelsItem[];
   /** The last publish attempt per channel. */
   publishResults: PostItemPublishResults;
-  /** Due time for posts with status "scheduled"; null otherwise. */
+  /**
+     * Due time for posts with status "scheduled"; null otherwise.
+     * @nullable
+     */
   scheduledAt: string | null;
   /**
      * Why the last publish failed, already worded for the merchant.
@@ -955,10 +1057,6 @@ export interface FacebookPostVerification {
   /** @nullable */
   reason: FacebookPostVerificationReason;
   post: PostItem;
-}
-
-export interface CreatePostFromMessageInput {
-  messageId: string;
 }
 
 /**
@@ -996,18 +1094,6 @@ export interface AutoPublishSettingsInput {
   channels?: AutoPublishChannels;
 }
 
-export interface ProcessWhatsAppBacklogInput {
-  limit?: number;
-}
-
-export interface ProcessWhatsAppBacklogResult {
-  scanned: number;
-  created: number;
-  existing: number;
-  skipped: number;
-  deferred: number;
-}
-
 export interface SubscriptionUsage {
   postsCreated: number;
   aiGenerations: number;
@@ -1038,6 +1124,7 @@ export interface SubscriptionOverview {
   planId: SubscriptionOverviewPlanId;
   planName: string;
   status: SubscriptionOverviewStatus;
+  /** @nullable */
   trialEndsAt: string | null;
   paymentAvailable: boolean;
   periodKey: string;
@@ -1407,7 +1494,10 @@ export interface UpdatePostInput {
   body?: string;
   channels?: UpdatePostInputChannelsItem[];
   status?: UpdatePostInputStatus;
-  /** Future instant required to move a post into "scheduled"; null clears it. */
+  /**
+     * Future instant required to move a post into "scheduled"; null clears it.
+     * @nullable
+     */
   scheduledAt?: string | null;
   /** Replaces the post's media. An entry is an absolute http(s) URL or a media id owned by the workspace (product media or imported WhatsApp media; product-media and WhatsApp public-media URLs are reduced to their id). An id from another workspace is refused with 422. */
   mediaUrls?: string[];
@@ -2189,8 +2279,8 @@ export interface ProductChangeRecord {
   productId: string;
   field: string;
   /** JSON, so its shape depends on the field — a price is a string, media a list. */
-  beforeValue: unknown | null;
-  afterValue: unknown | null;
+  beforeValue: unknown;
+  afterValue: unknown;
   sourceType: ProductChangeRecordSourceType;
   /** @nullable */
   sourceId: string | null;
@@ -2644,7 +2734,10 @@ export interface ProductExtractionPagination {
   total: number;
   limit: number;
   offset: number;
-  /** Null when this page already held the last row */
+  /**
+     * Null when this page already held the last row
+     * @nullable
+     */
   nextOffset: number | null;
 }
 
@@ -3247,10 +3340,8 @@ export interface MetaWebhookSubscriptionsResponse {
 }
 
 export type DeleteMetaConnectionParams = {
-/**
- * Defaults to facebook for compatibility; disconnecting Facebook also removes its linked Instagram account.
- */
-platform?: DeleteMetaConnectionPlatform;
+  /** Defaults to facebook for compatibility; disconnecting Facebook also removes its linked Instagram account. */
+  platform?: DeleteMetaConnectionPlatform;
 };
 
 export type DeleteMetaConnectionPlatform = typeof DeleteMetaConnectionPlatform[keyof typeof DeleteMetaConnectionPlatform];
@@ -3262,7 +3353,7 @@ export const DeleteMetaConnectionPlatform = {
 } as const;
 
 export type GetWhatsAppConnectionStatusParams = {
-instanceName: string;
+  instanceName: string;
 };
 
 export type TestWhatsAppAutoReply200 = {
@@ -3270,37 +3361,29 @@ export type TestWhatsAppAutoReply200 = {
 };
 
 export type DeleteWhatsAppConnectionParams = {
-/**
- * Cancel only an in-progress pairing without deleting saved workspace settings
- */
-cancelPairing?: boolean;
+  /** Cancel only an in-progress pairing without deleting saved workspace settings */
+  cancelPairing?: boolean;
 };
 
 export type GetWhatsAppProductExtractionsParams = {
-/**
- * Restrict the page to one classification. Omit it for both. A `not_product` suggestion is a message that turned out to be a post candidate, a greeting or an order: it explains where a message went but it is not review work.
- */
-classification?: GetWhatsAppProductExtractionsClassification;
-/**
- * Restrict the page to these statuses. Repeat the parameter or pass a comma separated list. Omit it for every status. `dismissed` is not selectable: a dismissed suggestion is not review work, and the list never returns one.
- */
-status?: GetWhatsAppProductExtractionsStatusItem[];
-/**
- * Restrict the page to who wrote the message. Useful for a merchant who only wants to review prices he himself quoted. Omit it for every role.
- */
-senderRole?: GetWhatsAppProductExtractionsSenderRole;
-/**
- * Page size, clamped to 1-50. Out of range values are clamped, not rejected.
- * @minimum 1
- * @maximum 50
- */
-limit?: number;
-/**
- * Rows to skip, clamped to 0-10000.
- * @minimum 0
- * @maximum 10000
- */
-offset?: number;
+  /** Restrict the page to one classification. Omit it for both. A `not_product` suggestion is a message that turned out to be a post candidate, a greeting or an order: it explains where a message went but it is not review work. */
+  classification?: GetWhatsAppProductExtractionsClassification;
+  /** Restrict the page to these statuses. Repeat the parameter or pass a comma separated list. Omit it for every status. `dismissed` is not selectable: a dismissed suggestion is not review work, and the list never returns one. */
+  status?: GetWhatsAppProductExtractionsStatusItem[];
+  /** Restrict the page to who wrote the message. Useful for a merchant who only wants to review prices he himself quoted. Omit it for every role. */
+  senderRole?: GetWhatsAppProductExtractionsSenderRole;
+  /**
+   * Page size, clamped to 1-50. Out of range values are clamped, not rejected.
+   * @minimum 1
+   * @maximum 50
+   */
+  limit?: number;
+  /**
+   * Rows to skip, clamped to 0-10000.
+   * @minimum 0
+   * @maximum 10000
+   */
+  offset?: number;
 };
 
 export type GetWhatsAppProductExtractionsClassification = typeof GetWhatsAppProductExtractionsClassification[keyof typeof GetWhatsAppProductExtractionsClassification];
@@ -3334,21 +3417,22 @@ export const GetWhatsAppProductExtractionsSenderRole = {
 } as const;
 
 export type GetPostsPageParams = {
-/**
- * @minimum 1
- * @maximum 50
- */
-limit?: number;
-cursor?: string;
+  /**
+   * @minimum 1
+   * @maximum 50
+   */
+  limit?: number;
+  cursor?: string;
 };
 
 export type GetPostsPage200 = {
   items: PostItem[];
+  /** @nullable */
   nextCursor: string | null;
 };
 
 export type GetPostReportSummaryParams = {
-range: GetPostReportSummaryRange;
+  range: GetPostReportSummaryRange;
 };
 
 export type GetPostReportSummaryRange = typeof GetPostReportSummaryRange[keyof typeof GetPostReportSummaryRange];
@@ -3365,27 +3449,21 @@ export type GetKnownPostIds200 = {
 };
 
 export type UnregisterPushTokenParams = {
-/**
- * The token string to remove
- * @minLength 20
- * @maxLength 200
- */
-token: string;
+  /**
+   * The token string to remove
+   * @minLength 20
+   * @maxLength 200
+   */
+  token: string;
 };
 
 export type ListOrdersParams = {
-/**
- * Filter by order status. "all", or omitting the parameter, returns every status.
- */
-status?: ListOrdersStatus;
-/**
- * Match the order number, customer name or phone
- */
-search?: string;
-/**
- * Opaque cursor returned by a previous page
- */
-cursor?: string;
+  /** Filter by order status. "all", or omitting the parameter, returns every status. */
+  status?: ListOrdersStatus;
+  /** Match the order number, customer name or phone */
+  search?: string;
+  /** Opaque cursor returned by a previous page */
+  cursor?: string;
 };
 
 export type ListOrdersStatus = typeof ListOrdersStatus[keyof typeof ListOrdersStatus];
@@ -3402,27 +3480,23 @@ export const ListOrdersStatus = {
 } as const;
 
 export type ListCatalogProductsParams = {
-/**
- * Defaults to false, which excludes archived products
- */
-includeArchived?: boolean;
+  /** Defaults to false, which excludes archived products */
+  includeArchived?: boolean;
 };
 
 export type UploadProductMediaParams = {
-/**
- * Required when the body is sent as `application/octet-stream`; otherwise it overrides the content type. One of `image/jpeg`, `image/png`, `image/webp`, `image/heic`, `image/heif`, `video/mp4`, `video/quicktime`.
- * @pattern ^(image|video)/[a-z0-9.+-]+$
- */
-mediaType?: string;
+  /**
+   * Required when the body is sent as `application/octet-stream`; otherwise it overrides the content type. One of `image/jpeg`, `image/png`, `image/webp`, `image/heic`, `image/heif`, `video/mp4`, `video/quicktime`.
+   * @pattern ^(image|video)/[a-z0-9.+-]+$
+   */
+  mediaType?: string;
 };
 
 export type GetProductPublicMediaParams = {
-expires: string;
-signature: string;
-/**
- * `thumbnail` and `instagram-jpeg` are only valid for images; anything else is served as `original`.
- */
-variant?: GetProductPublicMediaVariant;
+  expires: string;
+  signature: string;
+  /** `thumbnail` and `instagram-jpeg` are only valid for images; anything else is served as `original`. */
+  variant?: GetProductPublicMediaVariant;
 };
 
 export type GetProductPublicMediaVariant = typeof GetProductPublicMediaVariant[keyof typeof GetProductPublicMediaVariant];
@@ -3435,10 +3509,8 @@ export const GetProductPublicMediaVariant = {
 } as const;
 
 export type ListProductChangeProposalsParams = {
-/**
- * Omit it for every status. An unknown value is ignored rather than rejected.
- */
-status?: ListProductChangeProposalsStatus;
+  /** Omit it for every status. An unknown value is ignored rather than rejected. */
+  status?: ListProductChangeProposalsStatus;
 };
 
 export type ListProductChangeProposalsStatus = typeof ListProductChangeProposalsStatus[keyof typeof ListProductChangeProposalsStatus];
@@ -3452,11 +3524,11 @@ export const ListProductChangeProposalsStatus = {
 } as const;
 
 export type GetProductPublicationJobsParams = {
-/**
- * The key the publish request was sent with
- * @pattern ^[A-Za-z0-9._:-]{8,128}$
- */
-requestKey: string;
+  /**
+   * The key the publish request was sent with
+   * @pattern ^[A-Za-z0-9._:-]{8,128}$
+   */
+  requestKey: string;
 };
 
 export type TriggerWhatsAppSyncBody = {
@@ -3475,27 +3547,17 @@ export type TriggerWhatsAppSyncBody = {
 };
 
 export type ListWhatsAppGroupMessagesParams = {
-/**
- * @minimum 1
- */
-page?: number;
-/**
- * @minimum 1
- */
-limit?: number;
-sort?: ListWhatsAppGroupMessagesSort;
-/**
- * Optional case-insensitive text search across message body, caption, and sender name
- */
-q?: string;
-/**
- * Optional message category filter applied before pagination
- */
-filter?: ListWhatsAppGroupMessagesFilter;
-/**
- * Optional sender origin filter (merchant = fromMe true, customer = fromMe false)
- */
-sender?: ListWhatsAppGroupMessagesSender;
+  /** @minimum 1 */
+  page?: number;
+  /** @minimum 1 */
+  limit?: number;
+  sort?: ListWhatsAppGroupMessagesSort;
+  /** Optional case-insensitive text search across message body, caption, and sender name */
+  q?: string;
+  /** Optional message category filter applied before pagination */
+  filter?: ListWhatsAppGroupMessagesFilter;
+  /** Optional sender origin filter (merchant = fromMe true, customer = fromMe false) */
+  sender?: ListWhatsAppGroupMessagesSender;
 };
 
 export type ListWhatsAppGroupMessagesSort = typeof ListWhatsAppGroupMessagesSort[keyof typeof ListWhatsAppGroupMessagesSort];
@@ -3527,18 +3589,16 @@ export const ListWhatsAppGroupMessagesSender = {
 } as const;
 
 export type ListMetaInboxParams = {
-platform?: ListMetaInboxPlatform;
-kind?: ListMetaInboxKind;
-/**
- * One conversation. Matches the actor id where there is one, and falls back to the conversation id for messages or the external id for comments, so a thread with no actor still opens.
- */
-personId?: string;
-cursor?: string;
-/**
- * @minimum 1
- * @maximum 100
- */
-limit?: number;
+  platform?: ListMetaInboxPlatform;
+  kind?: ListMetaInboxKind;
+  /** One conversation. Matches the actor id where there is one, and falls back to the conversation id for messages or the external id for comments, so a thread with no actor still opens. */
+  personId?: string;
+  cursor?: string;
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  limit?: number;
 };
 
 export type ListMetaInboxPlatform = typeof ListMetaInboxPlatform[keyof typeof ListMetaInboxPlatform];
@@ -3558,7 +3618,7 @@ export const ListMetaInboxKind = {
 } as const;
 
 export type GetWhatsAppMediaUrlParams = {
-variant?: GetWhatsAppMediaUrlVariant;
+  variant?: GetWhatsAppMediaUrlVariant;
 };
 
 export type GetWhatsAppMediaUrlVariant = typeof GetWhatsAppMediaUrlVariant[keyof typeof GetWhatsAppMediaUrlVariant];
@@ -3570,12 +3630,10 @@ export const GetWhatsAppMediaUrlVariant = {
 } as const;
 
 export type GetWhatsAppPublicMediaParams = {
-expires: string;
-signature: string;
-/**
- * `instagram-jpeg` is a re-encode for Meta and is only valid for images; anything else is served as the original.
- */
-variant?: GetWhatsAppPublicMediaVariant;
+  expires: string;
+  signature: string;
+  /** `instagram-jpeg` is a re-encode for Meta and is only valid for images; anything else is served as the original. */
+  variant?: GetWhatsAppPublicMediaVariant;
 };
 
 export type GetWhatsAppPublicMediaVariant = typeof GetWhatsAppPublicMediaVariant[keyof typeof GetWhatsAppPublicMediaVariant];
@@ -3588,26 +3646,22 @@ export const GetWhatsAppPublicMediaVariant = {
 } as const;
 
 export type ListWhatsAppDirectMessagesParams = {
-/**
- * The conversation to read
- * @minLength 1
- */
-remoteJid: string;
-/**
- * Where the previous page ended. Send together with `beforeId`.
- */
-beforeTimestamp?: string;
-/**
- * Where the previous page ended. Send together with `beforeTimestamp`.
- * @maxLength 200
- */
-beforeId?: string;
+  /**
+   * The conversation to read
+   * @minLength 1
+   */
+  remoteJid: string;
+  /** Where the previous page ended. Send together with `beforeId`. */
+  beforeTimestamp?: string;
+  /**
+   * Where the previous page ended. Send together with `beforeTimestamp`.
+   * @maxLength 200
+   */
+  beforeId?: string;
 };
 
 export type RunWorkerTickParams = {
-/**
- * Comma-separated worker names to restrict the pass to, so one queue can be driven alone. Unknown names simply run nothing.
- */
-workers?: string;
+  /** Comma-separated worker names to restrict the pass to, so one queue can be driven alone. Unknown names simply run nothing. */
+  workers?: string;
 };
 

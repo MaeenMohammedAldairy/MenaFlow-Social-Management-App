@@ -20,7 +20,6 @@ import tseslint from "typescript-eslint";
  *   React Native code. `console` is their normal diagnostic channel (pino does
  *   not run there), and linting them properly needs react and react-hooks
  *   rules — a separate, larger change.
- * - `artifacts/mockup-sandbox` is a design sandbox, not shipped code.
  * - `lib/api-zod/src/generated` and `lib/api-client-react/src/generated` are
  *   produced by Orval from `lib/api-spec/openapi.yaml`; hand-editing them is
  *   already forbidden, so linting them would only report generated style.
@@ -87,7 +86,6 @@ export default tseslint.config(
       "lib/api-client-react/src/generated/**",
       "artifacts/menaflow-mobile/**",
       "artifacts/owner-console/**",
-      "artifacts/mockup-sandbox/**",
       "scripts/**",
       "artifacts/api-server/scripts/**",
       "artifacts/api-server/build.mjs",

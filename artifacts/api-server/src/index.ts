@@ -7,6 +7,7 @@ import {
 } from "./lib/background-worker-loop";
 import { processWhatsAppMediaDownloadQueue } from "./lib/whatsapp-media-download";
 import { startAppWorkerLoops, type AppWorkerLoops } from "./lib/app-workers";
+import { acquireQueueDriverLock, type QueueDriverLock } from "./lib/queue-driver-lock";
 
 const rawPort = process.env["PORT"];
 
@@ -33,6 +34,36 @@ const server = app.listen(port, "0.0.0.0", (err) => {
   }
 
   logger.info({ host: "0.0.0.0", port }, "Server listening");
+  void startQueuesOnceLocked();
+});
+
+/**
+ * Queues start only after this process proves it owns them.
+ *
+ * The lock is advisory and lives in PostgreSQL (see queue-driver-lock.ts). Two
+ * consequences are deliberate:
+ *
+ * - An instance that loses the race still serves HTTP. It is a valid replica
+ *   behind a load balancer; it just does not touch queues whose ownership it
+ *   cannot prove.
+ * - Starting the queues is asynchronous, so a slow database delays them without
+ *   delaying the listener. The `/readyz` probe reports the database either way.
+ */
+let queueDriverLock: QueueDriverLock | null = null;
+
+async function startQueuesOnceLocked(): Promise<void> {
+  queueDriverLock = await acquireQueueDriverLock({ pool });
+  if (!queueDriverLock.ownsQueues) {
+    logger.warn(
+      {
+        heldByAnother: queueDriverLock.heldByAnother,
+        databaseConfigured: Boolean(process.env.DATABASE_URL?.trim()),
+      },
+      "Background queues not started in this process",
+    );
+    return;
+  }
+
   appWorkerLoops = startAppWorkerLoops("all", {
     excludeInlineMediaDownload: true,
   });
@@ -56,7 +87,7 @@ const server = app.listen(port, "0.0.0.0", (err) => {
   } else {
     logger.info("Evolution media inline worker disabled");
   }
-});
+}
 
 function shutdown(signal: NodeJS.Signals): Promise<void> {
   if (shutdownPromise) return shutdownPromise;
@@ -74,6 +105,7 @@ function shutdown(signal: NodeJS.Signals): Promise<void> {
       });
     });
     await Promise.all([workersStopped, serverClosed]);
+    await queueDriverLock?.release();
     await pool.end();
     logger.info({ signal }, "API server graceful shutdown completed");
   })();

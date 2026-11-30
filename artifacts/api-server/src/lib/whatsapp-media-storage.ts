@@ -43,6 +43,35 @@ function storageConfig(): SupabaseStorageConfig | null {
   return { baseUrl: parsed.origin, serviceRoleKey, bucket };
 }
 
+/**
+ * Whether Supabase Storage is configured well enough to hold media.
+ *
+ * Publishes the same decision `storeMediaObject` makes internally, so startup
+ * validation can refuse to boot a production process that would otherwise accept
+ * traffic and then fail the first upload — with the local-disk fallback disabled
+ * at request time, that failure looked to a merchant like a broken image and to
+ * an operator like nothing at all (BUG-009).
+ */
+export function mediaStorageConfigurationStatus():
+  | { configured: true }
+  | { configured: false; reason: "missing" | "incomplete" | "invalid" | "insecure" } {
+  const baseUrl = process.env.SUPABASE_URL?.trim();
+  const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+  const bucket = process.env.SUPABASE_STORAGE_BUCKET?.trim() || DEFAULT_BUCKET;
+  if (!baseUrl && !serviceRoleKey) return { configured: false, reason: "missing" };
+  if (!baseUrl || !serviceRoleKey) return { configured: false, reason: "incomplete" };
+  try {
+    const parsed = new URL(baseUrl);
+    if (parsed.username || parsed.password || !/^[A-Za-z0-9._-]+$/.test(bucket)) {
+      return { configured: false, reason: "invalid" };
+    }
+    if (parsed.protocol !== "https:") return { configured: false, reason: "insecure" };
+  } catch {
+    return { configured: false, reason: "invalid" };
+  }
+  return { configured: true };
+}
+
 export function resolveWhatsAppMediaStorageRoot(): string {
   const configured = process.env.WHATSAPP_MEDIA_STORAGE_DIR?.trim();
   if (configured) return path.resolve(configured);

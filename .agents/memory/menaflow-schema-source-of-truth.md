@@ -63,5 +63,5 @@ with no committed snapshot — the direction that produces "column does not exis
 failures in production. It does not compare against a live database, so it cannot
 catch SQL written without a matching Drizzle change. The two-directional gate
 needs a Postgres service in CI with the migrations applied to it, which is item 1
-of §4.4 in `docs/audit/menaflow-recommendations-2026-11-22.md`. Do not treat this
+of §4.4 in `docs/archive/menaflow-recommendations-2026-11-22.md`. Do not treat this
 gate as a substitute for that work.

@@ -10,6 +10,7 @@ import { publishableKeyFromHost } from "@clerk/shared/keys";
 import router from "./routes";
 import healthRouter from "./routes/health";
 import workerTickRouter from "./routes/worker-tick";
+import legalPagesRouter from "./routes/legal-pages";
 import { logger } from "./lib/logger";
 import { apiNotFoundHandler } from "./lib/api-not-found";
 import { resolveTrustProxy } from "./lib/trust-proxy";
@@ -170,6 +171,15 @@ app.use("/api", healthRouter);
  * media rows and extraction jobs sat past their own `next_run_at` on 2026-11-27.
  */
 app.use("/api", workerTickRouter);
+/**
+ * Legal pages, mounted before the session middleware for a reason that is not
+ * cosmetic: a Meta reviewer, an app-store reviewer, or a shopper must be able to
+ * open the privacy policy without an account. Behind `clerkMiddleware` they
+ * returned 500 when Clerk keys were absent and demanded a session when they were
+ * present — the one page that has to be public was the least reachable. The text
+ * is a build-time constant; nothing here reads a workspace.
+ */
+app.use("/api", legalPagesRouter);
 
 if (!isLocalAuthDisabled()) {
   app.use(

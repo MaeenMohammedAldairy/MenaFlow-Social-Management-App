@@ -92,20 +92,23 @@ export const GetWorkspaceCurrentResponse = zod.object({
  * Owner-only. Backs the concise post-signup setup and the dashboard checklist edit path.
  * @summary Update the current workspace's business name and type
  */
+export const updateWorkspaceCurrentBodyNameMin = 1;
 export const updateWorkspaceCurrentBodyNameMax = 80;
 
+export const updateWorkspaceCurrentBodyBusinessTypeMin = 1;
 export const updateWorkspaceCurrentBodyBusinessTypeMax = 40;
 
 export const updateWorkspaceCurrentBodyCountryRegExp = new RegExp('^[A-Z]{2}$');
+export const updateWorkspaceCurrentBodyTimezoneMin = 1;
 export const updateWorkspaceCurrentBodyTimezoneMax = 64;
 
 
 
 export const UpdateWorkspaceCurrentBody = zod.object({
-  "name": zod.string().min(1).max(updateWorkspaceCurrentBodyNameMax).optional(),
-  "businessType": zod.string().min(1).max(updateWorkspaceCurrentBodyBusinessTypeMax).optional(),
+  "name": zod.string().min(updateWorkspaceCurrentBodyNameMin).max(updateWorkspaceCurrentBodyNameMax).optional(),
+  "businessType": zod.string().min(updateWorkspaceCurrentBodyBusinessTypeMin).max(updateWorkspaceCurrentBodyBusinessTypeMax).optional(),
   "country": zod.string().regex(updateWorkspaceCurrentBodyCountryRegExp).optional().describe('ISO 3166-1 alpha-2 country code.'),
-  "timezone": zod.string().min(1).max(updateWorkspaceCurrentBodyTimezoneMax).optional().describe('IANA timezone name, e.g. "Asia/Aden".')
+  "timezone": zod.string().min(updateWorkspaceCurrentBodyTimezoneMin).max(updateWorkspaceCurrentBodyTimezoneMax).optional().describe('IANA timezone name, e.g. "Asia/Aden".')
 })
 
 export const UpdateWorkspaceCurrentResponse = zod.object({
@@ -150,7 +153,7 @@ export const CreateWorkspaceDeletionRequestResponse = zod.object({
  */
 export const ExportWorkspaceDataResponse = zod.object({
   "exportedAt": zod.string().datetime({"offset":true})
-})
+}).passthrough()
 
 
 /**
@@ -515,6 +518,7 @@ export const SaveWhatsAppAutoReplySettingsResponse = zod.object({
  */
 export const testWhatsAppAutoReplyBodyInstructionsMax = 2000;
 
+export const testWhatsAppAutoReplyBodyCustomerMessageMin = 1;
 export const testWhatsAppAutoReplyBodyCustomerMessageMax = 1000;
 
 
@@ -523,7 +527,7 @@ export const TestWhatsAppAutoReplyBody = zod.object({
   "language": zod.enum(['ar', 'match_customer']),
   "tone": zod.enum(['friendly_professional', 'concise', 'formal']),
   "instructions": zod.string().max(testWhatsAppAutoReplyBodyInstructionsMax),
-  "customerMessage": zod.string().min(1).max(testWhatsAppAutoReplyBodyCustomerMessageMax)
+  "customerMessage": zod.string().min(testWhatsAppAutoReplyBodyCustomerMessageMin).max(testWhatsAppAutoReplyBodyCustomerMessageMax)
 })
 
 export const TestWhatsAppAutoReplyResponse = zod.object({
@@ -611,6 +615,7 @@ export const DeleteWhatsAppConnectionResponse = zod.object({
  * @summary List product suggestions extracted from WhatsApp messages
  */
 export const getWhatsAppProductExtractionsQueryLimitDefault = 50;
+export const getWhatsAppProductExtractionsQueryLimitMin = 1;
 export const getWhatsAppProductExtractionsQueryLimitMax = 50;
 
 export const getWhatsAppProductExtractionsQueryOffsetDefault = 0;
@@ -623,7 +628,7 @@ export const GetWhatsAppProductExtractionsQueryParams = zod.object({
   "classification": zod.enum(['product', 'not_product']).optional().describe('Restrict the page to one classification. Omit it for both. A `not_product` suggestion is a message that turned out to be a post candidate, a greeting or an order: it explains where a message went but it is not review work.'),
   "status": zod.array(zod.enum(['review', 'draft_created', 'possible_duplicate', 'update_proposed', 'accepted_update', 'rejected_update', 'superseded'])).optional().describe('Restrict the page to these statuses. Repeat the parameter or pass a comma separated list. Omit it for every status. `dismissed` is not selectable: a dismissed suggestion is not review work, and the list never returns one.'),
   "senderRole": zod.enum(['merchant', 'customer', 'unknown']).optional().describe('Restrict the page to who wrote the message. Useful for a merchant who only wants to review prices he himself quoted. Omit it for every role.'),
-  "limit": zod.coerce.number().int().min(1).max(getWhatsAppProductExtractionsQueryLimitMax).default(getWhatsAppProductExtractionsQueryLimitDefault).describe('Page size, clamped to 1-50. Out of range values are clamped, not rejected.'),
+  "limit": zod.coerce.number().int().min(getWhatsAppProductExtractionsQueryLimitMin).max(getWhatsAppProductExtractionsQueryLimitMax).default(getWhatsAppProductExtractionsQueryLimitDefault).describe('Page size, clamped to 1-50. Out of range values are clamped, not rejected.'),
   "offset": zod.coerce.number().int().min(getWhatsAppProductExtractionsQueryOffsetMin).max(getWhatsAppProductExtractionsQueryOffsetMax).default(getWhatsAppProductExtractionsQueryOffsetDefault).describe('Rows to skip, clamped to 0-10000.')
 })
 
@@ -634,7 +639,7 @@ export const GetWhatsAppProductExtractionsResponse = zod.object({
   "version": zod.number().int().describe('Bumped each time the suggestion is re-extracted.'),
   "previousSuggestionId": zod.string().nullish(),
   "senderRole": zod.enum(['merchant', 'customer', 'unknown']).describe('Who wrote the message. A customer-sourced price is a question or a complaint, not a fact about the product, and is shown differently.'),
-  "matchStrategy": zod.enum(['exact_sku', 'exact_name', 'alias_match', 'fuzzy_candidate', 'new_product']).nullish().describe('How the suggestion was matched against the existing catalog.'),
+  "matchStrategy": zod.union([zod.literal('exact_sku'),zod.literal('exact_name'),zod.literal('alias_match'),zod.literal('fuzzy_candidate'),zod.literal('new_product'),zod.literal(null)]).nullish().describe('How the suggestion was matched against the existing catalog.'),
   "matchedProductId": zod.string().nullish(),
   "matchScore": zod.string().nullish().describe('Decimal as a string, 0-1.'),
   "rulesetVersion": zod.string().optional(),
@@ -654,7 +659,7 @@ export const GetWhatsAppProductExtractionsResponse = zod.object({
   "description": zod.string().nullable(),
   "price": zod.string().nullable(),
   "currency": zod.string().nullable(),
-  "availability": zod.enum(['in_stock', 'out_of_stock', 'preorder']).nullable(),
+  "availability": zod.union([zod.literal('in_stock'),zod.literal('out_of_stock'),zod.literal('preorder'),zod.literal(null)]).nullable(),
   "features": zod.array(zod.object({
   "value": zod.string(),
   "sourceId": zod.string().nullish().describe('Which source message of the group the claim came from.'),
@@ -679,7 +684,7 @@ export const GetWhatsAppProductExtractionsResponse = zod.object({
   "end": zod.number().int().nullish(),
   "verified": zod.boolean()
 }).describe('One structured claim about a product, kept with the quotation that grounds it. A value with no source is a lead the merchant must confirm, which is why `verified` is carried to the client instead of the row being dropped.')).optional().describe('What comes with the product, as written.'),
-  "priceStatus": zod.enum(['confirmed', 'unquoted', 'ambiguous', 'missing']).nullish().describe('How well the price is grounded, and the reason a card with a number can still be un-publishable: `ambiguous` keeps the value for a human to choose, `missing` is the only state with no number at all.'),
+  "priceStatus": zod.union([zod.literal('confirmed'),zod.literal('unquoted'),zod.literal('ambiguous'),zod.literal('missing'),zod.literal(null)]).nullish().describe('How well the price is grounded, and the reason a card with a number can still be un-publishable: `ambiguous` keeps the value for a human to choose, `missing` is the only state with no number at all.'),
   "rawPriceText": zod.string().nullish().describe('The merchant\'s own words for the number, never rewritten.'),
   "evidence_spans": zod.record(zod.string(), zod.object({
   "sourceId": zod.string().optional(),
@@ -692,7 +697,7 @@ export const GetWhatsAppProductExtractionsResponse = zod.object({
   "self_confidence": zod.number().optional(),
   "generated_sku": zod.boolean().optional(),
   "sender_role": zod.string().optional()
-}).describe('The extracted values, plus the extraction\'s own bookkeeping written in snake_case alongside them. Those extras are not a stable API — read the camelCase fields, and treat the rest as diagnostic.'),
+}).passthrough().describe('The extracted values, plus the extraction\'s own bookkeeping written in snake_case alongside them. Those extras are not a stable API — read the camelCase fields, and treat the rest as diagnostic.'),
   "evidence": zod.record(zod.string(), zod.string().nullable()),
   "confidence": zod.record(zod.string(), zod.number()),
   "fieldReview": zod.record(zod.string(), zod.boolean()),
@@ -907,18 +912,20 @@ export const ReviewProductExtractionSuggestionResponse = zod.object({
  * @summary Queue approved products for publication to Meta channels
  */
 export const publishCatalogProductsBodyRequestKeyRegExp = new RegExp('^[A-Za-z0-9._:-]{8,128}$');
+export const publishCatalogProductsBodyProductIdsMin = 1;
 export const publishCatalogProductsBodyProductIdsMax = 50;
 
+export const publishCatalogProductsBodyTargetsMin = 1;
 
 
 
 export const PublishCatalogProductsBody = zod.object({
   "requestKey": zod.string().regex(publishCatalogProductsBodyRequestKeyRegExp).describe('Client-generated idempotency key (8-128 of A-Za-z0-9._:-)'),
-  "productIds": zod.array(zod.string().uuid()).min(1).max(publishCatalogProductsBodyProductIdsMax),
+  "productIds": zod.array(zod.string().uuid()).min(publishCatalogProductsBodyProductIdsMin).max(publishCatalogProductsBodyProductIdsMax),
   "targets": zod.array(zod.object({
   "channel": zod.enum(['facebook', 'instagram']),
   "accountId": zod.string()
-})).min(1)
+})).min(publishCatalogProductsBodyTargetsMin)
 })
 
 export const PublishCatalogProductsResponse = zod.object({
@@ -1194,12 +1201,13 @@ export const CreatePostResponse = zod.object({
  * @summary Get a page of posts for the active workspace
  */
 export const getPostsPageQueryLimitDefault = 20;
+export const getPostsPageQueryLimitMin = 1;
 export const getPostsPageQueryLimitMax = 50;
 
 
 
 export const GetPostsPageQueryParams = zod.object({
-  "limit": zod.coerce.number().int().min(1).max(getPostsPageQueryLimitMax).default(getPostsPageQueryLimitDefault),
+  "limit": zod.coerce.number().int().min(getPostsPageQueryLimitMin).max(getPostsPageQueryLimitMax).default(getPostsPageQueryLimitDefault),
   "cursor": zod.string().optional()
 })
 
@@ -1441,6 +1449,7 @@ export const ListOrdersQueryParams = zod.object({
   "cursor": zod.string().optional().describe('Opaque cursor returned by a previous page')
 })
 
+export const listOrdersResponseOrdersItemItemsItemQuantityMin = 1;
 
 
 
@@ -1453,7 +1462,7 @@ export const ListOrdersResponse = zod.object({
   "deliveryAddress": zod.string().nullable(),
   "notes": zod.string(),
   "sourceMetaInboxItemId": zod.string().nullable(),
-  "sourcePlatform": zod.enum(['facebook', 'instagram', 'whatsapp']).nullable(),
+  "sourcePlatform": zod.union([zod.literal('facebook'),zod.literal('instagram'),zod.literal('whatsapp'),zod.literal(null)]).nullable(),
   "sourceConversationId": zod.string().nullable(),
   "sourceWhatsAppInstanceName": zod.string().nullable(),
   "metaConfirmationStatus": zod.enum(['not_required', 'queued', 'processing', 'sending', 'sent', 'manual_followup', 'failed', 'unknown']),
@@ -1479,7 +1488,7 @@ export const ListOrdersResponse = zod.object({
   "productId": zod.string().nullable(),
   "productName": zod.string(),
   "productSku": zod.string().nullable(),
-  "quantity": zod.number().int().min(1),
+  "quantity": zod.number().int().min(listOrdersResponseOrdersItemItemsItemQuantityMin),
   "unitPrice": zod.string().describe('Decimal as a string, to keep exact money arithmetic on the client'),
   "lineTotal": zod.string()
 })),
@@ -1502,8 +1511,10 @@ export const ListOrdersResponse = zod.object({
 /**
  * @summary Create a draft order for the workspace
  */
+export const createOrderBodyClientRequestIdMin = 1;
 export const createOrderBodyClientRequestIdMax = 200;
 
+export const createOrderBodyCustomerNameMin = 1;
 export const createOrderBodyCustomerNameMax = 200;
 
 export const createOrderBodyCustomerPhoneMax = 40;
@@ -1514,25 +1525,29 @@ export const createOrderBodyNotesMax = 2000;
 
 export const createOrderBodySourceMetaInboxItemIdMax = 200;
 
+export const createOrderBodyItemsItemProductIdMin = 1;
 export const createOrderBodyItemsItemProductIdMax = 200;
 
+export const createOrderBodyItemsItemQuantityMin = 1;
 
+export const createOrderBodyItemsMin = 1;
 
 
 
 export const CreateOrderBody = zod.object({
-  "clientRequestId": zod.string().min(1).max(createOrderBodyClientRequestIdMax).describe('Idempotency key chosen by the client'),
-  "customerName": zod.string().min(1).max(createOrderBodyCustomerNameMax),
+  "clientRequestId": zod.string().min(createOrderBodyClientRequestIdMin).max(createOrderBodyClientRequestIdMax).describe('Idempotency key chosen by the client'),
+  "customerName": zod.string().min(createOrderBodyCustomerNameMin).max(createOrderBodyCustomerNameMax),
   "customerPhone": zod.string().max(createOrderBodyCustomerPhoneMax).optional(),
   "deliveryAddress": zod.string().max(createOrderBodyDeliveryAddressMax).optional(),
   "notes": zod.string().max(createOrderBodyNotesMax).optional(),
   "sourceMetaInboxItemId": zod.string().max(createOrderBodySourceMetaInboxItemIdMax).optional().describe('Set when the order was captured from an inbox conversation'),
   "items": zod.array(zod.object({
-  "productId": zod.string().min(1).max(createOrderBodyItemsItemProductIdMax),
-  "quantity": zod.number().int().min(1)
-})).min(1)
+  "productId": zod.string().min(createOrderBodyItemsItemProductIdMin).max(createOrderBodyItemsItemProductIdMax),
+  "quantity": zod.number().int().min(createOrderBodyItemsItemQuantityMin)
+})).min(createOrderBodyItemsMin)
 })
 
+export const createOrderResponseOrderItemsItemQuantityMin = 1;
 
 
 
@@ -1545,7 +1560,7 @@ export const CreateOrderResponse = zod.object({
   "deliveryAddress": zod.string().nullable(),
   "notes": zod.string(),
   "sourceMetaInboxItemId": zod.string().nullable(),
-  "sourcePlatform": zod.enum(['facebook', 'instagram', 'whatsapp']).nullable(),
+  "sourcePlatform": zod.union([zod.literal('facebook'),zod.literal('instagram'),zod.literal('whatsapp'),zod.literal(null)]).nullable(),
   "sourceConversationId": zod.string().nullable(),
   "sourceWhatsAppInstanceName": zod.string().nullable(),
   "metaConfirmationStatus": zod.enum(['not_required', 'queued', 'processing', 'sending', 'sent', 'manual_followup', 'failed', 'unknown']),
@@ -1571,7 +1586,7 @@ export const CreateOrderResponse = zod.object({
   "productId": zod.string().nullable(),
   "productName": zod.string(),
   "productSku": zod.string().nullable(),
-  "quantity": zod.number().int().min(1),
+  "quantity": zod.number().int().min(createOrderResponseOrderItemsItemQuantityMin),
   "unitPrice": zod.string().describe('Decimal as a string, to keep exact money arithmetic on the client'),
   "lineTotal": zod.string()
 })),
@@ -1593,18 +1608,20 @@ export const CreateOrderResponse = zod.object({
 /**
  * @summary Move an order to a new status
  */
+export const updateOrderStatusPathIdMin = 1;
 export const updateOrderStatusPathIdMax = 200;
 
 
 
 export const UpdateOrderStatusParams = zod.object({
-  "id": zod.coerce.string().min(1).max(updateOrderStatusPathIdMax).describe('Identifier of the order')
+  "id": zod.coerce.string().min(updateOrderStatusPathIdMin).max(updateOrderStatusPathIdMax).describe('Identifier of the order')
 })
 
 export const UpdateOrderStatusBody = zod.object({
   "status": zod.enum(['draft', 'confirmed', 'preparing', 'shipped', 'completed', 'cancelled'])
 })
 
+export const updateOrderStatusResponseOrderItemsItemQuantityMin = 1;
 
 
 
@@ -1617,7 +1634,7 @@ export const UpdateOrderStatusResponse = zod.object({
   "deliveryAddress": zod.string().nullable(),
   "notes": zod.string(),
   "sourceMetaInboxItemId": zod.string().nullable(),
-  "sourcePlatform": zod.enum(['facebook', 'instagram', 'whatsapp']).nullable(),
+  "sourcePlatform": zod.union([zod.literal('facebook'),zod.literal('instagram'),zod.literal('whatsapp'),zod.literal(null)]).nullable(),
   "sourceConversationId": zod.string().nullable(),
   "sourceWhatsAppInstanceName": zod.string().nullable(),
   "metaConfirmationStatus": zod.enum(['not_required', 'queued', 'processing', 'sending', 'sent', 'manual_followup', 'failed', 'unknown']),
@@ -1643,7 +1660,7 @@ export const UpdateOrderStatusResponse = zod.object({
   "productId": zod.string().nullable(),
   "productName": zod.string(),
   "productSku": zod.string().nullable(),
-  "quantity": zod.number().int().min(1),
+  "quantity": zod.number().int().min(updateOrderStatusResponseOrderItemsItemQuantityMin),
   "unitPrice": zod.string().describe('Decimal as a string, to keep exact money arithmetic on the client'),
   "lineTotal": zod.string()
 })),
@@ -1665,12 +1682,13 @@ export const UpdateOrderStatusResponse = zod.object({
 /**
  * @summary Update delivery, tracking and collection details
  */
+export const updateOrderDeliveryPathIdMin = 1;
 export const updateOrderDeliveryPathIdMax = 200;
 
 
 
 export const UpdateOrderDeliveryParams = zod.object({
-  "id": zod.coerce.string().min(1).max(updateOrderDeliveryPathIdMax).describe('Identifier of the order')
+  "id": zod.coerce.string().min(updateOrderDeliveryPathIdMin).max(updateOrderDeliveryPathIdMax).describe('Identifier of the order')
 })
 
 export const updateOrderDeliveryBodyDeliveryProviderMax = 200;
@@ -1688,6 +1706,7 @@ export const UpdateOrderDeliveryBody = zod.object({
   "collectedAmount": zod.string().optional().describe('Decimal as a string')
 })
 
+export const updateOrderDeliveryResponseOrderItemsItemQuantityMin = 1;
 
 
 
@@ -1700,7 +1719,7 @@ export const UpdateOrderDeliveryResponse = zod.object({
   "deliveryAddress": zod.string().nullable(),
   "notes": zod.string(),
   "sourceMetaInboxItemId": zod.string().nullable(),
-  "sourcePlatform": zod.enum(['facebook', 'instagram', 'whatsapp']).nullable(),
+  "sourcePlatform": zod.union([zod.literal('facebook'),zod.literal('instagram'),zod.literal('whatsapp'),zod.literal(null)]).nullable(),
   "sourceConversationId": zod.string().nullable(),
   "sourceWhatsAppInstanceName": zod.string().nullable(),
   "metaConfirmationStatus": zod.enum(['not_required', 'queued', 'processing', 'sending', 'sent', 'manual_followup', 'failed', 'unknown']),
@@ -1726,7 +1745,7 @@ export const UpdateOrderDeliveryResponse = zod.object({
   "productId": zod.string().nullable(),
   "productName": zod.string(),
   "productSku": zod.string().nullable(),
-  "quantity": zod.number().int().min(1),
+  "quantity": zod.number().int().min(updateOrderDeliveryResponseOrderItemsItemQuantityMin),
   "unitPrice": zod.string().describe('Decimal as a string, to keep exact money arithmetic on the client'),
   "lineTotal": zod.string()
 })),
@@ -1943,7 +1962,7 @@ export const ExtractScannedPostProductResponse = zod.object({
   "description": zod.string().nullable(),
   "price": zod.string().nullable(),
   "currency": zod.string().nullable(),
-  "availability": zod.enum(['in_stock', 'out_of_stock', 'preorder']).nullable()
+  "availability": zod.union([zod.literal('in_stock'),zod.literal('out_of_stock'),zod.literal('preorder'),zod.literal(null)]).nullable()
 }).describe('What the extractor read out of a message or post, before anyone edits it.'),zod.null()]).describe('Null when the post held no product.')
 })
 
@@ -2165,8 +2184,8 @@ export const ListProductChangesResponse = zod.object({
   "workspaceId": zod.string(),
   "productId": zod.string(),
   "field": zod.string(),
-  "beforeValue": zod.unknown().nullable().describe('JSON, so its shape depends on the field — a price is a string, media a list.'),
-  "afterValue": zod.unknown().nullable(),
+  "beforeValue": zod.unknown().describe('JSON, so its shape depends on the field — a price is a string, media a list.'),
+  "afterValue": zod.unknown(),
   "sourceType": zod.enum(['manual', 'extraction', 'order', 'publication']),
   "sourceId": zod.string().nullable(),
   "actorId": zod.string().nullable(),
@@ -2456,23 +2475,26 @@ export const UpdateWhatsAppSyncSettingsResponse = zod.object({
  * 202 means the work is queued; poll sync-status for progress. A 200 with a status other than "started" explains why nothing was queued.
  * @summary Start a sync of the selected WhatsApp groups
  */
+export const triggerWhatsAppSyncBodyHistoryLimitMin = 1;
 
+export const triggerWhatsAppSyncBodyGroupJidMin = 1;
 
 
 
 export const TriggerWhatsAppSyncBody = zod.object({
   "includeHistory": zod.boolean().optional().describe('Defaults to true'),
-  "historyLimit": zod.number().int().min(1).optional().describe('Only read when includeHistory is true'),
-  "groupJid": zod.string().min(1).optional().describe('Optional target group JID to sync only one selected group instead of all selected groups')
+  "historyLimit": zod.number().int().min(triggerWhatsAppSyncBodyHistoryLimitMin).optional().describe('Only read when includeHistory is true'),
+  "groupJid": zod.string().min(triggerWhatsAppSyncBodyGroupJidMin).optional().describe('Optional target group JID to sync only one selected group instead of all selected groups')
 })
 
+export const triggerWhatsAppSyncResponseHistoryLimitMin = 1;
 
 
 
 export const TriggerWhatsAppSyncResponse = zod.object({
   "status": zod.enum(['started', 'already_running', 'no_selected_groups', 'no_linked_announcement_groups', 'no_sync_options']).describe('"started" means queued (202). Every other value is a 200 that explains why nothing was queued.'),
   "includeHistory": zod.boolean().optional().describe('Only present when a sync was queued'),
-  "historyLimit": zod.number().int().min(1).optional().describe('Only present when a sync was queued with history'),
+  "historyLimit": zod.number().int().min(triggerWhatsAppSyncResponseHistoryLimitMin).optional().describe('Only present when a sync was queued with history'),
   "groups": zod.array(zod.object({
   "groupJid": zod.string(),
   "groupName": zod.string()
@@ -2483,27 +2505,32 @@ export const TriggerWhatsAppSyncResponse = zod.object({
 /**
  * @summary Page through a WhatsApp group's stored messages
  */
+export const listWhatsAppGroupMessagesPathGroupJidMin = 1;
 
 
 
 export const ListWhatsAppGroupMessagesParams = zod.object({
-  "groupJid": zod.coerce.string().min(1).describe('The group\'s provider JID')
+  "groupJid": zod.coerce.string().min(listWhatsAppGroupMessagesPathGroupJidMin).describe('The group\'s provider JID')
 })
 
+export const listWhatsAppGroupMessagesQueryPageMin = 1;
 
+export const listWhatsAppGroupMessagesQueryLimitMin = 1;
 
 
 
 export const ListWhatsAppGroupMessagesQueryParams = zod.object({
-  "page": zod.coerce.number().int().min(1).optional(),
-  "limit": zod.coerce.number().int().min(1).optional(),
+  "page": zod.coerce.number().int().min(listWhatsAppGroupMessagesQueryPageMin).optional(),
+  "limit": zod.coerce.number().int().min(listWhatsAppGroupMessagesQueryLimitMin).optional(),
   "sort": zod.enum(['asc', 'desc']).optional(),
   "q": zod.string().optional().describe('Optional case-insensitive text search across message body, caption, and sender name'),
   "filter": zod.enum(['all', 'actionable', 'media', 'processed', 'issues']).optional().describe('Optional message category filter applied before pagination'),
   "sender": zod.enum(['all', 'merchant', 'customer']).optional().describe('Optional sender origin filter (merchant = fromMe true, customer = fromMe false)')
 })
 
+export const listWhatsAppGroupMessagesResponsePageMin = 1;
 
+export const listWhatsAppGroupMessagesResponseLimitMin = 1;
 
 export const listWhatsAppGroupMessagesResponseTotalCountMin = 0;
 
@@ -2526,8 +2553,8 @@ export const listWhatsAppGroupMessagesResponseMessagesItemAssociationSuggestions
 export const ListWhatsAppGroupMessagesResponse = zod.object({
   "groupJid": zod.string(),
   "groupName": zod.string(),
-  "page": zod.number().int().min(1),
-  "limit": zod.number().int().min(1),
+  "page": zod.number().int().min(listWhatsAppGroupMessagesResponsePageMin),
+  "limit": zod.number().int().min(listWhatsAppGroupMessagesResponseLimitMin),
   "totalCount": zod.number().int().min(listWhatsAppGroupMessagesResponseTotalCountMin),
   "hasNextPage": zod.boolean(),
   "messages": zod.array(zod.object({
@@ -2540,11 +2567,11 @@ export const ListWhatsAppGroupMessagesResponse = zod.object({
   "caption": zod.string().nullish(),
   "mediaAvailable": zod.boolean(),
   "mediaGroupId": zod.string().nullish(),
-  "mediaGroupSource": zod.enum(['protocol_association', 'provider_album_container']).nullish(),
+  "mediaGroupSource": zod.union([zod.literal('protocol_association'),zod.literal('provider_album_container'),zod.literal(null)]).nullish(),
   "contentBundleId": zod.string().nullish(),
   "extractionCoverage": zod.enum(['not_analyzed', 'current', 'changed', 'unknown']).optional().describe('Membership coverage of the latest successful analysis; unknown for legacy snapshots or conflicting albums.'),
-  "extractionJobStatus": zod.enum(['processing', 'pending', 'waiting_media', 'waiting_association', 'failed']).nullish(),
-  "extractionJobOutcome": zod.enum(['needs_text']).nullish().describe('Latest settled group job could not find readable text or a usable image.'),
+  "extractionJobStatus": zod.union([zod.literal('processing'),zod.literal('pending'),zod.literal('waiting_media'),zod.literal('waiting_association'),zod.literal('failed'),zod.literal(null)]).nullish(),
+  "extractionJobOutcome": zod.union([zod.literal('needs_text'),zod.literal(null)]).nullish().describe('Latest settled group job could not find readable text or a usable image.'),
   "contentBundleMedia": zod.array(zod.object({
   "id": zod.string(),
   "mediaIndex": zod.number().int().min(listWhatsAppGroupMessagesResponseMessagesItemContentBundleMediaItemMediaIndexMin).optional(),
@@ -2594,7 +2621,7 @@ export const ListWhatsAppGroupMessagesResponse = zod.object({
   "candidateText": zod.string().nullable(),
   "candidateMediaCount": zod.number().int().min(listWhatsAppGroupMessagesResponseMessagesItemAssociationSuggestionsItemCandidateMediaCountMin),
   "reason": zod.string(),
-  "decision": zod.enum(['accepted', 'rejected']).nullable()
+  "decision": zod.union([zod.literal('accepted'),zod.literal('rejected'),zod.literal(null)]).nullable()
 }).describe('A proposed link between an inbound message and a content bundle')).optional()
 }))
 })
@@ -2605,6 +2632,7 @@ export const ListWhatsAppGroupMessagesResponse = zod.object({
  * @summary The Facebook and Instagram inbox
  */
 export const listMetaInboxQueryLimitDefault = 50;
+export const listMetaInboxQueryLimitMin = 1;
 export const listMetaInboxQueryLimitMax = 100;
 
 
@@ -2614,7 +2642,7 @@ export const ListMetaInboxQueryParams = zod.object({
   "kind": zod.enum(['message', 'comment']).optional(),
   "personId": zod.string().optional().describe('One conversation. Matches the actor id where there is one, and falls back to the conversation id for messages or the external id for comments, so a thread with no actor still opens.'),
   "cursor": zod.string().optional(),
-  "limit": zod.coerce.number().int().min(1).max(listMetaInboxQueryLimitMax).default(listMetaInboxQueryLimitDefault)
+  "limit": zod.coerce.number().int().min(listMetaInboxQueryLimitMin).max(listMetaInboxQueryLimitMax).default(listMetaInboxQueryLimitDefault)
 })
 
 export const ListMetaInboxResponse = zod.object({
@@ -2653,8 +2681,8 @@ export const ListMetaInboxResponse = zod.object({
   "occurredAt": zod.string().datetime({"offset":true}),
   "replyText": zod.string().nullable(),
   "repliedAt": zod.string().datetime({"offset":true}).nullable(),
-  "replyStatus": zod.enum(['sending', 'unknown', 'null']).nullable(),
-  "autoReplyStatus": zod.enum(['queued', 'processing', 'sending', 'sent', 'failed', 'skipped', 'unknown', 'null']).nullable(),
+  "replyStatus": zod.union([zod.literal('sending'),zod.literal('unknown'),zod.literal('null'),zod.literal(null)]).nullable(),
+  "autoReplyStatus": zod.union([zod.literal('queued'),zod.literal('processing'),zod.literal('sending'),zod.literal('sent'),zod.literal('failed'),zod.literal('skipped'),zod.literal('unknown'),zod.literal('null'),zod.literal(null)]).nullable(),
   "autoReplyErrorCode": zod.string().nullable()
 }).describe('One message or comment from Facebook or Instagram. `autoReplyStatus` and `autoReplyErrorCode` come from the job that acted on the item, so a screen can explain why no reply went out instead of showing a generic failure.'))
 })
@@ -2664,19 +2692,21 @@ export const ListMetaInboxResponse = zod.object({
  * Sends through the Graph API and records the reply on the item. A failure the server cannot classify comes back as `META_SEND_RESULT_UNKNOWN` rather than a plain error: the reply may or may not have landed, so the app must not retry it blindly.
  * @summary Reply to a message or comment as the page
  */
+export const sendMetaInboxReplyPathIdMin = 1;
 
 
 
 export const SendMetaInboxReplyParams = zod.object({
-  "id": zod.coerce.string().min(1).describe('Identifier of an inbox item — a message or a comment')
+  "id": zod.coerce.string().min(sendMetaInboxReplyPathIdMin).describe('Identifier of an inbox item — a message or a comment')
 })
 
+export const sendMetaInboxReplyBodyTextMin = 1;
 export const sendMetaInboxReplyBodyTextMax = 2000;
 
 
 
 export const SendMetaInboxReplyBody = zod.object({
-  "text": zod.string().min(1).max(sendMetaInboxReplyBodyTextMax)
+  "text": zod.string().min(sendMetaInboxReplyBodyTextMin).max(sendMetaInboxReplyBodyTextMax)
 })
 
 export const SendMetaInboxReplyResponse = zod.object({
@@ -2692,11 +2722,12 @@ export const SendMetaInboxReplyResponse = zod.object({
  * For an item whose automatic reply failed or was skipped. Does nothing once a reply exists — manual and automatic replies share one slot, so re-queuing would send a second answer to the same customer.
  * @summary Re-queue the automatic reply for one item
  */
+export const retryMetaInboxAutoReplyPathIdMin = 1;
 
 
 
 export const RetryMetaInboxAutoReplyParams = zod.object({
-  "id": zod.coerce.string().min(1).describe('Identifier of an inbox item — a message or a comment')
+  "id": zod.coerce.string().min(retryMetaInboxAutoReplyPathIdMin).describe('Identifier of an inbox item — a message or a comment')
 })
 
 export const RetryMetaInboxAutoReplyResponse = zod.object({
@@ -2709,11 +2740,12 @@ export const RetryMetaInboxAutoReplyResponse = zod.object({
  * Clears an unresolved send attempt so the merchant can try again. Only an item whose reply status is still unknown can be cleared, and only once.
  * @summary Record that a reply with an unknown outcome never arrived
  */
+export const confirmMetaInboxReplyNotSentPathIdMin = 1;
 
 
 
 export const ConfirmMetaInboxReplyNotSentParams = zod.object({
-  "id": zod.coerce.string().min(1).describe('Identifier of an inbox item — a message or a comment')
+  "id": zod.coerce.string().min(confirmMetaInboxReplyNotSentPathIdMin).describe('Identifier of an inbox item — a message or a comment')
 })
 
 export const ConfirmMetaInboxReplyNotSentResponse = zod.object({
@@ -2761,7 +2793,9 @@ export const GetMetaAutoReplyHistoricalPostsResponse = zod.object({
  * Either `allEligible` or an explicit `postIds` list, never both. Replies are queued in batches, so the response reports how many were queued and how many batches that became.
  * @summary Queue every eligible comment on the selected posts for an automatic reply
  */
+export const queueMetaAutoReplyHistoricalCommentsBodyPostIdsItemMin = 1;
 
+export const queueMetaAutoReplyHistoricalCommentsBodyPostIdsMin = 1;
 export const queueMetaAutoReplyHistoricalCommentsBodyPostIdsMax = 100;
 
 
@@ -2769,7 +2803,7 @@ export const queueMetaAutoReplyHistoricalCommentsBodyPostIdsMax = 100;
 export const QueueMetaAutoReplyHistoricalCommentsBody = zod.object({
   "platform": zod.enum(['facebook', 'instagram']),
   "allEligible": zod.boolean().optional(),
-  "postIds": zod.array(zod.string().min(1)).min(1).max(queueMetaAutoReplyHistoricalCommentsBodyPostIdsMax).optional()
+  "postIds": zod.array(zod.string().min(queueMetaAutoReplyHistoricalCommentsBodyPostIdsItemMin)).min(queueMetaAutoReplyHistoricalCommentsBodyPostIdsMin).max(queueMetaAutoReplyHistoricalCommentsBodyPostIdsMax).optional()
 }).describe('Exactly one of `allEligible` or `postIds`. Sending both, or neither, is rejected rather than guessed at.')
 
 export const QueueMetaAutoReplyHistoricalCommentsResponse = zod.object({
@@ -2813,11 +2847,12 @@ export const TestMetaAutoReplyResponse = zod.object({
  * Signed URLs expire; this re-issues one without re-downloading. The file itself is served by the public signed endpoint.
  * @summary Mint a fresh signed URL for a stored WhatsApp media file
  */
+export const getWhatsAppMediaUrlPathMediaIdMin = 1;
 
 
 
 export const GetWhatsAppMediaUrlParams = zod.object({
-  "mediaId": zod.coerce.string().min(1)
+  "mediaId": zod.coerce.string().min(getWhatsAppMediaUrlPathMediaIdMin)
 })
 
 export const GetWhatsAppMediaUrlQueryParams = zod.object({
@@ -2833,11 +2868,12 @@ export const GetWhatsAppMediaUrlResponse = zod.object({
  * The authenticated counterpart of the public signed link, for callers that already hold a session — the app uses it where it has a token and no signature to hand. Returns the original file; thumbnails come from the public endpoint with `variant=thumbnail`.
  * @summary Serve a stored WhatsApp attachment to a signed-in member
  */
+export const getWhatsAppMediaPathMediaIdMin = 1;
 
 
 
 export const GetWhatsAppMediaParams = zod.object({
-  "mediaId": zod.coerce.string().min(1)
+  "mediaId": zod.coerce.string().min(getWhatsAppMediaPathMediaIdMin)
 })
 
 export const GetWhatsAppMediaResponse = zod.unknown()
@@ -2847,11 +2883,12 @@ export const GetWhatsAppMediaResponse = zod.unknown()
  * No bearer token: message media previews point here and are rendered directly by an image tag, so access is granted by the signature instead. The signature covers the media id, the expiry and the variant, which is why a thumbnail link cannot be swapped for the original.
  * @summary Serve a WhatsApp attachment over a signed link
  */
+export const getWhatsAppPublicMediaPathMediaIdMin = 1;
 
 
 
 export const GetWhatsAppPublicMediaParams = zod.object({
-  "mediaId": zod.coerce.string().min(1)
+  "mediaId": zod.coerce.string().min(getWhatsAppPublicMediaPathMediaIdMin)
 })
 
 export const getWhatsAppPublicMediaQueryVariantDefault = `original`;
@@ -2886,13 +2923,14 @@ export const ListWhatsAppDirectConversationsResponse = zod.object({
  * At most 100 per page. `nextCursor` is `null` once the conversation is exhausted. Duplicates of the same provider message are collapsed, and messages whose encrypted content can no longer be read are skipped rather than failing the page.
  * @summary One conversation's messages, newest first
  */
+export const listWhatsAppDirectMessagesQueryRemoteJidMin = 1;
 
 export const listWhatsAppDirectMessagesQueryBeforeIdMax = 200;
 
 
 
 export const ListWhatsAppDirectMessagesQueryParams = zod.object({
-  "remoteJid": zod.string().min(1).describe('The conversation to read'),
+  "remoteJid": zod.string().min(listWhatsAppDirectMessagesQueryRemoteJidMin).describe('The conversation to read'),
   "beforeTimestamp": zod.string().datetime({"offset":true}).optional().describe('Where the previous page ended. Send together with `beforeId`.'),
   "beforeId": zod.string().max(listWhatsAppDirectMessagesQueryBeforeIdMax).optional().describe('Where the previous page ended. Send together with `beforeTimestamp`.')
 })
@@ -2988,12 +3026,13 @@ export const SendWhatsAppDirectReplyResponse = zod.object({
  * Closes out a message the provider never confirmed. Only an outbound message still in `unknown` can be confirmed, and only once — this is what stops a retry from sending the same reply twice.
  * @summary Record that a reply with an unknown outcome never arrived
  */
+export const confirmWhatsAppDirectReplyNotSentPathIdMin = 1;
 export const confirmWhatsAppDirectReplyNotSentPathIdMax = 200;
 
 
 
 export const ConfirmWhatsAppDirectReplyNotSentParams = zod.object({
-  "id": zod.coerce.string().min(1).max(confirmWhatsAppDirectReplyNotSentPathIdMax)
+  "id": zod.coerce.string().min(confirmWhatsAppDirectReplyNotSentPathIdMin).max(confirmWhatsAppDirectReplyNotSentPathIdMax)
 })
 
 export const confirmWhatsAppDirectReplyNotSentResponseMessageAttachmentsItemMediaIndexMin = 0;
@@ -3116,45 +3155,6 @@ export const SubscribeToPostEventsResponse = zod.unknown()
 
 
 /**
- * Runs the same intake the backlog worker uses, but for a single message the merchant picked. `201` when a post was created, `200` when the message already had one. Automatic publishing is deliberately off here: the merchant is reviewing this message by hand.
- * @summary Turn one WhatsApp message into a post
- */
-export const CreatePostFromWhatsAppMessageBody = zod.object({
-  "messageId": zod.string()
-})
-
-export const CreatePostFromWhatsAppMessageResponse = zod.object({
-  "id": zod.string(),
-  "title": zod.string(),
-  "body": zod.string(),
-  "channels": zod.array(zod.enum(['instagram', 'facebook', 'whatsapp'])),
-  "status": zod.enum(['draft', 'review', 'approved', 'scheduled', 'publishing', 'published', 'failed']).describe('`publishing` while a publish attempt is in flight, `failed` when one failed — the two the app needs most and the contract used to omit.'),
-  "sourceType": zod.string().describe('How the post came to exist; "manual" unless it came from a message.'),
-  "sourceMessageId": zod.string().nullable(),
-  "sourceGroupJid": zod.string().nullable(),
-  "sourceGroupName": zod.string().nullable(),
-  "sourceMessageDate": zod.string().datetime({"offset":true}).nullable(),
-  "sourceText": zod.string().nullable(),
-  "metadata": zod.record(zod.string(), zod.unknown()),
-  "mediaUrls": zod.array(zod.string()).describe('Signed URLs, valid for a limited time; re-fetch rather than cache.'),
-  "mediaPreviewUrls": zod.array(zod.string()),
-  "autoPublish": zod.boolean(),
-  "autoPublishChannels": zod.array(zod.enum(['facebook', 'instagram', 'whatsapp'])),
-  "publishResults": zod.record(zod.string(), zod.object({
-  "status": zod.enum(['published', 'failed', 'unknown', 'publishing', 'skipped']).describe('`unknown` means the platform was asked but did not answer; the post may be live. Verify before retrying or the merchant gets a duplicate.'),
-  "postId": zod.string().optional(),
-  "url": zod.string().nullish(),
-  "reason": zod.string().optional(),
-  "attemptedAt": zod.string().datetime({"offset":true}).optional()
-})).describe('The last publish attempt per channel.'),
-  "scheduledAt": zod.string().datetime({"offset":true}).nullable().describe('Due time for posts with status "scheduled"; null otherwise.'),
-  "error": zod.string().nullable().describe('Why the last publish failed, already worded for the merchant.'),
-  "createdAt": zod.string().datetime({"offset":true}),
-  "updatedAt": zod.string().datetime({"offset":true}).nullable()
-})
-
-
-/**
  * @summary Whether approved posts are published without a click, and where
  */
 export const GetAutoPublishSettingsResponse = zod.object({
@@ -3191,25 +3191,6 @@ export const UpdateAutoPublishSettingsResponse = zod.object({
 
 
 /**
- * The manual counterpart of the scheduled sweep. Reports what it found in each bucket, so the merchant can tell "nothing new" from "everything was skipped" — the two look identical without the counts.
- * @summary Sweep unprocessed WhatsApp messages for posts
- */
-export const processWhatsAppBacklogBodyLimitDefault = 50;
-
-export const ProcessWhatsAppBacklogBody = zod.object({
-  "limit": zod.number().int().default(processWhatsAppBacklogBodyLimitDefault)
-})
-
-export const ProcessWhatsAppBacklogResponse = zod.object({
-  "scanned": zod.number().int(),
-  "created": zod.number().int(),
-  "existing": zod.number().int(),
-  "skipped": zod.number().int(),
-  "deferred": zod.number().int()
-})
-
-
-/**
  * Claims the post, publishes to each channel in turn and records every outcome as it lands, so a failure part-way leaves a post with one channel live and the result saying which. The response is `400` when any channel failed, but still carries `results` and `post` — read them, do not show a generic error over a half-successful publish.
  * @summary Publish a post to Facebook and Instagram
  */
@@ -3217,11 +3198,12 @@ export const PublishPostParams = zod.object({
   "id": zod.coerce.string()
 })
 
+export const publishPostBodyChannelsMin = 1;
 
 export const publishPostBodyRetryUncertainDefault = false;
 
 export const PublishPostBody = zod.object({
-  "channels": zod.array(zod.enum(['facebook', 'instagram'])).min(1),
+  "channels": zod.array(zod.enum(['facebook', 'instagram'])).min(publishPostBodyChannelsMin),
   "retryUncertain": zod.boolean().default(publishPostBodyRetryUncertainDefault).describe('Required to re-attempt a post whose previous result was `unknown`. Without it the server refuses, to avoid posting twice.')
 })
 
@@ -3276,7 +3258,7 @@ export const VerifyFacebookPostParams = zod.object({
 
 export const VerifyFacebookPostResponse = zod.object({
   "status": zod.enum(['found', 'not-found', 'unavailable']),
-  "reason": zod.enum(['FACEBOOK_PAGES_READ_ENGAGEMENT_REQUIRED', 'FACEBOOK_RESULT_CANNOT_BE_VERIFIED', 'FACEBOOK_POST_NOT_FOUND_AFTER_VERIFICATION', 'null']).nullable(),
+  "reason": zod.union([zod.literal('FACEBOOK_PAGES_READ_ENGAGEMENT_REQUIRED'),zod.literal('FACEBOOK_RESULT_CANNOT_BE_VERIFIED'),zod.literal('FACEBOOK_POST_NOT_FOUND_AFTER_VERIFICATION'),zod.literal('null'),zod.literal(null)]).nullable(),
   "post": zod.object({
   "id": zod.string(),
   "title": zod.string(),
