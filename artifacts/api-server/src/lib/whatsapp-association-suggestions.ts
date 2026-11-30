@@ -125,43 +125,6 @@ export function findWhatsAppAssociationSuggestions(
   return suggestionsByMessage;
 }
 
-/** Review-only proximity suggestions cannot be automatically accepted. */
-export function selectAutoAcceptableWhatsAppAssociations(
-  suggestionsByMessage: Map<string, WhatsAppAssociationSuggestion[]>,
-): WhatsAppAssociationSuggestion[] {
-  const candidateCounts = new Map<string, number>();
-  for (const suggestions of suggestionsByMessage.values()) {
-    for (const suggestion of suggestions) {
-      candidateCounts.set(
-        suggestion.candidateMessageId,
-        (candidateCounts.get(suggestion.candidateMessageId) ?? 0) + 1,
-      );
-    }
-  }
-  const seenPairs = new Set<string>();
-  return [...suggestionsByMessage.values()]
-    .flat()
-    .filter((suggestion) => {
-      if (
-        suggestion.reason.endsWith("_REQUIRES_REVIEW") ||
-        (suggestionsByMessage.get(suggestion.sourceMessageId)?.length ?? 0) !== 1 ||
-        suggestion.candidateMediaCount === 0 ||
-        candidateCounts.get(suggestion.candidateMessageId) !== 1
-      ) return false;
-      // A greeting next to a captioned product post is not its description.
-      // Merging it would put the greeting into the post body, so leave it for
-      // review even though the pairing itself is unambiguous.
-      if (
-        isGreetingLike(suggestion.sourceText) &&
-        Boolean(suggestion.candidateText?.trim())
-      ) return false;
-      const pairKey = `${suggestion.sourceMessageId}:${suggestion.candidateMessageId}`;
-      if (seenPairs.has(pairKey)) return false;
-      seenPairs.add(pairKey);
-      return true;
-    });
-}
-
 function isGreetingLike(text: string | null): boolean {
   const value = text?.trim() ?? "";
   return value.length > 0 && value.length < 16 && !/\d/.test(value);
