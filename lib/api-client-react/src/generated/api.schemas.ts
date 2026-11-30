@@ -2808,6 +2808,8 @@ export interface ExtractionQuotaEstimate {
 
 export interface ExtractWhatsAppProductsResponse {
   queuedMessages: number;
+  /** One selected source message per confirmed group in a manual batch, including groups already queued. */
+  groupSourceMessageIds?: string[];
   quota?: ExtractionQuotaEstimate;
 }
 

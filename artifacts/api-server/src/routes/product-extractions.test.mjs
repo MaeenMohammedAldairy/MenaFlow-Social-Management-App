@@ -53,9 +53,9 @@ const stubs = {
   "product-review-media": `export const existingWorkspaceProductMediaIds=async()=>{const x=globalThis.__productRouteFixture;if(x.uploadError)throw Error("storage unavailable");return new Set(x.uploads);}; export const selectedReviewMedia=(ids,sources,uploads)=>ids.every(id=>sources.includes(id)||uploads.has(id))?[...new Set(ids)]:null;`,
   "owner-access": `export const requireOwnerId=(req,res)=>req.get('x-owner')?req.get('x-owner'):(res.status(401).json({error:'owner required'}),false); export const requestOwnerId=req=>req.get('x-owner');`,
   "workspace-context": `export const requestWorkspaceId=req=>req.get('x-workspace'); export const requireWorkspace=(req,res,next)=>req.get('x-workspace')?next():res.status(401).json({error:'workspace required'});`,
-  "whatsapp-product-extraction": `const x=globalThis.__productRouteFixture; export const queueUnprocessedWhatsAppProductMessages=async(w,id)=>{x.queue.push({w,id}); if(x.queueError)throw Error(x.queueError); return 1;}; export const whatsappProductBundleMemberIds=async(w,id)=>{x.lookups.push({w,id}); return x.bundle;};`,
+  "whatsapp-product-extraction": `const x=globalThis.__productRouteFixture; export const queueUnprocessedWhatsAppProductMessages=async(w,id,_intent,onGroups)=>{x.queue.push({w,id}); if(x.queueError)throw Error(x.queueError); onGroups?.([id[0]]); return 1;}; export const whatsappProductBundleMemberIds=async(w,id)=>{x.lookups.push({w,id}); return x.bundle;};`,
   "whatsapp-product-group-request": `const x=globalThis.__productRouteFixture; export const requestWhatsAppProductGroupReview=async(w,ids)=>{x.requests.push({w,ids}); return x.requestResult;};`,
-  "whatsapp-product-group-reopen": `export const GROUP_REOPEN_MEMBER_LIMIT=50;`,
+  "whatsapp-product-group-reopen": `export const GROUP_REOPEN_MEMBER_LIMIT=50; export const ACTIVE_GROUP_REPROCESS_STATUSES=["pending","processing","waiting_media","waiting_association"];`,
   "extraction-quota-policy": `export const QUOTA_EXHAUSTED_REASON_PREFIX='quota'; export const estimateExtractionQuota=()=>null;`,
   "subscriptions": `export const getSubscriptionOverview=async()=>{throw Error('skip quota')};`,
   "product-utils": `export const normalizedProductName=x=>x;`,
@@ -125,6 +125,7 @@ test("manual queue API validates inputs and reports group conflicts", async () =
     response = await post(`${url}/social/products/extract-whatsapp`, { messageIds: [" a ", "a", "b"] });
     assert.equal(response.status, 202);
     assert.deepEqual(fixture.queue.at(-1), { w: "ws", id: ["a", "b"] });
+    assert.deepEqual((await response.json()).groupSourceMessageIds, ["a"]);
     for (const invalid of [{ messageIds: [] }, { messageIds: [" "] }, { messageIds: ["a"], messageId: "a" }, { messageIds: Array(201).fill("a") }]) {
       const before = fixture.queue.length;
       response = await post(`${url}/social/products/extract-whatsapp`, invalid);
@@ -168,11 +169,17 @@ test("reprocess API uses current confirmed members, scopes reads and rejects act
     fixture.bundle = { memberIds: ["caption", "new-photo"], conflict: false };
     fixture.requestResult = { reopened: 0, deferred: 0, created: 0, rulesetVersion: "v2" };
     response = await post(`${url}/social/products/whatsapp-extractions/suggestion/reprocess`, {});
-    assert.equal(response.status, 409, "a concurrent or waiting request must not falsely report queued");
+    assert.equal(response.status, 409);
+    assert.equal((await response.json()).code, "WHATSAPP_REPROCESS_NO_ELIGIBLE_SOURCES");
+    fixture.requestResult.activeStatus = "waiting_media";
+    response = await post(`${url}/social/products/whatsapp-extractions/suggestion/reprocess`, {});
+    assert.equal(response.status, 409);
+    assert.equal((await response.json()).status, "waiting_media");
     fixture.requests = [];
     fixture.rows.whatsappProductExtractionJobs = [{ workspaceId: "ws", messageId: "new-photo", status: "processing" }];
     response = await post(`${url}/social/products/whatsapp-extractions/suggestion/reprocess`, {});
     assert.equal(response.status, 409); assert.equal(fixture.requests.length, 0);
+    assert.equal((await response.json()).code, "WHATSAPP_REPROCESS_ALREADY_ACTIVE");
     response = await post(`${url}/social/products/whatsapp-extractions/suggestion/reprocess`, {}, { "x-writer": "" });
     assert.equal(response.status, 403);
   });

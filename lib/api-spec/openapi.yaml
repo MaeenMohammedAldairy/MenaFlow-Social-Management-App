@@ -7268,6 +7268,11 @@ components:
       properties:
         queuedMessages:
           type: integer
+        groupSourceMessageIds:
+          type: array
+          description: One selected source message per confirmed group in a manual batch, including groups already queued.
+          items:
+            type: string
         quota:
           $ref: "#/components/schemas/ExtractionQuotaEstimate"
       required: [queuedMessages]

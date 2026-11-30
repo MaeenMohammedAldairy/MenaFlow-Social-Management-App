@@ -386,3 +386,12 @@ test("messages with nothing readable are counted and explained", () => {
   );
   assert.ok(serverRoute.includes('eq(whatsappProductExtractionJobs.lastError, "PRODUCT_TEXT_REQUIRED")'));
 });
+
+
+test("source-linked results stay in a separate section with explicit review", () => {
+  assert.ok(mobileScreen.includes("نتائج الرسالة المحددة"));
+  assert.match(mobileScreen, /expanded \? renderExtractionCard\(suggestion, false\) : null/);
+  assert.match(mobileScreen, /extractionSuggestions\.map\(\(suggestion\) => \{/);
+  assert.ok(mobileScreen.includes("<ProductReviewSummaryCard"));
+  assert.doesNotMatch(mobileScreen, /autoOpenedTargetSuggestionRef|extractionsForDisplay/);
+});

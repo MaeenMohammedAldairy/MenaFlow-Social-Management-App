@@ -46,7 +46,11 @@ const REOPENABLE_STATUSES = [
   "failed",
 ] as const;
 
+export const ACTIVE_GROUP_REPROCESS_STATUSES = ["pending", "processing", "waiting_media", "waiting_association"] as const;
+type ActiveGroupReprocessStatus = (typeof ACTIVE_GROUP_REPROCESS_STATUSES)[number];
+
 export type GroupReopenResult = {
+  activeStatus?: ActiveGroupReprocessStatus;
   /** Jobs moved back to `pending` with a new version. */
   reopened: number;
   /** Running jobs that recorded a request to rerun after the current claim. */
@@ -230,10 +234,11 @@ export async function reopenWhatsAppProductExtractionGroup(input: {
       .for("update");
     const version = Math.max(reachedVersion, ...jobs.map((job) => groupVersionFrom(job.rulesetVersion))) + 1;
     const rulesetVersion = `v${version}`;
-    if (input.skipActive && jobs.some((job) =>
-      ["pending", "processing", "waiting_media", "waiting_association"].includes(job.status),
-    )) {
-      return { reopened: 0, deferred: 0, rulesetVersion, skippedActive: true };
+    const activeStatus = input.skipActive
+      ? ACTIVE_GROUP_REPROCESS_STATUSES.find((status) => jobs.some((job) => job.status === status))
+      : undefined;
+    if (activeStatus) {
+      return { reopened: 0, deferred: 0, rulesetVersion, activeStatus };
     }
     let reopened = 0;
     let deferred = 0;
@@ -259,11 +264,11 @@ export async function reopenWhatsAppProductExtractionGroup(input: {
       if (running) deferred += 1;
       else reopened += 1;
     }
-    return { reopened, deferred, rulesetVersion, skippedActive: false };
+    return { reopened, deferred, rulesetVersion, activeStatus: undefined };
   });
   const { reopened, deferred, rulesetVersion } = scheduled;
-  if (scheduled.skippedActive) {
-    return { reopened: 0, deferred: 0, created: 0, rulesetVersion };
+  if (scheduled.activeStatus) {
+    return { reopened: 0, deferred: 0, created: 0, rulesetVersion, activeStatus: scheduled.activeStatus };
   }
 
   let created = 0;
