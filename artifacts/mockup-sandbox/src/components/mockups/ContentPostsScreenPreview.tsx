@@ -135,7 +135,7 @@ function StatusChip({
         color: tone.fg,
         borderRadius: 999,
         padding: size === "sm" ? "3px 9px" : "5px 12px",
-        fontSize: size === "sm" ? 11 : 12.5,
+        fontSize: size === "sm" ? 12 : 13,
         fontWeight: 700,
         whiteSpace: "nowrap",
       }}
@@ -176,10 +176,11 @@ function IconButton({
       onClick={onClick}
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => setHover(false)}
+      className="mf-tap"
       style={{
-        width: 38,
-        height: 38,
-        borderRadius: 11,
+        width: 44,
+        height: 44,
+        borderRadius: 12,
         display: "inline-flex",
         alignItems: "center",
         justifyContent: "center",
@@ -221,14 +222,16 @@ function CardMedia({
 
   if (post.missing === "media") {
     return (
-      <button
-        type="button"
-        onClick={onOpen}
-        style={{
-          width: "100%",
-          height: 120,
-          borderRadius: 14,
-          border: `1.5px dashed ${colors.warning}`,
+    <button
+      type="button"
+      aria-label="لا توجد وسائط — أضف صورة أو فيديو"
+      onClick={onOpen}
+      className="mf-tap"
+      style={{
+        width: "100%",
+        height: 120,
+        borderRadius: 14,
+        border: `1.5px dashed ${colors.warning}`,
           background: colors.warningSoft,
           color: colors.warning,
           display: "flex",
@@ -251,9 +254,11 @@ function CardMedia({
   return (
     <button
       type="button"
+      aria-label="فتح معاينة المنشور على المنصات"
       onClick={onOpen}
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => setHover(false)}
+      className="mf-tap"
       style={{
         position: "relative",
         width: "100%",
@@ -270,6 +275,8 @@ function CardMedia({
         <img
           src={mediaUrl(first.url)}
           alt=""
+          loading="lazy"
+          decoding="async"
           style={{
             width: "100%",
             height: "100%",
@@ -325,7 +332,9 @@ function CardMedia({
         </span>
       )}
 
-      {post.status === "published" && post.metrics && (
+      {post.status === "published" &&
+        post.metrics &&
+        post.metrics.likes + post.metrics.comments + post.metrics.shares > 0 && (
         <span
           style={{
             position: "absolute",
@@ -382,9 +391,13 @@ function ChannelRow({ post, colors }: { post: DemoPost; colors: (typeof MENA_COL
               ? "فشل"
               : state === "pending"
                 ? "جارٍ"
-                : post.status === "scheduled"
-                  ? "مجدول"
-                  : "بانتظار النشر";
+                : post.status === "draft"
+                  ? "مسودة"
+                  : post.status === "approved"
+                    ? "معتمد"
+                    : post.status === "scheduled"
+                      ? "مجدول"
+                      : "بانتظار النشر";
         return (
           <span
             key={channel}
@@ -394,9 +407,9 @@ function ChannelRow({ post, colors }: { post: DemoPost; colors: (typeof MENA_COL
               gap: 5,
               background: tone.bg,
               color: tone.fg,
-              borderRadius: 9,
+              borderRadius: 10,
               padding: "4px 8px",
-              fontSize: 11,
+              fontSize: 12,
               fontWeight: 700,
             }}
           >
@@ -574,7 +587,7 @@ function ProposedPostCard({
               display: "flex",
               alignItems: "center",
               gap: 6,
-              fontSize: 11.5,
+              fontSize: 12,
               color: colors.mutedForeground,
               borderTop: `1px solid ${colors.border}`,
               paddingTop: 8,
@@ -597,15 +610,16 @@ function ProposedPostCard({
               <button
                 type="button"
                 onClick={onPrimary}
+                className="mf-tap"
                 style={{
                   flex: 1,
-                  minHeight: 42,
+                  minHeight: 44,
                   borderRadius: 12,
                   border: "none",
                   background: colors.primary,
                   color: colors.primaryForeground,
                   fontFamily: "inherit",
-                  fontSize: 13.5,
+                  fontSize: 14,
                   fontWeight: 800,
                   display: "inline-flex",
                   alignItems: "center",
@@ -634,7 +648,7 @@ function ProposedPostCard({
               <div
                 style={{
                   flex: 1,
-                  minHeight: 42,
+                  minHeight: 44,
                   borderRadius: 12,
                   background: colors.blueSoft,
                   color: colors.blue,
@@ -712,6 +726,8 @@ function CurrentPostCard({
                 key={i}
                 src={mediaUrl(m.url)}
                 alt=""
+                loading="lazy"
+                decoding="async"
                 style={{ width: 96, height: 90, borderRadius: 10, objectFit: "cover" }}
               />
             ) : (
@@ -893,9 +909,10 @@ function PreviewSheet({
               type="button"
               aria-label="إغلاق المعاينة"
               onClick={onClose}
+              className="mf-tap"
               style={{
-                width: 34,
-                height: 34,
+                width: 44,
+                height: 44,
                 borderRadius: 999,
                 border: `1px solid ${colors.border}`,
                 background: colors.card,
@@ -917,17 +934,18 @@ function PreviewSheet({
                   key={c}
                   type="button"
                   onClick={() => setTab(c)}
+                  className="mf-tap"
                   style={{
-                    minHeight: 40,
+                    minHeight: 44,
                     display: "inline-flex",
                     alignItems: "center",
                     gap: 6,
-                    borderRadius: 11,
+                    borderRadius: 12,
                     border: `1px solid ${tab === c ? CHANNEL_COLOR[c] : colors.border}`,
                     background: tab === c ? `${CHANNEL_COLOR[c]}18` : colors.card,
                     color: tab === c ? CHANNEL_COLOR[c] : colors.mutedForeground,
                     fontFamily: "inherit",
-                    fontSize: 12.5,
+                    fontSize: 13,
                     fontWeight: 800,
                     padding: "0 13px",
                     cursor: "pointer",
@@ -976,7 +994,7 @@ function PreviewSheet({
                       ? "متجر MenaFlow"
                       : "قناة متجر MenaFlow"}
                 </div>
-                <div style={{ fontSize: 11, color: colors.mutedForeground, display: "flex", gap: 5, justifyContent: "flex-end" }}>
+                <div style={{ fontSize: 12, color: colors.mutedForeground, display: "flex", gap: 5, justifyContent: "flex-end" }}>
                   {post.status === "scheduled" ? (
                     <>
                       <CalendarClock size={11} /> يُنشر {post.scheduledFor}
@@ -998,7 +1016,7 @@ function PreviewSheet({
 
             {post.media[0] &&
               (post.media[0].type === "image" ? (
-                <img src={mediaUrl(post.media[0].url)} alt="" style={{ width: "100%", maxHeight: 280, objectFit: "cover", display: "block" }} />
+                <img src={mediaUrl(post.media[0].url)} alt="" loading="lazy" decoding="async" style={{ width: "100%", maxHeight: 280, objectFit: "cover", display: "block" }} />
               ) : (
                 <div
                   style={{
@@ -1025,25 +1043,34 @@ function PreviewSheet({
                   <span style={{ flex: 1 }} />
                   <Bookmark size={20} />
                 </div>
-                <div style={{ fontSize: 12.5, fontWeight: 800, color: colors.foreground, textAlign: "right" }}>
-                  ٢٤٨ إعجاباً
+                <div style={{ fontSize: 13, fontWeight: 800, color: colors.foreground, textAlign: "right" }}>
+                  {(post.metrics?.likes ?? 0) > 0
+                    ? `${formatCount(post.metrics!.likes)} إعجاباً`
+                    : "كن أول من يعجب بهذه المنشورة 🤍"}
                 </div>
-                <div style={{ fontSize: 12, color: colors.foreground, textAlign: "right" }}>
+                <div style={{ fontSize: 12.5, color: colors.foreground, textAlign: "right" }}>
                   <strong>menaflow.store</strong> {post.body.split("\n")[0]}…
                 </div>
-                <div style={{ fontSize: 11.5, color: colors.mutedForeground, textAlign: "right" }}>
-                  عرض كل التعليقات الـ ١٩
-                </div>
+                {(post.metrics?.comments ?? 0) > 0 ? (
+                  <div style={{ fontSize: 12, color: colors.mutedForeground, textAlign: "right" }}>
+                    عرض كل التعليقات الـ {post.metrics!.comments}
+                  </div>
+                ) : null}
               </div>
             ) : tab === "facebook" ? (
               <div style={{ padding: "10px 13px", display: "flex", flexDirection: "column", gap: 8 }}>
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", color: colors.mutedForeground, fontSize: 11.5 }}>
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", color: colors.mutedForeground, fontSize: 12 }}>
                   <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
-                    <span style={{ background: colors.blueSoft, borderRadius: 999, padding: "2px 7px", color: colors.blue, fontWeight: 700 }}>
-                      👍 ❤️ ٢٤٨
-                    </span>
+                    {(post.metrics?.likes ?? 0) > 0 && (
+                      <span style={{ background: colors.blueSoft, borderRadius: 999, padding: "2px 7px", color: colors.blue, fontWeight: 700 }}>
+                        👍 ❤️ {formatCount(post.metrics!.likes)}
+                      </span>
+                    )}
                   </span>
-                  <span>١٩ تعليقاً · ١٢ مشاركة</span>
+                  <span>
+                    {(post.metrics?.comments ?? 0) > 0 ? `${post.metrics!.comments} تعليقاً` : "لا تعليقات بعد"}
+                    {(post.metrics?.shares ?? 0) > 0 ? ` · ${post.metrics!.shares} مشاركة` : ""}
+                  </span>
                 </div>
                 <div style={{ display: "flex", borderTop: `1px solid ${colors.border}`, paddingTop: 7, justifyContent: "space-around", color: colors.mutedForeground, fontSize: 12, fontWeight: 700 }}>
                   <span style={{ display: "inline-flex", gap: 5 }}>
@@ -1059,8 +1086,8 @@ function PreviewSheet({
               </div>
             ) : (
               <div style={{ padding: "10px 13px", display: "flex", flexDirection: "column", gap: 6 }}>
-                <div style={{ fontSize: 11.5, color: colors.mutedForeground, textAlign: "right" }}>
-                  مشاهدات القناة · ١٫٢ ألف
+                <div style={{ fontSize: 12, color: colors.mutedForeground, textAlign: "right" }}>
+                  مشاهدات القناة · {formatCount(Math.max(1200, (post.metrics?.likes ?? 0) * 8))}
                 </div>
                 <div style={{ display: "flex", gap: 12, color: colors.mutedForeground }}>
                   <Heart size={17} /> <MessageCircle size={17} /> <Share2 size={17} />
@@ -1170,6 +1197,24 @@ export default function ContentPostsScreenPreview() {
     if (theme === "dark") document.documentElement.classList.add("dark");
     else document.documentElement.classList.remove("dark");
   }, [theme]);
+
+  // Close the preview sheet with Escape (keyboard accessibility).
+  useEffect(() => {
+    if (!previewId) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setPreviewId(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [previewId]);
+
+  // Clear pending timers on unmount.
+  useEffect(
+    () => () => {
+      if (toastTimer.current) window.clearTimeout(toastTimer.current);
+    },
+    [],
+  );
 
   const counts = useMemo(() => {
     const c: Record<TabId, number> = { action: 0, scheduled: 0, ready: 0, published: 0, all: posts.length };
@@ -1408,9 +1453,10 @@ export default function ContentPostsScreenPreview() {
         <button
           type="button"
           onClick={() => showToast({ message: "فتح شاشة إنشاء منشور جديد…", tone: "info" })}
+          className="mf-tap"
           style={{
             marginTop: 8,
-            minHeight: 42,
+            minHeight: 44,
             borderRadius: 12,
             border: "none",
             background: colors.primary,
@@ -1438,7 +1484,20 @@ export default function ContentPostsScreenPreview() {
       <style>{`@keyframes mf-spin { to { transform: rotate(360deg); } }
         .spin { animation: mf-spin 1s linear infinite; }
         ::-webkit-scrollbar { width: 8px; height: 8px; }
-        ::-webkit-scrollbar-thumb { background: ${colors.border}; border-radius: 8px; }`}</style>
+        ::-webkit-scrollbar-thumb { background: ${colors.border}; border-radius: 8px; }
+        button:focus-visible, a:focus-visible, input:focus-visible {
+          outline: 2px solid ${colors.primary};
+          outline-offset: 2px;
+        }
+        .mf-tap { transition: filter .15s ease, transform .1s ease, background .15s ease, border-color .15s ease; }
+        .mf-tap:hover { filter: brightness(1.06); }
+        .mf-tap:active { transform: scale(.97); }
+        .mf-search::placeholder { color: ${colors.mutedForeground}; opacity: 1; }
+        @media (prefers-reduced-motion: reduce) {
+          .spin { animation: none; }
+          .mf-tap { transition: none; }
+          .mf-tap:active { transform: none; }
+        }`}</style>
 
       {/* Stage header */}
       <header
@@ -1483,9 +1542,10 @@ export default function ContentPostsScreenPreview() {
               key={v.id}
               type="button"
               onClick={() => setView(v.id)}
+              className="mf-tap"
               style={{
-                minHeight: 38,
-                borderRadius: 10,
+                minHeight: 44,
+                borderRadius: 12,
                 border: "none",
                 background: view === v.id ? colors.primary : "transparent",
                 color: view === v.id ? colors.primaryForeground : colors.secondaryForeground,
@@ -1506,9 +1566,10 @@ export default function ContentPostsScreenPreview() {
           type="button"
           aria-label="تبديل المظهر"
           onClick={() => setTheme(theme === "light" ? "dark" : "light")}
+          className="mf-tap"
           style={{
-            width: 42,
-            height: 42,
+            width: 44,
+            height: 44,
             borderRadius: 12,
             border: `1px solid ${colors.border}`,
             background: colors.card,
@@ -1539,9 +1600,8 @@ export default function ContentPostsScreenPreview() {
           style={{
             width: 430,
             maxWidth: "100%",
-            height: 880,
-            maxHeight: "calc(100vh - 150px)",
-            minHeight: 640,
+            height: "min(880px, calc(100vh - 150px))",
+            minHeight: 560,
             background: colors.background,
             borderRadius: 34,
             border: `9px solid ${theme === "light" ? "#12222E" : "#050B12"}`,
@@ -1571,9 +1631,10 @@ export default function ContentPostsScreenPreview() {
                 <button
                   type="button"
                   onClick={exitSelection}
+                  className="mf-tap"
                   style={{
-                    minHeight: 38,
-                    borderRadius: 11,
+                    minHeight: 44,
+                    borderRadius: 12,
                     border: `1px solid ${colors.border}`,
                     background: colors.card,
                     color: colors.foreground,
@@ -1611,7 +1672,8 @@ export default function ContentPostsScreenPreview() {
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   placeholder="ابحث في المنشورات…"
-                  autoFocus
+                  aria-label="ابحث في المنشورات"
+                  className="mf-search"
                   style={{
                     flex: 1,
                     border: "none",
@@ -1657,16 +1719,17 @@ export default function ContentPostsScreenPreview() {
                   <button
                     type="button"
                     onClick={() => setTab("action")}
+                    className="mf-tap"
                     style={{
                       flex: 1,
                       minWidth: 108,
-                      minHeight: 40,
-                      borderRadius: 11,
+                      minHeight: 44,
+                      borderRadius: 12,
                       border: `1px solid ${colors.warning}`,
                       background: colors.warningSoft,
                       color: colors.warning,
                       fontFamily: "inherit",
-                      fontSize: 11.5,
+                      fontSize: 12.5,
                       fontWeight: 800,
                       cursor: "pointer",
                       display: "inline-flex",
@@ -1675,21 +1738,22 @@ export default function ContentPostsScreenPreview() {
                       gap: 5,
                     }}
                   >
-                    <AlertCircle size={13} /> {urgent.review} بانتظار المراجعة
+                    <AlertCircle size={14} /> {urgent.review} بانتظار المراجعة
                   </button>
                   <button
                     type="button"
                     onClick={() => setTab("action")}
+                    className="mf-tap"
                     style={{
                       flex: 1,
                       minWidth: 108,
-                      minHeight: 40,
-                      borderRadius: 11,
+                      minHeight: 44,
+                      borderRadius: 12,
                       border: `1px solid ${colors.destructive}`,
                       background: colors.destructiveSoft,
                       color: colors.destructive,
                       fontFamily: "inherit",
-                      fontSize: 11.5,
+                      fontSize: 12.5,
                       fontWeight: 800,
                       cursor: "pointer",
                       display: "inline-flex",
@@ -1698,21 +1762,22 @@ export default function ContentPostsScreenPreview() {
                       gap: 5,
                     }}
                   >
-                    <RefreshCw size={13} /> {urgent.failed} فشل النشر
+                    <RefreshCw size={14} /> {urgent.failed} فشل النشر
                   </button>
                   <button
                     type="button"
                     onClick={() => setTab("scheduled")}
+                    className="mf-tap"
                     style={{
                       flex: 1,
                       minWidth: 108,
-                      minHeight: 40,
-                      borderRadius: 11,
+                      minHeight: 44,
+                      borderRadius: 12,
                       border: `1px solid ${colors.blue}`,
                       background: colors.blueSoft,
                       color: colors.blue,
                       fontFamily: "inherit",
-                      fontSize: 11.5,
+                      fontSize: 12.5,
                       fontWeight: 800,
                       cursor: "pointer",
                       display: "inline-flex",
@@ -1721,7 +1786,7 @@ export default function ContentPostsScreenPreview() {
                       gap: 5,
                     }}
                   >
-                    <CalendarClock size={13} /> {urgent.today} مجدولة
+                    <CalendarClock size={14} /> {urgent.today} مجدولة
                   </button>
                 </div>
               </div>
@@ -1746,14 +1811,15 @@ export default function ContentPostsScreenPreview() {
                   key={t.id}
                   type="button"
                   onClick={() => setTab(t.id)}
+                  className="mf-tap"
                   style={{
-                    minHeight: 40,
+                    minHeight: 44,
                     borderRadius: 12,
                     border: active ? "none" : `1px solid ${colors.border}`,
                     background: active ? colors.primary : colors.card,
                     color: active ? colors.primaryForeground : colors.mutedForeground,
                     fontFamily: "inherit",
-                    fontSize: 12.5,
+                    fontSize: 13,
                     fontWeight: 800,
                     padding: "0 13px",
                     cursor: "pointer",
@@ -1771,11 +1837,11 @@ export default function ContentPostsScreenPreview() {
                           ? colors.destructive
                           : active
                             ? "rgba(255,255,255,.22)"
-                            : colors.muted,
-                      color: urgentTab && !active ? "#fff" : active ? colors.primaryForeground : colors.mutedForeground,
+                            : colors.secondary,
+                      color: urgentTab && !active ? "#fff" : active ? colors.primaryForeground : colors.secondaryForeground,
                       borderRadius: 999,
-                      padding: "1px 7px",
-                      fontSize: 10.5,
+                      padding: "1px 8px",
+                      fontSize: 11.5,
                       fontWeight: 800,
                     }}
                   >
@@ -1802,14 +1868,15 @@ export default function ContentPostsScreenPreview() {
                   key={c.id}
                   type="button"
                   onClick={() => setPlatformFilter(c.id)}
+                  className="mf-tap"
                   style={{
-                    minHeight: 36,
+                    minHeight: 44,
                     borderRadius: 999,
                     border: active ? `1.5px solid ${colors.primary}` : `1px solid ${colors.border}`,
                     background: active ? colors.accent : colors.card,
                     color: active ? colors.accentForeground : colors.mutedForeground,
                     fontFamily: "inherit",
-                    fontSize: 11.5,
+                    fontSize: 12.5,
                     fontWeight: 800,
                     padding: "0 12px",
                     cursor: "pointer",
@@ -1827,14 +1894,15 @@ export default function ContentPostsScreenPreview() {
             <button
               type="button"
               onClick={() => setSort(sort === "priority" ? "newest" : "priority")}
+              className="mf-tap"
               style={{
-                minHeight: 36,
+                minHeight: 44,
                 borderRadius: 999,
                 border: `1px solid ${colors.border}`,
                 background: colors.card,
                 color: colors.mutedForeground,
                 fontFamily: "inherit",
-                fontSize: 11.5,
+                fontSize: 12.5,
                 fontWeight: 800,
                 padding: "0 12px",
                 cursor: "pointer",
@@ -1914,6 +1982,7 @@ export default function ContentPostsScreenPreview() {
               type="button"
               onClick={() => showToast({ message: "فتح شاشة إنشاء منشور جديد…", tone: "info" })}
               aria-label="منشور جديد"
+              className="mf-tap"
               style={{
                 position: "absolute",
                 bottom: 24,
@@ -1962,9 +2031,10 @@ export default function ContentPostsScreenPreview() {
                 type="button"
                 disabled={selected.size === 0}
                 onClick={() => bulkAction("approve")}
+                className="mf-tap"
                 style={{
                   flex: 1,
-                  minHeight: 42,
+                  minHeight: 44,
                   borderRadius: 12,
                   border: "none",
                   background: selected.size ? colors.accent : colors.disabled,
@@ -1981,9 +2051,10 @@ export default function ContentPostsScreenPreview() {
                 type="button"
                 disabled={selected.size === 0}
                 onClick={() => bulkAction("publish")}
+                className="mf-tap"
                 style={{
                   flex: 1,
-                  minHeight: 42,
+                  minHeight: 44,
                   borderRadius: 12,
                   border: "none",
                   background: selected.size ? colors.primary : colors.disabled,
@@ -2000,9 +2071,10 @@ export default function ContentPostsScreenPreview() {
                 type="button"
                 disabled={selected.size === 0}
                 onClick={() => bulkAction("delete")}
+                className="mf-tap"
                 style={{
                   flex: 1,
-                  minHeight: 42,
+                  minHeight: 44,
                   borderRadius: 12,
                   border: `1px solid ${colors.destructive}`,
                   background: "transparent",
@@ -2021,6 +2093,8 @@ export default function ContentPostsScreenPreview() {
           {/* Toast */}
           {toast && (
             <div
+              role="status"
+              aria-live="polite"
               style={{
                 position: "absolute",
                 bottom: selectionMode ? 86 : 90,
@@ -2151,7 +2225,7 @@ export default function ContentPostsScreenPreview() {
                   </div>
                   <div>
                     <div style={{ fontSize: 12.5, fontWeight: 800, color: colors.foreground }}>{n.title}</div>
-                    <div style={{ fontSize: 11.5, lineHeight: 1.75, color: colors.mutedForeground }}>{n.body}</div>
+                    <div style={{ fontSize: 12, lineHeight: 1.75, color: colors.mutedForeground }}>{n.body}</div>
                   </div>
                 </div>
               ))}
