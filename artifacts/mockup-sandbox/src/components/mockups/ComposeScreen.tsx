@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
+import { BrandMark, PlatformIcon, useFocusTrap } from "./_brand";
 import {
   CalendarDays,
   Check,
@@ -134,40 +135,19 @@ function previewUrl(name: string): string {
   return `${base}preview/${name}`;
 }
 
-function FacebookIcon({ size = 15 }: { size?: number }) {
+function PlatformMark({ platform, size = 16 }: { platform: Platform; size?: number }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-      <path d="M13.5 21.5v-7.2h2.5l.4-3h-2.9V9.4c0-.9.3-1.5 1.6-1.5h1.4V5.2c-.3 0-1.1-.1-2-.1-2.1 0-3.5 1.3-3.5 3.6v2.6H7.5v3H10v7.2h3.5Z" />
-    </svg>
-  );
-}
-
-function InstagramIcon({ size = 15 }: { size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <rect x="3.5" y="3.5" width="17" height="17" rx="5" stroke="currentColor" strokeWidth="2" />
-      <circle cx="12" cy="12" r="3.8" stroke="currentColor" strokeWidth="2" />
-      <circle cx="16.9" cy="7.1" r="1.4" fill="currentColor" />
-    </svg>
-  );
-}
-
-function PlatformMark({ platform, size = 15 }: { platform: Platform; size?: number }) {
-  const color = platform === "facebook" ? "var(--mf-fb)" : "var(--mf-ig)";
-  const label = platform === "facebook" ? "فيسبوك" : "إنستغرام";
-  return (
-    <span
-      title={label}
-      style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", color, lineHeight: 0 }}
-    >
-      {platform === "facebook" ? <FacebookIcon size={size} /> : <InstagramIcon size={size} />}
+    <span style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", lineHeight: 0 }}>
+      <PlatformIcon platform={platform} size={size} />
     </span>
   );
 }
 
 function Sheet({ children, onClose, labelledBy }: { children: ReactNode; onClose: () => void; labelledBy?: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useFocusTrap(ref);
   return (
-    <div className="absolute inset-0 z-[60] flex items-end justify-center" role="dialog" aria-modal="true" aria-labelledby={labelledBy}>
+    <div ref={ref} className="absolute inset-0 z-[60] flex items-end justify-center" role="dialog" aria-modal="true" aria-labelledby={labelledBy}>
       <div className="absolute inset-0 mf-fade" style={{ background: "rgba(4,12,20,.55)" }} onClick={onClose} />
       <div
         className="mf-sheet relative max-h-[90%] w-full overflow-y-auto rounded-t-[26px] px-5 pb-6 pt-3"
@@ -181,8 +161,10 @@ function Sheet({ children, onClose, labelledBy }: { children: ReactNode; onClose
 }
 
 function Dialog({ children, onClose, labelledBy }: { children: ReactNode; onClose: () => void; labelledBy?: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useFocusTrap(ref);
   return (
-    <div className="absolute inset-0 z-[70] flex items-center justify-center p-6" role="dialog" aria-modal="true" aria-labelledby={labelledBy}>
+    <div ref={ref} className="absolute inset-0 z-[70] flex items-center justify-center p-6" role="dialog" aria-modal="true" aria-labelledby={labelledBy}>
       <div className="absolute inset-0 mf-fade" style={{ background: "rgba(4,12,20,.55)" }} onClick={onClose} />
       <div
         className="mf-pop relative w-full max-w-[340px] rounded-[22px] border p-5"
@@ -285,8 +267,8 @@ export function Preview() {
     window.setTimeout(() => {
       const clean = body.trim();
       setAiVariants([
-        `${clean}\n\nللطلب والاستفسار راسلونا على الخاص 📩`,
-        `🔥 عرض خاص 🔥\n${clean}\nالكمية محدودة — احجز الآن!`,
+        `${clean}\n\nللطلب والاستفسار راسلونا على الخاص`,
+        `عرض خاص لفترة محدودة\n${clean}\nالكمية محدودة — اطلب الآن`,
       ]);
       setAiThinking(false);
     }, 1200);
@@ -340,7 +322,7 @@ export function Preview() {
   const checks = [
     { ok: body.trim().length >= 10, label: body.trim().length >= 10 ? `النص جاهز (${body.trim().length} حرف)` : "النص قصير جداً" },
     { ok: media.length > 0, label: media.length > 0 ? `الوسائط مرفقة (${media.length})` : "بلا صورة — التفاعل سيكون أضعف" },
-    { ok: platforms.length > 0, label: platforms.length > 0 ? `الحسابات مربوطة: ${platformNames}` : "اختر منصة للنشر" },
+    { ok: platforms.length > 0, label: platforms.length > 0 ? `الحسابات متصلة: ${platformNames}` : "اختر منصة للنشر" },
     { ok: body.length <= 2200, label: body.length <= 2200 ? "ضمن حد إنستغرام (2200 حرف)" : "تجاوز حد إنستغرام — اختصره" },
   ];
   const allOk = checks.every((c) => c.ok);
@@ -364,6 +346,7 @@ export function Preview() {
         .mf-noscroll { scrollbar-width: none; }
         .mf-thinscroll::-webkit-scrollbar { width: 5px; height: 5px; }
         .mf-thinscroll::-webkit-scrollbar-thumb { background: var(--mf-border); border-radius: 99px; }
+        @media (prefers-reduced-motion: reduce) { .mf-sheet, .mf-pop, .mf-fade, .mf-card-in, .mf-pulse-dot { animation: none !important; } }
       `}</style>
 
       <div className="mx-auto flex min-h-screen w-full max-w-[1180px] items-stretch justify-center gap-6 px-3 py-4 lg:py-8">
@@ -375,7 +358,8 @@ export function Preview() {
           {done ? (
             /* ================= Success ================= */
             <div className="mf-pop flex flex-1 flex-col items-center justify-center px-8 text-center">
-              <span className="flex h-20 w-20 items-center justify-center rounded-full" style={{ background: "var(--mf-accent)", color: "var(--mf-primary)" }}>
+              <BrandMark height={24} />
+              <span className="mt-4 flex h-20 w-20 items-center justify-center rounded-full" style={{ background: "var(--mf-accent)", color: "var(--mf-primary)" }}>
                 <CircleCheck size={40} />
               </span>
               <h2 className="mt-4 text-[20px] font-extrabold">
@@ -389,7 +373,7 @@ export function Preview() {
                 {done.mode === "draft" && "ستجدها في المسودات وقائمة الانتباه بشاشة اليوم."}
               </p>
               {cover && (
-                <img src={asset(cover)} alt="" className="mt-4 h-24 w-24 rounded-3xl border object-cover" style={{ borderColor: "var(--mf-border)" }} />
+                <img src={asset(cover)} alt="" loading="lazy" className="mt-4 h-24 w-24 rounded-3xl border object-cover" style={{ borderColor: "var(--mf-border)" }} />
               )}
               <div className="mt-6 flex w-full flex-col gap-2">
                 <a
@@ -490,6 +474,11 @@ export function Preview() {
                             role="tab"
                             aria-selected={active}
                             onClick={() => setSource(s.key)}
+                            onKeyDown={(e) => {
+                              if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+                              e.preventDefault();
+                              setSource(s.key === "manual" ? "whatsapp" : "manual");
+                            }}
                             className="flex h-11 flex-1 items-center justify-center gap-1.5 rounded-2xl border text-[13.5px] font-bold transition active:scale-[.98]"
                             style={{
                               background: active ? "var(--mf-accent)" : "var(--mf-card)",
@@ -520,7 +509,7 @@ export function Preview() {
                               }}
                             >
                               {w.media ? (
-                                <img src={asset(w.media)} alt="" className="h-14 w-14 shrink-0 rounded-2xl object-cover" />
+                                <img src={asset(w.media)} alt="" loading="lazy" className="h-14 w-14 shrink-0 rounded-2xl object-cover" />
                               ) : (
                                 <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl" style={{ background: "var(--mf-bg)", color: "var(--mf-muted)" }}>
                                   <MessageCircle size={20} />
@@ -528,12 +517,12 @@ export function Preview() {
                               )}
                               <span className="min-w-0 flex-1">
                                 <span className="flex items-center justify-between gap-2">
-                                  <span className="text-[12px] font-extrabold" style={{ color: "var(--mf-primary)" }}>واتساب · {w.group}</span>
+                                  <span className="flex items-center gap-1 text-[12px] font-extrabold" style={{ color: "var(--mf-primary)" }}><PlatformIcon platform="whatsapp" size={15} />واتساب · {w.group}</span>
                                   <span className="shrink-0 text-[11.5px]" style={{ color: "var(--mf-muted)" }}>{w.ago}</span>
                                 </span>
                                 <span className="mt-0.5 line-clamp-2 block text-[13px] font-semibold leading-5">{w.text}</span>
                                 <span className="mt-1 block text-[12px] font-extrabold" style={{ color: active ? "var(--mf-primary)" : "var(--mf-muted)" }}>
-                                  {active ? "✓ مُستورد — اضغط لإعادة الاستيراد" : "اضغط للاستيراد"}
+                                  {active && <Check size={13} strokeWidth={3.5} style={{ display: "inline", verticalAlign: "-2px" }} />} {active ? "مُستورد — اضغط لإعادة الاستيراد" : "اضغط للاستيراد"}
                                 </span>
                               </span>
                             </button>
@@ -606,7 +595,7 @@ export function Preview() {
                                   setAiVariants(null);
                                   pushToast("طُبقت الصياغة", "يمكنك تحريرها بحرية قبل النشر.");
                                 }}
-                                className="mt-2 flex h-9 items-center gap-1 rounded-xl px-3 text-[12.5px] font-extrabold transition active:scale-95"
+                                className="mt-2 flex h-11 items-center gap-1 rounded-xl px-3 text-[12.5px] font-extrabold transition active:scale-95"
                                 style={{ background: "var(--mf-accent)", color: "var(--mf-primary)" }}
                               >
                                 <Check size={14} strokeWidth={3} />
@@ -624,7 +613,7 @@ export function Preview() {
                               <button
                                 key={t}
                                 onClick={() => applyTag(t)}
-                                className="flex h-9 items-center rounded-full border px-3 text-[12.5px] font-bold transition active:scale-95"
+                                className="flex h-11 items-center rounded-full border px-3.5 text-[12.5px] font-bold transition active:scale-95"
                                 style={{
                                   borderColor: used ? "var(--mf-primary)" : "var(--mf-border)",
                                   background: used ? "var(--mf-accent)" : undefined,
@@ -645,7 +634,7 @@ export function Preview() {
                         <h2 className="text-[14px] font-extrabold">صور متجرك ({media.length}/4)</h2>
                         <button
                           onClick={() => pushToast("رفع صورة جديدة", "مختصر في النموذج — اختر من صور المتجر.", "info")}
-                          className="flex h-9 items-center gap-1 rounded-xl px-2 text-[12.5px] font-bold"
+                          className="flex h-11 items-center gap-1 rounded-xl px-2.5 text-[12.5px] font-bold"
                           style={{ color: "var(--mf-primary)" }}
                         >
                           <ImagePlus size={15} />
@@ -664,14 +653,14 @@ export function Preview() {
                               className="relative h-[86px] w-[86px] shrink-0 overflow-hidden rounded-2xl border-2 transition active:scale-95"
                               style={{ borderColor: on ? "var(--mf-primary)" : "transparent" }}
                             >
-                              <img src={asset(m)} alt="" className="h-full w-full object-cover" />
+                              <img src={asset(m)} alt="" loading="lazy" className="h-full w-full object-cover" />
                               {on && (
                                 <span className="absolute end-1.5 top-1.5 flex h-6 w-6 items-center justify-center rounded-full" style={{ background: "var(--mf-primary)", color: "var(--mf-primary-fg)" }}>
                                   <Check size={14} strokeWidth={3.5} />
                                 </span>
                               )}
                               {isCover && media.length > 1 && (
-                                <span className="absolute bottom-1.5 start-1.5 rounded-full px-2 py-0.5 text-[10px] font-extrabold" style={{ background: "rgba(10,22,32,.74)", color: "#fff" }}>
+                                <span className="absolute bottom-1.5 start-1.5 rounded-full px-2 py-0.5 text-[11px] font-extrabold" style={{ background: "rgba(10,22,32,.74)", color: "#fff" }}>
                                   الغلاف
                                 </span>
                               )}
@@ -707,7 +696,7 @@ export function Preview() {
                               <span className="block text-[13.5px] font-extrabold">{p === "facebook" ? "فيسبوك" : "إنستغرام"}</span>
                               <span className="flex items-center gap-1 text-[11.5px] font-bold" style={{ color: "var(--mf-primary)" }}>
                                 <span className="h-1.5 w-1.5 rounded-full" style={{ background: "var(--mf-primary)" }} />
-                                مربوط · متجر المسار
+                                {p === "facebook" ? "متصل · صفحة متجر المسار" : "متصل · matjar.almasar"}
                               </span>
                             </span>
                             <span
@@ -762,7 +751,7 @@ export function Preview() {
                           <PlatformMark platform={previewTab} size={18} />
                         </div>
                         {cover ? (
-                          <img src={asset(cover)} alt="" className="aspect-[16/10] w-full object-cover" />
+                          <img src={asset(cover)} alt="" loading="lazy" className="aspect-[16/10] w-full object-cover" />
                         ) : (
                           <div className="flex aspect-[16/10] w-full flex-col items-center justify-center gap-1.5" style={{ background: "var(--mf-bg)", color: "var(--mf-muted)" }}>
                             <ImagePlus size={26} />
@@ -875,7 +864,7 @@ export function Preview() {
                                   color: active ? "var(--mf-primary-fg)" : "var(--mf-muted)",
                                 }}
                               >
-                                <span className="text-[10.5px] font-bold">{d.day}</span>
+                                <span className="text-[11px] font-bold">{d.day}</span>
                                 <span className="text-[15px] font-extrabold">{d.num}</span>
                               </button>
                             );
@@ -903,7 +892,7 @@ export function Preview() {
                                 {t}
                                 {t === BEST_TIME && (
                                   <span
-                                    className="flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-extrabold"
+                                    className="flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[11px] font-extrabold"
                                     style={{ background: active ? "rgba(255,255,255,.22)" : "var(--mf-accent)", color: active ? "#fff" : "var(--mf-primary)" }}
                                   >
                                     <Zap size={9} />
@@ -1002,7 +991,7 @@ export function Preview() {
           )}
 
           {/* Toasts */}
-          <div className="pointer-events-none absolute inset-x-4 bottom-24 z-[80] flex flex-col items-center gap-2">
+          <div role="status" aria-live="polite" className="pointer-events-none absolute inset-x-4 bottom-24 z-[80] flex flex-col items-center gap-2">
             {toasts.map((t) => (
               <div key={t.id} className="mf-pop pointer-events-auto flex w-full items-start gap-2.5 rounded-2xl p-3.5 shadow-2xl" style={{ background: "#101E2A", color: "#fff" }}>
                 {t.kind === "ok" && <CircleCheck size={19} color="#35C799" style={{ flexShrink: 0, marginTop: 1 }} />}

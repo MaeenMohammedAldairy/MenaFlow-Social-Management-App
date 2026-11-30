@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
+import { BrandMark, PlatformIcon, useFocusTrap } from "./_brand";
 import {
   Bell,
   CalendarDays,
@@ -49,11 +50,11 @@ const REVIEW_QUEUE = [
   { id: "q3", src: null as string | null },
 ];
 
-const TIMELINE = [
-  { id: "t1", time: "9:00 ص", title: "عسل سدر دوعني ملكي", state: "auto" as const, detail: "نُشر تلقائياً · 96 تفاعلاً" },
-  { id: "t2", time: "1:00 م", title: "بن خولاني درجة أولى", state: "auto" as const, detail: "نُشر تلقائياً · 152 تفاعلاً" },
-  { id: "t3", time: "6:30 م", title: "تشكيلة عبايات الشتاء", state: "soon" as const, detail: "مجدول · إنستغرام" },
-  { id: "t4", time: "8:00 م", title: "عود كمبودي معتق", state: "soon" as const, detail: "مجدول · المنصتين", best: true },
+const TIMELINE: { id: string; time: string; title: string; state: "auto" | "soon"; detail: string; platforms: Platform[]; best?: boolean }[] = [
+  { id: "t1", time: "9:00 ص", title: "عسل سدر دوعني ملكي", state: "auto", detail: "نُشر تلقائياً · 96 تفاعلاً", platforms: ["facebook", "instagram"] },
+  { id: "t2", time: "1:00 م", title: "بن خولاني درجة أولى", state: "auto", detail: "نُشر تلقائياً · 152 تفاعلاً", platforms: ["instagram"] },
+  { id: "t3", time: "6:30 م", title: "تشكيلة عبايات الشتاء", state: "soon", detail: "مجدول", platforms: ["instagram"] },
+  { id: "t4", time: "8:00 م", title: "عود كمبودي معتق", state: "soon", detail: "مجدول", platforms: ["facebook", "instagram"], best: true },
 ];
 
 function themeVars(dark: boolean): Record<string, string> {
@@ -114,43 +115,15 @@ function postCount(n: number): string {
 function attentionCount(n: number): string {
   if (n === 1) return "عنصر واحد";
   if (n === 2) return "عنصران";
-  return `${n} عناصر`;
-}
-
-function FacebookIcon({ size = 15 }: { size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-      <path d="M13.5 21.5v-7.2h2.5l.4-3h-2.9V9.4c0-.9.3-1.5 1.6-1.5h1.4V5.2c-.3 0-1.1-.1-2-.1-2.1 0-3.5 1.3-3.5 3.6v2.6H7.5v3H10v7.2h3.5Z" />
-    </svg>
-  );
-}
-
-function InstagramIcon({ size = 15 }: { size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <rect x="3.5" y="3.5" width="17" height="17" rx="5" stroke="currentColor" strokeWidth="2" />
-      <circle cx="12" cy="12" r="3.8" stroke="currentColor" strokeWidth="2" />
-      <circle cx="16.9" cy="7.1" r="1.4" fill="currentColor" />
-    </svg>
-  );
-}
-
-function PlatformMark({ platform, size = 15 }: { platform: Platform; size?: number }) {
-  const color = platform === "facebook" ? "var(--mf-fb)" : "var(--mf-ig)";
-  const label = platform === "facebook" ? "فيسبوك" : "إنستغرام";
-  return (
-    <span
-      title={label}
-      style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", color, lineHeight: 0 }}
-    >
-      {platform === "facebook" ? <FacebookIcon size={size} /> : <InstagramIcon size={size} />}
-    </span>
-  );
+  if (n <= 10) return `${n} عناصر`;
+  return `${n} عنصراً`;
 }
 
 function Sheet({ children, onClose, labelledBy }: { children: ReactNode; onClose: () => void; labelledBy?: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useFocusTrap(ref);
   return (
-    <div className="absolute inset-0 z-[60] flex items-end justify-center" role="dialog" aria-modal="true" aria-labelledby={labelledBy}>
+    <div ref={ref} className="absolute inset-0 z-[60] flex items-end justify-center" role="dialog" aria-modal="true" aria-labelledby={labelledBy}>
       <div className="absolute inset-0 mf-fade" style={{ background: "rgba(4,12,20,.55)" }} onClick={onClose} />
       <div
         className="mf-sheet relative max-h-[90%] w-full overflow-y-auto rounded-t-[26px] px-5 pb-6 pt-3"
@@ -176,6 +149,7 @@ export function Preview() {
   const [notifOpen, setNotifOpen] = useState(false);
   const [demoOpen, setDemoOpen] = useState(false);
   const [storeOpen, setStoreOpen] = useState(false);
+  const [approveOpen, setApproveOpen] = useState(false);
 
   const [toasts, setToasts] = useState<Toast[]>([]);
   const toastSeq = useRef(0);
@@ -192,7 +166,8 @@ export function Preview() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
-      if (demoOpen) setDemoOpen(false);
+      if (approveOpen) setApproveOpen(false);
+      else if (demoOpen) setDemoOpen(false);
       else if (notifOpen) setNotifOpen(false);
       else if (storeOpen) setStoreOpen(false);
     };
@@ -225,6 +200,7 @@ export function Preview() {
   };
 
   const attention = (showFailure ? 1 : 0) + (reviewCount > 0 ? 1 : 0) + (draftAlive ? 1 : 0);
+  const bellCount = reviewCount + (showFailure ? 1 : 0);
 
   const hour = new Date().getHours();
   const greeting = hour < 12 ? "صباح الخير" : "مساء الخير";
@@ -246,11 +222,11 @@ export function Preview() {
 
   const fixFailure = () => {
     setShowFailure(false);
-    pushToast("تمت إعادة الربط", "صفحة فيسبوك تعمل الآن — أُعيد نشر المنشور تلقائياً.");
+    pushToast("تمت إعادة الاتصال", "صفحة فيسبوك تعمل الآن — أُعيد نشر المنشور تلقائياً.");
   };
 
   const retryFailed = () => {
-    pushToast("تعذّرت إعادة المحاولة", "ما زال ربط فيسبوك منتهياً — أعد الربط أولاً.", "err");
+    pushToast("تعذّرت إعادة المحاولة", "تعذّر التحقق من رمز الصفحة — أعد ربط الحساب أولاً.", "err");
   };
 
   const completeDraft = () => {
@@ -284,6 +260,7 @@ export function Preview() {
         .mf-noscroll { scrollbar-width: none; }
         .mf-thinscroll::-webkit-scrollbar { width: 5px; height: 5px; }
         .mf-thinscroll::-webkit-scrollbar-thumb { background: var(--mf-border); border-radius: 99px; }
+        @media (prefers-reduced-motion: reduce) { .mf-sheet, .mf-pop, .mf-fade, .mf-card-in, .mf-pulse-dot { animation: none !important; } }
       `}</style>
 
       <div className="mx-auto flex min-h-screen w-full max-w-[1180px] items-stretch justify-center gap-6 px-3 py-4 lg:py-8">
@@ -297,7 +274,8 @@ export function Preview() {
             <div className="px-4 pb-2 pt-4">
               <div className="flex items-center justify-between gap-2">
                 <div className="min-w-0">
-                  <h1 className="text-[22px] font-extrabold leading-tight">{greeting} 👋</h1>
+                  <BrandMark height={22} />
+                  <h1 className="mt-1 text-[22px] font-extrabold leading-tight">{greeting}</h1>
                   <p className="text-[12.5px]" style={{ color: "var(--mf-muted)" }}>{todayLabel}</p>
                 </div>
                 <div className="flex shrink-0 items-center gap-1.5">
@@ -318,15 +296,15 @@ export function Preview() {
                     <FlaskConical size={18} />
                   </button>
                   <button
-                    aria-label="الإشعارات"
+                    aria-label={bellCount > 0 ? `الإشعارات: ${bellCount} تحتاج إلى إجراء` : "الإشعارات"}
                     onClick={() => setNotifOpen(true)}
                     className="relative flex h-10 w-10 items-center justify-center rounded-xl transition active:scale-95"
                     style={iconBtn}
                   >
                     <Bell size={18} />
-                    {attention > 0 && (
+                    {bellCount > 0 && (
                       <span className="absolute end-2 top-2 flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-bold" style={{ background: "var(--mf-danger)", color: "#fff" }}>
-                        {attention}
+                        {bellCount}
                       </span>
                     )}
                   </button>
@@ -419,7 +397,7 @@ export function Preview() {
                           <div className="min-w-0 flex-1">
                             <p className="text-[15px] font-extrabold" style={{ color: "var(--mf-danger)" }}>تعذّر النشر على فيسبوك</p>
                             <p className="mt-0.5 text-[13px] leading-5" style={{ color: "var(--mf-muted)" }}>
-                              انتهت صلاحية ربط الصفحة. أعد الربط ليعاود المنشور النشر تلقائياً.
+                              تعذّر التحقق من رمز الصفحة. أعد ربط الحساب ليعاود المنشور النشر تلقائياً.
                             </p>
                           </div>
                         </div>
@@ -430,7 +408,7 @@ export function Preview() {
                             style={{ background: "var(--mf-danger)", color: "#fff" }}
                           >
                             <RefreshCw size={16} />
-                            إعادة الربط والإصلاح
+                            أعد الاتصال
                           </button>
                           <button
                             onClick={retryFailed}
@@ -450,7 +428,7 @@ export function Preview() {
                           <div className="flex shrink-0 -space-x-3 space-x-reverse">
                             {REVIEW_QUEUE.slice(0, reviewCount).map((q) =>
                               q.src ? (
-                                <img key={q.id} src={asset(q.src)} alt="" className="h-12 w-12 rounded-2xl border-2 object-cover" style={{ borderColor: "var(--mf-card)" }} />
+                                <img key={q.id} src={asset(q.src)} alt="" loading="lazy" className="h-12 w-12 rounded-2xl border-2 object-cover" style={{ borderColor: "var(--mf-card)" }} />
                               ) : (
                                 <span key={q.id} className="flex h-12 w-12 items-center justify-center rounded-2xl border-2" style={{ background: "var(--mf-bg)", borderColor: "var(--mf-card)", color: "var(--mf-muted)" }}>
                                   <FileText size={20} />
@@ -473,7 +451,7 @@ export function Preview() {
                             بدء المراجعة
                           </button>
                           <button
-                            onClick={approveAll}
+                            onClick={() => setApproveOpen(true)}
                             className="flex h-12 items-center justify-center gap-1 rounded-2xl px-3.5 text-[13px] font-bold transition active:scale-[.98]"
                             style={{ background: "var(--mf-accent)", color: "var(--mf-primary)" }}
                           >
@@ -508,7 +486,7 @@ export function Preview() {
                   <h2 className="text-[16px] font-extrabold">جدول اليوم</h2>
                   <button
                     onClick={() => pushToast("التقويم الأسبوعي", "قريباً في هذا النموذج — السحب والإفلات لتغيير الموعد.", "info")}
-                    className="flex h-9 items-center gap-1 rounded-xl px-2.5 text-[12.5px] font-bold"
+                    className="flex h-11 items-center gap-1 rounded-xl px-3 text-[12.5px] font-bold"
                     style={{ color: "var(--mf-primary)" }}
                   >
                     <CalendarDays size={15} />
@@ -546,6 +524,9 @@ export function Preview() {
                             <p className="mt-0.5 flex items-center gap-1 text-[12.5px]" style={{ color: "var(--mf-muted)" }}>
                               {done && <Zap size={12} />}
                               {t.detail}
+                              {t.platforms.map((pf) => (
+                                <PlatformIcon key={pf} platform={pf} size={14} />
+                              ))}
                             </p>
                           </div>
                         </div>
@@ -600,7 +581,7 @@ export function Preview() {
           </nav>
 
           {/* Toasts */}
-          <div className="pointer-events-none absolute inset-x-4 bottom-24 z-[80] flex flex-col items-center gap-2">
+          <div role="status" aria-live="polite" className="pointer-events-none absolute inset-x-4 bottom-24 z-[80] flex flex-col items-center gap-2">
             {toasts.map((t) => (
               <div key={t.id} className="mf-pop pointer-events-auto flex w-full items-start gap-2.5 rounded-2xl p-3.5 shadow-2xl" style={{ background: "#101E2A", color: "#fff" }}>
                 {t.kind === "ok" && <CircleCheck size={19} color="#35C799" style={{ flexShrink: 0, marginTop: 1 }} />}
@@ -673,6 +654,37 @@ export function Preview() {
             </Sheet>
           )}
 
+          {/* Approve-all confirm */}
+          {approveOpen && (
+            <Sheet onClose={() => setApproveOpen(false)} labelledBy="mf-today-approve">
+              <h2 id="mf-today-approve" className="text-[16px] font-extrabold">اعتماد {postCount(reviewCount)}؟</h2>
+              <p className="mt-1.5 text-[13.5px] leading-6" style={{ color: "var(--mf-muted)" }}>
+                {autoPublish
+                  ? "ستدخل المنشورات المعتمدة في النشر التلقائي حسب مواعيدها."
+                  : "النشر التلقائي متوقف — ستبقى معتمدة بانتظار نشرك اليدوي من شاشة المنشورات."}
+              </p>
+              <div className="mt-4 flex gap-2">
+                <button
+                  onClick={() => {
+                    setApproveOpen(false);
+                    approveAll();
+                  }}
+                  className="flex h-12 flex-1 items-center justify-center rounded-2xl text-[14px] font-extrabold transition active:scale-[.98]"
+                  style={{ background: "var(--mf-primary)", color: "var(--mf-primary-fg)" }}
+                >
+                  اعتماد الكل
+                </button>
+                <button
+                  onClick={() => setApproveOpen(false)}
+                  className="flex h-12 flex-1 items-center justify-center rounded-2xl border text-[13.5px] font-bold transition active:scale-[.98]"
+                  style={{ borderColor: "var(--mf-border)", color: "var(--mf-fg)" }}
+                >
+                  تراجع
+                </button>
+              </div>
+            </Sheet>
+          )}
+
           {/* Demo sheet (mobile) */}
           {demoOpen && (
             <Sheet onClose={() => setDemoOpen(false)} labelledBy="mf-today-demo">
@@ -718,7 +730,7 @@ export function Preview() {
             </div>
             <ul className="mt-3 flex flex-col gap-2.5">
               {[
-                "أصلح الفشل بزر إعادة الربط ولاحظ عدّاد الانتباه",
+                "أصلح الفشل بزر أعد الاتصال ولاحظ عدّاد الانتباه",
                 "اضغط اعتماد الكل وشاهد الاحتفال عند التصفير",
                 "أكمل المسودة بضغطة واحدة من القائمة",
                 "افتح بدء المراجعة للانتقال لنموذج المنشورات",

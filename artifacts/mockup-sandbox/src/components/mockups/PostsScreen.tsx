@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
+import { BrandMark, PlatformIcon, useFocusTrap } from "./_brand";
 import {
   ArrowUpDown,
   BadgeCheck,
@@ -20,6 +21,7 @@ import {
   FlaskConical,
   Globe,
   Heart,
+  Home,
   ImagePlus,
   Inbox,
   Info,
@@ -35,7 +37,6 @@ import {
   Search,
   Send,
   Share2,
-  Store,
   Sun,
   ThumbsUp,
   Trash2,
@@ -186,14 +187,14 @@ function seedPosts(): Post[] {
       source: "واتساب · مجموعة البن",
       ago: "قبل 6 ساعات",
       media: [{ kind: "image", src: "coffee.jpg" }],
-      failReason: "انتهت صلاحية ربط صفحة فيسبوك. أعد الربط ثم أعد المحاولة.",
+      failReason: "تعذّر التحقق من رمز صفحة فيسبوك. أعد ربط الحساب ثم أعد المحاولة.",
       partial: true,
       results: [
         { platform: "instagram", ok: true },
         {
           platform: "facebook",
           ok: false,
-          reason: "انتهت صلاحية ربط صفحة فيسبوك. أعد الربط ثم أعد المحاولة.",
+          reason: "تعذّر التحقق من رمز صفحة فيسبوك. أعد ربط الحساب ثم أعد المحاولة.",
         },
       ],
     },
@@ -334,43 +335,10 @@ function postCount(n: number): string {
   return `${n} منشوراً`;
 }
 
-function FacebookIcon({ size = 15 }: { size?: number }) {
+function PlatformMark({ platform, size = 16 }: { platform: Platform; size?: number }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-      <path d="M13.5 21.5v-7.2h2.5l.4-3h-2.9V9.4c0-.9.3-1.5 1.6-1.5h1.4V5.2c-.3 0-1.1-.1-2-.1-2.1 0-3.5 1.3-3.5 3.6v2.6H7.5v3H10v7.2h3.5Z" />
-    </svg>
-  );
-}
-
-function InstagramIcon({ size = 15 }: { size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <rect x="3.5" y="3.5" width="17" height="17" rx="5" stroke="currentColor" strokeWidth="2" />
-      <circle cx="12" cy="12" r="3.8" stroke="currentColor" strokeWidth="2" />
-      <circle cx="16.9" cy="7.1" r="1.4" fill="currentColor" />
-    </svg>
-  );
-}
-
-function PlatformMark({ platform, size = 15 }: { platform: Platform; size?: number }) {
-  const color = platform === "facebook" ? "var(--mf-fb)" : "var(--mf-ig)";
-  const label = platform === "facebook" ? "فيسبوك" : "إنستغرام";
-  return (
-    <span
-      title={label}
-      style={{
-        display: "inline-flex",
-        alignItems: "center",
-        justifyContent: "center",
-        color,
-        lineHeight: 0,
-      }}
-    >
-      {platform === "facebook" ? (
-        <FacebookIcon size={size} />
-      ) : (
-        <InstagramIcon size={size} />
-      )}
+    <span style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", lineHeight: 0 }}>
+      <PlatformIcon platform={platform} size={size} />
     </span>
   );
 }
@@ -384,8 +352,10 @@ function Sheet({
   onClose: () => void;
   labelledBy?: string;
 }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useFocusTrap(ref);
   return (
-    <div className="absolute inset-0 z-[60] flex items-end justify-center" role="dialog" aria-modal="true" aria-labelledby={labelledBy}>
+    <div ref={ref} className="absolute inset-0 z-[60] flex items-end justify-center" role="dialog" aria-modal="true" aria-labelledby={labelledBy}>
       <div className="absolute inset-0 mf-fade" style={{ background: "rgba(4,12,20,.55)" }} onClick={onClose} />
       <div
         className="mf-sheet relative max-h-[90%] w-full overflow-y-auto rounded-t-[26px] px-5 pb-6 pt-3"
@@ -407,8 +377,10 @@ function Dialog({
   onClose: () => void;
   labelledBy?: string;
 }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useFocusTrap(ref);
   return (
-    <div className="absolute inset-0 z-[70] flex items-center justify-center p-6" role="dialog" aria-modal="true" aria-labelledby={labelledBy}>
+    <div ref={ref} className="absolute inset-0 z-[70] flex items-center justify-center p-6" role="dialog" aria-modal="true" aria-labelledby={labelledBy}>
       <div className="absolute inset-0 mf-fade" style={{ background: "rgba(4,12,20,.55)" }} onClick={onClose} />
       <div
         className="mf-pop relative w-full max-w-[340px] rounded-[22px] border p-5"
@@ -814,6 +786,7 @@ export function Preview() {
         .mf-noscroll { scrollbar-width: none; }
         .mf-thinscroll::-webkit-scrollbar { width: 5px; height: 5px; }
         .mf-thinscroll::-webkit-scrollbar-thumb { background: var(--mf-border); border-radius: 99px; }
+        @media (prefers-reduced-motion: reduce) { .mf-sheet, .mf-pop, .mf-fade, .mf-card-in, .mf-pulse-dot { animation: none !important; } }
       `}</style>
 
       <div className="mx-auto flex min-h-screen w-full max-w-[1180px] items-stretch justify-center gap-6 px-3 py-4 lg:py-8">
@@ -827,9 +800,7 @@ export function Preview() {
             <div className="sticky top-0 z-20 px-4 pb-3 pt-4" style={{ background: "var(--mf-bg)" }}>
               <div className="flex items-center justify-between gap-2">
                 <div className="flex min-w-0 items-center gap-2.5">
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl" style={{ background: "var(--mf-primary)" }}>
-                    <Store size={20} color="var(--mf-primary-fg)" />
-                  </div>
+                  <BrandMark height={30} />
                   <div className="min-w-0">
                     <h1 className="truncate text-[20px] font-extrabold leading-tight">المنشورات</h1>
                     <p className="truncate text-[12.5px]" style={{ color: "var(--mf-muted)" }}>متجر المسار · {postCount(posts.length)}</p>
@@ -885,7 +856,7 @@ export function Preview() {
                   </p>
                   <button
                     onClick={() => { setSyncErrorDemo(false); pushToast("تمت المزامنة", "أنت محدّث الآن."); }}
-                    className="flex h-9 shrink-0 items-center gap-1 rounded-xl px-2.5 text-[12.5px] font-bold"
+                    className="flex h-11 shrink-0 items-center gap-1 rounded-xl px-3 text-[12.5px] font-bold"
                     style={{ background: "var(--mf-accent)", color: "var(--mf-primary)" }}
                   >
                     <RefreshCw size={14} />
@@ -895,7 +866,7 @@ export function Preview() {
               )}
 
               {/* Tabs */}
-              <div className="mf-noscroll -mx-4 mt-3 flex gap-2 overflow-x-auto px-4 pb-1">
+              <div role="tablist" aria-label="تصفية حسب الحالة" className="mf-noscroll -mx-4 mt-3 flex gap-2 overflow-x-auto px-4 pb-1">
                 {TABS.map((t) => {
                   const active = tab === t.key;
                   const n = counts[t.key];
@@ -903,7 +874,20 @@ export function Preview() {
                     <button
                       key={t.key}
                       ref={(el) => { tabBtnRefs.current[t.key] = el; }}
+                      role="tab"
+                      aria-selected={active}
+                      tabIndex={active ? 0 : -1}
                       onClick={() => switchTab(t.key)}
+                      onKeyDown={(e) => {
+                        if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+                        e.preventDefault();
+                        const keys = TABS.map((x) => x.key);
+                        const i = keys.indexOf(t.key);
+                        const d = e.key === "ArrowLeft" ? 1 : -1;
+                        const n = keys[(i + d + keys.length) % keys.length];
+                        switchTab(n);
+                        tabBtnRefs.current[n]?.focus();
+                      }}
                       className="flex h-10 shrink-0 items-center gap-1.5 rounded-xl border px-3 text-[13px] font-bold transition active:scale-95"
                       style={{
                         background: active ? "var(--mf-fg)" : "var(--mf-card)",
@@ -999,7 +983,7 @@ export function Preview() {
                 </div>
                 <button
                   onClick={() => { setAutoPublish((a) => !a); pushToast(autoPublish ? "توقف النشر التلقائي" : "تم تفعيل النشر التلقائي", undefined, "info"); }}
-                  className="flex h-9 shrink-0 items-center gap-1.5 rounded-xl px-2.5 text-[12px] font-bold"
+                  className="flex h-11 shrink-0 items-center gap-1.5 rounded-xl px-3 text-[12px] font-bold"
                   style={{ background: autoPublish ? "var(--mf-accent)" : "transparent", color: autoPublish ? "var(--mf-primary)" : "var(--mf-muted)" }}
                 >
                   <Zap size={14} />
@@ -1141,7 +1125,7 @@ export function Preview() {
                         <span className="absolute left-3 top-3 flex h-8 items-center gap-2 rounded-full px-2.5" style={{ background: "rgba(10,22,32,.74)", backdropFilter: "blur(6px)", border: "1px solid rgba(255,255,255,.25)" }}>
                           {post.channels.map((c) => (
                             <span key={c} style={{ color: "#fff", lineHeight: 0 }}>
-                              {c === "facebook" ? <FacebookIcon size={15} /> : <InstagramIcon size={15} />}
+                              <PlatformIcon platform={c} size={18} />
                             </span>
                           ))}
                         </span>
@@ -1296,7 +1280,7 @@ export function Preview() {
           )}
 
           {/* Toasts */}
-          <div className="pointer-events-none absolute inset-x-4 bottom-20 z-[80] flex flex-col items-center gap-2">
+          <div role="status" aria-live="polite" className="pointer-events-none absolute inset-x-4 bottom-20 z-[80] flex flex-col items-center gap-2">
             {toasts.map((t) => (
               <div key={t.id} className="mf-pop pointer-events-auto flex w-full items-start gap-2.5 rounded-2xl p-3.5 shadow-2xl" style={{ background: "#101E2A", color: "#fff" }}>
                 {t.kind === "ok" && <CircleCheck size={19} color="#35C799" style={{ flexShrink: 0, marginTop: 1 }} />}
@@ -1321,7 +1305,7 @@ export function Preview() {
             const checks = [
               { ok: hasText, label: hasText ? "النص جاهز" : "النص قصير جداً أو فارغ" },
               { ok: hasMedia, label: hasMedia ? `الوسائط مرفقة (${reviewPost.media.length})` : "يحتاج صورة أو فيديو للنشر" },
-              { ok: true, label: `الحساب مربوط: ${reviewPost.channels.map((c) => (c === "facebook" ? "فيسبوك" : "إنستغرام")).join(" و")}` },
+              { ok: true, label: `الحساب متصل: ${reviewPost.channels.map((c) => (c === "facebook" ? "فيسبوك" : "إنستغرام")).join(" و")}` },
             ];
             return (
               <div className="absolute inset-0 z-40 flex flex-col" style={{ background: "var(--mf-bg)", color: "var(--mf-fg)" }}>
@@ -1380,7 +1364,7 @@ export function Preview() {
                     <p className="whitespace-pre-line px-3.5 pb-3 text-[14px] leading-[1.9]">{reviewPost.body}</p>
                     {previewCover ? (
                       <div className="relative aspect-[4/3] w-full" style={{ background: "var(--mf-accent)" }}>
-                        <img src={asset(previewCover.src)} alt="" className="h-full w-full object-cover" />
+                        <img src={asset(previewCover.src)} alt="" loading="lazy" className="h-full w-full object-cover" />
                         {previewCover.kind === "video" && (
                           <div className="absolute inset-0 flex items-center justify-center" style={{ background: "rgba(0,0,0,.28)" }}>
                             <div className="flex h-14 w-14 items-center justify-center rounded-full" style={{ background: "rgba(255,255,255,.92)" }}>
@@ -1911,7 +1895,7 @@ function DemoControls(props: {
           className="flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl border text-[12.5px] font-bold transition active:scale-[.98]"
           style={{ borderColor: "var(--mf-border)", color: "var(--mf-fg)" }}
         >
-          <Sun size={15} />
+          <Home size={15} />
           اليوم
         </a>
         <span className="flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl text-[12.5px] font-extrabold" style={{ background: "var(--mf-fg)", color: "var(--mf-bg)" }}>
