@@ -13,10 +13,10 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronDown,
+  CloudOff,
   ChevronRight,
   ExternalLink,
   Filter,
-  Globe,
   ImageOff,
   Inbox,
   Layers,
@@ -63,7 +63,7 @@ import {
   type V2Status,
 } from "./_contentPostsV2Data";
 import { MENA_COLORS } from "./_menaflowGroupSyncData";
-import { PlatformIcon, useFocusTrap } from "./_brand";
+import { MonoGlyph, PlatformIcon, useFocusTrap } from "./_brand";
 
 /* ------------------------------------------------------------------ */
 /*  MenaFlow — Posts v2 · "راجع التالي" decision queue                 */
@@ -110,9 +110,11 @@ function ChannelGlyph({
   size?: number;
   onCard?: boolean;
 }) {
-  // brand glyphs dip under 3:1 on the dark card — fall back to a neutral
-  // glyph there; next to text the brand colour is never the only signal
-  if (!onCard) return <Globe size={size} />;
+  // Full-colour marks are only safe on a plain white card. On the app's own
+  // tinted surfaces (and in the dark theme) they fall under the 3:1 non-text
+  // minimum, so the *shape* is drawn in the current text colour instead —
+  // the label still names the platform, and the two channels stay distinct.
+  if (!onCard) return <MonoGlyph platform={channel} size={size} />;
   return <PlatformIcon platform={channel} size={size} />;
 }
 
@@ -537,7 +539,7 @@ function ChannelRow({ post, colors }: { post: V2Post; colors: Colors }) {
               fontWeight: 700,
             }}
           >
-            <ChannelGlyph channel={channel} size={12} onCard={false} />
+            <ChannelGlyph channel={channel} size={13} onCard={false} />
             {CHANNEL_LABEL[channel]}
             <span style={{ color, fontWeight: 800 }}>· {text}</span>
           </span>
@@ -611,6 +613,24 @@ function PostCard({
 
       {(post.status === "review" || post.status === "failed") && (
         <PreflightLine post={post} colors={colors} onOpen={onOpen} />
+      )}
+
+      {/* Honest state: a scheduled post lives on the device until the queue
+          flushes. Saying nothing makes the owner think it is already public. */}
+      {(post.status === "approved" || post.status === "scheduled" || post.status === "review") && (
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 6,
+            fontSize: 11.5,
+            fontWeight: 700,
+            color: colors.mutedForeground,
+          }}
+        >
+          <CloudOff size={13} />
+          {post.status === "review" ? "لم يُرسل بعد — ينتظر اعتمادك" : "محفوظ على الجهاز · يُرسل عند توفر الشبكة"}
+        </div>
       )}
 
       <ChannelRow post={post} colors={colors} />
@@ -1260,22 +1280,19 @@ function DetailSheet({
           >
             <div style={{ display: "flex", alignItems: "center", gap: 9, padding: "11px 13px" }}>
               <span
-                aria-hidden
                 style={{
                   width: 38,
                   height: 38,
                   borderRadius: 999,
-                  background: colors.primary,
-                  color: colors.primaryForeground,
+                  background: colors.card,
+                  border: `1px solid ${colors.border}`,
                   display: "inline-flex",
                   alignItems: "center",
                   justifyContent: "center",
-                  fontWeight: 800,
-                  fontSize: 13,
                   flexShrink: 0,
                 }}
               >
-                MF
+                <PlatformIcon platform={tab} size={30} />
               </span>
               <span style={{ flex: 1, minWidth: 0 }}>
                 <span style={{ display: "block", fontSize: 13, fontWeight: 800, color: colors.foreground }}>
@@ -1303,6 +1320,22 @@ function DetailSheet({
             </p>
 
             <PostMedia post={post} colors={colors} interactive={false} height={150} />
+
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 6,
+                padding: "9px 13px",
+                borderTop: `1px solid ${colors.border}`,
+                fontSize: 11.5,
+                fontWeight: 700,
+                color: colors.mutedForeground,
+              }}
+            >
+              <PlatformIcon platform={tab} size={12} />
+              منشور من {tab === "instagram" ? "menaflow.store" : "متجر MenaFlow"}
+            </div>
           </div>
 
           {issues.length > 0 && (
@@ -2683,27 +2716,63 @@ export default function ContentPostsScreenV2Preview() {
             </button>
           </div>
 
-          {visible.length > 0 && (
+          {(visible.length > 0 || activeFilters > 0) && (
             <div
               style={{
                 display: "flex",
                 alignItems: "center",
-                gap: 6,
-                padding: "0 18px 6px",
-                fontSize: 11.5,
-                fontWeight: 700,
-                color: colors.mutedForeground,
+                gap: 8,
+                padding: "0 16px 8px",
+                minHeight: 30,
               }}
             >
-              <ChevronDown size={13} />
-              {pluralArabic(visible.length, {
-                one: "منشور واحد في الطابور",
-                two: "منشوران في الطابور",
-                few: "منشورات في الطابور",
-                many: "منشوراً في الطابور",
-              })}
-              {" · "}
-              مرتّبة حسب {sort === "priority" ? "الأولوية" : "الأحدث"}
+              <span
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 5,
+                  fontSize: 11.5,
+                  fontWeight: 700,
+                  color: colors.mutedForeground,
+                }}
+              >
+                <ChevronDown size={13} />
+                {pluralArabic(visible.length, {
+                  one: "منشور واحد",
+                  two: "منشوران",
+                  few: "منشورات",
+                  many: "منشوراً",
+                })}
+                {activeFilters > 0 ? " بعد التصفية" : ` · حسب ${sort === "priority" ? "الأولوية" : "الأحدث"}`}
+              </span>
+              <span style={{ flex: 1 }} />
+              {activeFilters > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPlatform("all");
+                    setSource("all");
+                    setSort("priority");
+                  }}
+                  className="mf-tap"
+                  style={{
+                    minHeight: 32,
+                    borderRadius: 999,
+                    border: `1px solid ${colors.controlBorder}`,
+                    background: colors.card,
+                    color: colors.secondaryForeground,
+                    fontFamily: "inherit",
+                    fontSize: 11.5,
+                    fontWeight: 800,
+                    padding: "0 10px",
+                    marginBlock: -6,
+                    cursor: "pointer",
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  مسح التصفية
+                </button>
+              )}
             </div>
           )}
 
