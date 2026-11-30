@@ -126,3 +126,21 @@ test("duplicate jids across targets render once", () => {
   });
   assert.equal(groups.length, 1);
 });
+
+test("reports productAutoExtract and actionableMessageCount when provided", () => {
+  const groups = buildWhatsAppSyncStatusGroups({
+    targets: [target],
+    states: [],
+    groupJidByGroupId: jids,
+    savedMessageCountByGroupJid: new Map([
+      ["120363430177130458@g.us", 18],
+    ]),
+    actionableMessageCountByGroupJid: new Map([
+      ["120363430177130458@g.us", 5],
+    ]),
+    productAutoExtractByGroupId: new Map([["group-1", true]]),
+  });
+  assert.equal(groups[0].productAutoExtract, true);
+  assert.equal(groups[0].actionableMessageCount, 5);
+  assert.equal(groups[0].savedMessageCount, 18);
+});

@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, inArray, lte, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, ilike, inArray, lte, notInArray, or, sql } from "drizzle-orm";
 import { readFile, stat } from "node:fs/promises";
 import { createReadStream } from "node:fs";
 import { Readable } from "node:stream";
@@ -372,32 +372,146 @@ router.get(
       const rawSort = Array.isArray(req.query.sort)
         ? req.query.sort[0]
         : req.query.sort;
+      const rawQuery = Array.isArray(req.query.q)
+        ? req.query.q[0]
+        : req.query.q;
+      const rawFilter = Array.isArray(req.query.filter)
+        ? req.query.filter[0]
+        : req.query.filter;
+      const rawSender = Array.isArray(req.query.sender)
+        ? req.query.sender[0]
+        : req.query.sender;
       const page = Math.max(1, Number(rawPage ?? 1));
       const limit = Math.min(50, Math.max(1, Number(rawLimit ?? 25)));
       const sort = rawSort === "asc" ? "asc" : "desc";
+      const searchQuery =
+        typeof rawQuery === "string" ? rawQuery.trim().slice(0, 120) : "";
+      const filter =
+        rawFilter === "actionable" ||
+        rawFilter === "media" ||
+        rawFilter === "processed" ||
+        rawFilter === "issues"
+          ? rawFilter
+          : "all";
+      const sender =
+        rawSender === "merchant" || rawSender === "customer"
+          ? rawSender
+          : "all";
       const offset = (page - 1) * limit;
+
+      const messagePredicates = [
+        eq(menaWhatsAppMessages.workspaceId, workspaceId),
+        eq(menaWhatsAppMessages.instanceName, connection.instanceName),
+        inArray(menaWhatsAppMessages.groupId, messageGroupIds),
+      ];
+      if (searchQuery) {
+        const escaped = searchQuery.replace(/[%_\\]/g, (ch) => `\\${ch}`);
+        const pattern = `%${escaped}%`;
+        const searchMatch = or(
+          ilike(menaWhatsAppMessages.textBody, pattern),
+          ilike(menaWhatsAppMessages.caption, pattern),
+          ilike(menaWhatsAppMessages.senderName, pattern),
+        );
+        if (searchMatch) messagePredicates.push(searchMatch);
+      }
+      if (sender === "merchant") {
+        messagePredicates.push(eq(menaWhatsAppMessages.fromMe, true));
+      } else if (sender === "customer") {
+        messagePredicates.push(eq(menaWhatsAppMessages.fromMe, false));
+      }
+      if (filter === "media") {
+        messagePredicates.push(eq(menaWhatsAppMessages.mediaAvailable, true));
+      } else if (filter === "issues") {
+        const attentionJobs = await db
+          .select({ messageId: whatsappProductExtractionJobs.messageId })
+          .from(whatsappProductExtractionJobs)
+          .where(
+            and(
+              eq(whatsappProductExtractionJobs.workspaceId, workspaceId),
+              inArray(whatsappProductExtractionJobs.status, [
+                "failed",
+                "waiting_association",
+              ]),
+            ),
+          );
+        const attentionJobMessageIds = [
+          ...new Set(
+            attentionJobs.flatMap((row) =>
+              row.messageId ? [row.messageId] : [],
+            ),
+          ),
+        ];
+        const issueMatch =
+          attentionJobMessageIds.length > 0
+            ? or(
+                inArray(menaWhatsAppMessages.mediaDownloadStatus, [
+                  "failed",
+                  "pending",
+                ]),
+                inArray(menaWhatsAppMessages.id, attentionJobMessageIds),
+              )
+            : inArray(menaWhatsAppMessages.mediaDownloadStatus, [
+                "failed",
+                "pending",
+              ]);
+        if (issueMatch) messagePredicates.push(issueMatch);
+      } else if (filter === "processed" || filter === "actionable") {
+        const [linkedGroupPosts, extractedMessageSources] = await Promise.all([
+          db
+            .select({ sourceMessageId: posts.sourceMessageId })
+            .from(posts)
+            .where(
+              and(
+                eq(posts.workspaceId, workspaceId),
+                eq(posts.sourceType, "whatsapp"),
+                eq(posts.sourceGroupJid, groupJid),
+              ),
+            ),
+          db
+            .select({ messageId: productExtractionSources.messageId })
+            .from(productExtractionSources)
+            .where(eq(productExtractionSources.workspaceId, workspaceId)),
+        ]);
+        const processedIds = [
+          ...new Set([
+            ...linkedGroupPosts.flatMap((row) =>
+              row.sourceMessageId ? [row.sourceMessageId] : [],
+            ),
+            ...extractedMessageSources.flatMap((row) =>
+              row.messageId ? [row.messageId] : [],
+            ),
+          ]),
+        ];
+        if (filter === "processed") {
+          if (processedIds.length === 0) {
+            res.json({
+              groupJid,
+              groupName: selection.groupName,
+              page,
+              limit,
+              totalCount: 0,
+              hasNextPage: false,
+              messages: [],
+            });
+            return;
+          }
+          messagePredicates.push(inArray(menaWhatsAppMessages.id, processedIds));
+        } else if (processedIds.length > 0) {
+          messagePredicates.push(
+            notInArray(menaWhatsAppMessages.id, processedIds),
+          );
+        }
+      }
 
       const [totalRow] = await db
         .select({ count: sql<number>`count(*)::int` })
         .from(menaWhatsAppMessages)
-        .where(
-          and(
-            eq(menaWhatsAppMessages.workspaceId, workspaceId),
-            eq(menaWhatsAppMessages.instanceName, connection.instanceName),
-            inArray(menaWhatsAppMessages.groupId, messageGroupIds),
-          ),
-        );
+        .where(and(...messagePredicates));
 
       const rows = await db
         .select()
         .from(menaWhatsAppMessages)
-        .where(
-          and(
-            eq(menaWhatsAppMessages.workspaceId, workspaceId),
-            eq(menaWhatsAppMessages.instanceName, connection.instanceName),
-            inArray(menaWhatsAppMessages.groupId, messageGroupIds),
-          ),
-        )
+        .where(and(...messagePredicates))
         .orderBy(
           sort === "asc"
             ? asc(menaWhatsAppMessages.messageTimestamp)

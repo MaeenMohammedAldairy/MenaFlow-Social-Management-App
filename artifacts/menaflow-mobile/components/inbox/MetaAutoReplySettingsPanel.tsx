@@ -8,7 +8,6 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Switch,
   View,
 } from "react-native";
 import { Image } from "expo-image";
@@ -18,7 +17,7 @@ import {
   CairoTextInput,
 } from "@/components/CairoTypography";
 import { LucideIcon as Icon } from "@/components/LucideIcon";
-import { ActionButton, Panel } from "@/components/Ui";
+import { ActionButton, AppSwitch, Panel } from "@/components/Ui";
 import {
   InboundDeliveryCard,
   type InboundDeliveryFact,
@@ -1378,18 +1377,12 @@ function SettingSwitch({
     <View style={styles.switchBlock}>
       <View style={styles.switchRow}>
         <Text style={[styles.body, { color: colors.foreground }]}>{label}</Text>
-        <View>
-          <Switch
-            accessibilityLabel={label}
-            accessibilityRole="switch"
-            accessibilityState={{ checked: enabled, disabled: disabled || busy }}
-            value={enabled}
-            disabled={disabled || busy}
-            onValueChange={onChange}
-            trackColor={{ false: colors.border, true: colors.primary }}
-            thumbColor={colors.card}
-          />
-        </View>
+        <AppSwitch
+          accessibilityLabel={label}
+          value={enabled}
+          disabled={disabled || busy}
+          onValueChange={onChange}
+        />
       </View>
       {!enabled && reason ? (
         <Text style={[styles.bodySmall, { color: colors.mutedForeground }]}>

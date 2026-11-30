@@ -64,6 +64,63 @@ export function whatsAppGroupConversionBlocker(group: ConvertibleWhatsAppGroup):
     : "لا يوجد نص أو صورة قابلة للمراجعة في هذه الرسالة.";
 }
 
+/**
+ * Returns true only for short text-only chat replies from another participant
+ * (e.g. "بكم؟" / "متوفر؟") so wholesale/supplier offers with photos or detailed
+ * product lists are never compacted.
+ */
+export function isShortTextInquiry(
+  group: Pick<
+    DisplayedWhatsAppMessageGroup,
+    | "senderRole"
+    | "media"
+    | "postId"
+    | "contentBundleId"
+    | "mediaGroupId"
+    | "associationSuggestions"
+    | "text"
+  >,
+): boolean {
+  if (group.senderRole !== "customer") return false;
+  if (group.media.length > 0) return false;
+  if (group.postId || group.contentBundleId || group.mediaGroupId) return false;
+  if (group.associationSuggestions.length > 0) return false;
+  const trimmed = group.text.trim();
+  return trimmed.length > 0 && trimmed.length <= 120;
+}
+
+const LINKED_POST_STATUS_AR: Record<string, string> = {
+  draft: "مسودة",
+  review: "قيد المراجعة",
+  pending_review: "قيد المراجعة",
+  approved: "معتمد",
+  scheduled: "مجدول",
+  published: "منشور",
+  failed: "تعذر النشر",
+  archived: "مؤرشف",
+};
+
+export function translateLinkedPostStatusAr(status?: string | null): string {
+  if (!status) return "قيد المراجعة";
+  return LINKED_POST_STATUS_AR[status.toLowerCase()] ?? status;
+}
+
+export function describeAssociationReasonAr(reason?: string | null): string {
+  if (!reason) return "أُرسلت هاتان الرسالتان متتابعتين وقد تخصان المنتج نفسه.";
+  switch (reason) {
+    case "adjacent_same_sender":
+    case "nearby_same_sender":
+      return "أُرسلت الرسالتان من نفس المرسل خلال وقت قصير وقد تخصان المنتج نفسه.";
+    case "reply_reference":
+      return "هذه الرسالة ردّ مباشر على الرسالة المرشحة.";
+    case "caption_without_media":
+    case "text_after_media":
+      return "وصف نصي قريب من صور أُرسلت قبل لحظات.";
+    default:
+      return "قد ترتبط هذه الرسالة بالوسائط أو النص المجاور ضمن عرض واحد.";
+  }
+}
+
 /** Replace stale cross-page membership after a decision; normal paging merges. */
 export function mergeLoadedWhatsAppMessages(
   current: readonly WhatsAppMessage[],

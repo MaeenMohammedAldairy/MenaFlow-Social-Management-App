@@ -97,6 +97,19 @@ function getPreviewExamplePath(): string {
 }
 
 function Gallery() {
+  const keys = Object.keys(discoveredModules);
+  if (keys.length === 1) {
+    const onlyPath = keys[0]
+      .replace(/^\.\/components\/mockups\//, "")
+      .replace(/\.tsx$/, "");
+    return (
+      <PreviewRenderer
+        componentPath={onlyPath}
+        modules={discoveredModules}
+      />
+    );
+  }
+
   return (
     <div className="min-h-screen bg-gray-50 flex items-center justify-center p-8">
       <div className="text-center max-w-md">

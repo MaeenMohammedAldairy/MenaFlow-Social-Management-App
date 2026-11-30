@@ -22,6 +22,13 @@ const sql = (parts, ...values) => {
 const operators = {
   eq: (field, value) => (row) => field(row) === value,
   inArray: (field, values) => (row) => values.includes(field(row)),
+  notInArray: (field, values) => (row) => !values.includes(field(row)),
+  ilike: (field, pattern) => (row) => {
+    const raw = field(row);
+    if (typeof raw !== "string") return false;
+    const needle = String(pattern).replace(/^%|%$/g, "").replace(/\\([%_\\])/g, "$1").toLowerCase();
+    return raw.toLowerCase().includes(needle);
+  },
   and: (...items) => (row) => items.filter(Boolean).every((item) => item(row)),
   or: (...items) => (row) => items.filter(Boolean).some((item) => item(row)),
   gte: (field, value) => (row) => field(row) >= value,
@@ -90,7 +97,7 @@ function dbFor(rows) {
 }
 
 const mockSources = {
-  "drizzle-orm": `const x=globalThis.__whatsappRouteTest.operators; export const {eq,inArray,and,or,gte,lte,asc,desc,sql}=x;`,
+  "drizzle-orm": `const x=globalThis.__whatsappRouteTest.operators; export const {eq,inArray,notInArray,ilike,and,or,gte,lte,asc,desc,sql}=x;`,
   "@workspace/db": `const x=globalThis.__whatsappRouteTest; export const db=x.db; export const {${tables.join(",")}}=x.tables;`,
   "owner-access": `export const requestOwnerId=()=>"owner";`,
   "workspace-context": `export const requestWorkspaceId=(req)=>req.get("x-workspace"); export const requireWorkspace=(req,res,next)=>req.get("x-workspace") ? next() : res.status(401).json({error:"workspace required"});`,
@@ -341,6 +348,93 @@ test("group GET expands a 13-member protocol album across single-message pages",
     assert.equal(body.messages[0].contentBundleId, "bundle-a");
     assert.equal(body.messages[0].contentBundleMedia.length, 13);
     assert.equal(db.reads.filter((table) => table === "menaWhatsAppContentAssociations").length, 1);
+    assert.equal(db.writes, 0);
+  });
+});
+
+test("group GET supports server-side search (q), sender origin, and category filter params", async () => {
+  const rows = rowsForScenario();
+  const base = rows.menaWhatsAppMessages.find((row) => row.id === "caption");
+  rows.menaWhatsAppMessages.push(
+    {
+      ...base,
+      id: "supplier-oud",
+      remoteMessageId: "remote-supplier-oud",
+      fromMe: false,
+      senderName: "أبو طارق — مورّد",
+      textBody: "عرض المورّد: طقم عود فاخر بسعر الجملة",
+      mediaAvailable: true,
+      mediaDownloadStatus: "failed",
+      messageTimestamp: new Date("2026-10-27T01:00:00Z"),
+    },
+    {
+      ...base,
+      id: "merchant-watch",
+      remoteMessageId: "remote-merchant-watch",
+      fromMe: true,
+      senderName: "إدارة المتجر",
+      textBody: "ساعة كاسيو ستانلس أصلية",
+      mediaAvailable: true,
+      mediaDownloadStatus: "stored",
+      messageTimestamp: new Date("2026-10-27T02:00:00Z"),
+    },
+  );
+  rows.posts.push({
+    id: "post-watch-1",
+    workspaceId: "workspace-a",
+    sourceType: "whatsapp",
+    sourceGroupJid: "group@g.us",
+    sourceMessageId: "merchant-watch",
+    status: "published",
+  });
+  rows.whatsappProductExtractionJobs = [
+    {
+      id: "job-failed-1",
+      workspaceId: "workspace-a",
+      messageId: "caption",
+      status: "failed",
+      updatedAt: new Date("2026-10-27T02:05:00Z"),
+    },
+  ];
+
+  await withRoute(rows, async (baseUrl, db) => {
+    const endpoint = baseUrl.replace(/\?.*$/, "");
+
+    const searchRes = await fetch(`${endpoint}?limit=20&q=${encodeURIComponent("عود")}`, {
+      headers: { "x-workspace": "workspace-a" },
+    });
+    assert.equal(searchRes.status, 200);
+    const searchBody = await searchRes.json();
+    assert.deepEqual(searchBody.messages.map((m) => m.id), ["supplier-oud"]);
+
+    const senderRes = await fetch(`${endpoint}?limit=20&sender=merchant`, {
+      headers: { "x-workspace": "workspace-a" },
+    });
+    const senderBody = await senderRes.json();
+    assert.ok(senderBody.messages.every((m) => m.fromMe === true));
+    assert.ok(senderBody.messages.some((m) => m.id === "merchant-watch"));
+
+    const issuesRes = await fetch(`${endpoint}?limit=20&filter=issues`, {
+      headers: { "x-workspace": "workspace-a" },
+    });
+    const issuesBody = await issuesRes.json();
+    assert.deepEqual(
+      issuesBody.messages.map((m) => m.id).sort(),
+      ["caption", "supplier-oud"],
+    );
+
+    const processedRes = await fetch(`${endpoint}?limit=20&filter=processed`, {
+      headers: { "x-workspace": "workspace-a" },
+    });
+    const processedBody = await processedRes.json();
+    assert.deepEqual(processedBody.messages.map((m) => m.id), ["merchant-watch"]);
+
+    const actionableRes = await fetch(`${endpoint}?limit=20&filter=actionable`, {
+      headers: { "x-workspace": "workspace-a" },
+    });
+    const actionableBody = await actionableRes.json();
+    assert.ok(!actionableBody.messages.some((m) => m.id === "merchant-watch"));
+    assert.ok(actionableBody.messages.some((m) => m.id === "supplier-oud"));
     assert.equal(db.writes, 0);
   });
 });

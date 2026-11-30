@@ -2406,6 +2406,8 @@ export const getWhatsAppSyncStatusResponseGroupsItemSkippedCountMin = 0;
 
 export const getWhatsAppSyncStatusResponseGroupsItemFailedCountMin = 0;
 
+export const getWhatsAppSyncStatusResponseGroupsItemActionableMessageCountMin = 0;
+
 
 
 export const GetWhatsAppSyncStatusResponse = zod.object({
@@ -2424,7 +2426,9 @@ export const GetWhatsAppSyncStatusResponse = zod.object({
   "lastSyncedAt": zod.string().datetime({"offset":true}).nullable(),
   "lastError": zod.string().nullable(),
   "startedAt": zod.string().datetime({"offset":true}).nullable(),
-  "completedAt": zod.string().datetime({"offset":true}).nullable()
+  "completedAt": zod.string().datetime({"offset":true}).nullable(),
+  "productAutoExtract": zod.boolean().optional().describe('Whether automatic AI product extraction is enabled for this selected group'),
+  "actionableMessageCount": zod.number().int().min(getWhatsAppSyncStatusResponseGroupsItemActionableMessageCountMin).optional().describe('Count of unreviewed messages with media or product-length text ready for product review')
 }).describe('One selected group\'s sync state'))
 })
 
@@ -2455,9 +2459,11 @@ export const UpdateWhatsAppSyncSettingsResponse = zod.object({
 
 
 
+
 export const TriggerWhatsAppSyncBody = zod.object({
   "includeHistory": zod.boolean().optional().describe('Defaults to true'),
-  "historyLimit": zod.number().int().min(1).optional().describe('Only read when includeHistory is true')
+  "historyLimit": zod.number().int().min(1).optional().describe('Only read when includeHistory is true'),
+  "groupJid": zod.string().min(1).optional().describe('Optional target group JID to sync only one selected group instead of all selected groups')
 })
 
 
@@ -2491,7 +2497,10 @@ export const ListWhatsAppGroupMessagesParams = zod.object({
 export const ListWhatsAppGroupMessagesQueryParams = zod.object({
   "page": zod.coerce.number().int().min(1).optional(),
   "limit": zod.coerce.number().int().min(1).optional(),
-  "sort": zod.enum(['asc', 'desc']).optional()
+  "sort": zod.enum(['asc', 'desc']).optional(),
+  "q": zod.string().optional().describe('Optional case-insensitive text search across message body, caption, and sender name'),
+  "filter": zod.enum(['all', 'actionable', 'media', 'processed', 'issues']).optional().describe('Optional message category filter applied before pagination'),
+  "sender": zod.enum(['all', 'merchant', 'customer']).optional().describe('Optional sender origin filter (merchant = fromMe true, customer = fromMe false)')
 })
 
 

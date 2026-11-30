@@ -16,7 +16,6 @@ import {
   type WhatsAppGroupMessagesResponse,
   type WhatsAppMessage,
   type WhatsAppSyncStatusResponse,
-  type WhatsAppGroupOption,
   postMetaConnect,
   postWhatsAppPairingCode,
   saveWhatsAppGroupSelections,
@@ -26,10 +25,7 @@ import {
 import { hasEligibleSocialConnection } from "@workspace/api-zod";
 import { useWorkspace } from "@/context/WorkspaceContext";
 import {
-  attentionSourceCount as countAttentionSources,
-  connectedSourceCount as countConnectedSources,
   isSourceConnected,
-  metaReauthorizationReason as reauthorizationReasonFor,
   sourceDetail as sourceDetailFor,
   sourceStatus as sourceStatusFor,
 } from "@/lib/sources-status";
@@ -64,7 +60,6 @@ import {
   Page,
   Panel,
   StatusPill,
-  StepBadge,
 } from "@/components/Ui";
 import { useColors } from "@/hooks/useColors";
 import { markSetupCompleted } from "@/lib/setup-reminders";
@@ -80,21 +75,26 @@ import {
 } from "@/constants/meta-oauth";
 import { groupWhatsAppMessages, mergeLoadedWhatsAppMessages } from "@/lib/source-message-groups";
 import {
-  formatArabicDateTime,
-  formatArabicNumber,
+  formatArabicGroupsCount,
+  formatArabicGroupsGenitive,
+  formatArabicMessagesCount,
 } from "@/lib/formatting";
 import { analyzeWhatsAppProductMessages } from "@/lib/product-catalog-api";
 import {
   CountryPickerModal,
   DisconnectConfirmModal,
-  MediaPreviewModal,
   SourcesConnectionsPanel,
+  WhatsAppConnectionSheet,
   WhatsAppGroupMessagesModal,
-  WhatsAppGroupPickerModal,
+  WhatsAppGroupsManagerModal,
   WhatsAppPairingModal,
-  WhatsAppSetupModal,
   WhatsAppSyncStatusPanel,
+  type GroupMessagesFilter,
+  type GroupMessagesInlineNotice,
+  type GroupMessagesSenderFilter,
+  type ManagedWhatsAppGroupDraft,
   type SourceKey,
+  type WhatsAppConnectionCheckResult,
   type WhatsAppSyncSettingKey,
 } from "@/components/sources";
 import { isLocalAuthDisabled } from "@/constants/auth";
@@ -295,26 +295,38 @@ function SourcesContent({
     setError: setWhatsappError,
     setSetupInitialized: setWhatsappSetupInitialized,
   });
-  const [groupPickerOpen, setGroupPickerOpen] = useState(false);
-  const [groupsFetchEnabled, setGroupsFetchEnabled] = useState(false);
-  const [groupSearch, setGroupSearch] = useState("");
-  const [groupSearchSelection, setGroupSearchSelection] = useState<string[]>(
-    [],
+  const [whatsappConnectionSheetOpen, setWhatsappConnectionSheetOpen] =
+    useState(false);
+  const [connectionCheckResult, setConnectionCheckResult] =
+    useState<WhatsAppConnectionCheckResult | null>(null);
+  const sheetHandoffTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null,
   );
-  const [selectedWhatsAppGroups, setSelectedWhatsAppGroups] = useState<
-    WhatsAppGroupOption[]
-  >([]);
+  const [groupsFetchEnabled, setGroupsFetchEnabled] = useState(true);
   const [whatsappSetupError, setWhatsappSetupError] = useState("");
   const [groupMessagesOpen, setGroupMessagesOpen] = useState(false);
+  const [groupMessagesNotice, setGroupMessagesNotice] =
+    useState<GroupMessagesInlineNotice | null>(null);
   const [activeGroupJid, setActiveGroupJid] = useState<string | null>(null);
   const [activeGroupName, setActiveGroupName] = useState("");
   const [groupMessagesPage, setGroupMessagesPage] = useState(1);
+  const [groupMessagesSearch, setGroupMessagesSearch] = useState("");
+  const [debouncedGroupSearch, setDebouncedGroupSearch] = useState("");
+  const [groupMessagesFilter, setGroupMessagesFilter] =
+    useState<GroupMessagesFilter>("all");
+  const [groupMessagesSender, setGroupMessagesSender] =
+    useState<GroupMessagesSenderFilter>("all");
   const [groupMessagesData, setGroupMessagesData] =
     useState<WhatsAppGroupMessagesResponse | null>(null);
   const [loadedGroupMessages, setLoadedGroupMessages] = useState<
     WhatsAppMessage[]
   >([]);
   const [groupMessagesLoading, setGroupMessagesLoading] = useState(false);
+  const [groupMessagesLoadingMore, setGroupMessagesLoadingMore] =
+    useState(false);
+  const [groupMessagesSilentRefreshing, setGroupMessagesSilentRefreshing] =
+    useState(false);
+  const [batchConvertingWhatsApp, setBatchConvertingWhatsApp] = useState(false);
   const [groupMessagesError, setGroupMessagesError] = useState("");
   const [associationDecisionPending, setAssociationDecisionPending] = useState<
     string | null
@@ -326,7 +338,6 @@ function SourcesContent({
   } | null>(null);
   // Async decisions must not refresh a dialog that was closed and reopened.
   const groupMessagesSessionRef = useRef(0);
-  const [previewMediaUrl, setPreviewMediaUrl] = useState<string | null>(null);
   const countryNames = useMemo(
     () =>
       typeof Intl.DisplayNames === "function"
@@ -460,7 +471,7 @@ function SourcesContent({
       }
     },
     enabled:
-      groupPickerOpen &&
+      whatsappSetupOpen &&
       groupsFetchEnabled &&
       scopeReady &&
       connections?.whatsapp?.connectionState === "connected" &&
@@ -473,45 +484,83 @@ function SourcesContent({
     staleTime: 5 * 60 * 1000,
   });
   const displayedMessageGroups = useMemo(() => {
-    const currentPageMessageIds = new Set(
-      (groupMessagesData?.messages ?? []).map((message) => message.id),
-    );
-    return groupWhatsAppMessages(loadedGroupMessages).filter(
-      (group) =>
-        group.messages.some((message) =>
-          currentPageMessageIds.has(message.id),
-        ) ||
-        group.associationSuggestions.some(
-          (suggestion) =>
-            currentPageMessageIds.has(suggestion.sourceMessageId) ||
-            currentPageMessageIds.has(suggestion.candidateMessageId),
-        ),
-    );
-  }, [groupMessagesData?.messages, loadedGroupMessages]);
+    const groups = groupWhatsAppMessages(loadedGroupMessages);
+    groups.sort((left, right) => {
+      const leftTs = left.messageTimestamp
+        ? Date.parse(left.messageTimestamp)
+        : 0;
+      const rightTs = right.messageTimestamp
+        ? Date.parse(right.messageTimestamp)
+        : 0;
+      return rightTs - leftTs;
+    });
+    return groups;
+  }, [loadedGroupMessages]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedGroupSearch(groupMessagesSearch.trim());
+    }, 260);
+    return () => clearTimeout(timer);
+  }, [groupMessagesSearch]);
 
   useEffect(
     () => () => {
       groupMessagesRequestRef.current?.controller.abort();
+      if (sheetHandoffTimerRef.current) {
+        clearTimeout(sheetHandoffTimerRef.current);
+      }
     },
     [],
   );
 
-  useEffect(() => {
-    if (
-      !whatsappSetupOpen ||
-      !groupSelectionsQuery.data ||
-      groupSelectionsQuery.isFetching ||
-      whatsappSetupInitialized
-    )
+  const scheduleAfterConnectionSheetClose = (action: () => void) => {
+    setConnectionCheckResult(null);
+    setWhatsappConnectionSheetOpen(false);
+    if (sheetHandoffTimerRef.current) {
+      clearTimeout(sheetHandoffTimerRef.current);
+    }
+    const delayMs = Platform.OS === "ios" ? 320 : 0;
+    if (delayMs === 0) {
+      action();
       return;
-    setSelectedWhatsAppGroups(groupSelectionsQuery.data.groups);
-    setWhatsappSetupInitialized(true);
-  }, [
-    groupSelectionsQuery.data,
-    groupSelectionsQuery.isFetching,
-    whatsappSetupInitialized,
-    whatsappSetupOpen,
-  ]);
+    }
+    sheetHandoffTimerRef.current = setTimeout(() => {
+      sheetHandoffTimerRef.current = null;
+      action();
+    }, delayMs);
+  };
+
+  const checkWhatsAppConnection = async () => {
+    if (refreshing) return;
+    setConnectionCheckResult(null);
+    setRefreshing(true);
+    try {
+      const result = await connectionsQuery.refetch();
+      if (result.data?.whatsapp) {
+        await syncStatusQuery.refetch();
+      }
+      if (result.isError) {
+        setConnectionCheckResult({
+          tone: "error",
+          message:
+            "تعذّر الوصول للخادم للتحقق من الجلسة. تحقق من الاتصال ثم حاول مجددًا.",
+        });
+      } else if (result.data?.whatsapp?.connectionState === "connected") {
+        setConnectionCheckResult({
+          tone: "success",
+          message: "الجلسة متصلة وتعمل بشكل سليم · تم الفحص الآن.",
+        });
+      } else {
+        setConnectionCheckResult({
+          tone: "error",
+          message: "جلسة واتساب غير نشطة حاليًا وتحتاج إلى إعادة ربط.",
+        });
+      }
+    } finally {
+      setRefreshing(false);
+    }
+  };
 
   // ─── Meta OAuth flow (user-initiated, no fallback to test accounts) ──────────
   const connectMeta = async (platform: "facebook" | "instagram") => {
@@ -837,18 +886,19 @@ function SourcesContent({
         queryKey: ["whatsappGroups", userId ?? "local"],
       });
       queryClient.removeQueries({ queryKey: whatsappSyncStatusQueryKey });
-      setSelectedWhatsAppGroups([]);
-      setGroupSearchSelection([]);
       setGroupMessagesData(null);
+      setLoadedGroupMessages([]);
       groupMessagesSessionRef.current += 1;
       groupMessagesRequestRef.current?.controller.abort();
       groupMessagesRequestRef.current = null;
       setGroupMessagesLoading(false);
+      setGroupMessagesLoadingMore(false);
+      setGroupMessagesSilentRefreshing(false);
       setActiveGroupJid(null);
       setActiveGroupName("");
       setGroupMessagesOpen(false);
-      setGroupPickerOpen(false);
-      setGroupsFetchEnabled(false);
+      setWhatsappConnectionSheetOpen(false);
+      setGroupsFetchEnabled(true);
       setWhatsappSetupOpen(false);
       setWhatsappSetupInitialized(false);
       await queryClient.invalidateQueries({
@@ -885,57 +935,26 @@ function SourcesContent({
     }
   };
 
-  // The group picker lives here now, not on the reply screen, so the account
-  // and group buttons open the setup sheet in place instead of navigating.
+  // Opens the unified single-step WhatsApp groups & auto-extract manager
   const openWhatsAppSetup = () => {
     setWhatsappSetupError("");
-    setWhatsappSetupInitialized(false);
+    setGroupsFetchEnabled(true);
     setWhatsappSetupOpen(true);
   };
 
-  const openGroupPicker = () => {
-    setGroupSearch("");
-    setGroupsFetchEnabled(true);
-    setGroupSearchSelection(
-      selectedWhatsAppGroups.map((group) => group.groupJid),
-    );
-    setGroupPickerOpen(true);
-  };
-
-  const toggleGroupSelection = (groupJid: string) => {
-    setGroupSearchSelection((current) =>
-      current.includes(groupJid)
-        ? current.filter((selectedJid) => selectedJid !== groupJid)
-        : [...current, groupJid],
-    );
-  };
-
-  const confirmGroupSelection = () => {
-    const availableGroups = groupsQuery.data?.groups ?? [];
-    const selected = new Set(groupSearchSelection);
-    setSelectedWhatsAppGroups((current) => {
-      const settings = new Map(current.map((group) => [group.groupJid, group.productAutoExtract]));
-      return availableGroups.filter((group) => selected.has(group.groupJid)).map((group) => ({
-        ...group,
-        productAutoExtract: settings.get(group.groupJid) ?? false,
-      }));
-    });
-    setGroupPickerOpen(false);
-    setGroupsFetchEnabled(false);
-  };
-
-  const saveWhatsAppSetup = async () => {
+  const saveManagedWhatsAppGroups = async (
+    drafts: ManagedWhatsAppGroupDraft[],
+  ) => {
     setSourceBusy("whatsapp", true);
     setWhatsappSetupError("");
     try {
       const response = await saveWhatsAppGroupSelections({
-        groupJids: selectedWhatsAppGroups.map((group) => group.groupJid),
-        productAutoExtractGroupJids: selectedWhatsAppGroups
+        groupJids: drafts.map((group) => group.groupJid),
+        productAutoExtractGroupJids: drafts
           .filter((group) => group.productAutoExtract)
           .map((group) => group.groupJid),
       });
-      setSelectedWhatsAppGroups(response.groups);
-      setWhatsappSetupInitialized(true);
+      queryClient.setQueryData(whatsappGroupSelectionsQueryKey, response);
       await Promise.all([
         queryClient.invalidateQueries({
           queryKey: whatsappGroupSelectionsQueryKey,
@@ -947,10 +966,13 @@ function SourcesContent({
           queryKey: whatsappSyncStatusQueryKey,
         }),
       ]);
-      setActiveSection("sync");
+      setWhatsappSetupOpen(false);
       showAppNotice({
-        title: "تم حفظ الإعدادات",
-        message: "حُفظت مجموعات واتساب. لم تبدأ مزامنة الرسائل السابقة؛ فعّل خيار مزامنتها ثم اضغط «مزامنة الآن حسب الخيارات» عند الحاجة.",
+        title: "تم حفظ المجموعات",
+        message:
+          drafts.length > 0
+            ? `تم حفظ ${formatArabicGroupsCount(drafts.length)}. يمكنك الضغط على «مزامنة الكل» أو «بدء المزامنة» لاستيراد الرسائل متى شئت.`
+            : "تم حفظ القائمة بدون مجموعات محددة.",
         tone: "success",
       });
     } catch (error: unknown) {
@@ -971,11 +993,13 @@ function SourcesContent({
     retry: false,
     staleTime: 30_000,
     refetchOnWindowFocus: false,
-    refetchInterval: (query) =>
-      Object.keys(clientTrackedSyncs).length > 0 ||
-      query.state.data?.groups.some((group) => group.status === "running")
-        ? 15_000
-        : 60_000,
+    refetchInterval: (query) => {
+      const runningAny =
+        Object.keys(clientTrackedSyncs).length > 0 ||
+        query.state.data?.groups.some((group) => group.status === "running");
+      if (runningAny && groupMessagesOpen) return 5_000;
+      return runningAny ? 15_000 : 60_000;
+    },
   });
   useEffect(() => {
     const groups = syncStatusQuery.data?.groups;
@@ -1003,45 +1027,32 @@ function SourcesContent({
     syncStatusQuery.data?.groups.some((group) => group.status === "running"),
   );
   const syncInProgress = syncingWhatsApp || syncRunningOnServer;
-  const visibleSyncGroups = (syncStatusQuery.data?.groups ?? []).filter(
-    (group) =>
-      group.savedMessageCount > 0 ||
-      group.importedCount > 0 ||
-      group.status !== "idle",
+  // Show ALL selected groups — including newly added `idle` groups — so the
+  // merchant sees them immediately and can sync any group individually.
+  const allSyncGroups = syncStatusQuery.data?.groups ?? [];
+  const hasSyncGroups = allSyncGroups.length > 0;
+  const activeGroupIsSyncing = Boolean(
+    activeGroupJid &&
+      (Boolean(clientTrackedSyncs[activeGroupJid]) ||
+        allSyncGroups.some(
+          (group) =>
+            group.groupJid === activeGroupJid && group.status === "running",
+        )),
   );
-  const hasSyncGroups = (syncStatusQuery.data?.groups ?? []).length > 0;
-  const syncNeedsAttention =
-    syncStatusQuery.isError ||
-    visibleSyncGroups.some(
-      (group) => group.status === "failed" || group.status === "partial",
-    );
 
-  // The account cards belong to the channels hub; this screen is about groups
-  // and sync. They only show up on boarding, or when the hub deep-links to them.
-  const connectionsAvailable = includeWhatsApp || section === "connections";
-  const [activeSection, setActiveSection] = useState<"connections" | "sync">(
-    connectionsAvailable && section !== "sync" ? "connections" : "sync",
-  );
+  // Deep-link support: `?section=connections` opens the WhatsApp connection sheet when connected
+  const sectionDeepLinkHandledRef = useRef(false);
   useEffect(() => {
-    setActiveSection((current) => {
-      if (!connectionsAvailable) return "sync";
-      return section === "sync" || section === "connections" ? section : current;
-    });
-  }, [connectionsAvailable, section]);
-  const latestSyncAt = useMemo(() => {
-    const groups = syncStatusQuery.data?.groups ?? [];
-    return groups.reduce<string | null>((latest, group) => {
-      if (
-        !group.lastSyncedAt ||
-        !Number.isFinite(Date.parse(group.lastSyncedAt))
-      ) {
-        return latest;
-      }
-      return !latest || Date.parse(group.lastSyncedAt) > Date.parse(latest)
-        ? group.lastSyncedAt
-        : latest;
-    }, null);
-  }, [syncStatusQuery.data]);
+    if (
+      !isPublishingAccounts &&
+      section === "connections" &&
+      !sectionDeepLinkHandledRef.current &&
+      connections?.whatsapp?.connectionState === "connected"
+    ) {
+      sectionDeepLinkHandledRef.current = true;
+      setWhatsappConnectionSheetOpen(true);
+    }
+  }, [connections?.whatsapp?.connectionState, isPublishingAccounts, section]);
 
   // Manual refresh only — automatic polling must not flip the refresh button
   // into a disabled "جارٍ التحديث…" state.
@@ -1059,8 +1070,32 @@ function SourcesContent({
     }
   };
 
-  const runWhatsAppSync = async () => {
+  const runWhatsAppSync = async (
+    targetGroupJid?: string,
+    options?: { inMessagesModal?: boolean },
+  ) => {
     if (syncRequestInFlightRef.current || syncRunningOnServer) return;
+    const inModal = Boolean(options?.inMessagesModal);
+    const modalSession = groupMessagesSessionRef.current;
+    const notifySync = (payload: {
+      title: string;
+      message: string;
+      tone: "success" | "info" | "warning" | "error";
+    }) => {
+      if (inModal && modalSession === groupMessagesSessionRef.current) {
+        setGroupMessagesNotice({
+          id: Date.now(),
+          tone: payload.tone,
+          message: payload.message,
+        });
+      } else {
+        showAppNotice({
+          title: payload.title,
+          message: payload.message,
+          tone: payload.tone === "warning" ? "info" : payload.tone,
+        });
+      }
+    };
     const syncSettings = queryClient.getQueryData<WhatsAppSyncStatusResponse>(
       whatsappSyncStatusQueryKey,
     );
@@ -1070,9 +1105,12 @@ function SourcesContent({
       !syncSettings.syncImagesEnabled &&
       !syncSettings.syncVideosEnabled
     ) {
-      setSyncNotice(
-        "لتبدأ المزامنة، فعّل خيارًا واحدًا على الأقل: مزامنة الرسائل أو الصور أو الفيديوهات.",
-      );
+      const msg =
+        "لتبدأ المزامنة، فعّل خيارًا واحدًا على الأقل: مزامنة الرسائل أو الصور أو الفيديوهات.";
+      setSyncNotice(msg);
+      if (inModal) {
+        notifySync({ title: "فعّل خيار مزامنة", message: msg, tone: "warning" });
+      }
       return;
     }
     const parsedHistoryLimit = Number(historyMessageLimit);
@@ -1082,7 +1120,11 @@ function SourcesContent({
         parsedHistoryLimit < 1 ||
         parsedHistoryLimit > 10_000)
     ) {
-      setSyncNotice("أدخل عدداً صحيحاً من 1 إلى 10000 لكل مجموعة.");
+      const msg = "أدخل عدداً صحيحاً من 1 إلى 10000 لكل مجموعة.";
+      setSyncNotice(msg);
+      if (inModal) {
+        notifySync({ title: "عدد الرسائل غير صالح", message: msg, tone: "warning" });
+      }
       return;
     }
     setSyncNotice(null);
@@ -1094,19 +1136,23 @@ function SourcesContent({
         syncPreviousMessages,
         undefined,
         syncPreviousMessages ? parsedHistoryLimit : undefined,
+        targetGroupJid,
       );
       if (result.status === "no_sync_options") {
-        setSyncNotice(
-          "لتبدأ المزامنة، فعّل خيارًا واحدًا على الأقل: مزامنة الرسائل أو الصور أو الفيديوهات.",
-        );
+        const msg =
+          "لتبدأ المزامنة، فعّل خيارًا واحدًا على الأقل: مزامنة الرسائل أو الصور أو الفيديوهات.";
+        setSyncNotice(msg);
+        if (inModal) {
+          notifySync({ title: "فعّل خيار مزامنة", message: msg, tone: "warning" });
+        }
       } else if (result.status === "no_selected_groups") {
-        showAppNotice({
+        notifySync({
           title: "لا توجد مجموعات محددة",
-          message: "أضف مجموعة واتساب واحدة على الأقل من قسم إعداد الحساب قبل مزامنة الرسائل السابقة.",
+          message: "اختر مجموعة واتساب واحدة على الأقل من «إدارة المجموعات» قبل بدء المزامنة.",
           tone: "info",
         });
       } else if (result.status === "no_linked_announcement_groups") {
-        showAppNotice({
+        notifySync({
           title: "لا توجد مجموعات قابلة للمزامنة",
           message: "لم يُعثر على مجموعات إعلانات مرتبطة ضمن المجموعات المحددة.",
           tone: "info",
@@ -1139,6 +1185,7 @@ function SourcesContent({
             lastError: null,
             startedAt: new Date().toISOString(),
             completedAt: null,
+            productAutoExtract: current?.productAutoExtract,
           });
         }
         queryClient.setQueryData<WhatsAppSyncStatusResponse>(
@@ -1155,28 +1202,31 @@ function SourcesContent({
           queryKey: whatsappSyncStatusQueryKey,
         });
         if (result.status === "already_running") {
-          showAppNotice({
+          notifySync({
             title: "المزامنة قيد التنفيذ",
             message: "هناك عملية استيراد سابقة لم تنتهِ بعد. انتظر حتى تكتمل قبل بدء مزامنة أخرى.",
             tone: "info",
           });
         } else {
-          showAppNotice({
+          const targetLabel = targetGroupJid && result.groups[0]
+            ? `مجموعة «${result.groups[0].groupName}»`
+            : formatArabicGroupsGenitive(result.groups.length);
+          notifySync({
             title: "بدأت المزامنة",
             message: syncPreviousMessages
-              ? `بدأ استيراد ما يصل إلى ${parsedHistoryLimit} رسالة غير محفوظة من السجل لكل مجموعة، من ${result.groups.length} مجموعة. تابع حالة كل مجموعة في هذا القسم.`
-              : `بدأ استيراد الرسائل الجديدة فقط حسب الخيارات المحددة من ${result.groups.length} مجموعة. تابع حالة كل مجموعة في هذا القسم.`,
+              ? `بدأ استيراد ما يصل إلى ${formatArabicMessagesCount(parsedHistoryLimit)} من السجل لكل مجموعة من ${targetLabel}.`
+              : `بدأ استيراد أحدث الرسائل حسب إعداداتك من ${targetLabel}.`,
             tone: "success",
           });
         }
       }
     } catch (error: unknown) {
-      showAppNotice({
+      notifySync({
         title: "تعذرت المزامنة",
         message:
           error instanceof Error
             ? error.message
-            : "تعذّر بدء مزامنة واتساب الحقيقية.",
+            : "تعذّر بدء مزامنة واتساب.",
         tone: "error",
       });
     } finally {
@@ -1244,15 +1294,37 @@ function SourcesContent({
   const loadGroupMessages = async (
     groupJid: string,
     page = 1,
-    options: { replaceCached?: boolean } = {},
+    options: {
+      replaceCached?: boolean;
+      silent?: boolean;
+      append?: boolean;
+      q?: string;
+      filter?: GroupMessagesFilter;
+      sender?: GroupMessagesSenderFilter;
+    } = {},
   ) => {
-    const requestKey = `${groupJid}:${page}`;
-    if (!options.replaceCached && groupMessagesRequestRef.current?.key === requestKey) return;
+    const q = options.q ?? debouncedGroupSearch;
+    const filter = options.filter ?? groupMessagesFilter;
+    const sender = options.sender ?? groupMessagesSender;
+    const requestKey = `${groupJid}:${page}:${q}:${filter}:${sender}`;
+    if (
+      !options.replaceCached &&
+      !options.silent &&
+      groupMessagesRequestRef.current?.key === requestKey
+    ) {
+      return;
+    }
 
     groupMessagesRequestRef.current?.controller.abort();
     const controller = new AbortController();
     groupMessagesRequestRef.current = { key: requestKey, controller };
-    setGroupMessagesLoading(true);
+    if (options.silent) {
+      setGroupMessagesSilentRefreshing(true);
+    } else if (options.append) {
+      setGroupMessagesLoadingMore(true);
+    } else {
+      setGroupMessagesLoading(true);
+    }
     setGroupMessagesError("");
     try {
       const response = await getWhatsAppGroupMessages(
@@ -1261,6 +1333,9 @@ function SourcesContent({
           page,
           limit: 20,
           sort: "desc",
+          ...(q ? { q } : {}),
+          ...(filter !== "all" ? { filter } : {}),
+          ...(sender !== "all" ? { sender } : {}),
         },
         {
           signal: controller.signal,
@@ -1270,7 +1345,11 @@ function SourcesContent({
       setGroupMessagesData(response);
       setGroupMessagesPage(page);
       setLoadedGroupMessages((current) =>
-        mergeLoadedWhatsAppMessages(current, response.messages, options.replaceCached === true),
+        mergeLoadedWhatsAppMessages(
+          current,
+          response.messages,
+          options.replaceCached === true,
+        ),
       );
     } catch (error: unknown) {
       if (controller.signal.aborted) return;
@@ -1281,27 +1360,110 @@ function SourcesContent({
       if (groupMessagesRequestRef.current?.controller === controller) {
         groupMessagesRequestRef.current = null;
         setGroupMessagesLoading(false);
+        setGroupMessagesLoadingMore(false);
+        setGroupMessagesSilentRefreshing(false);
       }
     }
   };
 
+  // Re-fetch from page 1 whenever search / filter / sender changes while modal is open
+  const groupMessagesQueryInitRef = useRef(false);
+  useEffect(() => {
+    if (!groupMessagesOpen || !activeGroupJid) {
+      groupMessagesQueryInitRef.current = false;
+      return;
+    }
+    if (!groupMessagesQueryInitRef.current) {
+      groupMessagesQueryInitRef.current = true;
+      return;
+    }
+    void loadGroupMessages(activeGroupJid, 1, {
+      replaceCached: true,
+      q: debouncedGroupSearch,
+      filter: groupMessagesFilter,
+      sender: groupMessagesSender,
+    });
+  }, [
+    activeGroupJid,
+    debouncedGroupSearch,
+    groupMessagesFilter,
+    groupMessagesOpen,
+    groupMessagesSender,
+  ]);
+
+  // Silent background refresh while group messages modal is open (never flickers)
+  const hasPendingGroupMedia = useMemo(
+    () => displayedMessageGroups.some((group) => group.mediaPending),
+    [displayedMessageGroups],
+  );
   useEffect(() => {
     if (!groupMessagesOpen || !activeGroupJid) return;
 
-    const refreshInterval = displayedMessageGroups.some(
-      (group) => group.mediaPending,
-    )
-      ? 5000
-      : 30000;
+    const refreshInterval = hasPendingGroupMedia ? 6000 : 30000;
     const refreshTimer = setInterval(() => {
-      void loadGroupMessages(activeGroupJid, groupMessagesPage);
+      void loadGroupMessages(activeGroupJid, 1, {
+        silent: true,
+        q: debouncedGroupSearch,
+        filter: groupMessagesFilter,
+        sender: groupMessagesSender,
+      });
     }, refreshInterval);
     return () => clearInterval(refreshTimer);
   }, [
     activeGroupJid,
-    displayedMessageGroups,
+    debouncedGroupSearch,
+    groupMessagesFilter,
     groupMessagesOpen,
-    groupMessagesPage,
+    groupMessagesSender,
+    hasPendingGroupMedia,
+  ]);
+
+  // Live auto-reload inside Screen 3 the moment the SAME active group finishes syncing
+  const wasSyncingGroupJidRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!groupMessagesOpen || !activeGroupJid) {
+      wasSyncingGroupJidRef.current = null;
+      return;
+    }
+    if (
+      wasSyncingGroupJidRef.current === activeGroupJid &&
+      !activeGroupIsSyncing
+    ) {
+      const finishedGroup = allSyncGroups.find(
+        (group) => group.groupJid === activeGroupJid,
+      );
+      void loadGroupMessages(activeGroupJid, 1, {
+        replaceCached: true,
+        silent: true,
+        q: debouncedGroupSearch,
+        filter: groupMessagesFilter,
+        sender: groupMessagesSender,
+      });
+      setGroupMessagesNotice(
+        finishedGroup?.status === "failed"
+          ? {
+              id: Date.now(),
+              tone: "error",
+              message: "تعذّرت مزامنة المجموعة؛ يمكنك إعادة المحاولة لاحقًا.",
+            }
+          : {
+              id: Date.now(),
+              tone: "success",
+              message: "اكتملت مزامنة المجموعة وتم تحديث الرسائل.",
+            },
+      );
+    }
+    wasSyncingGroupJidRef.current = activeGroupIsSyncing
+      ? activeGroupJid
+      : null;
+  }, [
+    activeGroupIsSyncing,
+    activeGroupJid,
+    allSyncGroups,
+    debouncedGroupSearch,
+    groupMessagesFilter,
+    groupMessagesOpen,
+    groupMessagesSender,
   ]);
 
   const closeGroupMessages = () => {
@@ -1309,45 +1471,89 @@ function SourcesContent({
     groupMessagesRequestRef.current?.controller.abort();
     groupMessagesRequestRef.current = null;
     setGroupMessagesLoading(false);
+    setGroupMessagesLoadingMore(false);
+    setGroupMessagesSilentRefreshing(false);
+    setGroupMessagesNotice(null);
     setGroupMessagesOpen(false);
   };
 
+  const openProductsForMessage = (messageId: string, queuedMessages?: number) => {
+    closeGroupMessages();
+    router.push({
+      pathname: "/(tabs)/products",
+      params: {
+        tab: "extractions",
+        sourceMessageId: messageId,
+        ...(queuedMessages !== undefined
+          ? { queuedMessages: String(queuedMessages) }
+          : {}),
+      },
+    });
+  };
+
+  const showGroupMessagesFeedback = (
+    session: number,
+    payload: {
+      title: string;
+      message: string;
+      tone: "success" | "info" | "warning" | "error";
+      actionLabel?: string;
+      onAction?: () => void;
+    },
+  ) => {
+    // While the full-screen messages <Modal> is still open, render feedback inside
+    // the modal so it appears ON TOP (never behind RN Modal portals!). If the user
+    // already closed the modal while the request ran, fall back to root AppFeedback.
+    if (session === groupMessagesSessionRef.current) {
+      setGroupMessagesNotice({
+        id: Date.now(),
+        tone: payload.tone,
+        message: payload.message,
+        actionLabel: payload.actionLabel,
+        onAction: payload.onAction,
+      });
+    } else {
+      showAppNotice({
+        ...payload,
+        tone: payload.tone === "warning" ? "info" : payload.tone,
+      });
+    }
+  };
+
   const addWhatsAppGroupToProductReview = async (messageId: string) => {
+    const session = groupMessagesSessionRef.current;
     setConvertingWhatsAppGroups((current) => ({
       ...current,
       [messageId]: true,
     }));
     try {
       const result = await analyzeWhatsAppProductMessages(messageId);
-      if (activeGroupJid)
-        await loadGroupMessages(activeGroupJid, groupMessagesPage);
-      showAppNotice({
+      if (activeGroupJid && session === groupMessagesSessionRef.current) {
+        void loadGroupMessages(activeGroupJid, 1, { silent: true });
+      }
+      void queryClient.invalidateQueries({
+        queryKey: whatsappSyncStatusQueryKey,
+      });
+      showGroupMessagesFeedback(session, {
         title:
           result.queuedMessages > 0
-            ? "أُضيفت للمراجعة"
-            : "فتح مراجعة المنتجات",
+            ? "تمت الإضافة لقائمة مراجعة المنتجات"
+            : "الرسالة مضافة مسبقًا للمراجعة",
         message:
           result.queuedMessages > 0
-            ? "أُضيفت المجموعة إلى طابور تحليل المنتجات. ستظهر النتيجة في قائمة المراجعة عند اكتمالها."
-            : "لم يُجدول طلب جديد؛ قد تكون المجموعة قيد التحليل بالفعل أو غير متاحة لإعادة التحليل. راجع حالتها واقتراحاتها السابقة.",
+            ? "تمت إضافة الرسالة لقائمة مراجعة المنتجات."
+            : "هذه الرسالة قيد التحليل حاليًا أو سبقت مراجعتها.",
         tone: "success",
-      });
-      closeGroupMessages();
-      router.push({
-        pathname: "/(tabs)/products",
-        params: {
-          tab: "extractions",
-          sourceMessageId: messageId,
-          queuedMessages: String(result.queuedMessages),
-        },
+        actionLabel: "عرض في المنتجات",
+        onAction: () => openProductsForMessage(messageId, result.queuedMessages),
       });
     } catch (error: unknown) {
-      showAppNotice({
+      showGroupMessagesFeedback(session, {
         title: "تعذّرت الإضافة إلى المراجعة",
         message:
           error instanceof Error
             ? error.message
-            : "تعذّرت إضافة المجموعة إلى مراجعة المنتجات.",
+            : "تعذّرت إضافة الرسالة إلى مراجعة المنتجات.",
         tone: "error",
       });
     } finally {
@@ -1358,6 +1564,54 @@ function SourcesContent({
       });
     }
   };
+
+  const batchAddWhatsAppGroupsToProductReview = async (messageIds: string[]) => {
+    if (!messageIds.length || batchConvertingWhatsApp) return;
+    const session = groupMessagesSessionRef.current;
+    setBatchConvertingWhatsApp(true);
+    try {
+      const settled = await Promise.allSettled(
+        messageIds.map((id) => analyzeWhatsAppProductMessages(id)),
+      );
+      let queuedTotal = 0;
+      let succeeded = 0;
+      for (const item of settled) {
+        if (item.status === "fulfilled") {
+          succeeded += 1;
+          queuedTotal += item.value.queuedMessages;
+        }
+      }
+      if (activeGroupJid && session === groupMessagesSessionRef.current) {
+        void loadGroupMessages(activeGroupJid, 1, { silent: true });
+      }
+      if (succeeded > 0) {
+        void queryClient.invalidateQueries({
+          queryKey: whatsappSyncStatusQueryKey,
+        });
+      }
+      if (succeeded === 0) {
+        showGroupMessagesFeedback(session, {
+          title: "تعذّرت الإضافة الجماعية",
+          message: "لم نتمكن من إرسال الرسائل المحددة للمراجعة. حاول مرة أخرى.",
+          tone: "error",
+        });
+      } else {
+        showGroupMessagesFeedback(session, {
+          title: "تمت الإضافة لقائمة مراجعة المنتجات",
+          message:
+            queuedTotal > 0
+              ? `أُرسلت ${formatArabicMessagesCount(queuedTotal)} إلى مراجعة المنتجات.`
+              : `تمت معالجة ${formatArabicMessagesCount(succeeded)} بنجاح.`,
+          tone: "success",
+          actionLabel: "عرض في المنتجات",
+          onAction: () => openProductsForMessage(messageIds[0], queuedTotal),
+        });
+      }
+    } finally {
+      setBatchConvertingWhatsApp(false);
+    }
+  };
+
   const decideWhatsAppAssociation = async (
     sourceMessageId: string,
     candidateMessageId: string,
@@ -1398,10 +1652,10 @@ function SourcesContent({
         }),
       );
       if (activeGroupJid) {
-        // An accepted edge can change every member's bundle, including messages
-        // cached from earlier pages. Discard those stale memberships only after
-        // a fresh response, and do not reuse a GET started before the decision.
-        await loadGroupMessages(activeGroupJid, groupMessagesPage, { replaceCached: true });
+        await loadGroupMessages(activeGroupJid, 1, {
+          replaceCached: true,
+          silent: true,
+        });
       }
     } catch (error) {
       if (session !== groupMessagesSessionRef.current) return;
@@ -1415,15 +1669,31 @@ function SourcesContent({
     }
   };
 
-  const openGroupMessages = async (groupJid: string, groupName: string) => {
+  const openGroupMessages = async (
+    groupJid: string,
+    groupName: string,
+    initialFilter: GroupMessagesFilter = "all",
+  ) => {
     groupMessagesSessionRef.current += 1;
+    groupMessagesQueryInitRef.current = false;
     setGroupMessagesData(null);
     setLoadedGroupMessages([]);
+    setGroupMessagesSearch("");
+    setDebouncedGroupSearch("");
+    setGroupMessagesFilter(initialFilter);
+    setGroupMessagesSender("all");
+    setAssociationError("");
+    setGroupMessagesNotice(null);
     setActiveGroupJid(groupJid);
     setActiveGroupName(groupName);
     setGroupMessagesPage(1);
     setGroupMessagesOpen(true);
-    await loadGroupMessages(groupJid, 1);
+    await loadGroupMessages(groupJid, 1, {
+      replaceCached: true,
+      q: "",
+      filter: initialFilter,
+      sender: "all",
+    });
   };
 
   // ─── Status helpers ──────────────────────────────────────────────────────────
@@ -1432,13 +1702,6 @@ function SourcesContent({
   // they are tested. These are the same closures bound to this screen's query.
   const isConnected = (key: SourceKey): boolean =>
     isSourceConnected(connections, key);
-
-  const connectedSourceCount = countConnectedSources(connections);
-  const attentionSourceCount = countAttentionSources(connections);
-
-  const metaReauthorizationReason = (
-    platform: "facebook" | "instagram",
-  ): string => reauthorizationReasonFor(connections, platform);
 
   const sourceStatus = (key: SourceKey): string =>
     sourceStatusFor(connections, key, {
@@ -1555,6 +1818,7 @@ function SourcesContent({
 
   return (
     <Page
+      contentMaxWidth={!isPublishingAccounts ? 680 : undefined}
       refreshControl={
         <RefreshControl
           refreshing={refreshing}
@@ -1776,219 +2040,13 @@ function SourcesContent({
         </Panel>
       )}
 
-      {!isPublishingAccounts && !socialSetupPending ? (
-        <View
-          accessibilityLabel="ملخص حالة المصادر"
-          style={styles.summaryRow}
-        >
-          <View
-            accessible
-            accessibilityLabel={
-              connectionsQuery.isLoading
-                ? "المصادر المتصلة: جارٍ التحقق"
-                : `المصادر المتصلة: ${formatArabicNumber(connectedSourceCount)}`
-            }
-            style={[
-              styles.summaryCard,
-              { backgroundColor: colors.card, borderColor: colors.border },
-            ]}
-          >
-            <Icon name="link-2" size={16} color={colors.primary} />
-            <Text style={[styles.summaryValue, { color: colors.foreground }]}>
-              {connectionsQuery.isLoading
-                ? "…"
-                : formatArabicNumber(connectedSourceCount)}
-            </Text>
-            <Text
-              style={[styles.summaryLabel, { color: colors.mutedForeground }]}
-            >
-              متصل
-            </Text>
-          </View>
-          <View
-            accessible
-            accessibilityLabel={
-              connectionsQuery.isLoading
-                ? "مصادر تحتاج إلى تدخل: جارٍ التحقق"
-                : `مصادر تحتاج إلى تدخل: ${formatArabicNumber(attentionSourceCount)}`
-            }
-            style={[
-              styles.summaryCard,
-              { backgroundColor: colors.card, borderColor: colors.border },
-            ]}
-          >
-            <Icon
-              name="alert-circle"
-              size={16}
-              color={
-                attentionSourceCount ? colors.warning : colors.mutedForeground
-              }
-            />
-            <Text
-              style={[
-                styles.summaryValue,
-                {
-                  color: attentionSourceCount
-                    ? colors.warning
-                    : colors.foreground,
-                },
-              ]}
-            >
-              {connectionsQuery.isLoading
-                ? "…"
-                : formatArabicNumber(attentionSourceCount)}
-            </Text>
-            <Text
-              style={[styles.summaryLabel, { color: colors.mutedForeground }]}
-            >
-              تحتاج تدخل
-            </Text>
-          </View>
-          <View
-            accessible
-            accessibilityLabel={
-              !connections?.whatsapp || !isConnected("whatsapp")
-                ? "آخر مزامنة: لا يوجد اتصال"
-                : syncStatusQuery.isLoading
-                  ? "آخر مزامنة: جارٍ التحميل"
-                  : `آخر مزامنة: ${formatArabicDateTime(latestSyncAt) ?? "لم تتم"}`
-            }
-            style={[
-              styles.summaryCard,
-              { backgroundColor: colors.card, borderColor: colors.border },
-            ]}
-          >
-            <Icon name="refresh-cw" size={16} color={colors.primary} />
-            <Text
-              numberOfLines={2}
-              style={[styles.summaryRecent, { color: colors.foreground }]}
-            >
-              {!connections?.whatsapp || !isConnected("whatsapp")
-                ? "—"
-                : syncStatusQuery.isLoading
-                  ? "…"
-                  : (formatArabicDateTime(latestSyncAt) ?? "لم تتم")}
-            </Text>
-            <Text
-              style={[styles.summaryLabel, { color: colors.mutedForeground }]}
-            >
-              آخر مزامنة
-            </Text>
-          </View>
-        </View>
-      ) : null}
-
-      {!isPublishingAccounts && connectionsAvailable ? (
-        <View
-          accessibilityRole="tablist"
-          style={[
-            styles.tabBar,
-            { backgroundColor: colors.secondary, borderColor: colors.border },
-          ]}
-        >
-          <Pressable
-            accessibilityRole="tab"
-            accessibilityLabel="الاتصالات"
-            accessibilityState={{ selected: activeSection === "connections" }}
-            onPress={() => setActiveSection("connections")}
-            style={[
-              styles.tab,
-              activeSection === "connections" && {
-                backgroundColor: colors.card,
-                borderColor: colors.border,
-              },
-            ]}
-          >
-            <Icon
-              name="share-2"
-              size={15}
-              color={
-                activeSection === "connections"
-                  ? colors.primary
-                  : colors.mutedForeground
-              }
-            />
-            <Text
-              style={[
-                styles.tabLabel,
-                {
-                  color:
-                    activeSection === "connections"
-                      ? colors.primary
-                      : colors.mutedForeground,
-                },
-              ]}
-            >
-              الاتصالات
-            </Text>
-          </Pressable>
-          <Pressable
-            accessibilityRole="tab"
-            accessibilityLabel={
-              syncNeedsAttention ? "المزامنة، تحتاج إلى مراجعة" : "المزامنة"
-            }
-            accessibilityState={{ selected: activeSection === "sync" }}
-            onPress={() => setActiveSection("sync")}
-            style={[
-              styles.tab,
-              activeSection === "sync" && {
-                backgroundColor: colors.card,
-                borderColor: colors.border,
-              },
-            ]}
-          >
-            <Icon
-              name="refresh-cw"
-              size={15}
-              color={
-                activeSection === "sync"
-                  ? colors.primary
-                  : colors.mutedForeground
-              }
-            />
-            <Text
-              style={[
-                styles.tabLabel,
-                {
-                  color:
-                    activeSection === "sync"
-                      ? colors.primary
-                      : colors.mutedForeground,
-                },
-              ]}
-            >
-              المزامنة
-            </Text>
-            {syncNeedsAttention ? (
-              <View
-                style={[styles.tabDot, { backgroundColor: colors.warning }]}
-              />
-            ) : null}
-          </Pressable>
-        </View>
-      ) : null}
-
-      {isPublishingAccounts || activeSection === "connections" ? (
+      {isPublishingAccounts ? (
         <SourcesConnectionsPanel
           compactLayout={compactLayout}
           onboarding={includeWhatsApp && isPublishingAccounts}
-          sourceKeys={
-            isPublishingAccounts
-              ? ["facebook", "instagram", "whatsapp"]
-              : ["whatsapp"]
-          }
-          sectionTitle={
-            includeWhatsApp
-              ? undefined
-              : isPublishingAccounts
-                ? undefined
-                : "حساب واتساب"
-          }
-          refreshLabel={
-            isPublishingAccounts
-              ? "تحديث حالة الحسابات"
-              : "تحديث حالة المصادر"
-          }
+          sourceKeys={["facebook", "instagram", "whatsapp"]}
+          sectionTitle={includeWhatsApp ? undefined : undefined}
+          refreshLabel="تحديث حالة الحسابات"
           isRefreshing={refreshing}
           connections={connections}
           busySources={busySources}
@@ -2125,61 +2183,148 @@ function SourcesContent({
         );
       })()}
 
-      {!isPublishingAccounts && activeSection === "sync" ? (
-        connections?.whatsapp && isConnected("whatsapp") ? (
-          <>
-            {latestSyncAt ? null : (
-              <StepBadge step={3} total={3} label="تشغيل المزامنة" />
-            )}
-            <WhatsAppSyncStatusPanel
-              status={syncStatusQuery.data}
-              groups={visibleSyncGroups}
-              hasGroups={hasSyncGroups}
-              loading={syncStatusQuery.isLoading}
-              hasError={syncStatusQuery.isError}
-              autoSyncSaving={autoSyncSaving}
-              syncing={syncInProgress}
-              syncNotice={syncNotice}
-              syncPreviousMessages={syncPreviousMessages}
-              onSyncPreviousMessagesChange={setSyncPreviousMessages}
-              historyMessageLimit={historyMessageLimit}
-              onHistoryMessageLimitChange={setHistoryMessageLimit}
-              onUpdateSetting={(setting, enabled) =>
-                void updateSyncSetting(setting, enabled)
-              }
-              onManageGroups={openWhatsAppSetup}
-              onRefresh={() => void syncStatusQuery.refetch()}
-              onOpenGroupMessages={(groupJid, groupName) =>
-                void openGroupMessages(groupJid, groupName)
-              }
-              onRunSync={() => void runWhatsAppSync()}
+      {!isPublishingAccounts ? (
+        connectionsQuery.isLoading && !connections ? (
+          <Panel style={styles.syncEmptyPanel}>
+            <View style={{ alignItems: "center", gap: 10, paddingVertical: 18 }}>
+              <ActivityIndicator size="large" color={colors.primary} />
+              <Text style={[styles.requirementBody, { color: colors.mutedForeground, textAlign: "center" }]}>
+                جارٍ التحقق من حالة ربط واتساب…
+              </Text>
+            </View>
+          </Panel>
+        ) : connectionsQuery.isError && !connections ? (
+          <Panel style={styles.syncEmptyPanel}>
+            <View style={styles.disconnectedTop}>
+              <View style={[styles.disconnectedIcon, { backgroundColor: colors.warningSoft }]}>
+                <Icon name="wifi-off" size={22} color={colors.warning} />
+              </View>
+              <StatusPill label="تعذّر التحقق من الاتصال" tone="amber" />
+            </View>
+            <EmptyState
+              icon="wifi-off"
+              title="تعذّر تحميل حالة مصادر البيانات"
+              body="لم نتمكن من الوصول إلى الخادم للتحقق من حالة ربط واتساب. حسابك وبياناتك لم تتغير — تحقق من الاتصال وأعد المحاولة."
             />
-          </>
+            <ActionButton
+              label={refreshing ? "جارٍ إعادة المحاولة…" : "إعادة المحاولة"}
+              icon="refresh-cw"
+              disabled={refreshing}
+              onPress={() => void refreshSources()}
+            />
+          </Panel>
+        ) : connections?.whatsapp && isConnected("whatsapp") ? (
+          <WhatsAppSyncStatusPanel
+            accountName={
+              connections.whatsapp.accountName ||
+              connections.whatsapp.phoneNumber ||
+              undefined
+            }
+            status={syncStatusQuery.data}
+            groups={allSyncGroups}
+            hasGroups={hasSyncGroups}
+            loading={syncStatusQuery.isLoading}
+            hasError={syncStatusQuery.isError}
+            autoSyncSaving={autoSyncSaving}
+            syncing={syncInProgress}
+            syncNotice={syncNotice}
+            syncPreviousMessages={syncPreviousMessages}
+            onSyncPreviousMessagesChange={setSyncPreviousMessages}
+            historyMessageLimit={historyMessageLimit}
+            onHistoryMessageLimitChange={setHistoryMessageLimit}
+            onUpdateSetting={(setting, enabled) =>
+              void updateSyncSetting(setting, enabled)
+            }
+            onManageGroups={openWhatsAppSetup}
+            onOpenConnectionSheet={() => {
+              setConnectionCheckResult(null);
+              setWhatsappConnectionSheetOpen(true);
+            }}
+            onRefresh={() => void refreshSources()}
+            onOpenGroupMessages={(groupJid, groupName, initialFilter) =>
+              void openGroupMessages(groupJid, groupName, initialFilter)
+            }
+            onRunSync={(groupJid) => void runWhatsAppSync(groupJid)}
+          />
         ) : (
           <Panel style={styles.syncEmptyPanel}>
+            <View style={styles.disconnectedTop}>
+              <View style={[styles.disconnectedIcon, { backgroundColor: colors.accent }]}>
+                <Icon name="whatsapp" size={24} color={colors.primary} />
+              </View>
+              <StatusPill
+                label={
+                  connections?.whatsapp?.connectionState === "connecting"
+                    ? "بانتظار إكمال الربط"
+                    : "واتساب غير متصل"
+                }
+                tone={
+                  connections?.whatsapp?.connectionState === "connecting"
+                    ? "amber"
+                    : "red"
+                }
+              />
+            </View>
             <EmptyState
-              icon="refresh-cw"
+              icon="wifi-off"
               title={
-                connections?.whatsapp
-                  ? "واتساب غير متصل"
-                  : "لم يتم ربط واتساب بعد"
+                connections?.whatsapp?.connectionState === "connecting"
+                  ? "أكمل ربط حساب واتساب"
+                  : connections?.whatsapp
+                    ? "انقطع اتصال واتساب"
+                    : "اربط واتساب للبدء باستيراد المجموعات"
               }
               body={
-                connections?.whatsapp
-                  ? "أعد ربط واتساب لعرض حالة المزامنة والمجموعات."
-                  : "اربط واتساب أولًا لبدء استيراد الرسائل ومزامنتها."
+                connections?.whatsapp?.connectionState === "connecting"
+                  ? "لا يزال الربط بانتظار تأكيد الرمز من تطبيق واتساب على هاتفك."
+                  : connections?.whatsapp
+                    ? "أعد ربط واتساب لمتابعة مزامنة المجموعات والرسائل. جميع رسائلك المحفوظة سابقًا آمنة."
+                    : "اربط حساب واتساب لاختيار المجموعات التجارية ومزامنة عروض المنتجات تلقائيًا."
               }
             />
             <ActionButton
               label={
-                connections?.whatsapp ? "إعادة ربط واتساب" : "ربط واتساب"
+                connections?.whatsapp?.connectionState === "connecting"
+                  ? "متابعة ربط واتساب"
+                  : connections?.whatsapp
+                    ? "إعادة ربط واتساب"
+                    : "ربط واتساب الآن"
               }
               icon="link"
               onPress={connectWhatsApp}
             />
+            {connections?.whatsapp ? (
+              <ActionButton
+                label="فصل الحساب المحفوظ"
+                secondary
+                icon="log-out"
+                onPress={disconnectWhatsApp}
+              />
+            ) : null}
           </Panel>
         )
       ) : null}
+
+      <WhatsAppConnectionSheet
+        visible={whatsappConnectionSheetOpen}
+        accountName={
+          connections?.whatsapp?.accountName ||
+          connections?.whatsapp?.phoneNumber ||
+          null
+        }
+        groupCount={allSyncGroups.length}
+        checking={refreshing}
+        checkResult={connectionCheckResult}
+        onCheckConnection={() => void checkWhatsAppConnection()}
+        onReconnect={() => scheduleAfterConnectionSheetClose(connectWhatsApp)}
+        onDisconnect={() =>
+          scheduleAfterConnectionSheetClose(disconnectWhatsApp)
+        }
+        onClose={() => {
+          setConnectionCheckResult(null);
+          setWhatsappConnectionSheetOpen(false);
+        }}
+      />
 
       <WhatsAppPairingModal
         input={countryPickerOpen ? null : whatsappInput}
@@ -2225,80 +2370,81 @@ function SourcesContent({
         onSelectCountry={(country) => setWhatsappPhoneCountry(country)}
         onClose={() => setCountryPickerOpen(false)}
       />
-      <WhatsAppSetupModal
+
+      <WhatsAppGroupsManagerModal
         visible={whatsappSetupOpen}
-        loading={groupSelectionsQuery.isLoading}
-        loadError={
+        savedGroups={groupSelectionsQuery.data?.groups ?? []}
+        selectionsLoading={groupSelectionsQuery.isLoading}
+        selectionsError={
           groupSelectionsQuery.isError
             ? groupSelectionsQuery.error instanceof Error
               ? groupSelectionsQuery.error.message
               : "تعذّر تحميل المجموعات المحفوظة."
             : undefined
         }
-        groups={selectedWhatsAppGroups}
-        initialized={whatsappSetupInitialized}
-        busy={Boolean(busySources.whatsapp)}
-        setupError={whatsappSetupError}
-        onRetryLoading={() => {
-          setWhatsappSetupInitialized(false);
-          void groupSelectionsQuery.refetch();
-        }}
-        onRemoveGroup={(jid) =>
-          setSelectedWhatsAppGroups((current) =>
-            current.filter((item) => item.groupJid !== jid),
-          )
-        }
-        onToggleProductAutoExtract={(jid) => setSelectedWhatsAppGroups((current) =>
-          current.map((group) => group.groupJid === jid
-            ? { ...group, productAutoExtract: !group.productAutoExtract }
-            : group),
-        )}
-        onOpenGroupPicker={openGroupPicker}
-        onSave={saveWhatsAppSetup}
-        onClose={() => setWhatsappSetupOpen(false)}
-      />
-      <WhatsAppGroupPickerModal
-        visible={groupPickerOpen}
-        groupsData={groupsQuery.data}
-        isLoading={groupsQuery.isLoading}
-        isFetching={groupsQuery.isFetching}
-        isError={groupsQuery.isError}
-        errorMessage={
-          groupsQuery.error instanceof Error
-            ? groupsQuery.error.message
+        directoryData={groupsQuery.data}
+        directoryLoading={groupsQuery.isLoading}
+        directoryFetching={groupsQuery.isFetching}
+        directoryError={
+          groupsQuery.isError
+            ? groupsQuery.error instanceof Error
+              ? groupsQuery.error.message
+              : "تعذّر جلب قائمة المجموعات من واتساب."
             : undefined
         }
-        selection={groupSearchSelection}
-        onToggleGroup={toggleGroupSelection}
-        onSetSelection={setGroupSearchSelection}
-        onRefetch={() => {
+        saving={Boolean(busySources.whatsapp)}
+        saveError={whatsappSetupError || undefined}
+        onRefreshDirectory={() => {
           setGroupsFetchEnabled(true);
           void groupsQuery.refetch();
         }}
-        onConfirm={confirmGroupSelection}
-        onClose={() => {
-          setGroupPickerOpen(false);
-          setGroupsFetchEnabled(false);
-        }}
+        onRetrySelections={() => void groupSelectionsQuery.refetch()}
+        onSave={saveManagedWhatsAppGroups}
+        onClose={() => setWhatsappSetupOpen(false)}
       />
 
       <WhatsAppGroupMessagesModal
         visible={groupMessagesOpen}
         activeGroupJid={activeGroupJid}
         activeGroupName={activeGroupName}
+        availableGroups={allSyncGroups.map((g) => ({
+          groupJid: g.groupJid,
+          groupName: g.groupName,
+          savedMessageCount: g.savedMessageCount,
+        }))}
         loading={groupMessagesLoading}
+        loadingMore={groupMessagesLoadingMore}
+        silentRefreshing={groupMessagesSilentRefreshing}
         error={groupMessagesError}
         messagesData={groupMessagesData}
         displayedMessageGroups={displayedMessageGroups}
-        page={groupMessagesPage}
+        searchQuery={groupMessagesSearch}
+        filter={groupMessagesFilter}
+        sender={groupMessagesSender}
         convertingMessageIds={convertingWhatsAppGroups}
+        batchConverting={batchConvertingWhatsApp}
         associationDecisionPending={associationDecisionPending}
         associationError={associationError}
+        inlineNotice={groupMessagesNotice}
+        onDismissNotice={() => setGroupMessagesNotice(null)}
+        syncingGroup={activeGroupIsSyncing || syncingWhatsApp}
+        onSyncGroup={
+          activeGroupJid
+            ? () => {
+                void runWhatsAppSync(activeGroupJid, { inMessagesModal: true });
+              }
+            : undefined
+        }
+        onSearchChange={setGroupMessagesSearch}
+        onFilterChange={setGroupMessagesFilter}
+        onSenderChange={setGroupMessagesSender}
+        onSwitchGroup={(jid, name) => void openGroupMessages(jid, name)}
         onClose={closeGroupMessages}
-        onPreview={setPreviewMediaUrl}
         onAddToProductReview={(messageId) =>
           void addWhatsAppGroupToProductReview(messageId)
         }
+        onBatchAddToProductReview={batchAddWhatsAppGroupsToProductReview}
+        onOpenLinkedProducts={(messageId) => openProductsForMessage(messageId)}
         onAssociationDecision={(
           sourceMessageId,
           candidateMessageId,
@@ -2310,12 +2456,16 @@ function SourcesContent({
             decision,
           )
         }
-        onLoadPage={(jid, page) => void loadGroupMessages(jid, page)}
-      />
-
-      <MediaPreviewModal
-        url={previewMediaUrl}
-        onClose={() => setPreviewMediaUrl(null)}
+        onRefresh={() => {
+          if (!activeGroupJid) return;
+          void loadGroupMessages(activeGroupJid, 1, { replaceCached: true });
+        }}
+        onLoadMore={() => {
+          if (!activeGroupJid || !groupMessagesData?.hasNextPage) return;
+          void loadGroupMessages(activeGroupJid, (groupMessagesPage || 1) + 1, {
+            append: true,
+          });
+        }}
       />
 
       <DisconnectConfirmModal
@@ -2368,42 +2518,20 @@ const styles = StyleSheet.create({
     lineHeight: 20,
     textAlign: "right",
   },
-  summaryRow: { flexDirection: "row", gap: 8, flexWrap: "wrap" },
-  summaryCard: {
-    flex: 1,
-    minWidth: 96,
-    minHeight: 84,
-    borderWidth: 1,
-    borderRadius: 14,
-    padding: 10,
-    alignItems: "flex-start",
-    justifyContent: "space-between",
-    gap: 2,
-  },
-  summaryValue: { fontSize: 17, fontWeight: "800" },
-  summaryRecent: { fontSize: 12, fontWeight: "700", textAlign: "right" },
-  summaryLabel: { fontSize: 12, fontWeight: "600" },
-  tabBar: {
-    flexDirection: "row",
-    gap: 4,
-    borderWidth: 1,
-    borderRadius: 15,
-    padding: 4,
-  },
-  tab: {
-    flex: 1,
-    minHeight: 44,
-    borderWidth: 1,
-    borderColor: "transparent",
-    borderRadius: 12,
+  syncEmptyPanel: { gap: 12, alignItems: "stretch" },
+  disconnectedTop: {
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "center",
-    gap: 6,
+    justifyContent: "space-between",
+    gap: 10,
   },
-  tabLabel: { fontSize: 14, fontWeight: "800" },
-  tabDot: { width: 7, height: 7, borderRadius: 4 },
-  syncEmptyPanel: { gap: 12, alignItems: "stretch" },
+  disconnectedIcon: {
+    width: 44,
+    height: 44,
+    borderRadius: 14,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   setupHero: { alignItems: "center", gap: 8 },
   setupHeroTitle: { fontSize: 27, fontWeight: "800", textAlign: "center" },
   setupHeroSubtitle: { fontSize: 15, lineHeight: 25, textAlign: "center", maxWidth: 360 },

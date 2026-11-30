@@ -92,3 +92,80 @@ export function arabicCountPhrase(
   if (whole <= 10) return `${formatArabicNumber(whole)} ${forms.few}`;
   return `${formatArabicNumber(whole)} ${forms.many}`;
 }
+
+export function formatArabicGroupsCount(count: number): string {
+  const whole = Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0;
+  if (whole === 0) return "0 مجموعات";
+  return arabicCountPhrase(whole, {
+    one: "مجموعة واحدة",
+    two: "مجموعتان",
+    few: "مجموعات",
+    many: "مجموعة",
+  });
+}
+
+export function formatArabicGroupsGenitive(count: number): string {
+  const whole = Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0;
+  if (whole === 0) return "0 مجموعات";
+  return arabicCountPhrase(whole, {
+    one: "مجموعة واحدة",
+    two: "مجموعتين",
+    few: "مجموعات",
+    many: "مجموعة",
+  });
+}
+
+export function formatArabicMessagesCount(count: number): string {
+  const whole = Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0;
+  if (whole === 0) return "0 رسائل";
+  return arabicCountPhrase(whole, {
+    one: "رسالة واحدة",
+    two: "رسالتان",
+    few: "رسائل",
+    many: "رسالة",
+  });
+}
+
+/**
+ * Concise single-line Arabic relative time for sync headers and group rows,
+ * avoiding awkward multi-line date wrapping on narrow phones.
+ */
+export function formatArabicRelativeTime(
+  value: Date | string | number | null | undefined,
+  nowMs: number = Date.now(),
+): string | null {
+  if (value === null || value === undefined || value === "") return null;
+  const date = value instanceof Date ? value : new Date(value);
+  const ts = date.getTime();
+  if (!Number.isFinite(ts)) return null;
+  const diffSec = Math.floor((nowMs - ts) / 1000);
+  if (diffSec < 60) return "الآن";
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) {
+    return `منذ ${arabicCountPhrase(diffMin, {
+      one: "دقيقة",
+      two: "دقيقتين",
+      few: "دقائق",
+      many: "دقيقة",
+    })}`;
+  }
+  const diffHours = Math.floor(diffMin / 60);
+  if (diffHours < 24) {
+    return `منذ ${arabicCountPhrase(diffHours, {
+      one: "ساعة",
+      two: "ساعتين",
+      few: "ساعات",
+      many: "ساعة",
+    })}`;
+  }
+  const diffDays = Math.floor(diffHours / 24);
+  if (diffDays <= 7) {
+    return `منذ ${arabicCountPhrase(diffDays, {
+      one: "يوم",
+      two: "يومين",
+      few: "أيام",
+      many: "يومًا",
+    })}`;
+  }
+  return formatArabicDate(date, { dateStyle: "short" });
+}

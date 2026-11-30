@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Image, Modal, Platform, Pressable, RefreshControlProps, ScrollView, StyleSheet, View, type ScrollViewProps, type StyleProp, type ViewStyle } from 'react-native';
+import * as Haptics from 'expo-haptics';
 import { useQuery } from '@tanstack/react-query';
 import { useAuth } from '@clerk/expo';
 import { CairoText as Text } from '@/components/CairoTypography';
@@ -512,7 +513,7 @@ export function ActionButton({ label, icon, onPress, secondary = false, disabled
   const borderColor = disabled
     ? colors.border
     : secondary
-      ? colors.border
+      ? colors.controlBorder
       : colors.primary;
   const foregroundColor = disabled
     ? colors.disabledForeground
@@ -556,16 +557,97 @@ export function StatusPill({
   style,
 }: {
   label: string;
-  tone?: 'green' | 'amber' | 'blue' | 'muted';
+  tone?: 'green' | 'amber' | 'blue' | 'red' | 'muted';
   style?: StyleProp<ViewStyle>;
 }) {
   const colors = useColors();
-  const color = tone === 'green' ? colors.primary : tone === 'amber' ? colors.warning : tone === 'blue' ? colors.blue : colors.secondaryForeground;
+  const backgroundColor =
+    tone === 'green'
+      ? colors.accent
+      : tone === 'amber'
+        ? colors.warningSoft
+        : tone === 'blue'
+          ? colors.blueSoft
+          : tone === 'red'
+            ? colors.destructiveSoft
+            : colors.secondary;
+  const color =
+    tone === 'green'
+      ? colors.accentForeground
+      : tone === 'amber'
+        ? colors.warning
+        : tone === 'blue'
+          ? colors.blue
+          : tone === 'red'
+            ? colors.destructive
+            : colors.secondaryForeground;
   return (
-    <View style={[styles.pill, style, { backgroundColor: tone === 'green' ? colors.accent : colors.secondary }]}>
+    <View style={[styles.pill, style, { backgroundColor }]}>
       <View style={[styles.pillDot, { backgroundColor: color }]} />
       <Text style={[styles.pillText, { color }]}>{label}</Text>
     </View>
+  );
+}
+
+/**
+ * Custom RTL-safe toggle switch.
+ *
+ * React Native Web's built-in <Switch> clips its thumb/track under `dir="rtl"`.
+ * This pill toggle renders consistently across iOS, Android, and Web RTL with
+ * a comfortable 40×48px hit target and high-contrast track/thumb states.
+ */
+export function AppSwitch({
+  value,
+  onValueChange,
+  disabled = false,
+  accessibilityLabel,
+  accessibilityHint,
+}: {
+  value: boolean;
+  onValueChange: (next: boolean) => void;
+  disabled?: boolean;
+  accessibilityLabel: string;
+  accessibilityHint?: string;
+}) {
+  const colors = useColors();
+  return (
+    <Pressable
+      accessibilityRole="switch"
+      accessibilityLabel={accessibilityLabel}
+      accessibilityHint={accessibilityHint}
+      accessibilityState={{ checked: value, disabled }}
+      disabled={disabled}
+      onPress={() => {
+        if (!disabled) {
+          if (Platform.OS !== 'web') {
+            void Haptics.selectionAsync().catch(() => {});
+          }
+          onValueChange(!value);
+        }
+      }}
+      style={({ pressed }) => [
+        styles.appSwitchHitArea,
+        { opacity: disabled ? 0.5 : pressed ? 0.84 : 1 },
+      ]}
+    >
+      <View
+        style={[
+          styles.appSwitchTrack,
+          {
+            backgroundColor: value ? colors.primary : colors.controlBorder,
+            borderColor: value ? colors.primary : colors.controlBorder,
+            justifyContent: value ? 'flex-end' : 'flex-start',
+          },
+        ]}
+      >
+        <View
+          style={[
+            styles.appSwitchThumb,
+            { backgroundColor: value ? colors.primaryForeground : '#FFFFFF' },
+          ]}
+        />
+      </View>
+    </Pressable>
   );
 }
 
@@ -654,4 +736,29 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
   },
   stepBadgeText: { fontSize: 12, fontWeight: '800', textAlign: 'right' },
+  appSwitchHitArea: {
+    minWidth: 48,
+    minHeight: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  appSwitchTrack: {
+    width: 44,
+    height: 24,
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 2,
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  appSwitchThumb: {
+    width: 18,
+    height: 18,
+    borderRadius: 999,
+    shadowColor: '#000',
+    shadowOpacity: 0.16,
+    shadowRadius: 2,
+    shadowOffset: { width: 0, height: 1 },
+    elevation: 1,
+  },
 });

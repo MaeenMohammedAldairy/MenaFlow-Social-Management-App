@@ -322,6 +322,13 @@ export interface WhatsAppSyncStatusGroup {
   lastError: string | null;
   startedAt: string | null;
   completedAt: string | null;
+  /** Whether automatic AI product extraction is enabled for this selected group */
+  productAutoExtract?: boolean;
+  /**
+     * Count of unreviewed messages with media or product-length text ready for product review
+     * @minimum 0
+     */
+  actionableMessageCount?: number;
 }
 
 export interface WhatsAppSyncStatusResponse {
@@ -3460,6 +3467,11 @@ export type TriggerWhatsAppSyncBody = {
      * @minimum 1
      */
   historyLimit?: number;
+  /**
+     * Optional target group JID to sync only one selected group instead of all selected groups
+     * @minLength 1
+     */
+  groupJid?: string;
 };
 
 export type ListWhatsAppGroupMessagesParams = {
@@ -3472,6 +3484,18 @@ page?: number;
  */
 limit?: number;
 sort?: ListWhatsAppGroupMessagesSort;
+/**
+ * Optional case-insensitive text search across message body, caption, and sender name
+ */
+q?: string;
+/**
+ * Optional message category filter applied before pagination
+ */
+filter?: ListWhatsAppGroupMessagesFilter;
+/**
+ * Optional sender origin filter (merchant = fromMe true, customer = fromMe false)
+ */
+sender?: ListWhatsAppGroupMessagesSender;
 };
 
 export type ListWhatsAppGroupMessagesSort = typeof ListWhatsAppGroupMessagesSort[keyof typeof ListWhatsAppGroupMessagesSort];
@@ -3480,6 +3504,26 @@ export type ListWhatsAppGroupMessagesSort = typeof ListWhatsAppGroupMessagesSort
 export const ListWhatsAppGroupMessagesSort = {
   asc: 'asc',
   desc: 'desc',
+} as const;
+
+export type ListWhatsAppGroupMessagesFilter = typeof ListWhatsAppGroupMessagesFilter[keyof typeof ListWhatsAppGroupMessagesFilter];
+
+
+export const ListWhatsAppGroupMessagesFilter = {
+  all: 'all',
+  actionable: 'actionable',
+  media: 'media',
+  processed: 'processed',
+  issues: 'issues',
+} as const;
+
+export type ListWhatsAppGroupMessagesSender = typeof ListWhatsAppGroupMessagesSender[keyof typeof ListWhatsAppGroupMessagesSender];
+
+
+export const ListWhatsAppGroupMessagesSender = {
+  all: 'all',
+  merchant: 'merchant',
+  customer: 'customer',
 } as const;
 
 export type ListMetaInboxParams = {

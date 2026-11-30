@@ -2,7 +2,6 @@ import React, { useEffect, useState } from "react";
 import {
   Modal,
   Pressable,
-  Switch,
   View,
 } from "react-native";
 import { useAuth } from "@clerk/expo";
@@ -12,6 +11,7 @@ import {
   getSocialConnections,
 } from "@workspace/api-client-react";
 import {
+  AppSwitch,
   BrandHeader,
   Page,
   Panel,
@@ -227,7 +227,7 @@ function AutoPublishSettingsContent({ userId }: { userId: string | null }) {
               </Text>
             </View>
           </View>
-          <Switch
+          <AppSwitch
             accessibilityLabel="تفعيل النشر التلقائي"
             value={autoPublish}
             disabled={

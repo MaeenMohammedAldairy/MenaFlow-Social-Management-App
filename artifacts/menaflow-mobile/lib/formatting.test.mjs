@@ -10,7 +10,11 @@ import {
   formatArabicCurrency,
   formatArabicDate,
   formatArabicDateTime,
+  formatArabicGroupsCount,
+  formatArabicGroupsGenitive,
+  formatArabicMessagesCount,
   formatArabicNumber,
+  formatArabicRelativeTime,
   normalizeArabicDigits,
 } from "./formatting.ts";
 
@@ -126,4 +130,26 @@ test("a count that is not a positive whole number cannot produce a nonsense phra
 
 test("digits in a counted phrase stay Latin, matching the rest of the app", () => {
   assert.match(arabicCountPhrase(7, POST_FORMS), /^7 /u);
+});
+
+test("formats Arabic group and message counts grammatically", () => {
+  assert.equal(formatArabicGroupsCount(0), "0 مجموعات");
+  assert.equal(formatArabicGroupsCount(1), "مجموعة واحدة");
+  assert.equal(formatArabicGroupsCount(2), "مجموعتان");
+  assert.equal(formatArabicGroupsCount(4), "4 مجموعات");
+  assert.equal(formatArabicGroupsCount(16), "16 مجموعة");
+  assert.equal(formatArabicGroupsGenitive(2), "مجموعتين");
+  assert.equal(formatArabicMessagesCount(0), "0 رسائل");
+  assert.equal(formatArabicMessagesCount(1), "رسالة واحدة");
+  assert.equal(formatArabicMessagesCount(2), "رسالتان");
+  assert.equal(formatArabicMessagesCount(11), "11 رسالة");
+});
+
+test("formats relative sync timestamps concisely in Arabic", () => {
+  const now = Date.parse("2026-11-30T12:00:00.000Z");
+  assert.equal(formatArabicRelativeTime("2026-11-30T11:59:45.000Z", now), "الآن");
+  assert.equal(formatArabicRelativeTime("2026-11-30T11:55:00.000Z", now), "منذ 5 دقائق");
+  assert.equal(formatArabicRelativeTime("2026-11-30T10:00:00.000Z", now), "منذ ساعتين");
+  assert.equal(formatArabicRelativeTime("2026-11-28T12:00:00.000Z", now), "منذ يومين");
+  assert.equal(formatArabicRelativeTime(null, now), null);
 });
