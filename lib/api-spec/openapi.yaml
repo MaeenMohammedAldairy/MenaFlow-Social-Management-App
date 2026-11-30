@@ -7202,6 +7202,9 @@ components:
         sourceJob:
           type: object
           properties:
+            groupJid:
+              type: string
+              description: WhatsApp group containing the workspace-scoped source message, when available.
             status:
               type: [string, "null"]
               enum: [processing, pending, waiting_media, waiting_association, failed, null]

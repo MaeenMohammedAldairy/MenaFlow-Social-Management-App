@@ -2766,6 +2766,8 @@ export const ProductExtractionListResponseSourceJobOutcome = {
 } as const;
 
 export type ProductExtractionListResponseSourceJob = {
+  /** WhatsApp group containing the workspace-scoped source message, when available. */
+  groupJid?: string;
   /** @nullable */
   status: ProductExtractionListResponseSourceJobStatus;
   /** @nullable */
