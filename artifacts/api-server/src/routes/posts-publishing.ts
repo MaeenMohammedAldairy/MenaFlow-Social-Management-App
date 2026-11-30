@@ -417,7 +417,6 @@ router.post("/posts/:id/publish", requireWorkspace, async (req, res) => {
       await markPostPublishFailed({
         postId: claimed.id,
         workspaceId,
-        ownerId,
         message,
       });
       notifyPostsChanged(ownerId);
@@ -430,7 +429,6 @@ router.post("/posts/:id/publish", requireWorkspace, async (req, res) => {
     await markPostPublishFailed({
       postId: paramResult.data.id,
       workspaceId,
-      ownerId,
       message,
     });
     notifyPostsChanged(ownerId);

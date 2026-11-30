@@ -146,7 +146,6 @@ async function publishClaimedPost(post: ScheduledPost): Promise<void> {
     await markPostPublishFailed({
       postId: post.id,
       workspaceId: post.workspaceId,
-      ownerId: post.ownerId,
       message,
       publishResults: latestResults,
     });

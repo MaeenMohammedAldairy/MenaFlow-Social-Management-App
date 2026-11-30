@@ -215,7 +215,6 @@ export async function publishApprovedPosts(
           await markPostPublishFailed({
             postId: claimed.id,
             workspaceId,
-            ownerId,
             message: error || "AUTO_PUBLISH_PARTIAL",
             publishResults: latestResults,
           });
@@ -227,7 +226,6 @@ export async function publishApprovedPosts(
         await markPostPublishFailed({
           postId: claimed.id,
           workspaceId,
-          ownerId,
           message,
           publishResults: latestResults,
         });
@@ -368,11 +366,15 @@ export async function workspaceMediaIds(
  * `notifyPublishFailure` never throws and writes through the shared pool, so
  * this is safe to call from any of these catch blocks (none of them run inside
  * a transaction).
+ *
+ * The alert reaches every member of the workspace, not just the owner who
+ * triggered the publish: `notifyPublishFailure` does not pass a
+ * `recipientUserId`, matching how orders, messages and product failures
+ * already resolve their audience.
  */
 export async function markPostPublishFailed(input: {
   postId: string;
   workspaceId: string;
-  ownerId: string;
   message: string;
   publishResults?: Record<string, unknown>;
 }): Promise<void> {

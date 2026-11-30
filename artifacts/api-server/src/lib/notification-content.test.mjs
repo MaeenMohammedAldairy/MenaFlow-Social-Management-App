@@ -446,3 +446,38 @@ test("the post body stays within the lock-screen budget", () => {
   assert.ok(content.body.length <= 140, `body was ${content.body.length}`);
   assert.ok(content.title.length <= 60);
 });
+
+test("post and product failures never collide on the same dedupe key", () => {
+  // Same workspace, same hour, and — deliberately — the same id. The dedupe
+  // index is (workspaceId, eventType, dedupeKey), so if the kind were dropped
+  // from the key one alert would silently swallow the other.
+  const post = buildNotificationContent({
+    eventType: "publish_failure",
+    subjectKind: "post",
+    subjectName: "منشور",
+    jobId: "collide-1",
+    at: postFailureAt,
+  });
+  const product = buildNotificationContent({
+    eventType: "publish_failure",
+    subjectName: "منتج",
+    jobId: "collide-1",
+    at: postFailureAt,
+  });
+  assert.equal(post.data.route, "/(tabs)/content");
+  assert.equal(product.data.route, "/(tabs)/products");
+  assert.equal(post.title, "فشل نشر منشور");
+  assert.equal(product.title, "فشل نشر منتج");
+});
+
+test("an unspecified subjectKind still behaves as a product", () => {
+  // Existing call sites pass neither subjectKind nor the new name shape; the
+  // default has to keep them working.
+  const content = buildNotificationContent({
+    eventType: "publish_failure",
+    subjectName: "منتج قديم",
+    at: postFailureAt,
+  });
+  assert.equal(content.title, "فشل نشر منتج");
+  assert.equal(content.data.route, "/(tabs)/products");
+});
