@@ -39,7 +39,6 @@ MenaFlow نظام من أربعة أجزاء تتحدث مع خادم واحد،
 | `artifacts/api-server` | `@workspace/api-server` | خادم Express 5 (TypeScript، 196 ملفاً، ~53 ألف سطر بلا الاختبارات). يُبنى بـesbuild إلى `dist/index.mjs` واحد (`build.mjs`). |
 | `artifacts/menaflow-mobile` | `@workspace/menaflow-mobile` | تطبيق Expo Router (iOS/Android/Web) — React Native + React Query + Clerk. |
 | `artifacts/owner-console` | `@workspace/owner-console` | لوحة مالك (Vite SPA) للقراءة فقط؛ يخدمها خادم الـAPI نفسه على `/owner`. |
-| `artifacts/mockup-sandbox` | `@workspace/mockup-sandbox` | نماذج واجهة تجريبية (Vite) تُنشر على Vercel لمراجعة التصاميم. **ليست المنتج.** |
 | `lib/api-spec` | `@workspace/api-spec` | `openapi.yaml` — العقد المصدر، وأمر Orval للتوليد. |
 | `lib/api-zod` | `@workspace/api-zod` | مخططات Zod مولّدة (تحقق الطلبات/الاستجابات). |
 | `lib/api-client-react` | `@workspace/api-client-react` | عميل مولّد + React Query hooks + `custom-fetch.ts` (عنوان الخادم، التوكن، `x-workspace-id`). |
@@ -356,8 +355,8 @@ Vite SPA من أربع صفحات: **Overview** (توزيع الخطط، حال�
 
 ---
 
-## 17. mockup-sandbox
-تطبيق Vite مستقل يعرض نماذج تفاعلية (Posts، Compose، ContentPosts v1 وv2…) على Vercel (`vercel.json`). غرضه مراجعة بصرية قبل النقل إلى التطبيق الحقيقي. لا يتصل بالخادم ولا بقاعدة.
+## 17. mockup-sandbox — **مُزال**
+كان تطبيق Vite مستقلاً للنماذج التفاعلية منشوراً على Vercel. أُزيل في 2026-11-30 لأن كل ميزة كانت تُبنى مرتين وأجزاء من المعاينات لم تصل التطبيق أبداً. التصميم يُراجع الآن في التطبيق الحقيقي على جهاز.
 
 ---
 

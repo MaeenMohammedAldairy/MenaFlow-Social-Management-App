@@ -8,7 +8,6 @@ The repository is a pnpm workspace. Its current package boundaries are:
 | ----------------------------- | ----------------------------- | -------------------------------------------------------------------------------- |
 | `artifacts/api-server`        | `@workspace/api-server`       | Express API, authentication middleware, integration routes, and backend services |
 | `artifacts/menaflow-mobile`   | `@workspace/menaflow-mobile`  | Expo Router client for iOS, Android, and web                                     |
-| `artifacts/mockup-sandbox`    | `@workspace/mockup-sandbox`   | Standalone Vite UI/mockup sandbox; not the mobile application                    |
 | `lib/api-spec`                | `@workspace/api-spec`         | OpenAPI source and Orval code-generation command                                 |
 | `lib/api-zod`                 | `@workspace/api-zod`          | Generated request/response schemas and types shared with the API                 |
 | `lib/api-client-react`        | `@workspace/api-client-react` | Generated API client, React Query hooks, and shared fetch/auth configuration     |
@@ -57,6 +56,7 @@ Keep generated API contracts and database access at their existing package bound
 ## Repository-specific notes
 
 - `artifacts/` is the configured location for deployable applications, not disposable generated output.
+- `artifacts/mockup-sandbox` (a standalone Vite design sandbox deployed to Vercel) was removed on 2026-11-30: every feature was being designed twice and parts of the previews never reached the app. Design is reviewed in the real app on a device; `docs/CONTENT_POSTS_*.md` still describe the previews as historical references.
 - `lib/` contains active workspace packages and generated API contract outputs.
 - `.agents/` contains owner-scope guidance for coding agents; retain it as project instructions, not runtime application code.
 - The API's configured app-domain fallbacks for Meta callbacks, signed media, and Evolution webhooks are development-only. Those production integrations require explicitly configured public HTTPS origins.
