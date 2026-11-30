@@ -58,6 +58,8 @@ type ContentPostDialogsProps = {
   onRetryFailedChannel: (channel: MetaChannel) => void;
   selectedPublishChannels: MetaChannel[];
   setSelectedPublishChannels: Dispatch<SetStateAction<MetaChannel[]>>;
+  /** the dialog was opened on a post that already reached one platform */
+  resumingPartial?: boolean;
   onTogglePublishChannel: (channel: MetaChannel) => void;
   connectedChannels: MetaChannel[];
   connectionsLoaded: boolean;
@@ -94,6 +96,7 @@ export function ContentPostDialogs({
   onRetryFailedChannel,
   selectedPublishChannels,
   setSelectedPublishChannels,
+  resumingPartial = false,
   onTogglePublishChannel,
   connectedChannels,
   connectionsLoaded,
@@ -597,9 +600,11 @@ export function ContentPostDialogs({
                     { color: colors.mutedForeground },
                   ]}
                 >
-                  {connectionsLoaded
-                    ? "حدد منصة واحدة أو أكثر. لن يبدأ النشر حتى تضغط زر النشر."
-                    : "جارٍ التحقق من المنصات المرتبطة…"}
+                  {!connectionsLoaded
+                    ? "جارٍ التحقق من المنصات المرتبطة…"
+                    : resumingPartial
+                      ? "هذا المنشور وصل إلى منصة بالفعل، فلا تُعاد إليها. المنصات المختارة أدناه هي ما يحتاج محاولة جديدة."
+                      : "حدد منصة واحدة أو أكثر. لن يبدأ النشر حتى تضغط زر النشر."}
                 </Text>
                 <View style={styles.publishOptions}>
                   {selectablePublishChannels.map((channel) => {

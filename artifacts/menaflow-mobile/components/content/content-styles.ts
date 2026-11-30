@@ -124,6 +124,40 @@ export const styles = StyleSheet.create({
     paddingHorizontal: 10,
   },
   autoPublishChipText: { flexShrink: 1, fontSize: 12.5, fontWeight: "700" },
+  // One decision strip above the list: what to approve next, not another card
+  // to scroll past. Kept to two lines so it never pushes the list down.
+  reviewRound: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    // A 320px phone with two compact buttons leaves no room for a row, so the
+    // buttons drop under the text instead of squeezing the title out.
+    flexWrap: "wrap",
+    gap: 10,
+    borderWidth: 1,
+    borderRadius: 14,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+  },
+  reviewRoundActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    flexShrink: 0,
+  },
+  reviewRoundBody: {
+    flex: 1,
+    gap: 2,
+  },
+  reviewRoundTitle: {
+    fontSize: 13,
+    fontWeight: "700",
+    textAlign: "right",
+  },
+  reviewRoundHint: {
+    fontSize: 11.5,
+    textAlign: "right",
+  },
   resultsSummary: {
     flexDirection: "row",
     alignItems: "center",

@@ -13,7 +13,15 @@ export type StatusInfo = {
   needsAttention: boolean;
 };
 
-export function statusInfo(status: PostStatus): StatusInfo {
+/**
+ * `approved` is honest only when something will actually publish the post.
+ * With auto-publish off it is just "held until you act", and the old label
+ * ("معتمد تلقائيًا") promised an automation that does not exist.
+ */
+export function statusInfo(
+  status: PostStatus,
+  options: { autoPublish?: boolean } = {},
+): StatusInfo {
   switch (status) {
     case "draft":
       return {
@@ -32,13 +40,21 @@ export function statusInfo(status: PostStatus): StatusInfo {
         needsAttention: true,
       };
     case "approved":
-      return {
-        label: "معتمد تلقائيًا",
-        tone: "green",
-        headline: "سيُنشر تلقائيًا حسب الجدولة",
-        nextStep: "لا يلزم إجراء — أو انشره الآن",
-        needsAttention: false,
-      };
+      return options.autoPublish
+        ? {
+            label: "معتمد · نشر تلقائي",
+            tone: "green",
+            headline: "سيُنشر تلقائيًا في موعده",
+            nextStep: "لا يلزم إجراء — أو انشره الآن",
+            needsAttention: false,
+          }
+        : {
+            label: "معتمد — بانتظار النشر",
+            tone: "amber",
+            headline: "لن يُنشر وحده: النشر التلقائي متوقف",
+            nextStep: "انشره الآن، أو فعّل النشر التلقائي من إعداداته",
+            needsAttention: true,
+          };
     case "scheduled":
       return {
         label: "مجدول",
@@ -84,6 +100,38 @@ export function postReadiness(post: Post): {
       : Boolean(post.body.trim() || post.title.trim());
   const hasMedia = Boolean(post.mediaUrls?.length);
   return { hasText, hasMedia };
+}
+
+// Titles the sync pipeline invents when a message has no headline of its own.
+const GENERIC_POST_TITLES = [
+  "محتوى يحتاج إلى مراجعة",
+  "محتوى من واتساب",
+  "منشور بدون عنوان",
+];
+
+export function hasPostTitle(post: Post): boolean {
+  const title = post.title.trim();
+  return Boolean(title) && !GENERIC_POST_TITLES.includes(title);
+}
+
+/** The line a card (or a decision row) should show as this post's name. */
+export function displayPostTitle(post: Post): string {
+  if (hasPostTitle(post)) return post.title.trim();
+  return (
+    (post.body || post.sourceText || "")
+      .trim()
+      .split(/\r?\n/)
+      .find(Boolean)
+      ?.replace(/^[*#\s]+/, "")
+      .slice(0, 72) ||
+    (post.sourceType === "whatsapp" ? "منشور واتساب" : "منشور بدون عنوان")
+  );
+}
+
+/** True when the post has everything the server's readiness check requires. */
+export function isPostReadyToApprove(post: Post): boolean {
+  const { hasText, hasMedia } = postReadiness(post);
+  return hasText && hasMedia;
 }
 
 export function platformLabel(channel: Channel): string {

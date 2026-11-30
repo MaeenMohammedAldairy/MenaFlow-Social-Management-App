@@ -1,5 +1,5 @@
 import { router, useLocalSearchParams } from "expo-router";
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Pressable,
   RefreshControl,
@@ -45,7 +45,12 @@ import {
 } from "@/hooks/use-content-publishing-workflow";
 import { useWhatsAppMediaPreviewRefresh } from "@/hooks/use-whatsapp-media-preview-refresh";
 import { arabicCountPhrase } from "@/lib/formatting";
-import { platformLabel, statusInfo } from "@/lib/content-utils";
+import {
+  displayPostTitle,
+  isPostReadyToApprove,
+  platformLabel,
+  statusInfo,
+} from "@/lib/content-utils";
 
 const CONTENT_FILTERS_STORAGE_KEY = "menaflow:content-filters:v1";
 
@@ -152,6 +157,7 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
     setPublishChannelResults,
     selectedPublishChannels,
     setSelectedPublishChannels,
+    resumingPartial,
     retryChannels,
     setRetryChannels,
     retryConfirmationVisible,
@@ -364,6 +370,81 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
     setEditingPostId(post.id);
     setEditingBody(post.body);
     setEditingMediaUrls(post.mediaUrls ?? []);
+  };
+
+  // Review round: the queue of posts that are actually decidable right now.
+  // A post that is already complete is excluded, so "next" never lands on a
+  // card whose only sensible action is "fix it".
+  const reviewQueue = useMemo(
+    () =>
+      visiblePosts.filter(
+        (post) => post.status === "review" && isPostReadyToApprove(post),
+      ),
+    [visiblePosts],
+  );
+  // Tracked by id, not by index: the queue re-derives from the server after
+  // every refresh, so an index would skip a post once the approved one drops
+  // out of the list. Ids stay stable while that round-trip is in flight.
+  const [reviewHandledIds, setReviewHandledIds] = useState<string[]>([]);
+  const reviewTarget =
+    reviewQueue.find((post) => !reviewHandledIds.includes(post.id)) ?? null;
+  const reviewRemaining = reviewQueue.filter(
+    (post) => !reviewHandledIds.includes(post.id),
+  ).length;
+
+  // A ref, not state: state updates are async, so two taps in the same frame
+  // would both pass an `includes` check and approve the same post twice.
+  const approveInFlightRef = React.useRef<string | null>(null);
+
+  const onApproveFromRound = async () => {
+    if (!reviewTarget) return;
+    if (approveInFlightRef.current !== null) return;
+    const postId = reviewTarget.id;
+    approveInFlightRef.current = postId;
+    // Mark before awaiting: the row must stop offering it immediately.
+    setReviewHandledIds((current) =>
+      current.includes(postId) ? current : [...current, postId],
+    );
+    const approved = await onApprove(reviewTarget);
+    approveInFlightRef.current = null;
+    if (!approved) {
+      // Put it back so the round does not silently skip a failed approval.
+      setReviewHandledIds((current) => current.filter((id) => id !== postId));
+    }
+  };
+
+  // Bulk approval. There is no bulk endpoint, so this is a sequential loop:
+  // parallel PATCHes would race the optimistic state and could double-approve
+  // a post that the round had already sent. Sequential also lets a failure
+  // stop the run instead of approving some and silently skipping others.
+  const [bulkApproving, setBulkApproving] = useState(false);
+  const [bulkProgress, setBulkProgress] = useState({ done: 0, total: 0 });
+
+  const bulkReady = reviewQueue.filter((post) =>
+    reviewHandledIds.includes(post.id) ? false : true,
+  );
+
+  const onApproveAll = async () => {
+    if (bulkApproving || bulkReady.length === 0) return;
+    setBulkApproving(true);
+    const targets = [...bulkReady];
+    setBulkProgress({ done: 0, total: targets.length });
+    let done = 0;
+    for (const post of targets) {
+      // Silent: ten toasts would stack up and hide each other.
+      const approved = await onApprove(post, { silent: true });
+      if (!approved) break;
+      done += 1;
+      setBulkProgress({ done, total: targets.length });
+      setReviewHandledIds((current) =>
+        current.includes(post.id) ? current : [...current, post.id],
+      );
+    }
+    setBulkApproving(false);
+    // A partial run must refresh too: the approved posts are already gone from
+    // the server, and leaving them on screen would offer them again. When
+    // nothing succeeded, onApprove's own toast is the only message needed.
+    if (done > 0) await refreshPosts();
   };
 
   useEffect(() => {
@@ -630,6 +711,60 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
           />
         </View>
       ) : null}
+      {reviewQueue.length > 0 ? (
+        <View
+          style={[
+            styles.reviewRound,
+            { backgroundColor: colors.card, borderColor: colors.border },
+          ]}
+        >
+          <View style={styles.reviewRoundBody}>
+            <Text
+              accessibilityLiveRegion="polite"
+              style={[styles.reviewRoundTitle, { color: colors.foreground }]}
+            >
+              {reviewTarget
+                ? `جاهز للاعتماد · تبقّى ${arabicCountPhrase(reviewRemaining, { one: "منشور واحد", two: "منشوران", few: "منشورات", many: "منشوراً" })}`
+                : "اعتمدت كل ما هو جاهز"}
+            </Text>
+            <Text
+              numberOfLines={1}
+              style={[styles.reviewRoundHint, { color: colors.mutedForeground }]}
+            >
+              {reviewTarget
+                ? [displayPostTitle(reviewTarget), reviewTarget.sourceGroupName]
+                    .filter(Boolean)
+                    .join(" · ")
+                : "لا يتبقى منشور مكتمل النص والوسائط في هذه القائمة"}
+            </Text>
+          </View>
+          {reviewTarget ? (
+            <View style={styles.reviewRoundActions}>
+              {bulkReady.length > 1 ? (
+                <ActionButton
+                  label={
+                    bulkApproving
+                      ? `${bulkProgress.done}/${bulkProgress.total}`
+                      : `اعتمد الجاهزة (${bulkReady.length})`
+                  }
+                  icon={bulkApproving ? "refresh-cw" : "check-circle"}
+                  compact
+                  secondary
+                  disabled={bulkApproving}
+                  onPress={() => void onApproveAll()}
+                />
+              ) : null}
+              <ActionButton
+                label="اعتمد وتابع"
+                icon="check"
+                compact
+                disabled={bulkApproving}
+                onPress={() => void onApproveFromRound()}
+              />
+            </View>
+          ) : null}
+        </View>
+      ) : null}
       <View style={styles.resultsSummary}>
         <Text
           accessibilityLiveRegion="polite"
@@ -749,6 +884,7 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
             verifyingPostId={verifyingPostId}
             verificationFeedback={verificationFeedback}
             onVerifyFacebookStatus={onVerifyFacebookStatus}
+            autoPublish={autoPublish}
             onEdit={onEdit}
             onPublish={onPublish}
             onApprove={onApprove}
@@ -779,6 +915,7 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
         }}
         selectedPublishChannels={selectedPublishChannels}
         setSelectedPublishChannels={setSelectedPublishChannels}
+        resumingPartial={resumingPartial}
         onTogglePublishChannel={togglePublishChannel}
         connectedChannels={connectedChannels}
         connectionsLoaded={connectionsLoaded}

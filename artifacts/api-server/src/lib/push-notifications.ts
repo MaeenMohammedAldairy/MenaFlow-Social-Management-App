@@ -384,7 +384,9 @@ export async function notifyCustomerMessage(input: {
 /** A product failed to publish to a social channel. */
 export async function notifyPublishFailure(input: {
   workspaceId: string;
-  productName: string;
+  /** What failed — a product by default, or a post when `subjectKind` says so. */
+  subjectName: string;
+  subjectKind?: "product" | "post";
   reason?: string | null;
   jobId?: string | null;
 }): Promise<void> {

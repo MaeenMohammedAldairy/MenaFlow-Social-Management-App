@@ -25,6 +25,8 @@ import {
 } from "@/lib/formatting";
 import type { Post, PostStatus } from "@/context/StudioContext";
 import {
+  displayPostTitle,
+  hasPostTitle,
   mediaPreviewUrl,
   mediaUrlForApp,
   platformLabel,
@@ -56,9 +58,11 @@ type ContentPostListProps = {
   verifyingPostId: string | null;
   verificationFeedback: Record<string, string>;
   onVerifyFacebookStatus: (postId: string) => void;
+  /** whether approved posts are published automatically; changes the label */
+  autoPublish?: boolean;
   onEdit: (post: Post) => void;
   onPublish: (post: Post) => void;
-  onApprove: (post: Post) => Promise<void>;
+  onApprove: (post: Post, options?: { silent?: boolean }) => Promise<boolean>;
   updatePostStatus: (postId: string, status: PostStatus) => Promise<void>;
   deletePost: (postId: string) => Promise<void>;
 };
@@ -108,31 +112,6 @@ function previewTextLines(text: string) {
         isHeading: !bullet && /[:：]\s*$/.test(line),
       };
     });
-}
-
-// Titles the sync pipeline invents when a message has no headline of its own.
-const GENERIC_POST_TITLES = [
-  "محتوى يحتاج إلى مراجعة",
-  "محتوى من واتساب",
-  "منشور بدون عنوان",
-];
-
-function hasPostTitle(post: Post): boolean {
-  const title = post.title.trim();
-  return Boolean(title) && !GENERIC_POST_TITLES.includes(title);
-}
-
-function displayPostTitle(post: Post): string {
-  if (hasPostTitle(post)) return post.title.trim();
-  return (
-    (post.body || post.sourceText || "")
-      .trim()
-      .split(/\r?\n/)
-      .find(Boolean)
-      ?.replace(/^[*#\s]+/, "")
-      .slice(0, 72) ||
-    (post.sourceType === "whatsapp" ? "منشور واتساب" : "منشور بدون عنوان")
-  );
 }
 
 function postReadinessMessage(post: Post): string | null {
@@ -185,6 +164,7 @@ export function ContentPostList({
   verifyingPostId,
   verificationFeedback,
   onVerifyFacebookStatus,
+  autoPublish = false,
   onEdit,
   onPublish,
   onApprove,
@@ -226,7 +206,7 @@ export function ContentPostList({
     : [];
 
   const renderPostCard = (post: Post) => {
-    const status = statusInfo(post.status);
+    const status = statusInfo(post.status, { autoPublish });
     const displayTitle = displayPostTitle(post);
     // Without a title the helper returns the body's first line, which the card
     // already renders below - showing it twice is what made cards confusing.
@@ -1287,8 +1267,8 @@ export function ContentPostList({
                 </View>
                 <View style={styles.previewStatusRow}>
                   <StatusPill
-                    label={statusInfo(previewPost.status).label}
-                    tone={statusInfo(previewPost.status).tone}
+                    label={statusInfo(previewPost.status, { autoPublish }).label}
+                    tone={statusInfo(previewPost.status, { autoPublish }).tone}
                   />
                   <Text
                     style={[styles.postDate, { color: colors.mutedForeground }]}

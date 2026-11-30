@@ -26,6 +26,7 @@ import { makePostActivityEvent } from "../lib/post-activity";
 
 const router: IRouter = Router();
 import {
+  markPostPublishFailed,
   normalizeChannels,
   postReadinessIssueForRow,
   responseForRow,
@@ -413,12 +414,12 @@ router.post("/posts/:id/publish", requireWorkspace, async (req, res) => {
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : "تعذر النشر.";
-      await db
-        .update(posts)
-        .set({ status: "failed", error: message, updatedAt: new Date() })
-        .where(
-          and(eq(posts.id, claimed.id), eq(posts.workspaceId, workspaceId)),
-        );
+      await markPostPublishFailed({
+        postId: claimed.id,
+        workspaceId,
+        ownerId,
+        message,
+      });
       notifyPostsChanged(ownerId);
       notifyPostsChanged(workspaceId);
       res.status(400).json({ error: message, results: latestResults });
@@ -426,19 +427,12 @@ router.post("/posts/:id/publish", requireWorkspace, async (req, res) => {
   } catch (error) {
     logger.error({ error }, "Error publishing post");
     const message = error instanceof Error ? error.message : "تعذر النشر.";
-    await db
-      .update(posts)
-      .set({
-        status: "failed",
-        error: message,
-        updatedAt: new Date(),
-      })
-      .where(
-        and(
-          eq(posts.id, paramResult.data.id),
-          eq(posts.workspaceId, workspaceId),
-        ),
-      );
+    await markPostPublishFailed({
+      postId: paramResult.data.id,
+      workspaceId,
+      ownerId,
+      message,
+    });
     notifyPostsChanged(ownerId);
     notifyPostsChanged(workspaceId);
     res.status(400).json({ error: message });

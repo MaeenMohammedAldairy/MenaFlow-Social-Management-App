@@ -123,3 +123,47 @@ export function useFocusTrap(ref: RefObject<HTMLElement | null>) {
     };
   }, [ref]);
 }
+
+/* ------------------------------------------------------------------ */
+/*  Neutral fallbacks                                                   */
+/*  The brand marks are colour-led: on a tinted dark card they fall     */
+/*  under the 3:1 non-text minimum, and at 12px they are hard to tell   */
+/*  apart. `MonoGlyph` keeps the *shape* language (f / camera) while    */
+/*  taking the current text colour, so identity survives without       */
+/*  inheriting a failing brand tint.                                    */
+/* ------------------------------------------------------------------ */
+
+export function MonoGlyph({ platform, size = 14 }: { platform: BrandPlatform; size?: number }) {
+  if (platform === "facebook") {
+    return (
+      <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden focusable="false">
+        <path
+          d="M13.6 21v-8.1h2.7l.4-3.1h-3.1V7.9c0-.9.25-1.5 1.55-1.5h1.65V3.6c-.29-.04-1.27-.12-2.41-.12-2.39 0-4.02 1.46-4.02 4.13v2.3H7.6v3.1h2.77V21h3.23Z"
+          fill="currentColor"
+        />
+      </svg>
+    );
+  }
+  if (platform === "instagram") {
+    return (
+      <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden focusable="false">
+        <rect x="3.2" y="3.2" width="17.6" height="17.6" rx="5" stroke="currentColor" strokeWidth="1.9" />
+        <circle cx="12" cy="12" r="4.1" stroke="currentColor" strokeWidth="1.9" />
+        <circle cx="17.1" cy="6.9" r="1.25" fill="currentColor" />
+      </svg>
+    );
+  }
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden focusable="false">
+      <path
+        d="M4.6 19.4 5.5 16a8.2 8.2 0 1 1 3 2.9l-3.9.5Z"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinejoin="round"
+      />
+      <path d="M9.2 8.1c.5 0 .8.7 1 1.2.2.5.3.8.1 1.2l-.5.7c.6 1.2 1.6 2.2 2.8 2.8l.7-.5c.4-.2.7-.1 1.2.1.5.2 1.2.5 1.2 1 0 1-1.2 1.6-2.1 1.5-2.7-.3-5-2.6-5.3-5.3-.1-.9.5-2.7 1.9-2.7Z"
+        fill="currentColor"
+      />
+    </svg>
+  );
+}

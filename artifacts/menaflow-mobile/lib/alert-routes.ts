@@ -21,6 +21,13 @@ export const ALLOWED_ALERT_ROUTES: readonly string[] = [
   "/(tabs)/products",
   "/(tabs)/more/orders",
   "/(tabs)/more/settings",
+  // A post that failed to publish. The server sends this from
+  // `notification-content.ts`; without it here the alert would arrive, log
+  // "Ignoring an alert route outside the allowlist", and open the app at
+  // whatever screen it was last on — the merchant never sees why.
+  // Spelled with the group prefix like the products route: the test that
+  // checks each entry against `app/` resolves this to `(tabs)/content.tsx`.
+  "/(tabs)/content",
 ];
 
 /**

@@ -45,7 +45,14 @@ export type NotificationDraft =
     }
   | {
       eventType: "publish_failure";
-      productName: string;
+      /**
+       * What failed. Products were the only subject this alert knew about;
+       * a post that fails to publish is the same news to the merchant, so the
+       * field is named for the thing rather than for one of its kinds.
+       */
+      subjectName: string;
+      /** "product" (default) or "post" — decides wording and deep link. */
+      subjectKind?: "product" | "post";
       reason?: string | null;
       jobId?: string | null;
       at: Date;
@@ -256,23 +263,28 @@ export function buildNotificationContent(
 
     case "publish_failure": {
       const reason = publishFailureLabel(draft.reason);
+      const isPost = draft.subjectKind === "post";
+      const route = isPost ? "/(tabs)/content" : "/(tabs)/products";
+      const retryHint = isPost
+        ? "افتح المنشورات للمحاولة مجددًا."
+        : "افتح المنتجات للمحاولة مجددًا.";
       return {
         eventType: draft.eventType,
-        title: truncateText("فشل نشر منتج", MAX_TITLE_LENGTH),
+        title: truncateText(isPost ? "فشل نشر منشور" : "فشل نشر منتج", MAX_TITLE_LENGTH),
         body: truncateText(
           reason
-            ? `«${draft.productName}» لم يُنشر: ${reason}`
-            : `«${draft.productName}» لم يُنشر. افتح المنتجات للمحاولة مجددًا.`,
+            ? `«${draft.subjectName}» لم يُنشر: ${reason}`
+            : `«${draft.subjectName}» لم يُنشر. ${retryHint}`,
           MAX_BODY_LENGTH,
         ),
         data: fitData({
-          route: "/(tabs)/products",
+          route,
           eventType: draft.eventType,
           ...(draft.jobId ? { jobId: draft.jobId } : {}),
         }),
-        // One alert per job per hour: a job that fails, is retried and fails
-        // again should not fire on every attempt.
-        dedupeKey: `${draft.jobId ?? draft.productName}:${hourBucket(draft.at)}`,
+        // One alert per subject per hour: something that fails, is retried and
+        // fails again should not fire on every attempt.
+        dedupeKey: `${draft.jobId ?? draft.subjectName}:${hourBucket(draft.at)}`,
       };
     }
 

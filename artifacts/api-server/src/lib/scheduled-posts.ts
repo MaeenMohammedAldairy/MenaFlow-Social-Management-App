@@ -4,6 +4,7 @@ import { logger } from "./logger";
 import { publishPostToMeta } from "./meta-publishing";
 import { notifyPostsChanged } from "./post-events";
 import {
+  markPostPublishFailed,
   normalizeChannels,
   postReadinessIssueForRow,
 } from "../routes/posts-domain";
@@ -142,15 +143,13 @@ async function publishClaimedPost(post: ScheduledPost): Promise<void> {
     );
     const message =
       error instanceof Error ? error.message : "SCHEDULED_PUBLISH_FAILED";
-    await db
-      .update(posts)
-      .set({
-        status: "failed",
-        publishResults: latestResults,
-        error: message,
-        updatedAt: new Date(),
-      })
-      .where(and(eq(posts.id, post.id), eq(posts.workspaceId, post.workspaceId)));
+    await markPostPublishFailed({
+      postId: post.id,
+      workspaceId: post.workspaceId,
+      ownerId: post.ownerId,
+      message,
+      publishResults: latestResults,
+    });
   }
 }
 
