@@ -1,6 +1,9 @@
+import { productExtractionQueueSummary } from "@/lib/product-extraction-queue-summary";
+import { extractedProductDifferences, productComparisonLabel, productComparisonValue } from "@/lib/product-comparison";
+import { productReviewFieldSource } from "@/lib/product-review-field-source";
 import React, { useEffect, useRef, useState } from "react";
 import { reviewSourcePreviews } from "@/lib/product-review-editor-media";
-import { extractionRequiresEditor } from "@/lib/product-review-editor-price";
+import { extractionReviewDecision, extractionRequiresEditor } from "@/lib/product-review-editor-price";
 import { randomUUID } from "expo-crypto";
 import {
   Linking,
@@ -116,7 +119,10 @@ const catalogTabDefinitions: Array<{ id: CatalogTabId; label: string }> = [
   { id: "drafts", label: "المسودات" },
   { id: "active", label: "المفعّلة" },
   { id: "archived", label: "الأرشيف" },
-  { id: "extractions", label: "الاستخراج والمراجعة" },
+];
+const primaryCatalogTabs: Array<{ id: CatalogTabId; label: string }> = [
+  { id: "all", label: "الكتالوج" },
+  { id: "extractions", label: "المراجعة" },
 ];
 
 /**
@@ -146,8 +152,8 @@ const extractionFilterDefinitions: Array<{
   {
     id: "pending",
     label: "بانتظار مراجعتك",
-    query: { classification: "product", statuses: ["review"] },
-    count: (counts) => counts.pendingProductReview,
+    query: { classification: "product", statuses: ["review", "possible_duplicate"] },
+    count: (counts) => counts.pendingProductReview + counts.possibleDuplicate,
     emptyMessage:
       "لا يوجد منتج بانتظار المراجعة. تصل الاقتراحات إلى هنا تلقائيًا بعد مزامنة رسائل المجموعات المحددة.",
   },
@@ -157,7 +163,6 @@ const extractionFilterDefinitions: Array<{
     query: {
       statuses: [
         "draft_created",
-        "possible_duplicate",
         "update_proposed",
         "accepted_update",
         "rejected_update",
@@ -166,7 +171,6 @@ const extractionFilterDefinitions: Array<{
     },
     count: (counts) =>
       counts.draftCreated +
-      counts.possibleDuplicate +
       counts.updateProposed +
       counts.acceptedUpdate +
       counts.rejectedUpdate +
@@ -359,37 +363,72 @@ function CatalogTabs({
   activeTab,
   counts,
   onSelect,
+  primary = false,
 }: {
   activeTab: CatalogTabId;
   counts: Record<CatalogTabId, number | null>;
   onSelect: (tab: CatalogTabId) => void;
+  primary?: boolean;
 }) {
   const colors = useColors();
   return (
     <View
       style={[styles.catalogTabsFrame, { backgroundColor: colors.secondary }]}
     >
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        style={styles.catalogTabsScroll}
-        contentContainerStyle={styles.catalogTabsContent}
-      >
-        {catalogTabDefinitions.map((tab) => {
-          const selected = activeTab === tab.id;
-          const count = counts[tab.id];
-          return (
-            <Pressable
-              key={tab.id}
-              accessibilityRole="tab"
-              accessibilityState={{ selected }}
-              onPress={() => onSelect(tab.id)}
-              style={({ pressed }) => [
-                styles.catalogTab,
+      {primary ? (
+        <View style={styles.catalogTabsContent}>
+          {renderTabs(primaryCatalogTabs)}
+        </View>
+      ) : (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          style={styles.catalogTabsScroll}
+          contentContainerStyle={styles.catalogTabsContent}
+        >
+          {renderTabs(catalogTabDefinitions)}
+        </ScrollView>
+      )}
+    </View>
+  );
+
+  function renderTabs(tabs: typeof catalogTabDefinitions) {
+    return tabs.map((tab) => {
+      const selected = activeTab === tab.id;
+      const count = counts[tab.id];
+      return (
+        <Pressable
+          key={tab.id}
+          accessibilityRole="tab"
+          accessibilityState={{ selected }}
+          onPress={() => onSelect(tab.id)}
+          style={({ pressed }) => [
+            styles.catalogTab,
+            primary && styles.primaryCatalogTab,
+            {
+              backgroundColor: selected ? colors.card : "transparent",
+              borderColor: selected ? colors.border : "transparent",
+              opacity: pressed ? 0.76 : 1,
+            },
+          ]}
+        >
+          <Text
+            style={{
+              color: selected ? colors.primary : colors.mutedForeground,
+              fontSize: 12,
+              fontWeight: selected ? "800" : "600",
+            }}
+          >
+            {tab.label}
+          </Text>
+          {(!primary || (tab.id === "extractions" && count !== null && count > 0)) ? (
+            <View
+              style={[
+                styles.catalogTabCount,
                 {
-                  backgroundColor: selected ? colors.card : "transparent",
-                  borderColor: selected ? colors.border : "transparent",
-                  opacity: pressed ? 0.76 : 1,
+                  backgroundColor: selected
+                    ? colors.accent
+                    : colors.secondary,
                 },
               ]}
             >
@@ -397,37 +436,17 @@ function CatalogTabs({
                 style={{
                   color: selected ? colors.primary : colors.mutedForeground,
                   fontSize: 12,
-                  fontWeight: selected ? "800" : "600",
+                  fontWeight: "700",
                 }}
               >
-                {tab.label}
+                {count === null ? "…" : formatArabicNumber(count)}
               </Text>
-              <View
-                style={[
-                  styles.catalogTabCount,
-                  {
-                    backgroundColor: selected
-                      ? colors.accent
-                      : colors.secondary,
-                  },
-                ]}
-              >
-                <Text
-                  style={{
-                    color: selected ? colors.primary : colors.mutedForeground,
-                    fontSize: 12,
-                    fontWeight: "700",
-                  }}
-                >
-                  {count === null ? "…" : formatArabicNumber(count)}
-                </Text>
-              </View>
-            </Pressable>
-          );
-        })}
-      </ScrollView>
-    </View>
-  );
+            </View>
+          ) : null}
+        </Pressable>
+      );
+    });
+  }
 }
 
 function ExtractionFilterTabs({
@@ -518,12 +537,11 @@ function AuthenticatedProductCatalog() {
 
 function ProductCatalogContent({ userId }: { userId: string | null }) {
   const colors = useColors();
-  const { returnTo, tab, sourceMessageId, queuedMessages, filter } =
+  const { returnTo, tab, sourceMessageId, filter } =
     useLocalSearchParams<{
       returnTo?: string;
       tab?: string;
       sourceMessageId?: string;
-      queuedMessages?: string;
       filter?: string;
     }>();
   const insets = useSafeAreaInsets();
@@ -548,6 +566,7 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
   );
   const [error, setError] = useState("");
   const [analysisSummary, setAnalysisSummary] = useState("");
+  const [scanPanelOpen, setScanPanelOpen] = useState(false);
   const [selectedScanPlatform, setSelectedScanPlatform] =
     useState<AccountPlatform | null>(null);
   const [selectedScanOperation, setSelectedScanOperation] = useState<
@@ -582,6 +601,13 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
   const [selectedSuggestionIds, setSelectedSuggestionIds] = useState<
     Set<string>
   >(new Set());
+  useEffect(() => {
+    if (tab === "extractions" && targetedSourceMessageId && !filter) {
+      setExtractionFilter("pending");
+      setSenderRoleFilter("all");
+      setSelectedSuggestionIds(new Set());
+    }
+  }, [tab, targetedSourceMessageId, filter]);
   const [editorStep, setEditorStep] = useState<0 | 1 | 2>(0);
   const extractionFilterDefinition =
     extractionFilterDefinitions.find(
@@ -625,6 +651,17 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
     enabled: isLocalAuthDisabled || Boolean(userId),
     retry: false,
     refetchInterval: POLL_LIST_MS,
+  });
+  const targetedExtraction = useQuery({
+    queryKey: [...extractionsKey.slice(0, 2), "source", targetedSourceMessageId],
+    queryFn: () => getWhatsAppProductExtractions({ sourceMessageId: targetedSourceMessageId! }),
+    enabled: activeTab === "extractions" && Boolean(targetedSourceMessageId) &&
+      (isLocalAuthDisabled || Boolean(userId)),
+    retry: false,
+    refetchInterval: (query) => {
+      const job = query.state.data?.sourceJob;
+      return job?.status && job.status !== "failed" ? POLL_LIST_MS : false;
+    },
   });
   const connections = useQuery({
     queryKey: [
@@ -681,7 +718,7 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
         queryKey: ["product-catalog", userId ?? "local"],
       }),
       queryClient.invalidateQueries({ queryKey: candidatesKey }),
-      queryClient.invalidateQueries({ queryKey: extractionsKey }),
+      queryClient.invalidateQueries({ queryKey: extractionsKey.slice(0, 2) }),
       queryClient.invalidateQueries({
         queryKey: ["product-change-proposals", userId ?? "local"],
       }),
@@ -860,26 +897,34 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
   const extractionPagination =
     extractionPages[extractionPages.length - 1]?.pagination ??
     emptyProductExtractionPagination;
-  const targetedSuggestion = targetedSourceMessageId
-    ? extractionSuggestions.find((suggestion) =>
-        suggestion.sources.some((source) => source.id === targetedSourceMessageId),
-      ) ?? null
-    : null;
-  const extractionsForDisplay = targetedSuggestion
-    ? [
-        targetedSuggestion,
-        ...extractionSuggestions.filter(
-          (suggestion) => suggestion.id !== targetedSuggestion.id,
-        ),
-      ]
-    : extractionSuggestions;
+  const targetResults = targetedSourceMessageId
+    ? (targetedExtraction.data?.suggestions ?? []).filter((item) =>
+        targetedExtraction.data?.sourceJob || item.sources.some((source) => source.id === targetedSourceMessageId),
+      )
+    : [];
+  const targetedSuggestion = targetResults.find((item) =>
+    item.status === "review" || item.status === "possible_duplicate" || item.status === "draft_created",
+  ) ?? targetResults[0] ?? null;
+  const targetIds = new Set(targetResults.map(({ id }) => id));
+  const extractionsForDisplay = [
+    ...targetResults,
+    ...extractionSuggestions.filter((item) => !targetIds.has(item.id)),
+  ];
+  const targetJob = targetedExtraction.data?.sourceJob;
+  const targetJobLabels = {
+    pending: "الطلب في طابور التحليل.",
+    processing: "يجري تحليل الرسائل الآن.",
+    waiting_media: "التحليل بانتظار تنزيل الصورة.",
+    waiting_association: "التحليل بانتظار تأكيد ربط الصور بالنص من مصادر البيانات.",
+    failed: "تعذّر التحليل. يمكنك مراجعة الرسائل وإعادة المحاولة من مصادر البيانات.",
+  } as const;
   // Review work only. This badge used to add the scanned post candidates to the
   // number of loaded suggestion rows, so it counted twenty post candidates and
   // eighteen «ليست منتجات» rows as twenty things the merchant owed a decision on
   // — and it could never exceed the fifty rows the first page held.
   const extractionCount = extractions.isPending
     ? null
-    : extractionCounts.pendingProductReview;
+    : extractionCounts.pendingProductReview + extractionCounts.possibleDuplicate + extractionCounts.updateProposed;
   const tabCounts: Record<CatalogTabId, number | null> = {
     all: catalog.data === undefined ? null : allProducts.length,
     drafts:
@@ -1298,6 +1343,7 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
 
   useEffect(() => {
     if (
+      activeTab !== "extractions" ||
       !isProductCatalogRouteFocused ||
       !targetedSourceMessageId ||
       !targetedSuggestion ||
@@ -1334,6 +1380,7 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
     autoOpenedTargetSuggestionRef.current = targetedSuggestion.id;
     openExtractionEditor(targetedSuggestion, null, true);
   }, [
+    activeTab,
     catalog.data,
     catalog.isError,
     catalog.refetch,
@@ -1367,7 +1414,8 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
             refreshing={
               catalog.isRefetching ||
               candidates.isRefetching ||
-              extractions.isRefetching
+              extractions.isRefetching ||
+              targetedExtraction.isRefetching
             }
             onRefresh={() => void refresh()}
             tintColor={colors.primary}
@@ -1385,7 +1433,7 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
               : undefined
           }
           action={
-            <>
+            activeTab !== "extractions" ? <>
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="إضافة منتج"
@@ -1427,11 +1475,12 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
               >
                 <Icon name="file-text" size={17} color={colors.primary} />
               </Pressable>
-            </>
+            </> : undefined
           }
         />
         <CatalogTabs
-          activeTab={activeTab}
+          primary
+          activeTab={activeTab === "extractions" ? "extractions" : "all"}
           counts={tabCounts}
           onSelect={selectCatalogTab}
         />
@@ -1459,12 +1508,21 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
                     { color: colors.mutedForeground },
                   ]}
                 >
-                  {targetedSuggestion
-                    ? "هذا الاقتراح مرتبط برسائل المجموعة ويظهر أولاً في القائمة."
-                    : Number(queuedMessages) > 0
-                      ? "تجري معالجة الرسائل؛ لا يُنشأ منشور مجدول. سيفتح نموذج المراجعة تلقائيًا عند ظهور النتيجة."
-                      : "لم يظهر اقتراح مرتبط بعد؛ قد تكون الرسائل عولجت سابقًا أو لم تعد مؤهلة للاستخراج."}
+                  {targetedExtraction.isPending ? "جارٍ التحقق من نتيجة الرسالة…"
+                    : targetedExtraction.isError ? "تعذّر التحقق من حالة الرسالة."
+                    : targetJob?.status ? targetJobLabels[targetJob.status]
+                    : targetJob?.outcome === "needs_text" ? "لم نجد نصاً كافياً للتحليل في الرسائل المرتبطة."
+                    : targetedSuggestion ? "ظهرت نتائج الرسائل المرتبطة في أول قائمة المراجعة."
+                    : "لا توجد نتيجة مرتبطة بهذه الرسالة حالياً."}
                 </Text>
+                {targetedExtraction.isError || !targetedSuggestion ? (
+                  <ActionButton label="تحديث حالة الرسالة" icon="refresh-cw" secondary compact
+                    disabled={targetedExtraction.isFetching} onPress={() => void targetedExtraction.refetch()} />
+                ) : null}
+                {targetJob?.status === "waiting_association" || targetJob?.status === "failed" ? (
+                  <ActionButton label="فتح مصادر البيانات" icon="arrow-right" secondary compact
+                    onPress={() => router.push("/(tabs)/more/sources")} />
+                ) : null}
               </Panel>
             ) : null}
             <Panel style={styles.reviewGuidance}>
@@ -1479,10 +1537,23 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
                 قبل المراجعة والتفعيل.
               </Text>
             </Panel>
+            <ProductExtractionQueueStrip
+              counts={extractionQueue}
+              onOpenSources={() => router.push("/(tabs)/more/sources")}
+            />
+            <ActionButton
+              label="اختيار رسائل واتساب من مصادر البيانات"
+              icon="message-circle"
+              secondary
+              onPress={() => router.push("/(tabs)/more/sources")}
+            />
             <Panel style={styles.scanPanel}>
-              <Text style={[styles.sectionTitle, { color: colors.foreground }]}>
-                فحص محتوى الحسابات المتصلة
-              </Text>
+              <Pressable accessibilityRole="button" accessibilityState={{ expanded: scanPanelOpen }}
+                style={styles.disclosureAction} onPress={() => setScanPanelOpen((open) => !open)}>
+                <Text style={[styles.sectionTitle, { color: colors.foreground }]}>فحص محتوى الحسابات المتصلة</Text>
+                <Icon name={scanPanelOpen ? "minus" : "plus"} size={16} color={colors.primary} />
+              </Pressable>
+              {scanPanelOpen ? <>
               <Text style={[styles.helper, { color: colors.mutedForeground }]}>
                 اختر الحساب ثم نوع المحتوى الذي تريد مراجعته.
               </Text>
@@ -1723,7 +1794,7 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
                   <ActionButton
                     label={
                       activeScanOperation === "messages"
-                        ? "اختيار رسائل واتساب"
+                        ? "اختيار رسائل واتساب من مصادر البيانات"
                         : scanConnectedPosts.isPending
                           ? "جارٍ جلب المنشورات..."
                           : "بدء فحص المنشورات"
@@ -1749,13 +1820,14 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
                   />
                 </>
               ) : null}
+              </> : null}
             </Panel>
-            {analysisSummary ? (
+            {scanPanelOpen && analysisSummary ? (
               <Text style={[styles.helper, { color: colors.primary }]}>
                 {analysisSummary}
               </Text>
             ) : null}
-            {scannedPosts.map((post) => (
+            {scanPanelOpen ? scannedPosts.map((post) => (
               <Panel key={post.id} style={styles.scannedPost}>
                 <View style={styles.scannedPostHeader}>
                   <Text
@@ -1847,7 +1919,7 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
                   </Text>
                 ) : null}
               </Panel>
-            ))}
+            )) : null}
             <ExtractionFilterTabs
               activeFilter={extractionFilter}
               counts={extractionCounts}
@@ -1929,7 +2001,6 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
                 {formatArabicNumber(extractionPagination.total)}
               </Text>
             ) : null}
-            <ProductExtractionQueueStrip counts={extractionQueue} />
             {selectedSuggestionIds.size > 0 ? (
               <View
                 style={[
@@ -2004,7 +2075,7 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
                 <Skeleton width="72%" height={16} />
                 <Skeleton width="90%" height={56} />
               </View>
-            ) : extractionSuggestions.length ? (
+            ) : extractionsForDisplay.length ? (
               <>
                 {extractionsForDisplay.map((suggestion) => (
                   <ProductExtractionCard
@@ -2154,6 +2225,7 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
 
         {activeTab !== "extractions" ? (
           <View style={styles.section}>
+            <CatalogTabs activeTab={activeTab} counts={tabCounts} onSelect={selectCatalogTab} />
             <Panel style={styles.catalogToolbar}>
               <View style={styles.selectionActions}>
                 {selectedProducts.length ? (
@@ -3638,6 +3710,29 @@ const proposalStatusLabels: Record<ProductChangeProposal["status"], string> = {
   expired: "انتهت صلاحيته",
 };
 
+function ProductComparisonRow({ field, before, after, evidence }: {
+  field: string;
+  before: unknown;
+  after: unknown;
+  evidence?: string | null;
+}) {
+  const colors = useColors();
+  return (
+    <View style={styles.proposalDiffRow}>
+      <Text style={[styles.fieldLabel, { color: colors.foreground }]}>{productComparisonLabel(field)}</Text>
+      <Text style={[styles.evidence, { color: colors.mutedForeground }]}>
+        الحالي: {productComparisonValue(field, before)}
+      </Text>
+      <Text style={[styles.description, { color: colors.primary }]}>
+        المقترح: {productComparisonValue(field, after)}
+      </Text>
+      {evidence ? (
+        <Text style={[styles.evidence, { color: colors.mutedForeground }]}>الدليل: «{evidence}»</Text>
+      ) : null}
+    </View>
+  );
+}
+
 function ChangeProposalList({
   proposals,
   loading,
@@ -3681,7 +3776,7 @@ function ChangeProposalList({
   }
   return (
     <>
-      {proposals.map((proposal) => (
+      {[...proposals].sort((a, b) => Number(b.status === "proposed") - Number(a.status === "proposed")).map((proposal) => (
         <Panel key={proposal.id} style={styles.extractionCard}>
           <View style={styles.productHeading}>
             <Text style={[styles.productName, { color: colors.foreground }]}>
@@ -3709,16 +3804,7 @@ function ChangeProposalList({
               : ""}
           </Text>
           {Object.entries(proposal.diff).map(([field, change]) => (
-            <View key={field} style={styles.proposalDiffRow}>
-              <Text style={[styles.description, { color: colors.foreground }]}>
-                {field}: {formatProposalValue(change.before)} ← {formatProposalValue(change.after)}
-              </Text>
-              {change.evidence ? (
-                <Text style={[styles.evidence, { color: colors.mutedForeground }]}>
-                  الدليل: «{change.evidence}»
-                </Text>
-              ) : null}
-            </View>
+            <ProductComparisonRow key={field} field={field} before={change.before} after={change.after} evidence={change.evidence} />
           ))}
           {proposal.status === "proposed" ? (
             <View style={styles.proposalActions}>
@@ -3726,7 +3812,14 @@ function ChangeProposalList({
                 label="اعتماد التحديث"
                 icon="check"
                 disabled={pending}
-                onPress={() => onDecide(proposal.id, "accepted")}
+                onPress={() => Alert.alert(
+                  "اعتماد تحديث المنتج؟",
+                  "ستُطبّق القيم المقترحة على المنتج الحالي. هذا الإجراء لا ينشر المنتج على القنوات.",
+                  [
+                    { text: "إلغاء", style: "cancel" },
+                    { text: "اعتماد التحديث", onPress: () => onDecide(proposal.id, "accepted") },
+                  ],
+                )}
               />
               <ActionButton
                 label="رفض التحديث"
@@ -3769,6 +3862,7 @@ function ProductExtractionCard({
   onEditProduct: (product: CatalogProduct) => void;
 }) {
   const colors = useColors();
+  const [openEvidenceField, setOpenEvidenceField] = useState<ProductExtractionReviewInputField | null>(null);
   const [expandedSourceIds, setExpandedSourceIds] = useState<Set<string>>(
     () => new Set(),
   );
@@ -3802,6 +3896,10 @@ function ProductExtractionCard({
       : suggestion.senderRole === "customer"
         ? "إشارة من عميل — غير موثوقة"
         : "مصدر الرسالة غير معروف";
+  const reviewDecision = suggestion.classification === "product" &&
+    (suggestion.status === "review" || suggestion.status === "possible_duplicate")
+    ? extractionReviewDecision(suggestion)
+    : null;
   const statusLabel = extractionStatusLabel(suggestion);
   const evidenceSpans = productExtractionEvidenceSpans(suggestion);
   const confidenceReasons = productExtractionConfidenceReasons(suggestion);
@@ -3858,6 +3956,11 @@ function ProductExtractionCard({
             : ""}
         </Text>
       </View>
+      {reviewDecision ? (
+        <Text style={[styles.helper, { color: colors.foreground }]}>
+          يحتاج قرارك: {reviewDecision}
+        </Text>
+      ) : null}
       {confidenceReasons.length ? (
         <View style={styles.confidenceReasons}>
           {confidenceReasons.map((reason) => (
@@ -3871,27 +3974,53 @@ function ProductExtractionCard({
         </View>
       ) : null}
       {suggestion.classification === "product"
-        ? fields.map(([label, value, key]) => (
-            <View key={label} style={styles.extractionField}>
-              <Text style={[styles.description, { color: colors.foreground }]}>
-                {label}: {value}
-              </Text>
-              {key && suggestion.evidence[key] ? (
-                <Text
-                  style={[styles.evidence, { color: colors.mutedForeground }]}
-                >
-                  الدليل: «{suggestion.evidence[key]}»
+        ? fields.map(([label, value, key]) => {
+            const source = key ? productReviewFieldSource(
+              suggestion.sources,
+              suggestion.evidence[key],
+              suggestion.extractedData.evidence_spans?.[key],
+            ) : null;
+            return (
+              <View key={label} style={styles.extractionField}>
+                <Text style={[styles.description, { color: colors.foreground }]}>
+                  {label}: {value}
                 </Text>
-              ) : null}
-              {key ? (
-                <ExtractionFieldReview
-                  correct={suggestion.fieldReview[key]}
-                  disabled={actionPending}
-                  onSelect={(correct) => onReview(key, correct)}
-                />
-              ) : null}
-            </View>
-          ))
+                {key && suggestion.evidence[key] ? (
+                  <Text
+                    style={[styles.evidence, { color: colors.mutedForeground }]}
+                  >
+                    الدليل: «{suggestion.evidence[key]}»
+                  </Text>
+                ) : null}
+                {key && source ? (
+                  <>
+                    <Pressable accessibilityRole="button" accessibilityState={{ expanded: openEvidenceField === key }}
+                      onPress={() => setOpenEvidenceField(openEvidenceField === key ? null : key)} style={styles.evidenceSourceAction}>
+                      <Text style={[styles.sourceMessageToggle, { color: colors.primary }]}>
+                        {openEvidenceField === key ? "إخفاء الرسالة الأصلية" : `عرض مصدر ${label}`}
+                      </Text>
+                    </Pressable>
+                    {openEvidenceField === key ? (
+                      <View style={[styles.sourceMessage, { borderTopColor: colors.border }]}>
+                        <Text style={[styles.evidence, { color: colors.mutedForeground }]}>
+                          {[source.groupName, source.senderName, source.messageTimestamp ? formatArabicDateTime(source.messageTimestamp) : null].filter(Boolean).join(" · ")}
+                        </Text>
+                        <EvidenceHighlightedText text={source.text} sourceId={source.id} spans={evidenceSpans}
+                          style={[styles.description, { color: colors.foreground }]} />
+                      </View>
+                    ) : null}
+                  </>
+                ) : null}
+                {key ? (
+                  <ExtractionFieldReview
+                    correct={suggestion.fieldReview[key]}
+                    disabled={actionPending}
+                    onSelect={(correct) => onReview(key, correct)}
+                  />
+                ) : null}
+              </View>
+            );
+        })
         : null}
       {factLines.length ? (
         <View
@@ -4017,86 +4146,23 @@ function ProductExtractionCard({
             تحقق من المنتجات المشابهة قبل إنشاء منتج آخر:
           </Text>
           {suggestion.possibleDuplicateProducts?.length ? (
-            suggestion.possibleDuplicateProducts.map((duplicate) => (
-              <View key={`compare-${duplicate.id}`} style={styles.duplicateComparison}>
-                <Text style={[styles.description, { color: colors.foreground }]}>
-                  مقارنة سريعة:{" "}
-                  {duplicate.name === suggestion.extractedData.name
-                    ? "الاسم متطابق"
-                    : `الاسم: «${suggestion.extractedData.name ?? "غير مستخرج"}» مقابل «${duplicate.name}»`}
-                  {" · "}
-                  {duplicate.sku === suggestion.extractedData.sku
-                    ? "رقم المنتج متطابق"
-                    : `رقم المنتج: «${suggestion.extractedData.sku ?? "غير مستخرج"}» مقابل «${duplicate.sku ?? "فارغ"}»`}
-                </Text>
-                <Text style={[styles.evidence, { color: colors.mutedForeground }]}>
-                  السعر المستخرج: {formatArabicCurrency(
-                    suggestion.extractedData.price,
-                    suggestion.extractedData.currency,
-                  ) ?? "غير مستخرج"}
-                  {" · "}السعر الحالي:{" "}
-                  {formatArabicCurrency(duplicate.price, duplicate.currency) ??
-                    "غير محدد"}
-                </Text>
-              </View>
-            ))
-          ) : null}
-          {suggestion.possibleDuplicateProducts?.length ? (
-            suggestion.possibleDuplicateProducts.map((duplicate) => (
-              <View
-                key={duplicate.id}
-                style={[
-                  styles.extractionField,
-                  {
-                    borderColor: colors.border,
-                    borderWidth: 1,
-                    borderRadius: 10,
-                    padding: 9,
-                  },
-                ]}
-              >
-                <Text
-                  style={[styles.description, { color: colors.foreground }]}
-                >
-                  {duplicate.name}
-                  {duplicate.sku ? ` · SKU: ${duplicate.sku}` : ""}
-                  {` · ${
-                    duplicate.status === "active"
-                      ? "معتمد"
-                      : duplicate.status === "archived"
-                        ? "مؤرشف"
-                        : "مسودة"
-                  }`}
-                </Text>
-                {duplicate.description ? (
-                  <Text
-                    style={[styles.evidence, { color: colors.mutedForeground }]}
-                  >
-                    {duplicate.description}
-                  </Text>
-                ) : null}
-                {duplicate.price !== null ? (
-                  <Text
-                    style={[styles.evidence, { color: colors.mutedForeground }]}
-                  >
-                    السعر:{" "}
-                    {formatArabicCurrency(duplicate.price, duplicate.currency)}
-                  </Text>
-                ) : null}
-                <Text
-                  style={[styles.evidence, { color: colors.mutedForeground }]}
-                >
-                  التوفر:{" "}
-                  {duplicate.availability === "in_stock"
-                    ? "متوفر"
-                    : duplicate.availability === "out_of_stock"
-                      ? "غير متوفر"
-                      : duplicate.availability === "preorder"
-                        ? "طلب مسبق"
-                        : "غير محدد"}
-                </Text>
-              </View>
-            ))
+            suggestion.possibleDuplicateProducts.map((duplicate) => {
+              const differences = extractedProductDifferences(duplicate, suggestion.extractedData);
+              return (
+                <View key={duplicate.id} style={[styles.matchComparison, { borderColor: colors.border }]}>
+                  <Text style={[styles.productName, { color: colors.foreground }]}>{duplicate.name}</Text>
+                  {differences.length ? differences.map(({ field, before, after }) => (
+                    <ProductComparisonRow key={field} field={field} before={before} after={after} />
+                  )) : (
+                    <Text style={[styles.helper, { color: colors.mutedForeground }]}>
+                      لا توجد فروق في الحقول المستخرجة المتاحة للمقارنة.
+                    </Text>
+                  )}
+                  <ActionButton label="اقتراح تحديث لهذا المنتج" icon="refresh-cw" secondary
+                    disabled={actionPending} onPress={() => onProposeUpdate(duplicate.id)} />
+                </View>
+              );
+            })
           ) : (
             <Text style={[styles.evidence, { color: colors.mutedForeground }]}>
               لم تُحدد مطابقة بعينها؛ افحص قائمة المنتجات قبل المتابعة.
@@ -4157,17 +4223,21 @@ function ProductExtractionCard({
         <ActionButton
           label={
             suggestion.status === "possible_duplicate"
-              ? "مقارنة وإنشاء منتج مختلف"
+              ? "إنشاء مسودة لمنتج مختلف"
               : suggestion.extractedData.name?.trim()
-                ? "إنشاء مسودة للمراجعة"
+                ? suggestion.extractedData.price && !suggestion.extractedData.currency?.trim()
+                  ? "مراجعة العملة"
+                  : "حفظ كمسودة"
                 : "إكمال بيانات المنتج يدويًا"
           }
           icon="file-plus"
+          secondary={suggestion.status === "possible_duplicate"}
           disabled={actionPending}
           onPress={onCreateDraft}
         />
       ) : null}
       {suggestion.matchedProductId &&
+      !suggestion.possibleDuplicateProducts?.some((item) => item.id === suggestion.matchedProductId) &&
       suggestion.classification === "product" &&
       suggestion.status !== "accepted_update" ? (
         <ActionButton
@@ -4208,12 +4278,15 @@ function ProductExtractionCard({
  */
 function ProductExtractionQueueStrip({
   counts,
+  onOpenSources,
 }: {
   counts?: ProductExtractionQueueCounts;
+  onOpenSources: () => void;
 }) {
   const colors = useColors();
+  const [expanded, setExpanded] = useState(false);
   if (!counts) return null;
-  const working = counts.pending + counts.processing;
+  const { queued, processing, waiting, needsSourceAction } = productExtractionQueueSummary(counts);
   const lines: Array<{ text: string; tone: "warning" | "muted" }> = [];
   if (counts.waitingAssociation > 0) {
     lines.push({
@@ -4258,34 +4331,38 @@ function ProductExtractionQueueStrip({
       tone: "muted",
     });
   }
-  if (working > 0) {
-    lines.push({
-      text: `جارٍ تحليل ${formatArabicNumber(working)} رسالة.`,
-      tone: "muted",
-    });
-  }
-  if (!lines.length) return null;
+  if (!lines.length && queued === 0 && processing === 0) return null;
+  const summary = [
+    queued > 0 ? `في الطابور: ${formatArabicNumber(queued)}` : null,
+    processing > 0 ? `قيد التحليل: ${formatArabicNumber(processing)}` : null,
+    waiting > 0 ? `بانتظار إجراء أو تنزيل: ${formatArabicNumber(waiting)}` : null,
+    counts.failed > 0 ? `تعذّر تحليل: ${formatArabicNumber(counts.failed)}` : null,
+  ].filter(Boolean).join(" · ");
   return (
     <Panel style={styles.scannedPost}>
-      <Text
-        accessibilityRole="status"
-        style={[styles.accountName, { color: colors.foreground }]}
-      >
-        حالة طابور الاستخراج
+      <Text accessibilityRole="status" style={[styles.accountName, { color: colors.foreground }]}>
+        حالة تحليل الرسائل
       </Text>
-      {lines.map((line) => (
-        <Text
-          key={line.text}
-          style={[
-            styles.helper,
-            {
-              color: line.tone === "warning" ? colors.warning : colors.mutedForeground,
-            },
-          ]}
-        >
+      <Text style={[styles.helper, { color: colors.mutedForeground }]}>
+        {summary || "لا توجد رسائل قيد التحليل حالياً."}
+      </Text>
+      {lines.length > 0 ? (
+        <Pressable accessibilityRole="button" accessibilityState={{ expanded }}
+          style={styles.disclosureAction} onPress={() => setExpanded((open) => !open)}>
+          <Text style={[styles.link, { color: colors.primary }]}>{expanded ? "إخفاء التفاصيل" : "عرض تفاصيل التحليل"}</Text>
+          <Icon name={expanded ? "minus" : "plus"} size={16} color={colors.primary} />
+        </Pressable>
+      ) : null}
+      {expanded ? lines.map((line) => (
+        <Text key={line.text} style={[styles.helper, {
+          color: line.tone === "warning" ? colors.warning : colors.mutedForeground,
+        }]}>
           {line.text}
         </Text>
-      ))}
+      )) : null}
+      {expanded && needsSourceAction ? (
+        <ActionButton label="متابعة الرسائل في مصادر البيانات" icon="arrow-right" secondary compact onPress={onOpenSources} />
+      ) : null}
     </Panel>
   );
 }
@@ -4868,7 +4945,7 @@ const styles = StyleSheet.create({
   confidenceReasons: { gap: 2, marginTop: 2 },
   proposalDiffRow: { gap: 2, paddingVertical: 5 },
   proposalActions: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  duplicateComparison: { gap: 3, paddingBottom: 8 },
+  matchComparison: { gap: 8, padding: 10, borderRadius: 12, borderWidth: 1 },
   editorSteps: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
   editorStep: {
     minHeight: 40,
@@ -4925,6 +5002,7 @@ const styles = StyleSheet.create({
   },
   section: { gap: 10 },
   scanPanel: { gap: 10 },
+  disclosureAction: { minHeight: 44, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
   scanOptions: { gap: 8 },
   scanAccountOption: {
     minHeight: 58,
@@ -4989,6 +5067,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     flexShrink: 0,
   },
+  primaryCatalogTab: { flex: 1, justifyContent: "center" },
   catalogTabCount: {
     minWidth: 22,
     height: 22,
@@ -5219,6 +5298,7 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
   },
   extractionField: { gap: 2 },
+  evidenceSourceAction: { minHeight: 44, justifyContent: "center" },
   evidence: { fontSize: 13.5, lineHeight: 20, textAlign: "right" },
   sourceMessage: {
     gap: 3,

@@ -257,6 +257,7 @@ export const emptyProductExtractionPagination: ProductExtractionPagination = {
 };
 
 export type WhatsAppProductExtractionsQuery = {
+  sourceMessageId?: string;
   classification?: "product" | "not_product";
   statuses?: ProductExtractionListStatus[];
   senderRole?: "merchant" | "customer" | "unknown";
@@ -278,6 +279,7 @@ export async function getWhatsAppProductExtractions(
   query: WhatsAppProductExtractionsQuery = {},
 ): Promise<WhatsAppProductExtractions> {
   return generatedGetWhatsAppProductExtractions({
+    sourceMessageId: query.sourceMessageId,
     classification: query.classification,
     status: query.statuses,
     senderRole: query.senderRole,

@@ -935,6 +935,12 @@ paths:
         hold a product instead of counting every message the importer saw.
         Dismissed suggestions are never returned and cannot be asked for.
       parameters:
+        - name: sourceMessageId
+          in: query
+          description: Restrict suggestions to a source message or its current confirmed group and include its job status.
+          schema:
+            type: string
+            minLength: 1
         - name: classification
           in: query
           required: false
@@ -7193,6 +7199,16 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ProductExtractionSuggestion"
+        sourceJob:
+          type: object
+          properties:
+            status:
+              type: [string, "null"]
+              enum: [processing, pending, waiting_media, waiting_association, failed, null]
+            outcome:
+              type: [string, "null"]
+              enum: [needs_text, null]
+          required: [status, outcome]
         pendingJobs:
           $ref: "#/components/schemas/ProductExtractionQueueCounts"
         suggestionCounts:

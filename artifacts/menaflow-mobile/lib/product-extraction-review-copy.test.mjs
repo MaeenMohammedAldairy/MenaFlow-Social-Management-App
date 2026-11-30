@@ -286,10 +286,11 @@ test("each slice asks the server for exactly its own rows", () => {
   const pending = slices.find((slice) => slice.includes('"pending"'));
   assert.ok(pending, "a pending slice");
   assert.ok(pending.includes('classification: "product"'));
-  assert.ok(pending.includes('statuses: ["review"]'));
+  assert.ok(pending.includes('statuses: ["review", "possible_duplicate"]'));
 
   const processed = slices.find((slice) => slice.includes('"processed"'));
   assert.ok(processed, "a processed slice");
+  assert.ok(!processed.includes('"possible_duplicate"'), "unresolved matches belong to review");
   assert.ok(
     processed.includes('"update_proposed"') &&
       processed.includes('"accepted_update"') &&
