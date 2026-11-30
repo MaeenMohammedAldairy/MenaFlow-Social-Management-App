@@ -420,7 +420,7 @@ export function createInitialMessages(): DemoMessageGroup[] {
       senderName: "إدارة متجر النور",
       senderRole: "merchant",
       bundleKind: "album",
-      messageCount: 3,
+      messageCount: 4,
       replyToQuote: "وصلت الدفعة الجديدة من الساعات الكلاسيكية 2026",
       text: "ساعة كاسيو ستانلس ستيل أصلية — متوفر اللون الفضي والأسود المطفي بعلبة إهداء كاملة.\nالسعر للجملة: 18,500 ريال · متوفر 14 قطعة والتوصيل مجاني داخل صنعاء.",
       media: [
@@ -825,6 +825,42 @@ export function createInitialMessages(): DemoMessageGroup[] {
       media: [
         {
           id: "m-401-1",
+          mediaType: "image",
+          downloadStatus: "stored",
+          url: "/demo-media/watch-silver.jpg",
+        },
+      ],
+      associationSuggestion: null,
+      extractionCoverage: "not_analyzed",
+      extractionJobStatus: null,
+      postId: null,
+      postStatus: null,
+    },
+  ];
+}
+
+export function createFailedGroupRecoveredMessages(): DemoMessageGroup[] {
+  return [
+    {
+      id: "msg-402",
+      groupJid: "12036304405@g.us",
+      dateBucket: "اليوم",
+      timeLabel: "الآن",
+      timestampOrder: 109,
+      senderName: "مستورد الساعات — باب اليمن",
+      senderRole: "customer",
+      bundleKind: "album",
+      messageCount: 2,
+      text: "وصول دفعة ساعات رولكس كوبي درجة أولى مينا أخضر وأسود مع علبة فاخرة.\nسعر الدرزن: 192,000 ريال · متاح الفحص والمعاينة في المحل.",
+      media: [
+        {
+          id: "m-402-1",
+          mediaType: "image",
+          downloadStatus: "stored",
+          url: "/demo-media/watch-black.jpg",
+        },
+        {
+          id: "m-402-2",
           mediaType: "image",
           downloadStatus: "stored",
           url: "/demo-media/watch-silver.jpg",

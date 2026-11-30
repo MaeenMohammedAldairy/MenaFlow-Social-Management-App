@@ -43,6 +43,7 @@ import {
   X,
 } from "lucide-react";
 import {
+  createFailedGroupRecoveredMessages,
   createGenericGroupImportedMessages,
   createInitialGroups,
   createInitialMessages,
@@ -89,7 +90,12 @@ type ToastState = {
 };
 
 type LightboxState = {
-  images: Array<{ id: string; url: string }>;
+  images: Array<{
+    id: string;
+    url: string;
+    mediaType: "image" | "video";
+    durationLabel?: string;
+  }>;
   index: number;
   senderName: string;
   caption: string;
@@ -224,9 +230,33 @@ export function WhatsAppGroupMessagesPreview() {
     };
   }, []);
 
-  // Keyboard Escape closes the topmost open overlay cleanly
+  // Keyboard Escape closes the topmost open overlay cleanly; ArrowLeft/ArrowRight navigate Lightbox slides
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (lightbox && lightbox.images.length > 1) {
+        if (e.key === "ArrowLeft") {
+          e.preventDefault();
+          setLightbox((cur) =>
+            cur
+              ? { ...cur, index: (cur.index + 1) % cur.images.length }
+              : null,
+          );
+          return;
+        }
+        if (e.key === "ArrowRight") {
+          e.preventDefault();
+          setLightbox((cur) =>
+            cur
+              ? {
+                  ...cur,
+                  index:
+                    (cur.index - 1 + cur.images.length) % cur.images.length,
+                }
+              : null,
+          );
+          return;
+        }
+      }
       if (e.key !== "Escape") return;
       if (lightbox) {
         setLightbox(null);
@@ -674,8 +704,9 @@ export function WhatsAppGroupMessagesPreview() {
         return {
           ...g,
           status: "complete",
-          importedCount: g.savedMessageCount === 0 ? 1 : g.importedCount,
+          importedCount: g.savedMessageCount === 0 ? 1 : g.importedCount + 1,
           skippedCount: 11,
+          failedCount: 0,
           lastSyncedLabel: "الآن",
           lastError: null,
         };
@@ -686,6 +717,12 @@ export function WhatsAppGroupMessagesPreview() {
         prev.some((m) => m.groupJid === jid)
           ? prev
           : [...createShoeGroupImportedMessages(), ...prev],
+      );
+    } else if (jid === "12036304405@g.us") {
+      setMessages((prev) =>
+        prev.some((m) => m.id === "msg-402")
+          ? prev
+          : [...createFailedGroupRecoveredMessages(), ...prev],
       );
     } else if (jid === "12036304111@g.us") {
       setMessages((prev) => {
@@ -729,6 +766,21 @@ export function WhatsAppGroupMessagesPreview() {
   };
 
   const triggerLiveSync = (targetGroupJid?: string) => {
+    if (!whatsappConnected) {
+      showToast({
+        message: "واتساب غير متصل — أعد الربط أولًا لاستئناف المزامنة",
+        tone: "warning",
+        actionLabel: "إعادة الربط",
+        onAction: () => {
+          setWhatsappConnected(true);
+          showToast({
+            message: "تمت إعادة ربط حساب واتساب بنجاح (+967 771 234 567)",
+            tone: "success",
+          });
+        },
+      });
+      return;
+    }
     const jid = targetGroupJid ?? activeGroup.groupJid;
     if (!jid || liveSyncProgress) return;
     const targetName =
@@ -787,6 +839,13 @@ export function WhatsAppGroupMessagesPreview() {
   };
 
   const triggerSyncAllGroups = () => {
+    if (!whatsappConnected) {
+      showToast({
+        message: "واتساب غير متصل — أعد الربط أولًا لاستئناف المزامنة",
+        tone: "warning",
+      });
+      return;
+    }
     if (liveSyncProgress || groups.length === 0) return;
     const queue = [...groups];
     const total = queue.length;
@@ -859,19 +918,33 @@ export function WhatsAppGroupMessagesPreview() {
     });
   };
 
-  const openLightboxForMessage = (msg: DemoMessageGroup, startMediaId: string, extraImages?: MediaItem[]) => {
+  const openLightboxForMessage = (
+    msg: DemoMessageGroup,
+    startMediaId: string,
+    extraImages?: MediaItem[],
+  ) => {
     const sourceList = extraImages ?? msg.media;
-    const storedImages = sourceList
-      .filter((m) => m.downloadStatus === "stored" && m.mediaType === "image" && m.url)
-      .map((m) => ({ id: m.id, url: assetUrl(m.url)! }));
-    if (storedImages.length === 0) return;
+    const storedVisuals = sourceList
+      .filter(
+        (m) =>
+          m.downloadStatus === "stored" &&
+          (m.mediaType === "image" || m.mediaType === "video") &&
+          (m.url || m.thumbnailUrl),
+      )
+      .map((m) => ({
+        id: m.id,
+        url: assetUrl(m.mediaType === "video" ? (m.thumbnailUrl ?? m.url) : m.url)!,
+        mediaType: m.mediaType as "image" | "video",
+        durationLabel: m.durationLabel,
+      }));
+    if (storedVisuals.length === 0) return;
     const startIndex = Math.max(
       0,
-      storedImages.findIndex((img) => img.id === startMediaId),
+      storedVisuals.findIndex((item) => item.id === startMediaId),
     );
     setLightboxCaptionVisible(true);
     setLightbox({
-      images: storedImages,
+      images: storedVisuals,
       index: startIndex,
       senderName: msg.senderName,
       caption: msg.text,
@@ -1361,7 +1434,7 @@ export function WhatsAppGroupMessagesPreview() {
                     className="w-12 h-12 rounded-2xl flex items-center justify-center"
                     style={{
                       backgroundColor: colors.accent,
-                      color: colors.primary,
+                      color: colors.accentForeground,
                     }}
                   >
                     <Users size={22} />
@@ -1732,6 +1805,49 @@ export function WhatsAppGroupMessagesPreview() {
 
                   {/* Scrollable Feed */}
                   <div className="flex-1 overflow-y-auto px-3 py-2.5 flex flex-col gap-2.5">
+                    {!whatsappConnected && (
+                      <div
+                        className="rounded-2xl px-3 py-2.5 border flex items-center justify-between gap-2"
+                        style={{
+                          backgroundColor: colors.destructiveSoft,
+                          borderColor:
+                            theme === "dark" ? "#6E2E35" : "#F5C2C2",
+                        }}
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <WifiOff
+                            size={15}
+                            className="shrink-0"
+                            style={{ color: colors.destructive }}
+                          />
+                          <span
+                            className="text-[12px] font-bold leading-snug"
+                            style={{ color: colors.destructive }}
+                          >
+                            واتساب غير متصل — تعرض الرسائل المحفوظة فقط.
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setWhatsappConnected(true);
+                            showToast({
+                              message:
+                                "تمت إعادة ربط حساب واتساب بنجاح (+967 771 234 567)",
+                              tone: "success",
+                            });
+                          }}
+                          className="h-9 px-3 rounded-xl text-[12px] font-extrabold shrink-0 cursor-pointer active:scale-[0.97] transition"
+                          style={{
+                            backgroundColor: colors.destructive,
+                            color: colors.destructiveForeground,
+                          }}
+                        >
+                          إعادة الربط
+                        </button>
+                      </div>
+                    )}
+
                     {/* Scrollable Sync Status Strip — Clean, single-purpose, zero confusing toggle! */}
                     {liveSyncProgress?.groupJid === activeGroup.groupJid ? (
                       <div
@@ -1954,7 +2070,7 @@ export function WhatsAppGroupMessagesPreview() {
                           className="w-12 h-12 rounded-2xl flex items-center justify-center"
                           style={{ backgroundColor: colors.accent }}
                         >
-                          <MessageCircle size={22} style={{ color: colors.primary }} />
+                          <MessageCircle size={22} style={{ color: colors.accentForeground }} />
                         </div>
                         <div
                           className="text-[14.5px] font-extrabold"
@@ -2379,13 +2495,18 @@ export function WhatsAppGroupMessagesPreview() {
                     </BottomSheet>
                   )}
 
-                  {/* Full-Screen Multi-Image Lightbox (No Nested Modal! Touch Swipe + 44px Controls + a11y) */}
-                  {lightbox && (
+                  {/* Full-Screen Multi-Media Lightbox (Images + Videos! Touch Swipe + Keyboard Arrows + 44px Controls + a11y) */}
+                  {lightbox && (() => {
+                    const activeSlide = lightbox.images[lightbox.index];
+                    const hasMixedMedia = lightbox.images.some(
+                      (s) => s.mediaType === "video",
+                    );
+                    return (
                     <div
                       role="dialog"
                       aria-modal="true"
-                      aria-label={`معاينة صور ${lightbox.senderName}`}
-                      className="absolute inset-0 z-40 flex flex-col justify-between"
+                      aria-label={`معاينة وسائط ${lightbox.senderName}`}
+                      className="absolute inset-0 z-40 flex flex-col justify-between animate-in fade-in duration-150"
                       style={{ backgroundColor: "rgba(4, 10, 16, 0.96)" }}
                       onTouchStart={(e) => {
                         lightboxTouchStartXRef.current =
@@ -2424,7 +2545,7 @@ export function WhatsAppGroupMessagesPreview() {
                         <button
                           type="button"
                           onClick={() => setLightbox(null)}
-                          className="w-11 h-11 rounded-full bg-white/15 flex items-center justify-center cursor-pointer"
+                          className="w-11 h-11 rounded-full bg-white/15 flex items-center justify-center cursor-pointer active:scale-[0.95] transition"
                           aria-label="إغلاق المعاينة"
                         >
                           <X size={20} />
@@ -2434,7 +2555,12 @@ export function WhatsAppGroupMessagesPreview() {
                             {lightbox.senderName}
                           </div>
                           <div className="text-[11.5px] text-white/75">
-                            صورة {lightbox.index + 1} من {lightbox.images.length}
+                            {activeSlide?.mediaType === "video"
+                              ? `فيديو${activeSlide.durationLabel ? ` (${activeSlide.durationLabel})` : ""}`
+                              : hasMixedMedia
+                                ? "وسيط"
+                                : "صورة"}{" "}
+                            {lightbox.index + 1} من {lightbox.images.length}
                           </div>
                         </div>
                         <div className="w-11" />
@@ -2444,11 +2570,23 @@ export function WhatsAppGroupMessagesPreview() {
                         className="flex-1 relative flex items-center justify-center px-3 cursor-pointer"
                         onClick={() => setLightboxCaptionVisible((v) => !v)}
                       >
-                        <img
-                          src={lightbox.images[lightbox.index]?.url}
-                          alt=""
-                          className="max-h-full max-w-full rounded-xl object-contain"
-                        />
+                        <div className="relative max-h-full max-w-full flex items-center justify-center">
+                          <img
+                            src={activeSlide?.url}
+                            alt=""
+                            className="max-h-full max-w-full rounded-xl object-contain"
+                          />
+                          {activeSlide?.mediaType === "video" && (
+                            <div className="absolute inset-0 rounded-xl bg-black/35 flex flex-col items-center justify-center gap-2 pointer-events-none">
+                              <div className="w-14 h-14 rounded-full bg-black/75 border border-white/25 text-white flex items-center justify-center shadow-lg">
+                                <Play size={24} fill="#FFFFFF" />
+                              </div>
+                              <span className="px-2.5 py-1 rounded-full bg-black/75 text-white text-[11.5px] font-extrabold">
+                                مقطع فيديو{activeSlide.durationLabel ? ` · ${activeSlide.durationLabel}` : ""}
+                              </span>
+                            </div>
+                          )}
+                        </div>
                         {lightbox.images.length > 1 && (
                           <>
                             <button
@@ -2466,8 +2604,8 @@ export function WhatsAppGroupMessagesPreview() {
                                     : null,
                                 );
                               }}
-                              className="absolute right-3 w-11 h-11 rounded-full bg-black/60 text-white flex items-center justify-center cursor-pointer"
-                              aria-label="الصورة السابقة"
+                              className="absolute right-3 w-11 h-11 rounded-full bg-black/60 text-white flex items-center justify-center cursor-pointer active:scale-[0.95] transition"
+                              aria-label="الوسيط السابق"
                             >
                               <ChevronRight size={21} />
                             </button>
@@ -2484,8 +2622,8 @@ export function WhatsAppGroupMessagesPreview() {
                                     : null,
                                 );
                               }}
-                              className="absolute left-3 w-11 h-11 rounded-full bg-black/60 text-white flex items-center justify-center cursor-pointer"
-                              aria-label="الصورة التالية"
+                              className="absolute left-3 w-11 h-11 rounded-full bg-black/60 text-white flex items-center justify-center cursor-pointer active:scale-[0.95] transition"
+                              aria-label="الوسيط التالي"
                             >
                               <ChevronLeft size={21} />
                             </button>
@@ -2493,7 +2631,7 @@ export function WhatsAppGroupMessagesPreview() {
                         )}
                       </div>
 
-                      <div className="p-3.5 bg-gradient-to-t from-black/90 to-transparent flex flex-col gap-2.5">
+                      <div className="p-3.5 pb-[max(0.875rem,env(safe-area-inset-bottom))] bg-gradient-to-t from-black/90 to-transparent flex flex-col gap-2.5">
                         {lightbox.images.length > 1 && (
                           <div className="flex items-center justify-center gap-2">
                             {lightbox.images.map((img, i) => (
@@ -2505,13 +2643,14 @@ export function WhatsAppGroupMessagesPreview() {
                                     cur ? { ...cur, index: i } : null,
                                   )
                                 }
-                                className="w-12 h-12 rounded-lg overflow-hidden border-2 cursor-pointer"
+                                aria-label={`الانتقال إلى ${img.mediaType === "video" ? "فيديو" : "صورة"} ${i + 1}`}
+                                className="relative w-12 h-12 rounded-lg overflow-hidden border-2 cursor-pointer"
                                 style={{
                                   borderColor:
                                     i === lightbox.index
                                       ? colors.primary
                                       : "rgba(255,255,255,0.25)",
-                                  opacity: i === lightbox.index ? 1 : 0.6,
+                                  opacity: i === lightbox.index ? 1 : 0.65,
                                 }}
                               >
                                 <img
@@ -2519,6 +2658,11 @@ export function WhatsAppGroupMessagesPreview() {
                                   alt=""
                                   className="w-full h-full object-cover"
                                 />
+                                {img.mediaType === "video" && (
+                                  <span className="absolute inset-0 bg-black/35 flex items-center justify-center text-white">
+                                    <Play size={14} fill="#FFFFFF" />
+                                  </span>
+                                )}
                               </button>
                             ))}
                           </div>
@@ -2530,7 +2674,8 @@ export function WhatsAppGroupMessagesPreview() {
                         )}
                       </div>
                     </div>
-                  )}
+                    );
+                  })()}
 
                   {/* Context Detail Sheet (Linked Post / Product Review / Video & Document Preview) */}
                   {detailSheet && (
@@ -2556,7 +2701,7 @@ export function WhatsAppGroupMessagesPreview() {
                               borderColor: colors.primary,
                             }}
                           >
-                            <Package size={22} style={{ color: colors.primary }} />
+                            <Package size={22} style={{ color: colors.accentForeground }} />
                             <div>
                               <div
                                 className="text-[13.5px] font-extrabold"
@@ -2597,7 +2742,7 @@ export function WhatsAppGroupMessagesPreview() {
                               className="px-2.5 py-1 rounded-full text-[11px] font-bold shrink-0"
                               style={{
                                 backgroundColor: colors.accent,
-                                color: colors.primary,
+                                color: colors.accentForeground,
                               }}
                             >
                               {detailSheet.statusLabel}
@@ -2742,7 +2887,7 @@ export function WhatsAppGroupMessagesPreview() {
                       type="button"
                       onClick={() => setToast(null)}
                       aria-label="إغلاق الإشعار"
-                      className="w-8 h-8 rounded-lg flex items-center justify-center bg-white/10 text-white cursor-pointer"
+                      className="w-9 h-9 rounded-lg flex items-center justify-center bg-white/10 text-white cursor-pointer active:scale-[0.95] transition"
                     >
                       <X size={14} />
                     </button>
@@ -3273,7 +3418,7 @@ function ChecklistItem({
     >
       <span
         className="w-6 h-6 rounded-lg text-[12px] font-extrabold flex items-center justify-center shrink-0 mt-0.5"
-        style={{ backgroundColor: colors.accent, color: colors.primary }}
+        style={{ backgroundColor: colors.accent, color: colors.accentForeground }}
       >
         {number}
       </span>
@@ -3763,7 +3908,7 @@ function SyncHubScreen({
                             className="w-9 h-9 rounded-full flex items-center justify-center shrink-0"
                             style={{
                               backgroundColor: colors.accent,
-                              color: colors.primary,
+                              color: colors.accentForeground,
                             }}
                           >
                             <Users size={15} />
