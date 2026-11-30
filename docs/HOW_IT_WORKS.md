@@ -1,0 +1,416 @@
+# كيف يعمل MenaFlow الآن — شرح تفصيلي للنظام القائم
+
+> **التاريخ:** 2026-11-30 · **المرجع:** الكود في `main` عند `182990f`.
+> كل ما هنا مُستخرج من قراءة الملفات المذكورة، لا من الوثائق السابقة. حيث يوجد فرق بين «مصمَّم» و«مكتوب»، أذكر ذلك صراحةً (§19).
+
+---
+
+## 1. الصورة الكبيرة
+
+MenaFlow نظام من أربعة أجزاء تتحدث مع خادم واحد، وخادم واحد يتحدث مع ثلاث منصات خارجية:
+
+```
+                       ┌───────────────────────────┐
+  تطبيق التاجر (Expo)  │                           │   Meta Graph API (فيسبوك/إنستغرام)
+  ───────────────────► │                           │ ◄──────────────────────────────
+  لوحة المالك (/owner) │   API Server (Express 5)  │   Evolution API v2.3.7 (واتساب غير الرسمي)
+  ───────────────────► │   + 20 عاملاً خلفياً       │ ◄──────────────────────────────
+                       │                           │   Gemini / OpenAI (استخراج + ردود)
+  Webhooks             │                           │ ◄──────────────────────────────
+  ───────────────────► │                           │   Expo Push (إشعارات)
+                       └─────────────┬─────────────┘
+                                     │ pg (Drizzle)
+                             ┌───────▼────────┐        ┌───────────────────┐
+                             │  PostgreSQL    │        │ Supabase Storage  │
+                             │  (Supabase)    │        │ (وسائط واتساب)    │
+                             └────────────────┘        └───────────────────┘
+```
+
+الفكرة في سطر: **التاجر يربط رقم واتساب وحساب فيسبوك/إنستغرام؛ الخادم يقرأ مجموعات المورّدين، يستخرج منها منتجات بالذكاء الاصطناعي، ينشرها على صفحاته، يردّ آلياً على زبائنه، ويحوّل رسائلهم إلى طلبات.**
+
+---
+
+## 2. المستودع: ما أين
+
+المستودع pnpm workspace (`pnpm-workspace.yaml`). الحزم:
+
+| المسار | الحزمة | ما هي |
+|---|---|---|
+| `artifacts/api-server` | `@workspace/api-server` | خادم Express 5 (TypeScript، 196 ملفاً، ~53 ألف سطر بلا الاختبارات). يُبنى بـesbuild إلى `dist/index.mjs` واحد (`build.mjs`). |
+| `artifacts/menaflow-mobile` | `@workspace/menaflow-mobile` | تطبيق Expo Router (iOS/Android/Web) — React Native + React Query + Clerk. |
+| `artifacts/owner-console` | `@workspace/owner-console` | لوحة مالك (Vite SPA) للقراءة فقط؛ يخدمها خادم الـAPI نفسه على `/owner`. |
+| `artifacts/mockup-sandbox` | `@workspace/mockup-sandbox` | نماذج واجهة تجريبية (Vite) تُنشر على Vercel لمراجعة التصاميم. **ليست المنتج.** |
+| `lib/api-spec` | `@workspace/api-spec` | `openapi.yaml` — العقد المصدر، وأمر Orval للتوليد. |
+| `lib/api-zod` | `@workspace/api-zod` | مخططات Zod مولّدة (تحقق الطلبات/الاستجابات). |
+| `lib/api-client-react` | `@workspace/api-client-react` | عميل مولّد + React Query hooks + `custom-fetch.ts` (عنوان الخادم، التوكن، `x-workspace-id`). |
+| `lib/db` | `@workspace/db` | مخطط Drizzle (`src/schema/*.ts`) + اتصال `pg` + `schema-snapshot/` (مولّغ لبوابة CI فقط). |
+| `scripts/` (الجذر) | — | سكربتات تشغيل JS (ترحيلات بيانات، تقارير، نفق إنستغرام محلي). |
+| `scripts` | `@workspace/scripts` | أدوات TS صغيرة + اختباراتها. |
+| `supabase/migrations/` | — | **51 ملف SQL — المصدر الوحيد لتعريف قاعدة البيانات.** |
+| `docs/`, `.agents/memory/` | — | وثائق وقواعد للوكلاء. |
+
+**اتجاه التبعيات:** `mobile → api-client-react → api-zod`، `api-server → api-zod + db`، `api-spec → (يولّد) api-zod + api-client-react`. التطبيق لا يستورد `lib/db` إطلاقاً.
+
+---
+
+## 3. تشغيل الخادم: من `index.ts` إلى المسار
+
+### 3.1 الإقلاع (`artifacts/api-server/src/index.ts`)
+1. يقرأ `PORT` (يُرمي خطأ إن غاب) ويستمع على `0.0.0.0`.
+2. عند الاستماع يُشغّل **كل العمال الخلفية داخل العملية نفسها**: `startAppWorkerLoops("all", { excludeInlineMediaDownload: true })`.
+3. إذا `WHATSAPP_MEDIA_DOWNLOAD_INLINE_WORKER_ENABLED=true` يشغّل حلقة إضافية لتنزيل الوسائط كل 3 ثوانٍ.
+4. عند `SIGTERM/SIGINT`: يوقف العمال، يغلق الخادم، يغلق اتصال القاعدة.
+
+يوجد مدخل ثانٍ `worker.ts` (`pnpm --filter @workspace/api-server run start:worker`) يشغّل **نفس قائمة العمال** في عملية منفصلة، مع `MENA_WORKER_NAME` لاختيار عامل واحد و`MENA_WORKER_RUN_ONCE=true` لتمريرة واحدة تنتهي (لجدولة خارجية). **لا تشغّله مع الخادم معاً** — كلاهما يستهلك نفس الطوابير.
+
+### 3.2 ترتيب الوسائط في `app.ts` (مهم — الترتيب هو السلوك)
+
+| الترتيب | الوسيط | ما يفعله |
+|---|---|---|
+| 0 | `assertProductionConfiguration()` | في الإنتاج يرفض الإقلاع إن: `MENA_AUTH_DISABLED=true`، أو مفاتيح Clerk ناقصة/مختلطة، أو `ENCRYPTION_KEY` أقصر من 32، أو CORS ليس HTTPS، أو سر ويبهوك Evolution يساوي مفتاح الإدارة. |
+| 1 | `trust proxy` | `MENA_TRUST_PROXY` (افتراضي 1 في الإنتاج) حتى يُحتسب `req.ip` بشكل صحيح خلف Render/Vercel. |
+| 2 | `helmet()` + `pino-http` | ترويسات أمان + سجل طلبات (المعرف، الطريقة، المسار بلا استعلام). |
+| 3 | Clerk proxy (`/clerk-proxy` تقريباً) | يمرّر نداءات المتصفح إلى Clerk مع حد 120/15 دقيقة لكل IP. |
+| 4 | CORS | `credentials:true`؛ في الإنتاج يسمح فقط بما في `MENA_CORS_ORIGINS`. |
+| 5 | `/api/healthz` `/api/readyz` | **قبل المصادقة** (انظر §13). |
+| 6 | `POST /api/internal/worker-tick` | **قبل المصادقة**؛ السر `MENA_WORKER_TICK_SECRET` هو الاعتماد — باب المجدول الخارجي (§13). |
+| 7 | `clerkMiddleware` | يحقن جلسة Clerk في الطلب (إلا في الوضع المحلي `MENA_AUTH_DISABLED=true` وهو مرفوض في الإنتاج). |
+| 8 | حد المعدل لويبهوك Evolution | 1200/دقيقة لكل IP. |
+| 9 | حد المعدل العام `/api` | 300/دقيقة لكل **مستخدم** (أو IP إن لم يكن مسجلاً)، يتخطى healthz/readyz/الويبهوكين. |
+| 10 | `/api/ai/content` | 8/دقيقة. |
+| 11 | محللات الجسم | Meta webhook كـraw (لتوقيع `X-Hub-Signature-256`)، WhatsApp webhook كـJSON ≤1MB، ثم `express.json` عام. |
+| 12 | لوحة المالك `/owner` | ملفات ثابتة من `owner-console/dist` (أو `MENA_OWNER_CONSOLE_DIST`) مع `X-Robots-Tag: noindex`؛ إن لم تُبنَ ترجع 503 برسالة تشرح الأمر. |
+| 13 | حد المعدل `/api/owner` | 120/دقيقة. |
+| 14 | `app.use("/api", router)` | كل مسارات الميزات (§4). |
+| 15 | `apiNotFoundHandler` | 404 بصيغة JSON `{error, code}` بدل HTML Express. |
+| 16 | معالج الأخطاء | 500 JSON بالعربية + `requestId`؛ حالة خاصة 413 لويبهوك واتساب. |
+
+### 3.3 شجرة المسارات (`routes/index.ts`)
+
+```
+/api
+├── /healthz /readyz                    (health.ts)
+├── /internal/worker-tick               (worker-tick.ts)
+├── /owner/*                            (owner.ts — لوحة المالك)
+├── /plans                              (plans.ts — عام، بلا بيانات مساحة)
+├── /auth/access                        (access.ts)
+├── /social/*                           (social.ts, whatsapp-*.ts, meta*.ts, products*, orders.ts, account-details.ts)
+├── /ai/content                         (ai.ts)
+├── /posts/*                            (posts-*.ts)
+├── /workspaces/*                       (workspaces.ts)
+├── /onboarding/*                       (onboarding.ts)
+├── /subscription                       (subscriptions.ts)
+└── /notifications/*                    (push-notifications.ts)
+```
+
+---
+
+## 4. المصادقة والمساحات: كيف يعرف الخادم «من أنت» و«أي مساحة»
+
+**الهوية:** Clerk. `requestOwnerId(req)` يعيد معرّف مستخدم Clerk من الجلسة (وفي الوضع المحلي المعطّل، هوية مالك ثابتة من `MENA_OWNER_EMAIL`).
+
+**المساحة:** كل طلب ميزة يمرّ بالوسيط `requireWorkspace` (`lib/workspace-middleware.ts`) الذي يستدعي `resolveWorkspaceContext` (`lib/workspace-resolution.ts`) داخل **معاملة واحدة**:
+
+```
+عضويات المستخدم في mena_workspace_members
+│
+├─ لا توجد عضوية  → (بعد قفل المستخدم) ينشئ مساحة جديدة «مساحة العمل»
+│                   + عضوية owner + سجل onboarding   ← «الشفاء الذاتي» لمالك أول مرة
+│
+├─ الترويسة x-workspace-id موجودة وليس عضواً فيها → 403 WORKSPACE_ACCESS_DENIED
+├─ لا ترويسة وعضويات متعددة                        → 409 WORKSPACE_SELECTION_REQUIRED
+└─ (ترويسة مطابقة) أو (عضوية واحدة)                → السياق: {userId, workspaceId, workspaceName, role}
+```
+
+السياق يُخزَّن في `WeakMap` على كائن الطلب؛ المسارات تقرأه عبر `requestWorkspaceContext(req)` / `requestWorkspaceId(req)`. **كل استعلام في الخادم مقيَّد بـ`workspaceId`** — هذا هو عزل المستأجرين.
+
+**فحوص الأدوار الموجودة فعلاً (ثلاثة فقط):**
+- `requireWorkspaceOwner` — مسارات `/workspaces` الحساسة (`routes/workspaces.ts`).
+- `canManageMetaConnections(role)` = `owner` فقط — ربط/فك ربط Meta (`meta-oauth.ts`، `routes/meta.ts`).
+- `canWriteProducts(role)` = `owner` أو `admin` — كتابة المنتجات والاستخراج (`requireProductWriter` في `product-intake-service.ts`).
+
+ما عدا ذلك يتحقق من **العضوية** فقط. لا يوجد حارس أدوار مركزي، ولا دعوات، ولا واجهة أعضاء — (مؤجَّلة بقرار 2026-11-22).
+
+---
+
+## 5. قاعدة البيانات: الخريطة
+
+PostgreSQL على Supabase فقط (`lib/db` يرفض أي مضيف غير `*.supabase.co` / `*.pooler.supabase.com`)، عبر `pg` pool، والوصول بـDrizzle. الجداول (كلها تحمل `workspace_id` ما لم يُذكر):
+
+| المجموعة | الجداول | الدور |
+|---|---|---|
+| **المساحات** | `mena_workspaces` (الاسم، نوع النشاط، الدولة، المنطقة الزمنية) · `mena_workspace_members` (role) · `mena_workspace_onboarding` · `mena_workspace_deletion_requests` · `mena_workspace_subscriptions` (الخطة، الحالة، التجربة، الفترة) · `mena_workspace_subscription_usage` (aiGenerations, postsCreated لكل periodKey) | الهوية والاشتراك |
+| **واتساب** | `mena_whatsapp_connections` (instanceName، الرقم، الحالة، إعدادات المزامنة والردود) · `mena_whatsapp_groups` + `mena_whatsapp_group_jids` (المجموعات والمجتمعات) · `mena_whatsapp_group_selections` (selected, productAutoExtract, canPublish, الدور، عدد الأعضاء) · `mena_whatsapp_sync_states` (المؤشر لكل مجموعة) · `mena_whatsapp_messages` (رسائل المجموعات + حقول الألبوم) · `mena_whatsapp_message_media` (التخزين وحالة التنزيل) · `mena_whatsapp_direct_messages` (الرسائل الخاصة **مشفّرة**: remoteJid ونص) + `_media` · `mena_whatsapp_auto_reply_events` (طابور الردود) · `mena_whatsapp_opt_outs` · `mena_whatsapp_order_intakes` · `mena_whatsapp_content_associations` (ربط نص بألبوم) · `mena_webhook_idempotency` · `mena_inbound_webhook_events` (سجل تشخيص 7 أيام) | كل ما يخص واتساب |
+| **Meta** | `mena_meta_connections` (pageId، **توكن مشفّر**، instagramUserId، الصلاحيات، الانتهاء) · `mena_oauth_states` · `mena_meta_inbox_items` (رسائل وتعليقات فيسبوك/إنستغرام + الرد) · `mena_meta_auto_reply_settings` · `mena_meta_auto_reply_jobs` · `mena_meta_order_intakes` · `mena_meta_webhook_subscriptions` | فيسبوك/إنستغرام |
+| **المحتوى** | `posts` (العنوان، النص، القنوات، الحالة، المصدر، الوسائط، autoPublish، **publishResults لكل قناة**، scheduledAt، الخطأ) · `mena_content_settings` · `mena_content_jobs` (تحليل الرسائل القديمة) · `mena_post_activity_events` · `mena_product_posts` (ربط منتج↔منشور) | المنشورات |
+| **المنتجات** | `mena_products` (sku، الاسم، الاسم المطبع، السعر، العملة، priceStatus، المواصفات، المخزون، status، verifiedAt، الوسائط) · `mena_inventory_movements` · `mena_product_extraction_suggestions` (البيانات المستخرجة، الدليل، الثقة، الحالة، productId المطابق) · `mena_product_extraction_sources` · `mena_whatsapp_product_extraction_jobs` (الحالة، المرحلة، المحاولات، الجيل، claimToken، nextRunAt) · `mena_product_publication_jobs` · `mena_product_changes` · `mena_product_change_proposals` · `mena_product_match_candidates` · `mena_product_extraction_events` | الكتالوج والاستخراج |
+| **الطلبات** | `mena_orders` (الزبون، العنوان، المصدر، حقول تأكيد Meta وواتساب، الحالة، حالة التوصيل، حجز المخزون) · `mena_order_items` · `mena_order_events` · `mena_order_delivery_events` | الطلبات |
+| **الإشعارات** | `mena_push_notification_tokens` · `mena_push_notification_outbox` (dedupeKey، المحاولات، lease) | الإشعارات |
+
+**قاعدة ذهبية:** `supabase/migrations/*.sql` هي ما يُطبَّق فعلاً. Drizzle هو «عرض» TypeScript لنفس المخطط؛ `lib/db/schema-snapshot/` مولَّغ ولا يُطبَّق على أي قاعدة، ووظيفته أن تفشل CI إذا تغيّر Drizzle دون ترحيل مطابق. **لا `drizzle-kit push` على قاعدة مشتركة.**
+
+---
+
+## 6. الربط بواتساب (Evolution API)
+
+### 6.1 لماذا Evolution
+واتساب الرسمي (Cloud API) **لا يقرأ المجموعات**، ومجموعات المورّدين هي قلب المنتج. لذلك يُستخدم Evolution API v2.3.7 (موصل Baileys غير الرسمي، يربط بـQR/رمز اقتران). كل هذا يحمل خطر الحظر الموثّق في دراسة الجدوى.
+
+### 6.2 الخطوات
+1. التطبيق يطلب `POST /api/social/whatsapp/connect` (`routes/social.ts`).
+2. الخادم يحسب اسم مثيل **خاصاً بالمساحة**: `menaflow-<أول 12 حرفاً من sha256(workspaceId)>` (`lib/whatsapp-instance.ts`) — عزل كامل بين التجار؛ لا مثيل مشترك.
+3. ينشئ المثيل في Evolution (`lib/whatsapp-evolution.ts` → `evolutionRequest`) ويبدأ جلسة واتساب برقم التاجر: يعيد **رمز اقتران** أو **QR base64** (`lib/whatsapp-pairing.ts` يقرأهما من أي شكل يستخدمه Evolution).
+4. يسجّل ويبهوك Evolution على المثيل: `whatsappWebhookUrl()` (من `WHATSAPP_EVOLUTION_WEBHOOK_URL`) مع ترويسة `x-evolution-api-key` = `WHATSAPP_EVOLUTION_WEBHOOK_SECRET` (`configureWhatsAppWebhook`).
+5. يكتب صفاً في `mena_whatsapp_connections` بحالة `connecting` ثم `connected` عند نجاح الجلسة.
+6. التطبيق يستطلع `GET /api/social/whatsapp/connection-status` حتى تتغير الحالة (`use-whatsapp-pairing-poll.ts`).
+7. التاجر يختار المجموعات: `GET /api/social/whatsapp/groups` (يبنيها `whatsapp-groups.ts` + `whatsapp-group-identity.ts` الذي يوحّد هوية المجموعة/المجتمع عبر JIDs) ثم `POST /api/social/whatsapp/group-selections` بـ`selected` و`productAutoExtract` (الافتراضي **يدوي** منذ الترحيل `20261128010000`) و`canPublish`.
+8. `POST /api/social/whatsapp/sync-now` يستورد التاريخ (افتراضي 500 رسالة، أقصى 10,000) لكل مجموعة مختارة عبر `syncGroupHistory` مع `mena_whatsapp_sync_states` كمؤشر، و`WHATSAPP_SYNC_STALE_THRESHOLD_MS` = 10 دقائق لإلغاء المزامنات المعلّقة.
+
+### 6.3 الشفاء الذاتي للويبهوك
+العامل `whatsapp-webhook-self-heal` (كل 5 دقائق) يقرأ `mena_inbound_webhook_events` في نافذة 15 دقيقة؛ إن رأى إشارة رفض حديثة يعيد تسجيل الويبهوك على Evolution (بفاصل 30 دقيقة على الأقل بين محاولتين، ونافذة تحقق 15 دقيقة). معطَّل بـ`WHATSAPP_WEBHOOK_SELF_HEAL_ENABLED=false`. توجد أيضاً سياسة تنظيف المثيلات اليتيمة (`whatsapp-orphan-instance-policy.ts`).
+
+### 6.4 ملكية الرقم
+رقم هاتف واحد لا يملكه إلا اتصال واحد نشط عبر كل المساحات (`whatsapp-phone-ownership.ts` + ترحيل `20261126000000`)؛ الاشتراك مُدار في `whatsapp-sync-options.ts` (رسائل/صور/فيديو).
+
+---
+
+## 7. ماذا يحدث عندما تصل رسالة واتساب
+
+`POST /api/social/whatsapp/webhook` → `processWebhookEvent` (`lib/whatsapp-sync.ts`) بالترتيب:
+
+1. **التحقق:** ترويسة `x-evolution-api-key` تطابق السر، وإلا `REJECTED_SECRET` (يُسجَّل).
+2. **التصفية:** ليس حدث رسالة → `IGNORED_EVENT`. دفعات (batch) تُفكّك إلى أحداث.
+3. **تحديد المثيل والمساحة:** من `instanceName` في الحمولة → صف `mena_whatsapp_connections` → `workspaceId`.
+4. **التماثل (idempotency):** `claimWebhookEvent(provider, eventKey, workspaceId)` على `mena_webhook_idempotency` — ويبهوك مكرر لا يُعالج مرتين.
+5. **التفرع: رسالة خاصة أم مجموعة؟**
+
+**(أ) رسالة مجموعة (السوق الأهم):**
+- upsert في `mena_whatsapp_messages` (المجموعة، المرسل، `fromMe`، النوع، النص/التعليق، `replyToRemoteId`).
+- **تجميع الألبوم:** `whatsappAlbumUpsertValues` يملأ `mediaGroupId`، العدد المتوقع، الفهرس، ومصدره؛ مهلة استقرار 5 ثوانٍ (`WHATSAPP_ALBUM_SETTLE_MS`) حتى تكتمل الصور قبل اعتبار المحتوى نهائياً؛ ونص مجاور لنفس المرسل قد يُربط بالألبوم خلال 30 ثانية (`WHATSAPP_TEXT_ALBUM_ASSOCIATION_MS`) أو عبر قرار صريح في `mena_whatsapp_content_associations`.
+- **الوسائط:** صفوف في `mena_whatsapp_message_media` بحالة تنزيل معلّقة → العامل `media-download` (كل 3 ثوانٍ) ينزّل من Evolution، يخزّن في **Supabase Storage** (الدلو `SUPABASE_STORAGE_BUCKET`) أو القرص المحلي كبديل، ويحسب sha256، ثم `media-thumbnails` (كل 5 ثوانٍ) يولّد مصغّرات بـ`sharp`. فشل التنزيل له سياسة إعادة محاولة وانتهاء صلاحية (`whatsapp-media-expiry-policy.ts`).
+- **الاستخراج:** إن كانت المجموعة `productAutoExtract=true` → العامل `product-extraction-queue` (كل دقيقة) ينشئ وظائف استخراج عبر `autoQueueWhatsAppProductExtractions`؛ وإلا يبقى **يدوياً** (التاجر يطلب من شاشة المصادر: `POST /api/social/products/extract-whatsapp` أو لمجموعة/رسالة محددة).
+- **لا مسار قديم:** التحويل التلقائي لرسائل المجموعات إلى منشورات (`whatsapp-marketing*.ts` + `/posts/process-whatsapp-backlog` + `/posts/from-message`) **أُزيل في 2026-11-30** — كان معطّلاً افتراضياً ولا تستدعيه الشاشات، ومع ذلك كان يكتب صفاً في `mena_content_jobs` لكل رسالة مجموعة بلا عامل يستهلكه. الطريق الوحيد من رسالة مجموعة إلى منشور هو: استخراج → مراجعة → منتج → نشر.
+
+**(ب) رسالة خاصة (DM):**
+- upsert في `mena_whatsapp_direct_messages` مع **تشفير** `remoteJid` والنص (نفس AES-256-GCM المستخدم لتوكنات Meta) و`senderName` وعمر انتهاء (يُنظّفها عامل الاحتفاظ كل دقيقة).
+- وسائط DM في `mena_whatsapp_direct_message_media` بنفس منطق التنزيل.
+- **قرار الرد الآلي:** `shouldQueueWhatsAppAutoReply` (`whatsapp-auto-reply-policy.ts`): هل الردود مفعّلة لهذا الاتصال؟ هل المرسل ليس أنا؟ هل هو ضمن نافذة العمر (افتراضي 12 ساعة)؟ هل تجاوز حد الساعة (12)؟ هل العميل ألغى الاشتراك (`mena_whatsapp_opt_outs`)؟ إن نعم → دمج مع أي رد مقابل بالفعل لنفس المحادثة (`coalesceQueuedWhatsAppAutoReply`) ثم صف في `mena_whatsapp_auto_reply_events` بطابور.
+- **استخراج الطلب:** `processWhatsAppOrderIntake` — إن كانت المحادثة في وضع أخذ طلب، يُحدّث `mena_whatsapp_order_intakes` (الحقول الناقصة `awaitingField`) وعند الاكتمال يُنشئ `mena_orders`.
+
+**(ج) التسجيل:** كل نتيجة (`RECEIVED`, `STORED`, `DUPLICATE`, `REJECTED_SECRET`…) تُسجَّل في `mena_inbound_webhook_events` (بدون نص الرسائل) — وهذا ما تعرضه شاشة «تشخيص التسليم» في التطبيق (`inbound-diagnostics.ts`).
+
+---
+
+## 8. استخراج المنتجات بالذكاء الاصطناعي (الميزة المميزة)
+
+### 8.1 دورة حياة الوظيفة (`product-extraction-lifecycle.ts`)
+الحالات في `mena_whatsapp_product_extraction_jobs.status`: `pending → processing → waiting_media → waiting_association → review | complete | failed` (مع `deadLetterAt`). كل حالة تجيب سؤالاً واحداً: **من ينظر إلى هذا الصف تالياً؟** حالة بلا «تالٍ» تُعتبر خطأً في الاختبارات. الانتظار **لا يستهلك محاولة** (`refundsAttemptForStatus`) حتى لا تُستنزف وظيفة ما بسبب صور بطيئة.
+
+### 8.2 الحجز الآمن بين العمال
+- حجز الصف: `FOR UPDATE SKIP LOCKED` + `claimToken` + `requestGeneration` (كل كتابة لاحقة مشروطة بنفس التوكن — `whatsapp-product-job-claim.ts`).
+- حجز المجموعة: `claimWhatsAppProductGroupExtraction` يقفل رسائل الحزمة بترتيب ثابت في معاملة قصيرة ويختار **مستدعياً واحداً للنموذج** بين حزم متداخلة؛ الآخر يعود `pending` بعد 5 ثوانٍ. لا أقفال أثناء نداء AI.
+
+### 8.3 المعالجة (`processProductExtractionJob` في `whatsapp-product-extraction.ts` → `product-extraction.ts`)
+1. تجمع رسائل الحزمة (نص + تعليقات) ومصادرها (`mena_product_extraction_sources`).
+2. **الصور اختيارية** (`PRODUCT_VISION_EXTRACTION_ENABLED`): `product-vision-extraction.ts` يختار حتى 3 صور، يعيد ترميزها إلى 1024px، ويقرأها من التخزين. النص والصور يذهبان في **طلب واحد** للنموذج (لا طلبان متعارضان). أي منتج قُرئ من صورة **لا يُنشر تلقائياً أبداً** — مراجعة بشرية إجبارية.
+3. نداء واحد مُقاس (`metered-ai-provider.ts`): Gemini افتراضياً (`gemini-2.5-flash`) أو OpenAI (`gpt-4o-mini`)، مع تراجع بين المزودين (`ai-provider-fallback.ts`)، ونماذج مخصصة للاستخراج إن حُددت. فحص الحصة قبل النداء (`extraction-quota-policy.ts`) — تجاوز خطة المساحة يوقف الطابور مؤقتاً.
+4. `normalizeProductExtractionResponse` يحوّل خرج النموذج إلى مرشّحين: الاسم، السعر، **العملة** (قاعدة «اقرأ العملة بجوار الرقم»)، `priceStatus` (سعر صريح/غير مذكور/نطاق)، المواصفات، التوفر، **الدليل** (اقتباس من الرسالة)، الثقة، `rulesetVersion`/`promptVersion`.
+5. **المطابقة** مع منتج موجود (`mena_product_match_candidates`: استراتيجية ونقطة وأسباب) — نفس المنتج من مورّد آخر = اقتراح تحديث لا منتج جديد.
+6. الكتابة في `mena_product_extraction_suggestions` + أحداث في `mena_product_extraction_events`.
+
+### 8.4 المراجعة البشرية (`routes/product-extractions.ts`)
+| المسار | ما يفعله |
+|---|---|
+| `GET /social/products/whatsapp-extractions` | قائمة الاقتراحات (مع حالات «بانتظار قرار»، «بانتظار وسائط»…) |
+| `POST …/:id/review` | فتح المحرر: تعديل الحقول، اختيار العملة، **تحديد الوسائط بدقة** (حتى 20) |
+| `POST …/:id/create-draft` | إنشاء `mena_products` (مسودة أو نشط) + ربط الوسائط |
+| `POST …/:id/dismiss` / `restore` | رفض / استرجاع |
+| `POST …/:id/reprocess` | إعادة الاستخراج (جيل جديد) |
+| `POST …/:id/propose-update` → `POST /social/products/change-proposals/:id/decide` | اقتراح تحديث منتج موجود ثم قبول/رفض |
+| `GET /social/products/extraction-metrics` | مقاييس الاستخراج |
+
+القاعدة: **يدوياً أولاً** — لا يُنشأ منتج ولا يُنشر شيء دون قرار بشري، والاقتراح الذي يعطله الربط أو تعارض التاريخ ينتظر (`waiting_association`) بدل السكوت.
+
+---
+
+## 9. المنشورات: الإنشاء والاعتماد والجدولة والنشر
+
+### 9.1 الحالات (7)
+`draft` → `review` (بانتظار المراجعة) → `approved` (معتمد، بانتظار النشر/الجدولة) → `scheduled` (له `scheduledAt` مستقبلي) → `publishing` → `published` أو `failed`.
+العميل يستطيع ضبط `draft/review/scheduled` فقط (`normalizeClientSettableStatus` في `posts-domain.ts`)؛ `approved` عبر مسار الاعتماد، و`published/publishing` **لا يمكن تزويرهما من العميل إطلاقاً**.
+
+### 9.2 الإنشاء والتعديل
+`POST /api/posts` (مخطط `CreatePostBody` من `api-zod`): القنوات `facebook`/`instagram` فقط (أي `whatsapp` → 400)؛ `scheduled` بلا موعد مستقبلي → 422 برسالة واضحة (لا تهدئة صامتة إلى مسودة). فحص الحصة (`postsCreated` مقابل الخطة) قبل الحفظ. `PUT /api/posts/:id` للتعديل. `GET /api/posts` (قائمة/صفحة/`known-ids`/`events`/`report-summary`).
+
+### 9.3 الجاهزية قبل النشر (`post-readiness.ts`)
+نفس القواعد التي ترفضها Meta لاحقاً، تُقال قبلها: إنستغرام يتطلب صورة (وإلا 422)، JPEG مطلوب لإنستغرام (`INSTAGRAM_IMAGE_JPEG_REQUIRED`)، حد النص 2200 (`INSTAGRAM_CAPTION_LIMIT`). `postReadinessIssueForRow` تُستخدم في المسار وفي التطبيق.
+
+### 9.4 الاعتماد والنشر التلقائي
+الاعتماد (`approved`) ينشر فوراً فقط إذا كانت `mena_content_settings.autoPublishEnabled=true` للقنوات المحددة؛ وإلا يبقى «معتمد — بانتظار النشر» (التسمية صادقة منذ PR #120). التطبيق يملك «اعتمد وتابع» و«اعتمد الجاهزة (N)» (تسلسلي، يتوقف عند أول فشل) — في `ContentScreen` مع منطق `isPostReadyToApprove` في `lib/content-utils.ts`.
+
+### 9.5 النشر الفعلي (`lib/meta-publishing.ts`)
+`POST /api/posts/:id/publish` مع `channels` (القناة المنشورة سابقاً تُرفض بـ409 `alreadyPublished`؛ التطبيق يفتح الحوار على القنوات الفاشلة فقط). ثم `publishPostToMeta`:
+- **فيسبوك:** يرفع الصور (حتى 10، JPEG/PNG — `selectFacebookPhotoMedia`) ثم ينشر على الصفحة (ألبوم أو صورة واحدة أو نص/رابط)، ويقرأ الـpermalink.
+- **إنستغرام:** ينشئ «حاوية» نشر، ينتظر جاهزيتها (`waitForInstagramContainer`)، ثم ينشر. الوسائط يجب أن تكون **قابلة للجلب علناً** بواسطة Meta → روابط موقّعة من `MENA_PUBLIC_MEDIA_BASE_URL` (`/social/products/public-media/:id` و`/social/whatsapp/public-media/:id`)؛ محلياً يحتاج نفقاً (`pnpm dev:instagram` عبر cloudflared).
+- كل قناة تكتب `publishResults[channel] = {status, postId, permalink}` وحدثاً في `mena_post_activity_events`. التوكن يُفكّ تشفيره عند الطلب ويُعاد تشفيره عند الاستخدام (`meta-token-crypto.ts`: AES-256-GCM، `IV:tag:ciphertext`، مفتاح من `ENCRYPTION_KEY`، ودوران عبر `ENCRYPTION_KEY_PREVIOUS`).
+- الفشل في أي قناة → `markPostPublishFailed` (نقطة واحدة في `posts-domain.ts`) تكتب الحالة **و** تضع إشعار «فشل نشر منشور» (§12). `POST /api/posts/:id/verify-facebook` للتحقق اللاحق من حالة النشر.
+
+### 9.6 الجدولة (`lib/scheduled-posts.ts`)
+عامل كل 15 ثانية: يحجز المنشورات `scheduled` التي حان وقتها (`SKIP LOCKED`، دفعة 10)، يقلبها إلى `publishing`، ثم ينشرها بنفس `publishPostToMeta` — «لا يخترع وجهات».
+
+### 9.7 نشر منتج مباشرة
+`POST /api/social/products/publish` (منتجات × أهداف {channel, accountId}) → مصفوفة في `mena_product_publication_jobs` → عامل `product-publication` (3 ثوانٍ) يؤلّف نص المنشور (`composeProductPostBody`)، ينشئ `posts`، وينشر بنفس المسار؛ `permalink` يُحفظ، و`/publish-jobs/retry` لإعادة المحاولة.
+
+---
+
+## 10. وارد Meta (فيسبوك/إنستغرام): الرسائل والتعليقات والردود
+
+1. **الربط:** `GET /api/social/meta/connect` يبدأ OAuth بحالة عشوائية مخزّنة (`mena_oauth_states`، `stateHash`) → `GET /api/social/meta/callback` يستقبل الكود، يطلب توكن طويل العمر، يجلب الصفحات وحساب إنستغرام، **يشفّر التوكن**، ويخزّن `mena_meta_connections` (الصلاحيات الممنوحة، الانتهاء). النطاق المطلوب يتضمن `instagram_content_publish`. ربط/فك الربط **للمالك فقط**.
+2. **الويبهوك:** `GET /api/social/meta/webhook` للتحقق (`hub.verify_token` = `MENA_META_WEBHOOK_VERIFY_TOKEN`)، و`POST` يستقبل raw JSON ويتحقق من `X-Hub-Signature-256` (`meta-webhook.ts`) ثم يفكّ رسائل فيسبوك/مسنجر ورسائل وتعليقات إنستغرام (`meta-inbound-ingestion.ts`).
+3. **التخزين:** `mena_meta_inbox_items` (المنصة، النوع message/comment، conversationId، الممثل، النص).
+4. **الرد الآلي:** حسب `mena_meta_auto_reply_settings` (لكل منصة ونوع: مفعّل؟ اللغة، النبرة، تعليمات) → طابور `mena_meta_auto_reply_jobs` → عامل `meta-auto-replies` (3 ثوانٍ): يحجز بعقد (lease)، يبني سياق المحادثة، نداء AI مُقاس بالعربية والنبرة المطلوبة، يرسل عبر Graph API (رسالة خاصة للتعليق/الرد في المحادثة)، يسجّل `replyText/replyStatus`. حد 12/ساعة لكل محادثة، وحماية من «آلي يرد على آلي».
+5. **الطلبات:** `meta-order-intake.ts` يدير `mena_meta_order_intakes` (الحقول الناقصة، المنتج، الكمية، الاسم، الهاتف، العنوان، وقت التوصيل) وعند الاكتمال ينشئ `mena_orders`؛ عامل `meta-order-confirmations` يرسل رسالة التأكيد عبر طابور (`meta-order-confirmation-queue.ts`) مع سياسة `order-confirmation-policy.ts`.
+6. **الاشتراكات:** عامل `meta-webhook-subscriptions` (كل دقيقة، فقط عند وجود `MENA_META_WEBHOOK_VERIFY_TOKEN`) يسجّل/يجدد حقول الويبهوك لكل صفحة في `mena_meta_webhook_subscriptions` — وإلا «Meta نادت ولم نسمع».
+7. **الواجهة:** تبويب «الوارد» في التطبيق (`MetaInboxScreen`) + رد يدوي `POST /api/social/meta-inbox/items/:id/reply` + إعدادات `GET/POST /api/social/meta-auto-replies`.
+
+---
+
+## 11. الطلبات
+
+`GET /api/social/orders/summary` · `GET/POST /api/social/orders` · `PATCH /api/social/orders/:id/status` · `PATCH /api/social/orders/:id/delivery`. كل طلب له `orderNumber` و`clientRequestId` (تماثل) وعناصر، وأحداث حالة وتوصيل، وحجز مخزون (`inventoryReserved` + `mena_inventory_movements`)، وحقلان لتأكيد Meta وتأكيد واتساب (كل واحد بطابوره: `meta-order-confirmations` و`whatsapp-order-confirmations`). المصدر يُسجَّل (`sourcePlatform`, `sourceMetaInboxItemId`, `sourceWhatsAppInstanceName`).
+
+---
+
+## 12. الإشعارات (Expo Push)
+
+```
+حدث (فشل نشر · منتج يحتاج قراراً · طلب جديد · رسالة)
+   → notification-content.ts يؤلّف عنواناً ونصاً ومسار شاشة
+   → mena_push_notification_outbox (dedupeKey = workspace+eventType+نوع الموضوع+معرّف+الساعة)
+   → عامل push-notifications (3 ثوانٍ) → Expo Push API (expo-push-client.ts)
+   → إلى كل mena_push_notification_tokens لأعضاء المساحة (لا يوجد recipientUserId في أي مرسل)
+   → التطبيق يستقبل الإشعار ويفتح المسار إن كان في ALLOWED_ALERT_ROUTES (lib/alert-routes.ts)
+```
+بدون `EXPO_PUSH_ACCESS_TOKEN`: `isPushDeliveryConfigured()` = false → العامل لا يعمل **ولا تُدرَج إشعارات أصلاً** (لا تراكم صامت). الاحتفاظ 14 يوماً، 5 محاولات.
+
+---
+
+## 13. العمال الخلفية: التسعة عشر
+
+كلها تعمل داخل عملية الـAPI افتراضياً (`app-workers.ts`)، بنمط موحّد: حلقة `setInterval` → `runWorkerPass` → قفل/حجز → معالجة → تسجيل (لقطات تُقرأ في `/readyz`). `backgroundWorkerSnapshots()` يعرض `lastRunFinishedAt` و`consecutiveErrors` و`stale`.
+
+| العامل | كل | يعمل عندما | الوظيفة |
+|---|---|---|---|
+| `scheduled-posts` | 15 ث | `SCHEDULED_POSTS_WORKER_ENABLED≠false` | نشر المنشورات المستحقة |
+| `workspace-deletion` | ساعة | ≠false | مسح المساحات التي انقضت مهلتها (30 يوماً) |
+| `auto-reply-recovery` | دقيقة | دائماً | تعليم الردود المعلّقة «غير معروفة» بعد انتهاء العقد |
+| `whatsapp-direct-message-retention` | دقيقة | دائماً | حذف رسائل DM المنتهية |
+| `inbound-webhook-retention` | ساعة | دائماً | حذف سجل التسليم الأقدم من 7 أيام |
+| `meta-auto-replies` | 3 ث | `META_AUTO_REPLY_WORKER_ENABLED≠false` | توليد وإرسال ردود Meta |
+| `meta-order-confirmations` | 3 ث | دائماً | رسائل تأكيد الطلبات على Meta |
+| `whatsapp-auto-replies` | ثانية | ≠false | ردود واتساب الآلية |
+| `whatsapp-webhook-self-heal` | 5 دقائق | ≠false | إعادة تسجيل ويبهوك Evolution |
+| `whatsapp-order-confirmations` | ثانية | دائماً | تأكيدات الطلبات على واتساب |
+| `meta-webhook-subscriptions` | دقيقة | يوجد verify token | اشتراكات ويبهوك Meta |
+| `product-extraction` | 3 ث | ≠false | معالجة وظائف الاستخراج |
+| `product-extraction-media-relink` | دقيقة | ≠false | إعادة ربط وسائط الوظائف المكتملة |
+| `product-extraction-queue` | دقيقة | `WHATSAPP_PRODUCT_AUTOQUEUE_WORKER_ENABLED≠false` | الإنشاء التلقائي لوظائف الاستخراج للمجموعات المفعّلة |
+| `product-publication` | 3 ث | ≠false | نشر المنتجات |
+| `media-download` | 3 ث | ≠false | تنزيل وسائط واتساب |
+| `media-thumbnails` | 5 ث | ≠false | المصغّرات |
+| `push-notifications` | 3 ث | مفعّل **و** يوجد توكن Expo | تسليم الإشعارات |
+| `push-notification-retention` | ساعة | مثل أعلاه | تنظيف الصادر |
+
+**`/api/readyz`** يعيد حالة كل عامل + `staleWorkers`. **`POST /api/internal/worker-tick`** يمرّ مرة واحدة على نفس القائمة بميزانية `MENA_WORKER_TICK_BUDGET_MS` — الحل لبيئات serverless التي تتجمد بين الطلبات (حادثة 27 نوفمبر: 4 صفوف وسائط و13 وظيفة استخراج كانت تنتظر «دقّة» لم تأتِ).
+
+---
+
+## 14. الاشتراكات والخطط والحصص
+
+`lib/plan-catalog.ts` هو المرجع الوحيد: `free` (10 منشورات، 10 AI، قناتان) · `starter` «بداية» 9$ (100/100/3) · `growth` «نمو» 29$ (500/500/3). `mena_workspace_subscriptions` يحمل الحالة والتجربة والفترة؛ `mena_workspace_subscription_usage` يعدّ الاستهلاك لكل `periodKey`؛ `entitlements.ts`/`subscription-denial.ts` تحسم الرفض برسالة مفهومة. `GET /api/subscription` و`/api/plans` (عام). **لا يوجد مزوّد دفع موصول** (العمودان `paymentProvider`/`providerSubscriptionId` موجودان فارغين)، ولا تفعيل يدوي من لوحة المالك حتى الآن.
+
+---
+
+## 15. تطبيق الجوال
+
+### 15.1 البنية
+Expo Router (`app/`)، React Native، React Query، خط Cairo، `expo-image`، `lucide-react` للأيقونات. الجذر `app/_layout.tsx`: يهيّئ React Query، SafeArea، الخطوط، **Clerk** (`@clerk/expo`) أو الوضع المحلي المعطّل (`EXPO_PUBLIC_AUTH_DISABLED`)، ثم يضبط عميل الـAPI: `setBaseUrl(EXPO_PUBLIC_DOMAIN)`، `setAuthTokenGetter(...)` (توكن جلسة Clerk)، `setWorkspaceIdGetter(...)` (من `WorkspaceContext`) — فيُرفق `x-workspace-id` تلقائياً مع كل طلب (`custom-fetch.ts`). حارس onboarding و`SetupProblemScreen` وشريط «غير متصل».
+
+### 15.2 الشاشات
+| المسار | ما فيها |
+|---|---|
+| `(auth)/sign-in` `sign-up` `privacy` `terms` | دخول Clerk + صفحات قانونية (**قوالب** — §19) |
+| `(tabs)/index` الرئيسية | بطاقة الحالة، حالة الاتصالات، آخر الوارد، ملخص الطلبات، الكتالوج، آخر المنشورات (استطلاع دوري `POLL_*_MS`) |
+| `(tabs)/products` | كتالوج المنتجات + **بطاقات مراجعة الاستخراج** + محرّر المنتج/المراجعة (`components/products/*`) |
+| `(tabs)/content` | قائمة المنشورات بفلاتر، شريط «جاهز للاعتماد · تبقّى N» و«اعتمد وتابع»، إنشاء/تعديل، حوارات النشر (`components/content/*`) |
+| `(tabs)/inbox` | وارد Meta (فيسبوك/إنستغرام) + محادثات واتساب الخاصة (`inbox/whatsapp`, `inbox/[conversationId]`) وإعدادات الردود (`inbox/reply-settings`) |
+| `(tabs)/more/*` | `sources` (الربط، المزامنة، تشخيص التسليم، مجموعات) · `accounts` (صفحات Meta) · `channels` · `orders` · `reports` · `settings` |
+| `compose` `product-catalog` `publishing-settings` `whatsapp-setup` `setup` `connect-accounts` `activities` `account/[platform]` `oauth/meta` (deep link) `sso-callback` (Clerk) | شاشات مسار |
+
+الواجهة تجلب عبر hooks مولّدة (`getProductCatalog`, `getMetaInbox`, `getOrderSummary`…) + أغلفة في `lib/*-api.ts`. منطق العرض النقي في `lib/*.ts` مع اختبارات (حالات المنشور، تسميات التشخيص، صيغ عربية…). الويب مدعوم (`+html.tsx`) و`expo export --platform web` يُبنى في CI.
+
+---
+
+## 16. لوحة المالك (`/owner`)
+Vite SPA من أربع صفحات: **Overview** (توزيع الخطط، حالة الاشتراكات، القنوات المتصلة، الوارد 24 ساعة، الطلبات، الردود الآلية 24 ساعة) · **Workers** (صحة العمال من اللقطات) · **AutoReplies** · **Workspaces** (قائمة + تفاصيل: الاشتراك، الاستخدام، الأعضاء، واتساب، Meta). الصفحة HTML عامة بلا فهرسة، وكل رقم خلفها يتطلب إما `MENA_OWNER_CONSOLE_TOKEN` (مفتاح ثابت ≥24 حرفاً) أو جلسة Clerk لمستخدم في `MENA_OWNER_USER_IDS`. **للقراءة فقط** — لا تفعيل اشتراكات ولا إجراءات.
+
+---
+
+## 17. mockup-sandbox
+تطبيق Vite مستقل يعرض نماذج تفاعلية (Posts، Compose، ContentPosts v1 وv2…) على Vercel (`vercel.json`). غرضه مراجعة بصرية قبل النقل إلى التطبيق الحقيقي. لا يتصل بالخادم ولا بقاعدة.
+
+---
+
+## 18. السكربتات و CI والتكوين
+
+**سكربتات جذرية:** `migrate-whatsapp-albums.js` · `migrate-workspaces.mjs` · `whatsapp-group-identity-migration.mjs` · `report-whatsapp-album-post-candidates.js` · `preview-whatsapp-media-recovery.js` · `export-product-review-fixtures.mjs` · `dev-instagram-tunnel.mjs` · `post-merge.sh` — **ترحيلات بيانات** لا مخطط. وفي `api-server/scripts/`: نقل الوسائط إلى Supabase.
+
+**CI (`.github/workflows/ci.yml`):** تثبيت مقفل → `lint` → **بوابة انحراف المخطط** (إعادة توليد لقطة Drizzle وأي فرق = فشل) → **بوابة انحراف العقد** (إعادة توليد Orval وأي فرق = فشل) → `pnpm test` → `typecheck` → بناء الخادم → `expo export` للويب. إضافة إلى CodeQL وDependabot.
+
+**أهم متغيرات `.env`** (القالب `.env.example`):
+- قاعدة: `DATABASE_URL` (Supabase فقط)، `SUPABASE_URL/SERVICE_ROLE_KEY/STORAGE_BUCKET`.
+- خادم: `PORT`, `NODE_ENV`, `MENA_TRUST_PROXY`, `MENA_CORS_ORIGINS`.
+- مصادقة: `MENA_AUTH_DISABLED` (تطوير فقط)، `MENA_OWNER_EMAIL`، `CLERK_*`.
+- تشفير: `ENCRYPTION_KEY` (≥32)، `ENCRYPTION_KEY_PREVIOUS` (دوران).
+- Meta: `FACEBOOK_APP_ID/SECRET`, `META_GRAPH_VERSION=v26.0`, `MENA_FACEBOOK_REDIRECT_URI`, `MENA_FACEBOOK_WEB_ORIGINS`, `MENA_META_WEBHOOK_VERIFY_TOKEN`.
+- Evolution: `WHATSAPP_EVOLUTION_BASE_URL/API_KEY`, `WHATSAPP_EVOLUTION_WEBHOOK_SECRET` (مختلف عن مفتاح الإدارة)، `WHATSAPP_EVOLUTION_WEBHOOK_URL`، إعدادات الشفاء الذاتي، مهل الألبوم.
+- الوسائط العلنية: `MENA_PUBLIC_MEDIA_BASE_URL`.
+- AI: `GEMINI_API_KEY/GEMINI_MODEL`, `OPENAI_API_KEY/OPENAI_MODEL`, `PRODUCT_VISION_EXTRACTION_ENABLED`, نماذج الاستخراج.
+- الإشعارات: `EXPO_PUSH_ACCESS_TOKEN`.
+- مفاتيح العمال: كل عامل له `*_WORKER_ENABLED`.
+- التطبيق: `EXPO_PUBLIC_DOMAIN`, `EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY`, `EXPO_PUBLIC_AUTH_DISABLED`.
+
+---
+
+## 19. ما هو معطّل أو غير موصول — بصراحة
+
+| البند | الحالة |
+|---|---|
+| التحويل التلقائي لرسائل المجموعات إلى منشورات | **مُزال** (2026-11-30) — كان معطَّلاً وميتاً؛ جدول `mena_content_jobs` بلا كاتب أو قارئ الآن، يُسقَط بترحيل لاحق. |
+| الاستخراج التلقائي من المجموعات | **يدوي أولاً**؛ التلقائي لكل مجموعة عبر `productAutoExtract` + عامل `product-extraction-queue`. |
+| تحليل الصور في الاستخراج | اختياري (`PRODUCT_VISION_EXTRACTION_ENABLED`) وينتج دائماً مراجعة بشرية. |
+| الإشعارات على جهاز فعلي | تحتاج `EXPO_PUSH_ACCESS_TOKEN` + رمز جهاز مسجّل + بناء EAS/جهاز فعلي. |
+| الدفع والاشتراكات | لا مزوّد، ولا تفعيل يدوي؛ الخطط والحصص فقط. |
+| الأدوار والأعضاء | 3 نقاط حراسة فقط؛ لا دعوات/إدارة أعضاء/سجل تدقيق. |
+| نشر إنستغرام لإنتاج حقيقي | يحتاج Meta App Review + توثيق النشاط (خارج الكود). |
+| الصفحات القانونية | قوالب (`LegalDocumentScreen.tsx`). |
+| تحليلات المنصات (insights) | لا يوجد endpoint؛ لا أرقام أداء تُعرض. |
+| النشر إلى TikTok/Snapchat | غير موجود. |
+| بيئة الإنتاج | لا Dockerfile/IaC؛ `eas.json` فيه بناء `preview` (APK) فقط. |
+| مراقبة الأخطاء | لا Sentry؛ `/readyz` فقط. |
+| تخزين الوسائط | Supabase Storage، مع قرص محلي كبديل (BUG-009 مفتوح). |
+|بوابة انحراف المخطط | باتجاه واحد (Drizzle→ترحيل)؛ لا تقارن بقاعدة حيّة. |
+
+---
+
+## 20. رحلة كاملة من الطرف إلى الطرف (مثال)
+
+1. التاجر يسجّل عبر Clerk في التطبيق → أول طلب ينشئ مساحة وعضوية owner تلقائياً.
+2. `sources` → يربط واتساب (QR) → مثيل `menaflow-abc…` → يختار 3 مجموعات مورّدين ويفعّل `productAutoExtract` على واحدة.
+3. المورّد يرسل 8 صور وأسعاراً في المجموعة → ويبهوك → `mena_whatsapp_messages` (ألبوم) → `media-download` ينزّل إلى Storage → `product-extraction-queue` ينشئ وظيفة.
+4. `product-extraction` يستدعي النموذج بالصور والنص → اقتراح «فستان كتان — 85 ر.س — 12/كرتون» في `mena_product_extraction_suggestions`.
+5. التاجر يفتح `products` → يرى البطاقة → يعدّل السعر إلى 120 → `create-draft` → `mena_products` نشط.
+6. `content` → ينشئ منشوراً من المنتج أو `POST /social/products/publish` → `posts` بحالة `review` → يعتمد → (إن كان النشر التلقائي مفعّلاً) `publishPostToMeta` → فيسبوك نُشر، إنستغرام فشل (PNG) → `publishResults` + إشعار «فشل نشر منشور» → التاجر يفتح الحوار على إنستغرام فقط → يعيد → نُشر.
+7. زبون يعلّق على فيسبوك «السعر؟» → ويبهوك Meta → `mena_meta_inbox_items` → `meta-auto-replies` يردّ بالسعر → الزبون يرسل اسماً وعنواناً → `meta-order-intake` ينشئ `mena_orders` → `meta-order-confirmations` يرسل التأكيد.
+8. التاجر في `orders` يرى الطلب، يغيّر الحالة، يحدّث التوصيل → أحداث + حجز مخزون → إشعار.
+9. مساءً: `reports`/الرئيسية تعرض ما نُشر وما طُلب؛ لوحة المالك تعرض للمالك الأعلى أرقام كل المساحات والعمال.
