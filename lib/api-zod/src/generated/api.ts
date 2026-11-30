@@ -614,6 +614,8 @@ export const DeleteWhatsAppConnectionResponse = zod.object({
  * Returns one page of the review queue together with the extraction job counters and the queue's own totals, so a client can explain why nothing new appeared (a pending download, an association decision the merchant owes, or a failure) and can badge the number of suggestions that actually hold a product instead of counting every message the importer saw. Dismissed suggestions are never returned and cannot be asked for.
  * @summary List product suggestions extracted from WhatsApp messages
  */
+export const getWhatsAppProductExtractionsQuerySourceMessageIdMin = 1;
+
 export const getWhatsAppProductExtractionsQueryLimitDefault = 50;
 export const getWhatsAppProductExtractionsQueryLimitMin = 1;
 export const getWhatsAppProductExtractionsQueryLimitMax = 50;
@@ -625,6 +627,7 @@ export const getWhatsAppProductExtractionsQueryOffsetMax = 10000;
 
 
 export const GetWhatsAppProductExtractionsQueryParams = zod.object({
+  "sourceMessageId": zod.string().min(getWhatsAppProductExtractionsQuerySourceMessageIdMin).optional().describe('Restrict suggestions to a source message or its current confirmed group and include its job status.'),
   "classification": zod.enum(['product', 'not_product']).optional().describe('Restrict the page to one classification. Omit it for both. A `not_product` suggestion is a message that turned out to be a post candidate, a greeting or an order: it explains where a message went but it is not review work.'),
   "status": zod.array(zod.enum(['review', 'draft_created', 'possible_duplicate', 'update_proposed', 'accepted_update', 'rejected_update', 'superseded'])).optional().describe('Restrict the page to these statuses. Repeat the parameter or pass a comma separated list. Omit it for every status. `dismissed` is not selectable: a dismissed suggestion is not review work, and the list never returns one.'),
   "senderRole": zod.enum(['merchant', 'customer', 'unknown']).optional().describe('Restrict the page to who wrote the message. Useful for a merchant who only wants to review prices he himself quoted. Omit it for every role.'),
@@ -731,6 +734,10 @@ export const GetWhatsAppProductExtractionsResponse = zod.object({
 }))
 }))
 }).describe('One message\'s extraction. The server returns the whole suggestion row, so the bookkeeping fields (`version`, `matchStrategy`, `senderRole`, the evidence spans) are on the wire alongside the extracted values, and the client uses them to explain *why* a suggestion looks the way it does.')),
+  "sourceJob": zod.object({
+  "status": zod.union([zod.literal('processing'),zod.literal('pending'),zod.literal('waiting_media'),zod.literal('waiting_association'),zod.literal('failed'),zod.literal(null)]).nullable(),
+  "outcome": zod.union([zod.literal('needs_text'),zod.literal(null)]).nullable()
+}).optional(),
   "pendingJobs": zod.object({
   "pending": zod.number().int(),
   "processing": zod.number().int(),

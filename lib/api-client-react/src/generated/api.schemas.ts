@@ -2741,8 +2741,40 @@ export interface ProductExtractionPagination {
   nextOffset: number | null;
 }
 
+/**
+ * @nullable
+ */
+export type ProductExtractionListResponseSourceJobStatus = typeof ProductExtractionListResponseSourceJobStatus[keyof typeof ProductExtractionListResponseSourceJobStatus] | null;
+
+
+export const ProductExtractionListResponseSourceJobStatus = {
+  processing: 'processing',
+  pending: 'pending',
+  waiting_media: 'waiting_media',
+  waiting_association: 'waiting_association',
+  failed: 'failed',
+} as const;
+
+/**
+ * @nullable
+ */
+export type ProductExtractionListResponseSourceJobOutcome = typeof ProductExtractionListResponseSourceJobOutcome[keyof typeof ProductExtractionListResponseSourceJobOutcome] | null;
+
+
+export const ProductExtractionListResponseSourceJobOutcome = {
+  needs_text: 'needs_text',
+} as const;
+
+export type ProductExtractionListResponseSourceJob = {
+  /** @nullable */
+  status: ProductExtractionListResponseSourceJobStatus;
+  /** @nullable */
+  outcome: ProductExtractionListResponseSourceJobOutcome;
+};
+
 export interface ProductExtractionListResponse {
   suggestions: ProductExtractionSuggestion[];
+  sourceJob?: ProductExtractionListResponseSourceJob;
   pendingJobs: ProductExtractionQueueCounts;
   suggestionCounts: ProductExtractionSuggestionCounts;
   pagination: ProductExtractionPagination;
@@ -3373,6 +3405,11 @@ export type DeleteWhatsAppConnectionParams = {
 };
 
 export type GetWhatsAppProductExtractionsParams = {
+  /**
+   * Restrict suggestions to a source message or its current confirmed group and include its job status.
+   * @minLength 1
+   */
+  sourceMessageId?: string;
   /** Restrict the page to one classification. Omit it for both. A `not_product` suggestion is a message that turned out to be a post candidate, a greeting or an order: it explains where a message went but it is not review work. */
   classification?: GetWhatsAppProductExtractionsClassification;
   /** Restrict the page to these statuses. Repeat the parameter or pass a comma separated list. Omit it for every status. `dismissed` is not selectable: a dismissed suggestion is not review work, and the list never returns one. */

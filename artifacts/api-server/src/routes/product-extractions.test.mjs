@@ -46,7 +46,7 @@ const mockedDb = {
   } }) }),
 };
 const stubs = {
-  "drizzle-orm": `const x=globalThis.__productRouteFixture.op; export const {and,eq,ne,inArray,sql}=x; export const isNotNull=()=>{},asc=()=>{},desc=()=>{},gte=()=>{},notInArray=()=>{};`,
+  "drizzle-orm": `const x=globalThis.__productRouteFixture.op; export const {and,eq,ne,inArray,sql}=x; export const exists=()=>()=>true,isNotNull=()=>{},asc=()=>{},desc=()=>{},gte=()=>{},notInArray=()=>{};`,
   "@workspace/db": `const x=globalThis.__productRouteFixture; export const db=x.db; export const {${names.join(",")}}=x.tables;`,
   "meta-inbox-utils": `export const metaString=x=>typeof x==='string'?x.trim():'';`,
   "product-source-media": `export const resolveWhatsAppSourceMediaIds=async input=>{const x=globalThis.__productRouteFixture; x.sourceInput=input; return x.sources.filter(id=>!input.candidateMediaIds || input.candidateMediaIds.includes(id));};`,
@@ -59,7 +59,6 @@ const stubs = {
   "extraction-quota-policy": `export const QUOTA_EXHAUSTED_REASON_PREFIX='quota'; export const estimateExtractionQuota=()=>null;`,
   "subscriptions": `export const getSubscriptionOverview=async()=>{throw Error('skip quota')};`,
   "product-utils": `export const normalizedProductName=x=>x;`,
-  "product-extraction-list-policy": `export const buildProductExtractionPagination=()=>{},parseProductExtractionListQuery=()=>{},summarizeProductExtractionSuggestions=()=>{},productExtractionHiddenStatuses=()=>{};`,
   "product-intake-policy": `export const buildChangeDiff=()=>{};`,
   "product-intake-service": `export const recordExtractionEvent=async()=>{},recordProductChanges=async()=>{},requireProductWriter=(req,res,next)=>req.get('x-writer')?next():res.status(403).json({error:'writer required'});`,
   "product-extraction-reasons": `export const extractionReasonMessage=()=>{};`,
@@ -104,6 +103,18 @@ async function withRoutes(run, options = {}) {
   }
 }
 const post = (url, body, headers = {}) => fetch(url, { method: "POST", headers: { "content-type": "application/json", "x-workspace": "ws", "x-owner": "owner", "x-writer": "yes", ...headers }, body: JSON.stringify(body) });
+
+test("source-specific review rejects blank and repeated message IDs", async () => {
+  await withRoutes(async (url) => {
+    for (const query of ["sourceMessageId=%20", "sourceMessageId=a&sourceMessageId=b"]) {
+      const response = await fetch(`${url}/social/products/whatsapp-extractions?${query}`, {
+        headers: { "x-workspace": "ws", "x-owner": "owner" },
+      });
+      assert.equal(response.status, 400);
+      assert.deepEqual(fixture.lookups, []);
+    }
+  });
+});
 
 test("manual queue API validates inputs and reports group conflicts", async () => {
   await withRoutes(async (url) => {

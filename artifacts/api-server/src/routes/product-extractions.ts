@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 
-import { and, asc, desc, eq, gte, inArray, isNotNull, ne, notInArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, exists, gte, inArray, isNotNull, ne, notInArray, sql } from "drizzle-orm";
 import { Router } from "express";
 import {
   db,
@@ -57,6 +57,8 @@ import { productExtractionMediaStateMessage } from "../lib/product-extraction-me
 import type { ProductFact } from "../lib/product-facts.ts";
 
 import { WHATSAPP_EXTRACTION_BATCH_LIMIT } from "../lib/whatsapp-extraction-batch.ts";
+
+import { whatsappGroupJobDisplay } from "../lib/whatsapp-extraction-coverage.ts";
 
 const router = Router();
 
@@ -119,6 +121,23 @@ router.get(
       res.status(400).json({ error: listQuery.error });
       return;
     }
+    const rawSourceMessageId = req.query.sourceMessageId;
+    const sourceMessageId = typeof rawSourceMessageId === "string" ? rawSourceMessageId.trim() : "";
+    if (rawSourceMessageId !== undefined && !sourceMessageId) {
+      res.status(400).json({ error: "معرّف الرسالة غير صالح." });
+      return;
+    }
+    const bundle = sourceMessageId ? await whatsappProductBundleMemberIds(workspaceId, sourceMessageId) : null;
+    const targetedMembers = bundle && !bundle.conflict ? bundle.memberIds : sourceMessageId ? [sourceMessageId] : [];
+    const targetedJobs = sourceMessageId ? await db.select({
+      messageId: whatsappProductExtractionJobs.messageId,
+      status: whatsappProductExtractionJobs.status,
+      lastError: whatsappProductExtractionJobs.lastError,
+      updatedAt: whatsappProductExtractionJobs.updatedAt,
+    }).from(whatsappProductExtractionJobs).where(and(
+      eq(whatsappProductExtractionJobs.workspaceId, workspaceId),
+      inArray(whatsappProductExtractionJobs.messageId, targetedMembers),
+    )) : [];
     const notDismissed = and(
       eq(productExtractionSuggestions.workspaceId, workspaceId),
       ne(productExtractionSuggestions.status, "dismissed"),
@@ -148,6 +167,12 @@ router.get(
     const hiddenStatuses = productExtractionHiddenStatuses(listQuery.statuses);
     const filteredWhere = and(
       notDismissed,
+      ...(sourceMessageId ? [exists(db.select({ id: productExtractionSources.messageId })
+        .from(productExtractionSources).where(and(
+          eq(productExtractionSources.workspaceId, workspaceId),
+          eq(productExtractionSources.suggestionId, productExtractionSuggestions.id),
+          inArray(productExtractionSources.messageId, targetedMembers),
+        )))] : []),
       ...(hiddenStatuses.length > 0
         ? [notInArray(productExtractionSuggestions.status, hiddenStatuses)]
         : []),
@@ -171,7 +196,7 @@ router.get(
     const unfiltered =
       listQuery.classification === null &&
       listQuery.statuses.length === 0 &&
-      senderRoleFilter === null;
+      senderRoleFilter === null && !sourceMessageId;
     const total = unfiltered
       ? suggestionCounts.total
       : (
@@ -450,6 +475,7 @@ router.get(
             : {}),
         };
       }),
+      ...(sourceMessageId ? { sourceJob: whatsappGroupJobDisplay(targetedMembers, targetedJobs) } : {}),
       pendingJobs,
       suggestionCounts,
       pagination,
