@@ -269,6 +269,7 @@ const EXEMPT = new Map([
   // Owner console: a separate credential (MENA_OWNER_CONSOLE_TOKEN) plus its own
   // rate limiter, and cross-workspace by design — that is the job of the console.
   ["routes/owner.ts GET /session", "owner console token"],
+  ["routes/owner.ts GET /alerts", "owner console token"],
   ["routes/owner.ts GET /overview", "owner console token"],
   ["routes/owner.ts GET /auto-replies", "owner console token"],
   ["routes/owner.ts GET /workers", "owner console token"],

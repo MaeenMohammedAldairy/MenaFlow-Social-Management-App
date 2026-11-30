@@ -6,6 +6,7 @@ import { AutoReplies } from "./pages/AutoReplies";
 import { Workers } from "./pages/Workers";
 import { Workspaces } from "./pages/Workspaces";
 import { Badge } from "./components/ui";
+import { AlertBanner } from "./components/AlertBanner";
 
 const tabs = [
   { key: "overview", label: "نظرة عامة" },
@@ -168,6 +169,8 @@ export function App() {
           </button>
         ))}
       </nav>
+
+      <AlertBanner />
 
       <main className="flex-1 pb-8">
         {tab === "overview" ? <Overview token={token} /> : null}
