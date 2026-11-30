@@ -1905,6 +1905,20 @@ function DemoControls(props: {
   ];
   return (
     <div className="flex flex-col gap-2 pb-1">
+      <div className="mb-1 flex gap-2">
+        <a
+          href={`${(import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? "/"}preview/TodayScreen`}
+          className="flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl border text-[13px] font-bold transition active:scale-[.98]"
+          style={{ borderColor: "var(--mf-border)", color: "var(--mf-fg)" }}
+        >
+          <Sun size={15} />
+          اليوم
+        </a>
+        <span className="flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl text-[13px] font-extrabold" style={{ background: "var(--mf-fg)", color: "var(--mf-bg)" }}>
+          <FileText size={15} />
+          المنشورات
+        </span>
+      </div>
       {rows.map((r) => (
         <button
           key={r.label}
