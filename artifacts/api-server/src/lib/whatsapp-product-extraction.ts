@@ -75,7 +75,8 @@ import {
   requiresReasonForTransition,
   type ExtractionReasonCode,
 } from "./product-extraction-reasons.ts";
-import { canAttachWhatsAppAlbumMember, connectedWhatsAppMessageIds, whatsappProductExtractionGroupKey } from "./whatsapp-content-association-logic.ts";
+import { connectedWhatsAppMessageIds, whatsappProductExtractionGroupKey } from "./whatsapp-content-association-logic.ts";
+import { resolveProductGroup, type ProductGroupResolution } from "./whatsapp-product-group.ts";
 import { WHATSAPP_MEDIA_GROUP_SOURCES, isConfirmedWhatsAppMediaGroupSource } from "./whatsapp-album-relations.ts";
 import {
   PRODUCT_FACT_KINDS,
@@ -96,7 +97,6 @@ import { recordExtractionEvent } from "./product-intake-service.ts";
 import {
   getWhatsAppContentAssociationDecisions,
   getWhatsAppContentBundle,
-  getWhatsAppPageAssociations,
   whatsappAssociationPairKey,
 } from "./whatsapp-content-associations.ts";
 import {
@@ -320,116 +320,15 @@ export async function requeueWhatsAppProductMessage(
 }
 
 /**
- * The messages that make up one product group, in the order they were sent.
- *
- * One rule, three callers: the media gate, the extraction pass, and the wake-up
- * a finished download has to trigger. It is a single function because the day the
- * definitions differ is the day a bundle is extracted by one rule and revived by
- * another — which is what left six of thirteen jobs parked: the download worker
- * woke the job of the message it had just stored, and every other member of the
- * group stayed asleep.
- *
- * An accepted content bundle wins over an album: a merchant (or the auto-accept
- * rule) that linked a caption to its photos has said something the provider's
- * album id has not.
+ * Compatibility wrapper for existing callers (routes + tests). The single
+ * grouping authority is `resolveProductGroup` in `./whatsapp-product-group.ts`;
+ * new code must call that directly.
  */
 export async function whatsappProductBundleMemberIds(
   workspaceId: string,
   messageId: string,
-): Promise<{
-  instanceName: string;
-  groupId: string | null;
-  memberIds: string[];
-  bundleId: string | null;
-  conflict: boolean;
-} | null> {
-  const [message] = await db
-    .select({
-      instanceName: menaWhatsAppMessages.instanceName,
-      groupId: menaWhatsAppMessages.groupId,
-      mediaGroupId: menaWhatsAppMessages.mediaGroupId,
-      mediaGroupSource: menaWhatsAppMessages.mediaGroupSource,
-    })
-    .from(menaWhatsAppMessages)
-    .where(and(
-      eq(menaWhatsAppMessages.id, messageId),
-      eq(menaWhatsAppMessages.workspaceId, workspaceId),
-    ))
-    .limit(1);
-  if (!message) return null;
-  const result = {
-    instanceName: message.instanceName,
-    groupId: message.groupId,
-    memberIds: [messageId],
-    bundleId: null as string | null,
-    conflict: false,
-  };
-  if (!message.groupId) return result;
-  const scope = { workspaceId, instanceName: message.instanceName, groupId: message.groupId };
-  const loadAlbumMembers = async (albumIds: string[]) => albumIds.length === 0 ? [] : db
-    .select({
-      id: menaWhatsAppMessages.id,
-      mediaGroupId: menaWhatsAppMessages.mediaGroupId,
-    })
-    .from(menaWhatsAppMessages)
-    .where(and(
-      eq(menaWhatsAppMessages.workspaceId, workspaceId),
-      eq(menaWhatsAppMessages.instanceName, message.instanceName),
-      eq(menaWhatsAppMessages.groupId, message.groupId!),
-      inArray(menaWhatsAppMessages.mediaGroupId, albumIds),
-      inArray(menaWhatsAppMessages.mediaGroupSource, [...WHATSAPP_MEDIA_GROUP_SOURCES]),
-    ));
-
-  let bundle = await getWhatsAppContentBundle(scope, messageId);
-  // An album member may have no explicit edge while another sibling is linked
-  // to a caption. Look up all siblings together before treating it as standalone.
-  if (!bundle && message.mediaGroupId && isConfirmedWhatsAppMediaGroupSource(message.mediaGroupSource)) {
-    const members = await loadAlbumMembers([message.mediaGroupId]);
-    const associations = await getWhatsAppPageAssociations(scope, new Map([[message.groupId, members.map((item) => item.id)]]));
-    const bundles = new Map<string, { id: string; messageIds: string[] }>();
-    for (const member of members) {
-      const found = associations.bundlesByMessage.get(member.id);
-      if (found) bundles.set(found.id, found);
-    }
-    if (bundles.size > 1) return { ...result, conflict: true };
-    bundle = bundles.values().next().value ?? null;
-    if (!bundle) return { ...result, memberIds: members.map((item) => item.id) };
-  }
-  if (!bundle) return result;
-
-  // Expand only albums actually represented by the accepted component. Verify
-  // every candidate against explicit decisions and other accepted components.
-  const acceptedMembers = await db
-    .select({ mediaGroupId: menaWhatsAppMessages.mediaGroupId, mediaGroupSource: menaWhatsAppMessages.mediaGroupSource })
-    .from(menaWhatsAppMessages)
-    .where(and(
-      eq(menaWhatsAppMessages.workspaceId, workspaceId),
-      eq(menaWhatsAppMessages.instanceName, message.instanceName),
-      eq(menaWhatsAppMessages.groupId, message.groupId),
-      inArray(menaWhatsAppMessages.id, bundle.messageIds),
-    ));
-  const albumIds = [...new Set(acceptedMembers.flatMap((member) =>
-    member.mediaGroupId && isConfirmedWhatsAppMediaGroupSource(member.mediaGroupSource)
-      ? [member.mediaGroupId]
-      : [],
-  ))];
-  const albumMembers = await loadAlbumMembers(albumIds);
-  if (albumMembers.length > 0) {
-    const associations = await getWhatsAppPageAssociations(scope, new Map([[message.groupId, albumMembers.map((item) => item.id)]]));
-    const decisions = associations.decisionsByGroup.get(message.groupId);
-    for (const member of albumMembers) {
-      const existing = associations.bundlesByMessage.get(member.id);
-      if ((existing && existing.id !== bundle.id) ||
-        !canAttachWhatsAppAlbumMember(member.id, bundle, decisions)) {
-        return { ...result, bundleId: bundle.id, conflict: true };
-      }
-    }
-  }
-  return {
-    ...result,
-    bundleId: bundle.id,
-    memberIds: [...new Set([...bundle.messageIds, ...albumMembers.map((item) => item.id)])],
-  };
+): Promise<ProductGroupResolution | null> {
+  return resolveProductGroup(workspaceId, messageId);
 }
 
 /**
@@ -451,7 +350,7 @@ export async function requeueWhatsAppProductBundle(
   workspaceId: string,
   messageId: string,
 ): Promise<number> {
-  const bundle = await whatsappProductBundleMemberIds(workspaceId, messageId);
+  const bundle = await resolveProductGroup(workspaceId, messageId);
   const siblings = (bundle?.memberIds ?? []).filter(
     (id) => id !== messageId,
   );
@@ -593,7 +492,7 @@ export async function queueUnprocessedWhatsAppProductMessages(
   if (targetedManual && targetIds) {
     const groups = await resolveWhatsAppExtractionBatch(
       targetIds,
-      (id) => whatsappProductBundleMemberIds(workspaceId, id),
+      (id) => resolveProductGroup(workspaceId, id),
       GROUP_REOPEN_MEMBER_LIMIT,
     );
     const results = await requestWhatsAppProductGroupsReview(workspaceId, groups);
@@ -1195,7 +1094,7 @@ export async function processProductExtractionJob(
     return;
   }
 
-  const group = await whatsappProductBundleMemberIds(job.workspaceId, message.id);
+  const group = await resolveProductGroup(job.workspaceId, message.id);
   if (group?.conflict) {
     await updateJob(job, {
       status: "waiting_association",
