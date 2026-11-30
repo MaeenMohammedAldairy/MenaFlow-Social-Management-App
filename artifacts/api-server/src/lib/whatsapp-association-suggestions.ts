@@ -203,6 +203,11 @@ function isContinuationText(text: string | null): boolean {
   if (/^[^\p{L}]*\d/u.test(trimmed) && distinctiveProductTokens(trimmed).size === 0) {
     return true;
   }
+  // Price call-outs such as «بسعر 150 ريال» (or «بالسعر 150 ريال») name no
+  // product; the leading ب prefix hides what would otherwise be a سعر match.
+  if (/^ب(?:ال)?سعر/.test(trimmed) && distinctiveProductTokens(trimmed).size === 0) {
+    return true;
+  }
   return /^(?:ال)?(?:سعر|متوفر|متاح|يتوفر|تتوفر|موجود|موجودة|لون|باللون|الألوان|الالوان|كمية|المقاس|مقاس|الجودة|جودة|الصناعة|صناعة|ضمان|التوصيل|توصيل|متبقي|باقي|يتوفر|تتوفر)/.test(trimmed);
 }
 
