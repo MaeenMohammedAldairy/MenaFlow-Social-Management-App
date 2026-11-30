@@ -1,0 +1,16 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "redirects": [
+    {
+      "source": "/",
+      "destination": "/preview/PostsScreen",
+      "permanent": false
+    }
+  ],
+  "rewrites": [
+    {
+      "source": "/preview/:path*",
+      "destination": "/index.html"
+    }
+  ]
+}

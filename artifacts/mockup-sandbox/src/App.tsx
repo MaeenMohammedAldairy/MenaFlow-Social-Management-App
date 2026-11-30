@@ -97,15 +97,34 @@ function getPreviewExamplePath(): string {
 }
 
 function Gallery() {
+  const basePath = getBasePath();
+  const previews = Object.keys(discoveredModules)
+    .map((key) =>
+      key.replace(/^\.\/components\/mockups\//, "").replace(/\.tsx$/, ""),
+    )
+    .sort();
   return (
     <div className="min-h-screen bg-gray-50 flex items-center justify-center p-8">
-      <div className="text-center max-w-md">
+      <div className="text-center max-w-md w-full">
         <h1 className="text-2xl font-semibold text-gray-900 mb-3">
           Component Preview Server
         </h1>
         <p className="text-gray-500 mb-4">
           This server renders individual components for the workspace canvas.
         </p>
+        {previews.length > 0 ? (
+          <div className="flex flex-col gap-2 mb-4">
+            {previews.map((preview) => (
+              <a
+                key={preview}
+                href={`${basePath}/preview/${preview}`}
+                className="block rounded-lg border border-gray-200 bg-white px-4 py-3 text-sm font-medium text-gray-800 shadow-sm hover:border-gray-300 hover:bg-gray-100"
+              >
+                {preview}
+              </a>
+            ))}
+          </div>
+        ) : null}
         <p className="text-sm text-gray-400">
           Access component previews at{" "}
           <code className="bg-gray-100 px-1.5 py-0.5 rounded text-gray-600">
