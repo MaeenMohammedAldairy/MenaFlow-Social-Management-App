@@ -291,12 +291,12 @@ export type { ExtractionQuotaEstimate } from "./extraction-quota-copy";
 import type { ExtractionQuotaEstimate } from "./extraction-quota-copy";
 
 export async function analyzeWhatsAppProductMessages(
-  messageId?: string,
+  target?: string | string[],
 ): Promise<{
   queuedMessages: number;
   quota?: ExtractionQuotaEstimate;
 }> {
-  return extractWhatsAppProductMessages(messageId ? { messageId } : {});
+  return extractWhatsAppProductMessages(Array.isArray(target) ? { messageIds: target } : target ? { messageId: target } : {});
 }
 
 export async function createExtractionProductDraft(

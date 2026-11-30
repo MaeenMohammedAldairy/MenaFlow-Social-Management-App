@@ -29,3 +29,4 @@ export * from "./subscriptions";
 export * from "./orders";
 export * from "./whatsapp-orders";
 export * from "./notifications";
+export * from "./whatsapp-webhook-inbox";

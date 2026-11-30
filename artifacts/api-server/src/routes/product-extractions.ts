@@ -56,6 +56,8 @@ import { extractionReasonMessage } from "../lib/product-extraction-reasons.ts";
 import { productExtractionMediaStateMessage } from "../lib/product-extraction-media-policy.ts";
 import type { ProductFact } from "../lib/product-facts.ts";
 
+import { WHATSAPP_EXTRACTION_BATCH_LIMIT } from "../lib/whatsapp-extraction-batch.ts";
+
 const router = Router();
 
 /**
@@ -471,11 +473,22 @@ router.post(
       res.status(400).json({ error: "معرّف الرسالة غير صالح." });
       return;
     }
+    const rawIds: unknown = req.body?.messageIds;
+    let messageIds: string[] | undefined;
+    if (rawIds !== undefined) {
+      if (hasTargetMessage || !Array.isArray(rawIds) || rawIds.length === 0 ||
+          rawIds.length > WHATSAPP_EXTRACTION_BATCH_LIMIT ||
+          rawIds.some((id: unknown) => typeof id !== "string" || !id.trim())) {
+        res.status(400).json({ error: `اختر من 1 إلى ${WHATSAPP_EXTRACTION_BATCH_LIMIT} رسالة دون الجمع بين الطلب الفردي والجماعي.` });
+        return;
+      }
+      messageIds = [...new Set(rawIds.map((id: string) => id.trim()))];
+    }
     try {
       const queuedMessages =
         await queueUnprocessedWhatsAppProductMessages(
           workspaceId,
-          messageId || undefined,
+          messageIds ?? (messageId || undefined),
         );
       const quota = await extractionQuotaEstimate(workspaceId, queuedMessages);
       res.status(202).json({

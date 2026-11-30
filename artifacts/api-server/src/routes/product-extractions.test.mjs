@@ -111,6 +111,15 @@ test("manual queue API validates inputs and reports group conflicts", async () =
     assert.equal(response.status, 400); assert.equal(fixture.queue.length, 0);
     response = await post(`${url}/social/products/extract-whatsapp`, { messageId: " msg " });
     assert.equal(response.status, 202); assert.deepEqual(fixture.queue, [{ w: "ws", id: "msg" }]);
+    response = await post(`${url}/social/products/extract-whatsapp`, { messageIds: [" a ", "a", "b"] });
+    assert.equal(response.status, 202);
+    assert.deepEqual(fixture.queue.at(-1), { w: "ws", id: ["a", "b"] });
+    for (const invalid of [{ messageIds: [] }, { messageIds: [" "] }, { messageIds: ["a"], messageId: "a" }, { messageIds: Array(201).fill("a") }]) {
+      const before = fixture.queue.length;
+      response = await post(`${url}/social/products/extract-whatsapp`, invalid);
+      assert.equal(response.status, 400);
+      assert.equal(fixture.queue.length, before);
+    }
     for (const code of ["WHATSAPP_PRODUCT_GROUP_TOO_LARGE", "WHATSAPP_CONTENT_ASSOCIATION_ALBUM_CONFLICT", "WHATSAPP_ASSOCIATED_MESSAGE_UNAVAILABLE"]) {
       fixture.queueError = code;
       response = await post(`${url}/social/products/extract-whatsapp`, { messageId: "msg" });

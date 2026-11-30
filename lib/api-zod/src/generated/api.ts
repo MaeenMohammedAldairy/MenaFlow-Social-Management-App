@@ -762,8 +762,14 @@ export const GetWhatsAppProductExtractionsResponse = zod.object({
  * Requires a product writer. A message id targets its confirmed group; the legacy request without an id queues a batch.
  * @summary Queue imported WhatsApp messages for product extraction
  */
+
+export const extractWhatsAppProductMessagesBodyMessageIdsMax = 200;
+
+
+
 export const ExtractWhatsAppProductMessagesBody = zod.object({
-  "messageId": zod.string().optional().describe('Queue a single message again; omit to queue every unprocessed message')
+  "messageId": zod.string().optional().describe('Queue a single selected message. Mutually exclusive with messageIds. Omit both fields for legacy unprocessed queueing.'),
+  "messageIds": zod.array(zod.string().min(1)).min(1).max(extractWhatsAppProductMessagesBodyMessageIdsMax).optional().describe('Queue a selected batch, grouping messages by their confirmed album or bundle.')
 })
 
 export const ExtractWhatsAppProductMessagesResponse = zod.object({
