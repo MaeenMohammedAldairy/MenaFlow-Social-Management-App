@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
@@ -95,6 +96,24 @@ test("compose runs exactly one queue driver and no database it cannot reach", ()
     "the WhatsApp bridge must not be published on all interfaces",
   );
   assert.match(compose, /evolution_instances:/, "Evolution state must live in a named volume");
+});
+
+test("every file the contract test reads is actually committed", () => {
+  // Learned the expensive way on 2026-11-30: `.gitignore` ignored `.env*` with a
+  // single `!.env.example` exception, so `.env.production.example` existed on the
+  // author's machine, was never committed, and this file's own env check failed
+  // in CI while passing locally. A template nobody can clone is not a template.
+  const tracked = execFileSync("git", ["ls-files"], { encoding: "utf8" }).split("\n");
+  for (const path of [
+    "Dockerfile",
+    "compose.yml",
+    ".dockerignore",
+    ".env.production.example",
+    ".env.example",
+    "scripts/db-backup.mjs",
+  ]) {
+    assert.ok(tracked.includes(path), `${path} must be committed, not only present locally`);
+  }
 });
 
 test("the database module still refuses hosts that have no storage story", () => {

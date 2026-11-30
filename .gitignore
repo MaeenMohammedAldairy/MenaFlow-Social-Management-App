@@ -50,4 +50,7 @@ Thumbs.db
 .conversation/
 attached_assets/
 .env*
+# Templates are committed; real values never are. `.env*` above still ignores
+# `.env` and `.env.local`.
 !.env.example
+!.env.production.example
