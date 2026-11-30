@@ -1,0 +1,68 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { mock, test } from "node:test";
+import pg from "pg";
+import { drizzle } from "drizzle-orm/node-postgres";
+import { menaWhatsAppWebhookInbox } from "../../../../lib/db/src/schema/whatsapp-webhook-inbox.ts";
+
+const socket = process.env.MENAFLOW_TEST_PG_SOCKET;
+test("durable inbox deduplicates, reclaims a crashed worker's lease, and clears the ciphertext on success", { skip: !socket, timeout: 15_000 }, async (t) => {
+  assert.ok(socket.startsWith("/"), "only local Unix sockets are allowed");
+  const schema = `webhook_inbox_${randomUUID().replaceAll("-", "")}`;
+  const pool = new pg.Pool({ host: socket, database: "postgres", options: `-c search_path=${schema}` });
+  const previousKey = process.env.ENCRYPTION_KEY;
+  process.env.ENCRYPTION_KEY = "test-only-encryption-key-for-inbox";
+  t.after(async () => {
+    if (previousKey === undefined) delete process.env.ENCRYPTION_KEY;
+    else process.env.ENCRYPTION_KEY = previousKey;
+    try { await pool.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`); }
+    finally { await pool.end(); }
+  });
+  await pool.query(`CREATE SCHEMA ${schema}`);
+  const migration = await readFile(new URL("../../../../supabase/migrations/20261130000000_whatsapp_webhook_inbox.sql", import.meta.url), "utf8");
+  // Local PostgreSQL need not have Supabase roles. Lockdown is checked separately.
+  await pool.query(migration.replaceAll("public.mena_whatsapp_webhook_inbox", `${schema}.mena_whatsapp_webhook_inbox`).replace(/^REVOKE.*;$/gm, ""));
+
+  const body = { event: "messages.upsert", data: { message: { conversation: "Watch 2500" } } };
+  const processed = [];
+  let fail = true;
+  const dbMock = mock.module("@workspace/db", { namedExports: { db: drizzle(pool), menaWhatsAppWebhookInbox } });
+  const processorMock = mock.module("./whatsapp-sync.ts", { namedExports: {
+    processAcceptedWhatsAppWebhookEvent: async (payload) => {
+      if (fail) throw new Error("simulated worker error");
+      processed.push(payload);
+    },
+  } });
+  t.after(() => { dbMock.restore(); processorMock.restore(); });
+  const { enqueueWhatsAppWebhookDelivery, processWhatsAppWebhookInbox, purgeExpiredWhatsAppWebhookDeliveries } = await import("./whatsapp-webhook-inbox.ts");
+
+  assert.deepEqual((await Promise.all([
+    enqueueWhatsAppWebhookDelivery(body), enqueueWhatsAppWebhookDelivery(body),
+  ])).sort(), [false, true]);
+  const getDelivery = async () => (await pool.query("SELECT * FROM mena_whatsapp_webhook_inbox")).rows[0];
+  assert.ok(!(await getDelivery()).encrypted_payload.includes("Watch 2500"));
+  await processWhatsAppWebhookInbox();
+  const failed = await getDelivery();
+  assert.equal(failed.attempts, 1);
+  assert.equal(failed.claim_token, null);
+  assert.ok(failed.encrypted_payload);
+  assert.ok(failed.available_at > failed.created_at);
+
+  // Simulate an abandoned lease. It is not claimable while the lease is active.
+  await pool.query("UPDATE mena_whatsapp_webhook_inbox SET claim_token = 'crashed', available_at = now() + interval '2 minutes'");
+  fail = false;
+  await processWhatsAppWebhookInbox();
+  assert.deepEqual(processed, []);
+  await pool.query("UPDATE mena_whatsapp_webhook_inbox SET available_at = now() - interval '1 second'");
+  await Promise.all([processWhatsAppWebhookInbox(), processWhatsAppWebhookInbox()]);
+  assert.deepEqual(processed, [body]);
+  const settled = await getDelivery();
+  assert.equal(settled.attempts, 2);
+  assert.equal(settled.claim_token, null);
+  assert.equal(settled.encrypted_payload, null);
+  assert.equal(await enqueueWhatsAppWebhookDelivery(body), false);
+  await pool.query("UPDATE mena_whatsapp_webhook_inbox SET created_at = now() - interval '8 days'");
+  await purgeExpiredWhatsAppWebhookDeliveries();
+  assert.equal(await getDelivery(), undefined);
+});

@@ -7205,7 +7205,15 @@ components:
       properties:
         messageId:
           type: string
-          description: Queue a single message again; omit to queue every unprocessed message
+          description: Queue a single selected message. Mutually exclusive with messageIds. Omit both fields for legacy unprocessed queueing.
+        messageIds:
+          type: array
+          minItems: 1
+          maxItems: 200
+          items:
+            type: string
+            minLength: 1
+          description: Queue a selected batch, grouping messages by their confirmed album or bundle.
       additionalProperties: false
     ExtractionQuotaEstimate:
       type: object

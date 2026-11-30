@@ -102,3 +102,29 @@ that this server then refuses. Re-registering the webhook and pairing both sweep
 those sessions now, within narrow rules (ours by name prefix, unclaimed by any
 workspace, same phone number, at most five per run) and report what they decided.
 See "Orphaned WhatsApp sessions" in `docs/INBOUND_DELIVERY_DIAGNOSTICS.md`.
+
+### Durable Evolution webhook inbox
+
+Apply `20261130000000_whatsapp_webhook_inbox.sql` before deploying the API.
+Configure the same `ENCRYPTION_KEY` on the API and on its workers. The route
+verifies the Evolution secret and returns `200` only once the encrypted payload
+is durably queued (or already in the inbox). This acknowledges receipt, **not**
+message storage or product extraction. Failures to persist return `500` so
+Evolution can retry. Old claim-only rows are not treated as proof of delivery.
+
+Run the `whatsapp-webhook-inbox` and `whatsapp-webhook-inbox-retention` workers
+via the regular worker service or the scheduled worker tick. For JS timers that
+can freeze between requests, configure the scheduler before the cutover; for
+low-latency inbox/auto-reply processing, prefer a long-lived worker. The worker
+reclaims deliveries after a two-minute lease and retries failures with bounded
+exponential backoff. Replays use the existing message-level uniqueness rules;
+this is at-least-once processing, not a guarantee of ordering or exactly-once
+side effects. Keep `ENCRYPTION_KEY_PREVIOUS` during key rotation until pending
+ciphertext encrypted with the previous key is drained or expires.
+
+Completed deliveries keep only dedupe metadata. The retention worker removes
+inbox records after seven days and logs how many expired while still pending.
+If messages appear stuck, verify the worker is running and check for
+`WhatsApp inbox delivery failed; retry scheduled`. The inbox is server-only;
+never expose its ciphertext or dump webhook bodies into diagnostics. Group
+history recovery is separate from this live inbox.

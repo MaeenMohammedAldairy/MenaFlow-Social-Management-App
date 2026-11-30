@@ -97,7 +97,6 @@ import { whatsappAlbumUpsertValues } from "./whatsapp-album-upsert.ts";
 import {
   EvolutionApiError,
   evolutionRequest,
-  verifyWhatsAppWebhookSecret,
 } from "../lib/whatsapp-evolution";
 import {
   buildWhatsAppHistoryQuery,
@@ -2047,21 +2046,12 @@ function recordWhatsAppInboundOutcome(
   });
 }
 
-export async function processWebhookEvent(
-  body: unknown,
-  req: { headers?: Record<string, string | string[] | undefined> },
-): Promise<void> {
+/** Internal consumer for events authenticated before their durable enqueue. */
+export async function processAcceptedWhatsAppWebhookEvent(body: unknown): Promise<void> {
   const payload = asRecord(body);
   if (!payload) {
     recordWhatsAppInboundOutcome(
       describeWhatsAppInboundOutcome("PAYLOAD_NOT_OBJECT"),
-    );
-    return;
-  }
-
-  if (!verifyWhatsAppWebhookSecret(req.headers?.["x-evolution-api-key"])) {
-    recordWhatsAppInboundOutcome(
-      describeWhatsAppInboundOutcome("REJECTED_SECRET"),
     );
     return;
   }
@@ -2080,7 +2070,7 @@ export async function processWebhookEvent(
   const webhookBatch = extractWhatsAppWebhookBatch(payload);
   if (webhookBatch) {
     for (const message of webhookBatch) {
-      await processWebhookEvent({ ...payload, data: message }, req);
+      await processAcceptedWhatsAppWebhookEvent({ ...payload, data: message, messages: undefined });
     }
     return;
   }

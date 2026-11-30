@@ -117,8 +117,10 @@ import { readMediaObject } from "./whatsapp-media-storage.ts";
 import { logger } from "./logger.ts";
 import { resolveWhatsAppSourceMediaIds } from "./product-source-media.ts";
 import { whatsappProductJobClaimCondition } from "./whatsapp-product-job-claim.ts";
-import { requestWhatsAppProductGroupReview } from "./whatsapp-product-group-request.ts";
+import { GROUP_REOPEN_MEMBER_LIMIT } from "./whatsapp-product-group-reopen.ts";
+import { requestWhatsAppProductGroupsReview } from "./whatsapp-product-group-request.ts";
 import { analyzedMessageIds } from "./whatsapp-extraction-coverage.ts";
+import { resolveWhatsAppExtractionBatch } from "./whatsapp-extraction-batch.ts";
 import { claimWhatsAppProductGroupExtraction } from "./whatsapp-product-group-claim.ts";
 
 function extractionProductInput(candidate: ProductExtractionCandidate) {
@@ -485,9 +487,13 @@ export async function requeueWhatsAppProductBundle(
 
 export async function queueUnprocessedWhatsAppProductMessages(
   workspaceId: string,
-  messageId?: string,
+  target?: string | readonly string[],
   intent: ProductQueueIntent = "manual",
 ): Promise<number> {
+  const targetIds = typeof target === "string" ? [target] : target;
+  const targetedManual = Boolean(targetIds && intent === "manual");
+  const batch = targetIds !== undefined && typeof target !== "string";
+  if (targetIds?.length === 0) return 0;
   const [connection] = await db
     .select({ id: menaWhatsAppGroupSelections.id })
     .from(menaWhatsAppGroupSelections)
@@ -496,15 +502,19 @@ export async function queueUnprocessedWhatsAppProductMessages(
       eq(menaWhatsAppGroupSelections.selected, true),
     ))
     .limit(1);
-  if (!connection) return 0;
+  if (!connection) {
+    if (batch) throw new Error("WHATSAPP_ASSOCIATED_MESSAGE_UNAVAILABLE");
+    return 0;
+  }
 
   const settledJobs = settledJobQueuePolicy(intent);
   const eligibility = queueEligibilityPolicy({
     visionExtractionEnabled: visionProductExtractionEnabled(),
   });
   const messages = await db
-    .select({
+    .selectDistinct({
       id: menaWhatsAppMessages.id,
+      messageTimestamp: menaWhatsAppMessages.messageTimestamp,
       ownerId: menaWhatsAppMessages.ownerId,
       mediaAvailable: menaWhatsAppMessages.mediaAvailable,
       mediaDownloadStatus: menaWhatsAppMessages.mediaDownloadStatus,
@@ -535,9 +545,9 @@ export async function queueUnprocessedWhatsAppProductMessages(
     )
     .where(and(
       eq(menaWhatsAppMessages.workspaceId, workspaceId),
-      ...(messageId ? [eq(menaWhatsAppMessages.id, messageId)] : []),
+      ...(targetIds ? [inArray(menaWhatsAppMessages.id, targetIds)] : []),
       eq(menaWhatsAppMessages.messageStatus, "received"),
-      ...(messageId && intent === "manual" ? [] : [or(
+      ...(targetedManual ? [] : [or(
         sql`length(trim(coalesce(${menaWhatsAppMessages.textBody}, ''))) > 0`,
         sql`length(trim(coalesce(${menaWhatsAppMessages.caption}, ''))) > 0`,
         // A photo with nothing written on it is worth queueing only when
@@ -551,7 +561,7 @@ export async function queueUnprocessedWhatsAppProductMessages(
           ? [eq(menaWhatsAppMessages.mediaAvailable, true)]
           : []),
       )]),
-      ...(messageId && intent === "manual" ? [] : [notExists(
+      ...(targetedManual ? [] : [notExists(
         db.select({ messageId: productExtractionSources.messageId })
           .from(productExtractionSources)
           .where(and(
@@ -574,13 +584,19 @@ export async function queueUnprocessedWhatsAppProductMessages(
     ))
     .orderBy(asc(menaWhatsAppMessages.messageTimestamp))
     .limit(200);
+  if (batch && messages.length !== new Set(targetIds).size) {
+    throw new Error("WHATSAPP_ASSOCIATED_MESSAGE_UNAVAILABLE");
+  }
   if (messages.length === 0) return 0;
 
-  if (messageId && intent === "manual") {
-    const group = await whatsappProductBundleMemberIds(workspaceId, messageId);
-    if (!group || group.conflict) throw new Error("WHATSAPP_CONTENT_ASSOCIATION_ALBUM_CONFLICT");
-    const result = await requestWhatsAppProductGroupReview(workspaceId, group.memberIds);
-    return result.reopened + result.deferred + result.created;
+  if (targetedManual && targetIds) {
+    const groups = await resolveWhatsAppExtractionBatch(
+      targetIds,
+      (id) => whatsappProductBundleMemberIds(workspaceId, id),
+      GROUP_REOPEN_MEMBER_LIMIT,
+    );
+    const results = await requestWhatsAppProductGroupsReview(workspaceId, groups);
+    return results.reduce((count, result) => count + result.reopened + result.deferred + result.created, 0);
   }
   // Legacy bulk and automatic paths keep their existing per-message reset.
   const resettable = messages

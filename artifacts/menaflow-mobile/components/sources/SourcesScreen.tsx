@@ -1570,43 +1570,26 @@ function SourcesContent({
     const session = groupMessagesSessionRef.current;
     setBatchConvertingWhatsApp(true);
     try {
-      const settled = await Promise.allSettled(
-        messageIds.map((id) => analyzeWhatsAppProductMessages(id)),
-      );
-      let queuedTotal = 0;
-      let succeeded = 0;
-      for (const item of settled) {
-        if (item.status === "fulfilled") {
-          succeeded += 1;
-          queuedTotal += item.value.queuedMessages;
-        }
-      }
+      const { queuedMessages } = await analyzeWhatsAppProductMessages(messageIds);
       if (activeGroupJid && session === groupMessagesSessionRef.current) {
         void loadGroupMessages(activeGroupJid, 1, { silent: true });
       }
-      if (succeeded > 0) {
-        void queryClient.invalidateQueries({
-          queryKey: whatsappSyncStatusQueryKey,
-        });
-      }
-      if (succeeded === 0) {
-        showGroupMessagesFeedback(session, {
-          title: "تعذّرت الإضافة الجماعية",
-          message: "لم نتمكن من إرسال الرسائل المحددة للمراجعة. حاول مرة أخرى.",
-          tone: "error",
-        });
-      } else {
-        showGroupMessagesFeedback(session, {
-          title: "تمت الإضافة لقائمة مراجعة المنتجات",
-          message:
-            queuedTotal > 0
-              ? `أُرسلت ${formatArabicMessagesCount(queuedTotal)} إلى مراجعة المنتجات.`
-              : `تمت معالجة ${formatArabicMessagesCount(succeeded)} بنجاح.`,
-          tone: "success",
-          actionLabel: "عرض في المنتجات",
-          onAction: () => openProductsForMessage(messageIds[0], queuedTotal),
-        });
-      }
+      void queryClient.invalidateQueries({ queryKey: whatsappSyncStatusQueryKey });
+      showGroupMessagesFeedback(session, {
+        title: queuedMessages > 0 ? "تمت الإضافة لقائمة مراجعة المنتجات" : "لم تُضَف مهام جديدة",
+        message: queuedMessages > 0
+          ? `أُرسلت ${formatArabicMessagesCount(queuedMessages)} إلى مراجعة المنتجات.`
+          : "الرسائل المحددة قيد التحليل حاليًا أو سبقت مراجعتها.",
+        tone: "success",
+        actionLabel: "عرض في المنتجات",
+        onAction: () => openProductsForMessage(messageIds[0], queuedMessages),
+      });
+    } catch (error: unknown) {
+      showGroupMessagesFeedback(session, {
+        title: "تعذّرت الإضافة الجماعية",
+        message: error instanceof Error ? error.message : "تعذّر إرسال الرسائل المحددة للمراجعة.",
+        tone: "error",
+      });
     } finally {
       setBatchConvertingWhatsApp(false);
     }

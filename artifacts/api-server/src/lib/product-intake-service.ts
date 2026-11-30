@@ -1,11 +1,9 @@
 import { randomUUID } from "node:crypto";
 import type { Request, RequestHandler, Response } from "express";
-import { and, eq } from "drizzle-orm";
 import {
   db,
   menaProductChanges,
   menaProductExtractionEvents,
-  menaWebhookIdempotency,
 } from "@workspace/db";
 import { requestWorkspaceContext } from "./workspace-context.ts";
 import { canWriteProducts, isLocalAuthDisabled } from "./owner-access.ts";
@@ -35,34 +33,6 @@ export const requireProductWriter: RequestHandler = (req, res, next) => {
 
 export function productWriterId(req: Request): string | null {
   return requestWorkspaceContext(req)?.userId ?? null;
-}
-
-export { evolutionWebhookEventKey } from "./product-intake-policy.ts";
-
-export async function claimWebhookEvent(
-  provider: string,
-  eventKey: string,
-  workspaceId: string | null = null,
-): Promise<boolean> {
-  const inserted = await db
-    .insert(menaWebhookIdempotency)
-    .values({ id: randomUUID(), provider, eventKey, workspaceId })
-    .onConflictDoNothing()
-    .returning({ id: menaWebhookIdempotency.id });
-  return inserted.length > 0;
-}
-
-/** Releases a claim when processing failed, so a provider redelivery can retry. */
-export async function releaseWebhookEvent(
-  provider: string,
-  eventKey: string,
-): Promise<void> {
-  await db
-    .delete(menaWebhookIdempotency)
-    .where(and(
-      eq(menaWebhookIdempotency.provider, provider),
-      eq(menaWebhookIdempotency.eventKey, eventKey),
-    ));
 }
 
 export type RecordedChange = {

@@ -264,7 +264,7 @@ test("manual requests are queued and the worker waits for incomplete provider al
   assert.match(source, /WHATSAPP_ALBUM_MEDIA_INCOMPLETE/);
   const request = read("./whatsapp-product-group-request.ts");
   assert.match(request, /reason: "manual_reprocess",\s*skipActive: true/);
-  assert.match(source, /requestWhatsAppProductGroupReview\(/);
+  assert.match(source, /requestWhatsAppProductGroupsReview\(/);
 });
 
 test("the manual reprocess route requests a manual rerun rather than group growth", () => {

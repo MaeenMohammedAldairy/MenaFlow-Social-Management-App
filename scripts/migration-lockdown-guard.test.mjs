@@ -309,13 +309,13 @@ test("the schema the migrations build is the schema the live database holds", ()
   // WhatsApp opt-out table added on 2026-11-25 (49, of which 0 have RLS off),
   // plus the direct-message attachment table added by the DM media fix (50),
   // minus the dead content-job queue dropped with the automatic message-to-post
-  // pipeline on 2026-11-30 (49).
+  // pipeline on 2026-11-30 (49), plus the durable WhatsApp webhook inbox (50).
   // Changing it means a migration added or removed a table, which is exactly the
   // moment the lockdown requirement applies, so it should be updated by hand
   // with the guard's verdict in front of you.
   assert.equal(
     repo.existing.length,
-    49,
+    50,
     `surviving tables: ${repo.existing.map((entry) => entry.table).join(", ")}`,
   );
   // The 13 WhatsApp Cloud tables were removed a day after they were added, and

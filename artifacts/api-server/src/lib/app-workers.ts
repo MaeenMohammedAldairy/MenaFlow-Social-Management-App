@@ -1,3 +1,4 @@
+import { processWhatsAppWebhookInbox, purgeExpiredWhatsAppWebhookDeliveries } from "./whatsapp-webhook-inbox.ts";
 import { logger } from "./logger";
 import {
   startBackgroundWorkerLoop,
@@ -32,6 +33,8 @@ import {
 } from "./push-notifications";
 
 type WorkerName =
+  | "whatsapp-webhook-inbox"
+  | "whatsapp-webhook-inbox-retention"
   | "scheduled-posts"
   | "workspace-deletion"
   | "auto-reply-recovery"
@@ -66,6 +69,22 @@ export type AppWorkerLoops = {
 };
 
 const workers: WorkerDefinition[] = [
+  {
+    name: "whatsapp-webhook-inbox",
+    intervalMs: 2_000,
+    enabled: () => true,
+    run: processWhatsAppWebhookInbox,
+    disabledMessage: "",
+    errorMessage: "WhatsApp webhook inbox poll failed",
+  },
+  {
+    name: "whatsapp-webhook-inbox-retention",
+    intervalMs: 15 * 60_000,
+    enabled: () => true,
+    run: purgeExpiredWhatsAppWebhookDeliveries,
+    disabledMessage: "",
+    errorMessage: "WhatsApp webhook inbox retention failed",
+  },
   {
     // Due scheduled posts (§4.7). 15s keeps "publish at 10:00" honest to the
     // minute without Meta graph bursts; claiming uses SKIP LOCKED so several

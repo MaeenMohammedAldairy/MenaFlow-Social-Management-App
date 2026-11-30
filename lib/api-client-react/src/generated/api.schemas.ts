@@ -2749,8 +2749,15 @@ export interface ProductExtractionListResponse {
 }
 
 export interface ExtractWhatsAppProductsInput {
-  /** Queue a single message again; omit to queue every unprocessed message */
+  /** Queue a single selected message. Mutually exclusive with messageIds. Omit both fields for legacy unprocessed queueing. */
   messageId?: string;
+  /**
+     * Queue a selected batch, grouping messages by their confirmed album or bundle.
+     * @minItems 1
+     * @maxItems 200
+     * @items.minLength 1
+     */
+  messageIds?: string[];
 }
 
 /**

@@ -34,7 +34,6 @@ import {
   updateSyncState,
   cancelStaleWhatsAppSyncs,
   syncGroupHistory,
-  processWebhookEvent,
   WHATSAPP_SYNC_STALE_THRESHOLD_MS,
   DEFAULT_WHATSAPP_HISTORY_IMPORT_LIMIT,
   MAX_WHATSAPP_HISTORY_IMPORT_LIMIT,
@@ -49,11 +48,7 @@ import {
   repairWhatsAppInbound,
 } from "../lib/whatsapp-webhook-self-heal";
 import type { WhatsAppInboundProbe } from "../lib/whatsapp-webhook-self-heal-policy";
-import {
-  claimWebhookEvent,
-  evolutionWebhookEventKey,
-  releaseWebhookEvent,
-} from "../lib/product-intake-service.ts";
+import { enqueueWhatsAppWebhookDelivery } from "../lib/whatsapp-webhook-inbox.ts";
 import { logger } from "../lib/logger.ts";
 
 const router: IRouter = Router();
@@ -780,12 +775,8 @@ router.post("/social/whatsapp/webhook", async (req, res) => {
     res.status(401).json({ ok: false });
     return;
   }
-  const body = req.body ?? {};
-  let claimedEventKey: string | null = null;
   try {
-    const eventKey = evolutionWebhookEventKey(body);
-    claimedEventKey = eventKey;
-    if (eventKey && !(await claimWebhookEvent("evolution", eventKey))) {
+    if (!(await enqueueWhatsAppWebhookDelivery(req.body ?? {}))) {
       const duplicate = describeWhatsAppInboundOutcome("DUPLICATE");
       logInboundWebhookOutcome(logger, duplicate, {
         path: "/social/whatsapp/webhook",
@@ -793,17 +784,9 @@ router.post("/social/whatsapp/webhook", async (req, res) => {
       res.status(200).json({ ok: true, duplicate: true });
       return;
     }
-    await processWebhookEvent(body, {
-      headers: req.headers as Record<string, string | string[] | undefined>,
-    });
     res.status(200).json({ ok: true });
-  } catch (error) {
-    if (claimedEventKey) {
-      await releaseWebhookEvent("evolution", claimedEventKey).catch((releaseError) => {
-        logger.error({ error: releaseError }, "Could not release webhook claim");
-      });
-    }
-    logger.error({ error }, "Evolution webhook processing failed");
+  } catch {
+    logger.error("Evolution webhook could not be persisted");
     res.status(500).json({ ok: false });
   }
 });
