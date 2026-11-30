@@ -130,11 +130,20 @@ export const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    gap: 12,
+    // A 320px phone with two compact buttons leaves no room for a row, so the
+    // buttons drop under the text instead of squeezing the title out.
+    flexWrap: "wrap",
+    gap: 10,
     borderWidth: 1,
     borderRadius: 14,
     paddingVertical: 10,
     paddingHorizontal: 12,
+  },
+  reviewRoundActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    flexShrink: 0,
   },
   reviewRoundBody: {
     flex: 1,

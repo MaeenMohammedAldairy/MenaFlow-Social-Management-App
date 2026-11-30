@@ -413,6 +413,40 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
     }
   };
 
+  // Bulk approval. There is no bulk endpoint, so this is a sequential loop:
+  // parallel PATCHes would race the optimistic state and could double-approve
+  // a post that the round had already sent. Sequential also lets a failure
+  // stop the run instead of approving some and silently skipping others.
+  const [bulkApproving, setBulkApproving] = useState(false);
+  const [bulkProgress, setBulkProgress] = useState({ done: 0, total: 0 });
+
+  const bulkReady = reviewQueue.filter((post) =>
+    reviewHandledIds.includes(post.id) ? false : true,
+  );
+
+  const onApproveAll = async () => {
+    if (bulkApproving || bulkReady.length === 0) return;
+    setBulkApproving(true);
+    const targets = [...bulkReady];
+    setBulkProgress({ done: 0, total: targets.length });
+    let done = 0;
+    for (const post of targets) {
+      // Silent: ten toasts would stack up and hide each other.
+      const approved = await onApprove(post, { silent: true });
+      if (!approved) break;
+      done += 1;
+      setBulkProgress({ done, total: targets.length });
+      setReviewHandledIds((current) =>
+        current.includes(post.id) ? current : [...current, post.id],
+      );
+    }
+    setBulkApproving(false);
+    // A partial run must refresh too: the approved posts are already gone from
+    // the server, and leaving them on screen would offer them again. When
+    // nothing succeeded, onApprove's own toast is the only message needed.
+    if (done > 0) await refreshPosts();
+  };
+
   useEffect(() => {
     if (routeStatus === "all" || isPostStatus(routeStatus)) {
       setFilter(routeStatus);
@@ -705,11 +739,29 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
             </Text>
           </View>
           {reviewTarget ? (
-            <ActionButton
-              label="اعتمد وتابع"
-              icon="check"
-              onPress={() => void onApproveFromRound()}
-            />
+            <View style={styles.reviewRoundActions}>
+              {bulkReady.length > 1 ? (
+                <ActionButton
+                  label={
+                    bulkApproving
+                      ? `${bulkProgress.done}/${bulkProgress.total}`
+                      : `اعتمد الجاهزة (${bulkReady.length})`
+                  }
+                  icon={bulkApproving ? "refresh-cw" : "check-circle"}
+                  compact
+                  secondary
+                  disabled={bulkApproving}
+                  onPress={() => void onApproveAll()}
+                />
+              ) : null}
+              <ActionButton
+                label="اعتمد وتابع"
+                icon="check"
+                compact
+                disabled={bulkApproving}
+                onPress={() => void onApproveFromRound()}
+              />
+            </View>
           ) : null}
         </View>
       ) : null}
