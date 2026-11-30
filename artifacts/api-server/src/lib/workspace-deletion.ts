@@ -1,7 +1,6 @@
 import { and, asc, eq, lt, ne, sql } from "drizzle-orm";
 import {
   db,
-  menaContentJobs,
   menaContentSettings,
   menaInventoryMovements,
   menaMetaAutoReplyJobs,
@@ -203,8 +202,7 @@ async function deleteWorkspaceRows(
       menaWhatsAppContentAssociations,
       menaPostActivityEvents,
       posts,
-      menaContentJobs,
-      menaContentSettings,
+          menaContentSettings,
       menaWhatsAppMessageMedia,
       productExtractionSources,
       productExtractionSuggestions,

@@ -1,0 +1,1 @@
+DROP TABLE "mena_content_jobs" CASCADE;
