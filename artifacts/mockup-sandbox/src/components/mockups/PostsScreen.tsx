@@ -108,11 +108,11 @@ const WEEK = [
 const TABS: { key: TabKey; label: string }[] = [
   { key: "all", label: "الكل" },
   { key: "review", label: "بانتظار المراجعة" },
-  { key: "scheduled", label: "مجدولة" },
-  { key: "approved", label: "معتمدة" },
-  { key: "published", label: "منشورة" },
-  { key: "draft", label: "مسودات" },
   { key: "failed", label: "فشل النشر" },
+  { key: "draft", label: "مسودات" },
+  { key: "scheduled", label: "مجدول" },
+  { key: "approved", label: "معتمد تلقائيًا" },
+  { key: "published", label: "تم النشر" },
 ];
 
 function seedPosts(): Post[] {
@@ -248,13 +248,13 @@ function statusTheme(s: Status, dark: boolean): { label: string; fg: string; bg:
       };
     case "scheduled":
       return {
-        label: "مجدولة",
+        label: "مجدول",
         fg: dark ? "#8DB8F2" : "#285FA8",
         bg: dark ? "rgba(141,184,242,.16)" : "#E5EDF9",
       };
     case "approved":
       return {
-        label: "معتمدة",
+        label: "معتمد تلقائيًا",
         fg: dark ? "#72E0B8" : "#08644F",
         bg: dark ? "rgba(114,224,184,.14)" : "#DDF3E9",
       };
@@ -280,7 +280,7 @@ function statusTheme(s: Status, dark: boolean): { label: string; fg: string; bg:
       };
     case "publishing":
       return {
-        label: "جارٍ النشر",
+        label: "جارٍ النشر…",
         fg: dark ? "#8DB8F2" : "#285FA8",
         bg: dark ? "rgba(141,184,242,.16)" : "#E5EDF9",
       };
@@ -332,6 +332,19 @@ function postCount(n: number): string {
   if (n === 2) return "منشوران";
   if (n <= 10) return `${n} منشورات`;
   return `${n} منشوراً`;
+}
+
+function resultSummary(n: number, filtered: boolean): string {
+  if (n === 0) return filtered ? "لا توجد منشورات مطابقة" : "لا توجد منشورات بعد";
+  if (!filtered) return postCount(n);
+  if (n === 1) return "منشور واحد مطابق";
+  if (n === 2) return "منشوران مطابقان";
+  if (n <= 10) return `${n} منشورات مطابقة`;
+  return `${n} منشورًا مطابقًا`;
+}
+
+function readiness(post: Post): { hasText: boolean; hasMedia: boolean } {
+  return { hasText: post.body.trim().length > 0, hasMedia: post.media.length > 0 };
 }
 
 function PlatformMark({ platform, size = 16 }: { platform: Platform; size?: number }) {
@@ -450,6 +463,29 @@ export function Preview() {
   }, [tab]);
 
   useEffect(() => {
+    try {
+      const raw = localStorage.getItem("mf-posts-filters-v1");
+      if (!raw) return;
+      const saved = JSON.parse(raw) as Partial<{ tab: TabKey; platform: "all" | Platform; sortMode: "newest" | "oldest" }>;
+      if (saved.tab && TABS.some((t) => t.key === saved.tab)) setTab(saved.tab);
+      if (saved.platform === "all" || saved.platform === "facebook" || saved.platform === "instagram") setPlatform(saved.platform);
+      if (saved.sortMode === "newest" || saved.sortMode === "oldest") setSortMode(saved.sortMode);
+    } catch {
+      /* demo: ignore corrupt storage */
+    }
+    // Mount-only on purpose.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("mf-posts-filters-v1", JSON.stringify({ tab, platform, sortMode }));
+    } catch {
+      /* demo: storage unavailable */
+    }
+  }, [tab, platform, sortMode]);
+
+  useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       if (delIds) setDelIds(null);
@@ -521,9 +557,6 @@ export function Preview() {
         { icon: <Pencil size={18} />, label: "تعديل النص", danger: false, fn: () => openEdit(menuPost) },
         ...(menuPost.status !== "published" && menuPost.status !== "publishing"
           ? [{ icon: <CalendarDays size={18} />, label: "جدولة النشر", danger: false, fn: () => openReview(menuPost, { schedule: true }) }]
-          : []),
-        ...(menuPost.status === "review"
-          ? [{ icon: <BadgeCheck size={18} />, label: "اعتماد سريع", danger: false, fn: () => { approvePost(menuPost); setMenuId(null); } }]
           : []),
         ...(menuPost.status !== "draft" && menuPost.status !== "published" && menuPost.status !== "publishing"
           ? [{
@@ -757,7 +790,7 @@ export function Preview() {
       case "failed":
         return { icon: <CircleCheck size={26} />, title: "لا يوجد فشل", desc: "جميع محاولات النشر ناجحة حتى الآن.", action: null };
       case "approved":
-        return { icon: <BadgeCheck size={26} />, title: "لا معتمدة بعد", desc: "المنشورات المعتمدة تنتظر النشر التلقائي.", action: null };
+        return { icon: <BadgeCheck size={26} />, title: "لا منشورات معتمدة بعد", desc: "المنشورات المعتمدة تنتظر النشر التلقائي.", action: null };
       default:
         return { icon: <Inbox size={26} />, title: "لا توجد منشورات", desc: "أنشئ منشوراً جديداً أو انتظر مزامنة واتساب.", action: { label: "إنشاء منشور", onClick: () => setComposeOpen(true) } };
     }
@@ -989,6 +1022,38 @@ export function Preview() {
                   {autoPublish ? "تلقائي مفعّل" : "تلقائي متوقف"}
                 </button>
               </div>
+
+              {(() => {
+                const chips: Array<{ key: string; label: string; clear: () => void }> = [];
+                if (tab !== "all") chips.push({ key: "tab", label: TABS.find((t) => t.key === tab)?.label ?? tab, clear: () => switchTab("all") });
+                if (platform !== "all") chips.push({ key: "platform", label: platform === "facebook" ? "فيسبوك" : "إنستغرام", clear: () => setPlatform("all") });
+                if (query.trim()) {
+                  const q = query.trim();
+                  chips.push({ key: "search", label: q.length > 24 ? `بحث: ${q.slice(0, 24)}…` : `بحث: ${q}`, clear: () => setQuery("") });
+                }
+                if (day !== "all") chips.push({ key: "day", label: WEEK[day].day, clear: () => setDay("all") });
+                if (chips.length === 0) return null;
+                return (
+                  <div className="mt-2.5 flex flex-wrap gap-1.5">
+                    {chips.map((c) => (
+                      <button
+                        key={c.key}
+                        onClick={c.clear}
+                        aria-label={`إزالة التصفية: ${c.label}`}
+                        className="flex h-9 items-center gap-1.5 rounded-xl border px-2.5 text-[12.5px] font-bold transition active:scale-95"
+                        style={{ borderColor: "var(--mf-border)", background: "var(--mf-card)", color: "var(--mf-fg)" }}
+                      >
+                        {c.label}
+                        <X size={13} style={{ color: "var(--mf-muted)" }} />
+                      </button>
+                    ))}
+                  </div>
+                );
+              })()}
+
+              <p role="status" aria-live="polite" className="mt-2.5 text-[12.5px] font-semibold" style={{ color: "var(--mf-muted)" }}>
+                {resultSummary(visible.length, tab !== "all" || platform !== "all" || query.trim() !== "" || day !== "all")}
+              </p>
               </div>
 
               {/* Week strip (scheduled tab) */}
@@ -1089,6 +1154,7 @@ export function Preview() {
                       style={{
                         background: "var(--mf-card)",
                         borderColor: checked ? "var(--mf-primary)" : "var(--mf-border)",
+                        borderInlineStart: post.status === "failed" ? "4px solid var(--mf-danger)" : undefined,
                         cursor: selectMode ? "pointer" : "default",
                         boxShadow: checked ? "0 0 0 1.5px var(--mf-primary)" : "none",
                       }}
@@ -1180,7 +1246,10 @@ export function Preview() {
                         )}
 
                         {(post.failReason || publishedResults.length > 0) && post.status === "failed" && (
-                          <div className="flex flex-col gap-1.5 rounded-2xl p-3" style={{ background: "var(--mf-bg)" }}>
+                          <div role="alert" className="flex flex-col gap-1.5 rounded-2xl border p-3" style={{ background: "var(--mf-card)", borderColor: "var(--mf-danger)" }}>
+                            <p className="text-[13px] font-extrabold" style={{ color: "var(--mf-danger)" }}>
+                              مطلوب إجراء — راجع السبب ثم أعد المحاولة
+                            </p>
                             {publishedResults.length > 0 && (
                               <p className="flex items-center gap-1.5 text-[12.5px] font-bold" style={{ color: "var(--mf-primary)" }}>
                                 <CircleCheck size={14} />
@@ -1202,19 +1271,61 @@ export function Preview() {
                           </div>
                         )}
 
+                        {post.status !== "published" && post.status !== "publishing" && (!readiness(post).hasText || !readiness(post).hasMedia) && (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {[
+                              { ready: readiness(post).hasText, readyLabel: "النص جاهز", missingLabel: "النص ناقص" },
+                              { ready: readiness(post).hasMedia, readyLabel: "الوسائط جاهزة", missingLabel: "الوسائط ناقصة" },
+                            ].map((chip) => (
+                              <span
+                                key={chip.readyLabel}
+                                className="flex h-8 items-center gap-1 rounded-lg border px-2 text-[12px] font-bold"
+                                style={{ borderColor: chip.ready ? "var(--mf-primary)" : "var(--mf-danger)", color: chip.ready ? "var(--mf-primary)" : "var(--mf-danger)" }}
+                              >
+                                {chip.ready ? <Check size={13} strokeWidth={3} /> : <CircleAlert size={13} />}
+                                {chip.ready ? chip.readyLabel : chip.missingLabel}
+                              </span>
+                            ))}
+                            <button onClick={() => openEdit(post)} className="flex h-8 items-center px-1 text-[12.5px] font-bold" style={{ color: "var(--mf-primary)" }}>
+                              إكمال عبر التعديل
+                            </button>
+                          </div>
+                        )}
+
                         {/* Actions */}
                         {!selectMode && (
-                          <div className="relative mt-1 flex items-center gap-2">
+                          <div className={`relative mt-1 flex gap-2 ${post.status === "review" ? "flex-col" : "items-center"}`}>
                             {post.status === "review" && (
-                              <button onClick={() => openReview(post)} className="flex h-12 flex-1 items-center justify-center gap-1.5 rounded-2xl text-[14px] font-extrabold transition active:scale-[.98]" style={{ background: "var(--mf-primary)", color: "var(--mf-primary-fg)" }}>
-                                <Eye size={17} />
-                                مراجعة المنشور
-                              </button>
+                              <>
+                                <button onClick={() => openReview(post)} className="flex h-12 w-full items-center justify-center gap-1.5 rounded-2xl text-[14px] font-extrabold transition active:scale-[.98]" style={{ background: "var(--mf-primary)", color: "var(--mf-primary-fg)" }}>
+                                  <Eye size={17} />
+                                  مراجعة المنشور
+                                </button>
+                                <div className="flex items-center gap-2">
+                                  <button
+                                    onClick={() => approvePost(post)}
+                                    disabled={!readiness(post).hasText || !readiness(post).hasMedia}
+                                    className="flex h-12 flex-1 items-center justify-center gap-1.5 rounded-2xl text-[14px] font-extrabold transition active:scale-[.98] disabled:opacity-40"
+                                    style={{ background: "var(--mf-accent)", color: "var(--mf-primary)" }}
+                                  >
+                                    <BadgeCheck size={17} />
+                                    اعتماد للنشر التلقائي
+                                  </button>
+                                  <button
+                                    aria-label="المزيد"
+                                    onClick={() => setMenuId(menuId === post.id ? null : post.id)}
+                                    className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border transition active:scale-95"
+                                    style={{ borderColor: "var(--mf-border)", color: "var(--mf-fg)" }}
+                                  >
+                                    <Ellipsis size={20} />
+                                  </button>
+                                </div>
+                              </>
                             )}
                             {post.status === "draft" && (
-                              <button onClick={() => openReview(post)} className="flex h-12 flex-1 items-center justify-center gap-1.5 rounded-2xl text-[14px] font-extrabold transition active:scale-[.98]" style={{ background: "var(--mf-primary)", color: "var(--mf-primary-fg)" }}>
+                              <button onClick={() => { updatePost(post.id, { status: "review" }); pushToast("أرسل للمراجعة"); }} className="flex h-12 flex-1 items-center justify-center gap-1.5 rounded-2xl text-[14px] font-extrabold transition active:scale-[.98]" style={{ background: "var(--mf-primary)", color: "var(--mf-primary-fg)" }}>
                                 <Send size={16} />
-                                إكمال وإرسال
+                                إرسال للمراجعة
                               </button>
                             )}
                             {(post.status === "approved" || post.status === "scheduled") && (
@@ -1241,14 +1352,16 @@ export function Preview() {
                                 جارٍ النشر والتحقق
                               </div>
                             )}
-                            <button
-                              aria-label="خيارات أخرى"
-                              onClick={() => setMenuId(menuId === post.id ? null : post.id)}
-                              className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border transition active:scale-95"
-                              style={{ borderColor: "var(--mf-border)", color: "var(--mf-fg)" }}
-                            >
-                              <Ellipsis size={20} />
-                            </button>
+                            {post.status !== "review" && (
+                              <button
+                                aria-label="المزيد"
+                                onClick={() => setMenuId(menuId === post.id ? null : post.id)}
+                                className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border transition active:scale-95"
+                                style={{ borderColor: "var(--mf-border)", color: "var(--mf-fg)" }}
+                              >
+                                <Ellipsis size={20} />
+                              </button>
+                            )}
                           </div>
                         )}
                       </div>
@@ -1296,13 +1409,12 @@ export function Preview() {
           {/* ---------------- Review screen ---------------- */}
           {reviewPost && (() => {
             const st = statusTheme(reviewPost.status, dark);
-            const hasText = reviewPost.body.trim().length >= 10;
-            const hasMedia = reviewPost.media.length > 0;
+            const { hasText, hasMedia } = readiness(reviewPost);
             const canApprove = hasText && hasMedia;
             const ig = reviewPlatform === "instagram";
             const previewCover = reviewPost.media[0];
             const checks = [
-              { ok: hasText, label: hasText ? "النص جاهز" : "النص قصير جداً أو فارغ" },
+              { ok: hasText, label: hasText ? "النص جاهز" : "النص ناقص" },
               { ok: hasMedia, label: hasMedia ? `الوسائط مرفقة (${reviewPost.media.length})` : "يحتاج صورة أو فيديو للنشر" },
               { ok: true, label: `الحساب متصل: ${reviewPost.channels.map((c) => (c === "facebook" ? "فيسبوك" : "إنستغرام")).join(" و")}` },
             ];
@@ -1843,14 +1955,14 @@ export function Preview() {
             </div>
             <ul className="mt-3 flex flex-col gap-2.5">
               {[
-                "افتح تبويب المراجعة واعتمد منشوراً، ولاحظ العدّادات",
-                "افتح منشوراً بدون وسائط ولاحظ قائمة الجاهزية",
+                "اعتمد منشور مراجعة بزر الاعتماد الجديد ولاحظ العدّادات",
+                "لاحظ شرائح الجاهزية على البطاقة الناقصة وصندوق الفشل الأحمر",
                 "فعّل (فشل النشر القادم) ثم انشر على المنصتين",
                 "أعد محاولة الفاشل فقط من شاشة النتيجة",
-                "استخدم زر التحديد لاعتماد دفعة واحدة",
-                "افتح تبويب المجدولة واضغط على يوم في الشريط",
-                "بدّل الوضع الليلي وجرّب البحث والترتيب",
-                "مرر للأسفل ولاحظ انطواء البحث، وجرّب زر ESC",
+                "صفِّ بالمنصة أو البحث ثم أزل شريحة فلتر واحدة",
+                "افتح تبويب المجدول واضغط على يوم في الشريط",
+                "حدّث الصفحة ولاحظ بقاء الفلاتر محفوظة",
+                "بدّل الوضع الليلي وجرّب الترتيب وزر ESC",
               ].map((t, i) => (
                 <li key={t} className="flex items-start gap-2 text-[13px] font-semibold leading-6" style={{ color: "var(--mf-muted)" }}>
                   <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-extrabold" style={{ background: "var(--mf-accent)", color: "var(--mf-primary)", marginTop: 2 }}>
