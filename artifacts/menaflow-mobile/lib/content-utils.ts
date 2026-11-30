@@ -1,25 +1,89 @@
 import type { Channel, Post, PostStatus } from "@/context/StudioContext";
 
-export function statusInfo(status: PostStatus): {
+export type StatusTone = "amber" | "green" | "muted" | "blue" | "red";
+
+export type StatusInfo = {
   label: string;
-  tone: "amber" | "green" | "muted";
-} {
+  tone: StatusTone;
+  /** One line explaining what this state means for the post. */
+  headline: string;
+  /** The single most useful next step for the owner. */
+  nextStep: string;
+  /** Whether the card should visually demand attention. */
+  needsAttention: boolean;
+};
+
+export function statusInfo(status: PostStatus): StatusInfo {
   switch (status) {
     case "draft":
-      return { label: "مسودة", tone: "muted" };
+      return {
+        label: "مسودة",
+        tone: "muted",
+        headline: "لم تُرسل للمراجعة بعد",
+        nextStep: "أكمل النص والوسائط ثم أرسلها للمراجعة",
+        needsAttention: false,
+      };
     case "review":
-      return { label: "جاهز للمراجعة", tone: "amber" };
+      return {
+        label: "بانتظار المراجعة",
+        tone: "amber",
+        headline: "جاهزة للفحص قبل النشر",
+        nextStep: "راجع المعاينة ثم اعتمد أو انشر",
+        needsAttention: true,
+      };
     case "approved":
-      return { label: "معتمد للنشر التلقائي", tone: "green" };
+      return {
+        label: "معتمد تلقائيًا",
+        tone: "green",
+        headline: "سيُنشر تلقائيًا حسب الجدولة",
+        nextStep: "لا يلزم إجراء — أو انشره الآن",
+        needsAttention: false,
+      };
     case "scheduled":
-      return { label: "مجدولة", tone: "amber" };
+      return {
+        label: "مجدول",
+        tone: "blue",
+        headline: "سيُنشر في موعده المحدد",
+        nextStep: "يمكنك نشره الآن أو تعديل الموعد",
+        needsAttention: false,
+      };
     case "publishing":
-      return { label: "قيد الإرسال", tone: "amber" };
+      return {
+        label: "جارٍ النشر…",
+        tone: "blue",
+        headline: "يُرسل الآن إلى المنصات",
+        nextStep: "انتظر اكتمال النشر",
+        needsAttention: false,
+      };
     case "published":
-      return { label: "تم النشر", tone: "green" };
+      return {
+        label: "تم النشر",
+        tone: "green",
+        headline: "منشور على المنصات",
+        nextStep: "راجع الأداء أو أنشئ منشورًا جديدًا",
+        needsAttention: false,
+      };
     case "failed":
-      return { label: "فشل النشر", tone: "muted" };
+      return {
+        label: "فشل النشر",
+        tone: "red",
+        headline: "لم يصل إلى كل المنصات",
+        nextStep: "راجع السبب ثم أعد المحاولة",
+        needsAttention: true,
+      };
   }
+}
+
+export function postReadiness(post: Post): {
+  hasText: boolean;
+  hasMedia: boolean;
+} {
+  const hasText =
+    post.sourceType === "whatsapp"
+      ? Boolean(post.body.trim())
+      : Boolean(post.body.trim() || post.title.trim());
+  const hasMedia = Boolean(post.mediaUrls?.length);
+  return { hasText, hasMedia };
 }
 
 export function platformLabel(channel: Channel): string {
