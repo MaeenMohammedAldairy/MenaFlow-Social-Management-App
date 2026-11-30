@@ -20,6 +20,7 @@ import {
   Inbox,
   Layers,
   ListChecks,
+  Loader2,
   Moon,
   Pencil,
   Play,
@@ -683,12 +684,14 @@ function primaryAction(post: V2Post): { label: string; icon: React.ReactNode } |
 function PublishSheet({
   post,
   colors,
+  pending,
   onClose,
   onPublish,
   onFix,
 }: {
   post: V2Post;
   colors: Colors;
+  pending: boolean;
   onClose: () => void;
   onPublish: (channels: V2Channel[]) => void;
   onFix: (issue: PreflightIssue) => void;
@@ -697,15 +700,15 @@ function PublishSheet({
   const isRetry = post.status === "failed" && failed.length > 0;
   const [selected, setSelected] = useState<V2Channel[]>(isRetry ? failed : post.channels);
   const panelRef = useRef<HTMLDivElement>(null);
-  useFocusTrap(panelRef);
+  useFocusTrap(pending ? { current: null } : panelRef);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
+      if (!pending && event.key === "Escape") onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [onClose, pending]);
 
   const issues = preflightIssues(post, selected);
   const blocked = blockingIssues(issues);
@@ -713,7 +716,7 @@ function PublishSheet({
 
   const toggle = (channel: V2Channel) => {
     const alreadyPublished = post.results[channel]?.status === "published";
-    if (alreadyPublished) return;
+    if (alreadyPublished || pending) return;
     setSelected((current) =>
       current.includes(channel)
         ? current.filter((item) => item !== channel)
@@ -772,7 +775,7 @@ function PublishSheet({
                 : "اختر القنوات، وسنفحص المنشور قبل الإرسال."}
             </span>
           </div>
-          <IconButton label="إغلاق" onClick={onClose} colors={colors}>
+          <IconButton label="إغلاق" onClick={() => (pending ? undefined : onClose())} colors={colors}>
             <X size={17} />
           </IconButton>
         </header>
@@ -838,6 +841,25 @@ function PublishSheet({
           })}
         </div>
 
+        <div
+          role="status"
+          aria-live="polite"
+          style={{
+            padding: "10px 16px 0",
+            fontSize: 12.5,
+            fontWeight: 700,
+            color: pending ? colors.primary : colors.mutedForeground,
+            display: "flex",
+            alignItems: "center",
+            gap: 6,
+          }}
+        >
+          {pending ? <Loader2 size={14} className="spin" /> : <ShieldCheck size={14} />}
+          {pending
+            ? "جارٍ الإرسال إلى المنصات — لا تغلق الشاشة"
+            : `${arNum(selected.length)} قناة محددة · ${arNum(issues.length)} ملاحظة فحص`}
+        </div>
+
         {issues.length > 0 && (
           <div style={{ padding: "10px 16px 0", display: "flex", flexDirection: "column", gap: 8 }}>
             <span style={{ fontSize: 12.5, fontWeight: 800, color: colors.foreground, display: "inline-flex", gap: 6, alignItems: "center" }}>
@@ -891,21 +913,39 @@ function PublishSheet({
           </div>
         )}
 
-        <div style={{ padding: "12px 16px 18px", display: "flex", flexDirection: "column", gap: 8 }}>
+        <div
+          style={{ padding: "12px 16px 18px", display: "flex", flexDirection: "column", gap: 8 }}
+          aria-busy={pending}
+        >
           <PrimaryButton
             label={
-              ready
-                ? isRetry
-                  ? `أعد المحاولة على ${selected.map((c) => CHANNEL_LABEL[c]).join(" و")}`
-                  : "انشر الآن"
-                : `${arNum(blocked.length)} مانع قبل النشر`
+              pending
+                ? "جارٍ الإرسال…"
+                : ready
+                  ? isRetry
+                    ? `أعد المحاولة على ${selected.map((c) => CHANNEL_LABEL[c]).join(" و")}`
+                    : "انشر الآن"
+                  : `${arNum(blocked.length)} مانع قبل النشر`
             }
-            onClick={() => (ready ? onPublish(selected) : undefined)}
-            disabled={!ready}
+            onClick={() => (ready && !pending ? onPublish(selected) : undefined)}
+            disabled={!ready || pending}
             colors={colors}
-            icon={ready ? <Send size={16} /> : <AlertCircle size={16} />}
+            icon={
+              pending ? (
+                <Loader2 size={16} className="spin" />
+              ) : ready ? (
+                <Send size={16} />
+              ) : (
+                <AlertCircle size={16} />
+              )
+            }
           />
-          <SecondaryButton label="إلغاء" onClick={onClose} colors={colors} />
+          <SecondaryButton
+            label="إلغاء"
+            onClick={() => (pending ? undefined : onClose())}
+            disabled={pending}
+            colors={colors}
+          />
           <p style={{ margin: 0, fontSize: 12, color: colors.mutedForeground, lineHeight: 1.7 }}>
             {post.sourceType === "whatsapp"
               ? `المصدر: ${post.sourceGroup} · محتوى واتساب لا يُنشر عليه.`
@@ -1186,11 +1226,13 @@ function ScheduleSheet({
   post,
   colors,
   onClose,
+  onDismiss,
   onConfirm,
 }: {
   post: V2Post;
   colors: Colors;
   onClose: () => void;
+  onDismiss: () => void;
   onConfirm: (label: string) => void;
 }) {
   const panelRef = useRef<HTMLDivElement>(null);
@@ -1215,11 +1257,11 @@ function ScheduleSheet({
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
+      if (event.key === "Escape") onDismiss();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [onDismiss]);
 
   return (
     <div
@@ -1238,7 +1280,7 @@ function ScheduleSheet({
         borderRadius: 30,
         overflow: "hidden",
       }}
-      onClick={onClose}
+      onClick={onDismiss}
     >
       <div
         onClick={(event) => event.stopPropagation()}
@@ -1257,7 +1299,7 @@ function ScheduleSheet({
           <h3 id="schedule-sheet-title" style={{ margin: 0, flex: 1, fontSize: 16, fontWeight: 800, color: colors.foreground }}>
             جدولة النشر
           </h3>
-          <IconButton label="إغلاق" onClick={onClose} colors={colors}>
+          <IconButton label="إغلاق" onClick={onDismiss} colors={colors}>
             <X size={17} />
           </IconButton>
         </div>
@@ -1301,7 +1343,7 @@ function ScheduleSheet({
             colors={colors}
             icon={<CalendarClock size={16} />}
           />
-          <SecondaryButton label="إلغاء" onClick={onClose} colors={colors} />
+          <SecondaryButton label="إلغاء" onClick={onDismiss} colors={colors} />
         </div>
       </div>
     </div>
@@ -1316,6 +1358,7 @@ function ReviewFlow({
   queue,
   index,
   colors,
+  pending,
   onClose,
   onApproveAndPublish,
   onApproveAndSchedule,
@@ -1326,6 +1369,8 @@ function ReviewFlow({
   queue: V2Post[];
   index: number;
   colors: Colors;
+  /** publishing is in flight — freeze the decision bar and announce it */
+  pending: boolean;
   onClose: () => void;
   onApproveAndPublish: () => void;
   onApproveAndSchedule: () => void;
@@ -1337,7 +1382,7 @@ function ReviewFlow({
   const [tab, setTab] = useState<V2Channel>(post?.channels[0] ?? "facebook");
   const [edit, setEdit] = useState<{ id: string; text: string } | null>(null);
   const panelRef = useRef<HTMLDivElement>(null);
-  useFocusTrap(panelRef);
+  useFocusTrap(pending ? { current: null } : panelRef);
 
   useEffect(() => {
     setTab(post?.channels[0] ?? "facebook");
@@ -1346,6 +1391,7 @@ function ReviewFlow({
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      if (pending) return;
       if (event.key === "Escape") onClose();
       if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
         event.preventDefault();
@@ -1354,7 +1400,7 @@ function ReviewFlow({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose, onApproveAndPublish]);
+  }, [onClose, onApproveAndPublish, pending]);
 
   if (!post) return null;
 
@@ -1560,22 +1606,43 @@ function ReviewFlow({
       >
         <div style={{ display: "flex", gap: 8 }}>
           <PrimaryButton
-            label={blocked.length > 0 ? `${arNum(blocked.length)} مانع — أصلحه` : "اعتمد ونشر الآن"}
-            onClick={() => (blocked.length > 0 ? undefined : onApproveAndPublish())}
-            disabled={blocked.length > 0}
+            label={
+              pending
+                ? "جارٍ النشر…"
+                : blocked.length > 0
+                  ? `${arNum(blocked.length)} مانع — أصلحه`
+                  : "اعتمد ونشر الآن"
+            }
+            onClick={() => (blocked.length > 0 || pending ? undefined : onApproveAndPublish())}
+            disabled={blocked.length > 0 || pending}
             colors={colors}
-            icon={blocked.length > 0 ? <AlertCircle size={16} /> : <CheckCheck size={16} />}
+            icon={
+              pending ? (
+                <Loader2 size={16} className="spin" />
+              ) : blocked.length > 0 ? (
+                <AlertCircle size={16} />
+              ) : (
+                <CheckCheck size={16} />
+              )
+            }
             ariaLabel="اعتمد المنشور وانشره الآن"
           />
           <SecondaryButton
             label="اعتمد وجدولة"
-            onClick={onApproveAndSchedule}
+            onClick={() => (pending ? undefined : onApproveAndSchedule())}
+            disabled={pending}
             colors={colors}
             icon={<CalendarClock size={15} />}
           />
         </div>
         <div style={{ display: "flex", gap: 8 }}>
-          <SecondaryButton label="تخطي" onClick={onSkip} colors={colors} icon={<ChevronRight size={15} />} />
+          <SecondaryButton
+            label="تخطي"
+            onClick={() => (pending ? undefined : onSkip())}
+            disabled={pending}
+            colors={colors}
+            icon={<ChevronRight size={15} />}
+          />
           {edited && (
             <SecondaryButton
               label="احفظ التعديل"
@@ -1588,10 +1655,16 @@ function ReviewFlow({
             />
           )}
           <span style={{ flex: 1 }} />
-          <span style={{ fontSize: 12, color: colors.mutedForeground, alignSelf: "center" }}>
-            {blocked.length > 0
-              ? "لا يمكن النشر قبل إصلاح المانع"
-              : post.channels.map((c) => CHANNEL_LABEL[c]).join(" و")}
+          <span
+            role="status"
+            aria-live="polite"
+            style={{ fontSize: 12, color: colors.mutedForeground, alignSelf: "center" }}
+          >
+            {pending
+              ? `يتم الإرسال إلى ${post.channels.map((c) => CHANNEL_LABEL[c]).join(" و")}…`
+              : blocked.length > 0
+                ? "لا يمكن النشر قبل إصلاح المانع"
+                : post.channels.map((c) => CHANNEL_LABEL[c]).join(" و")}
           </span>
         </div>
       </footer>
@@ -1615,7 +1688,7 @@ function EmptyState({
   const copy: Record<QueueTab, { icon: React.ReactNode; title: string; body: string }> = {
     decision: {
       icon: <CheckCircle2 size={32} color={colors.accentForeground} />,
-      title: "لا مهام قرار الآن 🎉",
+      title: "لا مهام قرار الآن",
       body: "كل المنشورات تمت مراجعتها. محتوى واتساب الجديد سيظهر هنا تلقائياً.",
     },
     scheduled: {
@@ -1668,7 +1741,16 @@ function EmptyState({
       <p style={{ margin: 0, fontSize: 12.5, lineHeight: 1.8, color: colors.mutedForeground, maxWidth: 280 }}>
         {current.body}
       </p>
-      <PrimaryButton label="منشور جديد" onClick={onCreate} colors={colors} icon={<Plus size={16} />} />
+      {tab === "decision" ? (
+        <PrimaryButton
+          label="عرض المجدول"
+          onClick={onCreate}
+          colors={colors}
+          icon={<CalendarClock size={16} />}
+        />
+      ) : (
+        <PrimaryButton label="منشور جديد" onClick={onCreate} colors={colors} icon={<Plus size={16} />} />
+      )}
     </div>
   );
 }
@@ -1698,17 +1780,27 @@ export default function ContentPostsScreenV2Preview() {
   const [deleteTarget, setDeleteTarget] = useState<V2Post | null>(null);
 
   const [toast, setToast] = useState<ToastState | null>(null);
+  const [publishingId, setPublishingId] = useState<string | null>(null);
+  /** review card waiting for the publish animation before the queue moves on */
+  const pendingAdvance = useRef<{ postId: string; finished: boolean } | null>(null);
   const toastTimer = useRef<number | null>(null);
   const publishTimer = useRef<number | null>(null);
+  const nextButtonRef = useRef<HTMLButtonElement>(null);
   const deleteDialogRef = useRef<HTMLDivElement>(null);
   useFocusTrap(deleteDialogRef);
 
-  const showToast = useCallback((next: Omit<ToastState, "id">) => {
-    if (toastTimer.current) window.clearTimeout(toastTimer.current);
-    const id = Date.now();
-    setToast({ ...next, id });
-    toastTimer.current = window.setTimeout(() => setToast(null), 6000);
-  }, []);
+  const showToast = useCallback(
+    (next: Omit<ToastState, "id">) => {
+      if (toastTimer.current) window.clearTimeout(toastTimer.current);
+      const id = Date.now();
+      setToast({ ...next, id });
+      // a toast carrying an undo stays until the user acts or dismisses it
+      if (!next.actionLabel) {
+        toastTimer.current = window.setTimeout(() => setToast(null), 6000);
+      }
+    },
+    [],
+  );
 
   useEffect(() => {
     if (theme === "dark") document.documentElement.classList.add("dark");
@@ -1794,7 +1886,8 @@ export default function ContentPostsScreenV2Preview() {
       )
       .map((post) => post.id);
     if (ids.length === 0) {
-      showToast({ message: "لا توجد مهام قرار الآن 🎉", tone: "success" });
+      nextButtonRef.current?.focus();
+      showToast({ message: "لا توجد مهام قرار الآن", tone: "success" });
       return;
     }
     setReviewIndex(0);
@@ -1817,6 +1910,10 @@ export default function ContentPostsScreenV2Preview() {
   /* ---------------- publish ---------------- */
 
   const runPublish = (post: V2Post, channels: V2Channel[]) => {
+    if (publishingId) {
+      showToast({ message: "هناك عملية نشر جارية — انتظر اكتمالها", tone: "info" });
+      return;
+    }
     const snap = snapshot();
     const target = channels.filter(
       (channel) => post.results[channel]?.status !== "published",
@@ -1825,6 +1922,7 @@ export default function ContentPostsScreenV2Preview() {
       showToast({ message: "كل القنوات نُشرت بالفعل", tone: "info" });
       return;
     }
+    setPublishingId(post.id);
     patchPost(post.id, {
       status: "publishing",
       results: {
@@ -1832,8 +1930,8 @@ export default function ContentPostsScreenV2Preview() {
         ...Object.fromEntries(target.map((channel) => [channel, { status: "pending" as const }])),
       },
     });
-    showToast({ message: `جارٍ الإرسال إلى ${target.map((c) => CHANNEL_LABEL[c]).join(" و")}…`, tone: "info" });
     publishTimer.current = window.setTimeout(() => {
+      setPublishingId(null);
       setPosts((current) =>
         current.map((item) =>
           item.id === post.id
@@ -1850,8 +1948,14 @@ export default function ContentPostsScreenV2Preview() {
             : item,
         ),
       );
+      const waiting = pendingAdvance.current;
+      pendingAdvance.current = null;
+      if (waiting && waiting.postId === post.id) {
+        if (waiting.finished) nextButtonRef.current?.focus();
+        else setReviewIndex((current) => current + 1);
+      }
       showToast({
-        message: "تم النشر — الحالة وصلت للمنصات",
+        message: `تم النشر على ${target.map((c) => CHANNEL_LABEL[c]).join(" و")}`,
         tone: "success",
         actionLabel: "تراجع",
         onAction: () => restore(snap),
@@ -1870,21 +1974,19 @@ export default function ContentPostsScreenV2Preview() {
     });
   };
 
-  const approveForPublish = (post: V2Post) => {
-    const snap = snapshot();
+  const approveForPublish = (post: V2Post) =>
     patchPost(post.id, { status: "approved" });
-    showToast({
-      message: "اعتُمد — اختر القنوات لإتمام النشر",
-      tone: "success",
-      actionLabel: "تراجع",
-      onAction: () => restore(snap),
-    });
-  };
 
   const schedule = (post: V2Post, label: string) => {
     const snap = snapshot();
     patchPost(post.id, { status: "scheduled" });
     setScheduleId(null);
+    const waiting = pendingAdvance.current;
+    pendingAdvance.current = null;
+    if (waiting && waiting.postId === post.id) {
+      if (waiting.finished) nextButtonRef.current?.focus();
+      else setReviewIndex((current) => current + 1);
+    }
     showToast({
       message: `جُدول المنشور: ${label}`,
       tone: "success",
@@ -2166,6 +2268,7 @@ export default function ContentPostsScreenV2Preview() {
 
             {/* The one action that defines the screen */}
             <button
+              ref={nextButtonRef}
               type="button"
               onClick={startDecisionQueue}
               className="mf-tap"
@@ -2354,10 +2457,12 @@ export default function ContentPostsScreenV2Preview() {
             </button>
           </div>
 
-          {/* Source filter — whatsapp is a source, not a channel */}
+          {/* Source filter — whatsapp is a source, not a channel.
+              The row hides itself when nothing in the demo comes from anywhere
+              else, so the phone keeps one filter line, not three. */}
           <div
             style={{
-              display: "flex",
+              display: posts.some((post) => post.sourceType === "whatsapp") ? "flex" : "none",
               gap: 6,
               padding: "0 16px 10px",
               overflowX: "auto",
@@ -2415,7 +2520,15 @@ export default function ContentPostsScreenV2Preview() {
             }}
           >
             {visible.length === 0 ? (
-              <EmptyState tab={tab} colors={colors} onCreate={() => showToast({ message: "فتح شاشة إنشاء منشور…", tone: "info" })} />
+              <EmptyState
+                tab={tab}
+                colors={colors}
+                onCreate={() =>
+                  tab === "decision"
+                    ? setTab("scheduled")
+                    : showToast({ message: "فتح شاشة إنشاء منشور…", tone: "info" })
+                }
+              />
             ) : (
               visible.map((post) => (
                 <PostCard
@@ -2443,6 +2556,7 @@ export default function ContentPostsScreenV2Preview() {
           {/* Toast */}
           {toast && (
             <div
+              key={toast.id}
               role="status"
               aria-live="polite"
               style={{
@@ -2496,6 +2610,27 @@ export default function ContentPostsScreenV2Preview() {
                   <Undo2 size={14} /> {toast.actionLabel}
                 </button>
               )}
+              <button
+                type="button"
+                aria-label="إغلاق التنبيه"
+                onClick={() => setToast(null)}
+                style={{
+                  width: 44,
+                  height: 44,
+                  flexShrink: 0,
+                  border: "none",
+                  background: "transparent",
+                  color: "#FFFFFF",
+                  cursor: "pointer",
+                  display: "inline-flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  marginBlock: -10,
+                  marginInlineEnd: -8,
+                }}
+              >
+                <X size={15} />
+              </button>
             </div>
           )}
 
@@ -2505,29 +2640,40 @@ export default function ContentPostsScreenV2Preview() {
               queue={queue}
               index={reviewIndex}
               colors={colors}
+              pending={publishingId === reviewPost.id}
               onClose={() => {
                 setReviewQueue(null);
                 setReviewIndex(0);
               }}
               onApproveAndPublish={() => {
                 const post = reviewPost;
-                const finished = advanceReview();
+                // clean card: approve + publish in place; a mixed-channel retry
+                // still needs the publish sheet so the channel choice is explicit
+                if (blockingIssues(preflightIssues(post, post.channels)).length === 0) {
+                  const finished = advanceReview();
+                  approveForPublish(post);
+                  pendingAdvance.current = { postId: post.id, finished };
+                  runPublish({ ...post, status: "approved" }, post.channels);
+                  return;
+                }
+                advanceReview();
                 approveForPublish(post);
                 setPublishId(post.id);
-                if (finished) showToast({ message: "أنهيت كل مهام القرار 🎉", tone: "success" });
               }}
               onApproveAndSchedule={() => {
                 const post = reviewPost;
                 const finished = advanceReview();
                 approveAndSchedule(post);
+                pendingAdvance.current = { postId: post.id, finished };
                 setScheduleId(post.id);
-                if (finished) showToast({ message: "أنهيت كل مهام القرار 🎉", tone: "success" });
               }}
               onSkip={() => {
                 if (advanceReview()) {
-                  showToast({ message: "تخطّيت آخر مهمة — بقي كما هو في قائمة القرار", tone: "info" });
-                } else {
-                  showToast({ message: "تخطّي — بقي في قائمة القرار", tone: "info" });
+                  nextButtonRef.current?.focus();
+                  showToast({
+                    message: "فُرغت قائمة القرار — المنشورات المتخطاة باقية في التبويب",
+                    tone: "info",
+                  });
                 }
               }}
               onSaveEdit={(next, channel) => {
@@ -2577,7 +2723,8 @@ export default function ContentPostsScreenV2Preview() {
             <PublishSheet
               post={publishPost}
               colors={colors}
-              onClose={() => setPublishId(null)}
+              pending={publishingId === publishPost.id}
+              onClose={() => (publishingId === publishPost.id ? undefined : setPublishId(null))}
               onPublish={(channels) => {
                 const post = publishPost;
                 setPublishId(null);
@@ -2593,6 +2740,14 @@ export default function ContentPostsScreenV2Preview() {
               colors={colors}
               onClose={() => setScheduleId(null)}
               onConfirm={(label) => schedule(schedulePost, label)}
+              onDismiss={() => {
+                const waiting = pendingAdvance.current;
+                pendingAdvance.current = null;
+                setScheduleId(null);
+                if (!waiting) return;
+                if (waiting.finished) nextButtonRef.current?.focus();
+                else setReviewIndex((current) => current + 1);
+              }}
             />
           )}
 
