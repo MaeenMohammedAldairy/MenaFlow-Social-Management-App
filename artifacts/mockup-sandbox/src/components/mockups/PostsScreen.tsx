@@ -1908,16 +1908,24 @@ function DemoControls(props: {
       <div className="mb-1 flex gap-2">
         <a
           href={`${(import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? "/"}preview/TodayScreen`}
-          className="flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl border text-[13px] font-bold transition active:scale-[.98]"
+          className="flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl border text-[12.5px] font-bold transition active:scale-[.98]"
           style={{ borderColor: "var(--mf-border)", color: "var(--mf-fg)" }}
         >
           <Sun size={15} />
           اليوم
         </a>
-        <span className="flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl text-[13px] font-extrabold" style={{ background: "var(--mf-fg)", color: "var(--mf-bg)" }}>
+        <span className="flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl text-[12.5px] font-extrabold" style={{ background: "var(--mf-fg)", color: "var(--mf-bg)" }}>
           <FileText size={15} />
           المنشورات
         </span>
+        <a
+          href={`${(import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? "/"}preview/ComposeScreen`}
+          className="flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl border text-[12.5px] font-bold transition active:scale-[.98]"
+          style={{ borderColor: "var(--mf-border)", color: "var(--mf-fg)" }}
+        >
+          <Plus size={15} />
+          الإنشاء
+        </a>
       </div>
       {rows.map((r) => (
         <button

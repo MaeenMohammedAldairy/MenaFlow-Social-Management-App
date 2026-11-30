@@ -176,9 +176,6 @@ export function Preview() {
   const [notifOpen, setNotifOpen] = useState(false);
   const [demoOpen, setDemoOpen] = useState(false);
   const [storeOpen, setStoreOpen] = useState(false);
-  const [composeOpen, setComposeOpen] = useState(false);
-  const [composeBody, setComposeBody] = useState("");
-  const [composeSel, setComposeSel] = useState<Platform[]>(["instagram"]);
 
   const [toasts, setToasts] = useState<Toast[]>([]);
   const toastSeq = useRef(0);
@@ -195,8 +192,7 @@ export function Preview() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
-      if (composeOpen) setComposeOpen(false);
-      else if (demoOpen) setDemoOpen(false);
+      if (demoOpen) setDemoOpen(false);
       else if (notifOpen) setNotifOpen(false);
       else if (storeOpen) setStoreOpen(false);
     };
@@ -225,7 +221,6 @@ export function Preview() {
     setDraftBody("مسودة: إعلان تخفيضات نهاية العام — يحتاج صياغة وصورة");
     setAutoPublish(true);
     setStoreIdx(0);
-    setComposeBody("");
     pushToast("أُعيد تعيين العرض", "عادت كل العناصر لوضعها الأول.");
   };
 
@@ -261,30 +256,6 @@ export function Preview() {
   const completeDraft = () => {
     setDraftAlive(false);
     pushToast("أُرسلت المسودة للمراجعة", "ستظهر في قائمة المراجعة.");
-  };
-
-  const toggleComposePlatform = (p: Platform) => {
-    setComposeSel((s) => (s.includes(p) ? s.filter((x) => x !== p) : [...s, p]));
-  };
-
-  const publishCompose = () => {
-    if (composeSel.length === 0) {
-      pushToast("اختر منصة واحدة على الأقل", undefined, "err");
-      return;
-    }
-    const names = composeSel.map((c) => (c === "facebook" ? "فيسبوك" : "إنستغرام")).join(" و");
-    setComposeOpen(false);
-    setComposeBody("");
-    pushToast("تم النشر", `نُشر منشورك على ${names}.`);
-  };
-
-  const saveDraftCompose = () => {
-    const snippet = composeBody.trim().slice(0, 60) || "مسودة جديدة بدون نص";
-    setDraftBody(`مسودة: ${snippet}${composeBody.trim().length > 60 ? "…" : ""}`);
-    setDraftAlive(true);
-    setComposeOpen(false);
-    setComposeBody("");
-    pushToast("حُفظت كمسودة", "ستجدها في قائمة الانتباه.");
   };
 
   const vars = themeVars(dark);
@@ -611,7 +582,9 @@ export function Preview() {
               <NavItem icon={<FileText size={21} />} label="المنشورات" onClick={goPosts} />
               <button
                 aria-label="إنشاء منشور"
-                onClick={() => setComposeOpen(true)}
+                onClick={() => {
+                  window.location.href = previewUrl("ComposeScreen");
+                }}
                 className="-mt-7 flex h-14 w-14 items-center justify-center rounded-2xl shadow-lg transition active:scale-95"
                 style={{ background: "var(--mf-primary)", color: "var(--mf-primary-fg)" }}
               >
@@ -700,71 +673,6 @@ export function Preview() {
             </Sheet>
           )}
 
-          {/* Compose sheet */}
-          {composeOpen && (
-            <Sheet onClose={() => setComposeOpen(false)} labelledBy="mf-today-compose">
-              <div className="flex items-center justify-between">
-                <h2 id="mf-today-compose" className="text-[16px] font-extrabold">منشور جديد</h2>
-                <button aria-label="إغلاق" onClick={() => setComposeOpen(false)} className="flex h-9 w-9 items-center justify-center rounded-xl border" style={{ borderColor: "var(--mf-border)", color: "var(--mf-muted)" }}>
-                  <X size={17} />
-                </button>
-              </div>
-              <textarea
-                value={composeBody}
-                onChange={(e) => setComposeBody(e.target.value)}
-                rows={4}
-                placeholder="اكتب نص المنشور… جرّب: تخفيضات نهاية العام تصل 50%"
-                className="mt-3 w-full resize-none rounded-2xl border p-3.5 text-[14px] font-semibold leading-6"
-                style={{ background: "var(--mf-input)", borderColor: "var(--mf-border)", color: "var(--mf-fg)" }}
-              />
-              <div className="mt-2.5 flex gap-2">
-                {(["facebook", "instagram"] as Platform[]).map((p) => {
-                  const on = composeSel.includes(p);
-                  return (
-                    <button
-                      key={p}
-                      onClick={() => toggleComposePlatform(p)}
-                      aria-pressed={on}
-                      className="flex h-11 flex-1 items-center justify-center gap-2 rounded-2xl border text-[13.5px] font-bold transition active:scale-[.98]"
-                      style={{
-                        background: on ? "var(--mf-accent)" : undefined,
-                        borderColor: on ? "var(--mf-primary)" : "var(--mf-border)",
-                        color: on ? "var(--mf-primary)" : "var(--mf-muted)",
-                      }}
-                    >
-                      <PlatformMark platform={p} size={17} />
-                      {p === "facebook" ? "فيسبوك" : "إنستغرام"}
-                    </button>
-                  );
-                })}
-                <button
-                  aria-label="إرفاق صورة"
-                  onClick={() => pushToast("إرفاق الوسائط", "مختصر في هذا النموذج — الصورة تُرفق هنا.", "info")}
-                  className="flex h-11 w-12 items-center justify-center rounded-2xl border transition active:scale-95"
-                  style={{ borderColor: "var(--mf-border)", color: "var(--mf-muted)" }}
-                >
-                  <ImagePlus size={18} />
-                </button>
-              </div>
-              <div className="mt-3 flex gap-2">
-                <button
-                  onClick={publishCompose}
-                  className="flex h-12 flex-1 items-center justify-center rounded-2xl text-[14px] font-extrabold transition active:scale-[.98]"
-                  style={{ background: "var(--mf-primary)", color: "var(--mf-primary-fg)" }}
-                >
-                  نشر الآن
-                </button>
-                <button
-                  onClick={saveDraftCompose}
-                  className="flex h-12 items-center justify-center rounded-2xl border px-4 text-[13.5px] font-bold transition active:scale-[.98]"
-                  style={{ borderColor: "var(--mf-border)", color: "var(--mf-fg)" }}
-                >
-                  حفظ كمسودة
-                </button>
-              </div>
-            </Sheet>
-          )}
-
           {/* Demo sheet (mobile) */}
           {demoOpen && (
             <Sheet onClose={() => setDemoOpen(false)} labelledBy="mf-today-demo">
@@ -814,7 +722,7 @@ export function Preview() {
                 "اضغط اعتماد الكل وشاهد الاحتفال عند التصفير",
                 "أكمل المسودة بضغطة واحدة من القائمة",
                 "افتح بدء المراجعة للانتقال لنموذج المنشورات",
-                "أنشئ منشوراً من زر + واحفظه كمسودة",
+                "أنشئ منشوراً من زر + عبر التدفق الكامل الجديد",
                 "عطّل التلقائي ولاحظ تغيّر البطاقة العلوية",
                 "بدّل المتجر والوضع الليلي، وجرّب زر ESC",
               ].map((t, i) => (
@@ -867,17 +775,25 @@ function DemoControls(props: {
   return (
     <div className="flex flex-col gap-2 pb-1">
       <div className="mb-1 flex gap-2">
-        <span className="flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl text-[13px] font-extrabold" style={{ background: "var(--mf-fg)", color: "var(--mf-bg)" }}>
+        <span className="flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl text-[12.5px] font-extrabold" style={{ background: "var(--mf-fg)", color: "var(--mf-bg)" }}>
           <Home size={15} />
           اليوم
         </span>
         <a
           href={previewUrl("PostsScreen")}
-          className="flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl border text-[13px] font-bold transition active:scale-[.98]"
+          className="flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl border text-[12.5px] font-bold transition active:scale-[.98]"
           style={{ borderColor: "var(--mf-border)", color: "var(--mf-fg)" }}
         >
           <FileText size={15} />
           المنشورات
+        </a>
+        <a
+          href={previewUrl("ComposeScreen")}
+          className="flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl border text-[12.5px] font-bold transition active:scale-[.98]"
+          style={{ borderColor: "var(--mf-border)", color: "var(--mf-fg)" }}
+        >
+          <Plus size={15} />
+          الإنشاء
         </a>
       </div>
       {rows.map((r) => (
