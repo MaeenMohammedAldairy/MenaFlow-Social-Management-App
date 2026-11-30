@@ -55,6 +55,8 @@ export function useContentPublishingWorkflow({
     MetaChannel[]
   >([]);
   const [retryChannels, setRetryChannels] = useState<MetaChannel[]>([]);
+  /** true when the open dialog is re-sending channels that failed before */
+  const [resumingPartial, setResumingPartial] = useState(false);
   const [retryConfirmationVisible, setRetryConfirmationVisible] =
     useState(false);
   const [verifyingPostId, setVerifyingPostId] = useState<string | null>(null);
@@ -67,7 +69,11 @@ export function useContentPublishingWorkflow({
     setPublishOutcome(null);
     setPublishChannelResults([]);
     const channelResults = post.publishResults ?? {};
-    const hasPriorSuccess = post.channels.some((channel) => {
+    const metaChannels = post.channels.filter(
+      (channel): channel is MetaChannel =>
+        channel === "facebook" || channel === "instagram",
+    );
+    const isPublished = (channel: MetaChannel) => {
       const result = channelResults[channel];
       return (
         result !== null &&
@@ -75,20 +81,27 @@ export function useContentPublishingWorkflow({
         "status" in result &&
         result.status === "published"
       );
+    };
+    const hasPriorSuccess = metaChannels.some(isPublished);
+    /**
+     * A post that already reached one platform must never be sent to it again
+     * (the API answers 409 and the user sees a dead button). Land on the
+     * channels that still need work — and on a first run select everything.
+     */
+    const retryableChannels = metaChannels.filter((channel) => {
+      if (isPublished(channel)) return false;
+      if (!hasPriorSuccess) return true;
+      const result = channelResults[channel];
+      return (
+        !result ||
+        typeof result !== "object" ||
+        !("status" in result) ||
+        result.status === "failed" ||
+        result.status === "unknown"
+      );
     });
-    const retryableChannels = hasPriorSuccess
-      ? post.channels.filter((channel): channel is MetaChannel => {
-          if (channel !== "facebook" && channel !== "instagram") return false;
-          const result = channelResults[channel];
-          return (
-            !result ||
-            typeof result !== "object" ||
-            !("status" in result) ||
-            result.status === "failed"
-          );
-        })
-      : [];
     setSelectedPublishChannels(retryableChannels);
+    setResumingPartial(hasPriorSuccess);
     setRetryChannels([]);
     setRetryConfirmationVisible(false);
     setPublishDialogPostId(post.id);
@@ -231,6 +244,7 @@ export function useContentPublishingWorkflow({
     setPublishChannelResults,
     selectedPublishChannels,
     setSelectedPublishChannels,
+    resumingPartial,
     retryChannels,
     setRetryChannels,
     retryConfirmationVisible,

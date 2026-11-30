@@ -152,6 +152,7 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
     setPublishChannelResults,
     selectedPublishChannels,
     setSelectedPublishChannels,
+    resumingPartial,
     retryChannels,
     setRetryChannels,
     retryConfirmationVisible,
@@ -749,6 +750,7 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
             verifyingPostId={verifyingPostId}
             verificationFeedback={verificationFeedback}
             onVerifyFacebookStatus={onVerifyFacebookStatus}
+            autoPublish={autoPublish}
             onEdit={onEdit}
             onPublish={onPublish}
             onApprove={onApprove}
@@ -779,6 +781,7 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
         }}
         selectedPublishChannels={selectedPublishChannels}
         setSelectedPublishChannels={setSelectedPublishChannels}
+        resumingPartial={resumingPartial}
         onTogglePublishChannel={togglePublishChannel}
         connectedChannels={connectedChannels}
         connectionsLoaded={connectionsLoaded}

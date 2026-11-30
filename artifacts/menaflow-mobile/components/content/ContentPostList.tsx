@@ -56,6 +56,8 @@ type ContentPostListProps = {
   verifyingPostId: string | null;
   verificationFeedback: Record<string, string>;
   onVerifyFacebookStatus: (postId: string) => void;
+  /** whether approved posts are published automatically; changes the label */
+  autoPublish?: boolean;
   onEdit: (post: Post) => void;
   onPublish: (post: Post) => void;
   onApprove: (post: Post) => Promise<void>;
@@ -185,6 +187,7 @@ export function ContentPostList({
   verifyingPostId,
   verificationFeedback,
   onVerifyFacebookStatus,
+  autoPublish = false,
   onEdit,
   onPublish,
   onApprove,
@@ -226,7 +229,7 @@ export function ContentPostList({
     : [];
 
   const renderPostCard = (post: Post) => {
-    const status = statusInfo(post.status);
+    const status = statusInfo(post.status, { autoPublish });
     const displayTitle = displayPostTitle(post);
     // Without a title the helper returns the body's first line, which the card
     // already renders below - showing it twice is what made cards confusing.
@@ -1287,8 +1290,8 @@ export function ContentPostList({
                 </View>
                 <View style={styles.previewStatusRow}>
                   <StatusPill
-                    label={statusInfo(previewPost.status).label}
-                    tone={statusInfo(previewPost.status).tone}
+                    label={statusInfo(previewPost.status, { autoPublish }).label}
+                    tone={statusInfo(previewPost.status, { autoPublish }).tone}
                   />
                   <Text
                     style={[styles.postDate, { color: colors.mutedForeground }]}

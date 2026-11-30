@@ -13,7 +13,15 @@ export type StatusInfo = {
   needsAttention: boolean;
 };
 
-export function statusInfo(status: PostStatus): StatusInfo {
+/**
+ * `approved` is honest only when something will actually publish the post.
+ * With auto-publish off it is just "held until you act", and the old label
+ * ("معتمد تلقائيًا") promised an automation that does not exist.
+ */
+export function statusInfo(
+  status: PostStatus,
+  options: { autoPublish?: boolean } = {},
+): StatusInfo {
   switch (status) {
     case "draft":
       return {
@@ -32,13 +40,21 @@ export function statusInfo(status: PostStatus): StatusInfo {
         needsAttention: true,
       };
     case "approved":
-      return {
-        label: "معتمد تلقائيًا",
-        tone: "green",
-        headline: "سيُنشر تلقائيًا حسب الجدولة",
-        nextStep: "لا يلزم إجراء — أو انشره الآن",
-        needsAttention: false,
-      };
+      return options.autoPublish
+        ? {
+            label: "معتمد · نشر تلقائي",
+            tone: "green",
+            headline: "سيُنشر تلقائيًا في موعده",
+            nextStep: "لا يلزم إجراء — أو انشره الآن",
+            needsAttention: false,
+          }
+        : {
+            label: "معتمد — بانتظار النشر",
+            tone: "amber",
+            headline: "لن يُنشر وحده: النشر التلقائي متوقف",
+            nextStep: "انشره الآن، أو فعّل النشر التلقائي من إعداداته",
+            needsAttention: true,
+          };
     case "scheduled":
       return {
         label: "مجدول",
