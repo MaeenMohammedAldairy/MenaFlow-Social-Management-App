@@ -111,20 +111,39 @@ function Gallery() {
   }
 
   return (
-    <div className="min-h-screen bg-gray-50 flex items-center justify-center p-8">
+    <div className="min-h-screen bg-gray-50 flex items-center justify-center p-8" dir="rtl">
       <div className="text-center max-w-md">
         <h1 className="text-2xl font-semibold text-gray-900 mb-3">
-          Component Preview Server
+          MenaFlow — معاينات التصميم التفاعلية
         </h1>
-        <p className="text-gray-500 mb-4">
-          This server renders individual components for the workspace canvas.
+        <p className="text-gray-500 mb-5">
+          اختر المعاينة التي تريد استعراضها:
         </p>
-        <p className="text-sm text-gray-400">
-          Access component previews at{" "}
-          <code className="bg-gray-100 px-1.5 py-0.5 rounded text-gray-600">
-            {getPreviewExamplePath()}
-          </code>
-        </p>
+        <div className="flex flex-col gap-3">
+          {keys.map((key) => {
+            const onlyPath = key
+              .replace(/^\.\/components\/mockups\//, "")
+              .replace(/\.tsx$/, "");
+            const label =
+              onlyPath === "ContentPostsScreenPreview"
+                ? "شاشة المنشورات — إعادة التصميم المقترحة"
+                : onlyPath === "WhatsAppGroupMessagesPreview"
+                  ? "مزامنة مجموعات واتساب — المعاينة التفاعلية"
+                  : onlyPath;
+            return (
+              <a
+                key={key}
+                href={`${getBasePath()}/preview/${onlyPath}`}
+                className="block rounded-xl border border-gray-200 bg-white px-5 py-4 text-right text-sm font-medium text-gray-800 shadow-sm transition hover:border-emerald-600 hover:shadow-md"
+              >
+                {label}
+                <span className="mt-1 block text-xs font-normal text-gray-400" dir="ltr">
+                  /preview/{onlyPath}
+                </span>
+              </a>
+            );
+          })}
+        </div>
       </div>
     </div>
   );
