@@ -46,3 +46,29 @@ test("keeps format errors field-neutral instead of blaming the email", () => {
   assert.doesNotMatch(message, /البريد الإلكتروني/);
   assert.match(message, /الحقول/);
 });
+
+test("translates Expo web browser popup blocker and OAuth errors", () => {
+  assert.match(
+    getAuthErrorMessage({ code: "ERR_WEB_BROWSER_BLOCKED" }, "fallback"),
+    /حظر المتصفح نافذة تسجيل الدخول/,
+  );
+  assert.match(
+    getAuthErrorMessage({ code: "ERR_WEB_BROWSER_REDIRECT" }, "fallback"),
+    /تعذر إكمال العودة/,
+  );
+  assert.match(
+    getAuthErrorMessage({ code: "oauth_access_denied" }, "fallback"),
+    /تم إلغاء الموافقة/,
+  );
+});
+
+test("unwraps Clerk Core 3 error causes containing API response errors", () => {
+  const wrapped = Object.assign(new Error("Clerk wrapper error"), {
+    code: "clerk_runtime_error",
+    cause: {
+      errors: [{ code: "form_identifier_exists", meta: { paramName: "username" } }],
+    },
+  });
+  assert.match(getAuthErrorMessage(wrapped, "fallback"), /اسم المستخدم مستخدم بالفعل/);
+});
+

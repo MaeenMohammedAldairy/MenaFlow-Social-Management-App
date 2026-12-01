@@ -111,9 +111,22 @@ test("every file the contract test reads is actually committed", () => {
     ".env.production.example",
     ".env.example",
     "scripts/db-backup.mjs",
+    "vercel.json",
   ]) {
     assert.ok(tracked.includes(path), `${path} must be committed, not only present locally`);
   }
+});
+
+test("Vercel web config lives at the repository root and rewrites Clerk SSO callbacks", () => {
+  const vercel = JSON.parse(read("vercel.json"));
+  assert.equal("crons" in vercel, false, "queue scheduling runs inside api-server, not Vercel crons");
+  assert.ok(
+    Array.isArray(vercel.rewrites) &&
+      vercel.rewrites.some(
+        (rule) => rule.source === "/sso-callback" && rule.destination === "/",
+      ),
+    "root vercel.json must rewrite /sso-callback to / so Clerk OAuth callbacks do not 404",
+  );
 });
 
 test("the database module still refuses hosts that have no storage story", () => {

@@ -1,0 +1,17 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "rewrites": [
+    {
+      "source": "/sso-callback",
+      "destination": "/"
+    },
+    {
+      "source": "/sso-callback/:path*",
+      "destination": "/"
+    },
+    {
+      "source": "/((?!_expo/|assets/|favicon\\.ico$|metadata\\.json$).*)",
+      "destination": "/"
+    }
+  ]
+}

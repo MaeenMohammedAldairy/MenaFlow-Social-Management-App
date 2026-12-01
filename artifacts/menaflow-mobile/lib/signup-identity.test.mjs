@@ -7,15 +7,11 @@ import {
   usernameFormatError,
 } from "./signup-identity.ts";
 
-test("a display name is the default, even when Clerk merely allows a username", () => {
-  // `optionalFields` must not opt the app into uniqueness: that is what used to
+test("a display name is the default; only a required username changes the mode", () => {
+  // `usernameEnabled` must not opt the app into uniqueness: that is what used to
   // reject a second «محمد الشامي» and demand he invent a handle.
-  assert.equal(resolveSignUpIdentityMode([]), "display-name");
-  assert.equal(resolveSignUpIdentityMode(["email_address", "password"]), "display-name");
-});
-
-test("follows the instance when a username is required", () => {
-  assert.equal(resolveSignUpIdentityMode(["email_address", "username", "password"]), "username");
+  assert.equal(resolveSignUpIdentityMode(false), "display-name");
+  assert.equal(resolveSignUpIdentityMode(true), "username");
 });
 
 test("display-name copy never promises uniqueness", () => {
@@ -25,11 +21,12 @@ test("display-name copy never promises uniqueness", () => {
   assert.match(copy.hint, /لا يلزم أن يكون فريداً/);
 });
 
-test("required-username copy states the rules it will enforce", () => {
-  const copy = signUpNameCopy("username");
+test("required-username copy states the limits it will enforce", () => {
+  const copy = signUpNameCopy("username", { minLength: 5, maxLength: 24 });
   assert.equal(copy.label, "اسم المستخدم");
   assert.equal(copy.autoComplete, "username");
   assert.match(copy.hint, /لا يمكن تكراره/);
+  assert.match(copy.hint, /5–24/);
 });
 
 test("Arabic names are valid display names", () => {
@@ -39,10 +36,9 @@ test("Arabic names are valid display names", () => {
   assert.match(nameFieldError("username", "محمد الشامي"), /الحروف الإنجليزية/);
 });
 
-test("username format is checked before submitting to Clerk", () => {
+test("username format is checked against the instance's own limits", () => {
   assert.equal(usernameFormatError("mohammed_1"), null);
-  assert.match(usernameFormatError("مح"), /4 أحرف على الأقل/);
-  assert.match(usernameFormatError("محمد الشامي"), /الحروف الإنجليزية/);
-  assert.match(usernameFormatError("a".repeat(65)), /64 حرفاً/);
+  assert.match(usernameFormatError("mohammed_1", { maxLength: 5 }), /5 حرفاً/);
+  assert.match(usernameFormatError("abc", { minLength: 6 }), /6 أحرف على الأقل/);
   assert.equal(usernameFormatError("   "), null, "empty is canCreate's concern");
 });

@@ -1,57 +1,74 @@
 /**
  * How the name field on the sign-up screen behaves.
  *
- * `display-name` — the default. Clerk's instance does not *require* a username,
- * so the value is stored only as `unsafeMetadata.displayName`. Display names are
- * not unique, and this app never uses them to identify anyone: sign-in is by
- * email (`use-sign-in-flow.ts`), and no route, URL or mention carries a handle.
- * Two merchants called «محمد الشامي» are therefore perfectly legal, and a
- * duplicate must never block or fail a sign-up.
+ * `display-name` — the default. Clerk's instance *allows* a username but does not
+ * require one, so the value is stored only as `unsafeMetadata.displayName`.
+ * Display names are not unique, and this app never uses them to identify anyone:
+ * sign-in is by email (`use-sign-in-flow.ts`), and no route, URL or mention
+ * carries a handle. Two merchants called «محمد الشامي» are therefore perfectly
+ * legal, and a duplicate must never block or fail a sign-up.
  *
  * `username` — the Clerk instance *requires* a username. Only then does the
  * field become a real identifier: Clerk enforces uniqueness and format, so the
  * screen has to say so up front and check the format before submitting. The app
  * does not opt into this by itself; it only follows the instance.
+ *
+ * The enabled/required flags and the length limits come from
+ * `resolveSignUpRequirements` (lib/sign-up-requirements.ts), which reads the live
+ * Clerk environment instead of hard-coding them here.
  */
 export type SignUpIdentityMode = "display-name" | "username";
 
 /**
- * Resolves the mode from Clerk's `signUp.requiredFields`.
+ * Resolves the mode from the instance's requirement.
  *
- * `optionalFields` is deliberately ignored. Sending a username because the
- * instance merely *allows* one is what turned a free-text display name into a
- * unique handle — with no availability check, a misleading "check your email"
- * error on Arabic names, and no use anywhere in the product.
+ * Deliberately keyed on `usernameRequired`, not `usernameEnabled`: sending a
+ * username because the instance merely *allows* one is what turned a free-text
+ * display name into a unique handle — with no availability check, a misleading
+ * "check your email" error on Arabic names, and no use anywhere in the product.
  */
 export function resolveSignUpIdentityMode(
-  requiredFields: readonly string[],
+  usernameRequired: boolean,
 ): SignUpIdentityMode {
-  return requiredFields.includes("username") ? "username" : "display-name";
+  return usernameRequired ? "username" : "display-name";
 }
 
-/** Clerk's default username rules: 4–64 chars from `a-z 0-9 . _ -`. */
+export type UsernameLimits = {
+  minLength?: number;
+  maxLength?: number;
+};
+
+const DEFAULT_MIN_LENGTH = 4;
+const DEFAULT_MAX_LENGTH = 64;
+
+/** Clerk's default username rules: letters, digits and `.` `_` `-`. */
 const USERNAME_PATTERN = /^[a-zA-Z0-9._-]+$/;
-const USERNAME_MIN_LENGTH = 4;
-const USERNAME_MAX_LENGTH = 64;
 
 /**
  * Returns an Arabic reason the value cannot be a username, or `null` when it can.
  *
- * Only relevant in `username` mode. Without this, an Arabic name reaches Clerk,
- * comes back as `form_param_format_invalid`, and the user is told to fix their
- * email address — a dead end that no amount of retyping resolves.
+ * Only relevant in `username` mode. Without this, a value Clerk's own pattern
+ * rejects reaches the service, comes back as `form_param_format_invalid`, and the
+ * user is told to fix a field the message does not name — a dead end that no
+ * amount of retyping resolves.
  */
-export function usernameFormatError(value: string): string | null {
+export function usernameFormatError(
+  value: string,
+  limits: UsernameLimits = {},
+): string | null {
   const username = value.trim();
   if (!username) return null;
-  if (username.length < USERNAME_MIN_LENGTH) {
-    return `اسم المستخدم يجب أن يكون ${USERNAME_MIN_LENGTH} أحرف على الأقل.`;
-  }
-  if (username.length > USERNAME_MAX_LENGTH) {
-    return `اسم المستخدم يجب ألا يتجاوز ${USERNAME_MAX_LENGTH} حرفاً.`;
-  }
+  const minLength = limits.minLength ?? DEFAULT_MIN_LENGTH;
+  const maxLength = limits.maxLength ?? DEFAULT_MAX_LENGTH;
+
   if (!USERNAME_PATTERN.test(username)) {
     return "اسم المستخدم يقبل الحروف الإنجليزية والأرقام والرموز . _ - فقط.";
+  }
+  if (username.length < minLength) {
+    return `اسم المستخدم يجب أن يكون ${minLength} أحرف على الأقل.`;
+  }
+  if (username.length > maxLength) {
+    return `اسم المستخدم يجب ألا يتجاوز ${maxLength} حرفاً.`;
   }
   return null;
 }
@@ -65,8 +82,9 @@ export function usernameFormatError(value: string): string | null {
 export function nameFieldError(
   mode: SignUpIdentityMode,
   value: string,
+  limits: UsernameLimits = {},
 ): string | null {
-  return mode === "username" ? usernameFormatError(value) : null;
+  return mode === "username" ? usernameFormatError(value, limits) : null;
 }
 
 export type SignUpNameCopy = {
@@ -78,12 +96,17 @@ export type SignUpNameCopy = {
 };
 
 /** Field copy per mode, so the label never promises uniqueness the app does not enforce. */
-export function signUpNameCopy(mode: SignUpIdentityMode): SignUpNameCopy {
+export function signUpNameCopy(
+  mode: SignUpIdentityMode,
+  limits: UsernameLimits = {},
+): SignUpNameCopy {
   if (mode === "username") {
+    const minLength = limits.minLength ?? DEFAULT_MIN_LENGTH;
+    const maxLength = limits.maxLength ?? DEFAULT_MAX_LENGTH;
     return {
       label: "اسم المستخدم",
-      placeholder: "أدخل اسم المستخدم",
-      hint: "حروف إنجليزية وأرقام ورموز . _ - (4–64 حرفاً). لا يمكن تكراره، ويُستخدم لتسجيل الدخول.",
+      placeholder: "مثال: menaflow_store",
+      hint: `حروف إنجليزية وأرقام ورموز . _ - بدون مسافات (${minLength}–${maxLength} حرفاً). لا يمكن تكراره.`,
       accessibilityLabel: "اسم المستخدم",
       autoComplete: "username",
     };
