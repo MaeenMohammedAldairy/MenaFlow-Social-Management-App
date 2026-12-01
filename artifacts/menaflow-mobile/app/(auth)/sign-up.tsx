@@ -16,11 +16,16 @@ import { CairoText as Text, CairoTextInput as TextInput } from "@/components/Cai
 import { AuthFrame, authStyles } from "@/components/AuthFrame";
 import { useAuthTheme } from "@/hooks/useAuthTheme";
 import { getAuthErrorMessage } from "@/lib/auth-error-message";
+import {
+  nameFieldError,
+  resolveSignUpIdentityMode,
+  signUpNameCopy,
+} from "@/lib/signup-identity";
 
 export default function SignUpScreen() {
   const theme = useAuthTheme();
   const { signUp, fetchStatus } = useSignUp();
-  const [username, setUsername] = useState("");
+  const [displayName, setDisplayName] = useState("");
   const [emailAddress, setEmailAddress] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -34,9 +39,15 @@ export default function SignUpScreen() {
   const [isResendingCode, setIsResendingCode] = useState(false);
   const [focusedField, setFocusedField] = useState<string | null>(null);
   const loading = fetchStatus === "fetching";
+  // See lib/signup-identity.ts: the name is a display name unless the Clerk
+  // instance forces a username, in which case it is a unique identifier.
+  const identityMode = resolveSignUpIdentityMode(signUp.requiredFields);
+  const nameCopy = signUpNameCopy(identityMode);
+  const nameFormatError = nameFieldError(identityMode, displayName);
   const passwordMismatch = confirmPassword.length > 0 && password !== confirmPassword;
   const canCreate =
-    username.trim().length > 0 &&
+    displayName.trim().length > 0 &&
+    nameFormatError === null &&
     emailAddress.trim().length > 0 &&
     password.length >= 8 &&
     password === confirmPassword &&
@@ -85,10 +96,12 @@ export default function SignUpScreen() {
         emailAddress: emailAddress.trim(),
         password,
         legalAccepted: true,
-        unsafeMetadata: { displayName: username.trim() },
-        ...(signUp.requiredFields.includes("username") || signUp.optionalFields.includes("username")
-          ? { username: username.trim() }
-          : {}),
+        unsafeMetadata: { displayName: displayName.trim() },
+        // A username is only sent when the instance requires one. Sending it
+        // because the instance merely allows it forces uniqueness on a value the
+        // product never uses as an identifier — and rejects Arabic names that
+        // Clerk's username pattern does not accept.
+        ...(identityMode === "username" ? { username: displayName.trim() } : {}),
       });
       if (error) {
         setErrorMessage(getAuthErrorMessage(error, "تعذر إنشاء الحساب. تحقق من البيانات وحاول مرة أخرى."));
@@ -275,22 +288,35 @@ export default function SignUpScreen() {
           </>
         ) : (
           <>
-            <Text style={[authStyles.label, { color: theme.foreground }]}>اسم المستخدم</Text>
-            <View style={inputRowStyle("username")}>
+            <Text style={[authStyles.label, { color: theme.foreground }]}>{nameCopy.label}</Text>
+            <View
+              style={[
+                ...inputRowStyle(
+                  "display-name",
+                  nameFormatError ? theme.destructive : theme.border,
+                ),
+              ]}
+            >
               <UserRound size={18} color={theme.icon} />
               <TextInput
-                value={username}
-                onChangeText={setUsername}
-                autoCapitalize="none"
-                autoComplete="username"
-                textContentType="username"
-                placeholder="أدخل اسم المستخدم"
+                value={displayName}
+                onChangeText={setDisplayName}
+                autoCapitalize={identityMode === "username" ? "none" : "words"}
+                autoComplete={nameCopy.autoComplete}
+                textContentType={identityMode === "username" ? "username" : "name"}
+                placeholder={nameCopy.placeholder}
                 placeholderTextColor={theme.mutedForeground}
                 style={[authStyles.input, { color: theme.foreground }]}
-                accessibilityLabel="اسم المستخدم"
-                {...inputFocusProps("username")}
+                accessibilityLabel={nameCopy.accessibilityLabel}
+                accessibilityHint={nameCopy.hint}
+                {...inputFocusProps("display-name")}
               />
             </View>
+            {nameFormatError ? (
+              <Text style={[authStyles.hint, { color: theme.destructive }]}>{nameFormatError}</Text>
+            ) : (
+              <Text style={[authStyles.hint, { color: theme.mutedForeground }]}>{nameCopy.hint}</Text>
+            )}
 
             <Text style={[authStyles.label, { color: theme.foreground }]}>البريد الإلكتروني</Text>
             <View style={inputRowStyle("email")}>

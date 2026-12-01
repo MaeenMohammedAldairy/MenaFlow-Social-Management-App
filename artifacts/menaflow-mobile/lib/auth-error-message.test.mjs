@@ -31,7 +31,18 @@ test("distinguishes duplicate usernames from duplicate emails", () => {
   assert.match(getAuthErrorMessage({ code: "form_identifier_exists", meta: { paramName: "phone_number" } }, "fallback"), /رقم الهاتف مرتبط بحساب/);
 });
 
-test("does not falsely identify the email when Clerk omits the duplicate field", () => {
+test("treats an unlabelled duplicate identifier as the email", () => {
+  // Sign-up sends no username unless the Clerk instance requires one, so the
+  // only identifier that can collide in the default setup is the email.
   const message = getAuthErrorMessage({ errors: [{ code: "form_identifier_exists" }] }, "fallback");
-  assert.match(message, /البريد الإلكتروني أو اسم المستخدم/);
+  assert.match(message, /البريد الإلكتروني/);
+  assert.doesNotMatch(message, /اسم المستخدم/);
+});
+
+test("keeps format errors field-neutral instead of blaming the email", () => {
+  // Clerk returns this code for a malformed *username* too; the old copy told
+  // the user to fix their email address and left them stuck.
+  const message = getAuthErrorMessage({ errors: [{ code: "form_param_format_invalid" }] }, "fallback");
+  assert.doesNotMatch(message, /البريد الإلكتروني/);
+  assert.match(message, /الحقول/);
 });
