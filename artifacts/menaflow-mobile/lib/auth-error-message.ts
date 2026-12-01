@@ -21,15 +21,43 @@ const clerkErrorMessages: Record<string, string> = {
   form_phone_number_invalid: 'رقم الهاتف غير صالح. أدخل رقمًا صحيحًا مع مفتاح الدولة.',
   form_username_exists: 'اسم المستخدم مستخدم بالفعل. اختر اسماً آخر.',
   form_username_invalid_character: 'اسم المستخدم يحتوي على رموز غير مسموح بها.',
+  form_username_invalid_length: 'طول اسم المستخدم غير صالح. استخدم من 4 إلى 64 حرفاً أو رقماً.',
+  form_param_nil: 'يرجى استكمال جميع الحقول المطلوبة قبل المتابعة.',
+  form_data_missing: 'يرجى استكمال جميع البيانات المطلوبة لإنشاء الحساب.',
+  form_param_unknown: 'أحد الحقول المرسلة غير مفعّل في إعدادات خدمة الحسابات.',
   too_many_requests: 'حاولت عدة مرات خلال وقت قصير. انتظر قليلاً ثم حاول مجدداً.',
+  ERR_WEB_BROWSER_BLOCKED: 'حظر المتصفح نافذة تسجيل الدخول المنبثقة. اسمح بالنوافذ المنبثقة لهذا الموقع أو أعد المحاولة.',
+  ERR_WEB_BROWSER_REDIRECT: 'تعذر إكمال العودة من نافذة تسجيل الدخول. أعد المحاولة من صفحة تسجيل الدخول.',
+  oauth_access_denied: 'تم إلغاء الموافقة لدى مزود الحساب الخارجي. يمكنك المحاولة مرة أخرى.',
+  access_denied: 'تم إلغاء الموافقة لدى مزود الحساب الخارجي. يمكنك المحاولة مرة أخرى.',
+  external_account_not_found: 'لا يوجد حساب مرتبط بهذا المزود بعد. أكمل إنشاء الحساب للمتابعة.',
+  external_account_email_address_verification_required: 'يجب أن يكون البريد الإلكتروني موثقاً لدى مزود الحساب الخارجي للمتابعة.',
+  strategy_for_user_invalid: 'طريقة الدخول هذه غير مفعلة لهذا الحساب. جرّب البريد وكلمة المرور أو المزود المرتبط بحسابك.',
+  session_exists: 'أنت مسجل الدخول بالفعل في هذا المتصفح. جاري نقلك إلى حسابك أو حدّث الصفحة.',
+  identifier_already_signed_in: 'هذا الحساب مسجل الدخول بالفعل في هذه الجلسة.',
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
 }
 
+function collectErrorCandidates(error: unknown): unknown[] {
+  if (!isRecord(error)) return [error];
+
+  const candidates: unknown[] = [];
+  if (Array.isArray(error.errors)) candidates.push(...error.errors);
+  candidates.push(error);
+
+  if (isRecord(error.cause)) {
+    if (Array.isArray(error.cause.errors)) candidates.push(...error.cause.errors);
+    candidates.push(error.cause);
+  }
+
+  return candidates;
+}
+
 export function getAuthErrorMessage(error: unknown, fallback: string): string {
-  const errors = isRecord(error) && Array.isArray(error.errors) ? error.errors : [error];
+  const errors = collectErrorCandidates(error);
 
   for (const item of errors) {
     if (!isRecord(item) || typeof item.code !== 'string') continue;

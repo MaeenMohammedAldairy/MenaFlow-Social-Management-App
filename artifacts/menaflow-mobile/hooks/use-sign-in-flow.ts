@@ -1,10 +1,11 @@
 import { useSignIn, useSSO } from "@clerk/expo";
 import { router } from "expo-router";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { Platform } from "react-native";
 import { authStyles } from "@/components/AuthFrame";
 import { useAuthTheme } from "@/hooks/useAuthTheme";
-import { activateOAuthSession } from "@/lib/activate-oauth-session";
 import { getAuthErrorMessage } from "@/lib/auth-error-message";
+import { resolveNativeSsoOutcome } from "@/lib/oauth-flow";
 
 export type SecondFactorStrategy = "totp" | "backup_code" | "email_code" | "phone_code";
 export type ResetStep = "email" | "code" | "new-password" | null;
@@ -48,6 +49,14 @@ export function useSignInFlow() {
     "google" | "facebook" | null
   >(null);
   const [focusedField, setFocusedField] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (Platform.OS !== "web" || typeof window === "undefined") return;
+    const clearSocialLoading = () => setSocialLoading(null);
+    window.addEventListener("pageshow", clearSocialLoading);
+    return () => window.removeEventListener("pageshow", clearSocialLoading);
+  }, []);
+
   const loading = fetchStatus === "fetching";
   const busy = loading || socialLoading !== null;
   const inputRowStyle = (field: string) => [
@@ -172,15 +181,11 @@ export function useSignInFlow() {
   };
 
   const restartSignIn = async () => {
-    if (!emailAddress.trim()) {
-      setErrorMessage("أدخل البريد الإلكتروني للعودة إلى خيارات تسجيل الدخول.");
-      return;
-    }
     setErrorMessage("");
     setSuccessMessage("");
 
     try {
-      const result = await signIn.create({ identifier: emailAddress.trim() });
+      const result = await signIn.reset();
       if (result.error) {
         setErrorMessage(
           getAuthErrorMessage(
@@ -404,15 +409,58 @@ export function useSignInFlow() {
     setSuccessMessage("");
     const provider = strategy === "oauth_google" ? "google" : "facebook";
     setSocialLoading(provider);
+
+    if (Platform.OS === "web" && typeof window !== "undefined") {
+      try {
+        const origin = window.location.origin;
+        const { error } = await signIn.sso({
+          strategy,
+          redirectUrl: `${origin}/`,
+          redirectCallbackUrl: `${origin}/sso-callback`,
+        });
+        if (error) {
+          setErrorMessage(
+            getAuthErrorMessage(
+              error,
+              "تعذر تسجيل الدخول عبر مزود الخدمة. تحقق من اتصالك وحاول مرة أخرى.",
+            ),
+          );
+          setSocialLoading(null);
+          return;
+        }
+        if (signIn.status === "complete") {
+          await finalizeSignIn();
+          setSocialLoading(null);
+        }
+      } catch (error) {
+        setErrorMessage(
+          getAuthErrorMessage(
+            error,
+            "تعذر تسجيل الدخول عبر مزود الخدمة. تحقق من اتصالك وحاول مرة أخرى.",
+          ),
+        );
+        setSocialLoading(null);
+      }
+      return;
+    }
+
     try {
-      const { createdSessionId, setActive } = await startSSOFlow({ strategy });
-      const activated = await activateOAuthSession(
-        createdSessionId,
-        setActive,
-        () => router.replace("/"),
-      );
-      if (!activated) {
-        setErrorMessage("تم إيقاف تسجيل الدخول قبل اكتماله.");
+      const ssoResult = await startSSOFlow({ strategy });
+      const outcome = await resolveNativeSsoOutcome(ssoResult, {
+        navigateToApp: () => router.replace("/"),
+        navigateToSignUp: () => router.replace("/(auth)/sign-up"),
+      });
+      if (outcome.kind === "not_ready") {
+        setErrorMessage(
+          "خدمة تسجيل الدخول لم تجهز بعد. انتظر لحظة ثم حاول مجدداً.",
+        );
+      } else if (outcome.kind === "needs_second_factor") {
+        setVerificationCode("");
+        setSecondFactor(null);
+      } else if (outcome.kind === "needs_new_password") {
+        setResetStep("new-password");
+      } else if (outcome.kind === "incomplete") {
+        setErrorMessage("تعذر إكمال تسجيل الدخول عبر مزود الخدمة. حاول مرة أخرى.");
       }
     } catch (error) {
       setErrorMessage(

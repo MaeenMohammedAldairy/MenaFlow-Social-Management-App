@@ -35,3 +35,29 @@ test("does not falsely identify the email when Clerk omits the duplicate field",
   const message = getAuthErrorMessage({ errors: [{ code: "form_identifier_exists" }] }, "fallback");
   assert.match(message, /البريد الإلكتروني أو اسم المستخدم/);
 });
+
+test("translates Expo web browser popup blocker and OAuth errors", () => {
+  assert.match(
+    getAuthErrorMessage({ code: "ERR_WEB_BROWSER_BLOCKED" }, "fallback"),
+    /حظر المتصفح نافذة تسجيل الدخول/,
+  );
+  assert.match(
+    getAuthErrorMessage({ code: "ERR_WEB_BROWSER_REDIRECT" }, "fallback"),
+    /تعذر إكمال العودة/,
+  );
+  assert.match(
+    getAuthErrorMessage({ code: "oauth_access_denied" }, "fallback"),
+    /تم إلغاء الموافقة/,
+  );
+});
+
+test("unwraps Clerk Core 3 error causes containing API response errors", () => {
+  const wrapped = Object.assign(new Error("Clerk wrapper error"), {
+    code: "clerk_runtime_error",
+    cause: {
+      errors: [{ code: "form_identifier_exists", meta: { paramName: "username" } }],
+    },
+  });
+  assert.match(getAuthErrorMessage(wrapped, "fallback"), /اسم المستخدم مستخدم بالفعل/);
+});
+
