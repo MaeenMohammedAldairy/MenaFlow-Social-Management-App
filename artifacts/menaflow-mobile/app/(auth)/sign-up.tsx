@@ -1,8 +1,8 @@
-import { useSignUp } from "@clerk/expo";
+import { useClerk, useSignUp, useSSO } from "@clerk/expo";
 import { AuthAlert } from "@/components/AuthAlert";
 import { Link, router } from "expo-router";
-import React, { useState } from "react";
-import { Pressable, StyleSheet, View } from "react-native";
+import React, { useEffect, useState } from "react";
+import { Platform, Pressable, StyleSheet, View } from "react-native";
 import {
   ArrowLeft,
   Check,
@@ -10,12 +10,26 @@ import {
   EyeOff,
   LockKeyhole,
   Mail,
+  Phone,
   UserRound,
 } from "lucide-react-native";
 import { CairoText as Text, CairoTextInput as TextInput } from "@/components/CairoTypography";
 import { AuthFrame, authStyles } from "@/components/AuthFrame";
+import { GoogleLogo } from "@/components/GoogleLogo";
+import { SocialPlatformIcon } from "@/components/SocialPlatformIcon";
 import { useAuthTheme } from "@/hooks/useAuthTheme";
 import { getAuthErrorMessage } from "@/lib/auth-error-message";
+import {
+  isOAuthSignUpMissingRequirements,
+  resolveNativeSsoOutcome,
+  suggestUsernameFromProfile,
+} from "@/lib/oauth-flow";
+import {
+  buildPasswordSignUpParams,
+  type ClerkEnvironmentLike,
+  resolveSignUpRequirements,
+  validateClerkUsername,
+} from "@/lib/sign-up-requirements";
 import {
   nameFieldError,
   resolveSignUpIdentityMode,
@@ -24,8 +38,13 @@ import {
 
 export default function SignUpScreen() {
   const theme = useAuthTheme();
+  const clerk = useClerk();
   const { signUp, fetchStatus } = useSignUp();
-  const [displayName, setDisplayName] = useState("");
+  const { startSSOFlow } = useSSO();
+  const [username, setUsername] = useState("");
+  const [firstName, setFirstName] = useState("");
+  const [lastName, setLastName] = useState("");
+  const [phoneNumber, setPhoneNumber] = useState("");
   const [emailAddress, setEmailAddress] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -37,22 +56,92 @@ export default function SignUpScreen() {
   const [errorMessage, setErrorMessage] = useState("");
   const [successMessage, setSuccessMessage] = useState("");
   const [isResendingCode, setIsResendingCode] = useState(false);
+  const [socialLoading, setSocialLoading] = useState<"google" | "facebook" | null>(null);
   const [focusedField, setFocusedField] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (Platform.OS !== "web" || typeof window === "undefined") return;
+    const clearSocialLoading = () => setSocialLoading(null);
+    window.addEventListener("pageshow", clearSocialLoading);
+    return () => window.removeEventListener("pageshow", clearSocialLoading);
+  }, []);
+
   const loading = fetchStatus === "fetching";
-  // See lib/signup-identity.ts: the name is a display name unless the Clerk
-  // instance forces a username, in which case it is a unique identifier.
-  const identityMode = resolveSignUpIdentityMode(signUp.requiredFields);
-  const nameCopy = signUpNameCopy(identityMode);
-  const nameFormatError = nameFieldError(identityMode, displayName);
+  const busy = loading || socialLoading !== null;
+  const clerkEnvironment = (
+    clerk as unknown as { environment?: ClerkEnvironmentLike | null }
+  ).environment;
+  const requirements = resolveSignUpRequirements(clerkEnvironment, signUp);
+  // The name is a display name unless the instance *requires* a username; see
+  // lib/signup-identity.ts. `usernameEnabled` alone never makes it an identifier.
+  const identityMode = resolveSignUpIdentityMode(requirements.usernameRequired);
+  const nameLimits = {
+    minLength: requirements.usernameMinLength,
+    maxLength: requirements.usernameMaxLength,
+  };
+  const nameCopy = signUpNameCopy(identityMode, nameLimits);
+  const nameError = nameFieldError(identityMode, username, nameLimits);
+  const oauthIncomplete =
+    !verificationSent && isOAuthSignUpMissingRequirements(signUp);
+  const missingFields = signUp.missingFields ?? [];
+  const oauthNeedsUsername = missingFields.includes("username");
+  const oauthNeedsFirstName = missingFields.includes("first_name");
+  const oauthNeedsLastName = missingFields.includes("last_name");
+  const oauthNeedsPhone = missingFields.includes("phone_number");
+  const oauthNeedsPassword = missingFields.includes("password");
+  const oauthNeedsLegal =
+    missingFields.includes("legal_accepted") || !signUp.legalAcceptedAt;
+
+  useEffect(() => {
+    if (!oauthIncomplete) return;
+    const suggested = suggestUsernameFromProfile({
+      username: signUp.username,
+      emailAddress: signUp.emailAddress,
+      firstName: signUp.firstName,
+      lastName: signUp.lastName,
+    });
+    if (suggested) {
+      setUsername((current) => (current.trim().length > 0 ? current : suggested));
+    }
+    if (signUp.firstName) {
+      setFirstName((current) =>
+        current.trim().length > 0 ? current : (signUp.firstName ?? ""),
+      );
+    }
+    if (signUp.lastName) {
+      setLastName((current) =>
+        current.trim().length > 0 ? current : (signUp.lastName ?? ""),
+      );
+    }
+  }, [
+    oauthIncomplete,
+    signUp.emailAddress,
+    signUp.firstName,
+    signUp.lastName,
+    signUp.username,
+  ]);
+
   const passwordMismatch = confirmPassword.length > 0 && password !== confirmPassword;
   const canCreate =
-    displayName.trim().length > 0 &&
-    nameFormatError === null &&
+    username.trim().length > 0 &&
+    nameError === null &&
     emailAddress.trim().length > 0 &&
-    password.length >= 8 &&
+    (!requirements.phoneNumberRequired || phoneNumber.trim().length > 0) &&
+    password.length >= requirements.passwordMinLength &&
     password === confirmPassword &&
     acceptedTerms &&
-    !loading;
+    !busy;
+  const canCompleteOAuth =
+    (!oauthNeedsUsername || username.trim().length > 0) &&
+    (!oauthNeedsFirstName || firstName.trim().length > 0) &&
+    (!oauthNeedsLastName || lastName.trim().length > 0) &&
+    (!oauthNeedsPhone || phoneNumber.trim().length > 0) &&
+    (!oauthNeedsPassword ||
+      (password.length >= requirements.passwordMinLength &&
+        password === confirmPassword)) &&
+    (!oauthNeedsLegal || acceptedTerms) &&
+    !busy;
+
   const inputRowStyle = (field: string, borderColor = theme.border) => [
     authStyles.inputRow,
     {
@@ -71,7 +160,8 @@ export default function SignUpScreen() {
   const finalizeVerifiedSignUp = async (): Promise<boolean> => {
     if (signUp.verifications.emailAddress.status !== "verified") return false;
     if (signUp.status !== "complete") {
-      setErrorMessage("تم تأكيد البريد، لكن لم تكتمل متطلبات الحساب. تحقق من بياناتك وحاول مرة أخرى.");
+      setVerificationSent(false);
+      setErrorMessage("تم تأكيد البريد الإلكتروني. يرجى استكمال البيانات المتبقية لإتمام الحساب.");
       return true;
     }
 
@@ -91,18 +181,23 @@ export default function SignUpScreen() {
       setErrorMessage("يرجى الموافقة على الشروط وسياسة الخصوصية للمتابعة.");
       return;
     }
+    const built = buildPasswordSignUpParams({
+      emailAddress,
+      password,
+      usernameOrName: username,
+      firstName,
+      lastName,
+      phoneNumber,
+      requirements,
+    });
+    if (built.validationError || !built.params) {
+      setErrorMessage(
+        built.validationError ?? "يرجى مراجعة البيانات المطلوبة والمحاولة مرة أخرى.",
+      );
+      return;
+    }
     try {
-      const { error } = await signUp.password({
-        emailAddress: emailAddress.trim(),
-        password,
-        legalAccepted: true,
-        unsafeMetadata: { displayName: displayName.trim() },
-        // A username is only sent when the instance requires one. Sending it
-        // because the instance merely allows it forces uniqueness on a value the
-        // product never uses as an identifier — and rejects Arabic names that
-        // Clerk's username pattern does not accept.
-        ...(identityMode === "username" ? { username: displayName.trim() } : {}),
-      });
+      const { error } = await signUp.password(built.params);
       if (error) {
         setErrorMessage(getAuthErrorMessage(error, "تعذر إنشاء الحساب. تحقق من البيانات وحاول مرة أخرى."));
         return;
@@ -116,6 +211,190 @@ export default function SignUpScreen() {
       setVerificationSent(true);
     } catch (error) {
       setErrorMessage(getAuthErrorMessage(error, "تعذر إنشاء الحساب الآن. تحقق من اتصالك وحاول مجدداً."));
+    }
+  };
+
+  const completeOAuthSignUp = async () => {
+    setErrorMessage("");
+    if (oauthNeedsLegal && !acceptedTerms) {
+      setErrorMessage("يرجى الموافقة على الشروط وسياسة الخصوصية للمتابعة.");
+      return;
+    }
+    if (oauthNeedsUsername) {
+      const usernameError = validateClerkUsername(
+        username,
+        requirements.usernameMinLength,
+        requirements.usernameMaxLength,
+      );
+      if (usernameError) {
+        setErrorMessage(usernameError);
+        return;
+      }
+    }
+    if (oauthNeedsPassword && password !== confirmPassword) {
+      setErrorMessage("كلمتا المرور غير متطابقتين.");
+      return;
+    }
+
+    try {
+      const trimmedUsername = username.trim();
+      const { error } = await signUp.update({
+        ...(requirements.clerkLegalConsentEnabled ? { legalAccepted: true } : {}),
+        ...(oauthNeedsUsername ? { username: trimmedUsername } : {}),
+        ...(oauthNeedsFirstName ? { firstName: firstName.trim() } : {}),
+        ...(oauthNeedsLastName ? { lastName: lastName.trim() } : {}),
+        ...(oauthNeedsPhone ? { phoneNumber: phoneNumber.trim() } : {}),
+        ...(trimmedUsername
+          ? { unsafeMetadata: { displayName: trimmedUsername } }
+          : {}),
+      });
+      if (error) {
+        setErrorMessage(
+          getAuthErrorMessage(
+            error,
+            "تعذر إكمال بيانات الحساب. راجع الحقول المطلوبة وحاول مرة أخرى.",
+          ),
+        );
+        return;
+      }
+
+      if (oauthNeedsPassword) {
+        const pwResult = await signUp.password({
+          password,
+          ...(signUp.emailAddress ? { emailAddress: signUp.emailAddress } : {}),
+          ...(oauthNeedsUsername && trimmedUsername ? { username: trimmedUsername } : {}),
+          ...(requirements.clerkLegalConsentEnabled ? { legalAccepted: true } : {}),
+        });
+        if (pwResult.error) {
+          setErrorMessage(
+            getAuthErrorMessage(
+              pwResult.error,
+              "تعذر حفظ كلمة المرور. اختر كلمة مرور أقوى وحاول مجدداً.",
+            ),
+          );
+          return;
+        }
+      }
+
+      if (signUp.status === "complete") {
+        const finalized = await signUp.finalize({
+          navigate: () => router.replace("/"),
+        });
+        if (finalized.error) {
+          setErrorMessage(
+            getAuthErrorMessage(
+              finalized.error,
+              "تعذر تفعيل الجلسة الجديدة. حاول مرة أخرى.",
+            ),
+          );
+        }
+        return;
+      }
+
+      setErrorMessage(
+        "لا تزال هناك متطلبات إضافية لإكمال الحساب. راجع البيانات وحاول مرة أخرى.",
+      );
+    } catch (error) {
+      setErrorMessage(
+        getAuthErrorMessage(
+          error,
+          "تعذر إكمال الحساب الآن. تحقق من اتصالك وحاول مجدداً.",
+        ),
+      );
+    }
+  };
+
+  const cancelOAuthSignUp = async () => {
+    setErrorMessage("");
+    setSuccessMessage("");
+    try {
+      await signUp.reset();
+      setUsername("");
+      setFirstName("");
+      setLastName("");
+      setPhoneNumber("");
+      setPassword("");
+      setConfirmPassword("");
+    } catch (error) {
+      setErrorMessage(
+        getAuthErrorMessage(error, "تعذر إعادة تعيين المحاولة الحالية."),
+      );
+    }
+  };
+
+  const signUpWithProvider = async (
+    strategy: "oauth_google" | "oauth_facebook",
+  ) => {
+    setErrorMessage("");
+    setSuccessMessage("");
+    const provider = strategy === "oauth_google" ? "google" : "facebook";
+    setSocialLoading(provider);
+
+    if (Platform.OS === "web" && typeof window !== "undefined") {
+      try {
+        const origin = window.location.origin;
+        const { error } = await signUp.sso({
+          strategy,
+          redirectUrl: `${origin}/`,
+          redirectCallbackUrl: `${origin}/sso-callback`,
+          ...(acceptedTerms && requirements.clerkLegalConsentEnabled
+            ? { legalAccepted: true }
+            : {}),
+          ...(username.trim()
+            ? { unsafeMetadata: { displayName: username.trim() } }
+            : {}),
+        });
+        if (error) {
+          setErrorMessage(
+            getAuthErrorMessage(
+              error,
+              "تعذر المتابعة عبر مزود الخدمة. تحقق من اتصالك وحاول مرة أخرى.",
+            ),
+          );
+          setSocialLoading(null);
+          return;
+        }
+        if (signUp.status === "complete") {
+          await signUp.finalize({ navigate: () => router.replace("/") });
+          setSocialLoading(null);
+        }
+      } catch (error) {
+        setErrorMessage(
+          getAuthErrorMessage(
+            error,
+            "تعذر المتابعة عبر مزود الخدمة. تحقق من اتصالك وحاول مرة أخرى.",
+          ),
+        );
+        setSocialLoading(null);
+      }
+      return;
+    }
+
+    try {
+      const ssoResult = await startSSOFlow({ strategy });
+      const outcome = await resolveNativeSsoOutcome(ssoResult, {
+        navigateToApp: () => router.replace("/"),
+        navigateToSignUp: () => {},
+        navigateToSignIn: () => router.replace("/(auth)/sign-in"),
+      });
+      if (outcome.kind === "not_ready") {
+        setErrorMessage(
+          "خدمة إنشاء الحساب لم تجهز بعد. انتظر لحظة ثم حاول مجدداً.",
+        );
+      } else if (outcome.kind === "incomplete") {
+        setErrorMessage(
+          "تعذر إكمال إنشاء الحساب عبر مزود الخدمة. حاول مرة أخرى.",
+        );
+      }
+    } catch (error) {
+      setErrorMessage(
+        getAuthErrorMessage(
+          error,
+          "تعذر المتابعة عبر مزود الخدمة. تحقق من اتصالك وحاول مرة أخرى.",
+        ),
+      );
+    } finally {
+      setSocialLoading(null);
     }
   };
 
@@ -155,14 +434,78 @@ export default function SignUpScreen() {
     }
   };
 
+  const termsCheckboxRow = (
+    <View style={styles.termsRow}>
+      <Pressable
+        accessibilityRole="checkbox"
+        accessibilityLabel="الموافقة على الشروط والأحكام وسياسة الخصوصية"
+        accessibilityState={{ checked: acceptedTerms }}
+        onPress={() => setAcceptedTerms((accepted) => !accepted)}
+        style={styles.checkboxButton}
+        hitSlop={12}
+      >
+        <View
+          style={[
+            styles.checkbox,
+            {
+              borderColor: acceptedTerms ? theme.primary : theme.border,
+              backgroundColor: acceptedTerms ? theme.primary : theme.inputSurface,
+            },
+          ]}
+        >
+          {acceptedTerms ? (
+            <Check size={12} color={theme.primaryForeground} strokeWidth={3} />
+          ) : null}
+        </View>
+      </Pressable>
+      <Text style={[styles.termsText, { color: theme.mutedForeground }]}>
+        أوافق على{" "}
+        <Text
+          accessibilityRole="link"
+          accessibilityLabel="قراءة الشروط والأحكام"
+          onPress={() => router.push("/(auth)/terms")}
+          style={[styles.legalLink, { color: theme.link }]}
+        >
+          الشروط والأحكام
+        </Text>
+        {" و"}
+        <Text
+          accessibilityRole="link"
+          accessibilityLabel="قراءة سياسة الخصوصية"
+          onPress={() => router.push("/(auth)/privacy")}
+          style={[styles.legalLink, { color: theme.link }]}
+        >
+          سياسة الخصوصية
+        </Text>
+        {" و"}
+        <Text
+          accessibilityRole="link"
+          accessibilityLabel="قراءة سياسة حذف البيانات"
+          onPress={() => router.push("/(auth)/data-deletion")}
+          style={[styles.legalLink, { color: theme.link }]}
+        >
+          سياسة حذف البيانات
+        </Text>
+      </Text>
+    </View>
+  );
+
   return (
     <AuthFrame
       mode="sign-up"
-      title={verificationSent ? "تأكيد البريد الإلكتروني" : "إنشاء حساب جديد"}
+      title={
+        verificationSent
+          ? "تأكيد البريد الإلكتروني"
+          : oauthIncomplete
+            ? "إكمال بيانات الحساب"
+            : "إنشاء حساب جديد"
+      }
       subtitle={
         verificationSent
           ? "أرسلنا رمز التحقق إلى البريد التالي."
-          : "ابدأ رحلتك نحو إدارة وسائل التواصل الاجتماعي بذكاء واحترافية"
+          : oauthIncomplete
+            ? "تم التحقق من حسابك بنجاح. أكمل البيانات المتبقية للمتابعة."
+            : "ابدأ رحلتك نحو إدارة وسائل التواصل الاجتماعي بذكاء واحترافية"
       }
     >
       <View style={[authStyles.card, styles.panel]}>
@@ -286,34 +629,310 @@ export default function SignUpScreen() {
               لم يصلك الرمز؟ تحقق من مجلد البريد غير الهام ثم أعد الإرسال.
             </Text>
           </>
+        ) : oauthIncomplete ? (
+          <>
+            {signUp.emailAddress ? (
+              <View
+                style={[
+                  styles.emailNotice,
+                  { backgroundColor: theme.primarySoft, borderColor: theme.border },
+                ]}
+              >
+                <View style={[styles.emailIcon, { backgroundColor: theme.card }]}>
+                  <Mail size={18} color={theme.primary} />
+                </View>
+                <View style={styles.emailCopy}>
+                  <Text style={[styles.emailCaption, { color: theme.mutedForeground }]}>
+                    الحساب الموثق
+                  </Text>
+                  <Text style={[styles.emailAddress, { color: theme.foreground }]}>
+                    {signUp.emailAddress}
+                  </Text>
+                </View>
+              </View>
+            ) : null}
+
+            {oauthNeedsUsername ? (
+              <>
+                <Text style={[authStyles.label, { color: theme.foreground }]}>
+                  اسم المستخدم
+                </Text>
+                <View style={inputRowStyle("oauth-username")}>
+                  <UserRound size={18} color={theme.icon} />
+                  <TextInput
+                    value={username}
+                    onChangeText={setUsername}
+                    autoCapitalize="none"
+                    autoComplete="username"
+                    textContentType="username"
+                    placeholder="اختر اسم مستخدم باللغة الإنجليزية"
+                    placeholderTextColor={theme.mutedForeground}
+                    style={[
+                      authStyles.input,
+                      authStyles.ltrInput,
+                      !username && { textAlign: "right" },
+                      { color: theme.foreground },
+                    ]}
+                    accessibilityLabel="اسم المستخدم"
+                    {...inputFocusProps("oauth-username")}
+                    onSubmitEditing={() => {
+                      if (canCompleteOAuth) void completeOAuthSignUp();
+                    }}
+                    returnKeyType="go"
+                  />
+                </View>
+                <Text style={[authStyles.hint, { color: theme.mutedForeground }]}>
+                  يمكنك تعديل اسم المستخدم المقترح أو المتابعة به مباشرة.
+                </Text>
+              </>
+            ) : null}
+
+            {oauthNeedsFirstName ? (
+              <>
+                <Text style={[authStyles.label, { color: theme.foreground }]}>
+                  الاسم الأول
+                </Text>
+                <View style={inputRowStyle("oauth-first-name")}>
+                  <UserRound size={18} color={theme.icon} />
+                  <TextInput
+                    value={firstName}
+                    onChangeText={setFirstName}
+                    placeholder="أدخل الاسم الأول"
+                    placeholderTextColor={theme.mutedForeground}
+                    style={[authStyles.input, { color: theme.foreground }]}
+                    accessibilityLabel="الاسم الأول"
+                    {...inputFocusProps("oauth-first-name")}
+                  />
+                </View>
+              </>
+            ) : null}
+
+            {oauthNeedsLastName ? (
+              <>
+                <Text style={[authStyles.label, { color: theme.foreground }]}>
+                  اسم العائلة
+                </Text>
+                <View style={inputRowStyle("oauth-last-name")}>
+                  <UserRound size={18} color={theme.icon} />
+                  <TextInput
+                    value={lastName}
+                    onChangeText={setLastName}
+                    placeholder="أدخل اسم العائلة"
+                    placeholderTextColor={theme.mutedForeground}
+                    style={[authStyles.input, { color: theme.foreground }]}
+                    accessibilityLabel="اسم العائلة"
+                    {...inputFocusProps("oauth-last-name")}
+                  />
+                </View>
+              </>
+            ) : null}
+
+            {oauthNeedsPhone ? (
+              <>
+                <Text style={[authStyles.label, { color: theme.foreground }]}>
+                  رقم الهاتف
+                </Text>
+                <View style={inputRowStyle("oauth-phone")}>
+                  <Phone size={18} color={theme.icon} />
+                  <TextInput
+                    value={phoneNumber}
+                    onChangeText={setPhoneNumber}
+                    keyboardType="phone-pad"
+                    textContentType="telephoneNumber"
+                    placeholder="+9677XXXXXXXX"
+                    placeholderTextColor={theme.mutedForeground}
+                    style={[
+                      authStyles.input,
+                      authStyles.ltrInput,
+                      !phoneNumber && { textAlign: "right" },
+                      { color: theme.foreground },
+                    ]}
+                    accessibilityLabel="رقم الهاتف"
+                    {...inputFocusProps("oauth-phone")}
+                  />
+                </View>
+              </>
+            ) : null}
+
+            {oauthNeedsPassword ? (
+              <>
+                <Text style={[authStyles.label, { color: theme.foreground }]}>
+                  كلمة المرور
+                </Text>
+                <View style={inputRowStyle("oauth-password")}>
+                  <LockKeyhole size={18} color={theme.icon} />
+                  <TextInput
+                    value={password}
+                    onChangeText={setPassword}
+                    autoCapitalize="none"
+                    autoComplete="new-password"
+                    textContentType="newPassword"
+                    secureTextEntry={!showPassword}
+                    placeholder="أدخل كلمة المرور"
+                    placeholderTextColor={theme.mutedForeground}
+                    style={[
+                      authStyles.input,
+                      authStyles.ltrInput,
+                      !password && { textAlign: "right" },
+                      { color: theme.foreground },
+                    ]}
+                    accessibilityLabel="كلمة المرور"
+                    {...inputFocusProps("oauth-password")}
+                  />
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      showPassword ? "إخفاء كلمة المرور" : "إظهار كلمة المرور"
+                    }
+                    onPress={() => setShowPassword((visible) => !visible)}
+                    hitSlop={12}
+                  >
+                    {showPassword ? (
+                      <EyeOff size={18} color={theme.mutedForeground} />
+                    ) : (
+                      <Eye size={18} color={theme.mutedForeground} />
+                    )}
+                  </Pressable>
+                </View>
+                <Text style={[authStyles.label, { color: theme.foreground }]}>
+                  إعادة إدخال كلمة المرور
+                </Text>
+                <View
+                  style={[
+                    ...inputRowStyle(
+                      "oauth-confirm-password",
+                      passwordMismatch ? theme.destructive : theme.border,
+                    ),
+                  ]}
+                >
+                  <LockKeyhole size={18} color={theme.icon} />
+                  <TextInput
+                    value={confirmPassword}
+                    onChangeText={setConfirmPassword}
+                    autoCapitalize="none"
+                    autoComplete="new-password"
+                    textContentType="newPassword"
+                    secureTextEntry={!showConfirmPassword}
+                    placeholder="أعد إدخال كلمة المرور"
+                    placeholderTextColor={theme.mutedForeground}
+                    style={[
+                      authStyles.input,
+                      authStyles.ltrInput,
+                      !confirmPassword && { textAlign: "right" },
+                      { color: theme.foreground },
+                    ]}
+                    accessibilityLabel="إعادة إدخال كلمة المرور"
+                    {...inputFocusProps("oauth-confirm-password")}
+                  />
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      showConfirmPassword ? "إخفاء كلمة المرور" : "إظهار كلمة المرور"
+                    }
+                    onPress={() => setShowConfirmPassword((visible) => !visible)}
+                    hitSlop={12}
+                  >
+                    {showConfirmPassword ? (
+                      <EyeOff size={18} color={theme.mutedForeground} />
+                    ) : (
+                      <Eye size={18} color={theme.mutedForeground} />
+                    )}
+                  </Pressable>
+                </View>
+                {passwordMismatch ? (
+                  <Text style={[authStyles.hint, { color: theme.destructive }]}>
+                    كلمتا المرور غير متطابقتين.
+                  </Text>
+                ) : null}
+              </>
+            ) : null}
+
+            {oauthNeedsLegal ? termsCheckboxRow : null}
+
+            <View nativeID="clerk-captcha" />
+
+            {errorMessage ? <AuthAlert message={errorMessage} /> : null}
+
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => void completeOAuthSignUp()}
+              disabled={!canCompleteOAuth}
+              style={[
+                authStyles.button,
+                { backgroundColor: canCompleteOAuth ? theme.primary : theme.disabled },
+              ]}
+            >
+              <Text
+                style={[
+                  authStyles.buttonText,
+                  {
+                    color: canCompleteOAuth
+                      ? theme.primaryForeground
+                      : theme.disabledForeground,
+                  },
+                ]}
+              >
+                {loading ? "جارٍ إكمال الحساب…" : "إكمال إنشاء الحساب"}
+              </Text>
+              <ArrowLeft
+                size={18}
+                color={
+                  canCompleteOAuth
+                    ? theme.primaryForeground
+                    : theme.disabledForeground
+                }
+              />
+            </Pressable>
+
+            <Pressable
+              accessibilityRole="button"
+              disabled={busy}
+              onPress={() => void cancelOAuthSignUp()}
+              style={styles.footerLinkButton}
+            >
+              <Text
+                style={[
+                  styles.footerLink,
+                  { color: theme.link, textAlign: "center" },
+                ]}
+              >
+                استخدام حساب آخر
+              </Text>
+            </Pressable>
+          </>
         ) : (
           <>
             <Text style={[authStyles.label, { color: theme.foreground }]}>{nameCopy.label}</Text>
             <View
               style={[
                 ...inputRowStyle(
-                  "display-name",
-                  nameFormatError ? theme.destructive : theme.border,
+                  "username",
+                  nameError ? theme.destructive : theme.border,
                 ),
               ]}
             >
               <UserRound size={18} color={theme.icon} />
               <TextInput
-                value={displayName}
-                onChangeText={setDisplayName}
+                value={username}
+                onChangeText={setUsername}
                 autoCapitalize={identityMode === "username" ? "none" : "words"}
                 autoComplete={nameCopy.autoComplete}
                 textContentType={identityMode === "username" ? "username" : "name"}
                 placeholder={nameCopy.placeholder}
                 placeholderTextColor={theme.mutedForeground}
-                style={[authStyles.input, { color: theme.foreground }]}
+                style={[
+                  authStyles.input,
+                  identityMode === "username" && authStyles.ltrInput,
+                  identityMode === "username" && !username && { textAlign: "right" },
+                  { color: theme.foreground },
+                ]}
                 accessibilityLabel={nameCopy.accessibilityLabel}
                 accessibilityHint={nameCopy.hint}
-                {...inputFocusProps("display-name")}
+                {...inputFocusProps("username")}
               />
             </View>
-            {nameFormatError ? (
-              <Text style={[authStyles.hint, { color: theme.destructive }]}>{nameFormatError}</Text>
+            {nameError ? (
+              <Text style={[authStyles.hint, { color: theme.destructive }]}>{nameError}</Text>
             ) : (
               <Text style={[authStyles.hint, { color: theme.mutedForeground }]}>{nameCopy.hint}</Text>
             )}
@@ -340,6 +959,33 @@ export default function SignUpScreen() {
                 {...inputFocusProps("email")}
               />
             </View>
+
+            {requirements.phoneNumberRequired ? (
+              <>
+                <Text style={[authStyles.label, { color: theme.foreground }]}>
+                  رقم الهاتف
+                </Text>
+                <View style={inputRowStyle("phone")}>
+                  <Phone size={18} color={theme.icon} />
+                  <TextInput
+                    value={phoneNumber}
+                    onChangeText={setPhoneNumber}
+                    keyboardType="phone-pad"
+                    textContentType="telephoneNumber"
+                    placeholder="+9677XXXXXXXX"
+                    placeholderTextColor={theme.mutedForeground}
+                    style={[
+                      authStyles.input,
+                      authStyles.ltrInput,
+                      !phoneNumber && { textAlign: "right" },
+                      { color: theme.foreground },
+                    ]}
+                    accessibilityLabel="رقم الهاتف"
+                    {...inputFocusProps("phone")}
+                  />
+                </View>
+              </>
+            ) : null}
 
             <Text style={[authStyles.label, { color: theme.foreground }]}>كلمة المرور</Text>
             <View style={inputRowStyle("password")}>
@@ -427,59 +1073,7 @@ export default function SignUpScreen() {
               </Text>
             ) : null}
 
-            <View style={styles.termsRow}>
-              <Pressable
-                accessibilityRole="checkbox"
-                accessibilityLabel="الموافقة على الشروط والأحكام وسياسة الخصوصية"
-                accessibilityState={{ checked: acceptedTerms }}
-                onPress={() => setAcceptedTerms((accepted) => !accepted)}
-                style={styles.checkboxButton}
-                hitSlop={12}
-              >
-                <View
-                  style={[
-                    styles.checkbox,
-                    {
-                      borderColor: acceptedTerms ? theme.primary : theme.border,
-                      backgroundColor: acceptedTerms ? theme.primary : theme.inputSurface,
-                    },
-                  ]}
-                >
-                  {acceptedTerms ? (
-                    <Check size={12} color={theme.primaryForeground} strokeWidth={3} />
-                  ) : null}
-                </View>
-              </Pressable>
-              <Text style={[styles.termsText, { color: theme.mutedForeground }]}>
-                أوافق على{" "}
-                <Text
-                  accessibilityRole="link"
-                  accessibilityLabel="قراءة الشروط والأحكام"
-                  onPress={() => router.push("/(auth)/terms")}
-                  style={[styles.legalLink, { color: theme.link }]}
-                >
-                  الشروط والأحكام
-                </Text>
-                {" و"}
-                <Text
-                  accessibilityRole="link"
-                  accessibilityLabel="قراءة سياسة الخصوصية"
-                  onPress={() => router.push("/(auth)/privacy")}
-                  style={[styles.legalLink, { color: theme.link }]}
-                >
-                  سياسة الخصوصية
-                </Text>
-                {" و"}
-                <Text
-                  accessibilityRole="link"
-                  accessibilityLabel="قراءة سياسة حذف البيانات"
-                  onPress={() => router.push("/(auth)/data-deletion")}
-                  style={[styles.legalLink, { color: theme.link }]}
-                >
-                  سياسة حذف البيانات
-                </Text>
-              </Text>
-            </View>
+            {termsCheckboxRow}
 
             <View nativeID="clerk-captcha" />
 
@@ -507,6 +1101,83 @@ export default function SignUpScreen() {
                 color={canCreate ? theme.primaryForeground : theme.disabledForeground}
               />
             </Pressable>
+
+            <View style={styles.divider}>
+              <View style={[styles.dividerLine, { backgroundColor: theme.border }]} />
+              <Text style={[styles.dividerText, { color: theme.mutedForeground }]}>
+                أو أنشئ حسابك عبر
+              </Text>
+              <View style={[styles.dividerLine, { backgroundColor: theme.border }]} />
+            </View>
+
+            <View style={styles.socialRow}>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => void signUpWithProvider("oauth_facebook")}
+                accessibilityState={{
+                  disabled: busy,
+                  busy: socialLoading === "facebook",
+                }}
+                disabled={busy}
+                style={[
+                  authStyles.secondaryButton,
+                  styles.socialButton,
+                  {
+                    borderColor: theme.border,
+                    backgroundColor:
+                      busy && socialLoading !== "facebook" ? theme.disabled : theme.card,
+                  },
+                ]}
+              >
+                <SocialPlatformIcon platform="facebook" size={19} />
+                <Text
+                  style={[
+                    authStyles.secondaryText,
+                    {
+                      color:
+                        busy && socialLoading !== "facebook"
+                          ? theme.disabledForeground
+                          : theme.foreground,
+                    },
+                  ]}
+                >
+                  {socialLoading === "facebook" ? "جارٍ المتابعة…" : "Facebook"}
+                </Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => void signUpWithProvider("oauth_google")}
+                accessibilityState={{
+                  disabled: busy,
+                  busy: socialLoading === "google",
+                }}
+                disabled={busy}
+                style={[
+                  authStyles.secondaryButton,
+                  styles.socialButton,
+                  {
+                    borderColor: theme.border,
+                    backgroundColor:
+                      busy && socialLoading !== "google" ? theme.disabled : theme.card,
+                  },
+                ]}
+              >
+                <GoogleLogo size={19} />
+                <Text
+                  style={[
+                    authStyles.secondaryText,
+                    {
+                      color:
+                        busy && socialLoading !== "google"
+                          ? theme.disabledForeground
+                          : theme.foreground,
+                    },
+                  ]}
+                >
+                  {socialLoading === "google" ? "جارٍ المتابعة…" : "Google"}
+                </Text>
+              </Pressable>
+            </View>
           </>
         )}
 
@@ -515,7 +1186,7 @@ export default function SignUpScreen() {
             لديك حساب بالفعل؟
           </Text>
           <Link href="/(auth)/sign-in" asChild>
-            <Pressable disabled={loading} style={styles.footerLinkButton}>
+            <Pressable disabled={busy} style={styles.footerLinkButton}>
               <Text style={[styles.footerLink, { color: theme.link }]}>تسجيل الدخول</Text>
             </Pressable>
           </Link>
@@ -580,6 +1251,11 @@ const styles = StyleSheet.create({
   },
   termsText: { flex: 1, fontSize: 13.5, lineHeight: 21, textAlign: "right" },
   legalLink: { fontWeight: "800" },
+  divider: { flexDirection: "row", alignItems: "center", gap: 10, marginVertical: 3 },
+  dividerLine: { flex: 1, height: 1 },
+  dividerText: { fontSize: 12.5 },
+  socialRow: { flexDirection: "row", gap: 10 },
+  socialButton: { flex: 1, flexDirection: "row-reverse" },
   footerHint: { fontSize: 13.5 },
   footerLink: { fontSize: 13.5, fontWeight: "800" },
 });

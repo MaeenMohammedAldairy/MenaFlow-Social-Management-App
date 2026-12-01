@@ -218,6 +218,8 @@ export default function SignInScreen() {
               </Pressable>
             </View>
 
+            <View nativeID="clerk-captcha" />
+
             {errorMessage ? <AuthAlert message={errorMessage} /> : null}
 
             {(() => {
@@ -334,8 +336,8 @@ export default function SignInScreen() {
           {requiresSecondFactor ? (
             <Pressable
               accessibilityRole="button"
-              accessibilityState={{ disabled: loading || !emailAddress.trim(), busy: loading }}
-              disabled={loading || !emailAddress.trim()}
+              accessibilityState={{ disabled: loading, busy: loading }}
+              disabled={loading}
               onPress={() => void restartSignIn()}
               style={styles.inlineLinkButton}
             >
