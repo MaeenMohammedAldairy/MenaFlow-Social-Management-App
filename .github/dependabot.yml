@@ -37,6 +37,25 @@ updates:
     open-pull-requests-limit: 5
     labels:
       - dependencies
+    # A major bump of the compiler or the JSX transform is not a dependency
+    # update here, it is a migration: it must land with the code changes it
+    # requires, in a PR that can be reviewed against a green `pnpm verify`.
+    #
+    # Both were tried and both failed CI at the lint step (PR #131, exit 2):
+    # TypeScript 7.0.2 is not supported by typescript-eslint 8.x, and
+    # @babel/core 8.x breaks the Expo/Metro chain. Grouping bumps all twelve
+    # development dependencies into one PR made the failure indistinguishable
+    # from a normal lint error and took the whole gate down with it.
+    ignore:
+      - dependency-name: typescript
+        update-types:
+          - version-update:semver-major
+      - dependency-name: "@babel/core"
+        update-types:
+          - version-update:semver-major
+      - dependency-name: babel-plugin-react-compiler
+        update-types:
+          - version-update:semver-major
 
   - package-ecosystem: github-actions
     directory: /
