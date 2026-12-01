@@ -1,7 +1,9 @@
 const clerkErrorMessages: Record<string, string> = {
   form_password_incorrect: 'كلمة المرور غير صحيحة. تحقق منها ثم حاول مرة أخرى.',
   form_identifier_not_found: 'لم نعثر على حساب بهذا البريد الإلكتروني. تحقق من البريد أو أنشئ حساباً جديداً.',
-  form_identifier_exists: 'البريد الإلكتروني أو اسم المستخدم مستخدم بالفعل. جرّب اسم مستخدم آخر، أو سجّل الدخول إذا كان البريد مرتبطاً بحسابك.',
+  // Sign-up sends no username unless the Clerk instance requires one, so an
+  // unlabelled duplicate identifier is the email in every default setup.
+  form_identifier_exists: 'هذا البريد الإلكتروني مستخدم بالفعل. سجّل الدخول إذا كان الحساب لك، أو استخدم بريداً آخر.',
   form_identifier_exists__email_address: 'هذا البريد الإلكتروني مرتبط بحساب بالفعل. جرّب تسجيل الدخول.',
   form_identifier_exists__username: 'اسم المستخدم مستخدم بالفعل. اختر اسماً آخر.',
   form_identifier_exists__phone_number: 'رقم الهاتف مرتبط بحساب بالفعل. جرّب تسجيل الدخول.',
@@ -16,7 +18,9 @@ const clerkErrorMessages: Record<string, string> = {
   form_password_pwned: 'كلمة المرور هذه غير آمنة. اختر كلمة مرور مختلفة.',
   form_password_not_strong_enough: 'كلمة المرور ضعيفة. اختر كلمة مرور أقوى.',
   form_password_size_in_bytes_exceeded: 'كلمة المرور طويلة جداً. استخدم كلمة مرور أقصر.',
-  form_param_format_invalid: 'تحقق من تنسيق البريد الإلكتروني وأعد المحاولة.',
+  // Field-neutral on purpose: this code covers a bad username as well as a bad
+  // email, and the old wording sent users to fix the wrong field.
+  form_param_format_invalid: 'تحقق من صحة البيانات المدخلة في الحقول ثم أعد المحاولة.',
   form_email_address_invalid: 'عنوان البريد الإلكتروني غير صالح. أدخل بريداً إلكترونياً صحيحاً.',
   form_phone_number_invalid: 'رقم الهاتف غير صالح. أدخل رقمًا صحيحًا مع مفتاح الدولة.',
   form_username_exists: 'اسم المستخدم مستخدم بالفعل. اختر اسماً آخر.',
