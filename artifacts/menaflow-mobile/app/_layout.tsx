@@ -167,6 +167,8 @@ queryClient = new QueryClient({
   }),
   defaultOptions: {
     queries: {
+      // Never poll in the background across web tabs or backgrounded native apps.
+      refetchIntervalInBackground: false,
       retry: (failureCount, error) => {
         const status = apiErrorStatus(error);
         if (status !== null && status >= 400 && status < 500) return false;

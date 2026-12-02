@@ -151,6 +151,10 @@ test("12 - catalog API resolves WhatsApp refs and the screen renders mediaPrevie
     "artifacts/menaflow-mobile/components/products/ProductCatalogScreen.tsx",
     "utf8",
   );
+  const catalogCard = readFileSync(
+    "artifacts/menaflow-mobile/components/products/ProductCatalogCard.tsx",
+    "utf8",
+  );
   const publishModal = readFileSync(
     "artifacts/menaflow-mobile/components/products/ProductPublishModal.tsx",
     "utf8",
@@ -159,7 +163,7 @@ test("12 - catalog API resolves WhatsApp refs and the screen renders mediaPrevie
   assert.ok(helpers.includes("eq(menaWhatsAppMessageMedia.workspaceId, workspaceId)"));
   assert.ok(screen.includes("editor.mediaPreviews.map"));
   assert.ok(publishModal.includes("product.mediaPreviews.slice(0, 4).map"));
-  assert.ok(screen.includes("uri={product.mediaPreviews[0].url}"));
+  assert.ok(catalogCard.includes("uri={product.mediaPreviews[0].url}"));
 });
 
 test("13 - removing a product image never removes the source media object", () => {

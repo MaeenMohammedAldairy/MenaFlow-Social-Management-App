@@ -52,6 +52,8 @@ export default function ComposeScreen() {
   const [businessContext, setBusinessContext] = useState('');
   const [tone, setTone] = useState<'professional' | 'friendly' | 'promotional' | 'concise'>('friendly');
   const [aiError, setAiError] = useState('');
+  const [refiningAction, setRefiningAction] = useState<'shorten' | 'promotional' | 'add_cta' | null>(null);
+  const [previousBodyBeforeRefine, setPreviousBodyBeforeRefine] = useState<string | null>(null);
   const [mode, setMode] = useState<'manual' | 'ai'>('manual');
   const [media, setMedia] = useState<SelectedMedia[]>([]);
   const [mediaError, setMediaError] = useState('');
@@ -301,6 +303,63 @@ export default function ComposeScreen() {
   const removeMedia = (mediaId: string) => {
     setMedia((current) => current.filter((item) => item.id !== mediaId));
     setHasUnsavedChanges(true);
+  };
+
+  const refineDraft = async (
+    action: 'shorten' | 'promotional' | 'add_cta',
+  ) => {
+    const trimmedBody = body.trim();
+    if (trimmedBody.length < 10 || aiGeneration.isPending) return;
+    const config: Record<
+      'shorten' | 'promotional' | 'add_cta',
+      {
+        instruction: string;
+        tone: 'professional' | 'friendly' | 'promotional' | 'concise';
+      }
+    > = {
+      shorten: {
+        instruction:
+          'اختصر هذا المنشور واجعله أكثر إيجازاً ووضوحاً مع الحفاظ على نفس المعلومات فقط دون إضافة أي تفاصيل غير موجودة:',
+        tone: 'concise',
+      },
+      promotional: {
+        instruction:
+          'أعد صياغة هذا المنشور بنبرة تسويقية جذابة دون مبالغة ودون اختلاق أسعار أو خصومات غير مذكورة:',
+        tone: 'promotional',
+      },
+      add_cta: {
+        instruction:
+          'أعد صياغة هذا المنشور مع إضافة دعوة واضحة ولطيفة للتواصل أو الطلب في النهاية دون اختلاق روابط أو أرقام أو أسعار:',
+        tone: 'friendly',
+      },
+    };
+    const { instruction, tone: refineTone } = config[action];
+    const promptIdea = `${instruction}\n${trimmedBody}`.slice(0, 1200);
+    setAiError('');
+    setRefiningAction(action);
+    try {
+      const result = await aiGeneration.mutateAsync({
+        data: {
+          idea: promptIdea,
+          businessContext: businessContext.trim() || undefined,
+          provider: 'gemini',
+          tone: refineTone,
+          channel: selected[0] ?? 'instagram',
+        },
+      });
+      setPreviousBodyBeforeRefine(body);
+      setBody(result.content);
+      setHasUnsavedChanges(true);
+      setAiGeneratedAt(new Date().toISOString());
+      setAiProviderUsed('gemini');
+      await Haptics.selectionAsync();
+    } catch (error) {
+      setAiError(
+        formatUserErrorMessage(error, 'تعذّر تحسين النص الآن. حاول مرة أخرى.'),
+      );
+    } finally {
+      setRefiningAction(null);
+    }
   };
 
   const generateDraft = async () => {
@@ -561,6 +620,98 @@ export default function ComposeScreen() {
               تجاوز النص حد إنستغرام المسموح ({formatArabicNumber(2200)} حرف). اختصر النص قبل النشر على إنستغرام.
             </Text>
           ) : null}
+          {body.trim().length >= 10 ? (
+            <View style={styles.refineStrip}>
+              <View style={styles.refineHeader}>
+                <Icon name="sparkles" size={14} color={colors.primary} />
+                <Text style={[styles.refineTitle, { color: colors.mutedForeground }]}>
+                  تحسين سريع للنص
+                </Text>
+              </View>
+              <View style={styles.refineChips}>
+                {(
+                  [
+                    ['shorten', 'تقصير'],
+                    ['promotional', 'نبرة تسويقية'],
+                    ['add_cta', 'إضافة دعوة للشراء'],
+                  ] as const
+                ).map(([action, label]) => {
+                  const busy = refiningAction === action;
+                  return (
+                    <Pressable
+                      key={action}
+                      accessibilityRole="button"
+                      accessibilityLabel={`تحسين النص: ${label}`}
+                      accessibilityState={{
+                        disabled: aiGeneration.isPending,
+                        busy,
+                      }}
+                      disabled={aiGeneration.isPending}
+                      onPress={() => void refineDraft(action)}
+                      style={({ pressed }) => [
+                        styles.refineChip,
+                        {
+                          backgroundColor: colors.secondary,
+                          borderColor: busy ? colors.primary : colors.border,
+                          opacity:
+                            aiGeneration.isPending && !busy
+                              ? 0.55
+                              : pressed
+                                ? 0.78
+                                : 1,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.refineChipLabel,
+                          { color: busy ? colors.primary : colors.foreground },
+                        ]}
+                      >
+                        {busy ? 'جارٍ التحسين…' : label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+                {previousBodyBeforeRefine !== null ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="التراجع عن آخر تحسين"
+                    disabled={aiGeneration.isPending}
+                    onPress={() => {
+                      setBody(previousBodyBeforeRefine);
+                      setPreviousBodyBeforeRefine(null);
+                    }}
+                    style={({ pressed }) => [
+                      styles.refineChip,
+                      {
+                        backgroundColor: colors.background,
+                        borderColor: colors.controlBorder,
+                        opacity: pressed ? 0.76 : 1,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.refineChipLabel,
+                        { color: colors.primary },
+                      ]}
+                    >
+                      تراجع
+                    </Text>
+                  </Pressable>
+                ) : null}
+              </View>
+              {mode === 'manual' && aiError ? (
+                <Text
+                  accessibilityRole="alert"
+                  style={[styles.mediaError, { color: colors.destructive }]}
+                >
+                  {aiError}
+                </Text>
+              ) : null}
+            </View>
+          ) : null}
         </View>
         <View style={styles.channelsHeading}>
           <Text style={[styles.fieldLabel, { color: colors.foreground }]}>
@@ -790,6 +941,12 @@ const styles = StyleSheet.create({
   bodyField: { gap: 7 },
   bodyFieldHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   bodyInput: { minHeight: 175, borderWidth: 1, borderRadius: 15, padding: 14, fontSize: 15, lineHeight: 24 },
+  refineStrip: { gap: 7, marginTop: 2 },
+  refineHeader: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  refineTitle: { fontSize: 12.5, fontWeight: '700', textAlign: 'right' },
+  refineChips: { flexDirection: 'row', flexWrap: 'wrap', gap: 7 },
+  refineChip: { minHeight: 36, justifyContent: 'center', borderWidth: 1, borderRadius: 10, paddingHorizontal: 11, paddingVertical: 6 },
+  refineChipLabel: { fontSize: 12.5, fontWeight: '700' },
   fieldLabel: { fontSize: 14, fontWeight: '800', textAlign: 'right', marginTop: 2 },
   optionHeading: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', marginTop: 2 },
   optionHint: { fontSize: 13, textAlign: 'right' },

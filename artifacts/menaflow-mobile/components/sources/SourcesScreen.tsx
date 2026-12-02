@@ -18,6 +18,7 @@ import {
   type WhatsAppSyncStatusResponse,
   postMetaConnect,
   postWhatsAppPairingCode,
+  reconfigureWhatsAppWebhook,
   saveWhatsAppGroupSelections,
   triggerWhatsAppSyncNow,
   updateWhatsAppSyncSettings,
@@ -26,12 +27,21 @@ import { hasEligibleSocialConnection } from "@workspace/api-zod";
 import { useWorkspace } from "@/context/WorkspaceContext";
 import { formatUserErrorMessage } from "@/lib/user-error-message";
 import {
+  orphanCleanupSentence,
+  type OrphanCleanupSummary,
+} from "@/lib/whatsapp-orphan-cleanup-copy";
+import {
   isSourceConnected,
   sourceDetail as sourceDetailFor,
   sourceStatus as sourceStatusFor,
 } from "@/lib/sources-status";
 import { deviceCountry, parseWhatsAppPhoneNumber } from "@/lib/whatsapp-phone";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  focusManager,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import * as WebBrowser from "expo-web-browser";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "@clerk/expo";
@@ -79,6 +89,7 @@ import {
   formatArabicGroupsCount,
   formatArabicGroupsGenitive,
   formatArabicMessagesCount,
+  formatArabicNumber,
 } from "@/lib/formatting";
 import { analyzeWhatsAppProductMessages } from "@/lib/product-catalog-api";
 import {
@@ -260,6 +271,7 @@ function SourcesContent({
     syncVideosEnabled: false,
   });
   const [syncingWhatsApp, setSyncingWhatsApp] = useState(false);
+  const [repairingWebhook, setRepairingWebhook] = useState(false);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
   const syncRequestInFlightRef = useRef(false);
   const [clientTrackedSyncs, setClientTrackedSyncs] = useState<
@@ -1234,6 +1246,42 @@ function SourcesContent({
     }
   };
 
+  const repairWhatsAppWebhook = async () => {
+    if (repairingWebhook) return;
+    setRepairingWebhook(true);
+    setSyncNotice(null);
+    try {
+      const result = (await reconfigureWhatsAppWebhook()) as {
+        reconfiguredAt?: string;
+        orphanCleanup?: OrphanCleanupSummary | null;
+      };
+      const cleanupDetail = orphanCleanupSentence(result.orphanCleanup, {
+        formatNumber: formatArabicNumber,
+      });
+      void queryClient.invalidateQueries({
+        queryKey: whatsappSyncStatusQueryKey,
+      });
+      showAppNotice({
+        title: "تم تحديث قناة استقبال واتساب",
+        message: cleanupDetail
+          ? `أُعيد تسجيل قناة استقبال الرسائل بنجاح. ${cleanupDetail}`
+          : "أُعيد تسجيل قناة استقبال الرسائل الفورية بنجاح.",
+        tone: "success",
+      });
+    } catch (error: unknown) {
+      showAppNotice({
+        title: "تعذّر إصلاح قناة الاستقبال",
+        message: formatUserErrorMessage(
+          error,
+          "تعذّرت إعادة تسجيل قناة استقبال رسائل واتساب حاليًا.",
+        ),
+        tone: "error",
+      });
+    } finally {
+      setRepairingWebhook(false);
+    }
+  };
+
   const updateSyncSetting = async (
     setting: WhatsAppSyncSettingKey,
     enabled: boolean,
@@ -1398,16 +1446,26 @@ function SourcesContent({
   useEffect(() => {
     if (!groupMessagesOpen || !activeGroupJid) return;
 
-    const refreshInterval = hasPendingGroupMedia ? 6000 : 30000;
-    const refreshTimer = setInterval(() => {
+    const silentReload = () =>
       void loadGroupMessages(activeGroupJid, 1, {
         silent: true,
         q: debouncedGroupSearch,
         filter: groupMessagesFilter,
         sender: groupMessagesSender,
       });
+
+    const refreshInterval = hasPendingGroupMedia ? 6000 : 30000;
+    const refreshTimer = setInterval(() => {
+      if (!focusManager.isFocused()) return;
+      silentReload();
     }, refreshInterval);
-    return () => clearInterval(refreshTimer);
+    const unsubscribeFocus = focusManager.subscribe((focused) => {
+      if (focused) silentReload();
+    });
+    return () => {
+      clearInterval(refreshTimer);
+      unsubscribeFocus();
+    };
   }, [
     activeGroupJid,
     debouncedGroupSearch,
@@ -2259,6 +2317,8 @@ function SourcesContent({
               void openGroupMessages(groupJid, groupName, initialFilter)
             }
             onRunSync={(groupJid) => void runWhatsAppSync(groupJid)}
+            onRepairWebhook={() => void repairWhatsAppWebhook()}
+            repairingWebhook={repairingWebhook}
           />
         ) : (
           <Panel style={styles.syncEmptyPanel}>
