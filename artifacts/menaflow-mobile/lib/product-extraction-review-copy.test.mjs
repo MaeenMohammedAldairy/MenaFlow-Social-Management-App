@@ -39,6 +39,10 @@ const contract = readFileSync(
 );
 const mobileClient = read("product-catalog-api.ts");
 const mobileScreen = read("../components/products/ProductCatalogScreen.tsx");
+const mobileCatalogTabs = read("../components/products/ProductCatalogTabs.tsx");
+const mobileQueueStrip = read(
+  "../components/products/ProductExtractionQueueStrip.tsx",
+);
 
 test("WhatsApp product entry opens the source groups instead of bulk AI extraction", () => {
   assert.match(mobileScreen, /اختيار رسائل واتساب/);
@@ -273,7 +277,7 @@ test("an unknown filter is rejected, not silently widened", () => {
 
 test("each slice asks the server for exactly its own rows", () => {
   const definitions = captured(
-    mobileScreen,
+    mobileCatalogTabs,
     /const extractionFilterDefinitions[\s\S]*?= (\[[\s\S]*?\n\];)/,
     "extractionFilterDefinitions",
   );
@@ -375,13 +379,13 @@ test("messages with nothing readable are counted and explained", () => {
     "the contract's queue counters must include noText",
   );
   assert.ok(mobileClient.includes("noText: 0,"));
-  assert.ok(mobileScreen.includes("counts.noText > 0"));
+  assert.ok(mobileQueueStrip.includes("counts.noText > 0"));
   assert.ok(
-    mobileScreen.includes("بلا نص مقروء"),
+    mobileQueueStrip.includes("بلا نص مقروء"),
     "the strip must say why nothing was extracted",
   );
   assert.ok(
-    mobileScreen.includes("اكتب وصف المنتج مع الصورة"),
+    mobileQueueStrip.includes("اكتب وصف المنتج مع الصورة"),
     "and what the merchant can do about it",
   );
   assert.ok(serverRoute.includes('eq(whatsappProductExtractionJobs.lastError, "PRODUCT_TEXT_REQUIRED")'));

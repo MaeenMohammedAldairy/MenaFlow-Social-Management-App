@@ -61,6 +61,8 @@ interface WhatsAppSyncStatusPanelProps {
     initialFilter?: "all" | "actionable",
   ) => void;
   onRunSync: (groupJid?: string) => void;
+  onRepairWebhook?: () => void;
+  repairingWebhook?: boolean;
 }
 
 const syncSettings = [
@@ -89,6 +91,8 @@ export function WhatsAppSyncStatusPanel({
   onRefresh,
   onOpenGroupMessages,
   onRunSync,
+  onRepairWebhook,
+  repairingWebhook = false,
 }: WhatsAppSyncStatusPanelProps) {
   const colors = useColors();
   const [settingsExpanded, setSettingsExpanded] = useState(false);
@@ -879,6 +883,43 @@ export function WhatsAppSyncStatusPanel({
                 >
                   القيمة الافتراضية 500، والحد الأقصى 10000 لكل مجموعة.
                 </Text>
+              </View>
+            ) : null}
+            {onRepairWebhook ? (
+              <View
+                style={[
+                  styles.settingRow,
+                  {
+                    borderTopWidth: StyleSheet.hairlineWidth,
+                    borderTopColor: colors.border,
+                    paddingTop: 12,
+                    marginTop: 4,
+                  },
+                ]}
+              >
+                <View style={styles.historyCopy}>
+                  <Text
+                    style={[styles.settingLabel, { color: colors.foreground }]}
+                  >
+                    إصلاح استقبال الرسائل الفورية
+                  </Text>
+                  <Text
+                    style={[
+                      styles.historyHint,
+                      { color: colors.mutedForeground },
+                    ]}
+                  >
+                    يعيد ربط قناة الاستقبال وينظّف الجلسات القديمة العالقة إذا توقّف وصول الرسائل الجديدة.
+                  </Text>
+                </View>
+                <ActionButton
+                  label={repairingWebhook ? "جارٍ الإصلاح…" : "إصلاح"}
+                  icon="refresh-cw"
+                  secondary
+                  compact
+                  disabled={repairingWebhook || syncing}
+                  onPress={onRepairWebhook}
+                />
               </View>
             ) : null}
           </View>
