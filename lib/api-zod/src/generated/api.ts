@@ -767,7 +767,8 @@ export const GetWhatsAppProductExtractionsResponse = zod.object({
   "limit": zod.number().int(),
   "offset": zod.number().int(),
   "nextOffset": zod.number().int().nullable().describe('Null when this page already held the last row')
-})
+}),
+  "workspaceCountry": zod.string().nullable().describe('Workspace country as an ISO 3166-1 alpha-2 code, or null when none is configured; used to explain country-derived currency suggestions.')
 })
 
 
@@ -2551,6 +2552,8 @@ export const listWhatsAppGroupMessagesResponseLimitMin = 1;
 
 export const listWhatsAppGroupMessagesResponseTotalCountMin = 0;
 
+export const listWhatsAppGroupMessagesResponseMessagesItemMediaGroupMemberCountMin = 1;
+
 export const listWhatsAppGroupMessagesResponseMessagesItemContentBundleMediaItemMediaIndexMin = 0;
 
 export const listWhatsAppGroupMessagesResponseMessagesItemContentBundleMediaItemSizeBytesMin = 0;
@@ -2579,12 +2582,14 @@ export const ListWhatsAppGroupMessagesResponse = zod.object({
   "remoteMessageId": zod.string(),
   "senderId": zod.string().nullish(),
   "senderName": zod.string().nullish(),
+  "fromMe": zod.boolean().describe('Whether this WhatsApp message was sent from the merchant\'s account.'),
   "messageType": zod.string(),
   "textBody": zod.string().nullish(),
   "caption": zod.string().nullish(),
   "mediaAvailable": zod.boolean(),
   "mediaGroupId": zod.string().nullish(),
   "mediaGroupSource": zod.union([zod.literal('protocol_association'),zod.literal('provider_album_container'),zod.literal(null)]).nullish(),
+  "mediaGroupMemberCount": zod.number().int().min(listWhatsAppGroupMessagesResponseMessagesItemMediaGroupMemberCountMin).nullable().describe('Number of confirmed messages in this album, scoped to the WhatsApp group; null when the message is not in a confirmed album.'),
   "contentBundleId": zod.string().nullish(),
   "extractionCoverage": zod.enum(['not_analyzed', 'current', 'changed', 'unknown']).optional().describe('Membership coverage of the latest successful analysis; unknown for legacy snapshots or conflicting albums.'),
   "extractionJobStatus": zod.union([zod.literal('processing'),zod.literal('pending'),zod.literal('waiting_media'),zod.literal('waiting_association'),zod.literal('failed'),zod.literal(null)]).nullish(),
@@ -2638,7 +2643,7 @@ export const ListWhatsAppGroupMessagesResponse = zod.object({
   "candidateMediaGroupId": zod.string().nullable(),
   "candidateText": zod.string().nullable(),
   "candidateMediaCount": zod.number().int().min(listWhatsAppGroupMessagesResponseMessagesItemAssociationSuggestionsItemCandidateMediaCountMin),
-  "reason": zod.string(),
+  "reason": zod.enum(['WHATSAPP_REPLY_REFERENCE', 'WHATSAPP_ALBUM_REFERENCE', 'WHATSAPP_UNAMBIGUOUS_PRODUCT_ALBUM', 'WHATSAPP_PRODUCT_NAME_REFERENCE', 'WHATSAPP_PRODUCT_CONTINUATION', 'WHATSAPP_MEDIA_FOLLOWS_PRODUCT_ANCHOR', 'WHATSAPP_MEDIA_SEQUENCE_REQUIRES_REVIEW', 'WHATSAPP_PRODUCT_NAME_REQUIRES_REVIEW', 'WHATSAPP_REPLY_REFERENCE_REQUIRES_REVIEW', 'SAME_GROUP_SENDER_AND_TIME_ONLY_REQUIRES_REVIEW']),
   "decision": zod.union([zod.literal('accepted'),zod.literal('rejected'),zod.literal(null)]).nullable()
 }).describe('A proposed link between an inbound message and a content bundle')).optional()
 }))

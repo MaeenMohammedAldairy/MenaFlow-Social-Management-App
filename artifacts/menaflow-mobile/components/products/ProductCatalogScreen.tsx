@@ -749,9 +749,7 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
     [extractionSuggestions],
   );
   const extractionQueue = extractionPages[0]?.pendingJobs;
-  const extractionWorkspaceCountry = (
-    extractionPages[0] as { workspaceCountry?: string | null } | undefined
-  )?.workspaceCountry;
+  const extractionWorkspaceCountry = extractionPages[0]?.workspaceCountry;
   const needsWorkspaceCountryForCurrency =
     extractionPages.length > 0 &&
     extractionWorkspaceCountry === null &&

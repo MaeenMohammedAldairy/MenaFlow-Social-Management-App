@@ -4610,6 +4610,17 @@ components:
           minimum: 0
         reason:
           type: string
+          enum:
+            - WHATSAPP_REPLY_REFERENCE
+            - WHATSAPP_ALBUM_REFERENCE
+            - WHATSAPP_UNAMBIGUOUS_PRODUCT_ALBUM
+            - WHATSAPP_PRODUCT_NAME_REFERENCE
+            - WHATSAPP_PRODUCT_CONTINUATION
+            - WHATSAPP_MEDIA_FOLLOWS_PRODUCT_ANCHOR
+            - WHATSAPP_MEDIA_SEQUENCE_REQUIRES_REVIEW
+            - WHATSAPP_PRODUCT_NAME_REQUIRES_REVIEW
+            - WHATSAPP_REPLY_REFERENCE_REQUIRES_REVIEW
+            - SAME_GROUP_SENDER_AND_TIME_ONLY_REQUIRES_REVIEW
         decision:
           type: string
           enum: [accepted, rejected]
@@ -4619,8 +4630,10 @@ components:
       required:
         - id
         - remoteMessageId
+        - fromMe
         - messageType
         - mediaAvailable
+        - mediaGroupMemberCount
         - media
       properties:
         id:
@@ -4633,6 +4646,9 @@ components:
         senderName:
           type: string
           nullable: true
+        fromMe:
+          type: boolean
+          description: Whether this WhatsApp message was sent from the merchant's account.
         messageType:
           type: string
         textBody:
@@ -4650,6 +4666,11 @@ components:
           type: string
           enum: [protocol_association, provider_album_container]
           nullable: true
+        mediaGroupMemberCount:
+          type: integer
+          minimum: 1
+          nullable: true
+          description: Number of confirmed messages in this album, scoped to the WhatsApp group; null when the message is not in a confirmed album.
         contentBundleId:
           type: string
           nullable: true
@@ -7222,7 +7243,11 @@ components:
           $ref: "#/components/schemas/ProductExtractionSuggestionCounts"
         pagination:
           $ref: "#/components/schemas/ProductExtractionPagination"
-      required: [suggestions, pendingJobs, suggestionCounts, pagination]
+        workspaceCountry:
+          type: string
+          nullable: true
+          description: Workspace country as an ISO 3166-1 alpha-2 code, or null when none is configured; used to explain country-derived currency suggestions.
+      required: [suggestions, pendingJobs, suggestionCounts, pagination, workspaceCountry]
     ExtractWhatsAppProductsInput:
       type: object
       properties:

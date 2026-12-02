@@ -93,6 +93,7 @@ import {
   formatArabicNumber,
 } from "@/lib/formatting";
 import { analyzeWhatsAppProductMessages } from "@/lib/product-catalog-api";
+import { WhatsAppExtractionBatchError } from "@/lib/whatsapp-extraction-batches";
 import {
   CountryPickerModal,
   DisconnectConfirmModal,
@@ -1658,6 +1659,39 @@ function SourcesContent({
         },
       });
     } catch (error: unknown) {
+      if (error instanceof WhatsAppExtractionBatchError) {
+        const partialResult = error.partialResult;
+        if (activeGroupJid && session === groupMessagesSessionRef.current) {
+          void loadGroupMessages(activeGroupJid, 1, { silent: true });
+        }
+        void queryClient.invalidateQueries({
+          queryKey: whatsappSyncStatusQueryKey,
+        });
+        const errorCopy = formatUserErrorMessage(
+          error.originalError,
+          "تعذّر إكمال بقية الدفعات.",
+        );
+        showGroupMessagesFeedback(session, {
+          title: "تمت معالجة جزء من الدفعة",
+          message: `${
+            partialResult.queuedMessages > 0
+              ? `أُضيفت ${formatArabicMessagesCount(partialResult.queuedMessages)} قبل التوقف.`
+              : "اكتملت بعض الدفعات قبل التوقف."
+          } ${errorCopy}`,
+          tone: "warning",
+          actionLabel: "عرض في المنتجات",
+          onAction: () => {
+            const sourceIds = partialResult.groupSourceMessageIds;
+            if (sourceIds?.length) {
+              openProductsForMessage(sourceIds[0], sourceIds);
+            } else {
+              closeGroupMessages();
+              router.push({ pathname: "/(tabs)/products", params: { tab: "extractions" } });
+            }
+          },
+        });
+        return;
+      }
       showGroupMessagesFeedback(session, {
         title: "تعذّرت الإضافة الجماعية",
         message: formatUserErrorMessage(
