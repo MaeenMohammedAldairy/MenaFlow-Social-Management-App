@@ -42,3 +42,76 @@ export function productReviewSummary(suggestion: Suggestion, amount: string | nu
       : requiresReview ? "مراجعة الاقتراح" : "عرض التفاصيل",
   };
 }
+
+export type ReviewQueueSuggestion = {
+  classification: string;
+  status: string;
+  sourceMediaPreviewsComplete?: boolean;
+  mediaState?: string | null;
+  extractedData: {
+    name: string | null;
+    price: string | null;
+    currency: string | null;
+    availability?: string | null;
+    priceStatus?: string | null;
+    priceOptions?: unknown;
+  };
+  sources?: ReadonlyArray<{
+    mediaPreviews?: ReadonlyArray<unknown>;
+  }>;
+};
+
+/**
+ * The exact condition the expanded card uses to offer "اعتماد سريع في الكتالوج".
+ * Keep this the single source of truth for both the card and the queue summary.
+ */
+export function canQuickApproveProductSuggestion(
+  suggestion: ReviewQueueSuggestion,
+): boolean {
+  return (
+    suggestion.classification === "product" &&
+    suggestion.status === "review" &&
+    !extractionRequiresEditor(suggestion) &&
+    suggestion.sourceMediaPreviewsComplete === true &&
+    Boolean(suggestion.extractedData.name?.trim())
+  );
+}
+
+/**
+ * A stricter subset for the one-tap queue action. Quick approval may legitimately
+ * leave an unknown availability or an empty price for the merchant to finish
+ * later, but a row advertised as "ready for bulk approval" must not: it should
+ * describe a complete catalog product, with a grounded single price, a currency,
+ * an availability answer, and at least one source photo/video that can be
+ * attached. An ambiguous or unquoted price stays a human decision.
+ */
+export function canBulkApproveProductSuggestion(
+  suggestion: ReviewQueueSuggestion,
+): boolean {
+  if (!canQuickApproveProductSuggestion(suggestion)) return false;
+  const { price, currency, availability, priceStatus, priceOptions } =
+    suggestion.extractedData;
+  const hasMedia = (suggestion.sources ?? []).some(
+    (source) => (source.mediaPreviews?.length ?? 0) > 0,
+  );
+  const hasSeveralPrices = Array.isArray(priceOptions) && priceOptions.length > 1;
+  const mediaWasRead =
+    !suggestion.mediaState ||
+    suggestion.mediaState === "included" ||
+    suggestion.mediaState === "not_applicable";
+  return (
+    Boolean(price?.trim()) &&
+    Boolean(currency?.trim()) &&
+    priceStatus === "confirmed" &&
+    !hasSeveralPrices &&
+    Boolean(availability && availability !== "unknown") &&
+    hasMedia &&
+    mediaWasRead
+  );
+}
+
+export function bulkApprovableProductSuggestions<T extends ReviewQueueSuggestion>(
+  suggestions: readonly T[],
+): T[] {
+  return suggestions.filter(canBulkApproveProductSuggestion);
+}

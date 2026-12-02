@@ -77,6 +77,7 @@ import { markSetupCompleted } from "@/lib/setup-reminders";
 import { useStudio } from "@/context/StudioContext";
 import {
   router,
+  useIsFocused,
   useLocalSearchParams,
   type Href,
 } from "expo-router";
@@ -220,6 +221,7 @@ function SourcesContent({
   const colors = useColors();
   const { width } = useWindowDimensions();
   const compactLayout = width < 560;
+  const isFocused = useIsFocused();
   const queryClient = useQueryClient();
   const connectionsQueryKey = [
     ...getGetSocialConnectionsQueryKey(),
@@ -392,7 +394,7 @@ function SourcesContent({
   const connectionsQuery = useQuery({
     queryKey: connectionsQueryKey,
     queryFn: getSocialConnections,
-    enabled: scopeReady,
+    enabled: isFocused && scopeReady,
     staleTime: 30_000,
     refetchInterval: (query) =>
       query.state.data?.whatsapp?.connectionState === "connecting"
@@ -433,7 +435,7 @@ function SourcesContent({
   const onboardingQuery = useQuery({
     queryKey: getOnboardingStatusQueryKey(userId),
     queryFn: () => getOnboardingStatus({ timeoutMs: 20000 }),
-    enabled: Boolean(userId),
+    enabled: isFocused && Boolean(userId),
     retry: false,
   });
   const inOnboarding = includeWhatsApp && onboardingQuery.data?.completed === false;
@@ -474,7 +476,7 @@ function SourcesContent({
     // Selections gate the sync panel ("sync now" stays disabled without
     // them), so keep them fresh whenever a WhatsApp connection exists —
     // not only while the setup sheet happens to be open.
-    enabled: scopeReady && Boolean(connections?.whatsapp),
+    enabled: isFocused && scopeReady && Boolean(connections?.whatsapp),
     retry: false,
   });
   const groupsQuery = useQuery({
@@ -488,6 +490,7 @@ function SourcesContent({
       }
     },
     enabled:
+      isFocused &&
       whatsappSetupOpen &&
       groupsFetchEnabled &&
       scopeReady &&
@@ -554,7 +557,7 @@ function SourcesContent({
     setRefreshing(true);
     try {
       const result = await connectionsQuery.refetch();
-      if (result.data?.whatsapp) {
+      if (isFocused && result.data?.whatsapp) {
         await syncStatusQuery.refetch();
       }
       if (result.isError) {
@@ -1004,7 +1007,7 @@ function SourcesContent({
   const syncStatusQuery = useQuery({
     queryKey: whatsappSyncStatusQueryKey,
     queryFn: getWhatsAppSyncStatus,
-    enabled: scopeReady && Boolean(connections?.whatsapp),
+    enabled: isFocused && scopeReady && Boolean(connections?.whatsapp),
     retry: false,
     staleTime: 30_000,
     refetchOnWindowFocus: false,
@@ -1076,7 +1079,7 @@ function SourcesContent({
     setRefreshing(true);
     try {
       await connectionsQuery.refetch();
-      if (connections?.whatsapp) {
+      if (isFocused && connections?.whatsapp) {
         await syncStatusQuery.refetch();
       }
     } finally {
@@ -1531,6 +1534,12 @@ function SourcesContent({
     setGroupMessagesLoadingMore(false);
     setGroupMessagesSilentRefreshing(false);
     setGroupMessagesNotice(null);
+    setGroupMessagesError("");
+    setAssociationDecisionPending(null);
+    setAssociationError("");
+    setGroupMessagesData(null);
+    setLoadedGroupMessages([]);
+    setGroupMessagesPage(1);
     setGroupMessagesOpen(false);
   };
 

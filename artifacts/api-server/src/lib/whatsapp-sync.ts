@@ -35,6 +35,7 @@ import {
   isEmptyWhatsAppAlbumContainer,
   resolveInitialExtractionNextRunAt,
   resolveProductBundleSettleMs,
+  resolveWhatsAppAlbumSettleMs,
 } from "./whatsapp-product-bundle-settle.ts";
 
 import {
@@ -954,13 +955,17 @@ async function persistImportedMessage(
       const hasMedia = Boolean(effectiveRow.mediaAvailable);
       if (hasText || hasMedia) {
         const now = new Date();
+        const isAlbumMember = Boolean(effectiveRow.mediaGroupId) &&
+          isConfirmedWhatsAppMediaGroupSource(effectiveRow.mediaGroupSource);
         const nextRunAt = resolveInitialExtractionNextRunAt({
           intent: "automatic",
           now,
           messageTimestamp: effectiveRow.messageTimestamp,
           hasText,
           mediaAvailable: hasMedia,
+          isAlbumMember,
           settleMs: resolveProductBundleSettleMs(),
+          albumSettleMs: resolveWhatsAppAlbumSettleMs(),
         });
         const jobId = createHash("sha256")
           .update(`whatsapp-product:${workspaceId}:${saved.id}`)

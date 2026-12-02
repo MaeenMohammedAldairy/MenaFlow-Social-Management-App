@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Pressable,
@@ -30,6 +30,7 @@ import {
   formatArabicRelativeTime,
   normalizeArabicDigits,
 } from "@/lib/formatting";
+import { whatsappSyncGroupPage } from "@/lib/whatsapp-sync-group-page";
 
 export type WhatsAppSyncSettingKey =
   | "autoSyncEnabled"
@@ -96,6 +97,11 @@ export function WhatsAppSyncStatusPanel({
 }: WhatsAppSyncStatusPanelProps) {
   const colors = useColors();
   const [settingsExpanded, setSettingsExpanded] = useState(false);
+  const [groupPageIndex, setGroupPageIndex] = useState(0);
+  const groupPage = whatsappSyncGroupPage(groups, groupPageIndex);
+  useEffect(() => {
+    if (groupPage.page !== groupPageIndex) setGroupPageIndex(groupPage.page);
+  }, [groupPage.page, groupPageIndex]);
 
   const savedMessageCount = groups.reduce(
     (total, group) => total + group.savedMessageCount,
@@ -471,7 +477,7 @@ export function WhatsAppSyncStatusPanel({
           </View>
         ) : (
           <View style={styles.groupList}>
-            {groups.map((group) => {
+            {groupPage.items.map((group) => {
               const groupName = group.groupName || group.groupJid;
               const isRunning = group.status === "running";
               const isFailed = group.status === "failed";
@@ -767,6 +773,63 @@ export function WhatsAppSyncStatusPanel({
             })}
           </View>
         )}
+        {groupPage.pageCount > 1 ? (
+          <View style={styles.groupPagination}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="عرض المجموعات السابقة"
+              disabled={groupPage.page === 0}
+              onPress={() => setGroupPageIndex((page) => Math.max(0, page - 1))}
+              style={({ pressed }) => [
+                styles.groupPaginationButton,
+                {
+                  backgroundColor: colors.background,
+                  borderColor: colors.controlBorder,
+                  opacity: groupPage.page === 0 ? 0.45 : pressed ? 0.82 : 1,
+                },
+              ]}
+            >
+              <Icon name="chevron-right" size={15} color={colors.primary} />
+              <Text style={[styles.groupPaginationButtonText, { color: colors.primary }]}>
+                السابق
+              </Text>
+            </Pressable>
+            <Text
+              accessibilityRole="text"
+              style={[styles.groupPaginationLabel, { color: colors.mutedForeground }]}
+            >
+              {`${formatArabicNumber(groupPage.startIndex + 1)}–${formatArabicNumber(groupPage.endIndex)} من ${formatArabicNumber(groups.length)}`}
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="عرض المجموعات التالية"
+              disabled={groupPage.page >= groupPage.pageCount - 1}
+              onPress={() =>
+                setGroupPageIndex((page) =>
+                  Math.min(groupPage.pageCount - 1, page + 1),
+                )
+              }
+              style={({ pressed }) => [
+                styles.groupPaginationButton,
+                {
+                  backgroundColor: colors.background,
+                  borderColor: colors.controlBorder,
+                  opacity:
+                    groupPage.page >= groupPage.pageCount - 1
+                      ? 0.45
+                      : pressed
+                        ? 0.82
+                        : 1,
+                },
+              ]}
+            >
+              <Text style={[styles.groupPaginationButtonText, { color: colors.primary }]}>
+                التالي
+              </Text>
+              <Icon name="chevron-left" size={15} color={colors.primary} />
+            </Pressable>
+          </View>
+        ) : null}
       </Panel>
 
       {/* Collapsible Import Settings tucked neatly BELOW groups with RTL-safe AppSwitch */}
@@ -1072,6 +1135,33 @@ const styles = StyleSheet.create({
   },
   groupList: {
     gap: 10,
+  },
+  groupPagination: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+    marginTop: 4,
+  },
+  groupPaginationButton: {
+    minHeight: 40,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 2,
+    paddingHorizontal: 8,
+    borderWidth: 1,
+    borderRadius: 10,
+  },
+  groupPaginationButtonText: {
+    fontSize: 12,
+    fontWeight: "700",
+  },
+  groupPaginationLabel: {
+    flex: 1,
+    fontSize: 11.5,
+    fontWeight: "600",
+    textAlign: "center",
   },
   groupCard: {
     borderWidth: 1,

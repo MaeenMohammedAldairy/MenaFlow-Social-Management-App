@@ -46,8 +46,10 @@ import {
 import { queueEligibilityPolicy } from "./product-extraction-queue-eligibility.ts";
 import {
   isEmptyWhatsAppAlbumContainer,
+  resolveAlbumArrivalQuietGate,
   resolveInitialExtractionNextRunAt,
   resolveProductBundleSettleMs,
+  resolveWhatsAppAlbumSettleMs,
 } from "./whatsapp-product-bundle-settle.ts";
 import {
   expandFoldedAlbumCandidates,
@@ -567,10 +569,13 @@ export async function queueUnprocessedWhatsAppProductMessages(
   if (resettable.length > 0) await resetFailedWhatsAppMedia(workspaceId, resettable);
   const now = new Date();
   const settleMs = resolveProductBundleSettleMs();
+  const albumSettleMs = resolveWhatsAppAlbumSettleMs();
   const inserted = await db
     .insert(whatsappProductExtractionJobs)
     .values(eligibleMessages.map((message) => {
       const hasText = Boolean(message.textBody?.trim() || message.caption?.trim());
+      const isAlbumMember = Boolean(message.mediaGroupId) &&
+        isConfirmedWhatsAppMediaGroupSource(message.mediaGroupSource);
       return {
         id: extractionJobId(workspaceId, message.id),
         ownerId: message.ownerId,
@@ -587,7 +592,9 @@ export async function queueUnprocessedWhatsAppProductMessages(
           messageTimestamp: message.messageTimestamp,
           hasText,
           mediaAvailable: Boolean(message.mediaAvailable),
+          isAlbumMember,
           settleMs,
+          albumSettleMs,
         }),
         createdAt: now,
         updatedAt: now,
@@ -1275,6 +1282,52 @@ export async function processProductExtractionJob(
   // A new member may be a photo whose download is still pending. Do not call
   // it unreadable or complete the request before the media gate can park it.
   const groupGrew = uncoveredMessages.length > 0 && coverage.suggestions.length > 0;
+  // Album siblings arrive as separate webhooks, often several seconds apart.
+  // The first captioned photo is not a complete offer: wait until the album has
+  // been quiet for a short window, even when its expected count is unknown.
+  const isConfirmedAlbum = sourceMessages.some((item) =>
+    Boolean(item.mediaGroupId) &&
+    isConfirmedWhatsAppMediaGroupSource(item.mediaGroupSource)
+  );
+  const jobCreatedAt = job.createdAt instanceof Date
+    ? job.createdAt
+    : new Date(job.createdAt);
+  const latestAlbumActivity = sourceMessages.reduce(
+    (latest, item) => {
+      const createdAt = item.createdAt instanceof Date
+        ? item.createdAt
+        : new Date(item.createdAt);
+      return createdAt > latest ? createdAt : latest;
+    },
+    jobCreatedAt,
+  );
+  const latestAlbumActivityAt = Number.isFinite(latestAlbumActivity.getTime())
+    ? latestAlbumActivity
+    : new Date();
+  const albumQuietGate = resolveAlbumArrivalQuietGate({
+    isAlbum: isConfirmedAlbum,
+    latestActivityAt: latestAlbumActivityAt,
+    quietMs: resolveWhatsAppAlbumSettleMs(),
+  });
+  if (albumQuietGate.action === "wait") {
+    await updateJob(job, {
+      status: "waiting_media",
+      stage: "media",
+      reasonCode: "WAITING_MEDIA",
+      lastError: albumQuietGate.reason,
+      nextRunAt: albumQuietGate.nextRunAt,
+      attempts: sql`greatest(${whatsappProductExtractionJobs.attempts} - 1, 0)`,
+      event: {
+        event: "EXTRACTION_WAITING_MEDIA",
+        context: {
+          albumSettling: true,
+          latestAlbumActivityAt: latestAlbumActivityAt.toISOString(),
+          nextRunAt: albumQuietGate.nextRunAt.toISOString(),
+        },
+      },
+    });
+    return;
+  }
   // Provider albums may arrive over several webhooks. Do not extract the first
   // visible member as if it were the whole album when the provider declared a
   // larger count; park the explicit request until its media rows arrive.
