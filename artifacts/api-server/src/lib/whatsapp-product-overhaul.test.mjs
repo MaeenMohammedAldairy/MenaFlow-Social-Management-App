@@ -19,6 +19,7 @@ import {
 import { currencyCodeFromEvidence } from "./product-currency-resolution.ts";
 import {
   distinctCurrencyFamilies,
+  findPriceMentions,
   resolveExtractedPrice,
 } from "./product-price-parsing.ts";
 import {
@@ -552,4 +553,338 @@ test("resolveExtractedPrice captures all distinct advertised prices with Arabic 
   assert.equal(parsed.status, "ambiguous");
   assert.equal(parsed.options?.length, 2);
   assert.ok(parsed.options?.[1]?.context.includes("2100"));
+});
+
+test("colloquial redundant thousands («65000 الف ريال») does not multiply by 1000 and next-line SKU («1552») is not a price option", () => {
+  const text = [
+    "مشاية رياضية متعددة الوظائف",
+    "*السعر فقط 65000 الف ريال*",
+    "*السعر فقط للجنوب195000 الف ريال*",
+  ].join("\n");
+
+  const mentions = findPriceMentions(`${text}\n1552`);
+  assert.deepEqual(
+    mentions.map((m) => ({ value: m.value, neighbourhood: m.neighbourhood })),
+    [
+      { value: "65000", neighbourhood: "ريال" },
+      { value: "195000", neighbourhood: "ريال" },
+    ],
+  );
+  // Genuine short thousands («25 ألف») still scale normally.
+  assert.deepEqual(
+    findPriceMentions("السعر 25 ألف ريال").map((m) => ({
+      value: m.value,
+      neighbourhood: m.neighbourhood,
+    })),
+    [{ value: "25000", neighbourhood: "ريال" }],
+  );
+
+  // Even if the model echoes an over-multiplied «65000000» for «65000 الف»,
+  // normalization recovers «65000» instead of storing 65 million.
+  const normalized = normalizeProductExtractionResponse(
+    JSON.stringify({
+      visibleText: "1552",
+      nonProductMessageIds: [],
+      products: [
+        {
+          sourceMessageIds: ["1", "2"],
+          data: {
+            name: "مشاية رياضية متعددة الوظائف",
+            sku: "1552",
+            aliases: ["مشاية رياضية"],
+            description: text,
+            price: "65000000",
+            currency: null,
+            availability: null,
+            features: [],
+            specifications: [],
+            accessories: [],
+          },
+          evidence: {
+            name: "مشاية رياضية متعددة الوظائف",
+            sku: "1552",
+            aliases: "مشاية رياضية",
+            description: text,
+            price: "65000 الف",
+            currency: "ريال",
+            availability: null,
+          },
+          confidence: {
+            name: 0.95,
+            sku: 0.9,
+            aliases: 0.85,
+            description: 0.95,
+            price: 0.8,
+            currency: 0.7,
+            availability: 1,
+          },
+        },
+      ],
+    }),
+    [
+      { id: "1", groupId: "g1", text: "وصل وصل" },
+      { id: "2", groupId: "g1", text },
+    ],
+    { workspaceCountry: "YE", imageSourceIds: ["1"] },
+  );
+
+  const product = normalized.candidates[0];
+  assert.equal(product.data.price, "65000");
+  assert.equal(product.data.currency, "YER");
+  assert.equal(product.data.sku, "1552");
+  assert.deepEqual(
+    product.data.priceOptions?.map((o) => o.price),
+    ["65000", "195000"],
+  );
+});
+
+test("camera watermark «OnePlus 12» after a SAR price never becomes a fake price option", () => {
+  // Same-line and newline cases both keep only 499 SAR.
+  assert.deepEqual(
+    findPriceMentions("نووووت 20 الترا السعر 499 ريال سعودي OnePlus 12 محفوظ تيليكوم").map(
+      (m) => ({ value: m.value, neighbourhood: m.neighbourhood }),
+    ),
+    [{ value: "499", neighbourhood: "ريال سعودي" }],
+  );
+  // Legitimate leading currencies still parse cleanly.
+  assert.deepEqual(
+    findPriceMentions("السعر بالريال السعودي: 125\nريال يمني 4500").map((m) => ({
+      value: m.value,
+      neighbourhood: m.neighbourhood,
+    })),
+    [
+      { value: "125", neighbourhood: "ريال السعودي" },
+      { value: "4500", neighbourhood: "ريال يمني" },
+    ],
+  );
+
+  const normalized = normalizeProductExtractionResponse(
+    JSON.stringify({
+      visibleText: "OnePlus 12 محفوظ تيليكوم",
+      nonProductMessageIds: [],
+      products: [
+        {
+          sourceMessageIds: ["1"],
+          data: {
+            name: "نووووت 20 الترا",
+            sku: null,
+            aliases: ["نوت 20 الترا"],
+            description: "نووووت 20 الترا السعر 499 ريال سعودي",
+            price: "499",
+            currency: "SAR",
+            availability: null,
+            features: [],
+            specifications: [],
+            accessories: [],
+          },
+          evidence: {
+            name: "نووووت 20 الترا",
+            sku: null,
+            aliases: "نووووت 20 الترا",
+            description: "نووووت 20 الترا السعر 499 ريال سعودي",
+            price: "499 ريال سعودي",
+            currency: "ريال سعودي",
+            availability: null,
+          },
+          confidence: {
+            name: 0.95,
+            sku: 0,
+            aliases: 0.9,
+            description: 0.9,
+            price: 0.95,
+            currency: 0.95,
+            availability: 0,
+          },
+        },
+      ],
+    }),
+    [{ id: "1", groupId: "g1", text: "نووووت 20 الترا السعر 499 ريال سعودي" }],
+    { workspaceCountry: "YE", imageSourceIds: ["1"] },
+  );
+
+  const product = normalized.candidates[0];
+  assert.equal(product.data.price, "499");
+  assert.equal(product.data.currency, "SAR");
+  assert.equal(product.data.priceStatus, "confirmed");
+  assert.equal(product.data.priceOptions, undefined);
+});
+
+test("dot-grouped thousands price («4.500») is preserved instead of nulled and multi-line currency evidence stays per line", () => {
+  const jeansText = [
+    "بديل الجنز العسكري",
+    "السعر عرطة ب 4.500 ريال",
+    "بالجديد فقط ب13.500",
+    "فقط 32 ريال سعودي",
+  ].join("\n");
+
+  const normalized = normalizeProductExtractionResponse(
+    JSON.stringify({
+      visibleText: "بديل الجنز العسكري 29 الى 36",
+      nonProductMessageIds: [],
+      products: [
+        {
+          sourceMessageIds: ["1"],
+          data: {
+            name: "بديل الجنز العسكري",
+            sku: null,
+            aliases: ["بنطلون بديل الجنز"],
+            description: jeansText,
+            price: "4.500",
+            currency: null,
+            availability: null,
+            features: [],
+            specifications: [],
+            accessories: [],
+          },
+          evidence: {
+            name: "بديل الجنز العسكري",
+            sku: null,
+            aliases: "بديل الجنز العسكري",
+            description: jeansText,
+            price: "4.500",
+            currency: "ريال",
+            availability: null,
+          },
+          confidence: {
+            name: 0.95,
+            sku: 0,
+            aliases: 0.85,
+            description: 0.9,
+            price: 0.9,
+            currency: 0.8,
+            availability: 0,
+          },
+        },
+      ],
+    }),
+    [{ id: "1", groupId: "g1", text: jeansText }],
+    { workspaceCountry: "YE", imageSourceIds: ["1"] },
+  );
+
+  const product = normalized.candidates[0];
+  assert.equal(product.data.price, "4500");
+  assert.equal(product.data.currency, "YER");
+  assert.equal(product.data.priceStatus, "ambiguous");
+  assert.deepEqual(
+    product.data.priceOptions?.map((o) => ({
+      price: o.price,
+      currencyEvidence: o.currencyEvidence,
+    })),
+    [
+      { price: "4500", currencyEvidence: "ريال" },
+      { price: "13500", currencyEvidence: null },
+      { price: "32", currencyEvidence: "ريال سعودي" },
+    ],
+  );
+
+  // Multi-line YER + SAR prices keep clean per-line currencyEvidence.
+  assert.deepEqual(
+    findPriceMentions("💰 السعر : 17,500 ريال\n💸 فقط : 125 ريال سعودي").map((m) => ({
+      value: m.value,
+      neighbourhood: m.neighbourhood,
+    })),
+    [
+      { value: "17500", neighbourhood: "ريال" },
+      { value: "125", neighbourhood: "ريال سعودي" },
+    ],
+  );
+});
+
+test("split evidence.price + evidence.currency confirms a lone grounded price while preserving unquoted/ambiguous guards", () => {
+  const sourceText =
+    "*اله تمارين رياضيه متعدده الاستخدام*\nقل وداعا لتلك السعرات الحرارية الزائدة\n*السعر فقط 1500 ريال*";
+
+  // Direct resolver: split digits + currency confirms when family agrees.
+  const splitConfirmed = resolveExtractedPrice({
+    claimed: "1500",
+    evidenceQuote: "1500",
+    currencyQuote: "ريال",
+    sourceText,
+  });
+  assert.equal(splitConfirmed.price, "1500");
+  assert.equal(splitConfirmed.status, "confirmed");
+
+  // Guard 1: bare digits without currencyQuote still stay unquoted.
+  const withoutCurrency = resolveExtractedPrice({
+    claimed: "1500",
+    evidenceQuote: "1500",
+    sourceText,
+  });
+  assert.equal(withoutCurrency.status, "unquoted");
+
+  // Guard 2: mismatched currency family stays unquoted.
+  const wrongCurrency = resolveExtractedPrice({
+    claimed: "1500",
+    evidenceQuote: "1500",
+    currencyQuote: "دولار",
+    sourceText,
+  });
+  assert.equal(wrongCurrency.status, "unquoted");
+
+  // Guard 3: multiple advertised prices still resolve as ambiguous.
+  const multiPrice = resolveExtractedPrice({
+    claimed: "1500",
+    evidenceQuote: "1500",
+    currencyQuote: "ريال",
+    sourceText: "*السعر فقط 1500 ريال* بدلاً من 2000 ريال",
+  });
+  assert.equal(multiPrice.status, "ambiguous");
+
+  // Full normalizeProductExtractionResponse replay of live extraction 7acedf6e.
+  const normalized = normalizeProductExtractionResponse(
+    JSON.stringify({
+      nonProductMessageIds: [],
+      products: [
+        {
+          sourceMessageIds: ["1"],
+          data: {
+            name: "اله تمارين رياضيه متعدده الاستخدام",
+            sku: null,
+            aliases: ["اله تمارين رياضيه"],
+            description: "قل وداعا لتلك السعرات الحرارية الزائدة",
+            price: "1500",
+            currency: null,
+            availability: null,
+            features: [],
+            specifications: [],
+            accessories: [],
+          },
+          evidence: {
+            name: "اله تمارين رياضيه متعدده الاستخدام",
+            sku: null,
+            aliases: "اله تمارين رياضيه",
+            description: "قل وداعا لتلك السعرات الحرارية الزائدة",
+            price: "1500",
+            currency: "ريال",
+            availability: null,
+          },
+          confidence: {
+            name: 0.95,
+            sku: 1,
+            aliases: 0.9,
+            description: 0.95,
+            price: 0.95,
+            currency: 0.9,
+            availability: 1,
+          },
+        },
+      ],
+    }),
+    [{ id: "1", groupId: "g1", text: sourceText }],
+    { workspaceCountry: "YE" },
+  );
+  assert.equal(normalized.candidates[0].data.price, "1500");
+  assert.equal(normalized.candidates[0].data.currency, "YER");
+  assert.equal(normalized.candidates[0].data.priceStatus, "confirmed");
+
+  // Quantity vs price isolation: «كميه 700 حبه من 700 ريال» resolves 700 ريال cleanly.
+  const qtyText = "فساتين بناتي محلي بيبي وصغير \nكميه 700 حبه من 700 ريال";
+  const qtyResolved = resolveExtractedPrice({
+    claimed: "700",
+    evidenceQuote: "700",
+    currencyQuote: "ريال",
+    sourceText: qtyText,
+  });
+  assert.equal(qtyResolved.price, "700");
+  assert.equal(qtyResolved.status, "confirmed");
 });

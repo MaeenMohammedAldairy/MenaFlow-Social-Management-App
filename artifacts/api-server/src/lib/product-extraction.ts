@@ -17,7 +17,7 @@ import {
 } from "./product-currency-resolution.ts";
 import {
   distinctCurrencyFamilies,
-  normalizePriceText,
+  normalizePriceTextPreservingLines,
   resolveExtractedPrice,
   type PriceOption,
   type PriceStatus,
@@ -301,7 +301,7 @@ export function normalizeProductExtractionResponse(
   // evidence as a message: a value has to appear in it literally or it is
   // dropped. It never replaces the messages — both corpora count.
   const visibleText = typeof root.visibleText === "string"
-    ? normalizePriceText(root.visibleText)
+    ? normalizePriceTextPreservingLines(root.visibleText)
     : "";
   const imageIds = new Set(context.imageSourceIds ?? []);
 
@@ -421,8 +421,13 @@ export function normalizeProductExtractionResponse(
     // gap; a live measurement found 0 of 12 product rows carrying a price while
     // 8 messages in the same workspace named one.
     const price = resolveExtractedPrice({
-      claimed: parsedPrice,
+      // Fall back to `rawPrice` when `parsedPrice` rejects grouped thousands
+      // like «4.500» or scaled phrasing like «25 ألف» so `resolveExtractedPrice`
+      // can normalize them via `toDecimal` / `findPriceMentions` instead of
+      // dropping a grounded price to `null`.
+      claimed: parsedPrice ?? rawPrice,
       evidenceQuote: evidence.price,
+      currencyQuote: evidence.currency,
       sourceText,
     });
     const priceAmbiguous = price.status === "ambiguous";
@@ -868,7 +873,7 @@ export async function extractWhatsAppProductCandidates(
     "لا تخترع أو تستنتج اسم المنتج أو وصفاً أو رقماً أو سعراً أو عملة أو توفرًا. استخرج SKU حرفياً فقط إذا ورد، وإلا اتركه null ليولّد النظام رمزاً تلقائياً. استخدم null عند غياب المعلومة. availability لا تكون إلا in_stock أو out_of_stock أو preorder عند تصريح المصدر بها.",
     "اكتب currency برمز ISO-4217 مكوّن من 3 أحرف لاتينية كبيرة فقط (مثل YER أو SAR أو USD أو AED) عندما يصرّح المصدر بالعملة أو جنسيتها، وضع النص الحرفي للعملة في evidence.currency (مثل «ريال يمني» أو «ريال سعودي» أو «ريال»). إذا وردت كلمة «ريال» وحدها دون جنسية فاترك currency null وضع «ريال» في evidence.currency ليحسمها النظام حسب دولة المتجر.",
     "اربط كل رقم بوحدته المصرح بها فقط؛ لا تخلط سعة الملليلتر مع الواط ولا تستنتج وزنًا أو ضمانًا من رقم بلا وحدة واضحة.",
-    "اكتب price رقماً عشرياً بعد حساب كل ما يضاعف العدد: «25 ألف» = 25000، «20 الف» = 20000، «1.500» و«1,500» = 1500، «30$» = 30. لا تغيّر الرقم ولا تقرّبه، واكتب evidence.price اقتباساً حرفياً يورد الرقم كما كُتب.",
+    "اكتب price رقماً عشرياً بعد حساب كل ما يضاعف العدد: «25 ألف» = 25000، «20 الف» = 20000، «65000 الف» = 65000 (لا تضاعف رقماً مكتوباً أصلاً بالآلاف)، «1.500» و«1,500» = 1500، «30$» = 30. لا تغيّر الرقم ولا تقرّبه، واكتب evidence.price اقتباساً حرفياً يورد الرقم كما كُتب.",
     "إذا احتوى المصدر على أكثر من سعر (مثل سعر صنعاء/الشمال وسعر عدن/الجنوب أو جملة ومفرق)، لا تختر واحداً بشكل عشوائي ولا تجمعها: اذكر السعر الأساسي الأقرب لاسم المنتج وضع الاقتباس الحرفي له، وسيحفظ النظام بقية الأسعار كخيارات قابلة للاختيار للمراجعة.",
     "أخرج features وspecifications وaccessories قوائم منفصلة وشاملة لكل ما ذكره التاجر في الرسالة: features كل ميزة أو فائدة أو استخدام مذكور (مثل «12 رأس تدليك»، «ضد الماء»، «مريح للعين»، «ممتاز للصداع»)، specifications الأرقام بوحداتها (الوزن، الطاقة، الضمان، المقاس)، accessories ما يأتي معه (شاحن، حوامل، قطع غيار، كيس جل). كل عنصر {value,evidence} حيث value لفظ المصدر كما كتبها وevidence اقتباس حرفي يسنده؛ اترك القائمة فارغة إن لم يصرح المصدر بشيء، ولا تنقل معلومة من معرفتك بالمنتج.",
     "اجعل name وsku قيمًا حرفية موجودة في المصدر. اجعل description اقتباسًا حرفيًا متصلًا من المصدر لا إعادة صياغة ولا مواصفات مستنتجة. أرفق لكل قيمة evidence حرفية؛ اتركها null إذا لم يوجد سند حرفي.",
