@@ -1,3 +1,5 @@
+import { normalizeArabicMoneyInput } from "./arabic-digits.ts";
+
 export type ProductAvailability =
   "unknown" | "in_stock" | "out_of_stock" | "preorder";
 export type ProductStatus = "draft" | "active" | "archived";
@@ -90,7 +92,7 @@ export function parseProductInput(value: unknown): ProductInput | null {
     priceValue === null || priceValue === "" || priceValue === undefined
       ? null
       : typeof priceValue === "string" || typeof priceValue === "number"
-        ? String(priceValue).trim()
+        ? normalizeArabicMoneyInput(String(priceValue).trim())
         : null;
   const currencyValue = input.currency;
   const currency =

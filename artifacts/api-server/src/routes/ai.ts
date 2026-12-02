@@ -18,25 +18,6 @@ import {
 
 const router: IRouter = Router();
 
-function modelName(raw: string | undefined, defaultModel: string): string {
-  const model = raw ?? defaultModel;
-  if (!/^[a-zA-Z0-9._-]+$/.test(model)) {
-    throw new Error("AI model configuration is invalid.");
-  }
-  return model;
-}
-
-function channelLabel(channel: string): string {
-  switch (channel) {
-    case "instagram":
-      return "إنستغرام";
-    case "facebook":
-      return "فيسبوك";
-    default:
-      return "واتساب";
-  }
-}
-
 const toneLabels: Record<string, string> = {
   professional: "احترافي وواضح",
   friendly: "ودود وقريب من الجمهور",
@@ -60,6 +41,7 @@ function buildPrompt(input: {
   return [
     "اكتب مسودة منشور تسويقي بالعربية الفصحى السهلة، لجمهور عربي في منطقة الشرق الأوسط وشمال أفريقيا.",
     "اكتب نص المنشور فقط، من دون شرح أو علامات تنسيق أو ادعاءات غير مذكورة.",
+    "لا تختلق أسعارًا أو خصومات أو روابط أو أرقام تواصل غير مذكورة في الفكرة أو معلومات النشاط.",
     platformLimit,
     `النبرة: ${toneLabels[input.tone] ?? toneLabels.professional}.`,
     `الفكرة: ${input.idea.trim()}`,
@@ -121,7 +103,7 @@ router.post("/ai/content", requireWorkspace, async (req, res): Promise<void> => 
       res.status(errorStatus(code)).json(
         errorPayload(
           code,
-          `خدمة ${provider === "gemini" ? "Gemini" : "OpenAI"} غير مهيأة.`,
+          "خدمة الذكاء الاصطناعي غير مهيأة حاليًا. حاول لاحقًا أو تواصل مع الدعم.",
         ),
       );
       return;

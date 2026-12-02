@@ -1,4 +1,4 @@
-import { and, eq, inArray, ne, sql } from "drizzle-orm";
+import { and, eq, inArray, ne, or, sql } from "drizzle-orm";
 
 import {
   db,
@@ -27,13 +27,17 @@ import { hasEnabledWhatsAppSyncType } from "../lib/whatsapp-sync-options";
 import {
   mapWithConcurrency,
   resolveSyncGroupConcurrency,
+  resolveSyncHeartbeatMs,
 } from "../lib/sync-run-control";
 
 import {
   ensureSyncState,
   updateSyncState,
   cancelStaleWhatsAppSyncs,
+  createWhatsAppHistorySharedScanCache,
   syncGroupHistory,
+  touchWhatsAppSyncStatesHeartbeat,
+  trackActiveWhatsAppSyncStates,
   WHATSAPP_SYNC_STALE_THRESHOLD_MS,
   DEFAULT_WHATSAPP_HISTORY_IMPORT_LIMIT,
   MAX_WHATSAPP_HISTORY_IMPORT_LIMIT,
@@ -95,6 +99,13 @@ router.post("/social/whatsapp/sync-now", requireWorkspace, async (req, res) => {
       .limit(1);
     if (!connection) {
       res.status(404).json({ error: "حساب واتساب غير موجود." });
+      return;
+    }
+    if (connection.status !== "connected") {
+      res.status(409).json({
+        error: "حساب واتساب غير متصل حالياً. أعد الربط ثم حاول المزامنة مجدداً.",
+        code: "WHATSAPP_NOT_CONNECTED",
+      });
       return;
     }
     if (!hasEnabledWhatsAppSyncType(connection)) {
@@ -260,12 +271,17 @@ router.post("/social/whatsapp/sync-now", requireWorkspace, async (req, res) => {
           ),
         ),
       )
-      .returning({ groupId: menaWhatsAppSyncStates.groupId });
-    const claimedGroupIds = new Set(
-      claimedStates.flatMap(({ groupId }) => (groupId ? [groupId] : [])),
+      .returning({
+        id: menaWhatsAppSyncStates.id,
+        groupId: menaWhatsAppSyncStates.groupId,
+      });
+    const claimedStateIdByGroupId = new Map(
+      claimedStates.flatMap(({ id, groupId }) =>
+        groupId ? [[groupId, id] as const] : [],
+      ),
     );
     const claimedGroups = syncGroups.filter((group) =>
-      claimedGroupIds.has(group.id),
+      claimedStateIdByGroupId.has(group.id),
     );
     if (claimedGroups.length === 0) {
       res.status(200).json({
@@ -278,6 +294,22 @@ router.post("/social/whatsapp/sync-now", requireWorkspace, async (req, res) => {
       return;
     }
 
+    const claimedStateIds = claimedStates.map((state) => state.id);
+    const releaseActiveStates = trackActiveWhatsAppSyncStates(claimedStateIds);
+    const queuedStateIds = new Set(claimedStateIds);
+    const queuedHeartbeatTimer = setInterval(() => {
+      const pendingIds = [...queuedStateIds];
+      if (pendingIds.length === 0) return;
+      void touchWhatsAppSyncStatesHeartbeat(pendingIds).catch((error) => {
+        logger.warn(
+          { workspaceId, err: error },
+          "Failed to refresh queued WhatsApp sync state heartbeat",
+        );
+      });
+    }, resolveSyncHeartbeatMs());
+    queuedHeartbeatTimer.unref?.();
+    const sharedScanCache = createWhatsAppHistorySharedScanCache();
+
     // Bounded: forty selected groups used to mean forty parallel history
     // scans against one Evolution instance and one database pool. The limit is
     // configurable and clamped, so a typo cannot reintroduce the flood.
@@ -285,6 +317,8 @@ router.post("/social/whatsapp/sync-now", requireWorkspace, async (req, res) => {
       claimedGroups,
       resolveSyncGroupConcurrency(),
       async (group) => {
+        const stateId = claimedStateIdByGroupId.get(group.id);
+        if (stateId) queuedStateIds.delete(stateId);
         try {
           await syncGroupHistory(
             workspaceId,
@@ -295,6 +329,7 @@ router.post("/social/whatsapp/sync-now", requireWorkspace, async (req, res) => {
             includeHistory,
             false,
             historyLimit,
+            { sharedScanCache },
           );
         } catch (error) {
           const reason =
@@ -345,18 +380,23 @@ router.post("/social/whatsapp/sync-now", requireWorkspace, async (req, res) => {
           }
         }
       },
-    ).catch((error: unknown) => {
-      logger.error(
-        {
-          workspaceId,
-          reason:
-            error instanceof Error
-              ? error.message.slice(0, 160)
-              : "SYNC_BATCH_FAILED",
-        },
-        "WhatsApp historical sync task batch failed",
-      );
-    });
+    )
+      .catch((error: unknown) => {
+        logger.error(
+          {
+            workspaceId,
+            reason:
+              error instanceof Error
+                ? error.message.slice(0, 160)
+                : "SYNC_BATCH_FAILED",
+          },
+          "WhatsApp historical sync task batch failed",
+        );
+      })
+      .finally(() => {
+        clearInterval(queuedHeartbeatTimer);
+        releaseActiveStates();
+      });
 
     res.status(202).json({
       status: "started",
@@ -502,10 +542,28 @@ router.get(
           ...states.map((state) => state.groupJid),
         ]),
       ];
+      const countedGroupIds = [
+        ...new Set([
+          ...selectedGroups.map((group) => group.id),
+          ...states
+            .map((state) => state.groupId)
+            .filter((groupId): groupId is string => Boolean(groupId)),
+        ]),
+      ];
+      const groupScopeFilter =
+        countedGroupIds.length > 0 && countedGroupJids.length > 0
+          ? or(
+              inArray(menaWhatsAppMessages.groupId, countedGroupIds),
+              inArray(menaWhatsAppMessages.groupJid, countedGroupJids),
+            )
+          : countedGroupIds.length > 0
+            ? inArray(menaWhatsAppMessages.groupId, countedGroupIds)
+            : inArray(menaWhatsAppMessages.groupJid, countedGroupJids);
       const savedMessageCounts =
-        countedGroupJids.length > 0
+        countedGroupJids.length > 0 || countedGroupIds.length > 0
           ? await db
               .select({
+                groupId: menaWhatsAppMessages.groupId,
                 groupJid: menaWhatsAppMessages.groupJid,
                 count: sql<number>`count(*)::int`,
                 actionableCount: sql<number>`count(*) filter (
@@ -534,20 +592,31 @@ router.get(
                     menaWhatsAppMessages.instanceName,
                     connection.instanceName,
                   ),
-                  inArray(menaWhatsAppMessages.groupJid, countedGroupJids),
+                  ne(menaWhatsAppMessages.messageStatus, "deleted"),
+                  groupScopeFilter,
                 ),
               )
-              .groupBy(menaWhatsAppMessages.groupJid)
+              .groupBy(
+                menaWhatsAppMessages.groupId,
+                menaWhatsAppMessages.groupJid,
+              )
           : [];
-      const savedMessageCountByGroupJid = new Map(
-        savedMessageCounts.map(({ groupJid, count }) => [groupJid, count]),
-      );
-      const actionableMessageCountByGroupJid = new Map(
-        savedMessageCounts.map(({ groupJid, actionableCount }) => [
-          groupJid,
-          actionableCount,
-        ]),
-      );
+      const savedMessageCountByGroupJid = new Map<string, number>();
+      const actionableMessageCountByGroupJid = new Map<string, number>();
+      for (const row of savedMessageCounts) {
+        const canonicalJid =
+          (row.groupId ? groupJidByGroupId.get(row.groupId) : undefined) ??
+          row.groupJid;
+        savedMessageCountByGroupJid.set(
+          canonicalJid,
+          (savedMessageCountByGroupJid.get(canonicalJid) ?? 0) + row.count,
+        );
+        actionableMessageCountByGroupJid.set(
+          canonicalJid,
+          (actionableMessageCountByGroupJid.get(canonicalJid) ?? 0) +
+            row.actionableCount,
+        );
+      }
 
       const productAutoExtractByGroupId = new Map<string, boolean>();
       for (const selection of selections) {

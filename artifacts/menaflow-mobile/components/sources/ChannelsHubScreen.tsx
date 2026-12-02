@@ -1,4 +1,5 @@
-import { Pressable, StyleSheet, View } from "react-native";
+import { useState } from "react";
+import { Pressable, RefreshControl, StyleSheet, View } from "react-native";
 import { router } from "expo-router";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "@clerk/expo";
@@ -72,16 +73,44 @@ function ChannelsHubContent({ userId }: { userId: string | null }) {
     metaReplyEnabled || whatsAppReplyEnabled,
   ].filter(Boolean).length;
 
+  const [refreshing, setRefreshing] = useState(false);
+  const onRefresh = async () => {
+    setRefreshing(true);
+    try {
+      await Promise.all([
+        connectionsQuery.refetch(),
+        metaReplyQuery.refetch(),
+        whatsAppReplyQuery.refetch(),
+      ]);
+    } finally {
+      setRefreshing(false);
+    }
+  };
   const open = (href: Parameters<typeof router.push>[0]) => router.push(href);
 
   return (
-    <Page>
+    <Page
+      refreshControl={
+        <RefreshControl
+          refreshing={
+            refreshing ||
+            connectionsQuery.isRefetching ||
+            metaReplyQuery.isRefetching ||
+            whatsAppReplyQuery.isRefetching
+          }
+          onRefresh={() => void onRefresh()}
+          tintColor={colors.primary}
+        />
+      }
+    >
       <BrandHeader
         title="القنوات"
-        back={{ href: "/(tabs)/more", label: "العودة إلى المزيد" }}
+        back={{ href: "/(tabs)", label: "العودة إلى الرئيسية" }}
       />
       <Text style={[styles.progress, { color: colors.mutedForeground }]}>
-        {`${formatArabicNumber(readyCount)} من 4 جاهزة`}
+        {connectionsQuery.isLoading
+          ? "جارٍ التحقق من حالة القنوات…"
+          : `${formatArabicNumber(readyCount)} من ${formatArabicNumber(4)} جاهزة`}
       </Text>
 
       <Panel style={styles.card}>

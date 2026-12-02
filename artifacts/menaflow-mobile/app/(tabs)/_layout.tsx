@@ -1,5 +1,11 @@
 import React, { useEffect } from "react";
-import { Platform, StyleSheet, useColorScheme, View } from "react-native";
+import {
+  Platform,
+  StyleSheet,
+  useColorScheme,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import { useColors } from "@/hooks/useColors";
 import { BlurView } from "expo-blur";
 import { isLiquidGlassAvailable } from "expo-glass-effect";
@@ -7,6 +13,8 @@ import { Tabs } from "expo-router";
 import { NativeTabs } from "expo-router/native-tabs";
 import { SymbolView } from "expo-symbols";
 import { LucideIcon as Icon } from "@/components/LucideIcon";
+import { SideNavigationRail } from "@/components/SideNavigationMenu";
+import { SIDE_NAV_DESKTOP_BREAKPOINT } from "@/lib/side-navigation";
 
 // IMPORTANT: iOS 26 uses NativeTabs for native tabs with liquid glass support.
 // NativeTabs intentionally does NOT use custom design tokens — liquid glass
@@ -35,8 +43,8 @@ function NativeTabLayout() {
         <NativeTabs.Trigger.Label>المحادثات</NativeTabs.Trigger.Label>
       </NativeTabs.Trigger>
       <NativeTabs.Trigger name="more">
-        <NativeTabs.Trigger.Icon sf="ellipsis" md="more_horiz" />
-        <NativeTabs.Trigger.Label>المزيد</NativeTabs.Trigger.Label>
+        <NativeTabs.Trigger.Icon sf="bag" md="shopping_bag" />
+        <NativeTabs.Trigger.Label>الطلبات</NativeTabs.Trigger.Label>
       </NativeTabs.Trigger>
     </NativeTabs>
   );
@@ -45,9 +53,11 @@ function NativeTabLayout() {
 function ClassicTabLayout() {
   const colors = useColors();
   const colorScheme = useColorScheme();
+  const { width } = useWindowDimensions();
   const isDark = colorScheme === "dark";
   const isIOS = Platform.OS === "ios";
   const isWeb = Platform.OS === "web";
+  const showDesktopRail = width >= SIDE_NAV_DESKTOP_BREAKPOINT;
 
   useEffect(() => {
     if (!isWeb || typeof document === "undefined") return;
@@ -65,25 +75,27 @@ function ClassicTabLayout() {
         tabList.setAttribute("dir", previousDirection);
       }
     };
-  }, [isWeb]);
+  }, [isWeb, showDesktopRail]);
 
-  return (
+  const tabsTree = (
     <Tabs
       screenOptions={{
         tabBarActiveTintColor: colors.primary,
         tabBarInactiveTintColor: colors.mutedForeground,
         tabBarLabelStyle: { fontFamily: "Cairo_700Bold", fontSize: 12 },
         headerShown: false,
-        tabBarStyle: {
-          position: "absolute",
-          backgroundColor: isIOS ? "transparent" : colors.background,
-          borderTopWidth: isWeb ? 1 : 0,
-          borderTopColor: colors.border,
-          elevation: 0,
-          ...(isWeb ? { height: 84 } : {}),
-        },
+        tabBarStyle: showDesktopRail
+          ? { display: "none" }
+          : {
+              position: "absolute",
+              backgroundColor: isIOS ? "transparent" : colors.background,
+              borderTopWidth: isWeb ? 1 : 0,
+              borderTopColor: colors.border,
+              elevation: 0,
+              ...(isWeb ? { height: 84 } : {}),
+            },
         tabBarBackground: () =>
-          isIOS ? (
+          showDesktopRail ? null : isIOS ? (
             <BlurView
               intensity={100}
               tint={isDark ? "dark" : "light"}
@@ -141,15 +153,40 @@ function ClassicTabLayout() {
       <Tabs.Screen
         name="more"
         options={{
-          title: "المزيد",
+          title: "الطلبات",
           tabBarIcon: ({ color }) => (
-            <Icon name="more-horizontal" size={21} color={color} />
+            <Icon name="shopping-bag" size={21} color={color} />
           ),
         }}
       />
     </Tabs>
   );
+
+  if (!showDesktopRail) return tabsTree;
+
+  return (
+    <View
+      style={[
+        desktopStyles.shell,
+        { backgroundColor: colors.background },
+      ]}
+    >
+      <SideNavigationRail />
+      <View style={desktopStyles.main}>{tabsTree}</View>
+    </View>
+  );
 }
+
+const desktopStyles = StyleSheet.create({
+  shell: {
+    flex: 1,
+    flexDirection: "row",
+  },
+  main: {
+    flex: 1,
+    minWidth: 0,
+  },
+});
 
 /**
  * The tab bar is always visible, for every signed-in state.

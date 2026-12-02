@@ -1,4 +1,5 @@
 import { canShareWhatsAppMediaGroup } from "./whatsapp-album-relations.ts";
+import { isEmptyWhatsAppAlbumContainer } from "./whatsapp-product-bundle-settle.ts";
 
 export type WhatsAppSuggestionMessage = {
   id: string;
@@ -146,10 +147,16 @@ function isConfirmedCandidateAlbum(message: WhatsAppSuggestionMessage): boolean 
  * The longer product-run window is not proof that a text describes the media.
  */
 export const WHATSAPP_PRODUCT_BUNDLE_WINDOW_MS = 10 * 60_000;
+/**
+ * Tighter window for strong-signal automatic linking between one clear product
+ * text offer and one unlabelled confirmed album from the same sender.
+ */
+export const WHATSAPP_STRONG_ALBUM_AUTO_LINK_WINDOW_MS = 5 * 60_000;
 
 export const WHATSAPP_BUNDLE_REASON = {
   reply: "WHATSAPP_REPLY_REFERENCE",
   album: "WHATSAPP_ALBUM_REFERENCE",
+  unambiguousProductAlbum: "WHATSAPP_UNAMBIGUOUS_PRODUCT_ALBUM",
   productName: "WHATSAPP_PRODUCT_NAME_REFERENCE",
   continuation: "WHATSAPP_PRODUCT_CONTINUATION",
   mediaAfterProduct: "WHATSAPP_MEDIA_FOLLOWS_PRODUCT_ANCHOR",
@@ -159,9 +166,10 @@ export const WHATSAPP_BUNDLE_REASON = {
 
 const AUTO_ACCEPTABLE_BUNDLE_REASONS = new Set<string>([
   WHATSAPP_BUNDLE_REASON.reply,
-  // Names and continuation heuristics can match distinct product descriptions.
-  // Keep them as review suggestions; only explicit reply references are accepted.
-  // Album members already share provider identity without a synthetic bundle.
+  WHATSAPP_BUNDLE_REASON.unambiguousProductAlbum,
+  // Names, continuations, and loose/ambiguous media stay as review suggestions.
+  // Only explicit replies and unambiguous single-product text → single-album
+  // pairs (verified by all six strong-signal guards) are auto-accepted.
 ]);
 
 // Category, colour, price and boilerplate words cannot identify a product.
@@ -209,6 +217,18 @@ function isContinuationText(text: string | null): boolean {
     return true;
   }
   return /^(?:ال)?(?:سعر|متوفر|متاح|يتوفر|تتوفر|موجود|موجودة|لون|باللون|الألوان|الالوان|كمية|المقاس|مقاس|الجودة|جودة|الصناعة|صناعة|ضمان|التوصيل|توصيل|متبقي|باقي|يتوفر|تتوفر)/.test(trimmed);
+}
+
+function isClearSingleProductTextAnchor(text: string | null): boolean {
+  const trimmed = text?.trim() ?? "";
+  if (!trimmed || isGreetingLike(trimmed) || isContinuationText(trimmed)) return false;
+  const distinctive = distinctiveProductTokens(trimmed);
+  if (distinctive.size < 2) return false;
+  // Require either a substantial product description or explicit offer signals
+  // (digits/price/availability/currency) so short conversational remarks never
+  // auto-claim a following album.
+  const hasOfferSignal = /\d|سعر|ريال|دولار|درهم|دينار|جنيه|ليرة|ليره|متوفر|الدفعة|الدفعه|عرض|توصيل|ضمان|SAR|YER|USD|AED|KWD|QAR|OMR|BHD|EGP|JOD/i.test(trimmed);
+  return trimmed.length >= 40 || hasOfferSignal;
 }
 
 function messageTime(message: WhatsAppSuggestionMessage): number {
@@ -277,8 +297,97 @@ export function findWhatsAppProductBundleSuggestions(
     }
   }
   const ordered = [...messages]
-    .filter((message) => message.groupId !== null)
+    .filter((message) => message.groupId !== null && !isEmptyWhatsAppAlbumContainer(message))
     .sort((left, right) => messageTime(left) - messageTime(right) || left.id.localeCompare(right.id));
+
+  /**
+   * Six-guard check for strong-signal automatic linking between a clear
+   * single-product text offer and a single unlabelled confirmed album.
+   *
+   * Any ambiguity (another product text, another album or loose media, a
+   * message in between, a different sender, or a gap over 5 minutes) returns
+   * `false` so the pair stays a manual review suggestion instead of risking a
+   * silent cross-product merge.
+   */
+  const isUnambiguousProductAlbumLink = (
+    anchor: WhatsAppSuggestionMessage,
+    albumFirstMember: WhatsAppSuggestionMessage,
+    activeRun: ProductBundleRun,
+  ): boolean => {
+    if (!anchor.senderId || anchor.senderId !== albumFirstMember.senderId) return false;
+    if (!sameBundleScope(anchor, albumFirstMember)) return false;
+    if (anchor.mediaAvailable || anchor.mediaCount > 0) return false;
+    if (activeRun.memberIds.size !== 1 || activeRun.unlabelledMediaCount > 0) return false;
+    const anchorText = anchor.textBody || anchor.caption;
+    if (!isClearSingleProductTextAnchor(anchorText)) return false;
+
+    if (!isConfirmedCandidateAlbum(albumFirstMember) || !albumFirstMember.mediaGroupId) {
+      return false;
+    }
+    const albumHasMedia = albumFirstMember.mediaAvailable || albumFirstMember.mediaCount > 0;
+    if (!albumHasMedia) return false;
+
+    const albumId = albumFirstMember.mediaGroupId;
+    const albumMembers = ordered.filter((item) =>
+      sameBundleScope(item, albumFirstMember) &&
+      isConfirmedCandidateAlbum(item) &&
+      item.mediaGroupId === albumId,
+    );
+    // Every member of the album must be unlabelled; a captioned album already
+    // describes itself and must not be silently merged into an earlier text.
+    if (albumMembers.some((item) => Boolean(item.textBody?.trim() || item.caption?.trim()))) {
+      return false;
+    }
+
+    const anchorTime = messageTime(anchor);
+    const albumTime = messageTime(albumFirstMember);
+    const gapMs = albumTime - anchorTime;
+    if (!Number.isFinite(gapMs) || gapMs < 0 || gapMs > WHATSAPP_STRONG_ALBUM_AUTO_LINK_WINDOW_MS) {
+      return false;
+    }
+
+    const anchorIdx = ordered.indexOf(anchor);
+    const albumIdx = ordered.indexOf(albumFirstMember);
+    if (anchorIdx < 0 || albumIdx <= anchorIdx) return false;
+
+    // Guard: no other non-empty message (product text, continuation, or media)
+    // sits between the product text and the album in the same group.
+    for (let index = anchorIdx + 1; index < albumIdx; index++) {
+      const between = ordered[index];
+      if (!sameBundleScope(between, anchor)) continue;
+      if (isConfirmedCandidateAlbum(between) && between.mediaGroupId === albumId) continue;
+      const betweenText = between.textBody || between.caption;
+      const betweenHasMedia = between.mediaAvailable || between.mediaCount > 0;
+      if (betweenHasMedia || Boolean(betweenText?.trim())) return false;
+    }
+
+    // Guard: in the surrounding ±5 minute window for the same group & sender,
+    // there must be ONLY this one product text anchor and ONLY this one album
+    // (no competing product text, no second album, no loose unlabelled photo).
+    const windowStart = anchorTime - WHATSAPP_STRONG_ALBUM_AUTO_LINK_WINDOW_MS;
+    const windowEnd = albumTime + WHATSAPP_STRONG_ALBUM_AUTO_LINK_WINDOW_MS;
+    const surroundingAlbums = new Set<string>([albumId]);
+    for (const candidate of ordered) {
+      if (candidate.id === anchor.id) continue;
+      if (!sameBundleScope(candidate, anchor)) continue;
+      if (candidate.senderId !== anchor.senderId) continue;
+      const candidateTime = messageTime(candidate);
+      if (!Number.isFinite(candidateTime) || candidateTime < windowStart || candidateTime > windowEnd) {
+        continue;
+      }
+      if (isConfirmedCandidateAlbum(candidate) && candidate.mediaGroupId) {
+        surroundingAlbums.add(candidate.mediaGroupId);
+        if (surroundingAlbums.size > 1) return false;
+        continue;
+      }
+      const candidateText = candidate.textBody || candidate.caption;
+      const candidateHasMedia = candidate.mediaAvailable || candidate.mediaCount > 0;
+      if (distinctiveProductTokens(candidateText).size > 0) return false;
+      if (candidateHasMedia) return false;
+    }
+
+    return true;
+  };
 
   const runs: ProductBundleRun[] = [];
   const runByMessage = new Map<string, ProductBundleRun>();
@@ -433,13 +542,21 @@ export function findWhatsAppProductBundleSuggestions(
     if (canJoinActive && active) {
       const anchor = byId.get(active.anchorId);
       const continuationFollowsMedia = Boolean(anchor && (anchor.mediaAvailable || anchor.mediaCount > 0));
+      const strongAlbumLink = Boolean(
+        !continuation &&
+        hasMedia &&
+        anchor &&
+        isUnambiguousProductAlbumLink(anchor, message, active),
+      );
       const reason = continuation
         ? continuationFollowsMedia || hasMedia
           ? WHATSAPP_BUNDLE_REASON.mediaAfterProduct
           : WHATSAPP_BUNDLE_REASON.continuation
-        : active.unlabelledMediaCount === 0
-          ? WHATSAPP_BUNDLE_REASON.mediaAfterProduct
-          : WHATSAPP_BUNDLE_REASON.ambiguousMedia;
+        : strongAlbumLink
+          ? WHATSAPP_BUNDLE_REASON.unambiguousProductAlbum
+          : active.unlabelledMediaCount === 0
+            ? WHATSAPP_BUNDLE_REASON.mediaAfterProduct
+            : WHATSAPP_BUNDLE_REASON.ambiguousMedia;
       attach(active, message, reason);
       continue;
     }

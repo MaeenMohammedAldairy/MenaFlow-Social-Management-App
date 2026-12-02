@@ -6,8 +6,10 @@ import { decryptSensitiveValue, encryptSensitiveValue } from "./meta-token-crypt
 import { processAcceptedWhatsAppWebhookEvent } from "./whatsapp-sync.ts";
 import {
   encodeWhatsAppWebhookDelivery,
+  isWebhookInboxDeliveryExhausted,
   webhookInboxRetrySeconds,
   WEBHOOK_INBOX_LEASE_SECONDS,
+  WEBHOOK_INBOX_MAX_ATTEMPTS,
   WEBHOOK_INBOX_RETENTION_DAYS,
 } from "./whatsapp-webhook-inbox-policy.ts";
 
@@ -50,11 +52,29 @@ export async function processWhatsAppWebhookInbox(): Promise<void> {
       await processAcceptedWhatsAppWebhookEvent(payload);
     } catch {
       // Provider payloads and query errors can contain message content. Never log them here.
-      logger.warn({ deliveryKey: delivery.deliveryKey, attempts: delivery.attempts }, "WhatsApp inbox delivery failed; retry scheduled");
-      await db.update(inbox).set({
-        claimToken: null,
-        availableAt: sql`now() + ${webhookInboxRetrySeconds(delivery.attempts)} * interval '1 second'`,
-      }).where(ownsClaim);
+      if (isWebhookInboxDeliveryExhausted(delivery.attempts)) {
+        logger.error(
+          {
+            deliveryKey: delivery.deliveryKey,
+            attempts: delivery.attempts,
+            maxAttempts: WEBHOOK_INBOX_MAX_ATTEMPTS,
+          },
+          "WhatsApp inbox delivery exhausted retries; dropping payload",
+        );
+        await db
+          .update(inbox)
+          .set({ claimToken: null, encryptedPayload: null })
+          .where(ownsClaim);
+      } else {
+        logger.warn(
+          { deliveryKey: delivery.deliveryKey, attempts: delivery.attempts },
+          "WhatsApp inbox delivery failed; retry scheduled",
+        );
+        await db.update(inbox).set({
+          claimToken: null,
+          availableAt: sql`now() + ${webhookInboxRetrySeconds(delivery.attempts)} * interval '1 second'`,
+        }).where(ownsClaim);
+      }
       continue;
     }
     // Keep the dedupe marker without retaining the content. If this write fails,

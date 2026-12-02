@@ -14,13 +14,19 @@ JID while preserving the group JID as the alternate JID.
 Regular sync resumes from the newest saved message timestamp and stops
 requesting older pages once it reaches that cursor. Messages at the cursor
 timestamp are checked too, so messages sharing a timestamp are not lost.
+When a newly selected group has never been synced before (no saved messages
+and no stored cursor), regular sync runs a bounded initial history import
+(capped by `historyLimit`, default 500) so the first sync imports existing
+messages instead of silently completing with zero messages.
 Already saved messages are not written again; messages with pending or failed
-media can be retried when encountered. For explicit previous-history sync,
+media (except permanently expired media marked `WHATSAPP_MEDIA_EXPIRED_UPSTREAM`)
+can be retried when encountered. For explicit previous-history sync,
 users can set a maximum number of unpersisted messages to import per selected
 group (default 500; allowed range 1–10,000). The importer continues through
 older pages until it reaches that number or the provider runs out of history;
-fully saved messages do not consume the limit. The regular sync of new messages
-is not affected by this limit.
+fully saved messages and non-importable system/reaction records do not consume
+the limit. The regular sync of new messages after a cursor exists is not
+affected by this limit.
 
 Evolution webhooks subscribe to live message upserts, updates, and deletions.
 Bulk `MESSAGES_SET` history events are intentionally not subscribed to: their
@@ -68,9 +74,12 @@ process.
 
 Reaching the budget is not a failure. The scan stops before starting another
 page, keeps every record it already collected, and the run is recorded as
-`partial` with `last_error = WHATSAPP_HISTORY_RUN_BUDGET_REACHED`. The cursor
-advances over what was imported, so the next sync continues where this one
-stopped rather than restarting the group.
+`partial` with `last_error = WHATSAPP_HISTORY_RUN_BUDGET_REACHED`. Similarly,
+when an Evolution instance ignores the remoteJid filter and the fallback scan
+reaches its 50-page cap, the run is recorded as `partial` with
+`last_error = WHATSAPP_HISTORY_SCAN_CAP_REACHED`. The cursor advances over what
+was imported, so the next sync continues where this one stopped rather than
+restarting the group.
 
 The heartbeat exists because stale-run cancellation only looks at `updated_at`.
 A run that spent ten minutes fetching pages without writing anything looked
@@ -117,7 +126,10 @@ via the regular worker service or the scheduled worker tick. For JS timers that
 can freeze between requests, configure the scheduler before the cutover; for
 low-latency inbox/auto-reply processing, prefer a long-lived worker. The worker
 reclaims deliveries after a two-minute lease and retries failures with bounded
-exponential backoff. Replays use the existing message-level uniqueness rules;
+exponential backoff up to a maximum of 8 attempts; deliveries that exhaust all
+attempts have their encrypted payload cleared while retaining the dedupe key so
+a poison-pill payload cannot block the inbox queue for the full retention window.
+Replays use the existing message-level uniqueness rules;
 this is at-least-once processing, not a guarantee of ordering or exactly-once
 side effects. Keep `ENCRYPTION_KEY_PREVIOUS` during key rotation until pending
 ciphertext encrypted with the previous key is drained or expires.

@@ -28,6 +28,16 @@ export type OverviewResponse = {
     meta24h: StatusCount[];
     backlog: { whatsapp: number; meta: number };
   };
+  extractions?: {
+    queued: number;
+    quotaPaused: number;
+    failed24h: number;
+    completed24h: number;
+  };
+  mediaDownloads?: {
+    pending: number;
+    failed24h: number;
+  };
 };
 
 export type AutoReplyFailure = {

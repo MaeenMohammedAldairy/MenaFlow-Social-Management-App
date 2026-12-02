@@ -73,6 +73,13 @@ export type AiProviderOptions = {
   openAiModel?: string;
   /** Model override for this call; validated like the environment default. */
   geminiModel?: string;
+  /**
+   * When true, prevents Gemini from silently downgrading to
+   * `gemini-flash-lite-latest` on transient errors so high-precision tasks
+   * (e.g. structured Arabic product extraction) either fail over to OpenAI or
+   * retry the full model instead of returning truncated JSON/facts.
+   */
+  disableGeminiLiteFallback?: boolean;
   temperature?: number;
   maxTokens?: number;
   timeoutMs?: number;
@@ -370,7 +377,9 @@ async function callGemini(
     "gemini-2.5-flash",
   );
   const fallbackModel = "gemini-flash-lite-latest";
-  const models = [...new Set([preferredModel, fallbackModel])];
+  const models = options.disableGeminiLiteFallback
+    ? [preferredModel]
+    : [...new Set([preferredModel, fallbackModel])];
 
   let lastError: Error = new Error("GEMINI_EMPTY_RESPONSE");
   for (const model of models) {

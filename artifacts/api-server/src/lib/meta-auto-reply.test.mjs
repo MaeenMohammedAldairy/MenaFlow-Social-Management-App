@@ -2273,3 +2273,28 @@ test("the Meta queue reads its own pause variable with the shared bounds", () =>
     30 * 60_000,
   );
 });
+
+test("matches products when customers write model numbers or SKUs with Arabic-Indic digits", () => {
+  const catalog = [
+    {
+      name: "هاتف موديل 2026 برو",
+      sku: "SKU-204",
+      aliases: [],
+      description: "ذاكرة 256 جيجا",
+    },
+    {
+      name: "هاتف موديل 2025 عادي",
+      sku: "SKU-105",
+      aliases: [],
+      description: "ذاكرة 128 جيجا",
+    },
+  ];
+  assert.equal(
+    matchMetaAutoReplyProduct(catalog, "بكم موديل ٢٠٢٦؟")?.sku,
+    "SKU-204",
+  );
+  assert.equal(
+    matchMetaAutoReplyProduct(catalog, "هل متوفر SKU-٢٠٤؟")?.sku,
+    "SKU-204",
+  );
+});

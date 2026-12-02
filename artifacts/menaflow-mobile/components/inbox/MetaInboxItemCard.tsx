@@ -1,6 +1,6 @@
 import React from "react";
-import { Pressable, StyleSheet, TextInput, View } from "react-native";
-import { CairoText as Text } from "@/components/CairoTypography";
+import { Pressable, StyleSheet, View } from "react-native";
+import { CairoText as Text, CairoTextInput } from "@/components/CairoTypography";
 import { LucideIcon as Icon } from "@/components/LucideIcon";
 import { Panel } from "@/components/Ui";
 import { useColors } from "@/hooks/useColors";
@@ -13,9 +13,9 @@ import {
 } from "@/lib/meta-auto-reply-failure";
 import { MetaInboxMedia } from "./MetaInboxMedia";
 
-const kindNames = {
-  message: "رسالة خاصة",
-  comment: "تعليق",
+const platformNames = {
+  facebook: "فيسبوك",
+  instagram: "إنستغرام",
 } as const;
 
 export function MetaInboxItemCard({
@@ -78,7 +78,7 @@ export function MetaInboxItemCard({
             {item.kind === "comment" ? "تعليق وارد" : "رسالة واردة"}
           </Text>
           <Text style={[styles.meta, { color: colors.mutedForeground }]}>
-            {kindNames[item.kind]} ·{" "}
+            {platformNames[item.platform]} ·{" "}
             {formatArabicDateTime(item.occurredAt) ?? "غير محدد"}
           </Text>
         </View>
@@ -198,7 +198,9 @@ export function MetaInboxItemCard({
               </Text>
             ) : null}
           </View>
-          <Text style={{ color: colors.foreground }}>{item.replyText}</Text>
+          <Text selectable style={[styles.message, { color: colors.foreground }]}>
+            {item.replyText}
+          </Text>
         </View>
       ) : item.replyStatus ? (
         <View
@@ -221,7 +223,7 @@ export function MetaInboxItemCard({
             }}
           >
             {item.replyStatus === "unknown"
-              ? "نتيجة إرسال الرد غير مؤكدة. تحقق من محادثة Meta؛ لا تعِد الإرسال إن كان الرد قد وصل."
+              ? "نتيجة إرسال الرد غير مؤكدة. تحقق من محادثة ميتا؛ لا تعِد الإرسال إن كان الرد قد وصل."
               : "جارٍ إرسال الرد..."}
           </Text>
           {item.replyStatus === "unknown" ? (
@@ -262,7 +264,7 @@ export function MetaInboxItemCard({
             </Text>
           ) : null}
           <View style={styles.replyRow}>
-            <TextInput
+            <CairoTextInput
               accessibilityLabel={
                 item.kind === "comment"
                   ? "اكتب ردًا علنيًا على التعليق"

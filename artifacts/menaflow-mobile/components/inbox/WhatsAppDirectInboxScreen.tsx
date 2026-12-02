@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
 import {
+  ActivityIndicator,
   Pressable,
   RefreshControl,
   ScrollView,
   StyleSheet,
-  TextInput,
   View,
 } from "react-native";
 import { Redirect, router, useLocalSearchParams } from "expo-router";
@@ -20,13 +20,14 @@ import {
   POLL_ACTIVE_CONVERSATION_MS,
   POLL_LIST_MS,
 } from "@/lib/poll-intervals";
-import { CairoText as Text } from "@/components/CairoTypography";
+import { CairoText as Text, CairoTextInput } from "@/components/CairoTypography";
 import { Skeleton } from "@/components/Skeleton";
 import { WhatsAppDirectMedia } from "@/components/inbox/WhatsAppDirectMedia";
 import { LucideIcon as Icon } from "@/components/LucideIcon";
+import { formatUserErrorMessage } from "@/lib/user-error-message";
 import { ActionButton, EmptyState, IconButton, Page, Panel } from "@/components/Ui";
 import { useColors } from "@/hooks/useColors";
-import { formatArabicDate } from "@/lib/formatting";
+import { formatArabicDate, formatArabicNumber } from "@/lib/formatting";
 import {
   whatsAppAutoReplyLimitFailureMessage,
   whatsAppAutoReplyPausedMessage,
@@ -111,7 +112,7 @@ function sendFailureMessage(message: WhatsAppDirectMessage): string | null {
   if (message.direction === "outbound" && message.status === "failed") {
     return message.errorCode === "MANUAL_CONFIRMED_NOT_SENT"
       ? "تأكد أن الرد اليدوي لم يصل إلى العميل. يمكنك إعادة المحاولة."
-      : "تعذّر إرسال الرد اليدوي. تحقق من اتصال WhatsApp ثم أعد المحاولة.";
+      : "تعذّر إرسال الرد اليدوي. تحقق من اتصال واتساب ثم أعد المحاولة.";
   }
   return null;
 }
@@ -259,9 +260,29 @@ function WhatsAppDirectInboxContent({ userId }: { userId: string | null }) {
                 : directConversationLabel(selectedRemoteJid)}
             </Text>
             <Text numberOfLines={1} style={{ color: colors.mutedForeground, fontSize: 12 }}>
-              تنتهي صلاحية الرسائل بعد 90 يومًا.
+              تنتهي صلاحية الرسائل بعد {formatArabicNumber(90)} يومًا.
             </Text>
           </View>
+          <IconButton
+            icon="shopping-bag"
+            label="إنشاء طلب لهذا العميل"
+            color={colors.primary}
+            onPress={() => {
+              const label = selectedConversation
+                ? whatsappDirectConversationLabel(selectedConversation)
+                : directConversationLabel(selectedRemoteJid);
+              const phone = selectedRemoteJid.endsWith("@s.whatsapp.net")
+                ? selectedRemoteJid.replace(/@s\.whatsapp\.net$/, "")
+                : "";
+              router.push({
+                pathname: "/(tabs)/more/orders",
+                params: {
+                  customerName: label,
+                  ...(phone ? { customerPhone: phone } : {}),
+                },
+              });
+            }}
+          />
           <IconButton
             icon="settings"
             label="إعدادات الرد الآلي"
@@ -290,9 +311,7 @@ function WhatsAppDirectInboxContent({ userId }: { userId: string | null }) {
         {messages.isError ? (
           <View style={styles.loadError}>
             <Text accessibilityRole="alert" style={{ color: colors.destructive }}>
-              {messages.error instanceof Error
-                ? messages.error.message
-                : "تعذر تحميل المحادثة."}
+              {formatUserErrorMessage(messages.error, "تعذر تحميل المحادثة.")}
             </Text>
             <ActionButton
               label={messages.isFetching ? "جارٍ التحقق..." : "إعادة المحاولة"}
@@ -369,19 +388,20 @@ function WhatsAppDirectInboxContent({ userId }: { userId: string | null }) {
       <View style={[styles.chatDock, { borderTopColor: colors.border }]}>
         {reply.error ? (
           <Text accessibilityRole="alert" style={{ color: colors.destructive }}>
-            {reply.error instanceof Error ? reply.error.message : "تعذر إرسال الرد."}
+            {formatUserErrorMessage(reply.error, "تعذر إرسال الرد.")}
           </Text>
         ) : null}
         {confirmNotSent.error ? (
           <Text accessibilityRole="alert" style={{ color: colors.destructive }}>
-            {confirmNotSent.error instanceof Error
-              ? confirmNotSent.error.message
-              : "تعذر تحديث حالة الإرسال."}
+            {formatUserErrorMessage(
+              confirmNotSent.error,
+              "تعذر تحديث حالة الإرسال.",
+            )}
           </Text>
         ) : null}
         {hasUnknownSend ? (
           <Text accessibilityRole="alert" style={{ color: colors.warning }}>
-            تحقق من WhatsApp قبل إرسال رد جديد؛ توجد محاولة لم تتأكد نتيجتها.
+            تحقق من واتساب قبل إرسال رد جديد؛ توجد محاولة لم تتأكد نتيجتها.
           </Text>
         ) : null}
         {hasPendingAutoReply ? (
@@ -391,8 +411,8 @@ function WhatsAppDirectInboxContent({ userId }: { userId: string | null }) {
         ) : null}
         {canReply ? (
           <View style={styles.composer}>
-            <TextInput
-              accessibilityLabel="اكتب ردًا خاصًا على WhatsApp"
+            <CairoTextInput
+              accessibilityLabel="اكتب ردًا خاصًا على واتساب"
               value={draft}
               onChangeText={(text) => {
                 setDraft(text.slice(0, 2000));
@@ -415,7 +435,15 @@ function WhatsAppDirectInboxContent({ userId }: { userId: string | null }) {
             />
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="إرسال رد WhatsApp"
+              accessibilityLabel="إرسال رد واتساب"
+              accessibilityState={{
+                disabled:
+                  !draft.trim() ||
+                  reply.isPending ||
+                  hasUnknownSend ||
+                  hasPendingAutoReply,
+                busy: reply.isPending,
+              }}
               disabled={
                 !draft.trim() ||
                 reply.isPending ||
@@ -436,12 +464,16 @@ function WhatsAppDirectInboxContent({ userId }: { userId: string | null }) {
                 },
               ]}
             >
-              <Icon name="send" size={17} color={colors.primaryForeground} />
+              {reply.isPending ? (
+                <ActivityIndicator size="small" color={colors.primaryForeground} />
+              ) : (
+                <Icon name="send" size={17} color={colors.primaryForeground} />
+              )}
             </Pressable>
           </View>
         ) : (
           <Text accessibilityRole="alert" style={{ color: colors.warning, textAlign: "right" }}>
-            وصلت هذه المحادثة بمعرّف LID دون رقم هاتف بديل؛ يمكن عرض الرسائل، لكن لا يمكن إرسال رد آمن.
+            وصلت هذه المحادثة بمعرّف خاص من واتساب دون رقم هاتف متاح؛ يمكنك قراءة الرسائل هنا لكن لا يمكن إرسال رد مباشر منها.
           </Text>
         )}
       </View>

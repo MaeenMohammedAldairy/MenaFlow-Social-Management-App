@@ -24,6 +24,7 @@ import {
 } from "@workspace/api-client-react";
 import { hasEligibleSocialConnection } from "@workspace/api-zod";
 import { useWorkspace } from "@/context/WorkspaceContext";
+import { formatUserErrorMessage } from "@/lib/user-error-message";
 import {
   isSourceConnected,
   sourceDetail as sourceDetailFor,
@@ -600,12 +601,12 @@ function SourcesContent({
         ) {
           const detail = new URL(result.url).searchParams.get("detail");
           showAppNotice({
-            title: platform === "instagram" ? "تم ربط Instagram" : "تم ربط فيسبوك",
+            title: platform === "instagram" ? "تم ربط إنستغرام" : "تم ربط فيسبوك",
             message:
               detail ||
               (platform === "instagram"
-                ? "تم ربط حساب Instagram الاحترافي وصفحة Facebook المرتبطة به."
-                : "تم تحديث اتصال صفحة Facebook وحساب Instagram المهني المرتبط بها إن وُجد."),
+                ? "تم ربط حساب إنستغرام الاحترافي وصفحة فيسبوك المرتبطة به."
+                : "تم تحديث اتصال صفحة فيسبوك وحساب إنستغرام المهني المرتبط بها إن وُجد."),
             tone: "success",
           });
         } else if (status === "error") {
@@ -677,8 +678,8 @@ function SourcesContent({
             status: "success",
             message:
               platform === "facebook"
-                ? "تم فصل فيسبوك من مساحة العمل. لم تُلغَ صلاحية التطبيق لدى Meta؛ أزل MenaFlow من إعدادات التطبيقات في حساب Meta إذا رغبت."
-                : "تم فصل إنستغرام من مساحة العمل. لم تُلغَ صلاحية التطبيق لدى Meta؛ أزل MenaFlow من إعدادات التطبيقات في حساب Meta إذا رغبت.",
+                ? "تم فصل فيسبوك من مساحة العمل. لم تُلغَ صلاحية التطبيق لدى ميتا؛ أزل MenaFlow من إعدادات التطبيقات في حساب ميتا إذا رغبت."
+                : "تم فصل إنستغرام من مساحة العمل. لم تُلغَ صلاحية التطبيق لدى ميتا؛ أزل MenaFlow من إعدادات التطبيقات في حساب ميتا إذا رغبت.",
           }
         : current,
     );
@@ -981,9 +982,7 @@ function SourcesContent({
       });
     } catch (error: unknown) {
       setWhatsappSetupError(
-        error instanceof Error
-          ? error.message
-          : "تعذّر حفظ إعدادات مجموعات واتساب.",
+        formatUserErrorMessage(error, "تعذّر حفظ إعدادات مجموعات واتساب."),
       );
     } finally {
       setSourceBusy("whatsapp", false);
@@ -1008,24 +1007,23 @@ function SourcesContent({
   useEffect(() => {
     const groups = syncStatusQuery.data?.groups;
     if (!groups) return;
+    const fetchedAt = syncStatusQuery.dataUpdatedAt;
     setClientTrackedSyncs((current) => {
       let changed = false;
       const next = { ...current };
       for (const [groupJid, submittedAt] of Object.entries(current)) {
+        // Compare against the client-clock query timestamp rather than server
+        // completedAt so device/server clock skew never leaves syncing stuck.
+        if (fetchedAt < submittedAt) continue;
         const group = groups.find((entry) => entry.groupJid === groupJid);
-        if (
-          group &&
-          group.status !== "running" &&
-          group.completedAt &&
-          Date.parse(group.completedAt) >= submittedAt
-        ) {
+        if (!group || group.status !== "running") {
           delete next[groupJid];
           changed = true;
         }
       }
       return changed ? next : current;
     });
-  }, [syncStatusQuery.data]);
+  }, [syncStatusQuery.data, syncStatusQuery.dataUpdatedAt]);
   const syncRunningOnServer = Boolean(
     Object.keys(clientTrackedSyncs).length > 0 ||
     syncStatusQuery.data?.groups.some((group) => group.status === "running"),
@@ -1227,10 +1225,7 @@ function SourcesContent({
     } catch (error: unknown) {
       notifySync({
         title: "تعذرت المزامنة",
-        message:
-          error instanceof Error
-            ? error.message
-            : "تعذّر بدء مزامنة واتساب.",
+        message: formatUserErrorMessage(error, "تعذّر بدء مزامنة واتساب."),
         tone: "error",
       });
     } finally {
@@ -1287,7 +1282,7 @@ function SourcesContent({
       }
       showAppNotice({
         title: "تعذر تحديث إعداد المزامنة",
-        message: error instanceof Error ? error.message : "تعذّر حفظ إعدادات المزامنة.",
+        message: formatUserErrorMessage(error, "تعذّر حفظ إعدادات المزامنة."),
         tone: "error",
       });
     } finally {
@@ -1358,7 +1353,7 @@ function SourcesContent({
     } catch (error: unknown) {
       if (controller.signal.aborted) return;
       setGroupMessagesError(
-        error instanceof Error ? error.message : "تعذّر جلب رسائل المجموعة.",
+        formatUserErrorMessage(error, "تعذّر جلب رسائل المجموعة."),
       );
     } finally {
       if (groupMessagesRequestRef.current?.controller === controller) {
@@ -1554,10 +1549,10 @@ function SourcesContent({
     } catch (error: unknown) {
       showGroupMessagesFeedback(session, {
         title: "تعذّرت الإضافة إلى المراجعة",
-        message:
-          error instanceof Error
-            ? error.message
-            : "تعذّرت إضافة الرسالة إلى مراجعة المنتجات.",
+        message: formatUserErrorMessage(
+          error,
+          "تعذّرت إضافة الرسالة إلى مراجعة المنتجات.",
+        ),
         tone: "error",
       });
     } finally {
@@ -1598,7 +1593,10 @@ function SourcesContent({
     } catch (error: unknown) {
       showGroupMessagesFeedback(session, {
         title: "تعذّرت الإضافة الجماعية",
-        message: error instanceof Error ? error.message : "تعذّر إرسال الرسائل المحددة للمراجعة.",
+        message: formatUserErrorMessage(
+          error,
+          "تعذّر إرسال الرسائل المحددة للمراجعة.",
+        ),
         tone: "error",
       });
     } finally {
@@ -1654,9 +1652,7 @@ function SourcesContent({
     } catch (error) {
       if (session !== groupMessagesSessionRef.current) return;
       setAssociationError(
-        error instanceof Error
-          ? error.message
-          : "تعذّر حفظ قرار ارتباط الرسائل.",
+        formatUserErrorMessage(error, "تعذّر حفظ قرار ارتباط الرسائل."),
       );
     } finally {
       setAssociationDecisionPending(null);
@@ -1862,7 +1858,7 @@ function SourcesContent({
                 href: "/(tabs)/more/settings",
                 label: "العودة إلى الإعدادات",
               }
-            : { href: "/(tabs)/more", label: "العودة إلى المزيد" })
+            : { href: "/(tabs)", label: "العودة إلى الرئيسية" })
         }
         subtitle={
           socialSetupPending && isPublishingAccounts
@@ -2049,7 +2045,6 @@ function SourcesContent({
           compactLayout={compactLayout}
           onboarding={includeWhatsApp && isPublishingAccounts}
           sourceKeys={["facebook", "instagram", "whatsapp"]}
-          sectionTitle={includeWhatsApp ? undefined : undefined}
           refreshLabel="تحديث حالة الحسابات"
           isRefreshing={refreshing}
           connections={connections}
@@ -2057,9 +2052,10 @@ function SourcesContent({
           disconnectingSource={disconnectingSource}
           connectionError={
             connectionsQuery.isError
-              ? connectionsQuery.error instanceof Error
-                ? connectionsQuery.error.message
-                : "تعذر تحميل حالة المصادر. تحقق من تشغيل الخادم وحاول التحديث."
+              ? formatUserErrorMessage(
+                  connectionsQuery.error,
+                  "تعذر تحميل حالة المصادر. تحقق من اتصالك وحاول التحديث.",
+                )
               : null
           }
           isConnected={isConnected}
@@ -2381,9 +2377,10 @@ function SourcesContent({
         selectionsLoading={groupSelectionsQuery.isLoading}
         selectionsError={
           groupSelectionsQuery.isError
-            ? groupSelectionsQuery.error instanceof Error
-              ? groupSelectionsQuery.error.message
-              : "تعذّر تحميل المجموعات المحفوظة."
+            ? formatUserErrorMessage(
+                groupSelectionsQuery.error,
+                "تعذّر تحميل المجموعات المحفوظة.",
+              )
             : undefined
         }
         directoryData={groupsQuery.data}
@@ -2391,9 +2388,10 @@ function SourcesContent({
         directoryFetching={groupsQuery.isFetching}
         directoryError={
           groupsQuery.isError
-            ? groupsQuery.error instanceof Error
-              ? groupsQuery.error.message
-              : "تعذّر جلب قائمة المجموعات من واتساب."
+            ? formatUserErrorMessage(
+                groupsQuery.error,
+                "تعذّر جلب قائمة المجموعات من واتساب.",
+              )
             : undefined
         }
         saving={Boolean(busySources.whatsapp)}

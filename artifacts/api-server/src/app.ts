@@ -278,19 +278,43 @@ app.use(
         ? (error as { status?: unknown; statusCode?: unknown; type?: unknown })
         : null;
     if (
-      req.path === "/api/social/whatsapp/webhook" &&
-      (errorDetails?.status === 413 ||
-        errorDetails?.statusCode === 413 ||
-        errorDetails?.type === "entity.too.large")
+      errorDetails?.status === 413 ||
+      errorDetails?.statusCode === 413 ||
+      errorDetails?.type === "entity.too.large"
     ) {
       logger.warn(
         { requestId, method: req.method, path: req.path },
-        "WhatsApp webhook payload exceeded the configured size limit",
+        "Request payload exceeded the configured size limit",
       );
+      if (req.path === "/api/social/whatsapp/webhook") {
+        res.status(413).json({
+          ok: false,
+          error: "Webhook payload exceeds the configured size limit.",
+          code: "WHATSAPP_WEBHOOK_PAYLOAD_TOO_LARGE",
+        });
+        return;
+      }
       res.status(413).json({
-        ok: false,
-        error: "Webhook payload exceeds the configured size limit.",
-        code: "WHATSAPP_WEBHOOK_PAYLOAD_TOO_LARGE",
+        error: "حجم البيانات المرسلة أكبر من الحد المسموح.",
+        code: "PAYLOAD_TOO_LARGE",
+        ...(requestId !== undefined ? { requestId: String(requestId) } : {}),
+      });
+      return;
+    }
+
+    if (
+      errorDetails?.type === "entity.parse.failed" ||
+      (error instanceof SyntaxError &&
+        (errorDetails?.status === 400 || errorDetails?.statusCode === 400))
+    ) {
+      logger.warn(
+        { requestId, method: req.method, path: req.path },
+        "Malformed JSON request body",
+      );
+      res.status(400).json({
+        error: "تنسيق البيانات المرسلة غير صالح.",
+        code: "INVALID_JSON",
+        ...(requestId !== undefined ? { requestId: String(requestId) } : {}),
       });
       return;
     }

@@ -197,3 +197,17 @@ test("calculates order totals from current verified product prices", () => {
     { error: "PRODUCT_NOT_ORDERABLE" },
   );
 });
+
+test("parseDeliveryUpdate normalizes Arabic-Indic digits and thousands separators in money fields", () => {
+  assert.deepEqual(
+    parseDeliveryUpdate({
+      deliveryFee: "١٬٥٠٠٫٥٠",
+      collectedAmount: "٢٥,٠٠٠",
+    }),
+    {
+      deliveryFee: "1500.50",
+      collectedAmount: "25000.00",
+    },
+  );
+  assert.equal(parseDeliveryUpdate({ deliveryFee: "١٢٫٣٤٥" }), null);
+});

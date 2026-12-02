@@ -137,6 +137,12 @@ function namedCurrency(noun: string, nationality: string): RegExp {
   return new RegExp(`(?:ال)?${noun}\\s+(?:ال)?${nationality}`);
 }
 
+function arabicAbbreviation(first: string, second: string): RegExp {
+  return new RegExp(
+    `(?<![\\u0621-\\u064A])${first}\\s*\\.\\s*${second}\\.?(?![\\u0621-\\u064A])`,
+  );
+}
+
 const EXPLICIT_CURRENCIES: Array<[RegExp, string]> = [
   [namedCurrency("ريال", "سعودي"), "SAR"],
   [namedCurrency("ريال", "يمني"), "YER"],
@@ -145,19 +151,89 @@ const EXPLICIT_CURRENCIES: Array<[RegExp, string]> = [
   [namedCurrency("دينار", "كويتي"), "KWD"],
   [namedCurrency("دينار", "بحريني"), "BHD"],
   [namedCurrency("دينار", "اردني"), "JOD"],
+  [namedCurrency("دينار", "عراقي"), "IQD"],
   [namedCurrency("درهم", "اماراتي"), "AED"],
+  [namedCurrency("درهم", "مغربي"), "MAD"],
   [namedCurrency("جنيه", "مصري"), "EGP"],
+  [namedCurrency("ليره", "لبنانيه"), "LBP"],
+  [namedCurrency("ليره", "سوريه"), "SYP"],
+  [namedCurrency("ليره", "تركيه"), "TRY"],
   [namedCurrency("دولار", "امريكي"), "USD"],
+  [arabicAbbreviation("ر", "س"), "SAR"],
+  [arabicAbbreviation("ر", "ي"), "YER"],
+  [arabicAbbreviation("ر", "ق"), "QAR"],
+  [arabicAbbreviation("ر", "ع"), "OMR"],
+  [arabicAbbreviation("د", "ك"), "KWD"],
+  [arabicAbbreviation("د", "ب"), "BHD"],
+  [arabicAbbreviation("ج", "م"), "EGP"],
+];
+
+const HAMZA_DISTINCT_ABBREVIATIONS: Array<[RegExp, string]> = [
+  [arabicAbbreviation("د", "إ"), "AED"],
+  [arabicAbbreviation("د", "أ"), "JOD"],
 ];
 
 /**
- * The strict resolver: a literal three-letter code in the quote, or a currency
- * named with its nationality. Moved here unchanged from `product-extraction.ts`
- * so both resolution paths read one spelling of the rules.
+ * Recognized ISO 4217 codes for literal three-letter matching in evidence quotes.
+ * Matching against a closed allowlist prevents product model/spec tokens such as
+ * «DSP», «LED», «USB», «PRO», «MAX», or «NEW» from being misread as currencies.
+ */
+const KNOWN_ISO_CURRENCY_CODES = new Set<string>([
+  ...Object.values(COUNTRY_CURRENCY),
+  "CHF",
+  "SEK",
+  "NOK",
+  "DKK",
+  "PLN",
+  "CZK",
+  "HUF",
+  "RON",
+  "ZAR",
+  "NGN",
+  "KES",
+  "GHS",
+  "TZS",
+  "UGX",
+  "ETB",
+  "BDT",
+  "LKR",
+  "NPR",
+  "THB",
+  "VND",
+  "PHP",
+  "SGD",
+  "HKD",
+  "TWD",
+  "KRW",
+  "NZD",
+  "MXN",
+  "ARS",
+  "CLP",
+  "COP",
+  "PEN",
+  "ILS",
+  "AFN",
+  "IRR",
+  "DZD",
+  "MRU",
+  "DJF",
+]);
+
+/**
+ * The strict resolver: a literal three-letter ISO 4217 code in the quote, or a
+ * currency named with its nationality. Moved here unchanged from
+ * `product-extraction.ts` so both resolution paths read one spelling of the rules.
  */
 export function currencyCodeFromEvidence(value: string): string | null {
-  const code = /(?:^|[^A-Za-z])([A-Za-z]{3})(?:$|[^A-Za-z])/.exec(value);
-  if (code) return code[1]!.toUpperCase();
+  for (const match of value.matchAll(/(?:^|[^A-Za-z])([A-Za-z]{3})(?=$|[^A-Za-z])/g)) {
+    const candidate = match[1]!.toUpperCase();
+    if (KNOWN_ISO_CURRENCY_CODES.has(candidate)) return candidate;
+  }
+
+  const hamzaPreserved = value.normalize("NFKC").replace(/[\u064B-\u065F\u0670]/g, "");
+  for (const [pattern, code] of HAMZA_DISTINCT_ABBREVIATIONS) {
+    if (pattern.test(hamzaPreserved)) return code;
+  }
 
   const normalized = normalizeCurrencyText(value);
   return EXPLICIT_CURRENCIES.find(([pattern]) => pattern.test(normalized))?.[1] ?? null;

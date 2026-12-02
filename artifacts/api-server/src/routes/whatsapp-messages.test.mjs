@@ -9,7 +9,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 // The real route and association grouper are bundled; authentication, storage,
 // and the database are replaced so no real tenant data can be touched.
 const here = path.dirname(fileURLToPath(import.meta.url));
-const tables = ["menaWhatsAppConnections", "menaWhatsAppGroups", "menaWhatsAppGroupSelections",
+const tables = ["menaWhatsAppConnections", "menaWhatsAppGroupJids", "menaWhatsAppGroups", "menaWhatsAppGroupSelections",
   "menaWhatsAppMessageMedia", "menaWhatsAppMessages", "menaWhatsAppContentAssociations", "whatsappProductExtractionJobs", "productExtractionSources", "productExtractionSuggestions", "posts"];
 const column = (field) => (row) => row[field];
 const count = Symbol("count");
@@ -435,6 +435,53 @@ test("group GET supports server-side search (q), sender origin, and category fil
     const actionableBody = await actionableRes.json();
     assert.ok(!actionableBody.messages.some((m) => m.id === "merchant-watch"));
     assert.ok(actionableBody.messages.some((m) => m.id === "supplier-oud"));
+    assert.equal(db.writes, 0);
+  });
+});
+
+test("group GET serves messages for a child announcement group whose parent community is selected", async () => {
+  const rows = rowsForScenario();
+  const communityId = "community-1";
+  const childGroupId = "child-announce-1";
+  const childGroupJid = "announce-child@g.us";
+  rows.menaWhatsAppGroups.push(
+    { id: communityId, workspaceId: "workspace-a", instanceName: "instance-a", kind: "community", name: "مجتمع التاجر", parentGroupId: null },
+    { id: childGroupId, workspaceId: "workspace-a", instanceName: "instance-a", kind: "announcement_group", name: "إعلانات المجتمع", parentGroupId: communityId },
+  );
+  rows.menaWhatsAppGroupJids = [
+    { workspaceId: "workspace-a", instanceName: "instance-a", groupId: childGroupId, groupJid: childGroupJid },
+  ];
+  rows.menaWhatsAppGroupSelections.push({
+    id: "selection-community",
+    workspaceId: "workspace-a",
+    instanceName: "instance-a",
+    groupId: communityId,
+    groupJid: "community@g.us",
+    groupName: "مجتمع التاجر",
+    selected: true,
+  });
+  rows.menaWhatsAppMessages.push({
+    ...rows.menaWhatsAppMessages[0],
+    id: "child-msg-1",
+    groupId: childGroupId,
+    groupJid: childGroupJid,
+    remoteMessageId: "remote-child-msg-1",
+    textBody: "إعلان جديد من المجتمع",
+    mediaGroupId: null,
+    mediaGroupSource: null,
+    mediaAvailable: false,
+  });
+
+  await withRoute(rows, async (baseUrl, db) => {
+    const childUrl = baseUrl.replace(
+      "group%40g.us/messages?limit=1",
+      `${encodeURIComponent(childGroupJid)}/messages?limit=20`,
+    );
+    const response = await fetch(childUrl, { headers: { "x-workspace": "workspace-a" } });
+    assert.equal(response.status, 200, JSON.stringify(fixture.errors));
+    const body = await response.json();
+    assert.equal(body.groupName, "إعلانات المجتمع");
+    assert.deepEqual(body.messages.map((m) => m.id), ["child-msg-1"]);
     assert.equal(db.writes, 0);
   });
 });

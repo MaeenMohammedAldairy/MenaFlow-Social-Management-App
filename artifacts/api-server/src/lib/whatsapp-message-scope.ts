@@ -4,6 +4,37 @@ function normalizeText(value: unknown): string | null {
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
 }
 
+function nestedMessageWrappers(current: Record<string, unknown>): unknown[] {
+  return [
+    current.message,
+    asRecord(current.ephemeralMessage)?.message,
+    asRecord(current.viewOnceMessage)?.message,
+    asRecord(current.viewOnceMessageV2)?.message,
+    asRecord(current.viewOnceMessageV2Extension)?.message,
+    asRecord(current.documentWithCaptionMessage)?.message,
+    asRecord(current.editedMessage)?.message,
+    asRecord(current.protocolMessage)?.editedMessage,
+  ];
+}
+
+function collectMessageLayers(
+  value: Record<string, unknown> | null,
+): Record<string, unknown>[] {
+  if (!value) return [];
+  const layers: Record<string, unknown>[] = [value];
+  const seen = new Set<Record<string, unknown>>();
+  for (let cursor = 0; cursor < layers.length; cursor += 1) {
+    const current = layers[cursor];
+    if (!current || seen.has(current)) continue;
+    seen.add(current);
+    for (const wrapper of nestedMessageWrappers(current)) {
+      const nested = asRecord(wrapper);
+      if (nested && !seen.has(nested)) layers.push(nested);
+    }
+  }
+  return layers;
+}
+
 export function extractWhatsAppTextFromMessage(
   value: Record<string, unknown> | null,
 ): string | null {
@@ -41,13 +72,7 @@ export function extractWhatsAppTextFromMessage(
       if (text) captions.push(text);
     }
 
-    for (const wrapper of [
-      current.message,
-      asRecord(current.ephemeralMessage)?.message,
-      asRecord(current.viewOnceMessage)?.message,
-      asRecord(current.viewOnceMessageV2)?.message,
-      asRecord(current.viewOnceMessageV2Extension)?.message,
-    ]) {
+    for (const wrapper of nestedMessageWrappers(current)) {
       const nested = asRecord(wrapper);
       if (nested) pending.push(nested);
     }
@@ -63,6 +88,72 @@ export function extractWhatsAppTextFromMessage(
 
   const texts = [...new Set(directText.length > 0 ? directText : captions)];
   return texts.length > 0 ? texts.join("\n") : null;
+}
+
+export function extractWhatsAppReplyToRemoteId(
+  value: Record<string, unknown> | null,
+): string | null {
+  if (!value) return null;
+  const directReply = normalizeText(value.replyTo);
+  if (directReply) return directReply;
+
+  for (const layer of collectMessageLayers(value)) {
+    const contextCandidates: unknown[] = [
+      layer.contextInfo,
+      asRecord(layer.extendedTextMessage)?.contextInfo,
+      asRecord(layer.imageMessage)?.contextInfo,
+      asRecord(layer.videoMessage)?.contextInfo,
+      asRecord(layer.documentMessage)?.contextInfo,
+      asRecord(layer.audioMessage)?.contextInfo,
+      asRecord(layer.stickerMessage)?.contextInfo,
+      asRecord(layer.albumMessage)?.contextInfo,
+    ];
+    for (const candidate of contextCandidates) {
+      const stanzaId = normalizeText(asRecord(candidate)?.stanzaId);
+      if (stanzaId) return stanzaId;
+    }
+  }
+  return null;
+}
+
+export function isWhatsAppRevokeProtocolMessage(
+  value: Record<string, unknown> | null,
+): boolean {
+  if (!value) return false;
+  for (const layer of collectMessageLayers(value)) {
+    const protocol = asRecord(layer.protocolMessage);
+    if (!protocol) continue;
+    if (
+      protocol.type === 0 ||
+      (typeof protocol.type === "string" &&
+        protocol.type.trim().toUpperCase() === "REVOKE")
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function extractWhatsAppWebhookMessageId(
+  eventKey: Record<string, unknown> | null,
+  eventPayload: Record<string, unknown> | null,
+  candidateRecord: Record<string, unknown> | null,
+): string | null {
+  const protocolKey = collectMessageLayers(candidateRecord ?? eventPayload)
+    .map((layer) => asRecord(asRecord(layer.protocolMessage)?.key))
+    .find((key) => Boolean(normalizeText(key?.id)));
+  const candidates = [
+    protocolKey?.id,
+    eventKey?.id,
+    asRecord(candidateRecord?.key)?.id,
+    eventPayload?.id,
+    candidateRecord?.id,
+  ];
+  for (const candidate of candidates) {
+    const id = normalizeText(candidate);
+    if (id) return id;
+  }
+  return null;
 }
 
 function walkRecords(value: unknown, visit: (record: Record<string, unknown>) => void): void {
@@ -287,12 +378,16 @@ export function extractMediaItemsFromMessage(
 ): WhatsAppMediaDetails[] {
   if (!message) return [];
 
-  const nested = asRecord(message.message);
-  const album = asRecord(message.albumMessage) ?? asRecord(nested?.albumMessage);
+  const layers = collectMessageLayers(message);
+  const album = layers
+    .map((layer) => asRecord(layer.albumMessage))
+    .find((node): node is Record<string, unknown> => node !== null) ?? null;
   const albumItems = Array.isArray(album?.messages) ? album.messages : [];
-  const sharedCaption = normalizeText(
-    message.caption ?? message.conversation ?? nested?.caption ?? nested?.conversation ?? album?.caption,
-  );
+  const sharedCaption =
+    layers
+      .map((layer) => normalizeText(layer.caption ?? layer.conversation))
+      .find((text): text is string => text !== null) ??
+    normalizeText(album?.caption);
   const sources = albumItems.length > 0
     ? albumItems.map(asRecord).filter((item): item is Record<string, unknown> => item !== null)
     : [message];
@@ -314,27 +409,21 @@ export function extractMediaItemsFromMessage(
 function extractSingleMediaDetails(message: Record<string, unknown>): Omit<WhatsAppMediaDetails, "sourceMessage"> | null {
   if (!message) return null;
 
-  const nested = asRecord(message.message);
-  const mediaNodes: unknown[] = [
-    message.imageMessage,
-    message.videoMessage,
-    message.audioMessage,
-    message.documentMessage,
-    message.stickerMessage,
-    message.pttMessage,
-    message.voiceMessage,
-    message.albumMessage,
-    nested?.imageMessage,
-    nested?.videoMessage,
-    nested?.audioMessage,
-    nested?.documentMessage,
-    nested?.stickerMessage,
-    nested?.pttMessage,
-    nested?.voiceMessage,
-    nested?.albumMessage,
-    message.mediaMessage,
-    nested?.mediaMessage,
-  ];
+  const layers = collectMessageLayers(message);
+  const mediaNodes: unknown[] = [];
+  for (const layer of layers) {
+    mediaNodes.push(
+      layer.imageMessage,
+      layer.videoMessage,
+      layer.audioMessage,
+      layer.documentMessage,
+      layer.stickerMessage,
+      layer.pttMessage,
+      layer.voiceMessage,
+      layer.albumMessage,
+      layer.mediaMessage,
+    );
+  }
 
   for (const node of mediaNodes) {
     const direct = asRecord(node);
@@ -482,18 +571,47 @@ export function extractWhatsAppMediaGroupExpectedCount(value: unknown): number |
   return expectedCount;
 }
 
+export function getWhatsAppRecordRemoteJids(record: unknown): {
+  primary: string | null;
+  alternates: string[];
+} {
+  const envelope = asRecord(record);
+  const key = asRecord(envelope?.key);
+  const data = asRecord(envelope?.data);
+  const dataKey = asRecord(data?.key);
+  const nestedMessage = asRecord(envelope?.message);
+
+  const primary =
+    normalizeRemoteJid(key?.remoteJid) ??
+    normalizeRemoteJid(dataKey?.remoteJid) ??
+    normalizeRemoteJid(envelope?.remoteJid) ??
+    normalizeRemoteJid(nestedMessage?.remoteJid) ??
+    normalizeRemoteJid(data?.remoteJid) ??
+    normalizeRemoteJid(envelope?.chatJid) ??
+    normalizeRemoteJid(data?.chatJid) ??
+    normalizeRemoteJid(envelope?.groupJid) ??
+    normalizeRemoteJid(data?.groupJid) ??
+    null;
+
+  const alternates = [
+    ...new Set(
+      [
+        normalizeRemoteJid(key?.remoteJidAlt),
+        normalizeRemoteJid(dataKey?.remoteJidAlt),
+        normalizeRemoteJid(envelope?.remoteJidAlt),
+        normalizeRemoteJid(nestedMessage?.remoteJidAlt),
+        normalizeRemoteJid(data?.remoteJidAlt),
+      ].filter((jid): jid is string => Boolean(jid)),
+    ),
+  ];
+
+  return { primary, alternates };
+}
+
 export function filterHistoryRecordsForGroup(records: unknown[], groupJid: string): unknown[] {
   return records.filter((record) => {
-    const envelope = asRecord(record);
-    const key = asRecord(envelope?.key);
-    if (
-      normalizeRemoteJid(key?.remoteJid) === groupJid ||
-      normalizeRemoteJid(key?.remoteJidAlt) === groupJid
-    ) {
-      return true;
-    }
-    const remoteJid = extractRemoteJidFromEnvelope(record);
-    return remoteJid === groupJid;
+    const { primary, alternates } = getWhatsAppRecordRemoteJids(record);
+    return primary === groupJid || alternates.includes(groupJid);
   });
 }
 

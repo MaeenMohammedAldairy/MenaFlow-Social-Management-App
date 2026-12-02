@@ -1,11 +1,10 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
   Pressable,
   RefreshControl,
   StyleSheet,
-  TextInput,
   View,
 } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
@@ -13,7 +12,8 @@ import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "@clerk/expo";
 import { isLocalAuthDisabled } from "@/constants/auth";
 import { POLL_AGGREGATE_MS, POLL_LIST_MS } from "@/lib/poll-intervals";
-import { CairoText as Text } from "@/components/CairoTypography";
+import { formatUserErrorMessage } from "@/lib/user-error-message";
+import { CairoText as Text, CairoTextInput } from "@/components/CairoTypography";
 import { Skeleton } from "@/components/Skeleton";
 import { LucideIcon as Icon } from "@/components/LucideIcon";
 import {
@@ -32,7 +32,11 @@ import {
   FilterChipGroup,
   FilterSheet,
 } from "@/components/FilterBar";
-import { formatArabicDateTime, formatArabicNumber } from "@/lib/formatting";
+import {
+  formatArabicDateTime,
+  formatArabicNumber,
+  normalizeArabicDigits,
+} from "@/lib/formatting";
 import {
   getMetaInbox,
   metaInboxPersonId,
@@ -110,13 +114,10 @@ function latestInboxItem(group: InboxGroup): MetaInboxItem {
 }
 
 function inboxErrorMessage(error: unknown): string {
-  if (!(error instanceof Error)) {
-    return "تعذر تحميل الرسائل والتعليقات. تحقق من اتصالك ثم أعد المحاولة.";
-  }
-  if (/failed to fetch|network request failed|networkerror/i.test(error.message)) {
-    return "تعذر الاتصال بالخادم. تحقق من اتصال الإنترنت ثم أعد المحاولة.";
-  }
-  return error.message;
+  return formatUserErrorMessage(
+    error,
+    "تعذر تحميل الرسائل والتعليقات. تحقق من اتصالك ثم أعد المحاولة.",
+  );
 }
 
 export function MetaInboxScreen() {
@@ -172,14 +173,23 @@ function MetaInboxContent({ userId }: { userId: string | null }) {
     refetchInterval: POLL_LIST_MS,
     refetchOnWindowFocus: true,
   });
-  const whatsappConversations = whatsappInbox.data?.conversations ?? [];
-  const loadedItems = [
-    ...(inbox.data?.items ?? []),
-    ...olderPages.flatMap((page) => page.items),
-  ].filter(
-    (item, index, items) =>
-      items.findIndex((candidate) => candidate.id === item.id) === index,
+  const whatsappConversations = useMemo(
+    () => whatsappInbox.data?.conversations ?? [],
+    [whatsappInbox.data?.conversations],
   );
+  const loadedItems = useMemo(() => {
+    const seen = new Set<string>();
+    const result: MetaInboxItem[] = [];
+    for (const item of [
+      ...(inbox.data?.items ?? []),
+      ...olderPages.flatMap((page) => page.items),
+    ]) {
+      if (seen.has(item.id)) continue;
+      seen.add(item.id);
+      result.push(item);
+    }
+    return result;
+  }, [inbox.data?.items, olderPages]);
   const lastPage = olderPages.at(-1);
   const hasMore = lastPage?.hasMore ?? inbox.data?.hasMore ?? false;
   const nextCursor = lastPage?.nextCursor ?? inbox.data?.nextCursor ?? null;
@@ -200,7 +210,7 @@ function MetaInboxContent({ userId }: { userId: string | null }) {
       ]);
     } catch (error) {
       setOlderError(
-        error instanceof Error ? error.message : "تعذر تحميل العناصر الأقدم.",
+        formatUserErrorMessage(error, "تعذر تحميل العناصر الأقدم."),
       );
     } finally {
       setLoadingOlder(false);
@@ -212,69 +222,83 @@ function MetaInboxContent({ userId }: { userId: string | null }) {
     void inbox.refetch();
     if (showsWhatsApp) void whatsappInbox.refetch();
   };
-  const filteredItems =
-    loadedItems.filter((item) => {
+  const normalizedSearch = search.trim().toLocaleLowerCase();
+  const asciiNormalizedSearch = normalizeArabicDigits(normalizedSearch);
+  const rows: InboxListRow[] = useMemo(() => {
+    const matchesSearch = (value: string | null | undefined) => {
+      if (!value) return false;
+      const lower = value.toLocaleLowerCase();
+      if (lower.includes(normalizedSearch)) return true;
+      if (asciiNormalizedSearch !== normalizedSearch) {
+        return normalizeArabicDigits(lower).includes(asciiNormalizedSearch);
+      }
+      return false;
+    };
+    const filteredItems = loadedItems.filter((item) => {
       if (platform !== "all" && item.platform !== platform) return false;
       return filter === "all" || item.kind === filter;
-    }) ?? [];
-  const normalizedSearch = search.trim().toLocaleLowerCase();
-  const visibleItems = normalizedSearch
-    ? filteredItems.filter((item) =>
-        [item.actorName, item.text]
-          .filter(Boolean)
-          .some(
-            (value) =>
-              value?.toLocaleLowerCase().includes(normalizedSearch) ?? false,
-          ),
-      )
-    : filteredItems;
-  const groups = groupInboxItems(visibleItems);
-  const visibleWhatsAppConversations =
-    showsWhatsApp && filter !== "comment"
-      ? whatsappConversations.filter((conversation) =>
-          normalizedSearch
-            ? [
-                whatsappDirectConversationLabel(conversation),
-                conversation.customerNumber,
-                conversation.preview,
-              ].some((value) =>
-                value.toLocaleLowerCase().includes(normalizedSearch),
-              )
-            : true,
+    });
+    const visibleItems = normalizedSearch
+      ? filteredItems.filter((item) =>
+          matchesSearch(item.actorName) || matchesSearch(item.text),
         )
-      : [];
-  const rows: InboxListRow[] = [
-    ...groups.map((group) => ({
-      kind: "meta" as const,
-      key: group.key,
-      group,
-      latestAt: group.latestAt,
-    })),
-    ...visibleWhatsAppConversations.map((conversation) => ({
-      kind: "whatsapp" as const,
-      key: `whatsapp:${conversation.remoteJid}`,
-      conversation,
-      latestAt: Date.parse(conversation.lastMessageAt) || 0,
-    })),
-  ].sort((first, second) => second.latestAt - first.latestAt);
+      : filteredItems;
+    const groups = groupInboxItems(visibleItems);
+    const visibleWhatsAppConversations =
+      showsWhatsApp && filter !== "comment"
+        ? whatsappConversations.filter((conversation) =>
+            normalizedSearch
+              ? matchesSearch(whatsappDirectConversationLabel(conversation)) ||
+                matchesSearch(conversation.customerNumber) ||
+                matchesSearch(conversation.preview)
+              : true,
+          )
+        : [];
+    return [
+      ...groups.map((group) => ({
+        kind: "meta" as const,
+        key: group.key,
+        group,
+        latestAt: group.latestAt,
+      })),
+      ...visibleWhatsAppConversations.map((conversation) => ({
+        kind: "whatsapp" as const,
+        key: `whatsapp:${conversation.remoteJid}`,
+        conversation,
+        latestAt: Date.parse(conversation.lastMessageAt) || 0,
+      })),
+    ].sort((first, second) => second.latestAt - first.latestAt);
+  }, [
+    asciiNormalizedSearch,
+    filter,
+    loadedItems,
+    normalizedSearch,
+    platform,
+    showsWhatsApp,
+    whatsappConversations,
+  ]);
   const selectPlatform = (nextPlatform: InboxPlatform) => {
     setPlatform(nextPlatform);
     setFilter("all");
     router.setParams({ platform: nextPlatform });
   };
   const [filtersOpen, setFiltersOpen] = useState(false);
-  const filterCounts = filters.reduce<Record<string, number>>((counts, option) => {
-    counts[option.key] =
-      loadedItems.filter(
-        (item) =>
-          (platform === "all" || item.platform === platform) &&
-          (option.key === "all" || item.kind === option.key),
-      ).length +
-      (showsWhatsApp && option.key !== "comment"
-        ? whatsappConversations.length
-        : 0);
-    return counts;
-  }, {});
+  const filterCounts = useMemo(
+    () =>
+      filters.reduce<Record<string, number>>((counts, option) => {
+        counts[option.key] =
+          loadedItems.filter(
+            (item) =>
+              (platform === "all" || item.platform === platform) &&
+              (option.key === "all" || item.kind === option.key),
+          ).length +
+          (showsWhatsApp && option.key !== "comment"
+            ? whatsappConversations.length
+            : 0);
+        return counts;
+      }, {}),
+    [loadedItems, platform, showsWhatsApp, whatsappConversations.length],
+  );
   const activeFilterCount =
     (filter !== "all" ? 1 : 0) + (platform !== "all" ? 1 : 0);
 
@@ -285,7 +309,7 @@ function MetaInboxContent({ userId }: { userId: string | null }) {
         <Pressable
           key={row.key}
           accessibilityRole="button"
-          accessibilityLabel={`فتح محادثة WhatsApp مع ${whatsappDirectConversationLabel(conversation)}`}
+          accessibilityLabel={`فتح محادثة واتساب مع ${whatsappDirectConversationLabel(conversation)}`}
           onPress={() =>
             router.push({
               pathname: "/inbox/whatsapp",
@@ -449,7 +473,7 @@ function MetaInboxContent({ userId }: { userId: string | null }) {
                     { color: colors.mutedForeground },
                   ]}
                 >
-                  {messageCount}
+                  {formatArabicNumber(messageCount)}
                 </Text>
               </View>
               <View style={styles.countItem}>
@@ -464,7 +488,7 @@ function MetaInboxContent({ userId }: { userId: string | null }) {
                     { color: colors.mutedForeground },
                   ]}
                 >
-                  {commentCount}
+                  {formatArabicNumber(commentCount)}
                 </Text>
               </View>
             </View>
@@ -488,8 +512,10 @@ function MetaInboxContent({ userId }: { userId: string | null }) {
       <FlatList
         data={rows}
         keyExtractor={(row) => row.key}
+        initialNumToRender={12}
+        windowSize={7}
         renderItem={({ item }) => renderRow(item)}
-        ItemSeparatorComponent={() => <View style={styles.rowSeparator} />}
+        ItemSeparatorComponent={InboxRowSeparator}
         ListHeaderComponent={
           <View style={styles.listHeaderStack}>
       <BrandHeader
@@ -507,7 +533,7 @@ function MetaInboxContent({ userId }: { userId: string | null }) {
         activeCount={activeFilterCount}
         onOpenFilters={() => setFiltersOpen(true)}
       >
-        <TextInput
+        <CairoTextInput
           accessibilityLabel="ابحث في الرسائل والتعليقات"
           value={search}
           onChangeText={setSearch}
@@ -520,8 +546,8 @@ function MetaInboxContent({ userId }: { userId: string | null }) {
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="مسح البحث"
+            hitSlop={10}
             onPress={() => setSearch("")}
-            hitSlop={8}
           >
             <Icon name="x" size={17} color={colors.mutedForeground} />
           </Pressable>
@@ -568,12 +594,10 @@ function MetaInboxContent({ userId }: { userId: string | null }) {
       {platform === "all" && whatsappInbox.isError ? (
         <View style={{ gap: 8 }}>
           <Text accessibilityRole="alert" style={{ color: colors.destructive }}>
-            تعذر تحميل محادثات WhatsApp: {whatsappInbox.error instanceof Error
-              ? whatsappInbox.error.message
-              : "تحقق من اتصالك ثم أعد المحاولة."}
+            تعذر تحميل محادثات واتساب: {inboxErrorMessage(whatsappInbox.error)}
           </Text>
           <ActionButton
-            label={whatsappInbox.isFetching ? "جارٍ التحقق..." : "إعادة تحميل WhatsApp"}
+            label={whatsappInbox.isFetching ? "جارٍ التحقق..." : "إعادة تحميل واتساب"}
             icon={whatsappInbox.isFetching ? "clock" : "refresh-cw"}
             disabled={whatsappInbox.isFetching}
             onPress={() => void whatsappInbox.refetch()}
@@ -728,6 +752,10 @@ function MetaInboxContent({ userId }: { userId: string | null }) {
       </FilterSheet>
     </Page>
   );
+}
+
+function InboxRowSeparator() {
+  return <View style={styles.rowSeparator} />;
 }
 
 const styles = StyleSheet.create({

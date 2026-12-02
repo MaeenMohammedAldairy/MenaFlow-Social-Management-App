@@ -25,6 +25,8 @@ import {
   products,
 } from "@workspace/db";
 import { requireOwnerId } from "../lib/owner-access";
+import { classifyAiRouteError } from "../lib/ai-route-error";
+import { logger } from "../lib/logger";
 import {
   metaAutoReplyPermission,
   missingMetaIntegrationPermissions,
@@ -886,10 +888,8 @@ router.post(
       process.env.OPENAI_API_KEY?.trim() || process.env.GEMINI_API_KEY?.trim(),
     );
     if (!aiConfigured) {
-      res.status(503).json({
-        error:
-          "خدمة الذكاء الاصطناعي غير مهيأة. أضف مفتاح Gemini أو OpenAI في إعدادات الخادم.",
-      });
+      const classified = classifyAiRouteError(new Error("MISSING_AI_API_KEY"));
+      res.status(classified.status).json({ error: classified.message });
       return;
     }
     try {
@@ -944,12 +944,15 @@ router.post(
       });
       res.json({ reply, matchedProduct: matchingProduct?.name ?? null });
     } catch (error) {
-      const reason =
-        error instanceof Error ? error.message : "AI_REQUEST_FAILED";
-      res.status(502).json({
-        error: "تعذر توليد رد التجربة. تحقق من مزود الذكاء الاصطناعي والمفاتيح.",
-        details: reason.slice(0, 80),
-      });
+      const classified = classifyAiRouteError(
+        error,
+        "تعذّر إنشاء الرد التجريبي الآن. أعد المحاولة بعد قليل.",
+      );
+      logger.error(
+        { workspaceId, reason: classified.reason.slice(0, 80) },
+        "Meta auto-reply test generation failed",
+      );
+      res.status(classified.status).json({ error: classified.message });
     }
   },
 );

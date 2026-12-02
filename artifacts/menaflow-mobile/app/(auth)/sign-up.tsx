@@ -1113,6 +1113,7 @@ export default function SignUpScreen() {
             <View style={styles.socialRow}>
               <Pressable
                 accessibilityRole="button"
+                accessibilityLabel="المتابعة عبر فيسبوك"
                 onPress={() => void signUpWithProvider("oauth_facebook")}
                 accessibilityState={{
                   disabled: busy,
@@ -1141,11 +1142,12 @@ export default function SignUpScreen() {
                     },
                   ]}
                 >
-                  {socialLoading === "facebook" ? "جارٍ المتابعة…" : "Facebook"}
+                  {socialLoading === "facebook" ? "جارٍ المتابعة…" : "فيسبوك"}
                 </Text>
               </Pressable>
               <Pressable
                 accessibilityRole="button"
+                accessibilityLabel="المتابعة عبر جوجل"
                 onPress={() => void signUpWithProvider("oauth_google")}
                 accessibilityState={{
                   disabled: busy,
@@ -1174,7 +1176,7 @@ export default function SignUpScreen() {
                     },
                   ]}
                 >
-                  {socialLoading === "google" ? "جارٍ المتابعة…" : "Google"}
+                  {socialLoading === "google" ? "جارٍ المتابعة…" : "جوجل"}
                 </Text>
               </Pressable>
             </View>

@@ -413,27 +413,43 @@ router.post("/posts/:id/publish", requireWorkspace, async (req, res) => {
         ),
       });
     } catch (error) {
-      const message = error instanceof Error ? error.message : "تعذر النشر.";
-      await markPostPublishFailed({
-        postId: claimed.id,
-        workspaceId,
-        message,
-      });
+      logger.error({ error, postId: claimed.id }, "Error publishing claimed post");
+      const rawMessage = error instanceof Error ? error.message : "";
+      const clientMessage = /[\u0600-\u06FF]/.test(rawMessage)
+        ? rawMessage
+        : "تعذّر نشر المنشور على القنوات المحددة. تحقق من حالة الاتصال ثم أعد المحاولة.";
+      try {
+        await markPostPublishFailed({
+          postId: claimed.id,
+          workspaceId,
+          message: clientMessage,
+        });
+      } catch (markError) {
+        logger.error({ error: markError, postId: claimed.id }, "Failed to mark post publish failure");
+      }
       notifyPostsChanged(ownerId);
       notifyPostsChanged(workspaceId);
-      res.status(400).json({ error: message, results: latestResults });
+      res.status(400).json({ error: clientMessage, results: latestResults });
     }
   } catch (error) {
     logger.error({ error }, "Error publishing post");
-    const message = error instanceof Error ? error.message : "تعذر النشر.";
-    await markPostPublishFailed({
-      postId: paramResult.data.id,
-      workspaceId,
-      message,
-    });
+    const rawMessage = error instanceof Error ? error.message : "";
+    const isUserMessage = /[\u0600-\u06FF]/.test(rawMessage);
+    const clientMessage = isUserMessage
+      ? rawMessage
+      : "تعذّر إتمام عملية النشر حاليًا. أعد المحاولة بعد قليل.";
+    try {
+      await markPostPublishFailed({
+        postId: paramResult.data.id,
+        workspaceId,
+        message: clientMessage,
+      });
+    } catch (markError) {
+      logger.error({ error: markError, postId: paramResult.data.id }, "Failed to mark post publish failure");
+    }
     notifyPostsChanged(ownerId);
     notifyPostsChanged(workspaceId);
-    res.status(400).json({ error: message });
+    res.status(isUserMessage ? 400 : 500).json({ error: clientMessage });
   }
 });
 

@@ -1,8 +1,9 @@
 import * as Haptics from 'expo-haptics';
 import * as ImagePicker from 'expo-image-picker';
 import { useLocalSearchParams, usePreventRemove } from 'expo-router';
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, StyleSheet, View } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { showAppNotice } from '@/components/AppFeedback';
 import { Image } from 'expo-image';
 import { CairoText as Text, CairoTextInput as TextInput } from '@/components/CairoTypography';
@@ -11,8 +12,16 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { KeyboardAwareScrollViewCompat } from '@/components/KeyboardAwareScrollViewCompat';
 import { ActionButton, BrandHeader, confirmDiscardChanges, navigateBack, Panel, SectionTitle } from '@/components/Ui';
 import { useStudio, type Channel } from '@/context/StudioContext';
+import { useWorkspace } from '@/context/WorkspaceContext';
 import { useColors } from '@/hooks/useColors';
+import {
+  composeDraftStorageKey,
+  hasMeaningfulComposeDraft,
+  parseSavedComposeDraft,
+} from '@/lib/compose-draft-storage';
+import { formatArabicNumber, normalizeArabicDigits } from '@/lib/formatting';
 import { uploadProductMedia } from '@/lib/product-catalog-api';
+import { formatUserErrorMessage } from '@/lib/user-error-message';
 import { useGenerateAiContent } from '@workspace/api-client-react';
 
 type SelectedMedia = { id: string; url: string; mediaType: string };
@@ -26,6 +35,8 @@ export default function ComposeScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const { addPost } = useStudio();
+  const { activeWorkspaceId } = useWorkspace();
+  const draftKey = composeDraftStorageKey(activeWorkspaceId);
   const { channel: initialChannel } = useLocalSearchParams<{ channel?: string }>();
   const initialSelected: Channel[] =
     initialChannel === 'facebook' ||
@@ -47,6 +58,8 @@ export default function ComposeScreen() {
   const [mediaUploading, setMediaUploading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  const [draftRestored, setDraftRestored] = useState(false);
+  const draftHydratedRef = useRef(false);
   // Scheduling (§4.7): the merchant picks a local wall-clock time; it travels
   // to the server as an absolute ISO instant, so no timezone guessing.
   const [scheduleOpen, setScheduleOpen] = useState(false);
@@ -55,6 +68,70 @@ export default function ComposeScreen() {
   const [scheduleError, setScheduleError] = useState('');
   const allowRemovalRef = useRef(false);
   const aiGeneration = useGenerateAiContent();
+
+  useEffect(() => {
+    let active = true;
+    draftHydratedRef.current = false;
+    void AsyncStorage.getItem(draftKey)
+      .then((raw) => {
+        if (!active) return;
+        const saved = parseSavedComposeDraft(raw);
+        if (saved) {
+          setTitle(saved.title);
+          setBody(saved.body);
+          setIdea(saved.idea);
+          setBusinessContext(saved.businessContext);
+          setTone(saved.tone);
+          if (!initialChannel) {
+            setSelected(saved.selected);
+          }
+          setHasUnsavedChanges(true);
+          setDraftRestored(true);
+        }
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (active) draftHydratedRef.current = true;
+      });
+    return () => {
+      active = false;
+    };
+  }, [draftKey, initialChannel]);
+
+  useEffect(() => {
+    if (!draftHydratedRef.current) return;
+    const payload = {
+      title,
+      body,
+      idea,
+      businessContext,
+      tone,
+      selected,
+      savedAt: new Date().toISOString(),
+    };
+    if (!hasMeaningfulComposeDraft(payload)) {
+      void AsyncStorage.removeItem(draftKey).catch(() => undefined);
+      return;
+    }
+    const timer = setTimeout(() => {
+      void AsyncStorage.setItem(draftKey, JSON.stringify(payload)).catch(
+        () => undefined,
+      );
+    }, 500);
+    return () => clearTimeout(timer);
+  }, [body, businessContext, draftKey, idea, selected, title, tone]);
+
+  const clearRestoredDraft = () => {
+    setTitle('');
+    setBody('');
+    setIdea('');
+    setBusinessContext('');
+    setTone('friendly');
+    setSelected(initialSelected);
+    setHasUnsavedChanges(false);
+    setDraftRestored(false);
+    void AsyncStorage.removeItem(draftKey).catch(() => undefined);
+  };
 
   const localParts = (date: Date) => ({
     date: `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`,
@@ -69,8 +146,10 @@ export default function ComposeScreen() {
     setScheduleError('');
   };
   const scheduledInstant = (): Date | null => {
-    if (!scheduleDate || !scheduleTime) return null;
-    const date = new Date(`${scheduleDate}T${scheduleTime}:00`);
+    const normalizedDate = normalizeArabicDigits(scheduleDate).trim();
+    const normalizedTime = normalizeArabicDigits(scheduleTime).trim();
+    if (!normalizedDate || !normalizedTime) return null;
+    const date = new Date(`${normalizedDate}T${normalizedTime}:00`);
     if (Number.isNaN(date.getTime())) return null;
     return date;
   };
@@ -84,6 +163,7 @@ export default function ComposeScreen() {
     confirmDiscardChanges(() => {
       allowRemovalRef.current = true;
       setHasUnsavedChanges(false);
+      void AsyncStorage.removeItem(draftKey).catch(() => undefined);
       repeat();
     });
   });
@@ -147,11 +227,20 @@ export default function ComposeScreen() {
           : {}),
       });
       await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      void AsyncStorage.removeItem(draftKey).catch(() => undefined);
       allowRemovalRef.current = true;
       setHasUnsavedChanges(false);
+      setDraftRestored(false);
       navigateBack('/(tabs)/content');
     } catch (error) {
-      showAppNotice({ title: 'تعذّر حفظ المنشور', message: error instanceof Error ? error.message : 'حاول مرة أخرى.', tone: 'error' });
+      showAppNotice({
+        title: 'تعذّر حفظ المنشور',
+        message: formatUserErrorMessage(
+          error,
+          'تعذّر حفظ المنشور حاليًا. تحقق من اتصالك ثم حاول مرة أخرى.',
+        ),
+        tone: 'error',
+      });
     } finally {
       setSaving(false);
     }
@@ -198,7 +287,12 @@ export default function ComposeScreen() {
         ]);
       }
     } catch (error) {
-      setMediaError(error instanceof Error ? error.message : 'تعذّر رفع الوسائط المحددة.');
+      setMediaError(
+        formatUserErrorMessage(
+          error,
+          'تعذّر رفع الوسائط المحددة. تحقق من اتصالك ثم أعد المحاولة.',
+        ),
+      );
     } finally {
       setMediaUploading(false);
     }
@@ -231,7 +325,9 @@ export default function ComposeScreen() {
       if (!title.trim()) setTitle(idea.trim().slice(0, 60));
       await Haptics.selectionAsync();
     } catch (error) {
-      setAiError(error instanceof Error ? error.message : 'تعذر إنشاء المسودة. حاول مرة أخرى.');
+      setAiError(
+        formatUserErrorMessage(error, 'تعذر إنشاء المسودة. حاول مرة أخرى.'),
+      );
     }
   };
 
@@ -263,6 +359,31 @@ export default function ComposeScreen() {
           </Pressable>
         }
       />
+      {draftRestored ? (
+        <View
+          style={[
+            styles.restoredBanner,
+            { backgroundColor: colors.accent, borderColor: colors.border },
+          ]}
+        >
+          <Icon name="clock" size={16} color={colors.primary} />
+          <Text
+            style={[styles.restoredText, { color: colors.foreground }]}
+          >
+            تمت استعادة مسودة غير محفوظة
+          </Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="مسح المسودة المستعادة"
+            onPress={clearRestoredDraft}
+            hitSlop={8}
+          >
+            <Text style={[styles.restoredClear, { color: colors.primary }]}>
+              مسح
+            </Text>
+          </Pressable>
+        </View>
+      ) : null}
       <View style={[styles.modeTabs, { backgroundColor: colors.secondary }]} accessibilityRole="tablist">
         {([
           ['manual', 'إنشاء يدوي'],
@@ -384,6 +505,7 @@ export default function ComposeScreen() {
           }}
           placeholder="عنوان اختياري"
           placeholderTextColor={colors.mutedForeground}
+          accessibilityLabel="عنوان المنشور"
           style={[styles.input, { backgroundColor: colors.background, borderColor: colors.border, color: colors.foreground }]}
           textAlign="right"
           returnKeyType="next"
@@ -393,8 +515,22 @@ export default function ComposeScreen() {
             <Text style={[styles.fieldLabel, { color: colors.foreground }]}>
               نص المنشور
             </Text>
-            <Text style={[styles.characterCount, { color: colors.mutedForeground }]}>
-              {body.length} حرف
+            <Text
+              style={[
+                styles.characterCount,
+                {
+                  color:
+                    selected.includes('instagram') && body.length > 2200
+                      ? colors.destructive
+                      : selected.includes('instagram') && body.length >= 2000
+                        ? colors.warning
+                        : colors.mutedForeground,
+                },
+              ]}
+            >
+              {selected.includes('instagram')
+                ? `${formatArabicNumber(body.length)} / ${formatArabicNumber(2200)} حرف`
+                : `${formatArabicNumber(body.length)} حرف`}
             </Text>
           </View>
           <TextInput
@@ -405,12 +541,21 @@ export default function ComposeScreen() {
             }}
             placeholder="اكتب فكرة منشورك هنا..."
             placeholderTextColor={colors.mutedForeground}
+            accessibilityLabel="نص المنشور"
             multiline
             textAlignVertical="top"
             style={[styles.bodyInput, { backgroundColor: colors.background, borderColor: colors.border, color: colors.foreground }]}
             textAlign="right"
             testID="post-body-input"
           />
+          {selected.includes('instagram') && body.length > 2200 ? (
+            <Text
+              accessibilityRole="alert"
+              style={[styles.mediaError, { color: colors.destructive }]}
+            >
+              تجاوز النص حد إنستغرام المسموح ({formatArabicNumber(2200)} حرف). اختصر النص قبل النشر على إنستغرام.
+            </Text>
+          ) : null}
         </View>
         <View style={styles.channelsHeading}>
           <Text style={[styles.fieldLabel, { color: colors.foreground }]}>
@@ -418,7 +563,7 @@ export default function ComposeScreen() {
           </Text>
           <View style={[styles.selectionBadge, { backgroundColor: colors.accent }]}>
             <Text style={[styles.selectionBadgeText, { color: colors.primary }]}>
-              {selected.length} محددة
+              {formatArabicNumber(selected.length)} محددة
             </Text>
           </View>
         </View>
@@ -442,7 +587,7 @@ export default function ComposeScreen() {
         <View style={styles.mediaSection}>
           <View style={styles.channelsHeading}>
             <Text style={[styles.fieldLabel, { color: colors.foreground }]}>الوسائط</Text>
-            <Text style={[styles.optionHint, { color: colors.mutedForeground }]}>{media.length} / 20</Text>
+            <Text style={[styles.optionHint, { color: colors.mutedForeground }]}>{formatArabicNumber(media.length)} / {formatArabicNumber(20)}</Text>
           </View>
           <Pressable
             accessibilityRole="button"
@@ -476,7 +621,7 @@ export default function ComposeScreen() {
                     accessibilityRole="button"
                     accessibilityLabel="إزالة الوسيط"
                     onPress={() => removeMedia(item.id)}
-                    hitSlop={8}
+                    hitSlop={10}
                     style={[styles.removeMediaButton, { backgroundColor: colors.background }]}
                   >
                     <Icon name="x" size={14} color={colors.foreground} />
@@ -508,13 +653,13 @@ export default function ComposeScreen() {
               <View style={styles.channelChips}>
                 {([
                   ['بعد ساعة', () => new Date(Date.now() + 60 * 60 * 1000)],
-                  ['اليوم 8:00 م', () => {
+                  ['اليوم ٨:٠٠ م', () => {
                     const at = new Date();
                     at.setHours(20, 0, 0, 0);
                     if (at.getTime() <= Date.now()) at.setDate(at.getDate() + 1);
                     return at;
                   }],
-                  ['غدًا 9:00 ص', () => {
+                  ['غدًا ٩:٠٠ ص', () => {
                     const at = new Date();
                     at.setDate(at.getDate() + 1);
                     at.setHours(9, 0, 0, 0);
@@ -541,10 +686,11 @@ export default function ComposeScreen() {
                       setScheduleDate(value);
                       setScheduleError('');
                     }}
-                    placeholder="YYYY-MM-DD"
+                    placeholder="مثال: 2026-12-05"
                     placeholderTextColor={colors.mutedForeground}
                     autoCapitalize="none"
                     keyboardType={Platform.OS === 'web' ? 'default' : 'numbers-and-punctuation'}
+                    returnKeyType="next"
                     accessibilityLabel="تاريخ النشر المجدول"
                     style={[styles.input, styles.scheduleInput, { backgroundColor: colors.background, borderColor: colors.border, color: colors.foreground }]}
                     textAlign="right"
@@ -559,10 +705,11 @@ export default function ComposeScreen() {
                       setScheduleTime(value);
                       setScheduleError('');
                     }}
-                    placeholder="HH:MM"
+                    placeholder="مثال: 20:00"
                     placeholderTextColor={colors.mutedForeground}
                     autoCapitalize="none"
                     keyboardType={Platform.OS === 'web' ? 'default' : 'number-pad'}
+                    returnKeyType="done"
                     accessibilityLabel="وقت النشر المجدول"
                     style={[styles.input, styles.scheduleInput, { backgroundColor: colors.background, borderColor: colors.border, color: colors.foreground }]}
                     textAlign="right"
@@ -579,9 +726,27 @@ export default function ComposeScreen() {
           ) : null}
         </View>
         <View style={styles.formActions}>
-          <ActionButton label={saving ? 'جارٍ الحفظ…' : 'حفظ كمسودة'} icon="save" secondary onPress={() => submit('draft')} disabled={!body.trim() || saving || mediaUploading} />
-          <ActionButton label={saving ? 'جارٍ الحفظ…' : 'إرسال للمراجعة'} icon="check" onPress={() => submit('review')} disabled={!body.trim() || saving || mediaUploading} />
-          <ActionButton label={saving ? 'جارٍ الحفظ…' : 'جدولة'} icon="clock" onPress={() => submit('scheduled')} disabled={!body.trim() || saving || mediaUploading} />
+          <ActionButton
+            label={saving ? 'جارٍ الحفظ…' : 'حفظ كمسودة'}
+            icon="save"
+            secondary
+            onPress={() => submit('draft')}
+            disabled={!body.trim() || saving || mediaUploading}
+          />
+          <ActionButton
+            label={saving ? 'جارٍ الحفظ…' : 'إرسال للمراجعة'}
+            icon="check"
+            secondary={scheduleOpen}
+            onPress={() => submit('review')}
+            disabled={!body.trim() || saving || mediaUploading}
+          />
+          <ActionButton
+            label={saving ? 'جارٍ الحفظ…' : 'جدولة النشر'}
+            icon="clock"
+            secondary={!scheduleOpen}
+            onPress={() => submit('scheduled')}
+            disabled={!body.trim() || saving || mediaUploading}
+          />
         </View>
         <View style={[styles.disclaimerBox, { backgroundColor: colors.secondary }]}>
           <Icon name="info" size={15} color={colors.mutedForeground} />
@@ -603,6 +768,17 @@ const styles = StyleSheet.create({
   modeTab: { flex: 1, minHeight: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 10, paddingHorizontal: 8 },
   modeTabLabel: { fontSize: 13.5, fontWeight: '800', textAlign: 'center' },
   closeButton: { width: 44, height: 44, borderRadius: 13, alignItems: 'center', justifyContent: 'center' },
+  restoredBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  restoredText: { flex: 1, fontSize: 13.5, fontWeight: '600', textAlign: 'right' },
+  restoredClear: { fontSize: 13.5, fontWeight: '800' },
   sectionHeading: { flexDirection: 'row', alignItems: 'center', gap: 9 },
   sectionIcon: { width: 35, height: 35, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
   input: { minHeight: 48, borderWidth: 1, borderRadius: 14, paddingHorizontal: 13, fontSize: 14 },

@@ -28,7 +28,6 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  TextInput,
   View,
   useWindowDimensions,
 } from "react-native";
@@ -37,12 +36,13 @@ import { BrandMark } from "@/components/BrandMark";
 import { OfflineBanner } from "@/components/OfflineBanner";
 import { OnboardingStepper } from "@/components/OnboardingStepper";
 import { hasEligibleSocialConnection } from "@workspace/api-zod";
-import { CairoText as Text } from "@/components/CairoTypography";
+import { CairoText as Text, CairoTextInput as TextInput } from "@/components/CairoTypography";
 import { useAuthTheme } from "@/hooks/useAuthTheme";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { isLocalAuthDisabled } from "@/constants/auth";
 import { useWorkspace } from "@/context/WorkspaceContext";
 import { canEditBusinessInfo } from "@/lib/setup-flow";
+import { formatUserErrorMessage } from "@/lib/user-error-message";
 import { CountryPickerModal } from "@/components/sources/CountryPickerModal";
 import { getCountries, type CountryCode } from "libphonenumber-js";
 
@@ -169,7 +169,10 @@ function AuthenticatedSetup() {
       setFormError(
         error instanceof Error && error.name === "TimeoutError"
           ? "استغرق الطلب وقتًا أطول من المتوقع. قد تكون البيانات حُفظت؛ أعد المحاولة للتحقق."
-          : "تعذّر تأكيد حفظ البيانات أو التقدم. تحقق من اتصالك ثم أعد المحاولة.",
+          : formatUserErrorMessage(
+              error,
+              "تعذّر تأكيد حفظ البيانات أو التقدم. تحقق من اتصالك ثم أعد المحاولة.",
+            ),
       );
     },
   });
@@ -349,7 +352,7 @@ function AuthenticatedSetup() {
                   style={[styles.description, { color: theme.mutedForeground }]}
                 >
                   {completed
-                    ? "يمكنك تعديل اسم النشاط ونوعه في أي وقت."
+                    ? "يمكنك تعديل اسم النشاط ونوعه ودولته في أي وقت."
                     : "أخبرنا عن نشاطك لنساعدك في إعداد منصتك."}
                 </Text>
 
@@ -373,7 +376,8 @@ function AuthenticatedSetup() {
                       setName(next);
                     }}
                     maxLength={80}
-                    placeholder="مثال: متجر للبرمجيات"
+                    returnKeyType="done"
+                    placeholder="مثال: متجر النخيل أو مطعم الأصالة"
                     placeholderTextColor={theme.mutedForeground}
                     editable={!busy && !readOnly}
                     accessibilityLabel="اسم النشاط التجاري"

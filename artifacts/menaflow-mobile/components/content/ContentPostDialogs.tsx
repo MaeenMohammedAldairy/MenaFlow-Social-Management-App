@@ -7,12 +7,11 @@ import {
   Platform,
   Pressable,
   ScrollView,
-  TextInput,
   View,
 } from "react-native";
 import { showAppNotice } from "@/components/AppFeedback";
 import { Image } from "expo-image";
-import { CairoText as Text } from "@/components/CairoTypography";
+import { CairoText as Text, CairoTextInput } from "@/components/CairoTypography";
 import { LucideIcon as Icon } from "@/components/LucideIcon";
 import { SocialPlatformIcon } from "@/components/SocialPlatformIcon";
 import { confirmDiscardChanges } from "@/components/Ui";
@@ -24,6 +23,7 @@ import {
   publishReasonLabel,
   postMediaType,
 } from "@/lib/content-utils";
+import { formatUserErrorMessage } from "@/lib/user-error-message";
 import { styles } from "./content-styles";
 
 type MetaChannel = Extract<Channel, "facebook" | "instagram">;
@@ -221,7 +221,7 @@ export function ContentPostDialogs({
             <Text style={[styles.postTitle, { color: colors.foreground }]}>
               تعديل نص المنشور
             </Text>
-            <TextInput
+            <CairoTextInput
               value={editingBody}
               onChangeText={setEditingBody}
               multiline
@@ -436,10 +436,10 @@ export function ContentPostDialogs({
                   } catch (error) {
                     showAppNotice({
                       title: "تعذر حفظ التعديل",
-                      message:
-                        error instanceof Error
-                          ? error.message
-                          : "تحقق من اتصال الخادم ثم أعد المحاولة.",
+                      message: formatUserErrorMessage(
+                        error,
+                        "تحقق من اتصال الخادم ثم أعد المحاولة.",
+                      ),
                       tone: "error",
                     });
                   } finally {
@@ -649,7 +649,7 @@ export function ContentPostDialogs({
                     >
                       {alreadyPublishedChannels.size > 0
                         ? "سبق نشر المنشور على القنوات الناجحة. لا توجد قنوات أخرى متاحة لإعادة النشر."
-                        : "لا توجد منصة Meta مرتبطة. اربط فيسبوك أو إنستغرام أولاً."}
+                        : "لا توجد منصة ميتا مرتبطة. اربط فيسبوك أو إنستغرام أولاً."}
                     </Text>
                   ) : null}
                 </View>

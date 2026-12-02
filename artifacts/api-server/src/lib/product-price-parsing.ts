@@ -28,7 +28,7 @@
 const THOUSANDS_WORDS = String.raw`(?:[أآا]?ل[ا]?ف(?:ين|ان)?|[kK])`;
 
 /** Currency words and codes, including the shapes the old pattern missed. */
-const CURRENCY_TOKEN = String.raw`(?:ر\s*ي+\s*ا+\s*ل+|ر\.?\s*س\.?|SAR|YER|USD|EUR|دولار(?:ات)?|سعودي(?:ة|ه)?|دينار|درهم|جنيه|يورو|ليرة|ليره)`;
+const CURRENCY_TOKEN = String.raw`(?:ر\s*ي+\s*ا+\s*ل+|ر\.\s*[سيقع]\.?|د\.\s*[إأاكب]\.?|ج\.\s*م\.?|SAR|YER|AED|KWD|QAR|OMR|BHD|EGP|JOD|IQD|MAD|TND|DZD|LBP|LYD|SDG|SYP|TRY|USD|EUR|GBP|دولار(?:ات)?|سعودي(?:ة|ه)?|يمني(?:ة|ه)?|اماراتي(?:ة|ه)?|إماراتي(?:ة|ه)?|مصري(?:ة|ه)?|كويتي(?:ة|ه)?|قطري(?:ة|ه)?|عماني(?:ة|ه)?|بحريني(?:ة|ه)?|اردني(?:ة|ه)?|أردني(?:ة|ه)?|دينار|درهم|جنيه|يورو|ليرة|ليره)`;
 
 const ARABIC_INDIC = "٠١٢٣٤٥٦٧٨٩";
 const PERSIAN_INDIC = "۰۱۲۳۴۵۶۷۸۹";
@@ -227,6 +227,17 @@ export type PriceStatus =
   /** No price was written anywhere in the sources. */
   | "missing";
 
+export type PriceOption = {
+  /** Decimal price value (e.g. "700", "2100"). */
+  price: string;
+  /** The digits as written in the message. */
+  raw: string;
+  /** Nearby currency phrase around this amount, when present. */
+  currencyEvidence: string | null;
+  /** Short snippet from the message around this price (e.g. «السعر للجنوب 2100 ريال فقط»). */
+  context: string;
+};
+
 export type ParsedPrice = {
   /** Decimal string, or `null` when there is nothing trustworthy to store. */
   price: string | null;
@@ -243,7 +254,42 @@ export type ParsedPrice = {
    * 0 of 57 suggestions had a currency because nothing looked past the quote.
    */
   currencyEvidence: string | null;
+  /**
+   * Every distinct price mentioned in the source text with its surrounding
+   * phrase, so multi-price offers (e.g. North vs. South Yemen pricing or
+   * wholesale vs. retail) stay selectable in the review card instead of hiding
+   * the alternate amounts.
+   */
+  options?: PriceOption[];
 };
+
+function buildPriceOptions(
+  sourceText: string,
+  mentions: readonly PriceMention[],
+): PriceOption[] {
+  const normalized = normalizePriceText(sourceText);
+  if (!normalized || mentions.length === 0) return [];
+  const seen = new Set<string>();
+  const options: PriceOption[] = [];
+  for (const mention of mentions) {
+    if (seen.has(mention.value)) continue;
+    seen.add(mention.value);
+    const start = Math.max(0, mention.index - 28);
+    const end = Math.min(normalized.length, mention.index + mention.raw.length + 28);
+    const snippet = normalized
+      .slice(start, end)
+      .replace(/[*_~`]/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    options.push({
+      price: mention.value,
+      raw: mention.raw,
+      currencyEvidence: mention.neighbourhood || null,
+      context: snippet,
+    });
+  }
+  return options;
+}
 
 const PLAIN_AMOUNT = /^(?:0|[1-9]\d{0,9})(?:\.\d{1,2})?$/;
 
@@ -277,6 +323,7 @@ export function resolveExtractedPrice(input: {
 }): ParsedPrice {
   const sourceMentions = findPriceMentions(input.sourceText);
   const distinctSourcePrices = new Set(sourceMentions.map((mention) => mention.value));
+  const options = buildPriceOptions(input.sourceText, sourceMentions);
   const candidate = normalizeCandidate(input.claimed);
   if (!candidate) {
     return {
@@ -286,6 +333,7 @@ export function resolveExtractedPrice(input: {
       status: distinctSourcePrices.size > 1 ? "ambiguous" : "missing",
       raw: distinctSourcePrices.size === 1 ? sourceMentions[0]?.raw ?? null : null,
       currencyEvidence: null,
+      ...(options.length > 0 ? { options } : {}),
     };
   }
   const quoteMentions = findPriceMentions(input.evidenceQuote ?? "");
@@ -311,7 +359,13 @@ export function resolveExtractedPrice(input: {
       : grounded
         ? "confirmed"
         : "unquoted";
-    return { price: candidate, status, raw: quoteMatch.raw, currencyEvidence };
+    return {
+      price: candidate,
+      status,
+      raw: quoteMatch.raw,
+      currencyEvidence,
+      ...(options.length > 0 ? { options } : {}),
+    };
   }
   if (sourceMatchPrice) {
     return {
@@ -319,6 +373,7 @@ export function resolveExtractedPrice(input: {
       status: distinctSourcePrices.size > 1 ? "ambiguous" : "unquoted",
       raw: sourceMatchPrice.raw,
       currencyEvidence,
+      ...(options.length > 0 ? { options } : {}),
     };
   }
   // The number is written in the source but nothing around it says «price» — a
@@ -331,9 +386,16 @@ export function resolveExtractedPrice(input: {
       status: distinctSourcePrices.size > 1 ? "ambiguous" : "unquoted",
       raw: writtenNumber.raw,
       currencyEvidence,
+      ...(options.length > 0 ? { options } : {}),
     };
   }
-  return { price: null, status: "missing", raw: null, currencyEvidence: null };
+  return {
+    price: null,
+    status: "missing",
+    raw: null,
+    currencyEvidence: null,
+    ...(options.length > 0 ? { options } : {}),
+  };
 }
 
 /**
@@ -348,14 +410,27 @@ export function resolveExtractedPrice(input: {
 export function distinctCurrencyFamilies(text: string): string[] {
   const normalized = normalizePriceText(text);
   const families = new Set<string>();
-  if (/(?:ر\s*ي+\s*ا+\s*ل+|SAR|YER|سعود|يمني)/i.test(normalized)) {
+  if (
+    /(?:ر\s*ي+\s*ا+\s*ل+|ر\.\s*[سيقع]\.?|\b(?:SAR|YER|QAR|OMR)\b|سعود|يمني|قطري|عماني)/i.test(
+      normalized,
+    )
+  ) {
     families.add("riyal");
   }
-  if (/(?:دولار|USD)/i.test(normalized)) families.add("dollar");
-  if (/(?:يورو|EUR)/i.test(normalized)) families.add("euro");
-  if (/دينار/.test(normalized)) families.add("dinar");
-  if (/درهم/.test(normalized)) families.add("dirham");
-  if (/(?:جنيه|لير[ةه])/.test(normalized)) families.add("pound");
+  if (/(?:دولار|\bUSD\b)/i.test(normalized)) families.add("dollar");
+  if (/(?:يورو|\bEUR\b)/i.test(normalized)) families.add("euro");
+  if (/(?:دينار|د\.\s*[كبأ]\.?|\b(?:KWD|BHD|JOD|IQD|TND|DZD|LYD)\b)/i.test(normalized)) {
+    families.add("dinar");
+  }
+  if (/(?:درهم|د\.\s*إ\.?|\b(?:AED|MAD)\b)/i.test(normalized)) {
+    families.add("dirham");
+  }
+  if (/(?:جنيه|ج\.\s*م\.?|\b(?:EGP|SDG|GBP)\b)/i.test(normalized)) {
+    families.add("pound");
+  }
+  if (/(?:لير[ةه]|\b(?:LBP|SYP|TRY)\b)/i.test(normalized)) {
+    families.add("lira");
+  }
   return [...families];
 }
 

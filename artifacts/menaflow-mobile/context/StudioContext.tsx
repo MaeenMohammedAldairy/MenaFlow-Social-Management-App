@@ -55,6 +55,20 @@ function postsHaveChanged(current: Post[], next: Post[]): boolean {
   return current.some((post, index) => {
     const nextPost = next[index];
     if (!nextPost) return true;
+    if (
+      post.id !== nextPost.id ||
+      post.status !== nextPost.status ||
+      post.updatedAt !== nextPost.updatedAt ||
+      post.title !== nextPost.title ||
+      post.body !== nextPost.body ||
+      post.scheduledAt !== nextPost.scheduledAt ||
+      post.error !== nextPost.error ||
+      (post.mediaUrls?.length ?? 0) !== (nextPost.mediaUrls?.length ?? 0) ||
+      (post.mediaPreviewUrls?.length ?? 0) !==
+        (nextPost.mediaPreviewUrls?.length ?? 0)
+    ) {
+      return true;
+    }
     return JSON.stringify({
       ...post,
       mediaUrls: post.mediaUrls?.map(stableMediaUrl),

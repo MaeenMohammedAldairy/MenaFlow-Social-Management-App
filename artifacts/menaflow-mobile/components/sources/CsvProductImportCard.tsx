@@ -7,6 +7,7 @@ import { LucideIcon as Icon } from "@/components/LucideIcon";
 import { ActionButton, Panel } from "@/components/Ui";
 import { useColors } from "@/hooks/useColors";
 import { createCatalogProduct } from "@/lib/product-catalog-api";
+import { formatUserErrorMessage } from "@/lib/user-error-message";
 import {
   parseProductRows,
   type ImportRow,
@@ -76,7 +77,7 @@ export function CsvProductImportCard({
       setRows(null);
       setFileName("");
       setError(
-        cause instanceof Error ? cause.message : "تعذر قراءة ملف CSV المحدد.",
+        formatUserErrorMessage(cause, "تعذر قراءة ملف CSV المحدد."),
       );
     }
   };
@@ -89,7 +90,7 @@ export function CsvProductImportCard({
       setTemplateMessage(await downloadProductCsvTemplate());
     } catch (cause) {
       setTemplateMessage(
-        cause instanceof Error ? cause.message : "تعذر تجهيز قالب CSV.",
+        formatUserErrorMessage(cause, "تعذر تجهيز قالب CSV."),
       );
     } finally {
       setTemplateBusy(false);
@@ -118,10 +119,7 @@ export function CsvProductImportCard({
         } catch (cause) {
           failed.push({
             rowNumber: row.rowNumber,
-            reason:
-              cause instanceof Error
-                ? cause.message
-                : "تعذر حفظ المنتج.",
+            reason: formatUserErrorMessage(cause, "تعذر حفظ المنتج."),
           });
         }
         processed += 1;

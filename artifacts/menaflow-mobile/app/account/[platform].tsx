@@ -32,6 +32,7 @@ import {
   StatusPill,
 } from "@/components/Ui";
 import { useColors } from "@/hooks/useColors";
+import { formatUserErrorMessage } from "@/lib/user-error-message";
 import { formatArabicDateTime, formatArabicNumber } from "@/lib/formatting";
 import { isLocalAuthDisabled } from "@/constants/auth";
 
@@ -68,22 +69,16 @@ function formatDate(value: string | null | undefined): string {
 
 function accountErrorMessage(error: unknown, fallback: string): string {
   const message = error instanceof Error ? error.message : "";
-  if (/failed to fetch|fetch failed|network request failed/i.test(message)) {
-    return "تعذّر الاتصال بخدمة Meta الآن. تحقق من الاتصال ثم أعد المحاولة.";
-  }
   if (/190|token.*(expired|invalid)|session.*invalid|OAuthException/i.test(message)) {
     return "انتهت صلاحية ربط الحساب أو تعذّر التحقق منه. أعد ربط الحساب ثم حاول مجددًا.";
   }
   if (/permission|not authorized|(#10|#200)|insufficient/i.test(message)) {
     return "لا تسمح صلاحيات الحساب بتحميل هذه البيانات. أعد ربط الحساب ووافق على الصلاحيات المطلوبة.";
   }
-  return /[\u0600-\u06FF]/.test(message) ? message : fallback;
+  return formatUserErrorMessage(error, fallback);
 }
 
 function activityReasonMessage(reason: string): string {
-  if (/failed to fetch|fetch failed|network/i.test(reason)) {
-    return "تعذّر الاتصال بالمنصة أثناء النشر. تحقق من الاتصال ثم أعد المحاولة.";
-  }
   if (/permission|not authorized|(#10|#200)|OAuthException|token/i.test(reason)) {
     return "تحتاج صلاحيات الحساب إلى التحديث. أعد ربط الحساب قبل إعادة النشر.";
   }
@@ -95,7 +90,10 @@ function activityReasonMessage(reason: string): string {
   if (reason === "PREVIOUS_RESULT_UNCERTAIN") {
     return "لم يتسنّ التحقق من نتيجة المحاولة السابقة؛ تحقق من المنصة قبل إعادة النشر لتجنب التكرار.";
   }
-  return "تعذّر إكمال النشر. راجع اتصال الحساب وصلاحياته، ثم أعد المحاولة.";
+  return formatUserErrorMessage(
+    new Error(reason),
+    "تعذّر إكمال النشر. راجع اتصال الحساب وصلاحياته، ثم أعد المحاولة.",
+  );
 }
 
 function activityLabel(eventType: string): string {

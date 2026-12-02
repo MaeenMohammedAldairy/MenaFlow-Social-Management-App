@@ -33,6 +33,11 @@ test("an explicitly named currency still wins over the country", () => {
     derivedFromCountry: false,
   });
   assert.equal(currencyCodeFromEvidence("45 ريال يمني"), "YER");
+  assert.deepEqual(resolve("50 ر.س", "YE"), { code: "SAR", derivedFromCountry: false });
+  assert.deepEqual(resolve("150 د.إ", null), { code: "AED", derivedFromCountry: false });
+  assert.deepEqual(resolve("25 د.أ", null), { code: "JOD", derivedFromCountry: false });
+  assert.deepEqual(resolve("250 ج.م", null), { code: "EGP", derivedFromCountry: false });
+  assert.deepEqual(resolve("4500 ر.ي", "SA"), { code: "YER", derivedFromCountry: false });
 });
 
 test("diacritics and spelling variants are normalized before matching", () => {

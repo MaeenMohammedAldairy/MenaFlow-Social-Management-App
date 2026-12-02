@@ -12,6 +12,7 @@ import {
 import { metaString } from "../lib/meta-inbox-utils";
 
 import { requireOwnerId } from "../lib/owner-access";
+import { classifyAiRouteError } from "../lib/ai-route-error";
 import { normalizedProductName } from "../lib/product-utils.ts";
 import { reviewedProductPriceMetadata } from "../lib/product-draft-policy.ts";
 import {
@@ -166,35 +167,18 @@ router.post(
         extractedData: candidate?.data ?? null,
       });
     } catch (error) {
-      const reason =
-        error instanceof Error ? error.message : "AI_EXTRACTION_FAILED";
+      const classified = classifyAiRouteError(
+        error,
+        "تعذّر استخراج بيانات المنتج الآن. أعد المحاولة بعد قليل.",
+      );
       logger.error(
         {
           workspaceId,
-          reason,
+          reason: classified.reason,
         },
         "Scanned post product extraction failed",
       );
-      const configurationMissing = reason.startsWith("MISSING_");
-      const reasonCode = /^[A-Z][A-Z0-9_.:-]{0,99}$/.test(reason)
-        ? reason
-        : "AI_EXTRACTION_FAILED";
-      const message = configurationMissing
-        ? "خدمة الذكاء الاصطناعي غير مهيأة. أضف مفتاح OpenAI أو Gemini إلى إعدادات الخادم."
-        : /HTTP_(401|403)/.test(reason)
-          ? "رفض مزود الذكاء الاصطناعي المفتاح أو صلاحية النموذج."
-          : /HTTP_429/.test(reason)
-            ? "تجاوز مزود الذكاء الاصطناعي حد الاستخدام أو الطلبات."
-            : /HTTP_5\d\d/.test(reason)
-              ? "مزود الذكاء الاصطناعي غير متاح مؤقتًا. أعد المحاولة بعد قليل."
-              : /fetch failed|NETWORK|TIMEOUT|TimeoutError/i.test(reason)
-                ? "تعذر اتصال الخادم بمزود الذكاء الاصطناعي."
-                : reason.startsWith("PRODUCT_EXTRACTION_")
-                  ? "تعذر التحقق من بيانات الاستخراج التي أعادها مزود الذكاء الاصطناعي."
-                  : "تعذر استخراج بيانات المنتج. أعد المحاولة.";
-      res.status(configurationMissing ? 503 : 502).json({
-        error: `${message} (رمز الخطأ: ${reasonCode})`,
-      });
+      res.status(classified.status).json({ error: classified.message });
     }
   },
 );
@@ -705,36 +689,19 @@ router.post(
           (candidate) => candidate.classification === "product",
         );
       } catch (error) {
-        const reason =
-          error instanceof Error ? error.message : "AI_EXTRACTION_FAILED";
+        const classified = classifyAiRouteError(
+          error,
+          "تعذّر استخراج بيانات المنتج الآن. أعد المحاولة بعد قليل.",
+        );
         logger.error(
           {
             workspaceId,
             postId,
-            reason,
+            reason: classified.reason,
           },
           "Published post product extraction failed",
         );
-        const configurationMissing = reason.startsWith("MISSING_");
-        const reasonCode = /^[A-Z][A-Z0-9_.:-]{0,99}$/.test(reason)
-          ? reason
-          : "AI_EXTRACTION_FAILED";
-        const message = configurationMissing
-          ? "خدمة الذكاء الاصطناعي غير مهيأة. أضف مفتاح OpenAI أو Gemini إلى إعدادات الخادم ثم أعد تشغيله."
-          : /HTTP_(401|403)/.test(reason)
-            ? "رفض مزود الذكاء الاصطناعي المفتاح أو صلاحية النموذج. تحقق من إعدادات المفتاح والنموذج في الخادم."
-            : /HTTP_429/.test(reason)
-              ? "تجاوز مزود الذكاء الاصطناعي حد الاستخدام أو الطلبات. تحقق من الحصة أو الرصيد ثم أعد المحاولة."
-              : /HTTP_5\d\d/.test(reason)
-                ? "مزود الذكاء الاصطناعي غير متاح مؤقتًا. أعد المحاولة بعد قليل."
-                : /fetch failed|NETWORK|TIMEOUT|TimeoutError/i.test(reason)
-                  ? "تعذر اتصال الخادم بمزود الذكاء الاصطناعي. تحقق من اتصال الخادم بالإنترنت."
-                  : reason.startsWith("PRODUCT_EXTRACTION_")
-                    ? "أعاد مزود الذكاء الاصطناعي بيانات غير مكتملة أو بصيغة غير صالحة. راجع سجل الخادم أو جرّب نموذجًا آخر."
-                    : "تعذر استخراج بيانات المنتج. راجع سجل api-server لمعرفة رمز الخطأ ثم أعد المحاولة.";
-        res.status(configurationMissing ? 503 : 502).json({
-          error: `${message} (رمز الخطأ: ${reasonCode})`,
-        });
+        res.status(classified.status).json({ error: classified.message });
         return;
       }
     }

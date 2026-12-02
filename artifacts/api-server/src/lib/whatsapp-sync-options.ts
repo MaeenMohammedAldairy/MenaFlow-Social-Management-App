@@ -38,7 +38,12 @@ export function shouldSyncWhatsAppMessage(
   hasTextContent: boolean,
   hasMediaContent: boolean,
   selectedMediaCount: number,
+  hasAlbumStructure = false,
 ): boolean {
-  return selectedMediaCount > 0 ||
-    (syncMessagesEnabled && (!hasMediaContent || hasTextContent));
+  void hasMediaContent;
+  return (
+    selectedMediaCount > 0 ||
+    hasAlbumStructure ||
+    (syncMessagesEnabled && hasTextContent)
+  );
 }

@@ -132,6 +132,30 @@ export function isWhatsAppHistoryFilterIgnored(
   return recordCount > 0 && matchingCount < recordCount;
 }
 
+export function resolveWhatsAppHistorySyncMode(input: {
+  includeHistory: boolean;
+  persistedCursor: Date | null;
+  historyLimit: number;
+}): {
+  effectiveIncludeHistory: boolean;
+  historyCursor: Date | undefined;
+  maxNewMessages: number | undefined;
+} {
+  // A brand-new group with no saved messages and no cursor has never synced.
+  // Treating "new messages only" as "since now" would skip every existing
+  // message and complete with 0 imports forever, so run an initial bounded
+  // history import to establish the cursor.
+  const effectiveIncludeHistory =
+    input.includeHistory || input.persistedCursor === null;
+  return {
+    effectiveIncludeHistory,
+    historyCursor: effectiveIncludeHistory
+      ? undefined
+      : (input.persistedCursor ?? undefined),
+    maxNewMessages: effectiveIncludeHistory ? input.historyLimit : undefined,
+  };
+}
+
 export function extractWhatsAppHistoryRecords(value: unknown): unknown[] | null {
   if (Array.isArray(value)) return value;
   if (!value || typeof value !== "object") return null;

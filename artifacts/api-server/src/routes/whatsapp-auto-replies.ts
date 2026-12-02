@@ -29,6 +29,7 @@ import { fetchInboundWebhookAttempts } from "../lib/inbound-delivery-log";
 import { requireWorkspace, requestWorkspaceId } from "../lib/workspace-context";
 import { isRecord } from "../lib/value-utils.ts";
 import { evolutionErrorResponse } from "./whatsapp-route-errors";
+import { classifyAiRouteError } from "../lib/ai-route-error";
 import { logger } from "../lib/logger.ts";
 
 const router: IRouter = Router();
@@ -129,64 +130,19 @@ function aiErrorResponse(
   res: Response,
   error: unknown,
 ): void {
-  const reason = error instanceof Error ? error.message : "AI_REQUEST_FAILED";
-  if (reason.startsWith("MISSING_")) {
-    res.status(503).json({
-      error: "خدمة الذكاء الاصطناعي غير مهيأة. أضف مفتاح Gemini أو OpenAI إلى إعدادات الخادم.",
-    });
-    return;
-  }
-  logger.error(
-    {
-      reason: reason.slice(0, 80),
-    },
-    "WhatsApp auto-reply generation failed",
+  const classified = classifyAiRouteError(
+    error,
+    "تعذّر إنشاء الرد التجريبي الآن. أعد المحاولة بعد قليل.",
   );
-  if (/OPENAI_HTTP_401|OPENAI_HTTP_403/.test(reason) && /GEMINI_HTTP_5\d\d/.test(reason)) {
-    res.status(502).json({
-      error: "مفتاح OpenAI المهيأ مرفوض، وخدمة Gemini الاحتياطية غير متاحة مؤقتًا. صحّح مفتاح OpenAI في إعدادات الخادم ثم أعد المحاولة لاحقًا.",
-    });
-    return;
+  if (classified.status !== 503) {
+    logger.error(
+      {
+        reason: classified.reason.slice(0, 80),
+      },
+      "WhatsApp auto-reply generation failed",
+    );
   }
-  if (/GEMINI_HTTP_401|GEMINI_HTTP_403/.test(reason) && /OPENAI_HTTP_5\d\d/.test(reason)) {
-    res.status(502).json({
-      error: "مفتاح Gemini المهيأ مرفوض، وخدمة OpenAI الاحتياطية غير متاحة مؤقتًا. صحّح مفتاح Gemini في إعدادات الخادم ثم أعد المحاولة لاحقًا.",
-    });
-    return;
-  }
-  if (/HTTP_(401|403)/.test(reason)) {
-    res.status(502).json({
-      error: "رفض مزود الذكاء الاصطناعي مفتاح API أو صلاحية النموذج. تحقّق من مفاتيح OpenAI وGemini في إعدادات الخادم ثم أعد المحاولة.",
-    });
-    return;
-  }
-  if (/HTTP_429/.test(reason)) {
-    res.status(502).json({
-      error: "وصل مزود الذكاء الاصطناعي إلى حد الاستخدام أو الطلبات. تحقّق من الرصيد والحصة المسموحة ثم أعد المحاولة.",
-    });
-    return;
-  }
-  if (/HTTP_5\d\d/.test(reason)) {
-    res.status(502).json({
-      error: "مزود الذكاء الاصطناعي غير متاح مؤقتًا. أعد المحاولة بعد قليل؛ وإذا تكرر الخطأ فتحقّق من حالة مزود الخدمة.",
-    });
-    return;
-  }
-  if (/fetch failed|NETWORK|TIMEOUT/i.test(reason)) {
-    res.status(502).json({
-      error: "تعذّر اتصال الخادم بمزود الذكاء الاصطناعي. تحقّق من اتصال الإنترنت الصادر للخادم ثم أعد المحاولة.",
-    });
-    return;
-  }
-  if (/INCOMPLETE_RESPONSE/.test(reason)) {
-    res.status(502).json({
-      error: "أعاد مزود الذكاء الاصطناعي ردًا غير مكتمل، لذلك لم يُعتمد الاختبار. أعد المحاولة.",
-    });
-    return;
-  }
-  res.status(502).json({
-    error: "تعذّر إنشاء الرد التجريبي. تحقق من إعدادات مزود الذكاء الاصطناعي في الخادم ثم أعد المحاولة.",
-  });
+  res.status(classified.status).json({ error: classified.message });
 }
 
 /**

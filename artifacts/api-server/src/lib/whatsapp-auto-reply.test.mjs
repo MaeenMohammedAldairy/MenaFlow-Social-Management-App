@@ -109,6 +109,12 @@ test("settings test hash changes whenever reply behavior changes", () => {
 });
 
 test("supports context turns for multi-turn conversations", async () => {
-  const { generateWhatsAppAutoReply } = await import("./whatsapp-auto-reply.ts");
+  const { generateWhatsAppAutoReply, finalizeWhatsAppAutoReplyText } = await import(
+    "./whatsapp-auto-reply.ts"
+  );
   assert.equal(typeof generateWhatsAppAutoReply, "function");
+  assert.equal(
+    finalizeWhatsAppAutoReplyText("**أهلاً** مقاس الطاولة 10*20*30 سم مع `ضمان` و *توصيل*"),
+    "أهلاً مقاس الطاولة 10*20*30 سم مع ضمان و توصيل",
+  );
 });

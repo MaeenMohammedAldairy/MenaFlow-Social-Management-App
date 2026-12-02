@@ -23,6 +23,8 @@ import {
   menaWhatsAppAutoReplyEvents,
   menaWhatsAppConnections,
   menaWhatsAppDirectMessages,
+  menaWhatsAppMessageMedia,
+  whatsappProductExtractionJobs,
   workspaceMembers,
   workspaceSubscriptions,
   workspaceSubscriptionUsage,
@@ -188,6 +190,8 @@ router.get("/overview", async (_req, res) => {
     metaAutoReplies,
     whatsappBacklog,
     metaBacklog,
+    extractionHealth,
+    mediaHealth,
   ] = await Promise.all([
     db
       .select({
@@ -269,6 +273,20 @@ router.get("/overview", async (_req, res) => {
           lte(menaMetaAutoReplyJobs.nextRunAt, now),
         ),
       ),
+    db
+      .select({
+        queued: sql<number>`(count(*) filter (where ${whatsappProductExtractionJobs.status} in ('pending', 'processing', 'waiting_media', 'waiting_association')))::int`,
+        quotaPaused: sql<number>`(count(*) filter (where ${whatsappProductExtractionJobs.reasonCode} = 'PAUSED_AI_QUOTA'))::int`,
+        failed24h: sql<number>`(count(*) filter (where ${whatsappProductExtractionJobs.status} = 'failed' and ${whatsappProductExtractionJobs.updatedAt} >= ${since24h}))::int`,
+        completed24h: sql<number>`(count(*) filter (where ${whatsappProductExtractionJobs.status} in ('complete', 'review') and ${whatsappProductExtractionJobs.updatedAt} >= ${since24h}))::int`,
+      })
+      .from(whatsappProductExtractionJobs),
+    db
+      .select({
+        pending: sql<number>`(count(*) filter (where ${menaWhatsAppMessageMedia.downloadStatus} = 'pending'))::int`,
+        failed24h: sql<number>`(count(*) filter (where ${menaWhatsAppMessageMedia.downloadStatus} = 'failed' and ${menaWhatsAppMessageMedia.updatedAt} >= ${since24h}))::int`,
+      })
+      .from(menaWhatsAppMessageMedia),
   ]);
 
   res.json({
@@ -321,6 +339,16 @@ router.get("/overview", async (_req, res) => {
         whatsapp: intValue(whatsappBacklog[0]?.total),
         meta: intValue(metaBacklog[0]?.total),
       },
+    },
+    extractions: {
+      queued: intValue(extractionHealth[0]?.queued),
+      quotaPaused: intValue(extractionHealth[0]?.quotaPaused),
+      failed24h: intValue(extractionHealth[0]?.failed24h),
+      completed24h: intValue(extractionHealth[0]?.completed24h),
+    },
+    mediaDownloads: {
+      pending: intValue(mediaHealth[0]?.pending),
+      failed24h: intValue(mediaHealth[0]?.failed24h),
     },
   });
 });

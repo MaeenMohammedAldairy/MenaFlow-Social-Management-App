@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
-import { useLocalSearchParams } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import { useAuth } from "@clerk/expo";
 import { useQuery } from "@tanstack/react-query";
 import { getWhatsAppAutoReplySettings } from "@workspace/api-client-react";
@@ -176,6 +176,7 @@ function ReplySettingsContent({ userId }: { userId: string | null }) {
     <Page>
       <BrandHeader
         title="الرد الآلي"
+        subtitle="أدِر الردود الذكية التلقائية على فيسبوك وإنستغرام وواتساب من مكان واحد."
         back={
           // Arriving from the connect-accounts flow must not drop the user in the inbox.
           params.returnTo === "connect-accounts"
@@ -192,12 +193,24 @@ function ReplySettingsContent({ userId }: { userId: string | null }) {
                 platforms: ["whatsapp"] as const,
                 state: whatsAppCardState,
                 note: whatsAppSettings.data?.phoneNumber ?? null,
+                connectHref:
+                  !whatsAppSettings.isPending &&
+                  !whatsAppSettings.isError &&
+                  !whatsAppConnected
+                    ? ("/(tabs)/more/sources" as const)
+                    : null,
               }
             : {
                 title: platformLabel(channel),
                 platforms: [channel] as const,
                 state: metaCardState(channel),
                 note: null,
+                connectHref:
+                  !metaSettings.isPending &&
+                  !metaSettings.isError &&
+                  metaSettings.data?.readiness[channel].connected !== true
+                    ? ("/(tabs)/more/accounts" as const)
+                    : null,
               };
         return (
           <View key={channel} style={styles.channel}>
@@ -209,6 +222,7 @@ function ReplySettingsContent({ userId }: { userId: string | null }) {
               expanded={openChannel === channel}
               onToggle={() => toggleChannel(channel)}
               hint={card.state.hint}
+              connectHref={card.connectHref}
             >
               {channel === "whatsapp" ? (
                 <WhatsAppReplyPanel returnTo={params.returnTo} />
@@ -231,6 +245,7 @@ function ChannelCard({
   expanded,
   onToggle,
   hint,
+  connectHref,
   children,
 }: {
   title: string;
@@ -240,6 +255,7 @@ function ChannelCard({
   expanded: boolean;
   onToggle: () => void;
   hint: string;
+  connectHref: "/(tabs)/more/accounts" | "/(tabs)/more/sources" | null;
   children: React.ReactNode;
 }) {
   const colors = useColors();
@@ -251,7 +267,10 @@ function ChannelCard({
           accessibilityLabel={`${expanded ? "طي" : "إظهار"} إعدادات ${title}`}
           accessibilityState={{ expanded }}
           onPress={onToggle}
-          style={styles.cardHeader}
+          style={({ pressed }) => [
+            styles.cardHeader,
+            { opacity: pressed ? 0.78 : 1 },
+          ]}
         >
           <View style={styles.cardHeading}>
             <View style={styles.cardIcons}>
@@ -287,11 +306,34 @@ function ChannelCard({
           />
         </Pressable>
       </Panel>
-      <Text
-        style={[styles.statusLine, { color: colors.mutedForeground }]}
-      >
-        {hint}
-      </Text>
+      <View style={styles.statusRow}>
+        <Text
+          style={[styles.statusLine, { color: colors.mutedForeground }]}
+        >
+          {hint}
+        </Text>
+        {connectHref ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`ربط ${title} الآن`}
+            hitSlop={10}
+            onPress={() => router.push(connectHref)}
+            style={({ pressed }) => [
+              styles.connectInlineButton,
+              {
+                borderColor: colors.primary,
+                backgroundColor: colors.accent,
+                opacity: pressed ? 0.76 : 1,
+              },
+            ]}
+          >
+            <Icon name="link-2" size={14} color={colors.primary} />
+            <Text style={[styles.connectInlineLabel, { color: colors.primary }]}>
+              ربط الآن
+            </Text>
+          </Pressable>
+        ) : null}
+      </View>
       {/* One editor at a time: each Meta editor drafts the whole shared object. */}
       {expanded ? <View style={styles.cardBody}>{children}</View> : null}
     </>
@@ -314,10 +356,30 @@ const styles = StyleSheet.create({
   cardTitle: { fontSize: 15, fontWeight: "800", textAlign: "right" },
   cardNote: { fontSize: 13.5, textAlign: "right" },
   cardBody: { gap: 10 },
-  statusLine: {
+  statusRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
     paddingHorizontal: 4,
+  },
+  statusLine: {
+    flex: 1,
     fontSize: 13,
     lineHeight: 20,
     textAlign: "right",
+  },
+  connectInlineButton: {
+    minHeight: 36,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 12,
+  },
+  connectInlineLabel: {
+    fontSize: 12.5,
+    fontWeight: "800",
   },
 });

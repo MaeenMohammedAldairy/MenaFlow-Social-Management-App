@@ -19,4 +19,6 @@
  * change is a `group by`, not a guess.
  */
 // v4 supplies the message identity for each image in attachment order.
-export const PRODUCT_EXTRACTION_PROMPT_VERSION = "v4";
+// v5 adds WhatsApp markdown/emoji-resilient grounding, ISO-4217 currency instruction,
+// decorative-vs-product vision guidance, multi-price options, and album-wide visual grouping.
+export const PRODUCT_EXTRACTION_PROMPT_VERSION = "v5";

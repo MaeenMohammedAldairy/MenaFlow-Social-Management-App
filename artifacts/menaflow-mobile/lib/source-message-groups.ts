@@ -119,6 +119,8 @@ export function describeAssociationReasonAr(reason?: string | null): string {
       return "وصف نصي قريب من صور أُرسلت قبل لحظات.";
     case "WHATSAPP_ALBUM_REFERENCE":
       return "تنتمي هذه الرسالة إلى ألبوم أُرسل مسبقًا ضمن عرض واحد.";
+    case "WHATSAPP_UNAMBIGUOUS_PRODUCT_ALBUM":
+      return "ألبوم صور يخص هذا المنتج مباشرةً (نفس المرسل وخلال وقت قصير دون منتجات متداخلة).";
     case "WHATSAPP_PRODUCT_NAME_REFERENCE":
       return "تذكر هذه الرسالة الاسم نفسه الموجود في الرسالة المرشحة.";
     case "WHATSAPP_PRODUCT_CONTINUATION":

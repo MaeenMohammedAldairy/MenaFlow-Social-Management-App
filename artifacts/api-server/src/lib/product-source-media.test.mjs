@@ -151,10 +151,14 @@ test("12 - catalog API resolves WhatsApp refs and the screen renders mediaPrevie
     "artifacts/menaflow-mobile/components/products/ProductCatalogScreen.tsx",
     "utf8",
   );
+  const publishModal = readFileSync(
+    "artifacts/menaflow-mobile/components/products/ProductPublishModal.tsx",
+    "utf8",
+  );
   assert.ok(helpers.includes('eq(menaWhatsAppMessageMedia.downloadStatus, "stored")'));
   assert.ok(helpers.includes("eq(menaWhatsAppMessageMedia.workspaceId, workspaceId)"));
   assert.ok(screen.includes("editor.mediaPreviews.map"));
-  assert.ok(screen.includes("product.mediaPreviews.slice(0, 4).map"));
+  assert.ok(publishModal.includes("product.mediaPreviews.slice(0, 4).map"));
   assert.ok(screen.includes("uri={product.mediaPreviews[0].url}"));
 });
 

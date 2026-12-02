@@ -6,6 +6,7 @@ import {
   type BackgroundWorkerLoopHandle,
 } from "./lib/background-worker-loop";
 import { processWhatsAppMediaDownloadQueue } from "./lib/whatsapp-media-download";
+import { cancelActiveWhatsAppSyncsOnShutdown } from "./lib/whatsapp-sync";
 import { startAppWorkerLoops, type AppWorkerLoops } from "./lib/app-workers";
 import { acquireQueueDriverLock, type QueueDriverLock } from "./lib/queue-driver-lock";
 
@@ -95,6 +96,7 @@ function shutdown(signal: NodeJS.Signals): Promise<void> {
   logger.info({ signal }, "API server graceful shutdown started");
   shutdownPromise = (async () => {
     const workersStopped = Promise.all([
+      cancelActiveWhatsAppSyncsOnShutdown(),
       appWorkerLoops?.stop() ?? Promise.resolve(),
       mediaWorkerHandle?.stop() ?? Promise.resolve(),
     ]);
@@ -112,12 +114,14 @@ function shutdown(signal: NodeJS.Signals): Promise<void> {
   return shutdownPromise;
 }
 
-process.once("SIGTERM", () => {
-  void shutdown("SIGTERM").catch((error: unknown) => {
-    logger.error({ err: error }, "API server shutdown failed");
-    process.exitCode = 1;
+for (const signal of ["SIGTERM", "SIGINT"] as const) {
+  process.once(signal, () => {
+    void shutdown(signal).catch((error: unknown) => {
+      logger.error({ err: error }, "API server shutdown failed");
+      process.exitCode = 1;
+    });
   });
-});
+}
 process.once("SIGINT", () => {
   void shutdown("SIGINT").catch((error: unknown) => {
     logger.error({ err: error }, "API server shutdown failed");

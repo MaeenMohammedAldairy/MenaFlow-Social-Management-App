@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Image, Modal, Platform, Pressable, RefreshControlProps, ScrollView, StyleSheet, View, type ScrollViewProps, type StyleProp, type ViewStyle } from 'react-native';
+import { Image, Modal, Platform, Pressable, RefreshControlProps, ScrollView, StyleSheet, useWindowDimensions, View, type ScrollViewProps, type StyleProp, type ViewStyle } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { useQuery } from '@tanstack/react-query';
 import { useAuth } from '@clerk/expo';
@@ -9,15 +9,21 @@ import { AppAlert } from '@/components/AppFeedback';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useColors } from '@/hooks/useColors';
 import { OfflineBanner } from '@/components/OfflineBanner';
+import { SideNavigationDrawer } from '@/components/SideNavigationMenu';
+import { SIDE_NAV_DESKTOP_BREAKPOINT } from '@/lib/side-navigation';
 import { useStudio } from '@/context/StudioContext';
 import { isLocalAuthDisabled } from '@/constants/auth';
 import { getOrderSummary } from '@/lib/orders-api';
-import { arabicCountPhrase } from '@/lib/formatting';
+import { arabicCountPhrase, formatArabicNumber } from '@/lib/formatting';
 import { useWorkspace } from '@/context/WorkspaceContext';
 import { POLL_AGGREGATE_MS } from '@/lib/poll-intervals';
 import { router, type Href } from 'expo-router';
 
 export function navigateBack(fallbackHref: Href) {
+  if (router.canGoBack()) {
+    router.back();
+    return;
+  }
   router.replace(fallbackHref);
 }
 
@@ -231,6 +237,9 @@ function BrandHeaderContent({
     .filter((part): part is string => Boolean(part))
     .join("، ");
   const [notificationsVisible, setNotificationsVisible] = useState(false);
+  const [drawerVisible, setDrawerVisible] = useState(false);
+  const { width } = useWindowDimensions();
+  const showMenuTrigger = !back && width < SIDE_NAV_DESKTOP_BREAKPOINT;
   const openPostQueue = (status: 'review' | 'failed') => {
     setNotificationsVisible(false);
     router.push({ pathname: '/(tabs)/content', params: { status } });
@@ -302,6 +311,23 @@ function BrandHeaderContent({
             >
               <Icon name="chevron-right" size={18} color={colors.primary} />
             </Pressable>
+          ) : showMenuTrigger ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="فتح قائمة التنقل الجانبية"
+              accessibilityState={{ expanded: drawerVisible }}
+              testID="side-nav-menu-button"
+              onPress={() => setDrawerVisible(true)}
+              style={({ pressed }) => [
+                styles.compactBackButton,
+                {
+                  backgroundColor: pressed ? colors.secondary : colors.card,
+                  borderColor: colors.border,
+                },
+              ]}
+            >
+              <Icon name="menu" size={19} color={colors.foreground} />
+            </Pressable>
           ) : (
             <Image
               source={require('../assets/images/icon.png')}
@@ -329,6 +355,10 @@ function BrandHeaderContent({
           </View>
         </View>
       </View>
+      <SideNavigationDrawer
+        visible={drawerVisible}
+        onClose={() => setDrawerVisible(false)}
+      />
       <Modal
         visible={showBell && notificationsVisible}
         transparent
@@ -443,7 +473,7 @@ function BrandHeaderContent({
                       طلبات بانتظار المراجعة
                     </Text>
                     <Text style={[styles.notificationSubtitle, { color: colors.mutedForeground }]}>
-                      {metaOrderDrafts} من محادثات Meta و{whatsappOrderDrafts} من WhatsApp.
+                      {formatArabicNumber(metaOrderDrafts)} من محادثات فيسبوك وإنستغرام و{formatArabicNumber(whatsappOrderDrafts)} من واتساب.
                     </Text>
                   </View>
                   <Icon name="chevron-left" size={18} color={colors.primary} />
@@ -523,6 +553,8 @@ export function ActionButton({ label, icon, onPress, secondary = false, disabled
   return (
     <Pressable
       accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ disabled }}
       testID={`button-${label}`}
       onPress={onPress}
       disabled={disabled}
@@ -664,7 +696,7 @@ export function StepBadge({
   return (
     <View style={[styles.stepBadge, { backgroundColor: colors.accent }]}>
       <Text style={[styles.stepBadgeText, { color: colors.accentForeground }]}>
-        {`الخطوة ${step} من ${total} · ${label}`}
+        {`الخطوة ${formatArabicNumber(step)} من ${formatArabicNumber(total)} · ${label}`}
       </Text>
     </View>
   );
@@ -738,7 +770,7 @@ const styles = StyleSheet.create({
   stepBadgeText: { fontSize: 12, fontWeight: '800', textAlign: 'right' },
   appSwitchHitArea: {
     minWidth: 48,
-    minHeight: 40,
+    minHeight: 44,
     alignItems: 'center',
     justifyContent: 'center',
   },

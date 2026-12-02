@@ -2,6 +2,11 @@ import { createHash } from "node:crypto";
 
 export const WEBHOOK_INBOX_LEASE_SECONDS = 120;
 export const WEBHOOK_INBOX_RETENTION_DAYS = 7;
+export const WEBHOOK_INBOX_MAX_ATTEMPTS = 8;
+
+export function isWebhookInboxDeliveryExhausted(attempts: number): boolean {
+  return attempts >= WEBHOOK_INBOX_MAX_ATTEMPTS;
+}
 
 /** Do not persist transport credentials. Keep differing message/album payloads distinct. */
 export function encodeWhatsAppWebhookDelivery(body: unknown) {

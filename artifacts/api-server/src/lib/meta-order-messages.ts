@@ -73,6 +73,30 @@ export function buildMetaOrderDataPrompt(input: {
   return `لإتمام ${productLabel}، أرسل البيانات التالية في رسالة واحدة إن أمكن:\n${fields.join("\n")}\n\nإذا أرسلت بعض البيانات فقط، سنطلب منك ما ينقص.`;
 }
 
+const ARABIC_ORDER_CURRENCY_LABELS: Readonly<Record<string, string>> = {
+  YER: "ريال يمني",
+  SAR: "ريال سعودي",
+  AED: "درهم إماراتي",
+  KWD: "دينار كويتي",
+  QAR: "ريال قطري",
+  OMR: "ريال عُماني",
+  BHD: "دينار بحريني",
+  EGP: "جنيه مصري",
+  JOD: "دينار أردني",
+  IQD: "دينار عراقي",
+  MAD: "درهم مغربي",
+  TND: "دينار تونسي",
+  DZD: "دينار جزائري",
+  LBP: "ليرة لبنانية",
+  LYD: "دينار ليبي",
+  SDG: "جنيه سوداني",
+  SYP: "ليرة سورية",
+  TRY: "ليرة تركية",
+  USD: "دولار أمريكي",
+  EUR: "يورو",
+  GBP: "جنيه إسترليني",
+};
+
 export function formatMetaOrderAmount(
   amount: string,
   currency: string,
@@ -80,14 +104,8 @@ export function formatMetaOrderAmount(
   const formattedAmount = new Intl.NumberFormat("ar-YE", {
     maximumFractionDigits: 2,
   }).format(Number(amount));
-  const currencyLabel =
-    currency === "YER"
-      ? "ريال يمني"
-      : currency === "SAR"
-        ? "ريال سعودي"
-        : currency === "USD"
-          ? "دولار أمريكي"
-          : currency;
+  const code = currency.trim().toUpperCase();
+  const currencyLabel = ARABIC_ORDER_CURRENCY_LABELS[code] ?? currency;
   return `${formattedAmount} ${currencyLabel}`;
 }
 

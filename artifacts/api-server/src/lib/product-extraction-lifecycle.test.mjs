@@ -248,8 +248,8 @@ test("settled media wakes the bundle, not only the message that finished", () =>
   const calls = source.match(/requeueWhatsAppProductBundle\(/g) ?? [];
   assert.equal(
     calls.length,
-    3,
-    "the media worker has three settle points, each must wake the bundle",
+    4,
+    "the media worker has four settle points (already stored, deduplicated, newly stored, terminal failure), each must wake the bundle",
   );
   assert.doesNotMatch(
     source,

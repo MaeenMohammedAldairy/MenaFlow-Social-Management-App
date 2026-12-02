@@ -1,5 +1,10 @@
 import { useApi } from "../lib/api";
-import { formatNumber, formatPlan, formatStatus } from "../lib/format";
+import {
+  formatNumber,
+  formatPlan,
+  formatStatus,
+  formatSubscriptionStatus,
+} from "../lib/format";
 import type { OverviewResponse } from "../lib/types";
 import { Badge, BarList, Card, Empty, StateNote, Stat } from "../components/ui";
 
@@ -63,7 +68,7 @@ export function Overview({ token }: { token: string }) {
         <Card title="حالة الاشتراكات">
           <BarList
             items={data.workspaces.byStatus.map((row) => ({
-              label: formatStatus(row.status),
+              label: formatSubscriptionStatus(row.status),
               value: row.total,
             }))}
             emptyLabel="لا اشتراكات مسجّلة"
@@ -201,6 +206,72 @@ export function Overview({ token }: { token: string }) {
           </div>
         </div>
       </Card>
+
+      {data.extractions || data.mediaDownloads ? (
+        <Card
+          title="استخراج المنتجات ووسائط واتساب (24 ساعة)"
+          hint="مراقبة مهام الذكاء الاصطناعي وحصة الاستخدام وتنزيل الوسائط"
+        >
+          <div className="grid gap-5 md:grid-cols-2">
+            {data.extractions ? (
+              <dl className="space-y-3 text-sm">
+                <div className="flex items-center justify-between">
+                  <dt className="text-slate-400">مهام قيد المعالجة أو الانتظار</dt>
+                  <dd className="text-slate-200">
+                    {formatNumber(data.extractions.queued)}
+                  </dd>
+                </div>
+                <div className="flex items-center justify-between">
+                  <dt className="text-slate-400">متوقّفة بسبب حصة الذكاء الاصطناعي</dt>
+                  <dd>
+                    <Badge
+                      tone={data.extractions.quotaPaused > 0 ? "warn" : "good"}
+                    >
+                      {formatNumber(data.extractions.quotaPaused)}
+                    </Badge>
+                  </dd>
+                </div>
+                <div className="flex items-center justify-between">
+                  <dt className="text-slate-400">استخراج فاشل (24 ساعة)</dt>
+                  <dd>
+                    <Badge
+                      tone={data.extractions.failed24h > 0 ? "bad" : "good"}
+                    >
+                      {formatNumber(data.extractions.failed24h)}
+                    </Badge>
+                  </dd>
+                </div>
+                <div className="flex items-center justify-between">
+                  <dt className="text-slate-400">استخراج مكتمل (24 ساعة)</dt>
+                  <dd className="text-slate-200">
+                    {formatNumber(data.extractions.completed24h)}
+                  </dd>
+                </div>
+              </dl>
+            ) : null}
+            {data.mediaDownloads ? (
+              <dl className="space-y-3 text-sm">
+                <div className="flex items-center justify-between">
+                  <dt className="text-slate-400">وسائط واتساب بانتظار التنزيل</dt>
+                  <dd className="text-slate-200">
+                    {formatNumber(data.mediaDownloads.pending)}
+                  </dd>
+                </div>
+                <div className="flex items-center justify-between">
+                  <dt className="text-slate-400">وسائط فشل تنزيلها (24 ساعة)</dt>
+                  <dd>
+                    <Badge
+                      tone={data.mediaDownloads.failed24h > 0 ? "bad" : "good"}
+                    >
+                      {formatNumber(data.mediaDownloads.failed24h)}
+                    </Badge>
+                  </dd>
+                </div>
+              </dl>
+            ) : null}
+          </div>
+        </Card>
+      ) : null}
     </div>
   );
 }

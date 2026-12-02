@@ -106,7 +106,7 @@ export function whatsappExtractionCoverage(
 
 export type WhatsAppGroupJobDisplay = {
   status: "processing" | "pending" | "waiting_media" | "waiting_association" | "failed" | null;
-  outcome: "needs_text" | null;
+  outcome: "needs_text" | "quota_paused" | null;
 };
 
 /** Active work takes precedence; otherwise report only the newest terminal job,
@@ -118,8 +118,17 @@ export function whatsappGroupJobDisplay(
   const ids = new Set(members);
   const relevant = jobs.filter((job) => ids.has(job.messageId));
   const active = (["processing", "pending", "waiting_media", "waiting_association"] as const)
-    .find((status) => relevant.some((job) => job.status === status));
+    .find((status) =>
+      relevant.some(
+        (job) =>
+          job.status === status &&
+          !(status === "pending" && job.lastError === "PAUSED_AI_QUOTA"),
+      ),
+    );
   if (active) return { status: active, outcome: null };
+  if (relevant.some((job) => job.status === "pending" && job.lastError === "PAUSED_AI_QUOTA")) {
+    return { status: null, outcome: "quota_paused" };
+  }
   const latest = relevant.filter((job) => job.status === "complete" || job.status === "failed")
     .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime() || b.messageId.localeCompare(a.messageId))[0];
   if (latest?.status === "failed") return { status: "failed", outcome: null };

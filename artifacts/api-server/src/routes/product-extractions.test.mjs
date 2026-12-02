@@ -14,12 +14,13 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 // Bundle the actual routes and isolate auth, DB and the queue. PostgreSQL
 // transaction/worker tests separately exercise the real implementations.
 const here = path.dirname(fileURLToPath(import.meta.url));
-const names = ["menaWhatsAppGroups", "menaWhatsAppMessageMedia", "menaInventoryMovements", "menaProductChanges", "menaProductChangeProposals", "menaProductExtractionEvents", "menaProductMatchCandidates", "menaWhatsAppMessages", "productExtractionSources", "productExtractionSuggestions", "products", "whatsappProductExtractionJobs"];
+const names = ["menaWhatsAppGroups", "menaWhatsAppMessageMedia", "menaInventoryMovements", "menaProductChanges", "menaProductChangeProposals", "menaProductExtractionEvents", "menaProductMatchCandidates", "menaWhatsAppMessages", "productExtractionSources", "productExtractionSuggestions", "products", "whatsappProductExtractionJobs", "workspaces"];
 const tables = Object.fromEntries(names.map((name) => [name, new Proxy({ table: name }, { get: (target, key) => key === "table" ? target.table : (row) => row[key] })]));
 const fixture = { tables, rows: {}, bundle: null, queue: [], requests: [], queueError: null };
 const op = {
   eq: (field, value) => (row) => field(row) === (typeof value === "function" ? value(row) : value),
   ne: (field, value) => (row) => field(row) !== value,
+  gt: (field, value) => (row) => field(row) > value,
   inArray: (field, values) => (row) => values.includes(field(row)),
   and: (...values) => (row) => values.filter(Boolean).every((item) => item(row)),
 };
@@ -46,7 +47,7 @@ const mockedDb = {
   } }) }),
 };
 const stubs = {
-  "drizzle-orm": `const x=globalThis.__productRouteFixture.op; export const {and,eq,ne,inArray,sql}=x; export const exists=()=>()=>true,isNotNull=()=>{},asc=()=>{},desc=()=>{},gte=()=>{},notInArray=()=>{};`,
+  "drizzle-orm": `const x=globalThis.__productRouteFixture.op; export const {and,eq,ne,gt,inArray,sql}=x; export const exists=()=>()=>true,isNotNull=()=>{},asc=()=>{},desc=()=>{},gte=()=>{},notInArray=()=>{};`,
   "@workspace/db": `const x=globalThis.__productRouteFixture; export const db=x.db; export const {${names.join(",")}}=x.tables;`,
   "meta-inbox-utils": `export const metaString=x=>typeof x==='string'?x.trim():'';`,
   "product-source-media": `export const resolveWhatsAppSourceMediaIds=async input=>{const x=globalThis.__productRouteFixture; x.sourceInput=input; return x.sources.filter(id=>!input.candidateMediaIds || input.candidateMediaIds.includes(id));};`,

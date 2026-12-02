@@ -1,0 +1,504 @@
+import React from "react";
+import { router } from "expo-router";
+import {
+  Linking,
+  Modal,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  View,
+} from "react-native";
+import { showAppNotice } from "@/components/AppFeedback";
+import { CairoText as Text } from "@/components/CairoTypography";
+import { LucideIcon as Icon } from "@/components/LucideIcon";
+import { ActionButton } from "@/components/Ui";
+import { useColors } from "@/hooks/useColors";
+import { formatArabicDateTime, formatArabicNumber } from "@/lib/formatting";
+import type {
+  CatalogProduct,
+  PublishableAccount,
+} from "@/lib/product-catalog-api";
+import { formatUserErrorMessage } from "@/lib/user-error-message";
+
+export function productPublicationPreview(product: CatalogProduct): string {
+  const availability = {
+    unknown: "",
+    in_stock: "متوفر",
+    out_of_stock: "غير متوفر",
+    preorder: "متاح للطلب المسبق",
+  }[product.availability];
+  return [
+    product.name.trim(),
+    product.description.trim(),
+    product.price !== null
+      ? [product.price, product.currency].filter(Boolean).join(" ")
+      : "",
+    availability,
+  ]
+    .filter(Boolean)
+    .filter((line, index, lines) => lines.indexOf(line) === index)
+    .join("\n");
+}
+
+function ProductPublicationHistory({
+  history,
+  accounts = [],
+}: {
+  history: CatalogProduct["publicationHistory"];
+  accounts?: PublishableAccount[];
+}) {
+  const colors = useColors();
+  if (!history?.length) return null;
+
+  return (
+    <View style={styles.historyBlock}>
+      <Text style={[styles.description, { color: colors.warning }]}>
+        سجل النشر السابق · إعادة النشر تنشئ منشورًا جديدًا
+      </Text>
+      {history.slice(0, 4).map((publication, index) => {
+        const accountName = accounts.find(
+          (account) =>
+            account.channel === publication.channel &&
+            account.accountId === publication.accountId,
+        )?.accountName;
+        return (
+          <View
+            key={`${publication.channel}:${publication.accountId}:${publication.createdAt}:${index}`}
+            style={styles.historyRow}
+          >
+            <Text
+              style={[styles.description, { color: colors.mutedForeground }]}
+            >
+              {publication.channel === "facebook" ? "فيسبوك" : "إنستغرام"}
+              {accountName ? ` · ${accountName}` : ""} ·{" "}
+              {formatArabicDateTime(
+                publication.completedAt ?? publication.createdAt,
+              ) ?? "وقت غير محدد"}
+            </Text>
+            {publication.permalink ? (
+              <Pressable
+                accessibilityRole="link"
+                accessibilityLabel={`فتح منشور ${publication.channel === "facebook" ? "فيسبوك" : "إنستغرام"} السابق`}
+                hitSlop={10}
+                onPress={(event) => {
+                  event.stopPropagation();
+                  const permalink = publication.permalink;
+                  if (!permalink) return;
+                  void Linking.openURL(permalink).catch(() =>
+                    showAppNotice({
+                      title: "تعذر فتح المنشور",
+                      message: "تحقق من اتصال الإنترنت.",
+                      tone: "error",
+                    }),
+                  );
+                }}
+              >
+                <Text style={[styles.link, { color: colors.primary }]}>
+                  فتح المنشور
+                </Text>
+              </Pressable>
+            ) : null}
+          </View>
+        );
+      })}
+    </View>
+  );
+}
+
+export const ProductPublishModal = React.memo(function ProductPublishModal({
+  visible,
+  isPending,
+  selectedProducts,
+  selectedTargetsCount,
+  connectedAccounts,
+  accountsLoading,
+  accountsError,
+  selectedTargetKeys,
+  instagramMediaMissing,
+  repeatedPublicationCount,
+  renderThumbnail,
+  onToggleTarget,
+  onStartPublication,
+  onClose,
+}: {
+  visible: boolean;
+  isPending: boolean;
+  selectedProducts: CatalogProduct[];
+  selectedTargetsCount: number;
+  connectedAccounts: PublishableAccount[];
+  accountsLoading: boolean;
+  accountsError: unknown;
+  selectedTargetKeys: Set<string>;
+  instagramMediaMissing: boolean;
+  repeatedPublicationCount: number;
+  renderThumbnail: (media: { id: string; url: string }, label: string) => React.ReactNode;
+  onToggleTarget: (key: string) => void;
+  onStartPublication: () => void;
+  onClose: () => void;
+}) {
+  const colors = useColors();
+
+  return (
+    <Modal
+      visible={visible}
+      transparent
+      animationType="slide"
+      onRequestClose={() => {
+        if (!isPending) onClose();
+      }}
+    >
+      <View style={[styles.modalOverlay, { backgroundColor: colors.overlay }]}>
+        <View
+          style={[
+            styles.dialog,
+            { backgroundColor: colors.card, borderColor: colors.border },
+          ]}
+        >
+          <View style={styles.modalHeader}>
+            <Text style={[styles.modalTitle, { color: colors.foreground }]}>
+              مراجعة وجدولة النشر
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="إغلاق مراجعة النشر"
+              hitSlop={8}
+              style={styles.modalCloseButton}
+              onPress={() => {
+                if (!isPending) onClose();
+              }}
+            >
+              <Icon name="x" size={20} color={colors.foreground} />
+            </Pressable>
+          </View>
+          <ScrollView contentContainerStyle={styles.form}>
+            <Text style={[styles.helper, { color: colors.mutedForeground }]}>
+              ستنشأ عملية مستقلة لكل منتج وحساب. المنتجات المحددة:{" "}
+              {formatArabicNumber(selectedProducts.length)} · إجمالي العمليات:{" "}
+              {formatArabicNumber(selectedProducts.length * selectedTargetsCount)}.
+            </Text>
+            <View
+              style={[
+                styles.publicationReview,
+                {
+                  borderColor: colors.border,
+                  backgroundColor: colors.background,
+                },
+              ]}
+            >
+              <Text style={[styles.accountName, { color: colors.foreground }]}>
+                معاينة المنتجات
+              </Text>
+              {selectedProducts.map((product) => (
+                <View
+                  key={product.id}
+                  style={[
+                    styles.reviewProduct,
+                    { borderTopColor: colors.border },
+                  ]}
+                >
+                  <Text
+                    style={[styles.accountName, { color: colors.foreground }]}
+                  >
+                    {product.name}
+                  </Text>
+                  <Text
+                    style={[styles.helper, { color: colors.mutedForeground }]}
+                  >
+                    معاينة نص المنشور{"\n"}
+                    {productPublicationPreview(product)}
+                  </Text>
+                  {product.mediaPreviews.length ? (
+                    <View style={styles.productMediaList}>
+                      {product.mediaPreviews.slice(0, 4).map((media) =>
+                        media.mediaType === "image" ? (
+                          <React.Fragment key={media.id}>
+                            {renderThumbnail(media, `معاينة صورة ${product.name}`)}
+                          </React.Fragment>
+                        ) : (
+                          <View
+                            key={media.id}
+                            style={[
+                              styles.videoPlaceholder,
+                              { backgroundColor: colors.accent },
+                            ]}
+                          >
+                            <Icon name="play" size={22} color={colors.primary} />
+                          </View>
+                        ),
+                      )}
+                    </View>
+                  ) : null}
+                  {product.postIds.length ? (
+                    <Text style={[styles.helper, { color: colors.warning }]}>
+                      مرتبط بـ {formatArabicNumber(product.postIds.length)} منشور
+                      سابق.
+                    </Text>
+                  ) : null}
+                  <ProductPublicationHistory
+                    history={product.publicationHistory}
+                    accounts={connectedAccounts}
+                  />
+                </View>
+              ))}
+            </View>
+            {accountsError ? (
+              <Text
+                accessibilityRole="alert"
+                style={[styles.helper, { color: colors.destructive }]}
+              >
+                {formatUserErrorMessage(
+                  accountsError,
+                  "تعذر تحميل الحسابات المتصلة.",
+                )}
+              </Text>
+            ) : null}
+            {accountsLoading ? (
+              <Text style={[styles.helper, { color: colors.mutedForeground }]}>
+                جارٍ تحميل الحسابات المتصلة...
+              </Text>
+            ) : connectedAccounts.length ? (
+              connectedAccounts.map((account) => {
+                const key = `${account.channel}:${account.accountId}`;
+                const ready = account.authorizationStatus === "ready";
+                const checked = selectedTargetKeys.has(key);
+                return (
+                  <Pressable
+                    key={key}
+                    accessibilityRole="checkbox"
+                    accessibilityLabel={`${account.channel === "facebook" ? "فيسبوك" : "إنستغرام"}: ${account.accountName}`}
+                    accessibilityState={{ checked, disabled: !ready }}
+                    disabled={!ready || isPending}
+                    onPress={() => onToggleTarget(key)}
+                    style={[
+                      styles.accountOption,
+                      {
+                        borderColor: checked ? colors.primary : colors.border,
+                        opacity: ready ? 1 : 0.6,
+                      },
+                    ]}
+                  >
+                    <View
+                      style={[
+                        styles.checkbox,
+                        {
+                          borderColor: checked ? colors.primary : colors.border,
+                          backgroundColor: checked
+                            ? colors.primary
+                            : "transparent",
+                        },
+                      ]}
+                    >
+                      {checked ? (
+                        <Icon
+                          name="check"
+                          size={13}
+                          color={colors.primaryForeground}
+                        />
+                      ) : null}
+                    </View>
+                    <View style={styles.accountDetails}>
+                      <Text
+                        style={[
+                          styles.accountName,
+                          { color: colors.foreground },
+                        ]}
+                      >
+                        {account.channel === "facebook" ? "فيسبوك" : "إنستغرام"}{" "}
+                        · {account.accountName}
+                      </Text>
+                      <Text
+                        style={[
+                          styles.helper,
+                          { color: ready ? colors.primary : colors.warning },
+                        ]}
+                      >
+                        {ready
+                          ? "متصل وجاهز للنشر"
+                          : "يحتاج إلى إعادة التحقق من الاتصال أو الصلاحيات"}
+                      </Text>
+                    </View>
+                    <Icon
+                      name={
+                        account.channel === "facebook"
+                          ? "facebook"
+                          : "instagram"
+                      }
+                      size={20}
+                      color={colors.primary}
+                    />
+                  </Pressable>
+                );
+              })
+            ) : (
+              <View style={{ gap: 10 }}>
+                <Text style={[styles.helper, { color: colors.warning }]}>
+                  لا توجد حسابات جاهزة. اربط فيسبوك أو إنستغرام أولًا.
+                </Text>
+                <ActionButton
+                  label="ربط حسابات النشر"
+                  icon="link-2"
+                  compact
+                  onPress={() => {
+                    onClose();
+                    router.push("/(tabs)/more/accounts");
+                  }}
+                />
+              </View>
+            )}
+            {instagramMediaMissing ? (
+              <Text
+                accessibilityRole="alert"
+                style={[styles.helper, { color: colors.destructive }]}
+              >
+                لا يمكن النشر على إنستغرام: أضف صورة أو فيديو لكل منتج محدد، أو
+                أزل إنستغرام من الحسابات المختارة.
+              </Text>
+            ) : null}
+            {repeatedPublicationCount > 0 ? (
+              <Text
+                accessibilityRole="alert"
+                style={[styles.helper, { color: colors.warning }]}
+              >
+                سبق نشر {formatArabicNumber(repeatedPublicationCount)} من
+                المنتجات المحددة على الحساب نفسه. المتابعة ستنشئ منشورًا جديدًا
+                ولن تعدّل المنشور السابق.
+              </Text>
+            ) : null}
+            <ActionButton
+              label={
+                isPending
+                  ? "جارٍ جدولة عمليات النشر..."
+                  : repeatedPublicationCount > 0
+                    ? `تأكيد إنشاء منشورات جديدة · ${formatArabicNumber(selectedProducts.length)} منتج`
+                    : `جدولة ${formatArabicNumber(selectedProducts.length)} منتجًا على ${formatArabicNumber(selectedTargetsCount)} حساب`
+              }
+              icon={isPending ? "refresh-cw" : "send"}
+              disabled={
+                isPending ||
+                selectedTargetsCount === 0 ||
+                selectedProducts.length === 0 ||
+                instagramMediaMissing
+              }
+              onPress={onStartPublication}
+            />
+            <ActionButton
+              label="إلغاء"
+              icon="x"
+              secondary
+              disabled={isPending}
+              onPress={onClose}
+            />
+          </ScrollView>
+        </View>
+      </View>
+    </Modal>
+  );
+});
+
+const styles = StyleSheet.create({
+  modalOverlay: {
+    flex: 1,
+    justifyContent: "center",
+    padding: 16,
+  },
+  dialog: {
+    maxHeight: "90%",
+    borderWidth: 1,
+    borderRadius: 18,
+    padding: 16,
+    gap: 12,
+  },
+  modalHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 12,
+  },
+  modalTitle: {
+    fontSize: 17,
+    fontWeight: "800",
+    textAlign: "right",
+  },
+  modalCloseButton: {
+    width: 44,
+    height: 44,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  form: {
+    gap: 12,
+    paddingBottom: 16,
+  },
+  helper: {
+    fontSize: 13.5,
+    lineHeight: 20,
+    textAlign: "right",
+  },
+  description: {
+    fontSize: 13,
+    lineHeight: 19,
+    textAlign: "right",
+  },
+  link: {
+    fontSize: 13,
+    fontWeight: "700",
+    textAlign: "right",
+  },
+  publicationReview: {
+    borderWidth: 1,
+    borderRadius: 14,
+    padding: 12,
+    gap: 10,
+  },
+  reviewProduct: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingTop: 10,
+    gap: 8,
+  },
+  productMediaList: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+  },
+  videoPlaceholder: {
+    width: 68,
+    height: 68,
+    borderRadius: 10,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  accountOption: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    borderWidth: 1,
+    borderRadius: 13,
+    padding: 12,
+  },
+  checkbox: {
+    width: 22,
+    height: 22,
+    borderRadius: 7,
+    borderWidth: 1.5,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  accountDetails: {
+    flex: 1,
+    gap: 2,
+  },
+  accountName: {
+    fontSize: 14.5,
+    fontWeight: "800",
+    textAlign: "right",
+  },
+  historyBlock: {
+    gap: 4,
+  },
+  historyRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+  },
+});

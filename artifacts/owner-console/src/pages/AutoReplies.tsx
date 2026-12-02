@@ -74,6 +74,8 @@ export function AutoReplies({ token }: { token: string }) {
   );
 
   const backlog = (data?.whatsapp.backlog ?? 0) + (data?.meta.backlog ?? 0);
+  const windowLabel =
+    windows.find((entry) => entry.key === windowKey)?.label ?? windowKey;
 
   return (
     <div className="space-y-5">
@@ -116,7 +118,7 @@ export function AutoReplies({ token }: { token: string }) {
           </div>
 
           <div className="grid gap-5 lg:grid-cols-2">
-            <Card title="واتساب" hint={`النافذة: ${windowKey}`}>
+            <Card title="واتساب" hint={`النافذة: ${windowLabel}`}>
               <dl className="mb-4 grid grid-cols-2 gap-3 text-sm">
                 <div className="rounded-xl border border-white/10 bg-white/[0.02] p-3">
                   <dt className="text-xs text-slate-400">مستحق الآن</dt>
@@ -167,7 +169,7 @@ export function AutoReplies({ token }: { token: string }) {
               </ul>
             </Card>
 
-            <Card title="فيسبوك / إنستغرام" hint={`النافذة: ${windowKey}`}>
+            <Card title="فيسبوك / إنستغرام" hint={`النافذة: ${windowLabel}`}>
               <dl className="mb-4 grid grid-cols-2 gap-3 text-sm">
                 <div className="rounded-xl border border-white/10 bg-white/[0.02] p-3">
                   <dt className="text-xs text-slate-400">مستحق الآن</dt>
