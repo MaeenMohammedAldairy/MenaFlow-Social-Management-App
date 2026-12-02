@@ -63,3 +63,14 @@ test("ships a template whose sample rows import without errors", () => {
     assert.ok(row.product.currency);
   }
 });
+
+test("normalizes Arabic-Indic digits and thousands commas in CSV prices", () => {
+  const [row] = parseProductRows(
+    'الاسم;السعر;العملة;التوفر\nعباية مطرزة;"١٥٬٥٠٠٫٥٠";AED;متوفر',
+  );
+
+  assert.equal(row.error, undefined);
+  assert.equal(row.product.price, "15500.50");
+  assert.equal(row.product.currency, "AED");
+  assert.equal(row.product.availability, "in_stock");
+});

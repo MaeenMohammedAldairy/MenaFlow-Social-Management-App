@@ -1,8 +1,9 @@
 import { router, type Href } from "expo-router";
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import {
   Pressable,
   RefreshControl,
+  ScrollView,
   StyleSheet,
   useWindowDimensions,
   View,
@@ -54,7 +55,11 @@ import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "@clerk/expo";
 import { isLocalAuthDisabled } from "@/constants/auth";
 import { POLL_AGGREGATE_MS, POLL_LIST_MS } from "@/lib/poll-intervals";
-import { formatArabicDate, formatArabicDateTime } from "@/lib/formatting";
+import {
+  formatArabicDate,
+  formatArabicDateTime,
+  formatArabicNumber,
+} from "@/lib/formatting";
 import {
   getActivityPostMeta,
   getActivityPostStatusLabel,
@@ -270,31 +275,36 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
     accountNeedingReauthorization,
   } = channelSignals(channelsData, connectionsUnavailable);
   const pendingPost = pickPendingPost(posts);
-  const recentActivities = [
-    ...posts.map((post) => ({
-      type: "post" as const,
-      id: post.id,
-      timestamp: post.updatedAt ?? post.createdAt,
-      post,
-    })),
-    ...(catalogQuery.data ?? []).map((product) => ({
-      type: "product" as const,
-      id: product.id,
-      timestamp: product.createdAt,
-      product,
-    })),
-    ...(inboxQuery.data?.items ?? []).map((item) => ({
-      type: "inbox" as const,
-      id: item.id,
-      timestamp: item.occurredAt,
-      item,
-    })),
-  ]
-    .sort(
-      (a, b) =>
-        new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime(),
-    )
-    .slice(0, 4);
+  const recentActivities = useMemo(() => {
+    const combined = [
+      ...posts.map((post) => {
+        const timestamp = post.updatedAt ?? post.createdAt;
+        return {
+          type: "post" as const,
+          id: post.id,
+          timestamp,
+          sortTime: Date.parse(timestamp) || 0,
+          post,
+        };
+      }),
+      ...(catalogQuery.data ?? []).map((product) => ({
+        type: "product" as const,
+        id: product.id,
+        timestamp: product.createdAt,
+        sortTime: Date.parse(product.createdAt) || 0,
+        product,
+      })),
+      ...(inboxQuery.data?.items ?? []).map((item) => ({
+        type: "inbox" as const,
+        id: item.id,
+        timestamp: item.occurredAt,
+        sortTime: Date.parse(item.occurredAt) || 0,
+        item,
+      })),
+    ];
+    combined.sort((a, b) => b.sortTime - a.sortTime);
+    return combined.slice(0, 4);
+  }, [posts, catalogQuery.data, inboxQuery.data?.items]);
 
   const openPublishing = () =>
     router.push("/(tabs)/more/accounts");
@@ -515,7 +525,7 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
                   { color: colors.mutedForeground },
                 ]}
               >
-                {`${completedSetupSteps} من ${requiredSetupSteps.length}`}
+                {`${formatArabicNumber(completedSetupSteps)} من ${formatArabicNumber(requiredSetupSteps.length)}`}
               </Text>
             </View>
             <Pressable
@@ -561,94 +571,63 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
           ))}
         </Panel>
       ) : null}
-      {orderSummaryQuery.data?.metaDrafts ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`${orderSummaryQuery.data.metaDrafts} مسودة طلب من محادثات Meta بانتظار المراجعة. افتح الطلبات.`}
-          onPress={() => router.push("/(tabs)/more/orders")}
-          style={({ pressed }) => [
-            styles.orderNotification,
-            {
-              backgroundColor: colors.accent,
-              borderColor: colors.primary,
-              opacity: pressed ? 0.78 : 1,
-            },
-          ]}
-        >
-          <View
-            style={[
-              styles.orderNotificationIcon,
-              { backgroundColor: colors.card },
+      {(() => {
+        const metaDrafts = orderSummaryQuery.data?.metaDrafts ?? 0;
+        const whatsappDrafts = orderSummaryQuery.data?.whatsappDrafts ?? 0;
+        const totalPendingDrafts = metaDrafts + whatsappDrafts;
+        if (totalPendingDrafts <= 0) return null;
+        const channelBreakdown = [
+          metaDrafts > 0 ? `ميتا: ${formatArabicNumber(metaDrafts)}` : null,
+          whatsappDrafts > 0
+            ? `واتساب: ${formatArabicNumber(whatsappDrafts)}`
+            : null,
+        ]
+          .filter(Boolean)
+          .join(" · ");
+        return (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`لديك ${formatArabicNumber(totalPendingDrafts)} مسودة طلب بانتظار المراجعة. افتح الطلبات.`}
+            onPress={() => router.push("/(tabs)/more/orders")}
+            style={({ pressed }) => [
+              styles.orderNotification,
+              {
+                backgroundColor: colors.accent,
+                borderColor: colors.primary,
+                opacity: pressed ? 0.78 : 1,
+              },
             ]}
           >
-            <Icon name="shopping-bag" size={18} color={colors.primary} />
-          </View>
-          <View style={styles.orderNotificationCopy}>
-            <Text
+            <View
               style={[
-                styles.orderNotificationTitle,
-                { color: colors.foreground },
+                styles.orderNotificationIcon,
+                { backgroundColor: colors.card },
               ]}
             >
-              طلبات جديدة بانتظار المراجعة
-            </Text>
-            <Text
-              style={[
-                styles.orderNotificationText,
-                { color: colors.mutedForeground },
-              ]}
-            >
-              {orderSummaryQuery.data.metaDrafts} مسودة من محادثات Meta. راجع
-              التفاصيل وأكّد الطلبات من صفحة الطلبات.
-            </Text>
-          </View>
-          <Icon name="chevron-left" size={18} color={colors.primary} />
-        </Pressable>
-      ) : null}
-      {orderSummaryQuery.data?.whatsappDrafts ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`${orderSummaryQuery.data.whatsappDrafts} مسودة طلب من محادثات WhatsApp بانتظار المراجعة. افتح الطلبات.`}
-          onPress={() => router.push("/(tabs)/more/orders")}
-          style={({ pressed }) => [
-            styles.orderNotification,
-            {
-              backgroundColor: colors.greenSoft,
-              borderColor: colors.whatsapp,
-              opacity: pressed ? 0.78 : 1,
-            },
-          ]}
-        >
-          <View
-            style={[
-              styles.orderNotificationIcon,
-              { backgroundColor: colors.card },
-            ]}
-          >
-            <Icon name="whatsapp" size={18} color={colors.whatsapp} />
-          </View>
-          <View style={styles.orderNotificationCopy}>
-            <Text
-              style={[
-                styles.orderNotificationTitle,
-                { color: colors.foreground },
-              ]}
-            >
-              طلبات WhatsApp بانتظار المراجعة
-            </Text>
-            <Text
-              style={[
-                styles.orderNotificationText,
-                { color: colors.mutedForeground },
-              ]}
-            >
-              {orderSummaryQuery.data.whatsappDrafts} مسودة. راجع البيانات وأكّد
-              الطلب قبل إرسال تأكيد WhatsApp.
-            </Text>
-          </View>
-          <Icon name="chevron-left" size={18} color={colors.whatsapp} />
-        </Pressable>
-      ) : null}
+              <Icon name="shopping-bag" size={18} color={colors.primary} />
+            </View>
+            <View style={styles.orderNotificationCopy}>
+              <Text
+                style={[
+                  styles.orderNotificationTitle,
+                  { color: colors.foreground },
+                ]}
+              >
+                {`${formatArabicNumber(totalPendingDrafts)} طلبات بانتظار المراجعة`}
+              </Text>
+              <Text
+                style={[
+                  styles.orderNotificationText,
+                  { color: colors.mutedForeground },
+                ]}
+              >
+                {channelBreakdown} · راجع التفاصيل وأكّد الطلبات من صفحة الطلبات.
+              </Text>
+            </View>
+            <Icon name="chevron-left" size={18} color={colors.primary} />
+          </Pressable>
+        );
+      })()}
       <View
         style={[
           styles.hero,
@@ -705,8 +684,8 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
                   ? "—"
                   : "…"
                 : conversationCountIsFloor
-                  ? `${conversationCount}+`
-                  : conversationCount,
+                  ? `${formatArabicNumber(conversationCount)}+`
+                  : formatArabicNumber(conversationCount),
             loading: conversationCount === null && !inboxQuery.isError,
             href: "/(tabs)/inbox" as const,
             disabled: false,
@@ -715,7 +694,11 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
             label: "المنشورات",
             description: ready ? "ضمن المحتوى المتاح" : "جارٍ تحميل المحتوى",
             icon: "file-text" as const,
-            value: ready ? (hasMorePosts ? `${posts.length}+` : posts.length) : "…",
+            value: ready
+              ? hasMorePosts
+                ? `${formatArabicNumber(posts.length)}+`
+                : formatArabicNumber(posts.length)
+              : "…",
             loading: !ready,
             href: "/(tabs)/content" as const,
             disabled: false,
@@ -725,7 +708,7 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
             description: catalogQuery.isError
               ? "تعذر تحميل البيانات"
               : catalogQuery.data
-                ? `من أصل ${catalogQuery.data.length} منتج`
+                ? `من أصل ${formatArabicNumber(catalogQuery.data.length)} منتج`
                 : "جارٍ تحميل البيانات",
             icon: "package" as const,
             value:
@@ -733,7 +716,7 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
                 ? catalogQuery.isError
                   ? "—"
                   : "…"
-                : activeProductCount,
+                : formatArabicNumber(activeProductCount),
             loading: activeProductCount === null && !catalogQuery.isError,
             href: "/(tabs)/products" as const,
             disabled: false,
@@ -743,14 +726,14 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
             description: orderSummaryQuery.isError
               ? "تعذّر تحميل ملخص الطلبات"
               : orderSummaryQuery.data
-                ? `${orderSummaryQuery.data.draft + orderSummaryQuery.data.confirmed + orderSummaryQuery.data.preparing} بحاجة إلى متابعة`
+                ? `${formatArabicNumber(orderSummaryQuery.data.draft + orderSummaryQuery.data.confirmed + orderSummaryQuery.data.preparing)} بحاجة إلى متابعة`
                 : "جارٍ تحميل الطلبات",
             icon: "shopping-bag" as const,
             value: orderSummaryQuery.isLoading
               ? "…"
               : orderSummaryQuery.isError
                 ? "—"
-                : (orderSummaryQuery.data?.total ?? 0),
+                : formatArabicNumber(orderSummaryQuery.data?.total ?? 0),
             loading: orderSummaryQuery.isLoading,
             href: "/(tabs)/more/orders" as const,
             disabled: false,
@@ -823,6 +806,44 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
           </Pressable>
         ))}
       </View>
+
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.quickShortcutsRow}
+      >
+        {(
+          [
+            { label: "إنشاء منشور", icon: "plus", href: "/compose" },
+            { label: "الطلبات", icon: "shopping-bag", href: "/(tabs)/more/orders" },
+            { label: "مصادر واتساب", icon: "whatsapp", href: "/(tabs)/more/sources" },
+            { label: "الرد الآلي", icon: "zap", href: "/inbox/reply-settings" },
+            { label: "النشر التلقائي", icon: "send", href: "/publishing-settings" },
+            { label: "التقارير", icon: "bar-chart-2", href: "/(tabs)/more/reports" },
+            { label: "الإعدادات", icon: "settings", href: "/(tabs)/more/settings" },
+          ] as Array<{ label: string; icon: LucideIconName; href: Href }>
+        ).map((shortcut) => (
+          <Pressable
+            key={shortcut.label}
+            accessibilityRole="button"
+            accessibilityLabel={shortcut.label}
+            onPress={() => router.push(shortcut.href)}
+            style={({ pressed }) => [
+              styles.quickShortcutChip,
+              {
+                backgroundColor: colors.card,
+                borderColor: colors.border,
+                opacity: pressed ? 0.76 : 1,
+              },
+            ]}
+          >
+            <Icon name={shortcut.icon} size={15} color={colors.primary} />
+            <Text style={[styles.quickShortcutLabel, { color: colors.foreground }]}>
+              {shortcut.label}
+            </Text>
+          </Pressable>
+        ))}
+      </ScrollView>
 
       <View
         style={[
@@ -1775,4 +1796,22 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
   },
   reviewButtonLabel: { fontSize: 13, fontWeight: "700" },
+  quickShortcutsRow: {
+    flexDirection: "row",
+    gap: 8,
+    paddingVertical: 2,
+  },
+  quickShortcutChip: {
+    minHeight: 44,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 14,
+  },
+  quickShortcutLabel: {
+    fontSize: 13,
+    fontWeight: "700",
+  },
 });

@@ -59,8 +59,8 @@ export function formatStatus(status: string): string {
 
 const planLabels: Record<string, string> = {
   free: "مجاني",
-  starter: "Starter",
-  growth: "Growth",
+  starter: "الأساسية",
+  growth: "النمو",
 };
 
 export function formatPlan(planId: string | null): string {

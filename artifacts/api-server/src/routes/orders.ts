@@ -32,6 +32,7 @@ import {
   createWorkspaceOrder,
   type CreateOrderError,
 } from "../lib/order-service";
+import { normalizeArabicDigits } from "../lib/arabic-digits";
 
 const router = Router();
 const orderPageSize = 50;
@@ -180,12 +181,23 @@ router.get("/social/orders", requireWorkspace, async (req, res) => {
   const conditions = [eq(menaOrders.workspaceId, workspaceId)];
   if (status) conditions.push(eq(menaOrders.status, status));
   if (search) {
+    const asciiSearch = normalizeArabicDigits(search);
     const pattern = `%${search.replace(/[\\%_]/g, "\\$&")}%`;
-    const searchCondition = or(
-      ilike(menaOrders.orderNumber, pattern),
-      ilike(menaOrders.customerName, pattern),
-      ilike(menaOrders.customerPhone, pattern),
-    );
+    const asciiPattern = `%${asciiSearch.replace(/[\\%_]/g, "\\$&")}%`;
+    const searchCondition =
+      asciiSearch !== search
+        ? or(
+            ilike(menaOrders.orderNumber, pattern),
+            ilike(menaOrders.orderNumber, asciiPattern),
+            ilike(menaOrders.customerName, pattern),
+            ilike(menaOrders.customerPhone, pattern),
+            ilike(menaOrders.customerPhone, asciiPattern),
+          )
+        : or(
+            ilike(menaOrders.orderNumber, pattern),
+            ilike(menaOrders.customerName, pattern),
+            ilike(menaOrders.customerPhone, pattern),
+          );
     if (searchCondition) conditions.push(searchCondition);
   }
   if (cursorValue) {

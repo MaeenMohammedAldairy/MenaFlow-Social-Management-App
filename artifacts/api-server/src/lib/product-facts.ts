@@ -60,16 +60,22 @@ function boundedValue(value: unknown): string | null {
 }
 
 /**
- * Comparison form of Arabic text: hamza forms, teh marbuta and the
- * alef-maqsurah are spelling habits, not different words. A quote of «تأتي»
- * has to find the merchant's «تاتي» (and the other way round), or a fact the
- * merchant wrote verbatim would be thrown away for a dot.
+ * Comparison form of Arabic text: WhatsApp formatting markers, emojis,
+ * diacritics, tatweel, hamza forms, teh marbuta and alef-maqsurah are spelling
+ * or styling habits, not different words. A quote of «غطاء عيون مع جل» has to
+ * find the merchant's «*غطاء عيون مع جل* 👀» and «تأتي» has to find «تاتي», or
+ * a fact the merchant wrote verbatim would be thrown away for styling.
  */
 function foldArabic(value: string): string {
   return normalizePriceText(value)
+    .replace(/[*_~`]+/g, "")
+    .replace(/[\p{Extended_Pictographic}\uFE0E\uFE0F\u200D]/gu, " ")
+    .replace(/[\u0640\u064B-\u065F\u0670]/g, "")
     .replace(/[أإآٱ]/g, "ا")
     .replace(/ة/g, "ه")
-    .replace(/ى/g, "ي");
+    .replace(/ى/g, "ي")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 function containsValue(haystack: string, needle: string): boolean {
@@ -98,6 +104,8 @@ export function normalizeProductFacts(
     sourceText: string;
     visibleText?: string | null;
     allowedSourceIds: readonly string[];
+    /** Per-message text map so facts without an explicit sourceId can be attributed to the exact source message that proves them. */
+    sourceTextsById?: ReadonlyMap<string, string>;
   },
 ): ProductFact[] {
   if (!Array.isArray(raw)) return [];
@@ -121,20 +129,37 @@ export function normalizeProductFacts(
     if (quote && !fromSource && !fromImage) continue;
     const grounded = containsValue(fromImage ? visibleText : options.sourceText, value);
     if (!grounded) continue;
-    const span = fromSource
-      ? spanOf(options.sourceText, quote!)
-      : fromImage
-        ? spanOf(visibleText, quote!)
-        : null;
-    const sourceId = typeof item?.sourceId === "string" && allowed.has(item.sourceId)
+    const explicitSourceId = typeof item?.sourceId === "string" && allowed.has(item.sourceId)
       ? item.sourceId
       : typeof item?.source_id === "string" && allowed.has(item.source_id)
         ? item.source_id
         : null;
+    let inferredSourceId = explicitSourceId;
+    if (!inferredSourceId && fromSource && options.sourceTextsById) {
+      const needle = quote ?? value;
+      for (const id of options.allowedSourceIds) {
+        const text = options.sourceTextsById.get(id);
+        if (text && containsValue(text, needle)) {
+          inferredSourceId = id;
+          break;
+        }
+      }
+    }
+    if (!inferredSourceId && fromSource && options.allowedSourceIds.length === 1) {
+      inferredSourceId = options.allowedSourceIds[0] ?? null;
+    }
+    const sourceTextForSpan = inferredSourceId && options.sourceTextsById?.has(inferredSourceId)
+      ? options.sourceTextsById.get(inferredSourceId)!
+      : options.sourceText;
+    const span = fromSource
+      ? spanOf(sourceTextForSpan, quote!)
+      : fromImage
+        ? spanOf(visibleText, quote!)
+        : null;
     seen.add(key);
     facts.push({
       value,
-      sourceId,
+      sourceId: inferredSourceId,
       quote: quote ?? null,
       start: span?.start ?? null,
       end: span?.end ?? null,
@@ -159,6 +184,7 @@ export function normalizeProductFactMap(
     sourceText: string;
     visibleText?: string | null;
     allowedSourceIds: readonly string[];
+    sourceTextsById?: ReadonlyMap<string, string>;
   },
 ): ProductFactMap {
   return {

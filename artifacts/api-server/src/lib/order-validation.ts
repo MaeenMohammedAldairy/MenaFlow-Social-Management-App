@@ -3,6 +3,7 @@ import type {
   DeliveryStatus,
   OrderStatus,
 } from "@workspace/db";
+import { normalizeArabicMoneyInput } from "./arabic-digits.ts";
 
 export type CreateOrderInput = {
   clientRequestId: string;
@@ -194,7 +195,7 @@ export type DeliveryUpdateInput = {
 
 function parseMoneyField(value: unknown): string | null {
   if (typeof value !== "string" && typeof value !== "number") return null;
-  const normalized = String(value).trim();
+  const normalized = normalizeArabicMoneyInput(String(value).trim());
   const amount = moneyToMinorUnits(normalized);
   return amount === null ? null : minorUnitsToMoney(amount);
 }

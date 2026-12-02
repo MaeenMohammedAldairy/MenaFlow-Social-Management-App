@@ -8,7 +8,7 @@ import {
   workspaces,
 } from "@workspace/db";
 import { UpdateWorkspaceCurrentBody } from "@workspace/api-zod";
-import { isValidTimezone } from "../lib/scheduling";
+import { isValidTimezone, normalizeCountryCode } from "../lib/scheduling";
 import { buildWorkspaceExport } from "../lib/workspace-export";
 import { requestOwnerId } from "../lib/owner-access";
 import {
@@ -89,7 +89,9 @@ router.patch(
       res.status(400).json({ error: "لم يتم تحديد أي حقول للتحديث." });
       return;
     }
-    if (country !== undefined && new Intl.DisplayNames(["en"], { type: "region" }).of(country) === country) {
+    const normalizedCountry =
+      country !== undefined ? normalizeCountryCode(country) : undefined;
+    if (country !== undefined && !normalizedCountry) {
       res.status(422).json({ error: "رمز البلد غير صالح." });
       return;
     }
@@ -106,7 +108,7 @@ router.patch(
           ...(businessType !== undefined
             ? { businessType: businessType.trim() }
             : {}),
-          ...(country !== undefined ? { country } : {}),
+          ...(normalizedCountry ? { country: normalizedCountry } : {}),
           ...(timezone !== undefined ? { timezone: timezone.trim() } : {}),
         })
         .where(eq(workspaces.id, context.workspaceId))

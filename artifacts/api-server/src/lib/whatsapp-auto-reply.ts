@@ -25,13 +25,19 @@ export type WhatsAppAutoReplyProductContext = {
 };
 
 export function finalizeWhatsAppAutoReplyText(reply: string): string {
-  return reply
+  const cleaned = reply
     .trim()
-    .replace(/\*\*(.*?)\*\*/g, "$1")
-    .replace(/\*(.*?)\*/g, "$1")
+    .replace(/```[a-zA-Z0-9_-]*\n?([\s\S]*?)```/g, "$1")
+    .replace(/`([^`\n]+)`/g, "$1")
+    .replace(/\*\*([^*\n]+?)\*\*/g, "$1")
+    .replace(/(^|[\s(«"'])\*([^*\n]+?)\*(?=[\s).,!؟»"']|$)/g, "$1$2")
     .replace(/^#+\s+/gm, "")
     .replace(/\n{3,}/g, "\n\n")
-    .slice(0, 2000);
+    .trim();
+  if (cleaned.length <= 2000) return cleaned;
+  const sliced = cleaned.slice(0, 2000);
+  const lastBreak = Math.max(sliced.lastIndexOf("\n"), sliced.lastIndexOf(" "));
+  return (lastBreak > 1800 ? sliced.slice(0, lastBreak) : sliced).trim();
 }
 
 export async function generateWhatsAppAutoReply(

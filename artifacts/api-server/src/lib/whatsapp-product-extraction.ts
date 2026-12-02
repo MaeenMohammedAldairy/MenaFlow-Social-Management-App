@@ -44,6 +44,15 @@ import {
   type ProductQueueIntent,
 } from "./whatsapp-product-autoqueue-policy.ts";
 import { queueEligibilityPolicy } from "./product-extraction-queue-eligibility.ts";
+import {
+  isEmptyWhatsAppAlbumContainer,
+  resolveInitialExtractionNextRunAt,
+  resolveProductBundleSettleMs,
+} from "./whatsapp-product-bundle-settle.ts";
+import {
+  expandFoldedAlbumCandidates,
+  prepareAlbumFoldedSources,
+} from "./whatsapp-album-vision-folding.ts";
 import { autoAcceptWhatsAppAssociationsForWorkspace } from "./whatsapp-association-auto-accept.ts";
 import { runWhatsAppAutoQueueWorkspace } from "./whatsapp-autoqueue-workspace.ts";
 import {
@@ -224,15 +233,19 @@ export async function requeueWhatsAppProductMessage(
         }, messageId)
       : null;
     if (bundle && bundle.messageIds.length > 1) {
-      const [priorSource] = await db
+      const priorSources = await db
         .select({ suggestionId: productExtractionSources.suggestionId })
         .from(productExtractionSources)
         .where(and(
           eq(productExtractionSources.workspaceId, workspaceId),
           eq(productExtractionSources.messageId, messageId),
-        ))
-        .limit(1);
-      const [prior] = priorSource?.suggestionId
+        ));
+      const priorSuggestionIds = [...new Set(
+        priorSources
+          .map((row) => row.suggestionId)
+          .filter((id): id is string => Boolean(id)),
+      )];
+      const [prior] = priorSuggestionIds.length > 0
         ? await db
             .select({
               id: productExtractionSuggestions.id,
@@ -243,8 +256,12 @@ export async function requeueWhatsAppProductMessage(
             .from(productExtractionSuggestions)
             .where(and(
               eq(productExtractionSuggestions.workspaceId, workspaceId),
-              eq(productExtractionSuggestions.id, priorSource.suggestionId),
+              inArray(productExtractionSuggestions.id, priorSuggestionIds),
             ))
+            .orderBy(
+              desc(productExtractionSuggestions.version),
+              desc(productExtractionSuggestions.createdAt),
+            )
             .limit(1)
         : [];
       if (
@@ -417,8 +434,12 @@ export async function queueUnprocessedWhatsAppProductMessages(
       id: menaWhatsAppMessages.id,
       messageTimestamp: menaWhatsAppMessages.messageTimestamp,
       ownerId: menaWhatsAppMessages.ownerId,
+      textBody: menaWhatsAppMessages.textBody,
+      caption: menaWhatsAppMessages.caption,
       mediaAvailable: menaWhatsAppMessages.mediaAvailable,
       mediaDownloadStatus: menaWhatsAppMessages.mediaDownloadStatus,
+      mediaGroupId: menaWhatsAppMessages.mediaGroupId,
+      mediaGroupSource: menaWhatsAppMessages.mediaGroupSource,
     })
     .from(menaWhatsAppMessages)
     .innerJoin(
@@ -472,6 +493,10 @@ export async function queueUnprocessedWhatsAppProductMessages(
       )]),
       // The timer only ever looks at messages nobody has queued yet, so it
       // cannot revive a settled job or keep re-selecting the same oldest page.
+      // Bulk manual queueing excludes jobs that are already active or finished
+      // cleanly (retaining only failed / NEEDS_TEXT jobs for revival) so
+      // `limit(200)` advances through the backlog instead of re-reading the
+      // same oldest 200 already-queued rows.
       ...(settledJobs.excludeMessagesWithJobs
         ? [notExists(
             db.select({ messageId: whatsappProductExtractionJobs.messageId })
@@ -481,14 +506,38 @@ export async function queueUnprocessedWhatsAppProductMessages(
                 eq(whatsappProductExtractionJobs.messageId, menaWhatsAppMessages.id),
               )),
           )]
-        : []),
+        : !targetedManual
+          ? [notExists(
+              db.select({ messageId: whatsappProductExtractionJobs.messageId })
+                .from(whatsappProductExtractionJobs)
+                .where(and(
+                  eq(whatsappProductExtractionJobs.workspaceId, workspaceId),
+                  eq(whatsappProductExtractionJobs.messageId, menaWhatsAppMessages.id),
+                  or(
+                    inArray(whatsappProductExtractionJobs.status, [
+                      "pending",
+                      "processing",
+                      "waiting_media",
+                      "waiting_association",
+                    ]),
+                    and(
+                      eq(whatsappProductExtractionJobs.status, "complete"),
+                      sql`${whatsappProductExtractionJobs.lastError} is distinct from 'PRODUCT_TEXT_REQUIRED'`,
+                    ),
+                  ),
+                )),
+            )]
+          : []),
     ))
     .orderBy(asc(menaWhatsAppMessages.messageTimestamp))
     .limit(200);
   if (batch && messages.length !== new Set(targetIds).size) {
     throw new Error("WHATSAPP_ASSOCIATED_MESSAGE_UNAVAILABLE");
   }
-  if (messages.length === 0) return 0;
+  const eligibleMessages = targetedManual
+    ? messages
+    : messages.filter((message) => !isEmptyWhatsAppAlbumContainer(message));
+  if (eligibleMessages.length === 0) return 0;
 
   if (targetedManual && targetIds) {
     const groups = await resolveWhatsAppExtractionBatch(
@@ -501,33 +550,46 @@ export async function queueUnprocessedWhatsAppProductMessages(
     return results.reduce((count, result) => count + result.reopened + result.deferred + result.created, 0);
   }
   // Legacy bulk and automatic paths keep their existing per-message reset.
-  const resettable = messages
+  const resettable = eligibleMessages
     .filter((message) => shouldResetMediaForRequeue(message))
     .map((message) => message.id);
   if (resettable.length > 0) await resetFailedWhatsAppMedia(workspaceId, resettable);
   const now = new Date();
-  await db
+  const settleMs = resolveProductBundleSettleMs();
+  const inserted = await db
     .insert(whatsappProductExtractionJobs)
-    .values(messages.map((message) => ({
-      id: extractionJobId(workspaceId, message.id),
-      ownerId: message.ownerId,
-      workspaceId,
-      messageId: message.id,
-      status: "pending" as const,
-      stage: "received" as const,
-      attempts: 0,
-      dedupeKey: message.id,
-      idempotencyKey: extractionJobId(workspaceId, message.id),
-      nextRunAt: now,
-      createdAt: now,
-      updatedAt: now,
-    })))
-    .onConflictDoNothing();
+    .values(eligibleMessages.map((message) => {
+      const hasText = Boolean(message.textBody?.trim() || message.caption?.trim());
+      return {
+        id: extractionJobId(workspaceId, message.id),
+        ownerId: message.ownerId,
+        workspaceId,
+        messageId: message.id,
+        status: "pending" as const,
+        stage: "received" as const,
+        attempts: 0,
+        dedupeKey: message.id,
+        idempotencyKey: extractionJobId(workspaceId, message.id),
+        nextRunAt: resolveInitialExtractionNextRunAt({
+          intent,
+          now,
+          messageTimestamp: message.messageTimestamp,
+          hasText,
+          mediaAvailable: Boolean(message.mediaAvailable),
+          settleMs,
+        }),
+        createdAt: now,
+        updatedAt: now,
+      };
+    }))
+    .onConflictDoNothing()
+    .returning({ id: whatsappProductExtractionJobs.id });
+  let revivedCount = 0;
   if (settledJobs.reviveSettledJobs) {
     // Pressing «استخراج المنتجات» again means "try these once more", so a job
     // that failed — or that ended with no text to read — is put back in the
     // queue with its attempts reset. The timer never reaches this branch.
-    await db
+    const revived = await db
       .update(whatsappProductExtractionJobs)
       .set({
         status: "pending",
@@ -548,11 +610,13 @@ export async function queueUnprocessedWhatsAppProductMessages(
         ),
         inArray(
           whatsappProductExtractionJobs.messageId,
-          messages.map((message) => message.id),
+          eligibleMessages.map((message) => message.id),
         ),
-      ));
+      ))
+      .returning({ id: whatsappProductExtractionJobs.id });
+    revivedCount = revived.length;
   }
-  return messages.length;
+  return inserted.length + revivedCount;
 }
 
 async function hasUnresolvedAssociation(message: {
@@ -947,13 +1011,18 @@ async function collectStoredVisionImages(
       asc(menaWhatsAppMessageMedia.messageId),
       asc(menaWhatsAppMessageMedia.mediaIndex),
     );
-  const storedRows = rows.filter((row) => row.downloadStatus === "stored");
-  const pending = rows.filter(
+  const visualRows = rows.filter((row) => {
+    const type = row.mediaType?.toLowerCase() ?? "";
+    const mime = row.mimeType?.toLowerCase() ?? "";
+    return type === "image" || mime.startsWith("image/");
+  });
+  const storedRows = visualRows.filter((row) => row.downloadStatus === "stored");
+  const pending = visualRows.filter(
     (row) =>
       row.downloadStatus !== "stored" && row.downloadStatus !== "failed",
   ).length;
   if (storedRows.length === 0) {
-    return { ...empty, sent: rows.length, pending };
+    return { ...empty, sent: visualRows.length, pending };
   }
   const images: AiImage[] = [];
   const sourceIds: string[] = [];
@@ -982,7 +1051,7 @@ async function collectStoredVisionImages(
   return {
     images,
     sourceIds,
-    sent: rows.length,
+    sent: visualRows.length,
     stored: storedRows.length,
     used: images.length,
     pending,
@@ -1394,7 +1463,28 @@ export async function processProductExtractionJob(
   // a caption.
   const visionImages = await collectStoredVisionImages(job.workspaceId, sources);
   const visionUsed = visionImages.images.length > 0;
-  if (!sources.some((source) => source.text) && !visionUsed) {
+  const sourceMessageMetaById = new Map(
+    sourceMessages.map((item) => [
+      item.id,
+      {
+        id: item.id,
+        textBody: item.textBody,
+        caption: item.caption,
+        mediaAvailable: item.mediaAvailable,
+        mediaGroupId: item.mediaGroupId,
+        mediaGroupSource: item.mediaGroupSource,
+      },
+    ]),
+  );
+  const foldedSources = prepareAlbumFoldedSources({
+    sources,
+    messageMetaById: sourceMessageMetaById,
+    visionImageSourceIds: visionImages.sourceIds,
+  });
+  const aiSources = foldedSources.aiSources.length > 0
+    ? foldedSources.aiSources
+    : sources;
+  if (!aiSources.some((source) => source.text) && !visionUsed) {
     // Nothing readable: not a failure, but the merchant has to be told the
     // group carried no text and no picture anyone could open.
     await updateJob(job, {
@@ -1410,7 +1500,7 @@ export async function processProductExtractionJob(
   try {
     extraction = await extractWhatsAppProductCandidates(
       job.workspaceId,
-      sources,
+      aiSources,
       {
         ...extractionContext,
         images: visionImages.images,
@@ -1426,6 +1516,18 @@ export async function processProductExtractionJob(
     // model had written.
     await recordRejectedExtractionResponses(job, error);
     throw error;
+  }
+  // Re-attach any unseen sibling photos of a confirmed album onto the candidate
+  // that claimed their sampled album photos so all album photos stay with the
+  // product instead of becoming false `not_product` rows.
+  if (foldedSources.albumFolds.length > 0) {
+    extraction = {
+      ...extraction,
+      candidates: expandFoldedAlbumCandidates(
+        extraction.candidates,
+        foldedSources.albumFolds,
+      ),
+    };
   }
   // The group's answer is kept as the model structured it: one item per product,
   // each tied to the messages it quoted. The merge that used to collapse a
@@ -1653,13 +1755,17 @@ export async function processProductExtractionJob(
         aliases: candidate.data.aliases,
         products: existingProducts,
       });
+      const hasGeneratedSku =
+        candidate.classification === "product" &&
+        Boolean(candidate.data.name) &&
+        !candidate.evidence.sku;
       const computedConfidence = computeExtractionConfidence({
         data: candidate.data,
         evidence: candidate.evidence,
         senderRole,
         currencyDerivedFromCountry,
         vision: visionUsed,
-        generatedSku: !candidate.data.sku,
+        generatedSku: hasGeneratedSku,
       });
       const draftCandidate = {
         classification: candidate.classification,
@@ -1785,9 +1891,9 @@ export async function processProductExtractionJob(
             senderRole,
             currencyDerivedFromCountry,
             vision: visionUsed,
-            generatedSku: !candidate.data.sku,
+            generatedSku: hasGeneratedSku,
           }),
-          generated_sku: !candidate.data.sku,
+          generated_sku: hasGeneratedSku,
           sender_role: senderRole,
           evidence_spans: candidate.evidenceSpans ?? {},
         },
@@ -1928,10 +2034,16 @@ export async function processProductExtractionJob(
 async function pauseWorkspaceExtractionQueue(
   workspaceId: string,
   resumeAt: Date,
+  quotaReason: string = `${QUOTA_EXHAUSTED_REASON_PREFIX}WORKSPACE_PAUSED`,
 ): Promise<number> {
   const paused = await db
     .update(whatsappProductExtractionJobs)
-    .set({ nextRunAt: resumeAt, updatedAt: new Date() })
+    .set({
+      nextRunAt: resumeAt,
+      reasonCode: "PAUSED_AI_QUOTA",
+      lastError: sql`coalesce(${whatsappProductExtractionJobs.lastError}, ${quotaReason})`,
+      updatedAt: new Date(),
+    })
     .where(and(
       eq(whatsappProductExtractionJobs.workspaceId, workspaceId),
       eq(whatsappProductExtractionJobs.status, "pending"),
@@ -2207,16 +2319,18 @@ export async function processWhatsAppProductExtractionQueue(): Promise<void> {
           ),
           asc(whatsappProductExtractionJobs.createdAt),
         )
-        .limit(3)
+        .limit(5)
         .for("update", { skipLocked: true });
       if (pending.length === 0) return [];
+      const claimedAt = new Date();
       return transaction
         .update(whatsappProductExtractionJobs)
         .set({
           status: "processing",
           claimToken: randomUUID(),
           attempts: sql`${whatsappProductExtractionJobs.attempts} + 1`,
-          updatedAt: new Date(),
+          lastAttemptAt: claimedAt,
+          updatedAt: claimedAt,
         })
         .where(inArray(
           whatsappProductExtractionJobs.id,
@@ -2225,91 +2339,93 @@ export async function processWhatsAppProductExtractionQueue(): Promise<void> {
         .returning();
     });
 
-    for (const job of jobs) {
-      try {
-        await processProductExtractionJob(job);
-      } catch (error) {
-        const reason = error instanceof Error
-          ? error.message
-          : "PRODUCT_EXTRACTION_FAILED";
-        const plan = planExtractionFailure({
-          reason,
-          attempts: job.attempts,
-          quotaPauseMs: resolveExtractionQuotaPauseMs(),
-        });
-        // A failure is only useful if it says which kind. A model that refused
-        // to answer and a database that refused to write look identical in
-        // `last_error` alone, and the six re-extractions that died on a CHECK
-        // constraint were read as "the model is bad" for days.
-        //
-        // The mapping lives in `reasonCodeFromLastError` and nowhere else. This
-        // block used to repeat it with two prefixes, so `GEMINI_CONTENTS_REQUIRED`
-        // — the provider refusing a request body — was filed under
-        // `FAILED_PERSISTENCE` on every one of the twelve live jobs that broke,
-        // pointing at SQL while the answer was in the request.
-        const failureReason: ExtractionReasonCode =
-          plan.kind === "quota_pause"
-            ? "PAUSED_AI_QUOTA"
-            : reasonCodeFromLastError(reason);
-        const updated = await updateJob(job, {
-          status: plan.status,
-          stage: "extraction",
-          reasonCode: failureReason,
-          promptVersion: PRODUCT_EXTRACTION_PROMPT_VERSION,
-          lastError: reason,
-          nextRunAt: plan.nextRunAt,
-          // The attempt was already counted when the job was claimed. A quota
-          // failure is not this job's fault, so the counter is given back —
-          // otherwise a month without quota would fail the backlog permanently.
-          ...(plan.consumeAttempt
-            ? {}
-            : {
-                attempts: sql`greatest(${whatsappProductExtractionJobs.attempts} - 1, 0)`,
-              }),
-        });
-        if (!updated) {
-          logger.info({ workspaceId: job.workspaceId, jobId: job.id }, "PRODUCT_EXTRACTION_CLAIM_LOST");
-          continue;
-        }
-        await recordExtractionEvent({
-          workspaceId: job.workspaceId,
-          event: extractionEventForReason(failureReason),
-          jobId: job.id,
-          context: {
-            messageId: job.messageId,
+    await Promise.allSettled(
+      jobs.map(async (job) => {
+        try {
+          await processProductExtractionJob(job);
+        } catch (error) {
+          const reason = error instanceof Error
+            ? error.message
+            : "PRODUCT_EXTRACTION_FAILED";
+          const plan = planExtractionFailure({
             reason,
-            attempt: job.attempts,
-            retry: plan.kind === "retry",
-          },
-        });
-        const pausedJobs = plan.pauseWorkspaceQueue
-          ? await pauseWorkspaceExtractionQueue(job.workspaceId, plan.nextRunAt)
-          : 0;
-        if (plan.kind === "quota_pause") {
-          logger.warn(
-            {
-              workspaceId: job.workspaceId,
+            attempts: job.attempts,
+            quotaPauseMs: resolveExtractionQuotaPauseMs(),
+          });
+          // A failure is only useful if it says which kind. A model that refused
+          // to answer and a database that refused to write look identical in
+          // `last_error` alone, and the six re-extractions that died on a CHECK
+          // constraint were read as "the model is bad" for days.
+          //
+          // The mapping lives in `reasonCodeFromLastError` and nowhere else. This
+          // block used to repeat it with two prefixes, so `GEMINI_CONTENTS_REQUIRED`
+          // — the provider refusing a request body — was filed under
+          // `FAILED_PERSISTENCE` on every one of the twelve live jobs that broke,
+          // pointing at SQL while the answer was in the request.
+          const failureReason: ExtractionReasonCode =
+            plan.kind === "quota_pause"
+              ? "PAUSED_AI_QUOTA"
+              : reasonCodeFromLastError(reason);
+          const updated = await updateJob(job, {
+            status: plan.status,
+            stage: "extraction",
+            reasonCode: failureReason,
+            promptVersion: PRODUCT_EXTRACTION_PROMPT_VERSION,
+            lastError: reason,
+            nextRunAt: plan.nextRunAt,
+            // The attempt was already counted when the job was claimed. A quota
+            // failure is not this job's fault, so the counter is given back —
+            // otherwise a month without quota would fail the backlog permanently.
+            ...(plan.consumeAttempt
+              ? {}
+              : {
+                  attempts: sql`greatest(${whatsappProductExtractionJobs.attempts} - 1, 0)`,
+                }),
+          });
+          if (!updated) {
+            logger.info({ workspaceId: job.workspaceId, jobId: job.id }, "PRODUCT_EXTRACTION_CLAIM_LOST");
+            return;
+          }
+          await recordExtractionEvent({
+            workspaceId: job.workspaceId,
+            event: extractionEventForReason(failureReason),
+            jobId: job.id,
+            context: {
               messageId: job.messageId,
               reason,
-              pausedJobs,
-              resumeAt: plan.nextRunAt.toISOString(),
-            },
-            "PRODUCT_EXTRACTION_PAUSED_FOR_AI_QUOTA",
-          );
-        } else {
-          logger.error(
-            {
-              workspaceId: job.workspaceId,
-              messageId: job.messageId,
               attempt: job.attempts,
               retry: plan.kind === "retry",
-              reason,
             },
-            "WhatsApp product extraction job failed",
-          );
+          });
+          const pausedJobs = plan.pauseWorkspaceQueue
+            ? await pauseWorkspaceExtractionQueue(job.workspaceId, plan.nextRunAt, reason)
+            : 0;
+          if (plan.kind === "quota_pause") {
+            logger.warn(
+              {
+                workspaceId: job.workspaceId,
+                messageId: job.messageId,
+                reason,
+                pausedJobs,
+                resumeAt: plan.nextRunAt.toISOString(),
+              },
+              "PRODUCT_EXTRACTION_PAUSED_FOR_AI_QUOTA",
+            );
+          } else {
+            logger.error(
+              {
+                workspaceId: job.workspaceId,
+                messageId: job.messageId,
+                attempt: job.attempts,
+                retry: plan.kind === "retry",
+                reason,
+              },
+              "WhatsApp product extraction job failed",
+            );
+          }
         }
-      }
-    }
+      }),
+    );
   } finally {
     productQueueRunning = false;
   }
@@ -2327,8 +2443,10 @@ export async function processWhatsAppProductExtractionQueue(): Promise<void> {
  * the product between the read and the write used to have their edit replaced by
  * the sweep's snapshot of what the media list looked like a moment earlier.
  */
+let relinkCursorId: string | null = null;
+
 export async function relinkCompletedExtractionMedia(): Promise<number> {
-  const suggestions = await db
+  let suggestions = await db
     .select({
       id: productExtractionSuggestions.id,
       workspaceId: productExtractionSuggestions.workspaceId,
@@ -2338,9 +2456,35 @@ export async function relinkCompletedExtractionMedia(): Promise<number> {
     .where(and(
       isNotNull(productExtractionSuggestions.productId),
       ne(productExtractionSuggestions.status, "dismissed"),
+      ...(relinkCursorId ? [gt(productExtractionSuggestions.id, relinkCursorId)] : []),
     ))
-    .orderBy(asc(productExtractionSuggestions.updatedAt))
+    .orderBy(asc(productExtractionSuggestions.id))
     .limit(RELINK_SUGGESTION_BATCH);
+
+  if (suggestions.length < RELINK_SUGGESTION_BATCH && relinkCursorId !== null) {
+    // Reached the end of the table — wrap around to the beginning on the next pass.
+    relinkCursorId = null;
+    if (suggestions.length === 0) {
+      suggestions = await db
+        .select({
+          id: productExtractionSuggestions.id,
+          workspaceId: productExtractionSuggestions.workspaceId,
+          productId: productExtractionSuggestions.productId,
+        })
+        .from(productExtractionSuggestions)
+        .where(and(
+          isNotNull(productExtractionSuggestions.productId),
+          ne(productExtractionSuggestions.status, "dismissed"),
+        ))
+        .orderBy(asc(productExtractionSuggestions.id))
+        .limit(RELINK_SUGGESTION_BATCH);
+      if (suggestions.length === RELINK_SUGGESTION_BATCH) {
+        relinkCursorId = suggestions.at(-1)?.id ?? null;
+      }
+    }
+  } else if (suggestions.length === RELINK_SUGGESTION_BATCH) {
+    relinkCursorId = suggestions.at(-1)?.id ?? null;
+  }
 
   const byProduct = new Map<string, { workspaceId: string; mediaIds: Set<string> }>();
   for (const suggestion of suggestions) {

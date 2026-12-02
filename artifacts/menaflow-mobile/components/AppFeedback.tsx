@@ -72,7 +72,11 @@ export function AppFeedbackProvider({
     const listener = (event: FeedbackEvent) => {
       if (event.type === "alert") {
         setAlerts((current) => [...current, event.request]);
-      } else if (preferences.inAppAlerts) {
+      } else if (
+        preferences.inAppAlerts ||
+        event.request.tone === "error" ||
+        Boolean(event.request.actionLabel)
+      ) {
         setNotice(event.request);
       }
     };

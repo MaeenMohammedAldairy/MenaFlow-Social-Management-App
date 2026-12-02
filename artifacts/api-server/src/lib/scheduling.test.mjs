@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { isValidTimezone, parseScheduledAt } from "./scheduling.ts";
+import {
+  isValidTimezone,
+  normalizeCountryCode,
+  parseScheduledAt,
+} from "./scheduling.ts";
 
 const NOW = new Date("2026-11-23T12:00:00.000Z");
 
@@ -37,4 +41,20 @@ test("isValidTimezone accepts IANA names and rejects the rest", () => {
   assert.equal(isValidTimezone("x".repeat(65)), false);
   assert.equal(isValidTimezone(3), false);
   assert.equal(isValidTimezone(null), false);
+});
+
+test("parseScheduledAt accepts ISO timestamps with Arabic-Indic digits", () => {
+  const parsed = parseScheduledAt("٢٠٢٦-١١-٢٣T١٥:٣٠:٠٠Z", NOW);
+  assert.ok(parsed instanceof Date);
+  assert.equal(parsed.toISOString(), "2026-11-23T15:30:00.000Z");
+});
+
+test("normalizeCountryCode normalizes valid ISO-3166 alpha-2 codes and safely rejects invalid ones", () => {
+  assert.equal(normalizeCountryCode("ye"), "YE");
+  assert.equal(normalizeCountryCode(" SA "), "SA");
+  assert.equal(normalizeCountryCode("ZZ"), null);
+  assert.equal(normalizeCountryCode("XX"), null);
+  assert.equal(normalizeCountryCode("123"), null);
+  assert.equal(normalizeCountryCode(""), null);
+  assert.equal(normalizeCountryCode(null), null);
 });

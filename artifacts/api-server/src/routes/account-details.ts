@@ -142,7 +142,7 @@ function facebookReadIssue(error: unknown, fallback: string): string {
   if (/failed to fetch|fetch failed|network request failed/i.test(message)) {
     return "تعذّر الاتصال بخدمة Meta لجلب بعض البيانات؛ عُرضت البيانات المتاحة فقط.";
   }
-  return message || fallback;
+  return /[\u0600-\u06FF]/.test(message) ? message : fallback;
 }
 
 async function loadGrantedPermissions(accessToken: string): Promise<string[] | null> {
@@ -366,9 +366,14 @@ async function loadFacebookPerformance(ownerId: string, workspaceId: string, acc
   return buildFacebookPerformance(accountPosts, activity, accountId, ownerId, workspaceId);
 }
 
+function safeArabicIssue(error: unknown, fallback: string): string {
+  const raw = error instanceof Error ? error.message.trim() : "";
+  return /[\u0600-\u06FF]/.test(raw) ? raw : fallback;
+}
+
 async function instagramDetails(connection: typeof menaMetaConnections.$inferSelect) {
   if (!connection.instagramUserId || !connection.instagramUsername) {
-    const error = new Error("لم يُربط حساب Instagram احترافي بصفحة Meta. أعد ربط صفحة Facebook التي تدير الحساب.");
+    const error = new Error("لم يُربط حساب إنستغرام احترافي بصفحة فيسبوك. أعد ربط صفحة فيسبوك التي تدير الحساب.");
     Object.assign(error, { statusCode: 404 });
     throw error;
   }
@@ -383,7 +388,7 @@ async function instagramDetails(connection: typeof menaMetaConnections.$inferSel
   try {
     grantedPermissions = await loadGrantedPermissions(accessToken);
   } catch (error) {
-    issues.push(error instanceof Error ? error.message : "تعذّر تحميل صلاحيات الحساب.");
+    issues.push(safeArabicIssue(error, "تعذّر تحميل صلاحيات الحساب."));
   }
 
   let posts: AccountPost[] = [];
@@ -396,7 +401,7 @@ async function instagramDetails(connection: typeof menaMetaConnections.$inferSel
       ? result.data.map(mapMetaPost).filter((post): post is AccountPost => post !== null)
       : [];
   } catch (error) {
-    issues.push(error instanceof Error ? error.message : "تعذّر تحميل منشورات Instagram.");
+    issues.push(safeArabicIssue(error, "تعذّر تحميل منشورات إنستغرام."));
   }
 
   let insightMetrics: AccountMetric[] = [];
@@ -416,7 +421,7 @@ async function instagramDetails(connection: typeof menaMetaConnections.$inferSel
       total_interactions: "التفاعلات",
     });
   } catch (error) {
-    issues.push(error instanceof Error ? error.message : "تعذّر تحميل إحصاءات Instagram.");
+    issues.push(safeArabicIssue(error, "تعذّر تحميل إحصاءات إنستغرام."));
   }
 
   const granted = new Set(grantedPermissions ?? []);
@@ -629,8 +634,12 @@ router.get("/social/account-details/:platform", requireWorkspace, async (req, re
       },
       "Error loading social account details",
     );
+    const rawMessage = error instanceof Error ? error.message : "";
+    const clientMessage = /[\u0600-\u06FF]/.test(rawMessage)
+      ? rawMessage
+      : "تعذّر تحميل تفاصيل الحساب. تحقق من اتصالك ثم أعد المحاولة.";
     res.status(statusCode).json({
-      error: error instanceof Error ? error.message : "تعذّر تحميل تفاصيل الحساب.",
+      error: clientMessage,
     });
   }
 });

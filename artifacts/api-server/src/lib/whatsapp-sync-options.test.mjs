@@ -78,6 +78,10 @@ test("message sync treats media without a type as other supported media", () => 
 
 test("a message is included when message sync or a selected media type is enabled", () => {
   assert.equal(shouldSyncWhatsAppMessage(false, false, false, 0), false);
+  // Empty protocol/reaction messages with neither text nor media are excluded.
+  assert.equal(shouldSyncWhatsAppMessage(true, false, false, 0), false);
+  // Album containers without inline media items are preserved via hasAlbumStructure.
+  assert.equal(shouldSyncWhatsAppMessage(true, false, false, 0, true), true);
   assert.equal(shouldSyncWhatsAppMessage(true, true, false, 0), true);
   assert.equal(shouldSyncWhatsAppMessage(false, false, true, 1), true);
   assert.equal(shouldSyncWhatsAppMessage(true, false, true, 0), false);

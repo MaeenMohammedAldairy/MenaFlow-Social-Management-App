@@ -40,8 +40,9 @@ export default function MetaOAuthResultScreen() {
       { type: 'menaflow-meta-oauth', status, reason, detail },
       window.location.origin,
     );
-    window.setTimeout(() => window.close(), 500);
-  }, [reason, status]);
+    const closeTimer = window.setTimeout(() => window.close(), 500);
+    return () => window.clearTimeout(closeTimer);
+  }, [detail, reason, status]);
 
   return (
     <Page>
@@ -54,8 +55,8 @@ export default function MetaOAuthResultScreen() {
         <Text style={[styles.title, { color: colors.foreground }]}>
           {connected
             ? connectedInstagram
-              ? 'اكتمل ربط Instagram'
-              : 'اكتمل ربط Facebook'
+              ? 'اكتمل ربط إنستغرام'
+              : 'اكتمل ربط فيسبوك'
             : 'لم يكتمل ربط الحساب'}
         </Text>
         <Text style={[styles.body, { color: colors.mutedForeground }]}>
@@ -66,12 +67,16 @@ export default function MetaOAuthResultScreen() {
         <Pressable
           accessibilityRole="button"
           onPress={() => {
-            const returnContext =
-              Platform.OS === 'web' && typeof window !== 'undefined'
-                ? window.sessionStorage.getItem(META_OAUTH_RETURN_CONTEXT_KEY)
-                : null;
+            let returnContext: string | null = null;
             if (Platform.OS === 'web' && typeof window !== 'undefined') {
-              window.sessionStorage.removeItem(META_OAUTH_RETURN_CONTEXT_KEY);
+              try {
+                returnContext = window.sessionStorage.getItem(
+                  META_OAUTH_RETURN_CONTEXT_KEY,
+                );
+                window.sessionStorage.removeItem(META_OAUTH_RETURN_CONTEXT_KEY);
+              } catch {
+                // Sandboxed or private webviews may block sessionStorage access.
+              }
             }
             router.replace(
               returnContext === 'publishing'

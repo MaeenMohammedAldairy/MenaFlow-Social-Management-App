@@ -4,6 +4,7 @@ import {
   Pressable,
   View,
 } from "react-native";
+import { router } from "expo-router";
 import { useAuth } from "@clerk/expo";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -11,6 +12,7 @@ import {
   getSocialConnections,
 } from "@workspace/api-client-react";
 import {
+  ActionButton,
   AppSwitch,
   BrandHeader,
   Page,
@@ -22,6 +24,8 @@ import { useColors } from "@/hooks/useColors";
 import { useStudio, type Channel } from "@/context/StudioContext";
 import { isLocalAuthDisabled } from "@/constants/auth";
 import { platformLabel } from "@/lib/content-utils";
+import { formatArabicNumber } from "@/lib/formatting";
+import { formatUserErrorMessage } from "@/lib/user-error-message";
 import { styles } from "@/components/content/content-styles";
 
 export default function AutoPublishSettingsScreen() {
@@ -121,9 +125,10 @@ function AutoPublishSettingsContent({ userId }: { userId: string | null }) {
       return saved;
     } catch (error) {
       setAutoPublishError(
-        error instanceof Error
-          ? error.message
-          : "تعذّر حفظ إعدادات النشر التلقائي على الخادم.",
+        formatUserErrorMessage(
+          error,
+          "تعذّر حفظ إعدادات النشر التلقائي على الخادم. تحقق من اتصالك ثم أعد المحاولة.",
+        ),
       );
       return null;
     }
@@ -141,7 +146,7 @@ function AutoPublishSettingsContent({ userId }: { userId: string | null }) {
         if (enabled && report) {
           setAutoPublishNotice(
             report.processed > 0
-              ? `تمت معالجة ${report.processed} منشورًا معتمدًا للنشر التلقائي. نُشر ${report.published} بنجاح، وفشل ${report.failed}.`
+              ? `تمت معالجة ${formatArabicNumber(report.processed)} منشورًا معتمدًا للنشر التلقائي. نُشر ${formatArabicNumber(report.published)} بنجاح، وفشل ${formatArabicNumber(report.failed)}.`
               : "لا توجد منشورات معتمدة للنشر التلقائي الآن.",
           );
         }
@@ -153,8 +158,16 @@ function AutoPublishSettingsContent({ userId }: { userId: string | null }) {
 
   const onAutoPublishChange = (enabled: boolean) => {
     if (enabled && autoPublishChannels.length === 0) {
+      if (connectedChannels.length > 0) {
+        // Reduce manual steps: auto-select all connected channels so toggling ON works in 1 tap.
+        setAutoPublishChannels(connectedChannels);
+        setAutoPublishError(null);
+        setAutoPublishNotice(null);
+        setConfirmationVisible(true);
+        return;
+      }
       setAutoPublishError(
-        "اختر منصة مرتبطة واحدة على الأقل قبل تفعيل النشر التلقائي.",
+        "اربط فيسبوك أو إنستغرام أولاً قبل تفعيل النشر التلقائي.",
       );
       return;
     }
@@ -286,9 +299,17 @@ function AutoPublishSettingsContent({ userId }: { userId: string | null }) {
             جارٍ التحقق من المنصات المرتبطة…
           </Text>
         ) : connectionLoadError ? null : connectedChannels.length === 0 ? (
-          <Text style={[styles.intro, { color: colors.mutedForeground }]}>
-            اربط صفحة فيسبوك أو إنستغرام من صفحة حسابات النشر لتفعيل النشر.
-          </Text>
+          <View style={{ gap: 10 }}>
+            <Text style={[styles.intro, { color: colors.mutedForeground }]}>
+              اربط صفحة فيسبوك أو إنستغرام أولاً لتفعيل النشر التلقائي.
+            </Text>
+            <ActionButton
+              label="ربط حسابات النشر"
+              icon="link-2"
+              compact
+              onPress={() => router.push("/(tabs)/more/accounts")}
+            />
+          </View>
         ) : null}
         {connectionLoadError ? (
           <View

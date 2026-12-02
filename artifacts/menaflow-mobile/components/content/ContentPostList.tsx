@@ -23,6 +23,7 @@ import {
   formatArabicDateTime,
   formatArabicNumber,
 } from "@/lib/formatting";
+import { formatUserErrorMessage } from "@/lib/user-error-message";
 import type { Post, PostStatus } from "@/context/StudioContext";
 import {
   displayPostTitle,
@@ -371,7 +372,7 @@ export function ContentPostList({
               منشور مستورد من{" "}
               {importedPlatform
                 ? platformLabel(importedPlatform)
-                : "منصة Meta"}{" "}
+                : "منصة ميتا"}{" "}
               · لا يُعاد نشره من هنا
             </Text>
             {importedPermalink ? (
@@ -816,10 +817,10 @@ export function ContentPostList({
                       (error) =>
                         showAppNotice({
                           title: "تعذر إرسال المنشور للمراجعة",
-                          message:
-                            error instanceof Error
-                              ? error.message
-                              : "تعذر تحديث حالة المنشور.",
+                          message: formatUserErrorMessage(
+                            error,
+                            "تعذر تحديث حالة المنشور.",
+                          ),
                           tone: "error",
                         }),
                     );
@@ -1020,10 +1021,10 @@ export function ContentPostList({
                         (error) =>
                           showAppNotice({
                             title: "تعذر حفظ المسودة",
-                            message:
-                              error instanceof Error
-                                ? error.message
-                                : "تعذر تحديث حالة المنشور.",
+                            message: formatUserErrorMessage(
+                              error,
+                              "تعذر تحديث حالة المنشور.",
+                            ),
                             tone: "error",
                           }),
                       )
@@ -1062,10 +1063,10 @@ export function ContentPostList({
                             void deletePost(post.id).catch((error) =>
                               showAppNotice({
                                 title: "تعذر حذف المنشور",
-                                message:
-                                  error instanceof Error
-                                    ? error.message
-                                    : "تعذر حذف المنشور من مساحة العمل.",
+                                message: formatUserErrorMessage(
+                                  error,
+                                  "تعذر حذف المنشور من مساحة العمل.",
+                                ),
                                 tone: "error",
                               }),
                             ),

@@ -21,7 +21,8 @@ import {
   Panel,
 } from "@/components/Ui";
 import { useColors } from "@/hooks/useColors";
-import { formatArabicDateTime } from "@/lib/formatting";
+import { formatArabicDateTime, formatArabicNumber } from "@/lib/formatting";
+import { formatUserErrorMessage } from "@/lib/user-error-message";
 import {
   confirmMetaInboxReplyNotSent,
   getMetaInbox,
@@ -95,9 +96,7 @@ function InboxConversationContent({ userId }: { userId: string | null }) {
       setActionError(null);
     },
     onError: (error) =>
-      setActionError(
-        error instanceof Error ? error.message : "تعذر إرسال الرد.",
-      ),
+      setActionError(formatUserErrorMessage(error, "تعذر إرسال الرد.")),
     onSettled: () =>
       queryClient.invalidateQueries({ queryKey: inboxListQueryKey }),
   });
@@ -106,9 +105,7 @@ function InboxConversationContent({ userId }: { userId: string | null }) {
     onSuccess: () => setActionError(null),
     onError: (error) =>
       setActionError(
-        error instanceof Error
-          ? error.message
-          : "تعذر تأكيد نتيجة محاولة الرد.",
+        formatUserErrorMessage(error, "تعذر تأكيد نتيجة محاولة الرد."),
       ),
     onSettled: () =>
       queryClient.invalidateQueries({ queryKey: inboxListQueryKey }),
@@ -119,7 +116,7 @@ function InboxConversationContent({ userId }: { userId: string | null }) {
     onSuccess: () => setActionError(null),
     onError: (error) =>
       setActionError(
-        error instanceof Error ? error.message : "تعذر إعادة محاولة الرد الآلي.",
+        formatUserErrorMessage(error, "تعذر إعادة محاولة الرد الآلي."),
       ),
     onSettled: () =>
       queryClient.invalidateQueries({ queryKey: inboxListQueryKey }),
@@ -163,9 +160,7 @@ function InboxConversationContent({ userId }: { userId: string | null }) {
           : { ...page, hasMore: false, nextCursor: null },
       ]);
     } catch (error) {
-      setOlderError(
-        error instanceof Error ? error.message : "تعذر تحميل العناصر الأقدم.",
-      );
+      setOlderError(formatUserErrorMessage(error, "تعذر تحميل العناصر الأقدم."));
     } finally {
       setLoadingOlder(false);
     }
@@ -240,11 +235,10 @@ function InboxConversationContent({ userId }: { userId: string | null }) {
           <EmptyState
             icon="alert-circle"
             title="تعذر تحميل المحادثة"
-            body={
-              inbox.error instanceof Error
-                ? inbox.error.message
-                : "تحقق من اتصال الإنترنت ثم أعد المحاولة."
-            }
+            body={formatUserErrorMessage(
+              inbox.error,
+              "تحقق من اتصال الإنترنت ثم أعد المحاولة.",
+            )}
           />
           <ActionButton
             label={inbox.isFetching ? "جارٍ التحقق..." : "إعادة المحاولة"}
@@ -320,7 +314,7 @@ function InboxConversationContent({ userId }: { userId: string | null }) {
                   color={colors.primary}
                 />
                 <Text style={[styles.count, { color: colors.foreground }]}>
-                  {messageCount} رسالة محمّلة
+                  {formatArabicNumber(messageCount)} رسالة محمّلة
                 </Text>
               </View>
               <View
@@ -335,7 +329,7 @@ function InboxConversationContent({ userId }: { userId: string | null }) {
                   color={colors.primary}
                 />
                 <Text style={[styles.count, { color: colors.foreground }]}>
-                  {commentCount} تعليق محمّل
+                  {formatArabicNumber(commentCount)} تعليق محمّل
                 </Text>
               </View>
             </View>

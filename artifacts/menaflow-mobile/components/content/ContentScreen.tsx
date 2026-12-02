@@ -4,13 +4,12 @@ import {
   Pressable,
   RefreshControl,
   ScrollView,
-  TextInput,
   View,
 } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useAuth } from "@clerk/expo";
 import { useQuery } from "@tanstack/react-query";
-import { CairoText as Text } from "@/components/CairoTypography";
+import { CairoText as Text, CairoTextInput } from "@/components/CairoTypography";
 import { Skeleton } from "@/components/Skeleton";
 import { LucideIcon as Icon } from "@/components/LucideIcon";
 import {
@@ -44,7 +43,7 @@ import {
   type MetaChannel,
 } from "@/hooks/use-content-publishing-workflow";
 import { useWhatsAppMediaPreviewRefresh } from "@/hooks/use-whatsapp-media-preview-refresh";
-import { arabicCountPhrase } from "@/lib/formatting";
+import { arabicCountPhrase, normalizeArabicDigits } from "@/lib/formatting";
 import {
   displayPostTitle,
   isPostReadyToApprove,
@@ -219,45 +218,64 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
     }
   }, [connectionsQuery.data, connectionsQuery.error, connectionsQuery.isError]);
 
-  const visiblePosts = posts
-    .filter((post) => {
-      if (filter !== "all" && post.status !== filter) return false;
-      if (platformFilter !== "all" && !post.channels.includes(platformFilter))
-        return false;
-      if (dateFilter !== "all") {
-        const created = new Date(
-          post.sourceMessageDate || post.createdAt,
-        ).getTime();
-        const age = Date.now() - created;
+  const visiblePosts = useMemo(() => {
+    const trimmedSearch = search.trim().toLocaleLowerCase();
+    const asciiSearch = normalizeArabicDigits(trimmedSearch);
+    const nowMs = Date.now();
+    const maxAgeMs =
+      dateFilter === "all" ? null : Number(dateFilter) * 24 * 60 * 60 * 1000;
+    const clockSkewAllowanceMs = 5 * 60 * 1000;
+
+    return posts
+      .filter((post) => {
+        if (filter !== "all" && post.status !== filter) return false;
         if (
-          !Number.isFinite(created) ||
-          age < 0 ||
-          age > Number(dateFilter) * 24 * 60 * 60 * 1000
-        )
+          platformFilter !== "all" &&
+          !post.channels.includes(platformFilter)
+        ) {
           return false;
-      }
-      const searchText =
-        `${post.title} ${post.body} ${post.sourceText ?? ""} ${post.sourceGroupName ?? ""}`.toLocaleLowerCase();
-      return (
-        !search.trim() || searchText.includes(search.trim().toLocaleLowerCase())
-      );
-    })
-    .sort((left, right) => {
-      const leftDate = Date.parse(left.sourceMessageDate || left.createdAt);
-      const rightDate = Date.parse(right.sourceMessageDate || right.createdAt);
-      const normalizedLeftDate = Number.isFinite(leftDate) ? leftDate : 0;
-      const normalizedRightDate = Number.isFinite(rightDate) ? rightDate : 0;
+        }
+        if (maxAgeMs !== null) {
+          const created = new Date(
+            post.sourceMessageDate || post.createdAt,
+          ).getTime();
+          const age = nowMs - created;
+          if (
+            !Number.isFinite(created) ||
+            age < -clockSkewAllowanceMs ||
+            age > maxAgeMs
+          ) {
+            return false;
+          }
+        }
+        if (!trimmedSearch) return true;
+        const searchText =
+          `${post.title} ${post.body} ${post.sourceText ?? ""} ${post.sourceGroupName ?? ""}`.toLocaleLowerCase();
+        if (searchText.includes(trimmedSearch)) return true;
+        if (asciiSearch !== trimmedSearch) {
+          return normalizeArabicDigits(searchText).includes(asciiSearch);
+        }
+        return false;
+      })
+      .sort((left, right) => {
+        const leftDate = Date.parse(left.sourceMessageDate || left.createdAt);
+        const rightDate = Date.parse(
+          right.sourceMessageDate || right.createdAt,
+        );
+        const normalizedLeftDate = Number.isFinite(leftDate) ? leftDate : 0;
+        const normalizedRightDate = Number.isFinite(rightDate) ? rightDate : 0;
 
-      if (sortMode === "newest")
-        return normalizedRightDate - normalizedLeftDate;
-      if (sortMode === "oldest")
-        return normalizedLeftDate - normalizedRightDate;
+        if (sortMode === "newest")
+          return normalizedRightDate - normalizedLeftDate;
+        if (sortMode === "oldest")
+          return normalizedLeftDate - normalizedRightDate;
 
-      return (
-        postStatusPriority[left.status] - postStatusPriority[right.status] ||
-        normalizedRightDate - normalizedLeftDate
-      );
-    });
+        return (
+          postStatusPriority[left.status] - postStatusPriority[right.status] ||
+          normalizedRightDate - normalizedLeftDate
+        );
+      });
+  }, [dateFilter, filter, platformFilter, posts, search, sortMode]);
   const hasActiveFilters = Boolean(
     filter !== "all" ||
     platformFilter !== "all" ||
@@ -276,10 +294,14 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
     (platformFilter !== "all" ? 1 : 0) +
     (dateFilter !== "all" ? 1 : 0) +
     (sortMode !== "priority" ? 1 : 0);
-  const statusCounts = posts.reduce<Record<string, number>>((counts, post) => {
-    counts[post.status] = (counts[post.status] ?? 0) + 1;
-    return counts;
-  }, {});
+  const statusCounts = useMemo(
+    () =>
+      posts.reduce<Record<string, number>>((counts, post) => {
+        counts[post.status] = (counts[post.status] ?? 0) + 1;
+        return counts;
+      }, {}),
+    [posts],
+  );
   const resultsSummaryText =
     visiblePosts.length === 0
       ? hasActiveFilters
@@ -553,7 +575,7 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
           activeCount={activeFilterCount}
           onOpenFilters={() => setFiltersOpen(true)}
         >
-          <TextInput
+          <CairoTextInput
             accessibilityLabel="ابحث في المنشورات"
             value={search}
             onChangeText={setSearch}
@@ -646,6 +668,29 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
                   />
                 </Pressable>
               ))}
+              {activeChips.length > 1 ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="مسح جميع التصفيات"
+                  onPress={clearContentFilters}
+                  style={[
+                    styles.activeFilterChip,
+                    {
+                      borderColor: colors.primary,
+                      backgroundColor: colors.accent,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.activeFilterChipText,
+                      { color: colors.primary },
+                    ]}
+                  >
+                    مسح الكل
+                  </Text>
+                </Pressable>
+              ) : null}
             </View>
           );
         })()}
@@ -679,7 +724,7 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
         </View>
       ) : null}
 
-      {visiblePosts.length === 0 ? (
+      {visiblePosts.length === 0 && !hasActiveFilters ? (
         <Text style={[styles.intro, { color: colors.mutedForeground }]}>
           الرسائل والوسائط المزامنة تُحوّل إلى منشورات متاحة للمراجعة والنشر
           اليدوي أو التلقائي.

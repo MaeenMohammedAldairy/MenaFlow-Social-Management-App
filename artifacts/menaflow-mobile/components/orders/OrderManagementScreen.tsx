@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { randomUUID } from "expo-crypto";
 import {
   FlatList,
@@ -10,7 +10,10 @@ import {
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { AppAlert as Alert } from "@/components/AppFeedback";
+import { AppAlert as Alert, showAppNotice } from "@/components/AppFeedback";
+import { buildOrdersCsv } from "@/lib/product-share-export";
+import { deliverCsvExport } from "@/lib/export-delivery";
+import { formatUserErrorMessage } from "@/lib/user-error-message";
 import { useLocalSearchParams } from "expo-router";
 import { useAuth } from "@clerk/expo";
 import {
@@ -100,13 +103,13 @@ function metaConfirmationLabel(order: CustomerOrder): string | null {
         order.metaConfirmationError === "META_PERMISSION_REQUIRED" ||
         order.metaConfirmationError === "META_TOKEN_EXPIRED"
       ) {
-        return "تحقق من ربط Meta وصلاحية الرسائل، ثم أرسل التأكيد يدويًا عبر الوارد.";
+        return "تحقق من ربط فيسبوك وإنستغرام وصلاحية الرسائل، ثم أرسل التأكيد يدويًا عبر الوارد.";
       }
       return "تعذر الوصول للمحادثة الأصلية؛ ابحث عن العميل في الوارد وأرسل التأكيد يدويًا.";
     case "unknown":
       return "نتيجة الإرسال غير مؤكدة؛ راجع المحادثة قبل إعادة الإرسال.";
     case "failed":
-      return "فشل إرسال تأكيد الطلب؛ راجع إعدادات Meta وأرسل يدويًا.";
+      return "فشل إرسال تأكيد الطلب؛ راجع إعدادات فيسبوك وإنستغرام وأرسل يدويًا.";
     default:
       return null;
   }
@@ -116,19 +119,19 @@ function whatsappConfirmationLabel(order: CustomerOrder): string | null {
   switch (order.whatsappConfirmationStatus) {
     case "queued":
     case "processing":
-      return "بانتظار إرسال تأكيد WhatsApp";
+      return "بانتظار إرسال تأكيد واتساب";
     case "sending":
-      return "جارٍ إرسال تأكيد WhatsApp";
+      return "جارٍ إرسال تأكيد واتساب";
     case "sent":
       return order.whatsappConfirmationSentAt
-        ? `أُرسل تأكيد WhatsApp · ${formatArabicDateTime(order.whatsappConfirmationSentAt) ?? ""}`
-        : "أُرسل تأكيد WhatsApp";
+        ? `أُرسل تأكيد واتساب · ${formatArabicDateTime(order.whatsappConfirmationSentAt) ?? ""}`
+        : "أُرسل تأكيد واتساب";
     case "manual_followup":
-      return "تعذر تأكيد WhatsApp تلقائيًا؛ أرسل التأكيد يدويًا.";
+      return "تعذر تأكيد واتساب تلقائيًا؛ أرسل التأكيد يدويًا.";
     case "unknown":
-      return "نتيجة تأكيد WhatsApp غير مؤكدة؛ تحقق من المحادثة قبل الإرسال.";
+      return "نتيجة تأكيد واتساب غير مؤكدة؛ تحقق من المحادثة قبل الإرسال.";
     case "failed":
-      return "فشل إرسال تأكيد WhatsApp؛ راجع المحادثة وأرسل يدويًا.";
+      return "فشل إرسال تأكيد واتساب؛ راجع المحادثة وأرسل يدويًا.";
     default:
       return null;
   }
@@ -162,15 +165,10 @@ const nextDeliveryStatuses: Record<DeliveryStatus, DeliveryStatus[]> = {
 };
 
 function orderErrorMessage(error: unknown): string {
-  if (!(error instanceof Error)) {
-    return "تعذر إكمال العملية. تحقق من اتصالك ثم أعد المحاولة.";
-  }
-  if (
-    /failed to fetch|network request failed|networkerror/i.test(error.message)
-  ) {
-    return "تعذر الاتصال بالخادم. تحقق من اتصال الإنترنت ثم أعد المحاولة.";
-  }
-  return error.message;
+  return formatUserErrorMessage(
+    error,
+    "تعذر إكمال العملية. تحقق من اتصالك ثم أعد المحاولة.",
+  );
 }
 
 function getStatusColor(
@@ -194,26 +192,37 @@ function confirmOrderCancellation(
   ]);
 }
 
-export default function OrderManagementScreen() {
+export default function OrderManagementScreen({
+  isTabRoot = false,
+}: {
+  isTabRoot?: boolean;
+} = {}) {
   return isLocalAuthDisabled ? (
-    <OrderManagementContent userId={null} />
+    <OrderManagementContent userId={null} isTabRoot={isTabRoot} />
   ) : (
-    <AuthenticatedOrders />
+    <AuthenticatedOrders isTabRoot={isTabRoot} />
   );
 }
 
-function AuthenticatedOrders() {
+function AuthenticatedOrders({ isTabRoot }: { isTabRoot: boolean }) {
   const { userId } = useAuth();
-  return <OrderManagementContent userId={userId ?? null} />;
+  return <OrderManagementContent userId={userId ?? null} isTabRoot={isTabRoot} />;
 }
 
-function OrderManagementContent({ userId }: { userId: string | null }) {
+function OrderManagementContent({
+  userId,
+  isTabRoot,
+}: {
+  userId: string | null;
+  isTabRoot: boolean;
+}) {
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const queryClient = useQueryClient();
   const params = useLocalSearchParams<{
     sourceMetaInboxItemId?: string | string[];
     customerName?: string | string[];
+    customerPhone?: string | string[];
   }>();
   const initialSourceId = Array.isArray(params.sourceMetaInboxItemId)
     ? params.sourceMetaInboxItemId[0]
@@ -221,12 +230,27 @@ function OrderManagementContent({ userId }: { userId: string | null }) {
   const initialCustomerName = Array.isArray(params.customerName)
     ? params.customerName[0]
     : params.customerName;
+  const initialCustomerPhone = Array.isArray(params.customerPhone)
+    ? params.customerPhone[0]
+    : params.customerPhone;
   const [statusFilter, setStatusFilter] = useState<OrderStatus | "all">("all");
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [search, setSearch] = useState("");
-  const [showForm, setShowForm] = useState(Boolean(initialSourceId));
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  useEffect(() => {
+    const trimmed = search.trim();
+    if (!trimmed) {
+      setDebouncedSearch("");
+      return;
+    }
+    const timer = setTimeout(() => setDebouncedSearch(trimmed), 300);
+    return () => clearTimeout(timer);
+  }, [search]);
+  const [showForm, setShowForm] = useState(
+    Boolean(initialSourceId || initialCustomerName || initialCustomerPhone),
+  );
   const [customerName, setCustomerName] = useState(initialCustomerName ?? "");
-  const [customerPhone, setCustomerPhone] = useState("");
+  const [customerPhone, setCustomerPhone] = useState(initialCustomerPhone ?? "");
   const [deliveryAddress, setDeliveryAddress] = useState("");
   const [notes, setNotes] = useState("");
   const [sourceMetaInboxItemId, setSourceMetaInboxItemId] = useState(
@@ -235,6 +259,7 @@ function OrderManagementContent({ userId }: { userId: string | null }) {
   const [clientRequestId, setClientRequestId] = useState<string | null>(null);
   const [quantities, setQuantities] = useState<Record<string, number>>({});
   const [productSearch, setProductSearch] = useState("");
+  const [showOptionalOrderFields, setShowOptionalOrderFields] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [deliveryEditOrder, setDeliveryEditOrder] =
@@ -247,11 +272,12 @@ function OrderManagementContent({ userId }: { userId: string | null }) {
     collectionStatus: "not_collected" as CollectionStatus,
     collectedAmount: "0",
   });
-  const queryKey = ["orders", userId ?? "local", statusFilter, search] as const;
+  const [expandedOrderHistoryId, setExpandedOrderHistoryId] = useState<string | null>(null);
+  const queryKey = ["orders", userId ?? "local", statusFilter, debouncedSearch] as const;
   const orders = useInfiniteQuery({
     queryKey,
     initialPageParam: undefined as string | undefined,
-    queryFn: ({ pageParam }) => getOrders(statusFilter, search, pageParam),
+    queryFn: ({ pageParam }) => getOrders(statusFilter, debouncedSearch, pageParam),
     getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
     refetchInterval: (query) =>
       query.state.data?.pages.some((page) =>
@@ -356,27 +382,104 @@ function OrderManagementContent({ userId }: { userId: string | null }) {
       ),
     [products.data],
   );
-  const visibleProducts = availableProducts.filter((product) =>
-    product.name
-      .toLocaleLowerCase()
-      .includes(productSearch.trim().toLocaleLowerCase()),
+  const visibleProducts = useMemo(() => {
+    const needle = productSearch.trim().toLocaleLowerCase();
+    if (!needle) return availableProducts;
+    return availableProducts.filter((product) =>
+      product.name.toLocaleLowerCase().includes(needle),
+    );
+  }, [availableProducts, productSearch]);
+  const selectedProducts = useMemo(
+    () => availableProducts.filter((product) => (quantities[product.id] ?? 0) > 0),
+    [availableProducts, quantities],
   );
-  const selectedProducts = availableProducts.filter(
-    (product) => (quantities[product.id] ?? 0) > 0,
-  );
-  const currencies = new Set(
-    selectedProducts.map((product) => product.currency).filter(Boolean),
+  const currencies = useMemo(
+    () =>
+      new Set(
+        selectedProducts.map((product) => product.currency).filter(Boolean),
+      ),
+    [selectedProducts],
   );
   const selectedCurrency = selectedProducts[0]?.currency ?? null;
   const hasMixedCurrencies = currencies.size > 1;
-  const loadedOrders = orders.data?.pages.flatMap((page) => page.orders) ?? [];
-  const estimatedTotal =
-    selectedProducts.reduce((total, product) => {
-      const [whole, fraction = ""] = (product.price ?? "0").split(".");
-      const unitPriceMinor =
-        Number(whole) * 100 + Number(fraction.padEnd(2, "0"));
-      return total + unitPriceMinor * (quantities[product.id] ?? 0);
-    }, 0) / 100;
+  const loadedOrders = useMemo(
+    () => orders.data?.pages.flatMap((page) => page.orders) ?? [],
+    [orders.data],
+  );
+  const draftLoadedOrders = useMemo(
+    () => loadedOrders.filter((order) => order.status === "draft"),
+    [loadedOrders],
+  );
+  const [bulkConfirmingDrafts, setBulkConfirmingDrafts] = useState(false);
+  const [bulkConfirmProgress, setBulkConfirmProgress] = useState({
+    done: 0,
+    total: 0,
+  });
+
+  const confirmAllDraftOrders = () => {
+    if (bulkConfirmingDrafts || draftLoadedOrders.length === 0) return;
+    const targets = [...draftLoadedOrders];
+    Alert.alert(
+      "تأكيد جميع المسودات؟",
+      `سيتم تحويل ${formatArabicNumber(targets.length)} طلبات مسودة إلى «مؤكد» دفعة واحدة.`,
+      [
+        { text: "إلغاء", style: "cancel" },
+        {
+          text: "تأكيد الكل",
+          onPress: () => {
+            void (async () => {
+              setBulkConfirmingDrafts(true);
+              setBulkConfirmProgress({ done: 0, total: targets.length });
+              let confirmed = 0;
+              try {
+                for (const draft of targets) {
+                  await updateOrderStatus(draft.id, "confirmed");
+                  confirmed += 1;
+                  setBulkConfirmProgress({
+                    done: confirmed,
+                    total: targets.length,
+                  });
+                }
+                showAppNotice({
+                  title: "تم تأكيد الطلبات",
+                  message: `تم تأكيد ${formatArabicNumber(confirmed)} طلبات بنجاح.`,
+                  tone: "success",
+                });
+              } catch (cause) {
+                setFormError(orderErrorMessage(cause));
+              } finally {
+                setBulkConfirmingDrafts(false);
+                if (confirmed > 0) {
+                  void queryClient.invalidateQueries({
+                    queryKey: ["orders", userId ?? "local"],
+                  });
+                  void queryClient.invalidateQueries({
+                    queryKey: ["order-summary", userId ?? "local"],
+                  });
+                  void queryClient.invalidateQueries({
+                    queryKey: ["order-products", userId ?? "local"],
+                  });
+                  void queryClient.invalidateQueries({
+                    queryKey: ["product-catalog"],
+                  });
+                }
+              }
+            })();
+          },
+        },
+      ],
+    );
+  };
+  const estimatedTotal = useMemo(
+    () =>
+      selectedProducts.reduce((total, product) => {
+        const [whole, fraction = ""] = (product.price ?? "0").split(".");
+        const unitPriceMinor =
+          Number(whole) * 100 + Number(fraction.padEnd(2, "0"));
+        return total + unitPriceMinor * (quantities[product.id] ?? 0);
+      }, 0) / 100,
+    [quantities, selectedProducts],
+  );
 
   const toggleProduct = (product: CatalogProduct) => {
     setFormError(null);
@@ -729,6 +832,8 @@ function OrderManagementContent({ userId }: { userId: string | null }) {
       <FlatList
         data={loadedOrders}
         keyExtractor={(order) => order.id}
+        initialNumToRender={10}
+        windowSize={7}
         renderItem={({ item }) => (
           <OrderCard
             order={item}
@@ -746,12 +851,16 @@ function OrderManagementContent({ userId }: { userId: string | null }) {
             }
           />
         )}
-        ItemSeparatorComponent={() => <View style={styles.orderSeparator} />}
+        ItemSeparatorComponent={OrderSeparator}
         ListHeaderComponent={
           <View style={styles.orderHeaderStack}>
       <BrandHeader
         title="الطلبات"
-        back={{ href: "/(tabs)/more", label: "العودة إلى المزيد" }}
+        back={
+          isTabRoot
+            ? undefined
+            : { href: "/(tabs)", label: "العودة إلى الرئيسية" }
+        }
         action={
           <Pressable
             accessibilityRole="button"
@@ -785,13 +894,26 @@ function OrderManagementContent({ userId }: { userId: string | null }) {
         activeCount={statusFilter === "all" ? 0 : 1}
         onOpenFilters={() => setFiltersOpen(true)}
       >
-        <CairoTextInput
-          accessibilityLabel="ابحث بالعميل أو رقم الطلب"
-          value={search}
-          onChangeText={setSearch}
-          placeholder="ابحث بالعميل أو رقم الطلب"
-          style={[styles.searchInput, { color: colors.foreground }]}
-        />
+        <View style={styles.searchFieldWrap}>
+          <CairoTextInput
+            accessibilityLabel="ابحث بالعميل أو رقم الطلب"
+            value={search}
+            onChangeText={setSearch}
+            placeholder="ابحث بالعميل أو رقم الطلب"
+            style={[styles.searchInput, { color: colors.foreground }]}
+          />
+          {search.length > 0 ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="مسح البحث"
+              onPress={() => setSearch("")}
+              hitSlop={8}
+              style={styles.clearSearchButton}
+            >
+              <Icon name="x" size={16} color={colors.mutedForeground} />
+            </Pressable>
+          ) : null}
+        </View>
       </FilterBar>
 
       {successMessage ? (
@@ -896,52 +1018,77 @@ function OrderManagementContent({ userId }: { userId: string | null }) {
               },
             ]}
           />
-          <Text style={[styles.fieldLabel, { color: colors.foreground }]}>
-            عنوان التوصيل
-          </Text>
-          <CairoTextInput
-            accessibilityLabel="عنوان التوصيل"
-            editable={!createMutation.isPending}
-            value={deliveryAddress}
-            onChangeText={(value) => {
-              setClientRequestId(null);
-              setDeliveryAddress(value);
-            }}
-            placeholder="المدينة، الحي، تفاصيل العنوان"
-            maxLength={500}
-            style={[
-              styles.input,
-              {
-                color: colors.foreground,
-                borderColor: colors.border,
-                backgroundColor: colors.background,
-              },
-            ]}
-          />
-          <Text style={[styles.fieldLabel, { color: colors.foreground }]}>
-            ملاحظات
-          </Text>
-          <CairoTextInput
-            accessibilityLabel="ملاحظات الطلب"
-            editable={!createMutation.isPending}
-            value={notes}
-            onChangeText={(value) => {
-              setClientRequestId(null);
-              setNotes(value);
-            }}
-            placeholder="ملاحظات اختيارية للطلب"
-            maxLength={1000}
-            multiline
-            style={[
-              styles.input,
-              styles.multiline,
-              {
-                color: colors.foreground,
-                borderColor: colors.border,
-                backgroundColor: colors.background,
-              },
-            ]}
-          />
+          {showOptionalOrderFields || deliveryAddress.trim() || notes.trim() ? (
+            <>
+              <Text style={[styles.fieldLabel, { color: colors.foreground }]}>
+                عنوان التوصيل
+              </Text>
+              <CairoTextInput
+                accessibilityLabel="عنوان التوصيل"
+                editable={!createMutation.isPending}
+                value={deliveryAddress}
+                onChangeText={(value) => {
+                  setClientRequestId(null);
+                  setDeliveryAddress(value);
+                }}
+                placeholder="المدينة، الحي، تفاصيل العنوان"
+                maxLength={500}
+                style={[
+                  styles.input,
+                  {
+                    color: colors.foreground,
+                    borderColor: colors.border,
+                    backgroundColor: colors.background,
+                  },
+                ]}
+              />
+              <Text style={[styles.fieldLabel, { color: colors.foreground }]}>
+                ملاحظات
+              </Text>
+              <CairoTextInput
+                accessibilityLabel="ملاحظات الطلب"
+                editable={!createMutation.isPending}
+                value={notes}
+                onChangeText={(value) => {
+                  setClientRequestId(null);
+                  setNotes(value);
+                }}
+                placeholder="ملاحظات اختيارية للطلب"
+                maxLength={1000}
+                multiline
+                style={[
+                  styles.input,
+                  styles.multiline,
+                  {
+                    color: colors.foreground,
+                    borderColor: colors.border,
+                    backgroundColor: colors.background,
+                  },
+                ]}
+              />
+            </>
+          ) : (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="إضافة عنوان توصيل أو ملاحظات اختيارية"
+              onPress={() => setShowOptionalOrderFields(true)}
+              style={({ pressed }) => [
+                styles.optionalToggle,
+                {
+                  borderColor: colors.border,
+                  backgroundColor: colors.background,
+                  opacity: pressed ? 0.72 : 1,
+                },
+              ]}
+            >
+              <Icon name="plus" size={15} color={colors.primary} />
+              <Text
+                style={[styles.optionalToggleText, { color: colors.primary }]}
+              >
+                إضافة عنوان توصيل أو ملاحظات (اختياري)
+              </Text>
+            </Pressable>
+          )}
 
           <View style={styles.sectionHeading}>
             <Text style={[styles.sectionTitle, { color: colors.foreground }]}>
@@ -968,6 +1115,16 @@ function OrderManagementContent({ userId }: { userId: string | null }) {
               placeholder="ابحث عن منتج"
               style={[styles.searchInput, { color: colors.foreground }]}
             />
+            {productSearch.trim() ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="مسح البحث عن المنتجات"
+                hitSlop={8}
+                onPress={() => setProductSearch("")}
+              >
+                <Icon name="x" size={16} color={colors.mutedForeground} />
+              </Pressable>
+            ) : null}
           </View>
           {products.isPending ? (
             <Text
@@ -1145,7 +1302,67 @@ function OrderManagementContent({ userId }: { userId: string | null }) {
               </Text>
             </View>
           ) : null}
+          {loadedOrders.length > 0 ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="تصدير الطلبات كملف CSV"
+              onPress={() => {
+                const csv = buildOrdersCsv(loadedOrders);
+                const stamp = new Date().toISOString().slice(0, 10);
+                void deliverCsvExport(
+                  `menaflow-orders-${stamp}.csv`,
+                  csv,
+                  "تصدير سجل الطلبات",
+                )
+                  .then((outcome) => {
+                    if (outcome === "downloaded") {
+                      showAppNotice({
+                        title: "تم تصدير الطلبات",
+                        message: `تم تنزيل ملف CSV يحتوي على ${formatArabicNumber(loadedOrders.length)} طلب.`,
+                        tone: "success",
+                      });
+                    }
+                  })
+                  .catch((exportError) => {
+                    showAppNotice({
+                      title: "تعذر التصدير",
+                      message: formatUserErrorMessage(
+                        exportError,
+                        "تعذّر تصدير سجل الطلبات حاليًا.",
+                      ),
+                      tone: "error",
+                    });
+                  });
+              }}
+              style={({ pressed }) => [
+                styles.exportCsvButton,
+                {
+                  borderColor: colors.border,
+                  backgroundColor: colors.background,
+                  opacity: pressed ? 0.72 : 1,
+                },
+              ]}
+            >
+              <Icon name="download" size={14} color={colors.primary} />
+              <Text style={[styles.exportCsvLabel, { color: colors.primary }]}>
+                CSV
+              </Text>
+            </Pressable>
+          ) : null}
         </View>
+        {draftLoadedOrders.length >= 2 ? (
+          <ActionButton
+            label={
+              bulkConfirmingDrafts
+                ? `جارٍ تأكيد ${formatArabicNumber(bulkConfirmProgress.done)} من ${formatArabicNumber(bulkConfirmProgress.total)}…`
+                : `تأكيد جميع المسودات (${formatArabicNumber(draftLoadedOrders.length)})`
+            }
+            icon="check"
+            compact
+            disabled={bulkConfirmingDrafts || statusMutation.isPending}
+            onPress={confirmAllDraftOrders}
+          />
+        ) : null}
       </Panel>
           </View>
         }
@@ -1185,15 +1402,32 @@ function OrderManagementContent({ userId }: { userId: string | null }) {
               />
             </View>
           ) : (
-            <EmptyState
-              icon="shopping-bag"
-              title={search ? "لا توجد نتائج" : "لا توجد طلبات بعد"}
-              body={
-                search
-                  ? "جرّب كلمة بحث مختلفة."
-                  : "ابدأ بتسجيل أول طلب من زر «طلب جديد»."
-              }
-            />
+            <View style={{ gap: 10 }}>
+              <EmptyState
+                icon="shopping-bag"
+                title={
+                  search || statusFilter !== "all"
+                    ? "لا توجد نتائج مطابقة"
+                    : "لا توجد طلبات بعد"
+                }
+                body={
+                  search || statusFilter !== "all"
+                    ? "جرّب كلمة بحث مختلفة أو امسح التصفية لعرض جميع الطلبات."
+                    : "ابدأ بتسجيل أول طلب من زر «طلب جديد»."
+                }
+              />
+              {search || statusFilter !== "all" ? (
+                <ActionButton
+                  label="عرض جميع الطلبات"
+                  icon="refresh-cw"
+                  secondary
+                  onPress={() => {
+                    setSearch("");
+                    setStatusFilter("all");
+                  }}
+                />
+              ) : null}
+            </View>
           )
         }
         ListFooterComponent={
@@ -1381,7 +1615,7 @@ function OrderManagementContent({ userId }: { userId: string | null }) {
           <View style={styles.detailRow}>
             <Icon name="whatsapp" size={14} color={colors.whatsapp} />
             <Text style={[styles.detailText, { color: colors.whatsapp }]}>
-              "مرتبط بمحادثة WhatsApp"
+              مرتبط بمحادثة واتساب
             </Text>
           </View>
         ) : null}
@@ -1462,40 +1696,69 @@ function OrderManagementContent({ userId }: { userId: string | null }) {
             {order.notes}
           </Text>
         ) : null}
-        {order.events.length > 1 ? (
+        {order.events.length > 1 || order.deliveryEvents.length > 0 ? (
           <View style={[styles.history, { borderTopColor: colors.border }]}>
-            <Text
-              style={[styles.historyTitle, { color: colors.mutedForeground }]}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{ expanded: expandedOrderHistoryId === order.id }}
+              onPress={() =>
+                setExpandedOrderHistoryId((current) =>
+                  current === order.id ? null : order.id,
+                )
+              }
+              style={styles.detailRow}
             >
-              سجل الحالة
-            </Text>
-            {order.events.slice(-4).map((event) => (
-              <Text
-                key={event.id}
-                style={[styles.historyText, { color: colors.mutedForeground }]}
-              >
-                {statusLabels[event.toStatus]} ·{" "}
-                {formatArabicDateTime(event.createdAt) ?? ""}
+              <Icon
+                name={expandedOrderHistoryId === order.id ? "chevron-up" : "chevron-down"}
+                size={14}
+                color={colors.primary}
+              />
+              <Text style={[styles.historyTitle, { color: colors.primary }]}>
+                {expandedOrderHistoryId === order.id
+                  ? "إخفاء سجل الحالة والتوصيل"
+                  : "عرض سجل الحالة والتوصيل"}
               </Text>
-            ))}
-          </View>
-        ) : null}
-        {order.deliveryEvents.length ? (
-          <View style={[styles.history, { borderTopColor: colors.border }]}>
-            <Text
-              style={[styles.historyTitle, { color: colors.mutedForeground }]}
-            >
-              سجل التوصيل
-            </Text>
-            {order.deliveryEvents.slice(-4).map((event) => (
-              <Text
-                key={event.id}
-                style={[styles.historyText, { color: colors.mutedForeground }]}
-              >
-                {deliveryStatusLabels[event.toStatus]} ·{" "}
-                {formatArabicDateTime(event.createdAt) ?? ""}
-              </Text>
-            ))}
+            </Pressable>
+            {expandedOrderHistoryId === order.id ? (
+              <>
+                {order.events.length > 1 ? (
+                  <>
+                    <Text
+                      style={[styles.historyTitle, { color: colors.mutedForeground }]}
+                    >
+                      سجل الحالة
+                    </Text>
+                    {order.events.slice(-4).map((event) => (
+                      <Text
+                        key={event.id}
+                        style={[styles.historyText, { color: colors.mutedForeground }]}
+                      >
+                        {statusLabels[event.toStatus]} ·{" "}
+                        {formatArabicDateTime(event.createdAt) ?? ""}
+                      </Text>
+                    ))}
+                  </>
+                ) : null}
+                {order.deliveryEvents.length ? (
+                  <>
+                    <Text
+                      style={[styles.historyTitle, { color: colors.mutedForeground }]}
+                    >
+                      سجل التوصيل
+                    </Text>
+                    {order.deliveryEvents.slice(-4).map((event) => (
+                      <Text
+                        key={event.id}
+                        style={[styles.historyText, { color: colors.mutedForeground }]}
+                      >
+                        {deliveryStatusLabels[event.toStatus]} ·{" "}
+                        {formatArabicDateTime(event.createdAt) ?? ""}
+                      </Text>
+                    ))}
+                  </>
+                ) : null}
+              </>
+            ) : null}
           </View>
         ) : null}
         <View style={styles.orderActions}>
@@ -1557,6 +1820,10 @@ function OrderManagementContent({ userId }: { userId: string | null }) {
       </Panel>
     );
   }
+}
+
+function OrderSeparator() {
+  return <View style={styles.orderSeparator} />;
 }
 
 const styles = StyleSheet.create({
@@ -1623,6 +1890,20 @@ const styles = StyleSheet.create({
     fontWeight: "800",
     textAlign: "right",
   },
+  exportCsvButton: {
+    minHeight: 34,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  exportCsvLabel: {
+    fontSize: 12.5,
+    fontWeight: "800",
+  },
   fieldLabel: {
     fontSize: 14,
     fontWeight: "700",
@@ -1649,7 +1930,19 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     paddingHorizontal: 11,
   },
+  searchFieldWrap: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
   searchInput: { flex: 1, minHeight: 44, fontSize: 14, textAlign: "right" },
+  clearSearchButton: {
+    width: 32,
+    height: 32,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   productList: { gap: 7 },
   productRow: {
     minHeight: 58,
@@ -1706,6 +1999,18 @@ const styles = StyleSheet.create({
     paddingHorizontal: 7,
   },
   countText: { fontSize: 12, fontWeight: "800" },
+  optionalToggle: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    borderWidth: 1,
+    borderStyle: "dashed",
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  optionalToggleText: { fontSize: 13, fontWeight: "700" },
   orderList: { gap: 10 },
   orderSeparator: { height: 10 },
   orderHeaderStack: { gap: 12, marginBottom: 10 },

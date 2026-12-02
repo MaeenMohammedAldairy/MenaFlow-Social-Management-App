@@ -539,8 +539,18 @@ export function WhatsAppGroupsManagerModal({
                     ? "لا توجد مجموعة مطابقة للبحث"
                     : showSelectedOnly
                       ? "لا توجد مجموعات محددة حاليًا"
-                      : "لم يُرجع واتساب أي مجموعات لهذا الحساب"}
+                      : "لم يعثر واتساب على مجموعات إعلانات (للمشرفين فقط) في هذا الحساب"}
                 </Text>
+                {!searchQuery.trim() && !showSelectedOnly ? (
+                  <Text
+                    style={[
+                      styles.centerSubtitle,
+                      { color: colors.mutedForeground },
+                    ]}
+                  >
+                    يعرض مينا فلو مجموعات الإعلانات التي يقتصر النشر فيها على المشرفين فقط حفاظًا على خصوصية محادثاتك.
+                  </Text>
+                ) : null}
                 {searchQuery.trim() || showSelectedOnly ? (
                   <Pressable
                     accessibilityRole="button"

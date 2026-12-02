@@ -75,7 +75,7 @@ export function SecondFactorForm({
       ))}
       {availableFactors.length === 0 ? (
         <Text style={[authStyles.hint, { color: colors.mutedForeground }]}>
-          لا توجد وسيلة تحقق إضافية مهيأة لهذا الحساب. أعد إعداد عوامل التحقق في لوحة Clerk أو استخدم طريقة تسجيل دخول أخرى.
+          لا توجد وسيلة تحقق إضافية مهيأة لهذا الحساب. تواصل مع الدعم أو استخدم طريقة تسجيل دخول أخرى.
         </Text>
       ) : null}
       {secondFactor ? (

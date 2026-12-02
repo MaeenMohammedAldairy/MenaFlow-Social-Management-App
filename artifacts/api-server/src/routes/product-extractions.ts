@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 
-import { and, asc, desc, eq, exists, gte, inArray, isNotNull, ne, notInArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, exists, gt, gte, inArray, isNotNull, ne, notInArray, sql } from "drizzle-orm";
 import { Router } from "express";
 import {
   db,
@@ -16,6 +16,7 @@ import {
   productExtractionSuggestions,
   products,
   whatsappProductExtractionJobs,
+  workspaces,
 } from "@workspace/db";
 import { metaString } from "../lib/meta-inbox-utils";
 import { resolveWhatsAppSourceMediaIds } from "../lib/product-source-media.ts";
@@ -485,6 +486,11 @@ router.get(
         };
       }),
       ...(sourceMessageId ? { sourceJob: { ...whatsappGroupJobDisplay(targetedMembers, targetedJobs), ...(targetedSource?.groupJid?.endsWith("@g.us") ? { groupJid: targetedSource.groupJid } : {}) } } : {}),
+      workspaceCountry: (await db
+        .select({ country: workspaces.country })
+        .from(workspaces)
+        .where(eq(workspaces.id, workspaceId))
+        .limit(1))[0]?.country ?? null,
       pendingJobs,
       suggestionCounts,
       pagination,
@@ -850,6 +856,46 @@ router.post(
       res.status(400).json({ error: "معرّف الاقتراح غير صالح." });
       return;
     }
+    const [target] = await db
+      .select({
+        id: productExtractionSuggestions.id,
+        status: productExtractionSuggestions.status,
+        groupKey: productExtractionSuggestions.groupKey,
+        version: productExtractionSuggestions.version,
+        productId: productExtractionSuggestions.productId,
+      })
+      .from(productExtractionSuggestions)
+      .where(and(
+        eq(productExtractionSuggestions.id, suggestionId),
+        eq(productExtractionSuggestions.workspaceId, workspaceId),
+      ))
+      .limit(1);
+    if (!target || target.status !== "dismissed") {
+      res.status(404).json({ error: "الاقتراح غير موجود أو ليس مستبعداً." });
+      return;
+    }
+    if (target.productId) {
+      res.status(409).json({ error: "هذا الاقتراح مرتبط بمنتج موجود بالفعل ولا يمكن استعادته كمسودة جديدة." });
+      return;
+    }
+    if (target.groupKey) {
+      const [newerOrActive] = await db
+        .select({ id: productExtractionSuggestions.id })
+        .from(productExtractionSuggestions)
+        .where(and(
+          eq(productExtractionSuggestions.workspaceId, workspaceId),
+          eq(productExtractionSuggestions.groupKey, target.groupKey),
+          ne(productExtractionSuggestions.id, target.id),
+          gt(productExtractionSuggestions.version, target.version),
+        ))
+        .limit(1);
+      if (newerOrActive) {
+        res.status(409).json({
+          error: "توجد نسخة أحدث من تحليل هذه المجموعة، ولا يمكن استعادة النسخة القديمة المستبعدة.",
+        });
+        return;
+      }
+    }
     const [restored] = await db
       .update(productExtractionSuggestions)
       .set({ status: "review", updatedAt: new Date() })
@@ -956,9 +1002,8 @@ router.post(
       res.status(404).json({ error: "لم يتم العثور على الاقتراح." });
       return;
     }
-    // The whole group is re-read, not the one message that happened to carry the
-    // suggestion: a caption re-extracted without its photos produces the same
-    // half-answer the merchant is asking us to fix.
+    // The whole active version of the group is re-read, not superseded
+    // historical versions that may have held stale message membership.
     const sourceRows = suggestion.groupKey
       ? await db
           .select({ messageId: productExtractionSources.messageId })
@@ -979,6 +1024,8 @@ router.post(
           .where(and(
             eq(productExtractionSources.workspaceId, workspaceId),
             eq(productExtractionSuggestions.groupKey, suggestion.groupKey),
+            eq(productExtractionSuggestions.version, suggestion.version),
+            ne(productExtractionSuggestions.status, "superseded"),
           ))
       : await db
           .select({ messageId: productExtractionSources.messageId })
@@ -1128,7 +1175,7 @@ router.post(
       return;
     }
     const proposalId = randomUUID();
-    await db.insert(menaProductChangeProposals).values({
+    const [inserted] = await db.insert(menaProductChangeProposals).values({
       id: proposalId,
       workspaceId,
       productId,
@@ -1136,7 +1183,31 @@ router.post(
       diff,
       createdAt: new Date(),
       updatedAt: new Date(),
-    }).onConflictDoNothing();
+    }).onConflictDoNothing().returning({
+      id: menaProductChangeProposals.id,
+      diff: menaProductChangeProposals.diff,
+    });
+    if (!inserted) {
+      const [existing] = await db
+        .select({
+          id: menaProductChangeProposals.id,
+          diff: menaProductChangeProposals.diff,
+        })
+        .from(menaProductChangeProposals)
+        .where(and(
+          eq(menaProductChangeProposals.workspaceId, workspaceId),
+          eq(menaProductChangeProposals.productId, productId),
+          eq(menaProductChangeProposals.suggestionId, suggestionId),
+          eq(menaProductChangeProposals.status, "proposed"),
+        ))
+        .limit(1);
+      if (existing) {
+        res.status(200).json({ proposalId: existing.id, diff: existing.diff, existing: true });
+        return;
+      }
+      res.status(409).json({ error: "يوجد مقترح تحديث قائم بالفعل لهذا الاقتراح." });
+      return;
+    }
     await db
       .update(productExtractionSuggestions)
       .set({ status: "update_proposed", updatedAt: new Date() })
@@ -1150,9 +1221,18 @@ router.post(
       suggestionId,
       context: { productId, fields: Object.keys(diff) },
     });
-    res.status(201).json({ proposalId, diff });
+    res.status(201).json({ proposalId: inserted.id, diff: inserted.diff });
   },
 );
+
+const ALLOWED_PROPOSAL_PATCH_FIELDS = new Set([
+  "name",
+  "description",
+  "price",
+  "currency",
+  "availability",
+  "aliases",
+]);
 
 router.post(
   "/social/products/change-proposals/:id/decide",
@@ -1167,93 +1247,110 @@ router.post(
       res.status(400).json({ error: "قرار التحديث غير صالح." });
       return;
     }
-    const [proposal] = await db
-      .select()
-      .from(menaProductChangeProposals)
-      .where(and(
-        eq(menaProductChangeProposals.id, proposalId),
-        eq(menaProductChangeProposals.workspaceId, workspaceId),
-      ))
-      .limit(1);
-    if (!proposal || proposal.status !== "proposed") {
-      res.status(404).json({ error: "مقترح التحديث غير موجود أو تم البت فيه." });
-      return;
-    }
-    const [product] = await db
-      .select()
-      .from(products)
-      .where(and(
-        eq(products.id, proposal.productId),
-        eq(products.workspaceId, workspaceId),
-      ))
-      .limit(1);
-    if (!product) {
-      res.status(404).json({ error: "المنتج المرتبط بالمقترح غير موجود." });
-      return;
-    }
-    const diff = proposal.diff as Record<string, { before: unknown; after: unknown }>;
-    if (decision === "accepted") {
-      const patch: Record<string, unknown> = {};
-      for (const [field, change] of Object.entries(diff)) {
-        if (field in product) patch[field] = change.after;
-      }
-      const nextName =
-        typeof patch.name === "string" ? patch.name : product.name;
-      patch.normalizedName = normalizedProductName(nextName);
-      patch.updatedBy = actorId;
-      patch.updatedReason = "extraction_update";
-      patch.updatedAt = new Date();
-      await db
-        .update(products)
-        .set(patch)
+    const outcome = await db.transaction(async (transaction) => {
+      // Atomically claim the pending proposal so concurrent requests cannot
+      // double-apply the diff or emit duplicate audit records.
+      const [proposal] = await transaction
+        .update(menaProductChangeProposals)
+        .set({
+          status: decision,
+          decidedBy: actorId,
+          decidedAt: new Date(),
+          updatedAt: new Date(),
+        })
         .where(and(
-          eq(products.id, product.id),
+          eq(menaProductChangeProposals.id, proposalId),
+          eq(menaProductChangeProposals.workspaceId, workspaceId),
+          eq(menaProductChangeProposals.status, "proposed"),
+        ))
+        .returning();
+      if (!proposal) {
+        return { kind: "not_found" as const };
+      }
+      const [product] = await transaction
+        .select()
+        .from(products)
+        .where(and(
+          eq(products.id, proposal.productId),
           eq(products.workspaceId, workspaceId),
-        ));
-      await recordProductChanges(
-        Object.entries(diff)
-          .filter(([field]) => field in product)
-          .map(([field, change]) => ({
+        ))
+        .limit(1);
+      if (!product) {
+        throw new Error("PROPOSAL_PRODUCT_MISSING");
+      }
+      const diff = proposal.diff as Record<string, { before: unknown; after: unknown }>;
+      const allowedEntries = Object.entries(diff).filter(
+        ([field]) => ALLOWED_PROPOSAL_PATCH_FIELDS.has(field) && field in product,
+      );
+      if (decision === "accepted" && allowedEntries.length > 0) {
+        const patch: Record<string, unknown> = {};
+        for (const [field, change] of allowedEntries) {
+          patch[field] = change.after;
+        }
+        const nextName =
+          typeof patch.name === "string" ? patch.name : product.name;
+        patch.normalizedName = normalizedProductName(nextName);
+        patch.updatedBy = actorId;
+        patch.updatedReason = "extraction_update";
+        patch.updatedAt = new Date();
+        await transaction
+          .update(products)
+          .set(patch)
+          .where(and(
+            eq(products.id, product.id),
+            eq(products.workspaceId, workspaceId),
+          ));
+        await transaction.insert(menaProductChanges).values(
+          allowedEntries.map(([field, change]) => ({
+            id: randomUUID(),
             workspaceId,
             productId: product.id,
             field,
-            before: change.before,
-            after: change.after,
+            beforeValue: change.before ?? null,
+            afterValue: change.after ?? null,
             sourceType: "extraction" as const,
             sourceId: proposal.suggestionId,
             actorId,
+            createdAt: new Date(),
           })),
-      );
+        );
+      }
+      await transaction
+        .update(productExtractionSuggestions)
+        .set({
+          status: decision === "accepted" ? "accepted_update" : "rejected_update",
+          updatedAt: new Date(),
+        })
+        .where(and(
+          eq(productExtractionSuggestions.id, proposal.suggestionId),
+          eq(productExtractionSuggestions.workspaceId, workspaceId),
+        ));
+      return {
+        kind: "decided" as const,
+        proposal,
+        changedFields: allowedEntries.map(([field]) => field),
+      };
+    }).catch((error: unknown) => {
+      if (error instanceof Error && error.message === "PROPOSAL_PRODUCT_MISSING") {
+        return { kind: "product_missing" as const };
+      }
+      throw error;
+    });
+    if (outcome.kind === "not_found") {
+      res.status(404).json({ error: "مقترح التحديث غير موجود أو تم البت فيه." });
+      return;
     }
-    await db
-      .update(menaProductChangeProposals)
-      .set({
-        status: decision,
-        decidedBy: actorId,
-        decidedAt: new Date(),
-        updatedAt: new Date(),
-      })
-      .where(and(
-        eq(menaProductChangeProposals.id, proposalId),
-        eq(menaProductChangeProposals.workspaceId, workspaceId),
-      ));
-    await db
-      .update(productExtractionSuggestions)
-      .set({
-        status: decision === "accepted" ? "accepted_update" : "rejected_update",
-        updatedAt: new Date(),
-      })
-      .where(and(
-        eq(productExtractionSuggestions.id, proposal.suggestionId),
-        eq(productExtractionSuggestions.workspaceId, workspaceId),
-      ));
+    if (outcome.kind === "product_missing") {
+      res.status(404).json({ error: "المنتج المرتبط بالمقترح غير موجود." });
+      return;
+    }
     await recordExtractionEvent({
       workspaceId,
       event: decision === "accepted" ? "PROPOSAL_ACCEPTED" : "PROPOSAL_REJECTED",
-      suggestionId: proposal.suggestionId,
-      context: { proposalId, productId: proposal.productId },
+      suggestionId: outcome.proposal.suggestionId,
+      context: { proposalId, productId: outcome.proposal.productId },
     });
-    res.json({ status: decision, changedFields: Object.keys(diff) });
+    res.json({ status: decision, changedFields: outcome.changedFields });
   },
 );
 
@@ -1437,6 +1534,13 @@ router.get(
       .select({
         promptVersion: productExtractionSuggestions.promptVersion,
         total: sql<number>`count(*)::int`,
+        products: sql<number>`count(*) filter (where ${productExtractionSuggestions.classification} = 'product')::int`,
+        notProducts: sql<number>`count(*) filter (where ${productExtractionSuggestions.classification} <> 'product')::int`,
+        withName: sql<number>`count(*) filter (where ${productExtractionSuggestions.classification} = 'product' and nullif(trim(coalesce(${productExtractionSuggestions.extractedData}->>'name', '')), '') is not null)::int`,
+        withDescription: sql<number>`count(*) filter (where ${productExtractionSuggestions.classification} = 'product' and nullif(trim(coalesce(${productExtractionSuggestions.extractedData}->>'description', '')), '') is not null)::int`,
+        withPrice: sql<number>`count(*) filter (where ${productExtractionSuggestions.classification} = 'product' and nullif(trim(coalesce(${productExtractionSuggestions.extractedData}->>'price', '')), '') is not null)::int`,
+        withCurrency: sql<number>`count(*) filter (where ${productExtractionSuggestions.classification} = 'product' and nullif(trim(coalesce(${productExtractionSuggestions.extractedData}->>'currency', '')), '') is not null)::int`,
+        withFacts: sql<number>`count(*) filter (where ${productExtractionSuggestions.classification} = 'product' and (coalesce(jsonb_array_length(${productExtractionSuggestions.extractedData}->'features'), 0) + coalesce(jsonb_array_length(${productExtractionSuggestions.extractedData}->'specifications'), 0) + coalesce(jsonb_array_length(${productExtractionSuggestions.extractedData}->'accessories'), 0)) > 0)::int`,
       })
       .from(productExtractionSuggestions)
       .where(and(
@@ -1449,9 +1553,9 @@ router.get(
     const created = suggestions
       .filter((item) => item.classification === "product")
       .reduce((sum, item) => sum + item.total, 0);
-    const activated = suggestions.find(
-      (item) => item.status === "draft_created",
-    )?.total ?? 0;
+    const activated = suggestions
+      .filter((item) => item.status === "draft_created")
+      .reduce((sum, item) => sum + item.total, 0);
     res.json({
       events,
       suggestions,

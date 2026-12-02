@@ -34,6 +34,9 @@ test("group status favors active work, then the newest terminal outcome", async 
   assert.deepEqual(whatsappGroupJobDisplay(["a", "b"], [job("a", "failed", "x", "01"), job("b", "complete", null, "03")]), { status: null, outcome: null });
   assert.deepEqual(whatsappGroupJobDisplay(["a", "b"], [needsText, job("b", "failed", "x", "03")]), { status: "failed", outcome: null });
   assert.deepEqual(whatsappGroupJobDisplay(["b"], [needsText]), { status: null, outcome: null });
+  const quotaPaused = job("a", "pending", "PAUSED_AI_QUOTA", "04");
+  assert.deepEqual(whatsappGroupJobDisplay(["a"], [quotaPaused]), { status: null, outcome: "quota_paused" });
+  assert.deepEqual(whatsappGroupJobDisplay(["a", "b"], [quotaPaused, job("b", "processing", null, "05")]), { status: "processing", outcome: null });
 });
 
 test("fingerprint helpers normalize exactly what the extractor reads", async () => {

@@ -1,3 +1,5 @@
+import { normalizeArabicDigits } from "./arabic-digits.ts";
+
 /**
  * Pure helpers for post scheduling and workspace timezones (§4.7 of the audit).
  *
@@ -19,7 +21,7 @@ export function parseScheduledAt(
   now: Date = new Date(),
 ): Date | null {
   if (typeof value !== "string") return null;
-  const trimmed = value.trim();
+  const trimmed = normalizeArabicDigits(value).trim();
   if (!trimmed) return null;
   const date = new Date(trimmed);
   if (Number.isNaN(date.getTime())) return null;
@@ -41,5 +43,26 @@ export function isValidTimezone(value: unknown): value is string {
     return true;
   } catch {
     return false;
+  }
+}
+
+const regionDisplayNames = new Intl.DisplayNames(["en"], { type: "region" });
+
+/**
+ * Normalizes and validates an ISO-3166 alpha-2 country code (e.g. "ye" -> "YE").
+ * Returns `null` without throwing on malformed or unknown codes.
+ */
+export function normalizeCountryCode(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const normalized = value.trim().toUpperCase();
+  if (!/^[A-Z]{2}$/.test(normalized) || normalized === "ZZ") return null;
+  try {
+    const resolved = regionDisplayNames.of(normalized);
+    if (!resolved || resolved === normalized || resolved === "Unknown Region") {
+      return null;
+    }
+    return normalized;
+  } catch {
+    return null;
   }
 }

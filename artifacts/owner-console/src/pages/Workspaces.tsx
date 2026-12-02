@@ -51,7 +51,7 @@ export function Workspaces({ token }: { token: string }) {
                 <tr>
                   <th className="pb-2 font-normal">الاسم</th>
                   <th className="pb-2 font-normal">الخطة</th>
-                  <th className="pb-2 font-normal">AI</th>
+                  <th className="pb-2 font-normal">الذكاء الاصطناعي</th>
                   <th className="pb-2 font-normal">واتساب</th>
                   <th className="pb-2 font-normal">أُنشئت</th>
                 </tr>

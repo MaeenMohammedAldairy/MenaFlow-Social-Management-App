@@ -132,6 +132,7 @@ export default function SignInScreen() {
                 autoComplete="email"
                 keyboardType="email-address"
                 textContentType="emailAddress"
+                returnKeyType="next"
                 placeholder="example@domain.com"
                 placeholderTextColor={theme.mutedForeground}
                 style={[
@@ -256,6 +257,7 @@ export default function SignInScreen() {
             <View style={styles.socialRow}>
               <Pressable
                 accessibilityRole="button"
+                accessibilityLabel="المتابعة عبر فيسبوك"
                 onPress={() => void signInWithProvider("oauth_facebook")}
                 accessibilityState={{ disabled: busy, busy: socialLoading === "facebook" }}
                 disabled={busy}
@@ -281,11 +283,12 @@ export default function SignInScreen() {
                     },
                   ]}
                 >
-                  {socialLoading === "facebook" ? "جارٍ المتابعة…" : "Facebook"}
+                  {socialLoading === "facebook" ? "جارٍ المتابعة…" : "فيسبوك"}
                 </Text>
               </Pressable>
               <Pressable
                 accessibilityRole="button"
+                accessibilityLabel="المتابعة عبر جوجل"
                 onPress={() => void signInWithProvider("oauth_google")}
                 accessibilityState={{ disabled: busy, busy: socialLoading === "google" }}
                 disabled={busy}
@@ -311,7 +314,7 @@ export default function SignInScreen() {
                     },
                   ]}
                 >
-                  {socialLoading === "google" ? "جارٍ المتابعة…" : "Google"}
+                  {socialLoading === "google" ? "جارٍ المتابعة…" : "جوجل"}
                 </Text>
               </Pressable>
             </View>

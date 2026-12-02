@@ -19,6 +19,7 @@ import {
   distinctCurrencyFamilies,
   normalizePriceText,
   resolveExtractedPrice,
+  type PriceOption,
   type PriceStatus,
 } from "./product-price-parsing.ts";
 import {
@@ -62,6 +63,12 @@ export type ExtractedProductData = {
   priceStatus?: PriceStatus | null;
   /** The merchant's own words for the number, kept beside the parsed value. */
   rawPriceText?: string | null;
+  /**
+   * When a message advertises more than one price (for example, North vs. South
+   * Yemen pricing or wholesale vs. retail), every distinct amount with its
+   * surrounding context so the merchant can pick one instead of retyping it.
+   */
+  priceOptions?: PriceOption[];
 };
 
 export type ProductExtractionCandidate = {
@@ -99,6 +106,40 @@ function normalizedText(value: string): string {
   return value.normalize("NFKC").replace(/\s+/g, " ").trim().toLocaleLowerCase();
 }
 
+/**
+ * Formatting- and spelling-tolerant form for verifying that an AI quote came
+ * from a WhatsApp message. Merchants wrap lines in `*bold*`, `_italic_`,
+ * emojis, and Arabic orthographic variants (`أ/إ/آ`, `ة/ه`, `ى/ي`, tatweel,
+ * diacritics); models legitimately strip decorative markdown when quoting a
+ * description or product name.
+ */
+function normalizeForGrounding(value: string): string {
+  return value
+    .normalize("NFKC")
+    .replace(/[*_~`]+/g, "")
+    .replace(/[\p{Extended_Pictographic}\uFE0E\uFE0F\u200D]/gu, " ")
+    .replace(/[\u0640\u064B-\u065F\u0670]/g, "")
+    .replace(/[أإآٱ]/g, "ا")
+    .replace(/ة/g, "ه")
+    .replace(/ى/g, "ي")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLocaleLowerCase();
+}
+
+function groundingContains(haystack: string, needle: string): boolean {
+  const exactNeedle = normalizedText(needle);
+  if (!exactNeedle) return false;
+  if (normalizedText(haystack).includes(exactNeedle)) return true;
+  const relaxedNeedle = normalizeForGrounding(needle);
+  if (relaxedNeedle.length < 2) return false;
+  return normalizeForGrounding(haystack).includes(relaxedNeedle);
+}
+
+function hasArabicLetters(value: string): boolean {
+  return /[\u0600-\u06FF]/.test(value);
+}
+
 function productNameTokens(value: string): Set<string> {
   const stopWords = new Set([
     "من",
@@ -127,7 +168,17 @@ function productNameTokens(value: string): Set<string> {
 
 function aliasMatchesProductName(alias: string, name: string): boolean {
   const nameTokens = productNameTokens(name);
-  return [...productNameTokens(alias)].some((token) => nameTokens.has(token));
+  if ([...productNameTokens(alias)].some((token) => nameTokens.has(token))) {
+    return true;
+  }
+  // Cross-script allowance: when a product name is written only in Latin
+  // characters (e.g. a brand/model read off a photo or box), allow concise
+  // Arabic search aliases so Arab merchants can still find it by Arabic terms.
+  if (!hasArabicLetters(name) && hasArabicLetters(alias)) {
+    const tokens = productNameTokens(alias);
+    return tokens.size >= 1 && tokens.size <= 6;
+  }
+  return false;
 }
 
 function sourceQuote(
@@ -138,9 +189,29 @@ function sourceQuote(
   if (typeof quote !== "string") return null;
   const trimmed = quote.trim().slice(0, maxLength);
   if (!trimmed) return null;
-  return normalizedText(sourceText).includes(normalizedText(trimmed))
-    ? trimmed
-    : null;
+  return groundingContains(sourceText, trimmed) ? trimmed : null;
+}
+
+function computeVerifiedEvidenceSpan(
+  quote: string,
+  sourceMessageIds: readonly string[],
+  sourceById: ReadonlyMap<string, ProductExtractionSource>,
+): { sourceId: string; start: number; end: number } | null {
+  const trimmed = quote.trim();
+  if (!trimmed) return null;
+  for (const id of sourceMessageIds) {
+    const text = sourceById.get(id)?.text ?? "";
+    if (!text) continue;
+    const direct = text.indexOf(trimmed);
+    if (direct >= 0) {
+      return { sourceId: id, start: direct, end: direct + trimmed.length };
+    }
+    const lowerDirect = text.toLocaleLowerCase().indexOf(trimmed.toLocaleLowerCase());
+    if (lowerDirect >= 0) {
+      return { sourceId: id, start: lowerDirect, end: lowerDirect + trimmed.length };
+    }
+  }
+  return null;
 }
 
 function supportedEvidence(
@@ -382,7 +453,10 @@ export function normalizeProductExtractionResponse(
     // nationality or a literal code — so a country setting never becomes the
     // evidence for a price, and the phrase cannot cross another number or line.
     const adjacentCurrency = !evidencedCurrency && price.currencyEvidence
-      ? currencyCodeFromEvidence(price.currencyEvidence)
+      ? resolveCurrencyFromEvidence({
+          evidence: price.currencyEvidence,
+          country: context.workspaceCountry ?? null,
+        }).code
       : null;
     const resolvedCurrency = evidencedCurrency ?? adjacentCurrency;
     // A code the model claimed is still checked against the evidence: agreeing
@@ -410,7 +484,7 @@ export function normalizeProductExtractionResponse(
       ? extractedString(rawData.name, 200)
       : null;
     const name = extractedName && evidence.name &&
-        normalizedText(evidence.name).includes(normalizedText(extractedName))
+        groundingContains(evidence.name, extractedName)
       ? extractedName
       : null;
     const aliases = aliasEvidence && name &&
@@ -442,7 +516,7 @@ export function normalizeProductExtractionResponse(
     };
 
     const verifiedSku = extractedData.sku && evidence.sku &&
-        normalizedText(evidence.sku).includes(normalizedText(extractedData.sku))
+        groundingContains(evidence.sku, extractedData.sku)
       ? extractedData.sku
       : null;
     const data: ExtractedProductData = {
@@ -457,12 +531,73 @@ export function normalizeProductExtractionResponse(
       // field that looks like the merchant never wrote one.
       priceStatus: evidence.price || extractedData.price ? price.status : "missing",
       rawPriceText: extractedData.price ? price.raw : null,
+      ...(price.options && price.options.length > 1
+        ? { priceOptions: price.options }
+        : {}),
     };
+    const sourceTextsById = new Map(
+      sourceMessageIds.map((id) => [id, sourceById.get(id)?.text ?? ""]),
+    );
     const facts = normalizeProductFactMap(rawData, {
       sourceText: writtenText,
       visibleText: imagesGroundGroup ? visibleText : null,
       allowedSourceIds: sourceMessageIds,
+      sourceTextsById,
     });
+    const totalFacts =
+      facts.features.length +
+      facts.specifications.length +
+      facts.accessories.length;
+    const hasMeaningfulProductSignal = Boolean(
+      data.name || data.sku || data.description || data.price || totalFacts > 0,
+    );
+    if (!hasMeaningfulProductSignal) {
+      // Never emit a ghost `classification: "product"` card where every single
+      // field grounded to null (e.g. an unlabelled photo where vision found no
+      // text). Demoting to `not_product` keeps the review queue clean.
+      results.push({
+        classification: "not_product",
+        sourceMessageIds,
+        data: {
+          name: null,
+          sku: null,
+          aliases: [],
+          description: null,
+          price: null,
+          currency: null,
+          availability: null,
+        },
+        evidence: {},
+        confidence: {},
+        facts: emptyProductFacts(),
+        complete: false,
+      });
+      continue;
+    }
+
+    // Keep valid in-bounds spans supplied by the model, and deterministically
+    // compute verified spans whenever a span is missing or out of bounds.
+    const verifiedSpans: NonNullable<ProductExtractionCandidate["evidenceSpans"]> = {};
+    for (const field of fieldNames) {
+      const modelSpan = evidenceSpans[field];
+      const modelSourceText = modelSpan
+        ? sourceById.get(modelSpan.sourceId)?.text ?? ""
+        : "";
+      if (modelSpan && modelSpan.end <= modelSourceText.length) {
+        verifiedSpans[field] = modelSpan;
+        continue;
+      }
+      if (evidence[field]) {
+        const computed = computeVerifiedEvidenceSpan(
+          evidence[field]!,
+          sourceMessageIds,
+          sourceById,
+        );
+        if (computed) {
+          verifiedSpans[field] = computed;
+        }
+      }
+    }
     const requiredFields: Array<{
       field: "name" | "description" | "price" | "currency" | "availability";
       value: string | null;
@@ -487,7 +622,7 @@ export function normalizeProductExtractionResponse(
       data,
       evidence,
       confidence,
-      evidenceSpans,
+      evidenceSpans: verifiedSpans,
       facts,
       complete,
     });
@@ -635,13 +770,24 @@ export function remapProductExtractionCandidates(
     const localIdToSourceId = new Map(
       sources.map((source, index) => [String(index + 1), source.id]),
     );
-    // The model quoted the local ids it was given; a fact naming one that does
-    // not resolve is dropped rather than re-pointed at a guess.
+    // The model quoted the local ids it was given; a fact or span naming one
+    // that does not resolve is dropped rather than re-pointed at a guess.
     const remappedFacts = remapFactSourceIds(candidate.facts, localIdToSourceId);
+    const remappedSpans = candidate.evidenceSpans
+      ? Object.fromEntries(
+          Object.entries(candidate.evidenceSpans).flatMap(([field, span]) => {
+            const realSourceId = localIdToSourceId.get(span.sourceId);
+            return realSourceId
+              ? [[field, { ...span, sourceId: realSourceId }]]
+              : [];
+          }),
+        )
+      : undefined;
     return {
       ...candidate,
       sourceMessageIds,
       data: { ...candidate.data, sku },
+      evidenceSpans: remappedSpans,
       facts: remappedFacts,
     };
   });
@@ -716,14 +862,15 @@ export async function extractWhatsAppProductCandidates(
       ? "ترتيب مصادر الصور في رسالة المستخدم يطابق ترتيب الصور المرفقة. استخدم معرف المصدر المحلي لكل صورة ضمن sourceMessageIds للمنتج الذي تصفه الصورة فقط، ولا تربط صورة بمنتج آخر دون دليل."
       : null,
     images.length > 0
-      ? "اكتب أولاً visibleText: كل نص مقروء حرفياً داخل الصور (اسم المنتج، المواصفات، السعر، العملة، التوفر، رمز المنتج). انقله حرفياً دون تصحيح أو ترجمة أو إضافة، واتركه نصاً فارغاً إن لم يوجد نص مقروء. استخرج من الصور ما لا يوجد في النص، ولا تعد كتابة ما ورد فيه."
+      ? "اكتب أولاً visibleText: كل نص مقروء حرفياً داخل الصور (اسم المنتج، المواصفات، السعر، العملة، التوفر، رمز المنتج). انقله حرفياً دون تصحيح أو ترجمة أو إضافة، واتركه نصاً فارغاً إن لم يوجد نص مقروء. فرّق بين اسم المنتج أو علامته التجارية وبين العبارات الزخرفية المطبوعة على القماش أو التصميم (مثل «I'M A NIGHT CAT» أو «HAPPY»): لا تجعل عبارة زخرفية اسم المنتج إذا لم تكن اسمه الحقيقي. استخرج من الصور ما لا يوجد في النص، ولا تعد كتابة ما ورد فيه."
       : null,
-    "اجمع رسالتين أو أكثر في منتج واحد فقط عندما تدل الرسائل بوضوح على المنتج نفسه داخل المجموعة نفسها، مثل الرد المباشر أو رقم المنتج نفسه. لا تجمع بين مجموعات مختلفة، ولا تجمع أسعارًا أو عروضًا متعارضة؛ إذا لم يكن الربط مؤكداً فافصل الرسائل.",
+    "اجمع رسالتين أو أكثر في منتج واحد فقط عندما تدل الرسائل بوضوح على المنتج نفسه داخل المجموعة نفسها، مثل الرد المباشر أو صور الألبوم الواحد أو رقم المنتج نفسه. لا تجمع بين مجموعات مختلفة، ولا تجمع أسعارًا أو عروضًا متعارضة؛ إذا لم يكن الربط مؤكداً فافصل الرسائل.",
     "لا تخترع أو تستنتج اسم المنتج أو وصفاً أو رقماً أو سعراً أو عملة أو توفرًا. استخرج SKU حرفياً فقط إذا ورد، وإلا اتركه null ليولّد النظام رمزاً تلقائياً. استخدم null عند غياب المعلومة. availability لا تكون إلا in_stock أو out_of_stock أو preorder عند تصريح المصدر بها.",
+    "اكتب currency برمز ISO-4217 مكوّن من 3 أحرف لاتينية كبيرة فقط (مثل YER أو SAR أو USD أو AED) عندما يصرّح المصدر بالعملة أو جنسيتها، وضع النص الحرفي للعملة في evidence.currency (مثل «ريال يمني» أو «ريال سعودي» أو «ريال»). إذا وردت كلمة «ريال» وحدها دون جنسية فاترك currency null وضع «ريال» في evidence.currency ليحسمها النظام حسب دولة المتجر.",
     "اربط كل رقم بوحدته المصرح بها فقط؛ لا تخلط سعة الملليلتر مع الواط ولا تستنتج وزنًا أو ضمانًا من رقم بلا وحدة واضحة.",
     "اكتب price رقماً عشرياً بعد حساب كل ما يضاعف العدد: «25 ألف» = 25000، «20 الف» = 20000، «1.500» و«1,500» = 1500، «30$» = 30. لا تغيّر الرقم ولا تقرّبه، واكتب evidence.price اقتباساً حرفياً يورد الرقم كما كُتب.",
-    "إذا احتوى المصدر على أكثر من سعر، لا تختر واحداً ولا تجمعها: اذكر الرقم الأوثق صلة باسم المنتج واترك الباقي كما هو، فالتعارض يكتشفه النظام ويحوّل السجل إلى المراجعة.",
-    "أخرج features وspecifications وaccessories قوائم منفصلة: features ما يميّز المنتج (مثل «12 رأس تدليك»، «ضد الماء»)، specifications الأرقام بوحداتها (الوزن، الطاقة، الضمان، المقاس)، accessories ما يأتي معه (شاحن، حوامل، قطع غيار). كل عنصر {value,evidence} حيث value لفظ المصدر كما كتبها وevidence اقتباس حرفي يسنده؛ اترك القائمة فارغة إن لم يصرح المصدر بشيء، ولا تنقل معلومة من معرفتك بالمنتج.",
+    "إذا احتوى المصدر على أكثر من سعر (مثل سعر صنعاء/الشمال وسعر عدن/الجنوب أو جملة ومفرق)، لا تختر واحداً بشكل عشوائي ولا تجمعها: اذكر السعر الأساسي الأقرب لاسم المنتج وضع الاقتباس الحرفي له، وسيحفظ النظام بقية الأسعار كخيارات قابلة للاختيار للمراجعة.",
+    "أخرج features وspecifications وaccessories قوائم منفصلة وشاملة لكل ما ذكره التاجر في الرسالة: features كل ميزة أو فائدة أو استخدام مذكور (مثل «12 رأس تدليك»، «ضد الماء»، «مريح للعين»، «ممتاز للصداع»)، specifications الأرقام بوحداتها (الوزن، الطاقة، الضمان، المقاس)، accessories ما يأتي معه (شاحن، حوامل، قطع غيار، كيس جل). كل عنصر {value,evidence} حيث value لفظ المصدر كما كتبها وevidence اقتباس حرفي يسنده؛ اترك القائمة فارغة إن لم يصرح المصدر بشيء، ولا تنقل معلومة من معرفتك بالمنتج.",
     "اجعل name وsku قيمًا حرفية موجودة في المصدر. اجعل description اقتباسًا حرفيًا متصلًا من المصدر لا إعادة صياغة ولا مواصفات مستنتجة. أرفق لكل قيمة evidence حرفية؛ اتركها null إذا لم يوجد سند حرفي.",
     "ولّد من اسم المنتج وسياق المصدر من 1 إلى 5 أسماء بديلة قصيرة وملائمة للبحث، مثل المرادف الدارج أو اسم الفئة المذكورة. لا تضف علامة تجارية أو طرازاً أو صفة أو استخداماً غير مذكور أو غير واضح. أعط evidence.aliases اقتباساً حرفياً يسند هوية المنتج، واترك القائمة فارغة إذا تعذر ذلك.",
     "أعط confidence بين 0 و1 لكل من name وsku وaliases وdescription وprice وcurrency وavailability. لا ترفع الثقة للرسائل القديمة أو العروض المؤقتة أو الأرقام ذات الوحدات الملتبسة. الثقة النهائية يحسبها النظام، وقيمتك للمراقبة فقط.",
@@ -884,6 +1031,7 @@ export async function extractWhatsAppProductCandidates(
     // `AI_EXTRACTION_OPENAI_MODEL` / `AI_EXTRACTION_GEMINI_MODEL` pin the
     // extraction quality independently of the chat/auto-reply models.
     ...resolvePurposeModelOverrides("extraction"),
+    disableGeminiLiteFallback: true,
     temperature: 0,
     // Facts and the image transcription are added to the same answer, so the
     // old 3000-token ceiling would have truncated a 13-image album's JSON in

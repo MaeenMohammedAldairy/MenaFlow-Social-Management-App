@@ -23,6 +23,7 @@ import {
   type InboundDeliveryFact,
 } from "@/components/inbox/InboundDeliveryCard";
 import { describeMetaSubscriptionFailure } from "@/lib/meta-subscription-failure";
+import { formatUserErrorMessage } from "@/lib/user-error-message";
 import { SocialPlatformIcon } from "@/components/SocialPlatformIcon";
 import { formatArabicDateTime, formatArabicNumber } from "@/lib/formatting";
 import {
@@ -105,7 +106,7 @@ function readinessMessage(
     return "فعّل اشتراك استقبال التفاعلات لهذا الحساب من صندوق الوارد.";
   }
   if (!readiness.aiConfigured) {
-    return "أضف مفتاح OpenAI أو Gemini إلى إعدادات الخادم.";
+    return "خدمة الذكاء الاصطناعي غير مهيأة على الخادم حالياً. تواصل مع الدعم الفني لإكمال تفعيلها.";
   }
   const required =
     kind === "message"
@@ -201,7 +202,7 @@ export function MetaAutoReplySettingsPanel({
     onError: (cause) => {
       if (query.data) setSettings(query.data.settings);
       setError(
-        cause instanceof Error ? cause.message : "تعذر حفظ إعدادات الرد الآلي.",
+        formatUserErrorMessage(cause, "تعذر حفظ إعدادات الرد الآلي."),
       );
     },
   });
@@ -225,9 +226,7 @@ export function MetaAutoReplySettingsPanel({
     },
     onError: (cause) => {
       setError(
-        cause instanceof Error
-          ? cause.message
-          : "تعذر جدولة الرد على التعليقات السابقة.",
+        formatUserErrorMessage(cause, "تعذر جدولة الرد على التعليقات السابقة."),
       );
     },
   });
@@ -254,9 +253,7 @@ export function MetaAutoReplySettingsPanel({
     onError: (cause) => {
       setSubscriptionNote("");
       setError(
-        cause instanceof Error
-          ? cause.message
-          : "تعذر تجديد اشتراك استقبال التفاعلات.",
+        formatUserErrorMessage(cause, "تعذر تجديد اشتراك استقبال التفاعلات."),
       );
     },
   });
@@ -352,7 +349,7 @@ export function MetaAutoReplySettingsPanel({
       setTestMatchedProduct(res.matchedProduct ?? null);
     } catch (err) {
       setTestError(
-        err instanceof Error ? err.message : "تعذر إجراء اختبار الرد الآلي.",
+        formatUserErrorMessage(err, "تعذر إجراء اختبار الرد الآلي."),
       );
     } finally {
       setTesting(false);
@@ -438,9 +435,10 @@ export function MetaAutoReplySettingsPanel({
 
           {query.isError ? (
             <Text style={[styles.body, { color: colors.destructive }]}>
-              {query.error instanceof Error
-                ? query.error.message
-                : "تعذر تحميل إعدادات الرد الآلي."}
+              {formatUserErrorMessage(
+                query.error,
+                "تعذر تحميل إعدادات الرد الآلي.",
+              )}
             </Text>
           ) : null}
 
@@ -452,6 +450,12 @@ export function MetaAutoReplySettingsPanel({
                   const readiness = query.data.readiness[candidate.key];
                   const messageBlock = readinessMessage(readiness, "message");
                   const commentBlock = readinessMessage(readiness, "comment");
+                  const canQuickEnableMessages =
+                    !messageBlock && !settings[candidate.messagesKey];
+                  const canQuickEnableComments =
+                    !commentBlock && !settings[candidate.commentsKey];
+                  const canQuickEnableAny =
+                    canQuickEnableMessages || canQuickEnableComments;
                   return (
                     <View
                       key={candidate.key}
@@ -463,6 +467,32 @@ export function MetaAutoReplySettingsPanel({
                         },
                       ]}
                     >
+                      {canQuickEnableAny ? (
+                        <ActionButton
+                          label={
+                            save.isPending
+                              ? "جارٍ التفعيل والحفظ…"
+                              : "تفعيل وحفظ الرد الآلي الجاهز بنقرة واحدة"
+                          }
+                          icon="zap"
+                          compact
+                          disabled={save.isPending}
+                          onPress={() => {
+                            const next: MetaAutoReplySettings = {
+                              ...settings,
+                              enabled: true,
+                              ...(canQuickEnableMessages
+                                ? { [candidate.messagesKey]: true }
+                                : {}),
+                              ...(canQuickEnableComments
+                                ? { [candidate.commentsKey]: true }
+                                : {}),
+                            };
+                            setSettings(next);
+                            save.mutate(next);
+                          }}
+                        />
+                      ) : null}
                       <SettingSwitch
                         label="الرد تلقائيًا على الرسائل الخاصة"
                         enabled={settings[candidate.messagesKey]}
@@ -560,7 +590,8 @@ export function MetaAutoReplySettingsPanel({
                     { color: colors.mutedForeground },
                   ]}
                 >
-                  {settings.instructions.length}/2000
+                  {formatArabicNumber(settings.instructions.length)} /{" "}
+                  {formatArabicNumber(2000)} حرف
                 </Text>
               </View>
 
@@ -575,29 +606,39 @@ export function MetaAutoReplySettingsPanel({
                       value: "match_customer" as const,
                       label: "لغة العميل",
                     },
-                  ].map((option) => (
-                    <Text
-                      key={option.value}
-                      accessibilityRole="button"
-                      onPress={() => update({ language: option.value })}
-                      style={[
-                        styles.choice,
-                        {
-                          color:
-                            settings.language === option.value
-                              ? colors.primaryForeground
-                              : colors.foreground,
-                          backgroundColor:
-                            settings.language === option.value
+                  ].map((option) => {
+                    const selected = settings.language === option.value;
+                    return (
+                      <Pressable
+                        key={option.value}
+                        accessibilityRole="button"
+                        accessibilityLabel={option.label}
+                        accessibilityState={{ selected }}
+                        onPress={() => update({ language: option.value })}
+                        style={[
+                          styles.choice,
+                          {
+                            backgroundColor: selected
                               ? colors.primary
                               : colors.background,
-                          borderColor: colors.border,
-                        },
-                      ]}
-                    >
-                      {option.label}
-                    </Text>
-                  ))}
+                            borderColor: selected ? colors.primary : colors.border,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={{
+                            color: selected
+                              ? colors.primaryForeground
+                              : colors.foreground,
+                            fontSize: 13,
+                            fontWeight: "700",
+                          }}
+                        >
+                          {option.label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
                 </View>
               </View>
 
@@ -970,9 +1011,10 @@ export function MetaAutoReplySettingsPanel({
                   accessibilityRole="alert"
                   style={[styles.body, { color: colors.destructive }]}
                 >
-                  {historicalPosts.error instanceof Error
-                    ? historicalPosts.error.message
-                    : "تعذر تحميل المنشورات المؤهلة."}
+                  {formatUserErrorMessage(
+                    historicalPosts.error,
+                    "تعذر تحميل المنشورات المؤهلة.",
+                  )}
                 </Text>
               ) : null}
               {historicalPlatformData?.reason ? (

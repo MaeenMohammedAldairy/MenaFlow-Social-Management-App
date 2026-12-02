@@ -18,6 +18,7 @@ import {
   textAiProviderOptions,
 } from "./metered-ai-provider.ts";
 import { boundedString as boundedText, isRecord } from "./value-utils.ts";
+import { normalizeArabicDigits } from "./arabic-digits.ts";
 
 export type MetaAutoReplySettings = {
   language: AutoReplyLanguage;
@@ -751,7 +752,7 @@ export function metaPostSearchTerms(value: string): Set<string> {
     "المنتج",
     "المنتجات",
   ]);
-  const normalized = value
+  const normalized = normalizeArabicDigits(value)
     .toLocaleLowerCase()
     .normalize("NFKC")
     .replace(/[\u064B-\u065F\u0670\u0640]/g, "")

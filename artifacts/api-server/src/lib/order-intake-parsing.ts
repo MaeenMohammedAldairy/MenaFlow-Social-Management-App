@@ -1,33 +1,24 @@
+import { normalizeArabicDigits } from "./arabic-digits.ts";
+
 const orderIntentPattern =
-  /(?:اريد|أريد|ابغى|أبغى|ابي|أبي|اشتي|أشتهي|بدي|حاب|ارغب|أرغب).{0,35}(?:اطلب|أطلب|طلب|اشتري|أشتري|شراء)|(?:اطلب|أطلب|اشتري|أشتري|شراء|order|buy)/iu;
+  /(?:اريد|أريد|ابغى|أبغى|ابغا|أبغا|بغيت|ابي|أبي|اشتي|أشتهي|بدي|حاب|ارغب|أرغب).{0,35}(?:اطلب|أطلب|طلب|اشتري|أشتري|شراء|احجز|أحجز|حجز)|(?:اطلب|أطلب|اشتري|أشتري|بشتري|باشتري|شراء|احجز|أحجز|order|buy)/iu;
 const cancelOrderPattern =
   /^(?:الغاء|إلغاء|إلغاء الطلب|الغيه|ألغيه|تراجع|cancel)$/iu;
-const digitMap: Record<string, string> = {
-  "٠": "0",
-  "١": "1",
-  "٢": "2",
-  "٣": "3",
-  "٤": "4",
-  "٥": "5",
-  "٦": "6",
-  "٧": "7",
-  "٨": "8",
-  "٩": "9",
-  "۰": "0",
-  "۱": "1",
-  "۲": "2",
-  "۳": "3",
-  "۴": "4",
-  "۵": "5",
-  "۶": "6",
-  "۷": "7",
-  "۸": "8",
-  "۹": "9",
-};
 
-function normalizeDigits(value: string): string {
-  return value.replace(/[٠-٩۰-۹]/gu, (digit) => digitMap[digit] ?? digit);
-}
+const unitWords =
+  "(?:حبة|حبه|حبات|قطعة|قطعه|قطع|وحدة|وحده|وحدات|علبة|علبه|علب|كرتون|كراتين|عبوة|عبوه|عبوات|درزن|درازن)";
+const explicitQuantityPattern = new RegExp(
+  `(?:الكمية(?:\\s+المطلوبة)?|كمية(?:\\s+مطلوبة)?|عدد|${unitWords})\\s*[:：]?\\s*(\\d{1,3})|(\\d{1,3})\\s*${unitWords}`,
+  "iu",
+);
+const arabicWordQuantities: Array<[RegExp, number]> = [
+  [/(?:^|\s)(?:حبتين|قطعتين|علبتين|عبوتين|وحدتين|كرتونين)(?=$|\s|[،,.!؟])/iu, 2],
+  [/(?:^|\s)(?:حبة\s+واحدة|حبه\s+واحده|قطعة\s+واحدة|قطعه\s+واحده|علبة\s+واحدة|واحد|واحدة|واحده)(?=$|\s|[،,.!؟])/iu, 1],
+  [/(?:^|\s)(?:اثنين|إثنين|اثنان|اثنتين|ثنتين)(?=$|\s|[،,.!؟])/iu, 2],
+  [/(?:^|\s)(?:ثلاثة|ثلاثه|ثلاث)(?=$|\s|[،,.!؟])/iu, 3],
+  [/(?:^|\s)(?:أربعة|اربعة|أربعه|اربعه|أربع|اربع)(?=$|\s|[،,.!؟])/iu, 4],
+  [/(?:^|\s)(?:خمسة|خمسه|خمس)(?=$|\s|[،,.!؟])/iu, 5],
+];
 
 export function isMetaOrderIntent(text: string): boolean {
   return orderIntentPattern.test(text);
@@ -41,23 +32,51 @@ export function parseMetaOrderQuantity(
   text: string,
   allowBareNumber = false,
 ): number | null {
-  const normalized = normalizeDigits(text);
-  const match = normalized.match(
-    allowBareNumber
-      ? /^\s*(\d{1,3})\s*$/
-      : /(?:الكمية(?:\s+المطلوبة)?|كمية(?:\s+مطلوبة)?|عدد|حبة|قطعة)\s*[:：]?\s*(\d{1,3})|(\d{1,3})\s*(?:حبة|قطعة|وحدات?)/iu,
-  );
-  const quantity = Number(match?.[1] ?? match?.[2]);
-  return Number.isInteger(quantity) && quantity >= 1 && quantity <= 999
-    ? quantity
-    : null;
+  const normalized = normalizeArabicDigits(text).trim();
+  if (!normalized) return null;
+
+  if (allowBareNumber) {
+    const bareMatch = normalized.match(/^(\d{1,3})$/);
+    if (bareMatch) {
+      const bareQuantity = Number(bareMatch[1]);
+      return Number.isInteger(bareQuantity) &&
+        bareQuantity >= 1 &&
+        bareQuantity <= 999
+        ? bareQuantity
+        : null;
+    }
+  }
+
+  const explicitMatch = normalized.match(explicitQuantityPattern);
+  if (explicitMatch) {
+    const quantity = Number(explicitMatch[1] ?? explicitMatch[2]);
+    return Number.isInteger(quantity) && quantity >= 1 && quantity <= 999
+      ? quantity
+      : null;
+  }
+
+  // Dual forms ("حبتين" / "قطعتين") are unambiguous even in free-form order text;
+  // bare Arabic number words ("واحد", "ثلاثة") are accepted when answering a quantity prompt.
+  const dualMatch = arabicWordQuantities[0];
+  if (dualMatch[0].test(normalized)) return dualMatch[1];
+
+  if (allowBareNumber) {
+    if (/^(?:حبة|حبه|قطعة|قطعه|علبة|علبه|وحدة|وحده)$/iu.test(normalized)) {
+      return 1;
+    }
+    for (const [pattern, quantity] of arabicWordQuantities.slice(1)) {
+      if (pattern.test(normalized)) return quantity;
+    }
+  }
+
+  return null;
 }
 
 export function parseMetaOrderPhone(text: string): string | null {
-  const normalized = normalizeDigits(text);
+  const normalized = normalizeArabicDigits(text);
   const labeled = normalized
     .match(
-      /(?:رقم\s*(?:الهاتف|الجوال|التواصل)|الهاتف|الجوال|phone)\s*[:：=-]?\s*([+]?\d[\d\s().-]{5,23}\d)/iu,
+      /(?:رقم\s*(?:الهاتف|الجوال|التواصل|الواتس(?:اب)?|التلفون|التليفون)?|الهاتف|الجوال|الواتس(?:اب)?|واتساب|تلفون|تليفون|الرقم|phone)\s*[:：=-]?\s*([+]?\d[\d\s().-]{5,23}\d)/iu,
     )?.[1]
     ?.trim();
   const candidate =

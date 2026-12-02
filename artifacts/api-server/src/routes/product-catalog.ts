@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
+import { and, desc, eq, ilike, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
 import { Router } from "express";
 import {
   db,
@@ -9,6 +9,11 @@ import {
 } from "@workspace/db";
 
 import { requireOwnerId } from "../lib/owner-access";
+import {
+  DEFAULT_UNPAGINATED_PRODUCT_CAP,
+  encodeProductCatalogCursor,
+  parseProductCatalogQuery,
+} from "../lib/product-catalog-query";
 
 import { requireWorkspace, requestWorkspaceId } from "../lib/workspace-context";
 
@@ -24,71 +29,113 @@ router.get("/social/products", requireWorkspace, async (req, res) => {
   if (!requireOwnerId(req, res)) return;
   const workspaceId = requestWorkspaceId(req);
   const requestOrigin = mediaRequestOrigin(req);
-  const includeArchived = req.query.includeArchived === "true";
-  const rows = await db
-    .select({ product: products, postId: productPosts.postId })
-    .from(products)
-    .leftJoin(
-      productPosts,
-      and(
-        eq(productPosts.workspaceId, products.workspaceId),
-        eq(productPosts.productId, products.id),
-      ),
-    )
-    .where(
-      includeArchived
-        ? eq(products.workspaceId, workspaceId)
-        : and(
-            eq(products.workspaceId, workspaceId),
-            ne(products.status, "archived"),
-          ),
-    )
-    .orderBy(desc(products.updatedAt));
-  const grouped = new Map<
-    string,
-    { product: (typeof rows)[number]["product"]; postIds: string[] }
-  >();
-  for (const row of rows) {
-    const current = grouped.get(row.product.id) ?? {
-      product: row.product,
-      postIds: [],
-    };
-    if (row.postId) current.postIds.push(row.postId);
-    grouped.set(row.product.id, current);
+  const parsedQuery = parseProductCatalogQuery(
+    req.query as Record<string, unknown>,
+  );
+  if (!parsedQuery) {
+    res.status(400).json({ error: "مرشحات الكتالوج غير صالحة." });
+    return;
   }
-  const productIds = [...grouped.keys()];
-  const publicationRows = productIds.length
-    ? await db
-        .selectDistinctOn(
-          [
+
+  const conditions = [eq(products.workspaceId, workspaceId)];
+  if (parsedQuery.status) {
+    conditions.push(eq(products.status, parsedQuery.status));
+  } else if (!parsedQuery.includeArchived) {
+    conditions.push(ne(products.status, "archived"));
+  }
+  if (parsedQuery.search) {
+    const pattern = `%${parsedQuery.search.replace(/[\\%_]/g, "\\$&")}%`;
+    const asciiPattern = `%${parsedQuery.asciiSearch.replace(/[\\%_]/g, "\\$&")}%`;
+    const searchCondition =
+      parsedQuery.asciiSearch !== parsedQuery.search
+        ? or(
+            ilike(products.name, pattern),
+            ilike(products.name, asciiPattern),
+            ilike(products.sku, pattern),
+            ilike(products.sku, asciiPattern),
+            ilike(products.description, pattern),
+            ilike(products.description, asciiPattern),
+          )
+        : or(
+            ilike(products.name, pattern),
+            ilike(products.sku, pattern),
+            ilike(products.description, pattern),
+          );
+    if (searchCondition) conditions.push(searchCondition);
+  }
+  if (parsedQuery.cursor) {
+    const cursorCondition = or(
+      lt(products.updatedAt, parsedQuery.cursor.updatedAt),
+      and(
+        eq(products.updatedAt, parsedQuery.cursor.updatedAt),
+        lt(products.id, parsedQuery.cursor.id),
+      ),
+    );
+    if (cursorCondition) conditions.push(cursorCondition);
+  }
+
+  const pageSize = parsedQuery.limit ?? DEFAULT_UNPAGINATED_PRODUCT_CAP;
+  const productRows = await db
+    .select()
+    .from(products)
+    .where(and(...conditions))
+    .orderBy(desc(products.updatedAt), desc(products.id))
+    .limit(pageSize + 1);
+  const hasMore = productRows.length > pageSize;
+  const pageProducts = hasMore ? productRows.slice(0, pageSize) : productRows;
+  const productIds = pageProducts.map((product) => product.id);
+  const [linkedPostRows, publicationRows] = productIds.length
+    ? await Promise.all([
+        db
+          .select({
+            productId: productPosts.productId,
+            postId: productPosts.postId,
+          })
+          .from(productPosts)
+          .where(
+            and(
+              eq(productPosts.workspaceId, workspaceId),
+              inArray(productPosts.productId, productIds),
+            ),
+          ),
+        db
+          .selectDistinctOn(
+            [
+              productPublicationJobs.productId,
+              productPublicationJobs.channel,
+              productPublicationJobs.accountId,
+            ],
+            {
+              productId: productPublicationJobs.productId,
+              channel: productPublicationJobs.channel,
+              accountId: productPublicationJobs.accountId,
+              permalink: productPublicationJobs.permalink,
+              createdAt: productPublicationJobs.createdAt,
+              completedAt: productPublicationJobs.completedAt,
+            },
+          )
+          .from(productPublicationJobs)
+          .where(
+            and(
+              eq(productPublicationJobs.workspaceId, workspaceId),
+              inArray(productPublicationJobs.productId, productIds),
+              eq(productPublicationJobs.status, "published"),
+            ),
+          )
+          .orderBy(
             productPublicationJobs.productId,
             productPublicationJobs.channel,
             productPublicationJobs.accountId,
-          ],
-          {
-            productId: productPublicationJobs.productId,
-            channel: productPublicationJobs.channel,
-            accountId: productPublicationJobs.accountId,
-            permalink: productPublicationJobs.permalink,
-            createdAt: productPublicationJobs.createdAt,
-            completedAt: productPublicationJobs.completedAt,
-          },
-        )
-        .from(productPublicationJobs)
-        .where(
-          and(
-            eq(productPublicationJobs.workspaceId, workspaceId),
-            inArray(productPublicationJobs.productId, productIds),
-            eq(productPublicationJobs.status, "published"),
+            desc(productPublicationJobs.createdAt),
           ),
-        )
-        .orderBy(
-          productPublicationJobs.productId,
-          productPublicationJobs.channel,
-          productPublicationJobs.accountId,
-          desc(productPublicationJobs.createdAt),
-        )
-    : [];
+      ])
+    : [[], []];
+  const postIdsByProduct = new Map<string, string[]>();
+  for (const row of linkedPostRows) {
+    const list = postIdsByProduct.get(row.productId) ?? [];
+    list.push(row.postId);
+    postIdsByProduct.set(row.productId, list);
+  }
   const publicationHistoryByProduct = new Map<string, typeof publicationRows>();
   for (const publication of publicationRows) {
     const history =
@@ -103,18 +150,22 @@ router.get("/social/products", requireWorkspace, async (req, res) => {
         (a.completedAt ?? a.createdAt).getTime(),
     );
   }
+  const lastProduct = pageProducts.at(-1);
   res.json({
     products: await Promise.all(
-      [...grouped.values()].map(async ({ product, postIds }) => ({
+      pageProducts.map(async (product) => ({
         ...(await catalogProductResponse(
           product,
           workspaceId,
-          postIds,
+          postIdsByProduct.get(product.id) ?? [],
           requestOrigin,
         )),
         publicationHistory: publicationHistoryByProduct.get(product.id) ?? [],
       })),
     ),
+    hasMore,
+    nextCursor:
+      hasMore && lastProduct ? encodeProductCatalogCursor(lastProduct) : null,
   });
 });
 

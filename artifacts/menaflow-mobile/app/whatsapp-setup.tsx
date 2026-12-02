@@ -13,10 +13,9 @@ import {
   ActivityIndicator,
   Pressable,
   StyleSheet,
-  TextInput,
   View,
 } from "react-native";
-import { CairoText as Text } from "@/components/CairoTypography";
+import { CairoText as Text, CairoTextInput as TextInput } from "@/components/CairoTypography";
 import {
   ActionButton,
   AppSwitch,
@@ -27,7 +26,9 @@ import {
 } from "@/components/Ui";
 import { useColors } from "@/hooks/useColors";
 import { isLocalAuthDisabled } from "@/constants/auth";
+import { formatArabicNumber } from "@/lib/formatting";
 import { whatsAppFunctionalStatus } from "@/lib/whatsapp-functional-status";
+import { formatUserErrorMessage } from "@/lib/user-error-message";
 
 const defaultSettings: WhatsAppAutoReplySettings = {
   enabled: false,
@@ -51,7 +52,7 @@ function settingsFingerprint(settings: WhatsAppAutoReplySettings): string {
 }
 
 function errorMessage(error: unknown, fallback: string): string {
-  return error instanceof Error ? error.message : fallback;
+  return formatUserErrorMessage(error, fallback);
 }
 
 /** Kept so older links keep working; WhatsApp groups live on the sources screen. */
@@ -329,7 +330,7 @@ function WhatsAppReplyContent({
                 ]}
               />
               <Text style={[styles.bodySmall, { color: colors.mutedForeground }]}>
-                لا يوجد كتالوج منتجات في إعداد الردود الحالي؛ لا تكتب أسعارًا أو حقائق غير مؤكدة.
+                يعتمد الرد الآلي على منتجاتك والتعليمات المكتوبة هنا ({formatArabicNumber(settings.instructions.length)} / {formatArabicNumber(2000)} حرف)؛ تجنّب كتابة أسعار أو تفاصيل غير مؤكدة.
               </Text>
             </View>
 

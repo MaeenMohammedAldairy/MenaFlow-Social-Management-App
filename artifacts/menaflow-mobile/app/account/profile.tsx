@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from "react";
-import { ActivityIndicator, Image, Pressable, StyleSheet, TextInput, View } from "react-native";
+import { ActivityIndicator, Image, Pressable, StyleSheet, View } from "react-native";
 import { usePreventRemove } from "expo-router";
 import { useUser } from "@clerk/expo";
-import { CairoText as Text } from "@/components/CairoTypography";
+import { CairoText as Text, CairoTextInput as TextInput } from "@/components/CairoTypography";
 import {
   BrandHeader,
   confirmDiscardChanges,
@@ -120,7 +120,7 @@ function AuthenticatedProfileScreen() {
       setSuccessMessage("تم حفظ اسمك في حسابك.");
     } catch {
       setErrorMessage(
-        "تعذر حفظ الاسم. تحقق من الاتصال ومن السماح بتعديل الاسم في إعدادات Clerk، ثم أعد المحاولة.",
+        "تعذر حفظ الاسم. تحقق من اتصالك بالإنترنت ثم أعد المحاولة.",
       );
     } finally {
       setSaving(false);
@@ -248,7 +248,7 @@ function AuthenticatedProfileScreen() {
             <TextInput
               value={emailAddress?.emailAddress ?? "لا يوجد بريد إلكتروني"}
               editable={false}
-              accessibilityHint="لإدارة البريد الإلكتروني، استخدم إعدادات تسجيل الدخول في Clerk."
+              accessibilityHint="البريد الإلكتروني مرتبط بحساب تسجيل الدخول ولا يمكن تعديله من هنا."
               accessibilityLabel="البريد الإلكتروني"
               style={[
                 styles.input,

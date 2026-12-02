@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import {
   Pressable,
   RefreshControl,
@@ -110,6 +110,7 @@ function ActivitiesContent({ userId }: { userId: string | null }) {
   const [platformFilter, setPlatformFilter] =
     useState<ActivityPlatformFilter>("all");
   const [statusFilter, setStatusFilter] = useState<PostStatus | "all">("all");
+  const [advancedFiltersOpen, setAdvancedFiltersOpen] = useState(false);
   const [visibleCount, setVisibleCount] = useState(20);
   const inboxQuery = useQuery({
     queryKey: ["meta-inbox", userId ?? "local"],
@@ -128,47 +129,64 @@ function ActivitiesContent({ userId }: { userId: string | null }) {
     refetchOnWindowFocus: true,
   });
 
-  const activities: Activity[] = [
-    ...posts.map((post) => ({
-      type: "post" as const,
-      id: post.id,
-      timestamp: post.updatedAt ?? post.createdAt,
-      post,
-    })),
-    ...(catalogQuery.data ?? []).map((product) => ({
-      type: "product" as const,
-      id: product.id,
-      timestamp: product.createdAt,
-      product,
-    })),
-    ...(inboxQuery.data?.items ?? []).map((item) => ({
-      type: "inbox" as const,
-      id: item.id,
-      timestamp: item.occurredAt,
-      item,
-    })),
-  ].sort(
-    (first, second) =>
-      new Date(second.timestamp).getTime() -
-      new Date(first.timestamp).getTime(),
+  const activities: Activity[] = useMemo(() => {
+    const combined: Array<{ activity: Activity; sortTime: number }> = [
+      ...posts.map((post) => {
+        const timestamp = post.updatedAt ?? post.createdAt;
+        return {
+          activity: {
+            type: "post" as const,
+            id: post.id,
+            timestamp,
+            post,
+          },
+          sortTime: Date.parse(timestamp) || 0,
+        };
+      }),
+      ...(catalogQuery.data ?? []).map((product) => ({
+        activity: {
+          type: "product" as const,
+          id: product.id,
+          timestamp: product.createdAt,
+          product,
+        },
+        sortTime: Date.parse(product.createdAt) || 0,
+      })),
+      ...(inboxQuery.data?.items ?? []).map((item) => ({
+        activity: {
+          type: "inbox" as const,
+          id: item.id,
+          timestamp: item.occurredAt,
+          item,
+        },
+        sortTime: Date.parse(item.occurredAt) || 0,
+      })),
+    ];
+    combined.sort((first, second) => second.sortTime - first.sortTime);
+    return combined.map((entry) => entry.activity);
+  }, [posts, catalogQuery.data, inboxQuery.data?.items]);
+
+  const filteredActivities = useMemo(
+    () =>
+      activities.filter((activity) => {
+        if (typeFilter !== "all" && activity.type !== typeFilter) return false;
+        if (
+          platformFilter !== "all" &&
+          (activity.type === "product" ||
+            (activity.type === "inbox" &&
+              activity.item.platform !== platformFilter) ||
+            (activity.type === "post" &&
+              !activity.post.channels.includes(platformFilter)))
+        ) {
+          return false;
+        }
+        return (
+          statusFilter === "all" ||
+          (activity.type === "post" && activity.post.status === statusFilter)
+        );
+      }),
+    [activities, typeFilter, platformFilter, statusFilter],
   );
-  const filteredActivities = activities.filter((activity) => {
-    if (typeFilter !== "all" && activity.type !== typeFilter) return false;
-    if (
-      platformFilter !== "all" &&
-      (activity.type === "product" ||
-        (activity.type === "inbox" &&
-          activity.item.platform !== platformFilter) ||
-        (activity.type === "post" &&
-          !activity.post.channels.includes(platformFilter)))
-    ) {
-      return false;
-    }
-    return (
-      statusFilter === "all" ||
-      (activity.type === "post" && activity.post.status === statusFilter)
-    );
-  });
   const visibleActivities = filteredActivities.slice(0, visibleCount);
   const hasActiveFilters =
     typeFilter !== "all" || platformFilter !== "all" || statusFilter !== "all";
@@ -213,7 +231,7 @@ function ActivitiesContent({ userId }: { userId: string | null }) {
               catalogQuery.isError ? "المنتجات" : null,
             ]
               .filter(Boolean)
-              .join(" وال")}
+              .join(" و")}
             . قد تظهر الأنشطة جزئيًا.
           </Text>
           <View style={styles.retryButtons}>
@@ -302,6 +320,7 @@ function ActivitiesContent({ userId }: { userId: string | null }) {
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel="مسح كل عوامل التصفية"
+                  hitSlop={10}
                   onPress={() => {
                     setTypeFilter("all");
                     setPlatformFilter("all");
@@ -334,34 +353,93 @@ function ActivitiesContent({ userId }: { userId: string | null }) {
               }}
             />
             {typeFilter !== "product" ? (
-              <ActivityFilterRow
-                label="المنصة"
-                options={activityPlatformOptions}
-                value={platformFilter}
-                onChange={(value) => {
-                  setPlatformFilter(value);
-                  setVisibleCount(20);
-                }}
-              />
-            ) : null}
-            {typeFilter === "post" ? (
-              <ActivityFilterRow
-                label="حالة المنشور"
-                options={activityStatusOptions}
-                value={statusFilter}
-                onChange={(value) => {
-                  setStatusFilter(value);
-                  setVisibleCount(20);
-                }}
-              />
+              <>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityState={{
+                    expanded:
+                      advancedFiltersOpen ||
+                      platformFilter !== "all" ||
+                      statusFilter !== "all",
+                  }}
+                  hitSlop={8}
+                  onPress={() => setAdvancedFiltersOpen((open) => !open)}
+                  style={({ pressed }) => [
+                    styles.clearFiltersButton,
+                    { alignSelf: "flex-start", opacity: pressed ? 0.72 : 1 },
+                  ]}
+                >
+                  <Icon
+                    name={
+                      advancedFiltersOpen ||
+                      platformFilter !== "all" ||
+                      statusFilter !== "all"
+                        ? "chevron-up"
+                        : "chevron-down"
+                    }
+                    size={15}
+                    color={colors.primary}
+                  />
+                  <Text
+                    style={[styles.clearFiltersText, { color: colors.primary }]}
+                  >
+                    {advancedFiltersOpen ||
+                    platformFilter !== "all" ||
+                    statusFilter !== "all"
+                      ? "إخفاء التصفية المتقدمة"
+                      : "تصفية حسب المنصة أو الحالة"}
+                  </Text>
+                </Pressable>
+                {advancedFiltersOpen ||
+                platformFilter !== "all" ||
+                statusFilter !== "all" ? (
+                  <>
+                    <ActivityFilterRow
+                      label="المنصة"
+                      options={activityPlatformOptions}
+                      value={platformFilter}
+                      onChange={(value) => {
+                        setPlatformFilter(value);
+                        setVisibleCount(20);
+                      }}
+                    />
+                    {typeFilter === "post" ? (
+                      <ActivityFilterRow
+                        label="حالة المنشور"
+                        options={activityStatusOptions}
+                        value={statusFilter}
+                        onChange={(value) => {
+                          setStatusFilter(value);
+                          setVisibleCount(20);
+                        }}
+                      />
+                    ) : null}
+                  </>
+                ) : null}
+              </>
             ) : null}
           </Panel>
           {filteredActivities.length === 0 ? (
-            <EmptyState
-              icon="filter"
-              title="لا توجد نتائج"
-              body="جرّب تغيير نوع النشاط أو المنصة أو حالة المنشور."
-            />
+            <View style={{ gap: 10 }}>
+              <EmptyState
+                icon="filter"
+                title="لا توجد نتائج"
+                body="جرّب تغيير نوع النشاط أو المنصة أو حالة المنشور."
+              />
+              {hasActiveFilters ? (
+                <ActionButton
+                  label="عرض جميع الأنشطة"
+                  icon="refresh-cw"
+                  secondary
+                  onPress={() => {
+                    setTypeFilter("all");
+                    setPlatformFilter("all");
+                    setStatusFilter("all");
+                    setVisibleCount(20);
+                  }}
+                />
+              ) : null}
+            </View>
           ) : (
             <View style={styles.activitySection}>
               <View style={styles.activitySectionHeading}>

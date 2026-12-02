@@ -46,6 +46,7 @@ export async function buildWorkspaceExport(workspaceId: string) {
       id: workspaces.id,
       name: workspaces.name,
       businessType: workspaces.businessType,
+      country: workspaces.country,
       timezone: workspaces.timezone,
       createdAt: workspaces.createdAt,
     })
@@ -136,8 +137,18 @@ export async function buildWorkspaceExport(workspaceId: string) {
       .select()
       .from(menaMetaOrderIntakes)
       .where(eq(menaMetaOrderIntakes.workspaceId, workspaceId)),
+    // Masked: omit encryptedCustomerData ciphertext from the export payload.
     db
-      .select()
+      .select({
+        id: menaWhatsAppOrderIntakes.id,
+        status: menaWhatsAppOrderIntakes.status,
+        awaitingField: menaWhatsAppOrderIntakes.awaitingField,
+        productId: menaWhatsAppOrderIntakes.productId,
+        quantity: menaWhatsAppOrderIntakes.quantity,
+        draftOrderId: menaWhatsAppOrderIntakes.draftOrderId,
+        createdAt: menaWhatsAppOrderIntakes.createdAt,
+        updatedAt: menaWhatsAppOrderIntakes.updatedAt,
+      })
       .from(menaWhatsAppOrderIntakes)
       .where(eq(menaWhatsAppOrderIntakes.workspaceId, workspaceId)),
     db
@@ -168,12 +179,32 @@ export async function buildWorkspaceExport(workspaceId: string) {
       .select()
       .from(menaWhatsAppMessages)
       .where(eq(menaWhatsAppMessages.workspaceId, workspaceId)),
+    // Masked: omit internal server filesystem paths (storagePath / thumbnailPath).
     db
-      .select()
+      .select({
+        id: menaWhatsAppMessageMedia.id,
+        groupJid: menaWhatsAppMessageMedia.groupJid,
+        messageId: menaWhatsAppMessageMedia.messageId,
+        mediaIndex: menaWhatsAppMessageMedia.mediaIndex,
+        mediaType: menaWhatsAppMessageMedia.mediaType,
+        fileName: menaWhatsAppMessageMedia.fileName,
+        mimeType: menaWhatsAppMessageMedia.mimeType,
+        sizeBytes: menaWhatsAppMessageMedia.sizeBytes,
+        downloadStatus: menaWhatsAppMessageMedia.downloadStatus,
+        createdAt: menaWhatsAppMessageMedia.createdAt,
+      })
       .from(menaWhatsAppMessageMedia)
       .where(eq(menaWhatsAppMessageMedia.workspaceId, workspaceId)),
+    // Masked: omit AES-GCM ciphertexts (encryptedRemoteJid / encryptedTextBody).
     db
-      .select()
+      .select({
+        id: menaWhatsAppDirectMessages.id,
+        senderName: menaWhatsAppDirectMessages.senderName,
+        direction: menaWhatsAppDirectMessages.direction,
+        status: menaWhatsAppDirectMessages.status,
+        messageTimestamp: menaWhatsAppDirectMessages.messageTimestamp,
+        createdAt: menaWhatsAppDirectMessages.createdAt,
+      })
       .from(menaWhatsAppDirectMessages)
       .where(eq(menaWhatsAppDirectMessages.workspaceId, workspaceId)),
     db

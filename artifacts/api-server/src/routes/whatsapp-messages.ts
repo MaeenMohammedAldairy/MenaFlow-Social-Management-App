@@ -7,6 +7,7 @@ import path from "node:path";
 import {
   db,
   menaWhatsAppConnections,
+  menaWhatsAppGroupJids,
   menaWhatsAppGroups,
   menaWhatsAppGroupSelections,
   menaWhatsAppMessageMedia,
@@ -302,7 +303,7 @@ router.get(
         return;
       }
 
-      const [selection] = await db
+      let [selection] = await db
         .select()
         .from(menaWhatsAppGroupSelections)
         .where(
@@ -318,6 +319,83 @@ router.get(
         )
         .limit(1);
 
+      let selectedIdentity:
+        | { id: string; kind: string; name: string }
+        | undefined;
+
+      if (!selection) {
+        // Community selections expand to child announcement group JIDs in
+        // sync-status. Allow opening those child group JIDs when their own
+        // identity or parent community is selected.
+        const [jidRow] = await db
+          .select({ groupId: menaWhatsAppGroupJids.groupId })
+          .from(menaWhatsAppGroupJids)
+          .where(
+            and(
+              eq(menaWhatsAppGroupJids.workspaceId, workspaceId),
+              eq(menaWhatsAppGroupJids.instanceName, connection.instanceName),
+              eq(menaWhatsAppGroupJids.groupJid, groupJid),
+            ),
+          )
+          .limit(1);
+        if (jidRow) {
+          const [resolvedGroup] = await db
+            .select({
+              id: menaWhatsAppGroups.id,
+              kind: menaWhatsAppGroups.kind,
+              name: menaWhatsAppGroups.name,
+              parentGroupId: menaWhatsAppGroups.parentGroupId,
+            })
+            .from(menaWhatsAppGroups)
+            .where(
+              and(
+                eq(menaWhatsAppGroups.id, jidRow.groupId),
+                eq(menaWhatsAppGroups.workspaceId, workspaceId),
+                eq(menaWhatsAppGroups.instanceName, connection.instanceName),
+              ),
+            )
+            .limit(1);
+          if (resolvedGroup) {
+            const candidateSelectionGroupIds = [
+              resolvedGroup.id,
+              resolvedGroup.parentGroupId,
+            ].filter((id): id is string => Boolean(id));
+            const [parentOrDirectSelection] = await db
+              .select()
+              .from(menaWhatsAppGroupSelections)
+              .where(
+                and(
+                  eq(menaWhatsAppGroupSelections.workspaceId, workspaceId),
+                  eq(
+                    menaWhatsAppGroupSelections.instanceName,
+                    connection.instanceName,
+                  ),
+                  eq(menaWhatsAppGroupSelections.selected, true),
+                  inArray(
+                    menaWhatsAppGroupSelections.groupId,
+                    candidateSelectionGroupIds,
+                  ),
+                ),
+              )
+              .limit(1);
+            if (parentOrDirectSelection) {
+              selection = {
+                ...parentOrDirectSelection,
+                groupId: resolvedGroup.id,
+                groupJid,
+                groupName:
+                  resolvedGroup.name || parentOrDirectSelection.groupName,
+              };
+              selectedIdentity = {
+                id: resolvedGroup.id,
+                kind: resolvedGroup.kind,
+                name: resolvedGroup.name,
+              };
+            }
+          }
+        }
+      }
+
       if (!selection) {
         res
           .status(404)
@@ -330,21 +408,24 @@ router.get(
         });
         return;
       }
-      const [selectedIdentity] = await db
-        .select({
-          id: menaWhatsAppGroups.id,
-          kind: menaWhatsAppGroups.kind,
-          name: menaWhatsAppGroups.name,
-        })
-        .from(menaWhatsAppGroups)
-        .where(
-          and(
-            eq(menaWhatsAppGroups.id, selection.groupId),
-            eq(menaWhatsAppGroups.workspaceId, workspaceId),
-            eq(menaWhatsAppGroups.instanceName, connection.instanceName),
-          ),
-        )
-        .limit(1);
+      if (!selectedIdentity) {
+        const [lookedUpIdentity] = await db
+          .select({
+            id: menaWhatsAppGroups.id,
+            kind: menaWhatsAppGroups.kind,
+            name: menaWhatsAppGroups.name,
+          })
+          .from(menaWhatsAppGroups)
+          .where(
+            and(
+              eq(menaWhatsAppGroups.id, selection.groupId),
+              eq(menaWhatsAppGroups.workspaceId, workspaceId),
+              eq(menaWhatsAppGroups.instanceName, connection.instanceName),
+            ),
+          )
+          .limit(1);
+        selectedIdentity = lookedUpIdentity;
+      }
       if (!selectedIdentity) {
         res.status(409).json({ error: "هوية المجموعة غير متاحة لهذا الاتصال." });
         return;
@@ -428,10 +509,16 @@ router.get(
           .where(
             and(
               eq(whatsappProductExtractionJobs.workspaceId, workspaceId),
-              inArray(whatsappProductExtractionJobs.status, [
-                "failed",
-                "waiting_association",
-              ]),
+              or(
+                inArray(whatsappProductExtractionJobs.status, [
+                  "failed",
+                  "waiting_association",
+                ]),
+                and(
+                  eq(whatsappProductExtractionJobs.status, "pending"),
+                  eq(whatsappProductExtractionJobs.lastError, "PAUSED_AI_QUOTA"),
+                ),
+              ),
             ),
           );
         const attentionJobMessageIds = [
@@ -447,12 +534,14 @@ router.get(
                 inArray(menaWhatsAppMessages.mediaDownloadStatus, [
                   "failed",
                   "pending",
+                  "expired",
                 ]),
                 inArray(menaWhatsAppMessages.id, attentionJobMessageIds),
               )
             : inArray(menaWhatsAppMessages.mediaDownloadStatus, [
                 "failed",
                 "pending",
+                "expired",
               ]);
         if (issueMatch) messagePredicates.push(issueMatch);
       } else if (filter === "processed" || filter === "actionable") {

@@ -10,6 +10,7 @@ import {
   isWhatsAppHistoryFilterIgnored,
   isWhatsAppHistoryPageBeforeCursor,
   parseWhatsAppHistoryTimestamp,
+  resolveWhatsAppHistorySyncMode,
 } from "./whatsapp-history.ts";
 import { filterHistoryRecordsForGroup } from "./whatsapp-message-scope.ts";
 
@@ -189,4 +190,44 @@ test("detects Evolution deployments that ignore the remoteJid filter", () => {
   assert.equal(isWhatsAppHistoryFilterIgnored(5, 5), false);
   assert.equal(isWhatsAppHistoryFilterIgnored(5, 0), true);
   assert.equal(isWhatsAppHistoryFilterIgnored(5, 2), true);
+});
+
+test("runs bounded initial history import for brand-new groups even when includeHistory is false", () => {
+  assert.deepEqual(
+    resolveWhatsAppHistorySyncMode({
+      includeHistory: false,
+      persistedCursor: null,
+      historyLimit: 500,
+    }),
+    {
+      effectiveIncludeHistory: true,
+      historyCursor: undefined,
+      maxNewMessages: 500,
+    },
+  );
+  const cursor = new Date("2026-10-23T00:00:00.000Z");
+  assert.deepEqual(
+    resolveWhatsAppHistorySyncMode({
+      includeHistory: false,
+      persistedCursor: cursor,
+      historyLimit: 500,
+    }),
+    {
+      effectiveIncludeHistory: false,
+      historyCursor: cursor,
+      maxNewMessages: undefined,
+    },
+  );
+  assert.deepEqual(
+    resolveWhatsAppHistorySyncMode({
+      includeHistory: true,
+      persistedCursor: cursor,
+      historyLimit: 250,
+    }),
+    {
+      effectiveIncludeHistory: true,
+      historyCursor: undefined,
+      maxNewMessages: 250,
+    },
+  );
 });

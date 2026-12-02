@@ -141,6 +141,17 @@ function parseAvailability(value: string): ProductInput["availability"] | null {
   return null;
 }
 
+function normalizeCsvPrice(raw: string | undefined): string | null {
+  const trimmed = raw?.trim();
+  if (!trimmed) return null;
+  const ascii = trimmed
+    .replace(/[٠-٩]/g, (digit) => String("٠١٢٣٤٥٦٧٨٩".indexOf(digit)))
+    .replace(/[۰-۹]/g, (digit) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(digit)))
+    .replace(/٫/g, ".")
+    .replace(/[,٬\s]/g, "");
+  return ascii || null;
+}
+
 export function parseProductRows(content: string): ImportRow[] {
   const records = parseRecords(content);
   const headers = records[0]?.map(normalizedHeader);
@@ -163,7 +174,7 @@ export function parseProductRows(content: string): ImportRow[] {
     );
     const name = values.name ?? "";
     const sku = values.sku || null;
-    const price = values.price || null;
+    const price = normalizeCsvPrice(values.price);
     const currency = values.currency?.toUpperCase() || null;
     const availability = parseAvailability(values.availability ?? "");
     let error: string | undefined;

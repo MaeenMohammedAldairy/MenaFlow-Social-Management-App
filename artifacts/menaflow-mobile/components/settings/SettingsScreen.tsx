@@ -26,13 +26,17 @@ import {
   createWorkspaceDeletionRequest,
   getGetSubscriptionQueryKey,
   getWorkspaceDeletionRequest,
+  updateWorkspaceCurrent,
   useGetSubscription,
 } from "@workspace/api-client-react";
+import { CountryPickerModal } from "@/components/sources/CountryPickerModal";
+import type { CountryCode } from "libphonenumber-js";
 import {
   readAppearanceMode,
   saveAppearanceMode,
   type AppearanceMode,
 } from "@/lib/appearance";
+import { formatArabicNumber } from "@/lib/formatting";
 
 /**
  * Whether a deletion-request response describes a live request.
@@ -227,6 +231,48 @@ function SettingsContent({
   const [appearanceMode, setAppearanceMode] =
     useState<AppearanceMode>("system");
   const [appearancePickerVisible, setAppearancePickerVisible] = useState(false);
+  const [countryPickerOpen, setCountryPickerOpen] = useState(false);
+  const [savingCountry, setSavingCountry] = useState(false);
+  const [workspaceDataControlsOpen, setWorkspaceDataControlsOpen] =
+    useState(false);
+  const activeCountryName = React.useMemo(() => {
+    const code = activeWorkspace?.country?.trim().toUpperCase();
+    if (!code) return null;
+    try {
+      if (typeof Intl.DisplayNames === "function") {
+        return new Intl.DisplayNames(["ar"], { type: "region" }).of(code) ?? code;
+      }
+    } catch {
+      // Fallback to ISO code
+    }
+    return code;
+  }, [activeWorkspace?.country]);
+  const saveWorkspaceCountry = async (country: CountryCode) => {
+    if (savingCountry) return;
+    setSavingCountry(true);
+    try {
+      await updateWorkspaceCurrent({ country }, { timeoutMs: 15000 });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["workspace-list"] }),
+        queryClient.invalidateQueries({
+          queryKey: ["whatsapp-product-extractions"],
+        }),
+      ]);
+      showAppNotice({
+        title: "تم حفظ دولة المتجر",
+        message: "ستُستخدم العملة الافتراضية لهذه الدولة عند استخراج الأسعار تلقائيًا.",
+        tone: "success",
+      });
+    } catch {
+      showAppNotice({
+        title: "تعذر حفظ دولة المتجر",
+        message: "تحقق من اتصالك ثم حاول مرة أخرى.",
+        tone: "error",
+      });
+    } finally {
+      setSavingCountry(false);
+    }
+  };
   const subscriptionQuery = useGetSubscription({
     query: {
       queryKey: [...getGetSubscriptionQueryKey(), userId ?? "local"],
@@ -334,8 +380,7 @@ function SettingsContent({
       setDeletionRequestStatus("pending");
       showAppNotice({
         title: "تم تسجيل الطلب",
-        message:
-          "سُجل طلب حذف مساحة العمل. سيُنفَّذ الحذف النهائي للبيانات والوسائط بعد 30 يومًا.",
+        message: `سُجل طلب حذف مساحة العمل. سيُنفَّذ الحذف النهائي للبيانات والوسائط بعد ${formatArabicNumber(30)} يومًا.`,
         tone: "success",
       });
     } catch (error) {
@@ -351,8 +396,7 @@ function SettingsContent({
   };
   const confirmWorkspaceDeletionRequest = () => {
     if (!canRequestWorkspaceDeletion || submittingDeletionRequest) return;
-    const message =
-      "بعد 30 يومًا من تسجيل الطلب ستُحذف مساحة العمل نهائيًا: المنشورات والمنتجات والطلبات والمحادثات والوسائط وربط واتساب وفيسبوك. صدّر نسخة من بياناتك قبل الحذف.";
+    const message = `بعد ${formatArabicNumber(30)} يومًا من تسجيل الطلب ستُحذف مساحة العمل نهائيًا: المنشورات والمنتجات والطلبات والمحادثات والوسائط وربط واتساب وفيسبوك. صدّر نسخة من بياناتك قبل الحذف.`;
     Alert.alert("طلب حذف مساحة العمل", message, [
       { text: "إلغاء", style: "cancel" },
       {
@@ -385,7 +429,7 @@ function SettingsContent({
       <BrandHeader
         title="الإعدادات"
         subtitle="تحكم في تفضيلات مساحة عملك."
-        back={{ href: "/(tabs)/more", label: "العودة إلى المزيد" }}
+        back={{ href: "/(tabs)", label: "العودة إلى الرئيسية" }}
       />
       {onSignOut ? (
         <Panel style={styles.settingsPanel}>
@@ -492,95 +536,164 @@ function SettingsContent({
               })}
             </View>
           )}
-          {canRequestWorkspaceDeletion ? (
-            <View style={styles.deletionRequest}>
-              <Text
-                accessibilityRole={
-                  deletionRequestStatus === "error" ? "alert" : undefined
+          {activeWorkspace ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="تحديد دولة المتجر"
+              disabled={savingCountry}
+              onPress={() => setCountryPickerOpen(true)}
+              style={({ pressed }) => ({
+                opacity: savingCountry ? 0.6 : pressed ? 0.72 : 1,
+              })}
+            >
+              <SettingRow
+                icon="globe"
+                title="دولة المتجر"
+                subtitle={
+                  savingCountry
+                    ? "جارٍ حفظ الدولة…"
+                    : activeCountryName
+                      ? `${activeCountryName} · لتحديد عملة الأسعار تلقائيًا`
+                      : "غير محددة · اختر دولة لتحديد العملة تلقائيًا"
                 }
-                style={[
-                  styles.settingSubtitle,
-                  {
-                    color:
-                      deletionRequestStatus === "error"
-                        ? colors.destructive
-                        : colors.mutedForeground,
-                  },
-                ]}
+                busy={savingCountry}
+                showChevron
+                last={!canRequestWorkspaceDeletion}
+              />
+            </Pressable>
+          ) : null}
+          {canRequestWorkspaceDeletion ? (
+            <>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{
+                  expanded:
+                    workspaceDataControlsOpen ||
+                    deletionRequestStatus === "pending" ||
+                    deletionRequestStatus === "error",
+                }}
+                accessibilityLabel="إدارة بيانات مساحة العمل والحذف"
+                onPress={() =>
+                  setWorkspaceDataControlsOpen((open) => !open)
+                }
+                style={({ pressed }) => ({
+                  opacity: pressed ? 0.72 : 1,
+                })}
               >
-                {deletionRequestStatus === "pending"
-                  ? "طلب الحذف مسجّل. بعد 30 يومًا ستُحذف مساحة العمل وبياناتها ووسائطها نهائيًا."
-                  : deletionRequestStatus === "loading"
-                    ? "جارٍ التحقق من طلب الحذف السابق..."
-                    : deletionRequestStatus === "error"
-                      ? "تعذر التحقق من طلب سابق؛ يمكنك إعادة تسجيل الطلب بأمان."
-                      : "بعد 30 يومًا من تسجيل الطلب تُحذف البيانات والوسائط وربط القنوات نهائيًا."}
-              </Text>
-              {deletionRequestStatus !== "pending" ? (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityState={{
-                    disabled:
-                      submittingDeletionRequest ||
-                      deletionRequestStatus === "loading",
-                    busy: submittingDeletionRequest,
-                  }}
-                  disabled={
-                    submittingDeletionRequest ||
-                    deletionRequestStatus === "loading"
+                <SettingRow
+                  icon="shield"
+                  title="بيانات مساحة العمل والحذف"
+                  subtitle={
+                    deletionRequestStatus === "pending"
+                      ? "طلب الحذف مسجّل وقيد الانتظار"
+                      : "تصدير نسخة JSON أو إدارة حذف المساحة"
                   }
-                  onPress={confirmWorkspaceDeletionRequest}
-                  style={({ pressed }) => ({
-                    opacity:
-                      submittingDeletionRequest ||
-                      deletionRequestStatus === "loading"
+                  showChevron
+                  last={
+                    !(
+                      workspaceDataControlsOpen ||
+                      deletionRequestStatus === "pending" ||
+                      deletionRequestStatus === "error"
+                    )
+                  }
+                />
+              </Pressable>
+              {workspaceDataControlsOpen ||
+              deletionRequestStatus === "pending" ||
+              deletionRequestStatus === "error" ? (
+                <View style={styles.deletionRequest}>
+                  <Text
+                    accessibilityRole={
+                      deletionRequestStatus === "error" ? "alert" : undefined
+                    }
+                    style={[
+                      styles.settingSubtitle,
+                      {
+                        color:
+                          deletionRequestStatus === "error"
+                            ? colors.destructive
+                            : colors.mutedForeground,
+                      },
+                    ]}
+                  >
+                    {deletionRequestStatus === "pending"
+                      ? `طلب الحذف مسجّل. بعد ${formatArabicNumber(30)} يومًا ستُحذف مساحة العمل وبياناتها ووسائطها نهائيًا.`
+                      : deletionRequestStatus === "loading"
+                        ? "جارٍ التحقق من طلب الحذف السابق..."
+                        : deletionRequestStatus === "error"
+                          ? "تعذر التحقق من طلب سابق؛ يمكنك إعادة تسجيل الطلب بأمان."
+                          : `بعد ${formatArabicNumber(30)} يومًا من تسجيل الطلب تُحذف البيانات والوسائط وربط القنوات نهائيًا.`}
+                  </Text>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="تصدير نسخة JSON من بيانات مساحة العمل"
+                    accessibilityState={{
+                      disabled: exportingWorkspaceData,
+                      busy: exportingWorkspaceData,
+                    }}
+                    hitSlop={8}
+                    disabled={exportingWorkspaceData}
+                    onPress={() => void exportWorkspaceDataNow()}
+                    style={({ pressed }) => ({
+                      minHeight: 44,
+                      justifyContent: "center",
+                      opacity: exportingWorkspaceData
                         ? 0.55
                         : pressed
                           ? 0.72
                           : 1,
-                  })}
-                >
-                  <Text
-                    style={[
-                      styles.deletionRequestAction,
-                      { color: colors.destructive },
-                    ]}
+                    })}
                   >
-                    {submittingDeletionRequest
-                      ? "جارٍ تسجيل الطلب..."
-                      : "تسجيل طلب حذف مساحة العمل"}
-                  </Text>
-                </Pressable>
+                    <Text
+                      style={[
+                        styles.deletionRequestAction,
+                        { color: colors.primary },
+                      ]}
+                    >
+                      {exportingWorkspaceData
+                        ? "جارٍ تجهيز التصدير..."
+                        : "تصدير نسخة من بياناتي (JSON)"}
+                    </Text>
+                  </Pressable>
+                  {deletionRequestStatus !== "pending" ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityState={{
+                        disabled:
+                          submittingDeletionRequest ||
+                          deletionRequestStatus === "loading",
+                        busy: submittingDeletionRequest,
+                      }}
+                      disabled={
+                        submittingDeletionRequest ||
+                        deletionRequestStatus === "loading"
+                      }
+                      onPress={confirmWorkspaceDeletionRequest}
+                      style={({ pressed }) => ({
+                        opacity:
+                          submittingDeletionRequest ||
+                          deletionRequestStatus === "loading"
+                            ? 0.55
+                            : pressed
+                              ? 0.72
+                              : 1,
+                      })}
+                    >
+                      <Text
+                        style={[
+                          styles.deletionRequestAction,
+                          { color: colors.destructive },
+                        ]}
+                      >
+                        {submittingDeletionRequest
+                          ? "جارٍ تسجيل الطلب..."
+                          : "تسجيل طلب حذف مساحة العمل"}
+                      </Text>
+                    </Pressable>
+                  ) : null}
+                </View>
               ) : null}
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="تصدير نسخة JSON من بيانات مساحة العمل"
-                accessibilityState={{
-                  disabled: exportingWorkspaceData,
-                  busy: exportingWorkspaceData,
-                }}
-                disabled={exportingWorkspaceData}
-                onPress={() => void exportWorkspaceDataNow()}
-                style={({ pressed }) => ({
-                  opacity: exportingWorkspaceData
-                    ? 0.55
-                    : pressed
-                      ? 0.72
-                      : 1,
-                })}
-              >
-                <Text
-                  style={[
-                    styles.deletionRequestAction,
-                    { color: colors.primary },
-                  ]}
-                >
-                  {exportingWorkspaceData
-                    ? "جارٍ تجهيز التصدير..."
-                    : "تصدير نسخة من بياناتي (JSON)"}
-                </Text>
-              </Pressable>
-            </View>
+            </>
           ) : null}
         </Panel>
       ) : null}
@@ -656,7 +769,7 @@ function SettingsContent({
                     ]}
                   >
                     {subscription.status === "trialing"
-                      ? `فترة تجريبية · ${trialDaysLeft} يوم متبقٍ`
+                      ? `فترة تجريبية · ${formatArabicNumber(trialDaysLeft)} يوم متبقٍ`
                       : subscription.planId === "free"
                         ? "الخطة المجانية"
                         : subscription.status === "active"
@@ -918,6 +1031,15 @@ function SettingsContent({
       <Text style={[styles.version, { color: colors.mutedForeground }]}>
         MenaFlow · الإصدار 1.0
       </Text>
+      <CountryPickerModal
+        visible={countryPickerOpen}
+        selectedCountry={
+          ((activeWorkspace?.country?.trim().toUpperCase() || "YE") as CountryCode)
+        }
+        businessCountry
+        onSelectCountry={(country) => void saveWorkspaceCountry(country)}
+        onClose={() => setCountryPickerOpen(false)}
+      />
     </Page>
   );
 }

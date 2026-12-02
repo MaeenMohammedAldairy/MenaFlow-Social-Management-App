@@ -22,6 +22,7 @@ import {
   menaWhatsAppGroups,
   menaWhatsAppGroupJids,
   menaWhatsAppGroupSelections,
+  menaWhatsAppMessageMedia,
   menaWhatsAppMessages,
   menaWhatsAppSyncStates,
   products,
@@ -30,6 +31,11 @@ import {
 import { createHash, randomUUID } from "node:crypto";
 import { storeWhatsAppDirectMediaForMessage } from "./whatsapp-direct-media-store.ts";
 import { stripInlineMediaData } from "./whatsapp-direct-media.ts";
+import {
+  isEmptyWhatsAppAlbumContainer,
+  resolveInitialExtractionNextRunAt,
+  resolveProductBundleSettleMs,
+} from "./whatsapp-product-bundle-settle.ts";
 
 import {
   extractMediaItemsFromMessage,
@@ -38,10 +44,14 @@ import {
   hasWhatsAppAlbumAssociation,
   extractWhatsAppMediaGroupId,
   extractWhatsAppMediaGroupExpectedCount,
+  extractWhatsAppReplyToRemoteId,
   extractWhatsAppWebhookBatch,
+  extractWhatsAppWebhookMessageId,
+  getWhatsAppRecordRemoteJids,
   getWhatsAppWebhookGroupJidCandidates,
   hasWhatsAppMessageContent,
   isWhatsAppAlbumContainer,
+  isWhatsAppRevokeProtocolMessage,
   filterHistoryRecordsForGroup,
   isWhatsAppMessageWebhookEvent,
   normalizeWhatsAppWebhookEventName,
@@ -108,7 +118,12 @@ import {
   isWhatsAppHistoryCandidate,
   isWhatsAppHistoryFilterIgnored,
   parseWhatsAppHistoryTimestamp,
+  resolveWhatsAppHistorySyncMode,
 } from "../lib/whatsapp-history";
+import {
+  isExpiredWhatsAppMediaFailure,
+  MEDIA_UPSTREAM_EXPIRED_REASON,
+} from "../lib/whatsapp-media-expiry-policy";
 import {
   filterWhatsAppMediaItems,
   shouldSyncWhatsAppMessage,
@@ -149,6 +164,82 @@ export const MAX_WHATSAPP_HISTORY_IMPORT_LIMIT = 10_000;
 const whatsappAutoReplyLeaseMs = 60_000;
 
 const activeWhatsAppSyncCounts = new Map<string, number>();
+let whatsAppSyncShutdownRequested = false;
+
+/**
+ * Registers a set of sync state IDs as active in this process so
+ * `cancelStaleWhatsAppSyncs` will not cancel queued or in-flight groups from
+ * the same batch, and returns an idempotent release function.
+ */
+export function trackActiveWhatsAppSyncStates(
+  syncStateIds: readonly string[],
+): () => void {
+  const uniqueIds = [...new Set(syncStateIds.filter(Boolean))];
+  for (const id of uniqueIds) {
+    activeWhatsAppSyncCounts.set(id, (activeWhatsAppSyncCounts.get(id) ?? 0) + 1);
+  }
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    for (const id of uniqueIds) {
+      const remaining = (activeWhatsAppSyncCounts.get(id) ?? 1) - 1;
+      if (remaining <= 0) {
+        activeWhatsAppSyncCounts.delete(id);
+      } else {
+        activeWhatsAppSyncCounts.set(id, remaining);
+      }
+    }
+  };
+}
+
+/**
+ * Cooperatively stops in-process group history syncs on SIGTERM/SIGINT and
+ * marks any still-running rows owned by this process as `cancelled` so the
+ * merchant does not wait 10 minutes for stale-run cleanup after a restart.
+ */
+export async function cancelActiveWhatsAppSyncsOnShutdown(): Promise<void> {
+  whatsAppSyncShutdownRequested = true;
+  const activeIds = [...activeWhatsAppSyncCounts.keys()];
+  if (activeIds.length === 0) return;
+  const now = new Date();
+  try {
+    await db
+      .update(menaWhatsAppSyncStates)
+      .set({
+        status: "cancelled",
+        completedAt: now,
+        updatedAt: now,
+      })
+      .where(
+        and(
+          inArray(menaWhatsAppSyncStates.id, activeIds),
+          eq(menaWhatsAppSyncStates.status, "running"),
+        ),
+      );
+  } catch (error) {
+    logger.warn(
+      { err: error, activeCount: activeIds.length },
+      "Failed to cancel active WhatsApp sync states during shutdown",
+    );
+  }
+}
+
+export async function touchWhatsAppSyncStatesHeartbeat(
+  syncStateIds: readonly string[],
+): Promise<void> {
+  const uniqueIds = [...new Set(syncStateIds.filter(Boolean))];
+  if (uniqueIds.length === 0) return;
+  await db
+    .update(menaWhatsAppSyncStates)
+    .set({ updatedAt: new Date() })
+    .where(
+      and(
+        inArray(menaWhatsAppSyncStates.id, uniqueIds),
+        eq(menaWhatsAppSyncStates.status, "running"),
+      ),
+    );
+}
 
 function persistedWhatsAppCursor(value: unknown): Date | null {
   if (value === null || value === undefined) return null;
@@ -222,16 +313,10 @@ export async function ensureSyncState(
       failedCount: 0,
       startedAt: new Date(),
     })
-    .onConflictDoNothing({
-      target: [
-        menaWhatsAppSyncStates.workspaceId,
-        menaWhatsAppSyncStates.instanceName,
-        menaWhatsAppSyncStates.groupId,
-      ],
-    })
+    .onConflictDoNothing()
     .returning();
   if (created) return created;
-  const [existing] = await db
+  const [existingByGroupId] = await db
     .select()
     .from(menaWhatsAppSyncStates)
     .where(
@@ -242,8 +327,30 @@ export async function ensureSyncState(
       ),
     )
     .limit(1);
-  if (!existing) throw new Error("WHATSAPP_SYNC_STATE_CREATE_FAILED");
-  return existing;
+  if (existingByGroupId) return existingByGroupId;
+  const [existingByJid] = await db
+    .select()
+    .from(menaWhatsAppSyncStates)
+    .where(
+      and(
+        eq(menaWhatsAppSyncStates.workspaceId, connection.workspaceId),
+        eq(menaWhatsAppSyncStates.instanceName, instanceName),
+        eq(menaWhatsAppSyncStates.groupJid, groupJid),
+      ),
+    )
+    .limit(1);
+  if (existingByJid) {
+    if (existingByJid.groupId !== groupId) {
+      const [updated] = await db
+        .update(menaWhatsAppSyncStates)
+        .set({ groupId, updatedAt: new Date() })
+        .where(eq(menaWhatsAppSyncStates.id, existingByJid.id))
+        .returning();
+      if (updated) return updated;
+    }
+    return existingByJid;
+  }
+  throw new Error("WHATSAPP_SYNC_STATE_CREATE_FAILED");
 }
 
 async function isWhatsAppAutoSyncEnabled(
@@ -345,37 +452,33 @@ async function persistImportedMessage(
   groupJid: string,
   groupId: string,
   payload: Record<string, unknown>,
+  prefetchedConnection?: typeof menaWhatsAppConnections.$inferSelect,
 ): Promise<{
   imported: boolean;
   messageId?: string;
   relatedMessageIds?: string[];
   reason?: string;
 }> {
-  const [connection] = await db
-    .select()
-    .from(menaWhatsAppConnections)
-    .where(
-      and(
-        eq(menaWhatsAppConnections.workspaceId, workspaceId),
-        eq(menaWhatsAppConnections.instanceName, instanceName),
-      ),
-    )
-    .limit(1);
+  const connection =
+    prefetchedConnection ??
+    (
+      await db
+        .select()
+        .from(menaWhatsAppConnections)
+        .where(
+          and(
+            eq(menaWhatsAppConnections.workspaceId, workspaceId),
+            eq(menaWhatsAppConnections.instanceName, instanceName),
+          ),
+        )
+        .limit(1)
+    )[0];
   if (!connection)
     return { imported: false, reason: "WHATSAPP_CONNECTION_NOT_FOUND" };
   const ownerId = connection.ownerId;
   const key = asRecord(payload.key);
-  const payloadRemoteJid =
-    normalizeRemoteJid(key?.remoteJid) ??
-    normalizeRemoteJid(payload.remoteJid) ??
-    normalizeRemoteJid(asRecord(payload.message)?.remoteJid) ??
-    normalizeRemoteJid(asRecord(payload.data)?.remoteJid) ??
-    normalizeRemoteJid(asRecord(payload)?.chatJid);
-  const alternateRemoteJids = [
-    normalizeRemoteJid(key?.remoteJidAlt),
-    normalizeRemoteJid(payload.remoteJidAlt),
-    normalizeRemoteJid(asRecord(payload.message)?.remoteJidAlt),
-  ].filter((jid): jid is string => Boolean(jid));
+  const { primary: payloadRemoteJid, alternates: alternateRemoteJids } =
+    getWhatsAppRecordRemoteJids(payload);
 
   if (!payloadRemoteJid) {
     return { imported: false, reason: "GROUP_JID_MISSING" };
@@ -401,7 +504,7 @@ async function persistImportedMessage(
     return { imported: false, reason: "MESSAGE_ID_MISSING" };
 
   const message = nestedMessage ?? payload;
-  const textBody = extractWhatsAppTextFromMessage(
+  const extractedTextBody = extractWhatsAppTextFromMessage(
     message as Record<string, unknown> | null,
   );
   const extractedMediaItems = extractMediaItemsFromMessage(
@@ -412,19 +515,29 @@ async function persistImportedMessage(
     syncImagesEnabled: connection.syncImagesEnabled,
     syncVideosEnabled: connection.syncVideosEnabled,
   });
+  const albumAssociation = extractWhatsAppAlbumAssociation(payload);
+  const hasAlbumAssociation = hasWhatsAppAlbumAssociation(payload);
+  const mediaGroupMarker = extractWhatsAppMediaGroupId(payload);
+  const advertisedMediaCount = extractWhatsAppMediaGroupExpectedCount(payload);
+  const hasAlbumStructure = Boolean(
+    isWhatsAppAlbumContainer(message) ||
+      hasAlbumAssociation ||
+      mediaGroupMarker !== null ||
+      advertisedMediaCount !== null,
+  );
   if (
     !shouldSyncWhatsAppMessage(
       connection.syncMessagesEnabled,
-      Boolean(textBody),
+      Boolean(extractedTextBody),
       extractedMediaItems.length > 0,
       mediaItems.length,
+      hasAlbumStructure,
     )
   ) {
     return { imported: false, reason: "WHATSAPP_SYNC_TYPE_DISABLED" };
   }
+  const textBody = connection.syncMessagesEnabled ? extractedTextBody : null;
   const mediaDetails = mediaItems[0] ?? null;
-  const albumAssociation = extractWhatsAppAlbumAssociation(payload);
-  const hasAlbumAssociation = hasWhatsAppAlbumAssociation(payload);
   const missingAlbumParentKey = hasAlbumAssociation && !albumAssociation;
   const fromBusiness = key?.fromMe === true || payload.fromMe === true;
   let businessPhone: string | null = null;
@@ -456,7 +569,7 @@ async function persistImportedMessage(
           : textBody
             ? "text"
             : "unknown";
-  const messageTimestamp =
+  const explicitMessageTimestamp =
     [
       payload.timestamp,
       payload.messageTimestamp,
@@ -466,21 +579,20 @@ async function persistImportedMessage(
       message.t,
     ]
       .map(parseWhatsAppHistoryTimestamp)
-      .find((timestamp): timestamp is Date => timestamp !== null) ?? new Date();
-  const contextInfo = asRecord(payload.contextInfo);
+      .find((timestamp): timestamp is Date => timestamp !== null) ?? null;
+  const messageTimestamp = explicitMessageTimestamp ?? new Date();
 
-  const caption =
-    mediaItems.map((item) => item.caption).find((item) => Boolean(item)) ??
-    textBody ??
-    (typeof payload.caption === "string" ? payload.caption : null);
+  const caption = connection.syncMessagesEnabled
+    ? (mediaItems.map((item) => item.caption).find((item) => Boolean(item)) ??
+      textBody ??
+      (typeof payload.caption === "string" ? payload.caption : null))
+    : null;
   if (
     albumAssociation?.parentRemoteJid &&
     albumAssociation.parentRemoteJid !== groupJid
   ) {
     return { imported: false, reason: "ALBUM_PARENT_GROUP_MISMATCH" };
   }
-  const mediaGroupMarker = extractWhatsAppMediaGroupId(payload);
-  const advertisedMediaCount = extractWhatsAppMediaGroupExpectedCount(payload);
   const isProviderAlbumContainer =
     isWhatsAppAlbumContainer(message) ||
     (messageType.toLowerCase().includes("album") &&
@@ -583,18 +695,12 @@ async function persistImportedMessage(
         ? payload.source
         : "import",
     messageTimestamp,
-    replyToRemoteId:
-      typeof payload.replyTo === "string"
-        ? payload.replyTo
-        : typeof contextInfo?.stanzaId === "string"
-          ? contextInfo.stanzaId
-          : null,
+    replyToRemoteId: extractWhatsAppReplyToRemoteId(payload),
     updatedAt: new Date(),
   };
 
   let sourceSelected = false;
   const relatedMessageIds = new Set<string>();
-  const receivedAt = new Date();
   const savedMessage = await db.transaction(async (transaction) => {
     const [targetGroup] = await transaction
       .select({ parentGroupId: menaWhatsAppGroups.parentGroupId })
@@ -615,7 +721,10 @@ async function persistImportedMessage(
       targetGroup.parentGroupId,
     ].filter((id): id is string => Boolean(id));
     const selections = await transaction
-      .select({ id: menaWhatsAppGroupSelections.id })
+      .select({
+        id: menaWhatsAppGroupSelections.id,
+        productAutoExtract: menaWhatsAppGroupSelections.productAutoExtract,
+      })
       .from(menaWhatsAppGroupSelections)
       .where(
         and(
@@ -625,10 +734,12 @@ async function persistImportedMessage(
           inArray(menaWhatsAppGroupSelections.groupId, selectableGroupIds),
         ),
       )
-      .limit(1)
       .for("share");
     if (selections.length === 0) return null;
     sourceSelected = true;
+    const shouldAutoExtractProducts = selections.some(
+      (selection) => selection.productAutoExtract,
+    );
 
     let effectiveRow = row;
 
@@ -705,12 +816,23 @@ async function persistImportedMessage(
           ...whatsappAlbumUpsertValues(menaWhatsAppMessages, effectiveRow),
           mediaGroupIsAlbum: sql`${menaWhatsAppMessages.mediaGroupIsAlbum} OR ${effectiveRow.mediaGroupIsAlbum}`,
           mediaDownloadStatus: effectiveRow.mediaAvailable
-            ? sql`CASE WHEN ${menaWhatsAppMessages.mediaDownloadStatus} = 'stored' THEN 'stored' ELSE ${effectiveRow.mediaDownloadStatus} END`
+            ? sql`CASE
+                WHEN ${menaWhatsAppMessages.mediaDownloadStatus} = 'stored' THEN 'stored'
+                WHEN ${menaWhatsAppMessages.mediaDownloadStatus} = 'failed'
+                  AND ${menaWhatsAppMessages.mediaDownloadError} = ${MEDIA_UPSTREAM_EXPIRED_REASON}
+                  THEN 'failed'
+                ELSE ${effectiveRow.mediaDownloadStatus}
+              END`
             : effectiveRow.sourceMediaPayload !== null
               ? effectiveRow.mediaDownloadStatus
               : sql`${menaWhatsAppMessages.mediaDownloadStatus}`,
           mediaDownloadError: effectiveRow.mediaAvailable
-            ? effectiveRow.mediaDownloadError
+            ? sql`CASE
+                WHEN ${menaWhatsAppMessages.mediaDownloadStatus} = 'failed'
+                  AND ${menaWhatsAppMessages.mediaDownloadError} = ${MEDIA_UPSTREAM_EXPIRED_REASON}
+                  THEN ${menaWhatsAppMessages.mediaDownloadError}
+                ELSE ${effectiveRow.mediaDownloadError}
+              END`
             : effectiveRow.sourceMediaPayload !== null
               ? effectiveRow.mediaDownloadError
               : sql`${menaWhatsAppMessages.mediaDownloadError}`,
@@ -729,7 +851,9 @@ async function persistImportedMessage(
           providerRemoteJidAlt:
             effectiveRow.providerRemoteJidAlt ??
             sql`${menaWhatsAppMessages.providerRemoteJidAlt}`,
-          messageTimestamp: effectiveRow.messageTimestamp,
+          messageTimestamp:
+            explicitMessageTimestamp ??
+            sql`${menaWhatsAppMessages.messageTimestamp}`,
           replyToRemoteId:
             effectiveRow.replyToRemoteId ??
             sql`${menaWhatsAppMessages.replyToRemoteId}`,
@@ -740,7 +864,42 @@ async function persistImportedMessage(
         id: menaWhatsAppMessages.id,
         mediaGroupId: menaWhatsAppMessages.mediaGroupId,
         mediaGroupSource: menaWhatsAppMessages.mediaGroupSource,
+        mediaDownloadStatus: menaWhatsAppMessages.mediaDownloadStatus,
       });
+    if (
+      saved &&
+      effectiveRow.mediaAvailable &&
+      saved.mediaDownloadStatus === "pending"
+    ) {
+      // When a message with non-expired failed media is re-queued during a
+      // sync replay, reset its failed child media rows as well so the download
+      // worker actually retries them instead of immediately marking the parent
+      // message failed again.
+      await transaction
+        .update(menaWhatsAppMessageMedia)
+        .set({
+          downloadStatus: "pending",
+          downloadAttempts: 0,
+          failureReason: null,
+          lastError: null,
+          nextAttemptAt: null,
+          updatedAt: effectiveRow.updatedAt,
+        })
+        .where(
+          and(
+            eq(menaWhatsAppMessageMedia.workspaceId, workspaceId),
+            eq(menaWhatsAppMessageMedia.messageId, saved.id),
+            eq(menaWhatsAppMessageMedia.downloadStatus, "failed"),
+            or(
+              isNull(menaWhatsAppMessageMedia.failureReason),
+              ne(
+                menaWhatsAppMessageMedia.failureReason,
+                MEDIA_UPSTREAM_EXPIRED_REASON,
+              ),
+            ),
+          ),
+        );
+    }
     if (
       saved && effectiveRow.mediaGroupId && saved.mediaGroupId !== effectiveRow.mediaGroupId &&
       isConfirmedWhatsAppMediaGroupSource(saved.mediaGroupSource)
@@ -783,32 +942,48 @@ async function persistImportedMessage(
         relatedMessageIds.add(parent.id);
       }
     }
-    if (saved && effectiveRow.messageStatus === "received") {
-      const extractionMessageIds = new Set([saved.id, ...relatedMessageIds]);
-      const now = new Date();
-      await transaction
-        .insert(whatsappProductExtractionJobs)
-        .values([...extractionMessageIds].map((messageId) => {
-          const jobId = createHash("sha256")
-            .update(`whatsapp-product:${workspaceId}:${messageId}`)
-            .digest("hex");
-          return {
+    if (
+      saved &&
+      effectiveRow.messageStatus === "received" &&
+      shouldAutoExtractProducts &&
+      !isEmptyWhatsAppAlbumContainer(effectiveRow)
+    ) {
+      const hasText = Boolean(
+        effectiveRow.textBody?.trim() || effectiveRow.caption?.trim(),
+      );
+      const hasMedia = Boolean(effectiveRow.mediaAvailable);
+      if (hasText || hasMedia) {
+        const now = new Date();
+        const nextRunAt = resolveInitialExtractionNextRunAt({
+          intent: "automatic",
+          now,
+          messageTimestamp: effectiveRow.messageTimestamp,
+          hasText,
+          mediaAvailable: hasMedia,
+          settleMs: resolveProductBundleSettleMs(),
+        });
+        const jobId = createHash("sha256")
+          .update(`whatsapp-product:${workspaceId}:${saved.id}`)
+          .digest("hex");
+        await transaction
+          .insert(whatsappProductExtractionJobs)
+          .values({
             id: jobId,
             ownerId,
             workspaceId,
-            messageId,
+            messageId: saved.id,
             // The same deterministic identity the requeue path already writes,
             // so a replayed delivery is a no-op instead of a second job.
             idempotencyKey: jobId,
             status: "pending" as const,
             stage: "received" as const,
             attempts: 0,
-            nextRunAt: now,
+            nextRunAt,
             createdAt: now,
             updatedAt: now,
-          };
-        }))
-        .onConflictDoNothing();
+          })
+          .onConflictDoNothing();
+      }
     }
     return saved ?? null;
   });
@@ -827,12 +1002,35 @@ async function persistImportedMessage(
 // remoteJid filter (50 pages × 100 records per sync run per group).
 const WHATSAPP_HISTORY_SCAN_PAGE_CAP = 50;
 
+/**
+ * Per-batch shared page cache used when the upstream Evolution instance
+ * ignores the remoteJid filter. Because an unfiltered scan returns records
+ * from every chat in the same order regardless of which group was queried,
+ * sharing those pages across groups in a sync batch avoids N×50 duplicate
+ * Evolution requests.
+ */
+export type WhatsAppHistorySharedScanCache = {
+  filterIgnored: boolean;
+  pagePromises: Map<number, Promise<unknown[]>>;
+};
+
+export function createWhatsAppHistorySharedScanCache(): WhatsAppHistorySharedScanCache {
+  return {
+    filterIgnored: false,
+    pagePromises: new Map(),
+  };
+}
+
 /** Cooperative controls for a history scan: a liveness beat and a stop check. */
 type WhatsAppHistoryFetchControls = {
   /** Called after every page; the caller uses it to prove the run is alive. */
   onPage?: (info: { page: number; recordCount: number }) => void | Promise<void>;
   /** Returning false stops the scan and keeps whatever was collected. */
   shouldContinue?: () => boolean;
+  /** Optional predicate so non-importable records do not consume `maxNewMessages`. */
+  isRecordImportable?: (record: unknown) => boolean;
+  /** Optional shared cache across groups in the same sync batch. */
+  sharedScanCache?: WhatsAppHistorySharedScanCache;
 };
 
 async function fetchHistoryForGroup(
@@ -843,21 +1041,31 @@ async function fetchHistoryForGroup(
   maxNewMessages?: number,
   fullyPersistedMessageIds: ReadonlySet<string> = new Set(),
   controls: WhatsAppHistoryFetchControls = {},
-): Promise<{ records: unknown[]; budgetReached: boolean }> {
+): Promise<{
+  records: unknown[];
+  budgetReached: boolean;
+  scanCapReached: boolean;
+}> {
   const matchingRecords = new Map<string, unknown>();
   let budgetReached = false;
+  let scanCapReached = false;
   let receivedRecordCount = 0;
   let newMessageCount = 0;
+  const sharedScanCache = controls.sharedScanCache;
   // When the upstream Evolution deployment ignores the remoteJid filter it
   // returns other chats' messages; the per-record group filter below still
   // keeps only this group's records (checking both JID fields), so one
   // bounded scan replaces both filtered passes. The scan briefly holds
   // unrelated chats of the same merchant in memory — unavoidable while the
   // upstream filter is broken, hence the page cap.
-  let filterIgnored = false;
+  let filterIgnored = Boolean(sharedScanCache?.filterIgnored);
   let scannedPages = 0;
-  for (const jidField of ["remoteJid", "remoteJidAlt"] as const) {
-    if (filterIgnored || budgetReached) break;
+  const jidFields = filterIgnored
+    ? (["remoteJid"] as const)
+    : (["remoteJid", "remoteJidAlt"] as const);
+  for (const jidField of jidFields) {
+    if (budgetReached) break;
+    if (filterIgnored && jidField !== "remoteJid") break;
     if (
       maxNewMessages !== undefined &&
       newMessageCount >= maxNewMessages
@@ -865,6 +1073,7 @@ async function fetchHistoryForGroup(
       break;
     }
     const seenPageRecordIds = new Set<string>();
+    const passPages = new Map<number, unknown[]>();
     for (let page = 1; page <= 1000; page += 1) {
       // Checked before the request, not after: a run that is out of budget must
       // not start another 30-second page fetch. What was already collected is
@@ -873,19 +1082,54 @@ async function fetchHistoryForGroup(
         budgetReached = true;
         break;
       }
-      const response = await evolutionRequest(
-        `chat/findMessages/${encodeURIComponent(instanceName)}`,
-        {
-          method: "POST",
-          body: JSON.stringify(
-            buildWhatsAppHistoryQuery(groupJid, pageSize, jidField, page),
-          ),
-        },
-        30_000,
-      );
-      const records = extractWhatsAppHistoryRecords(response);
-      if (!records) {
-        throw new Error("EVOLUTION_HISTORY_INVALID_RESPONSE");
+      let records: unknown[];
+      if (filterIgnored && sharedScanCache) {
+        let pagePromise = sharedScanCache.pagePromises.get(page);
+        if (!pagePromise) {
+          pagePromise = (async () => {
+            const response = await evolutionRequest(
+              `chat/findMessages/${encodeURIComponent(instanceName)}`,
+              {
+                method: "POST",
+                body: JSON.stringify(
+                  buildWhatsAppHistoryQuery(groupJid, pageSize, "remoteJid", page),
+                ),
+              },
+              30_000,
+            );
+            const extracted = extractWhatsAppHistoryRecords(response);
+            if (!extracted) {
+              throw new Error("EVOLUTION_HISTORY_INVALID_RESPONSE");
+            }
+            return extracted;
+          })();
+          sharedScanCache.pagePromises.set(page, pagePromise);
+        }
+        try {
+          records = await pagePromise;
+        } catch (error) {
+          if (sharedScanCache.pagePromises.get(page) === pagePromise) {
+            sharedScanCache.pagePromises.delete(page);
+          }
+          throw error;
+        }
+      } else {
+        const response = await evolutionRequest(
+          `chat/findMessages/${encodeURIComponent(instanceName)}`,
+          {
+            method: "POST",
+            body: JSON.stringify(
+              buildWhatsAppHistoryQuery(groupJid, pageSize, jidField, page),
+            ),
+          },
+          30_000,
+        );
+        const extracted = extractWhatsAppHistoryRecords(response);
+        if (!extracted) {
+          throw new Error("EVOLUTION_HISTORY_INVALID_RESPONSE");
+        }
+        records = extracted;
+        passPages.set(page, records);
       }
       receivedRecordCount += records.length;
       if (controls.onPage) {
@@ -913,12 +1157,23 @@ async function fetchHistoryForGroup(
       const matching = filterHistoryRecordsForGroup(records, groupJid);
       if (
         !filterIgnored &&
-        page === 1 &&
         isWhatsAppHistoryFilterIgnored(records.length, matching.length)
       ) {
         filterIgnored = true;
+        scannedPages = page - 1;
+        if (sharedScanCache) {
+          sharedScanCache.filterIgnored = true;
+          for (const [cachedPage, cachedRecords] of passPages.entries()) {
+            if (!sharedScanCache.pagePromises.has(cachedPage)) {
+              sharedScanCache.pagePromises.set(
+                cachedPage,
+                Promise.resolve(cachedRecords),
+              );
+            }
+          }
+        }
         logger.warn(
-          { instanceName, groupJid },
+          { instanceName, groupJid, detectedOnPage: page },
           "WHATSAPP_HISTORY_FILTER_IGNORED_FALLING_BACK_TO_SCAN",
         );
       }
@@ -932,6 +1187,7 @@ async function fetchHistoryForGroup(
         beforeCursor !== undefined &&
         isWhatsAppHistoryPageBeforeCursor(records, beforeCursor);
       if (scanPageCapReached) {
+        scanCapReached = true;
         logger.warn(
           { instanceName, groupJid, scannedPages },
           "WHATSAPP_HISTORY_SCAN_PAGE_CAP_REACHED",
@@ -953,10 +1209,11 @@ async function fetchHistoryForGroup(
             : JSON.stringify(record);
         const isNewRecord = !matchingRecords.has(recordId);
         matchingRecords.set(recordId, record);
-        if (isNewRecord && isWhatsAppHistoryCandidate(
-          record,
-          fullyPersistedMessageIds,
-        )) {
+        if (
+          isNewRecord &&
+          isWhatsAppHistoryCandidate(record, fullyPersistedMessageIds) &&
+          (!controls.isRecordImportable || controls.isRecordImportable(record))
+        ) {
           newMessageCount += 1;
         }
         if (
@@ -998,7 +1255,11 @@ async function fetchHistoryForGroup(
       "WHATSAPP_HISTORY_RUN_BUDGET_REACHED",
     );
   }
-  return { records: [...matchingRecords.values()], budgetReached };
+  return {
+    records: [...matchingRecords.values()],
+    budgetReached,
+    scanCapReached,
+  };
 }
 
 export async function syncGroupHistory(
@@ -1010,6 +1271,9 @@ export async function syncGroupHistory(
   includeHistory = true,
   respectAutoSync = false,
   historyLimit = DEFAULT_WHATSAPP_HISTORY_IMPORT_LIMIT,
+  options: {
+    sharedScanCache?: WhatsAppHistorySharedScanCache;
+  } = {},
 ): Promise<{
   imported: number;
   skipped: number;
@@ -1017,7 +1281,7 @@ export async function syncGroupHistory(
   status: string;
 }> {
   const [connection] = await db
-    .select({ ownerId: menaWhatsAppConnections.ownerId })
+    .select()
     .from(menaWhatsAppConnections)
     .where(
       and(
@@ -1029,7 +1293,6 @@ export async function syncGroupHistory(
   if (!connection) {
     return { imported: 0, skipped: 0, failed: 0, status: "cancelled" };
   }
-  const ownerId = connection.ownerId;
   const syncState = await ensureSyncState(
     workspaceId,
     instanceName,
@@ -1053,12 +1316,19 @@ export async function syncGroupHistory(
   );
   const persistedCursor =
     latestMessageCursor ?? persistedWhatsAppCursor(syncState.lastCursor);
-  const syncStartedAt = persistedCursor ?? new Date();
-  const historyCursor = includeHistory ? undefined : syncStartedAt;
+  const syncMode = resolveWhatsAppHistorySyncMode({
+    includeHistory,
+    persistedCursor,
+    historyLimit,
+  });
+  const effectiveIncludeHistory = syncMode.effectiveIncludeHistory;
+  const historyCursor = syncMode.historyCursor;
   const existingMessages = await db
     .select({
       remoteMessageId: menaWhatsAppMessages.remoteMessageId,
       mediaDownloadStatus: menaWhatsAppMessages.mediaDownloadStatus,
+      mediaDownloadError: menaWhatsAppMessages.mediaDownloadError,
+      messageTimestamp: menaWhatsAppMessages.messageTimestamp,
     })
     .from(menaWhatsAppMessages)
     .where(
@@ -1066,23 +1336,42 @@ export async function syncGroupHistory(
         eq(menaWhatsAppMessages.workspaceId, workspaceId),
         eq(menaWhatsAppMessages.instanceName, instanceName),
         eq(menaWhatsAppMessages.groupId, groupId),
-        ...(includeHistory
+        ...(effectiveIncludeHistory || !historyCursor
           ? []
           : [
               or(
-                gte(menaWhatsAppMessages.messageTimestamp, syncStartedAt),
+                gte(menaWhatsAppMessages.messageTimestamp, historyCursor),
                 isNull(menaWhatsAppMessages.messageTimestamp),
               ),
             ]),
       ),
     );
+  const nowForExpiryCheck = new Date();
   const fullyPersistedMessageIds = new Set(
     existingMessages
-      .filter(
-        (message) =>
+      .filter((message) => {
+        if (
           message.mediaDownloadStatus !== "pending" &&
-          message.mediaDownloadStatus !== "failed",
-      )
+          message.mediaDownloadStatus !== "failed"
+        ) {
+          return true;
+        }
+        // Permanently expired upstream media cannot be recovered by re-importing
+        // the message; treat it as settled so subsequent sync runs do not waste
+        // historyLimit slots or churn download queues on dead media.
+        if (
+          message.mediaDownloadStatus === "failed" &&
+          isExpiredWhatsAppMediaFailure({
+            downloadStatus: message.mediaDownloadStatus,
+            failureReason: message.mediaDownloadError,
+            messageTimestamp: message.messageTimestamp,
+            now: nowForExpiryCheck,
+          })
+        ) {
+          return true;
+        }
+        return false;
+      })
       .map((message) => message.remoteMessageId),
   );
   activeWhatsAppSyncCounts.set(
@@ -1094,6 +1383,7 @@ export async function syncGroupHistory(
   const runDeadline = createRunDeadline(resolveSyncRunBudgetMs());
   const heartbeat = createHeartbeat(resolveSyncHeartbeatMs());
   let historyBudgetReached = false;
+  let historyScanCapReached = false;
   let fetchedHistoryCount = 0;
   let alreadyPersistedCount = 0;
   const logSyncResult = (fetchedCount: number) => {
@@ -1109,6 +1399,7 @@ export async function syncGroupHistory(
         skippedCount: stats.skipped,
         failedCount: stats.failed,
         historyBudgetReached,
+        historyScanCapReached,
         durationMs: Date.now() - runStartedAt,
       },
       "WhatsApp historical sync completed",
@@ -1128,6 +1419,32 @@ export async function syncGroupHistory(
     });
     return true;
   };
+  const isRecordImportable = (record: unknown): boolean => {
+    const envelope = asRecord(record);
+    if (!envelope) return false;
+    const message = asRecord(envelope.message) ?? envelope;
+    if (isWhatsAppRevokeProtocolMessage(message)) return false;
+    const textBody = extractWhatsAppTextFromMessage(message);
+    const extractedMedia = extractMediaItemsFromMessage(message);
+    const filteredMedia = filterWhatsAppMediaItems(extractedMedia, {
+      syncMessagesEnabled: connection.syncMessagesEnabled,
+      syncImagesEnabled: connection.syncImagesEnabled,
+      syncVideosEnabled: connection.syncVideosEnabled,
+    });
+    const hasAlbumStructure = Boolean(
+      isWhatsAppAlbumContainer(message) ||
+        hasWhatsAppAlbumAssociation(envelope) ||
+        extractWhatsAppMediaGroupId(envelope) !== null ||
+        extractWhatsAppMediaGroupExpectedCount(envelope) !== null,
+    );
+    return shouldSyncWhatsAppMessage(
+      connection.syncMessagesEnabled,
+      Boolean(textBody),
+      extractedMedia.length > 0,
+      filteredMedia.length,
+      hasAlbumStructure,
+    );
+  };
 
   try {
     await updateSyncState(workspaceId, instanceName, groupJid, groupId, {
@@ -1137,16 +1454,27 @@ export async function syncGroupHistory(
     });
 
     if (await cancelIfAutoSyncDisabled()) return stats;
+    if (whatsAppSyncShutdownRequested) {
+      stats.status = "cancelled";
+      await updateSyncState(workspaceId, instanceName, groupJid, groupId, {
+        status: "cancelled",
+        completedAt: new Date(),
+      });
+      return stats;
+    }
 
     const history = await fetchHistoryForGroup(
       instanceName,
       groupJid,
       100,
       historyCursor,
-      includeHistory ? historyLimit : undefined,
+      syncMode.maxNewMessages,
       fullyPersistedMessageIds,
       {
-        shouldContinue: () => !runDeadline.expired(),
+        shouldContinue: () =>
+          !runDeadline.expired() && !whatsAppSyncShutdownRequested,
+        isRecordImportable,
+        sharedScanCache: options.sharedScanCache,
         // The fetch phase can run for minutes without touching the database,
         // and stale-run cancellation in another process only looks at
         // updated_at. Beating once per interval keeps a live run alive without
@@ -1162,9 +1490,10 @@ export async function syncGroupHistory(
     );
     let messages = history.records;
     historyBudgetReached = history.budgetReached;
+    historyScanCapReached = history.scanCapReached;
     fetchedHistoryCount = messages.length;
-    if (!includeHistory) {
-      messages = filterWhatsAppHistoryFrom(messages, syncStartedAt);
+    if (!effectiveIncludeHistory && historyCursor) {
+      messages = filterWhatsAppHistoryFrom(messages, historyCursor);
     }
     const candidateMessageCount = messages.length;
     messages = messages.filter((message) => {
@@ -1173,12 +1502,21 @@ export async function syncGroupHistory(
     });
     alreadyPersistedCount = candidateMessageCount - messages.length;
     if (await cancelIfAutoSyncDisabled()) return stats;
+    if (whatsAppSyncShutdownRequested) {
+      stats.status = "cancelled";
+      await updateSyncState(workspaceId, instanceName, groupJid, groupId, {
+        status: "cancelled",
+        completedAt: new Date(),
+      });
+      return stats;
+    }
     if (messages.length === 0) {
-      stats.status = historyBudgetReached
-        ? "partial"
-        : includeHistory && fetchedHistoryCount === 0
-          ? "empty"
-          : "complete";
+      stats.status =
+        historyBudgetReached || historyScanCapReached
+          ? "partial"
+          : effectiveIncludeHistory && fetchedHistoryCount === 0
+            ? "empty"
+            : "complete";
       await updateSyncState(workspaceId, instanceName, groupJid, groupId, {
         status: stats.status,
         lastSyncedAt: new Date(),
@@ -1190,7 +1528,9 @@ export async function syncGroupHistory(
             ? "EVOLUTION_HISTORY_EMPTY"
             : historyBudgetReached
               ? "WHATSAPP_HISTORY_RUN_BUDGET_REACHED"
-              : null,
+              : historyScanCapReached
+                ? "WHATSAPP_HISTORY_SCAN_CAP_REACHED"
+                : null,
         completedAt: new Date(),
       });
       logSyncResult(fetchedHistoryCount);
@@ -1202,6 +1542,28 @@ export async function syncGroupHistory(
     let latestMessageId = syncState.lastMessageId;
     for (const [index, message] of messages.entries()) {
       if (await cancelIfAutoSyncDisabled()) return stats;
+      if (whatsAppSyncShutdownRequested) {
+        stats.status = "cancelled";
+        const shutdownCursorUpdates = latestCursor
+          ? {
+              lastCursor: latestCursor.toISOString(),
+              lastMessageId: latestMessageId,
+            }
+          : {};
+        await updateSyncState(workspaceId, instanceName, groupJid, groupId, {
+          status: "cancelled",
+          ...shutdownCursorUpdates,
+          importedCount: stats.imported,
+          skippedCount: stats.skipped,
+          failedCount: stats.failed,
+          completedAt: new Date(),
+        });
+        return stats;
+      }
+      if (runDeadline.expired()) {
+        historyBudgetReached = true;
+        break;
+      }
       const candidate = asRecord(message);
       if (!candidate) {
         stats.skipped += 1;
@@ -1214,6 +1576,7 @@ export async function syncGroupHistory(
             groupJid,
             groupId,
             candidate,
+            connection,
           );
           if (result.imported) {
             stats.imported += 1;
@@ -1290,6 +1653,7 @@ export async function syncGroupHistory(
     const status =
       stats.failed > 0 ||
       historyBudgetReached ||
+      historyScanCapReached ||
       (stats.imported === 0 && stats.skipped > 0)
         ? "partial"
         : "complete";
@@ -1313,9 +1677,11 @@ export async function syncGroupHistory(
             // Not a fault: the run stopped on its budget and the next sync
             // continues from the cursor this one advanced.
             ? "WHATSAPP_HISTORY_RUN_BUDGET_REACHED"
-            : stats.imported === 0 && stats.skipped > 0
-              ? "EVOLUTION_HISTORY_MESSAGES_SKIPPED"
-              : null,
+            : historyScanCapReached
+              ? "WHATSAPP_HISTORY_SCAN_CAP_REACHED"
+              : stats.imported === 0 && stats.skipped > 0
+                ? "EVOLUTION_HISTORY_MESSAGES_SKIPPED"
+                : null,
       completedAt: new Date(),
     });
     stats.status = status;
@@ -2497,7 +2863,21 @@ export async function processAcceptedWhatsAppWebhookEvent(body: unknown): Promis
     .limit(1);
   if (!selectedGroup) return;
 
-  if (eventName === "MESSAGES_DELETE" || eventPayload?.status === "deleted") {
+  const messageCandidate = asRecord(eventPayload.message) ?? eventPayload;
+  const isRevoke = isWhatsAppRevokeProtocolMessage(
+    messageCandidate ?? eventPayload,
+  );
+  if (
+    eventName === "MESSAGES_DELETE" ||
+    eventPayload?.status === "deleted" ||
+    isRevoke
+  ) {
+    const deleteMessageId = extractWhatsAppWebhookMessageId(
+      eventKey,
+      eventPayload,
+      messageCandidate,
+    );
+    if (!deleteMessageId) return;
     await db
       .update(menaWhatsAppMessages)
       .set({ messageStatus: "deleted", updatedAt: new Date() })
@@ -2506,10 +2886,7 @@ export async function processAcceptedWhatsAppWebhookEvent(body: unknown): Promis
           eq(menaWhatsAppMessages.workspaceId, connection.workspaceId),
           eq(menaWhatsAppMessages.instanceName, instanceName),
           eq(menaWhatsAppMessages.groupId, groupIdentity.groupId),
-          eq(
-            menaWhatsAppMessages.remoteMessageId,
-            String(eventPayload?.id ?? eventKey?.id ?? ""),
-          ),
+          eq(menaWhatsAppMessages.remoteMessageId, deleteMessageId),
         ),
       );
     return;
@@ -2522,7 +2899,6 @@ export async function processAcceptedWhatsAppWebhookEvent(body: unknown): Promis
   )
     return;
 
-  const messageCandidate = asRecord(eventPayload.message) ?? eventPayload;
   if (!messageCandidate) return;
   const candidateRecord = asRecord(messageCandidate) ?? {};
   if (
@@ -2530,6 +2906,11 @@ export async function processAcceptedWhatsAppWebhookEvent(body: unknown): Promis
     !hasWhatsAppMessageContent(candidateRecord)
   )
     return;
+  const resolvedWebhookMessageId = extractWhatsAppWebhookMessageId(
+    eventKey,
+    eventPayload,
+    candidateRecord,
+  );
   const persisted = await persistImportedMessage(
     connection.workspaceId,
     instanceName,
@@ -2542,11 +2923,12 @@ export async function processAcceptedWhatsAppWebhookEvent(body: unknown): Promis
       source: "webhook",
       key: {
         ...eventKey,
-        id: candidateRecord.id ?? eventPayload.id ?? eventKey?.id,
+        id: resolvedWebhookMessageId ?? eventKey?.id,
         remoteJid: eventKey?.remoteJid ?? groupIdentity.groupJid,
       },
-      messageStatus: eventName === "MESSAGES_UPDATE" ? "updated" : "received",
+      messageStatus: "received",
     },
+    connection,
   );
 
   if (!persisted.imported) {

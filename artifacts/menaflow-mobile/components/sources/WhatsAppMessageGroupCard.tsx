@@ -109,6 +109,13 @@ export function WhatsAppMessageGroupCard({
     group.messages.some(
       (message) => message.extractionJobOutcome === "needs_text",
     );
+  const quotaPaused =
+    !jobStatus &&
+    group.messages.some(
+      (message) =>
+        (message.extractionJobOutcome as string | null | undefined) ===
+        "quota_paused",
+    );
 
   // Build ordered tappable media list for the multi-media lightbox
   const lightboxItems = useMemo<LightboxMediaItem[]>(
@@ -227,6 +234,7 @@ export function WhatsAppMessageGroupCard({
   } | null = (() => {
     if (group.mediaFailed) return { label: "تعذر تحميل وسيط", tone: "red" };
     if (jobStatus === "failed") return { label: "فشل التحليل", tone: "red" };
+    if (quotaPaused) return { label: "متوقّف للحصة", tone: "amber" };
     if (jobStatus === "processing" || jobStatus === "pending") {
       return { label: "جارٍ التحليل", tone: "blue" };
     }
@@ -824,6 +832,23 @@ export function WhatsAppMessageGroupCard({
                         </View>
                       ),
                     )}
+                    {suggestion.candidateMedia.length > 4 ? (
+                      <View
+                        style={[
+                          styles.candidateThumbPlaceholder,
+                          { backgroundColor: colors.card },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.associationDesc,
+                            { color: colors.primary, fontWeight: "700" },
+                          ]}
+                        >
+                          +{formatArabicNumber(suggestion.candidateMedia.length - 4)}
+                        </Text>
+                      </View>
+                    ) : null}
                   </View>
                 ) : suggestion.candidateText ? (
                   <Text
@@ -918,8 +943,12 @@ export function WhatsAppMessageGroupCard({
         </View>
       ) : null}
 
-      {/* Needs-Text Warning */}
-      {needsText ? (
+      {/* Needs-Text / Quota-Paused Warning */}
+      {quotaPaused ? (
+        <Text style={[styles.hintText, { color: colors.warning }]}>
+          توقّف التحليل مؤقتًا لانتهاء حصة الذكاء الاصطناعي لهذا الشهر، ويُستأنف تلقائيًا.
+        </Text>
+      ) : needsText ? (
         <Text style={[styles.hintText, { color: colors.warning }]}>
           لم يُعثر على وصف واضح أو صورة مقروءة. راجع الصورة أو أعد المحاولة بعد التحقق من تفعيل قراءة الصور.
         </Text>
@@ -939,7 +968,7 @@ export function WhatsAppMessageGroupCard({
                   : "جارٍ تحليل الرسالة لاستخراج المنتج…"}
               </Text>
             </View>
-          ) : group.postId ? (
+          ) : group.postId || (coverage === "current" && Boolean(onOpenLinkedProducts)) ? (
             <View style={styles.linkedFooterRow}>
               <Pressable
                 accessibilityRole="button"
@@ -965,7 +994,7 @@ export function WhatsAppMessageGroupCard({
                     { color: colors.accentForeground },
                   ]}
                 >
-                  عرض في المنتجات
+                  {group.postId ? "عرض في المنتجات" : "عرض في المراجعة"}
                 </Text>
               </Pressable>
 

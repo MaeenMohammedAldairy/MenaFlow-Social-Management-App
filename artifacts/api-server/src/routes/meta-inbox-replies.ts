@@ -108,7 +108,7 @@ async function markAutomaticReplyUnknown(
 
 function metaPermissionError(integration: MetaIntegration, permission: string) {
   return {
-    error: "أعد ربط حساب Meta ومنح الصلاحية المطلوبة قبل المتابعة.",
+    error: "أعد ربط حساب ميتا ومنح الصلاحية المطلوبة قبل المتابعة.",
     code: "META_PERMISSION_REQUIRED",
     integration,
     missingPermissions: [permission],
@@ -167,7 +167,7 @@ router.post(
       .where(eq(menaMetaConnections.workspaceId, workspaceId))
       .limit(1);
     if (!connection) {
-      res.status(409).json({ error: "حساب Meta غير مرتبط." });
+      res.status(409).json({ error: "حساب ميتا غير مرتبط." });
       return;
     }
 
@@ -197,7 +197,7 @@ router.post(
       connection.accessTokenExpiresAt <= new Date()
     ) {
       res.status(409).json({
-        error: "انتهت صلاحية رمز Meta. أعد ربط الحساب.",
+        error: "انتهت صلاحية رمز ميتا. أعد ربط الحساب.",
         code: "META_TOKEN_EXPIRED",
       });
       return;
@@ -210,7 +210,7 @@ router.post(
       );
     } catch {
       res.status(409).json({
-        error: "تعذر فك رمز Meta. أعد ربط الحساب.",
+        error: "تعذر فك رمز ميتا. أعد ربط الحساب.",
         code: "META_TOKEN_UNAVAILABLE",
       });
       return;

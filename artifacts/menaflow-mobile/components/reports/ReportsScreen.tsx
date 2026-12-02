@@ -9,6 +9,7 @@ import { getGetSocialConnectionsQueryKey, getPostReportSummary, getSocialConnect
 import { useQuery } from '@tanstack/react-query';
 import { useAuth } from '@clerk/expo';
 import { isLocalAuthDisabled } from '@/constants/auth';
+import { formatArabicNumber } from '@/lib/formatting';
 import { getProductExtractionMetrics, type ProductExtractionMetrics } from '@/lib/product-catalog-api';
 
 export function ReportsScreen() {
@@ -55,7 +56,8 @@ function ReportsScreenContent({ userId }: { userId: string | null }) {
   const fbPosts = summary?.facebook ?? 0;
   const waPosts = summary?.whatsapp ?? 0;
   const totalPosts = summary?.total ?? 0;
-  const displayCount = (value: number) => summary ? value : "—";
+  const displayCount = (value: number) =>
+    summary ? formatArabicNumber(value) : "—";
 
   const hasConnections = Boolean(connections?.facebook || connections?.instagram);
 
@@ -89,7 +91,7 @@ function ReportsScreenContent({ userId }: { userId: string | null }) {
       <BrandHeader
         title="التقارير"
         subtitle="ملخص المحتوى وحالاته وتوزيعه على القنوات."
-        back={{ href: "/(tabs)/more", label: "العودة إلى المزيد" }}
+        back={{ href: "/(tabs)", label: "العودة إلى الرئيسية" }}
       />
 
       <SectionTitle title="استخراج المنتجات من الرسائل" />
@@ -138,15 +140,15 @@ function ReportsScreenContent({ userId }: { userId: string | null }) {
               {dateRange === "all"
                 ? "كل الفترات"
                 : dateRange === "7"
-                  ? "7 أيام"
-                  : "30 يوماً"}
+                  ? `${formatArabicNumber(7)} أيام`
+                  : `${formatArabicNumber(30)} يوماً`}
             </Text>
           </View>
         </View>
         <View style={styles.rangeOptions}>
           {[
-            { value: "7" as const, label: "آخر 7 أيام" },
-            { value: "30" as const, label: "آخر 30 يوماً" },
+            { value: "7" as const, label: `آخر ${formatArabicNumber(7)} أيام` },
+            { value: "30" as const, label: `آخر ${formatArabicNumber(30)} يوماً` },
             { value: "all" as const, label: "كل الفترات" },
           ].map((item) => (
             <Pressable
@@ -424,6 +426,7 @@ function ExtractionMetricsPanel({
   onRetry: () => void;
 }) {
   const colors = useColors();
+  const [detailsExpanded, setDetailsExpanded] = useState(false);
   if (loading) {
     return (
       <Panel style={styles.connectionNotice}>
@@ -515,7 +518,7 @@ function ExtractionMetricsPanel({
             ]}
           >
             <Text style={[styles.extractionMetricValue, { color: colors.primary }]}>
-              {typeof card.value === "number" ? String(card.value) : card.value}
+              {typeof card.value === "number" ? formatArabicNumber(card.value) : card.value}
             </Text>
             <Text style={[styles.extractionMetricLabel, { color: colors.mutedForeground }]}>
               {card.label}
@@ -523,18 +526,38 @@ function ExtractionMetricsPanel({
           </Pressable>
         ))}
       </View>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded: detailsExpanded }}
+        onPress={() => setDetailsExpanded((open) => !open)}
+        style={({ pressed }) => [
+          styles.rangeHeading,
+          { opacity: pressed ? 0.72 : 1, paddingVertical: 4 },
+        ]}
+      >
+        <Text style={[styles.connectionNoticeText, { color: colors.primary, fontWeight: "700" }]}>
+          {detailsExpanded ? "إخفاء تفاصيل مسار الاستخراج" : "عرض تفاصيل مسار الاستخراج والاتجاه اليومي"}
+        </Text>
+        <Icon
+          name={detailsExpanded ? "chevron-up" : "chevron-down"}
+          size={16}
+          color={colors.primary}
+        />
+      </Pressable>
+      {detailsExpanded ? (
+      <>
       <Panel style={styles.connectionNotice}>
         <Text style={[styles.connectionNoticeText, { color: colors.foreground }]}>
-          مسار التحويل خلال آخر 7 أيام
+          مسار التحويل خلال آخر {formatArabicNumber(7)} أيام
         </Text>
         {funnelSteps.map((step, index) => (
           <View key={step.label} style={styles.funnelStep}>
             <View style={styles.progressLabelLine}>
               <Text style={[styles.progressLabel, { color: colors.mutedForeground }]}>
-                {index + 1}. {step.label}
+                {formatArabicNumber(index + 1)}. {step.label}
               </Text>
               <Text style={[styles.progressValue, { color: colors.foreground }]}>
-                {step.value}
+                {formatArabicNumber(step.value)}
               </Text>
             </View>
             <View style={[styles.track, { backgroundColor: colors.secondary }]}>
@@ -551,12 +574,12 @@ function ExtractionMetricsPanel({
           </View>
         ))}
         <Text style={[styles.connectionNoticeText, { color: colors.mutedForeground }]}>
-          فاشل: {metrics.extractionFailed} · أُعيد تحليلها: {metrics.reprocessed}
+          فاشل: {formatArabicNumber(metrics.extractionFailed)} · أُعيد تحليلها: {formatArabicNumber(metrics.reprocessed)}
         </Text>
       </Panel>
       <Panel style={styles.connectionNotice}>
         <Text style={[styles.connectionNoticeText, { color: colors.foreground }]}>
-          اتجاه الاستخراج خلال آخر 7 أيام
+          اتجاه الاستخراج خلال آخر {formatArabicNumber(7)} أيام
         </Text>
         {trend.length ? (
           <View style={styles.trendRows}>
@@ -565,7 +588,7 @@ function ExtractionMetricsPanel({
                 <Text style={[styles.trendDay, { color: colors.mutedForeground }]}>
                   {day.slice(5)}
                 </Text>
-                <View style={[styles.track, { backgroundColor: colors.secondary }]}>
+                <View style={[styles.track, styles.trendTrack, { backgroundColor: colors.secondary }]}>
                   <View
                     style={[
                       styles.bar,
@@ -577,17 +600,19 @@ function ExtractionMetricsPanel({
                   />
                 </View>
                 <Text style={[styles.trendValue, { color: colors.foreground }]}>
-                  {value.succeeded}/{value.failed}
+                  {`${formatArabicNumber(value.succeeded)} ناجح${value.failed > 0 ? ` · ${formatArabicNumber(value.failed)} فاشل` : ""}`}
                 </Text>
               </View>
             ))}
           </View>
         ) : (
           <Text style={[styles.connectionNoticeText, { color: colors.mutedForeground }]}>
-            لا توجد أحداث استخراج في آخر 7 أيام.
+            لا توجد أحداث استخراج في آخر {formatArabicNumber(7)} أيام.
           </Text>
         )}
       </Panel>
+      </>
+      ) : null}
     </View>
   );
 }
@@ -647,7 +672,8 @@ const styles = StyleSheet.create({
   trendRows: { gap: 6 },
   trendRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   trendDay: { width: 42, fontSize: 12, textAlign: 'right' },
-  trendValue: { minWidth: 46, fontSize: 12, fontWeight: '700', textAlign: 'right' },
+  trendTrack: { flex: 1 },
+  trendValue: { minWidth: 74, fontSize: 12, fontWeight: '700', textAlign: 'right' },
   connectionNotice: { gap: 10, marginTop: 12, padding: 12, borderRadius: 14 },
   connectionNoticeText: { fontSize: 13.5, lineHeight: 20, textAlign: 'right' },
   statsGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 9 },

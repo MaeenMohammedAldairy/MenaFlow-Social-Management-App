@@ -564,6 +564,11 @@ async function storeMedia(
         updatedAt: new Date(),
       })
       .where(identity);
+    if (!retry) {
+      // Wake any extraction job parked behind this media download immediately
+      // so the media gate can re-decide without waiting for the 60s sweep.
+      await requeueWhatsAppProductBundle(message.workspaceId, message.id);
+    }
     logger.error(
       {
         messageId: message.id,

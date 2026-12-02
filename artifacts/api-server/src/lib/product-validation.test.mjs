@@ -220,3 +220,15 @@ test("a price without currency is rejected for every product status", () => {
     assert.equal(parseProductInput({ ...validProduct, status, currency: null }), null);
   }
 });
+
+test("parseProductInput normalizes Arabic-Indic digits and grouping commas in prices", () => {
+  const parsed = parseProductInput({
+    ...validProduct,
+    price: "١٢٬٥٠٠٫٥٠",
+    currency: "yer",
+  });
+  assert.ok(parsed);
+  assert.equal(parsed.price, "12500.50");
+  assert.equal(parsed.currency, "YER");
+  assert.equal(parseProductInput({ ...validProduct, price: "١٢٫٣٤٥" }), null);
+});

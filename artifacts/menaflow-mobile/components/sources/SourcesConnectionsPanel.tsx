@@ -7,6 +7,7 @@ import { ActionButton, Panel, SectionTitle, StatusPill } from "@/components/Ui";
 import { SocialPlatformIcon } from "@/components/SocialPlatformIcon";
 import { useColors } from "@/hooks/useColors";
 import { useAuthTheme } from "@/hooks/useAuthTheme";
+import { formatUserErrorMessage } from "@/lib/user-error-message";
 
 export type SourceKey = "instagram" | "facebook" | "whatsapp";
 
@@ -20,7 +21,7 @@ type SourceDefinition = {
 // onboarding variant; the regular sources view keeps its own descriptions).
 const onboardingDescriptions: Record<SourceKey, string> = {
   facebook: "ربط حساب فيسبوك لإدارة صفحاتك والنشر عليها",
-  instagram: "ربط حساب إنستجرام لمشاركة محتواك تلقائيًا",
+  instagram: "ربط حساب إنستغرام لمشاركة محتواك تلقائيًا",
   whatsapp: "ربط حساب واتساب للرد على العملاء وتأكيد الطلبيات",
 };
 
@@ -28,17 +29,17 @@ const sources: SourceDefinition[] = [
   {
     key: "facebook",
     name: "فيسبوك",
-    description: "صفحة Facebook تملك صلاحية إدارتها.",
+    description: "صفحة فيسبوك تملك صلاحية إدارتها.",
   },
   {
     key: "instagram",
     name: "إنستغرام",
-    description: "حساب احترافي مرتبط بصفحة Facebook.",
+    description: "حساب احترافي مرتبط بصفحة فيسبوك.",
   },
   {
     key: "whatsapp",
     name: "واتساب",
-    description: "WhatsApp Business لاستيراد رسائل المجموعات.",
+    description: "واتساب أعمال لاستيراد رسائل المجموعات.",
   },
 ];
 
@@ -93,11 +94,12 @@ export function SourcesConnectionsPanel({
   const visibleSources = sources.filter((source) =>
     sourceKeys.includes(source.key),
   );
-  const readableConnectionError =
-    connectionError &&
-    (/failed to fetch|network request failed|networkerror/i.test(connectionError)
-      ? "تعذر الاتصال بالخادم. تحقق من اتصال الإنترنت ثم أعد المحاولة."
-      : connectionError);
+  const readableConnectionError = connectionError
+    ? formatUserErrorMessage(
+        new Error(connectionError),
+        "تعذر الاتصال بالخادم. تحقق من اتصال الإنترنت ثم أعد المحاولة.",
+      )
+    : null;
 
   return (
     <Panel style={[styles.panel, onboarding && { backgroundColor: "transparent", borderWidth: 0, padding: 0, shadowOpacity: 0, elevation: 0 } ]}>
@@ -262,13 +264,19 @@ export function SourcesConnectionsPanel({
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel={whatsappActionLabel}
+                  accessibilityState={{
+                    disabled: sourceBusy,
+                    busy:
+                      busySources.whatsapp && disconnectingSource !== "whatsapp",
+                  }}
                   disabled={sourceBusy}
                   onPress={connected ? onOpenWhatsAppSetup : onConnectWhatsApp}
-                  style={[
+                  style={({ pressed }) => [
                     styles.connectButton,
                     {
                       borderColor: sourceBusy ? colors.border : colors.primary,
                       backgroundColor: sourceBusy ? colors.disabled : colors.primary,
+                      opacity: !sourceBusy && pressed ? 0.8 : 1,
                     },
                   ]}
                 >
@@ -298,13 +306,18 @@ export function SourcesConnectionsPanel({
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel="إلغاء ربط واتساب"
+                    accessibilityState={{
+                      disabled: sourceBusy,
+                      busy: disconnectingSource === "whatsapp",
+                    }}
                     disabled={sourceBusy}
                     onPress={onDisconnectWhatsApp}
-                    style={[
+                    style={({ pressed }) => [
                       styles.disconnectButton,
                       {
                         borderColor: colors.border,
                         backgroundColor: sourceBusy ? colors.disabled : "transparent",
+                        opacity: !sourceBusy && pressed ? 0.76 : 1,
                       },
                     ]}
                   >
@@ -329,13 +342,15 @@ export function SourcesConnectionsPanel({
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel={`إدارة حساب ${source.name}`}
+                  accessibilityState={{ disabled: sourceBusy, busy: sourceBusy }}
                   disabled={sourceBusy}
                   onPress={() => onSourceCardPress(source.key)}
-                  style={[
+                  style={({ pressed }) => [
                     styles.connectButton,
                     {
                       borderColor: sourceBusy ? colors.border : colors.primary,
                       backgroundColor: sourceBusy ? colors.disabled : colors.primary,
+                      opacity: !sourceBusy && pressed ? 0.8 : 1,
                     },
                   ]}
                 >

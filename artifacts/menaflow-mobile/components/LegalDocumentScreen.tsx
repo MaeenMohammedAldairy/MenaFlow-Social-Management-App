@@ -1,5 +1,7 @@
 import React from "react";
 import { Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { router } from "expo-router";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ArrowRight } from "lucide-react-native";
 import { CairoText as Text } from "@/components/CairoTypography";
 import { navigateBack } from "@/components/Ui";
@@ -17,19 +19,29 @@ export function LegalDocumentScreen({
   document: LegalDocumentKey;
 }) {
   const colors = useColors();
+  const insets = useSafeAreaInsets();
   const content = LEGAL_DOCUMENTS[document];
   const complete = legalTextsComplete();
 
   return (
     <View style={[styles.root, { backgroundColor: colors.background }]}>
       <ScrollView
-        contentContainerStyle={styles.content}
+        contentContainerStyle={[
+          styles.content,
+          {
+            paddingTop: Math.max(insets.top, 16) + 12,
+            paddingBottom: Math.max(insets.bottom, 24) + 16,
+          },
+        ]}
         showsVerticalScrollIndicator={false}
       >
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="العودة"
-          onPress={() => navigateBack("/(auth)/sign-up")}
+          onPress={() => {
+            if (router.canGoBack()) router.back();
+            else navigateBack("/");
+          }}
           style={({ pressed }) => [
             styles.backButton,
             {
@@ -51,7 +63,7 @@ export function LegalDocumentScreen({
           آخر تحديث: {OPERATOR.updatedOn}
         </Text>
 
-        {!complete ? (
+        {__DEV__ && !complete ? (
           <View
             accessibilityRole="alert"
             style={[
@@ -65,7 +77,7 @@ export function LegalDocumentScreen({
             <Text style={[styles.noticeText, { color: colors.mutedForeground }]}>
               النص يصف ما يفعله النظام فعلاً، لكنه يبقى غير مكتمل حتى تُعبّأ
               بيانات المشغّل القانونية (الاسم والعنوان والبريد) في
-              lib/legal-texts.ts. لا يُنشر ولا يُقدَّم لمراجعة Meta قبله.
+              lib/legal-texts.ts.
             </Text>
           </View>
         ) : null}
