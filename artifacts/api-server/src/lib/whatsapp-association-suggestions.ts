@@ -64,6 +64,7 @@ export function findWhatsAppAssociationSuggestions(
     if (!Number.isFinite(textTime)) continue;
 
     const candidates = new Map<string, WhatsAppSuggestionMessage>();
+    const textTokens = distinctiveProductTokens(textMessage.textBody);
     for (const candidate of messages) {
       if (
         !candidate.mediaAvailable ||
@@ -77,6 +78,25 @@ export function findWhatsAppAssociationSuggestions(
         })
       ) {
         continue;
+      }
+
+      const isReplyMatch = candidate.replyToRemoteId === textMessage.remoteMessageId;
+      // Do not suggest pairing two completely different self-contained product
+      // offers (a full text-only product ad + a media ad that already carries
+      // its own distinct product caption/price with zero shared tokens).
+      // Short greetings/CTAs without a competing product offer remain eligible.
+      if (
+        !isReplyMatch &&
+        isClearSingleProductTextAnchor(textMessage.textBody) &&
+        isSelfContainedProductMedia(candidate)
+      ) {
+        const candidateTokens = distinctiveProductTokens(
+          candidate.textBody || candidate.caption,
+        );
+        const sharesDistinctiveToken = [...textTokens].some((token) =>
+          candidateTokens.has(token),
+        );
+        if (!sharesDistinctiveToken) continue;
       }
 
       const candidateTime = new Date(
@@ -114,8 +134,8 @@ export function findWhatsAppAssociationSuggestions(
                 sharesSuggestionScope(candidate, item) &&
                 isConfirmedCandidateAlbum(item),
               )
-              .reduce((total, item) => total + item.mediaCount, 0)
-          : candidate.mediaCount,
+              .reduce((total, item) => total + effectiveMediaCount(item), 0)
+          : effectiveMediaCount(candidate),
         reason:
           candidate.replyToRemoteId === textMessage.remoteMessageId
             ? "WHATSAPP_REPLY_REFERENCE_REQUIRES_REVIEW"
@@ -172,15 +192,24 @@ const AUTO_ACCEPTABLE_BUNDLE_REASONS = new Set<string>([
   // pairs (verified by all six strong-signal guards) are auto-accepted.
 ]);
 
-// Category, colour, price and boilerplate words cannot identify a product.
-// Only the distinctive remainder of a message can open or join a named run.
+// Category, colour, price, currency, spec, and boilerplate words cannot
+// identify a product. Only the distinctive remainder of a message can open or
+// join a named run.
 const BUNDLE_GENERIC_TOKENS = new Set([
-  "سعر", "اسعار", "ريال", "ريالات", "يمني", "دولار", "دولارات", "sar", "yer", "usd",
+  "سعر", "اسعار", "ريال", "ريالات", "يمني", "يمنيه", "سعودي", "سعوديه",
+  "اماراتي", "دولار", "دولارات", "درهم", "دينار", "جنيه", "ليره",
+  "عمله", "قديمه", "جديده", "sar", "yer", "usd", "aed",
   "متوفر", "متوفره", "توفر", "يتوفر", "تتوفر", "موجود", "موجوده", "متاح", "متاحه",
   "وصل", "وصلت", "وصلنا", "حصري", "حصريا", "عرض", "عروض", "تخفيض", "تخفيضات", "خصم",
+  "عرطه", "فقط", "وكاله", "مضمون", "مضمونه", "رسمي", "رسميه", "عادي", "زيرو",
+  "نظيف", "نظيفه", "مشرخ", "خام", "خامه", "قطعه", "طقم", "متعدده",
   "لون", "الوان", "اسود", "ابيض", "احمر", "ازرق", "اخضر", "فضي", "ذهبي", "بيج",
-  "صوره", "صور", "صوره/products", "كاميرا", "جديد", "جديده", "كميه", "مقاس",
-  "جوده", "عالي", "اصلي", "اصليه", "ضمان", "توصيل", "شحن", "طلب", "اطلب", "موقع",
+  "صوره", "صور", "صوره/products", "كاميرا", "جديد", "كميه", "مقاس", "مقاسات",
+  "جوده", "عالي", "اصلي", "اصليه", "ضمان", "توصيل", "شحن", "طلب", "اطلب", "للطلب",
+  "استفسار", "استفسارات", "تواصل", "واتس", "واتساب", "موقع", "شامل", "مجاني", "مجانا",
+  "جمله", "تجزئه", "محدوده", "ممتاز", "ممتازه", "رهيبه", "فخامه", "شياكه", "جمال", "اناقه",
+  "الان", "لدينا", "عندنا", "تجدون", "مناسب", "مناسبه", "جهاز",
+  "ذاكره", "رام", "شريحه", "شريحتين", "اكتروني", "الكتروني", "واحده",
   "ساعه", "ساعات", "حذاء", "منتج", "منتجات", "تفاصيل", "مواصفات", "وصف",
   "price", "color", "photo", "image", "available", "new", "product",
 ]);
@@ -190,9 +219,13 @@ function bundleTokens(text: string): Set<string> {
   return new Set(
     text
       .normalize("NFKC")
-      .replace(/[\u064B-\u065F\u0670]/g, "")
+      .replace(/[\u064B-\u065F\u0670\u0640]/g, "")
       .replace(/[أإآ]/g, "ا")
       .replace(/ة/g, "ه")
+      // Collapse Arabic decorative elongations (e.g. «عرررررطه» -> «عرطه»,
+      // «نووووت» -> «نوت», «زيروووووو» -> «زيرو») while keeping English
+      // model codes intact.
+      .replace(/([\u0621-\u064A])\1{2,}/g, "$1")
       .toLocaleLowerCase()
       .split(/[^\p{L}\p{N}]+/u)
       .filter((token) => token.length > 2 && !stopWords.has(token))
@@ -237,6 +270,21 @@ function isClearSingleProductTextAnchor(text: string | null): boolean {
   return trimmed.length >= 40 || hasOfferSignal;
 }
 
+/**
+ * True when a media message already carries its own complete standalone product
+ * offer (photo + full description/price) rather than being an unlabelled photo
+ * or short continuation caption.
+ */
+function isSelfContainedProductMedia(message: WhatsAppSuggestionMessage): boolean {
+  const hasMedia = message.mediaAvailable || message.mediaCount > 0;
+  if (!hasMedia) return false;
+  return isClearSingleProductTextAnchor(message.textBody || message.caption);
+}
+
+function effectiveMediaCount(message: WhatsAppSuggestionMessage): number {
+  return message.mediaCount > 0 ? message.mediaCount : (message.mediaAvailable ? 1 : 0);
+}
+
 function messageTime(message: WhatsAppSuggestionMessage): number {
   const value = new Date(message.messageTimestamp ?? message.createdAt).getTime();
   return Number.isFinite(value) ? value : Number.NaN;
@@ -276,8 +324,8 @@ function candidateMediaCount(
           isConfirmedCandidateAlbum(item) &&
           sameBundleScope(item, message),
         )
-        .reduce((total, item) => total + item.mediaCount, 0)
-    : message.mediaCount;
+        .reduce((total, item) => total + effectiveMediaCount(item), 0)
+    : effectiveMediaCount(message);
 }
 
 type ProductBundleRun = {
@@ -505,16 +553,27 @@ export function findWhatsAppProductBundleSuggestions(
       continue;
     }
 
+    const messageIsSelfContainedMedia = isSelfContainedProductMedia(message);
     const matchingRuns = tokens.size > 0
       ? runs.filter((run) => {
           const anchor = byId.get(run.anchorId);
-          return anchor &&
-            sameBundleScope(anchor, message) &&
-            anchor.senderId === message.senderId &&
-            Math.abs(run.lastTime - time) <= windowMs &&
-            ([...tokens].some((token) => run.anchorTokens.has(token)) ||
-              // Out-of-order arrival: the photo/price came first, the name later.
-              (run.anchorTokens.size === 0 && run.hasMedia && !run.greetingAnchor));
+          if (
+            !anchor ||
+            !sameBundleScope(anchor, message) ||
+            anchor.senderId !== message.senderId ||
+            Math.abs(run.lastTime - time) > windowMs
+          ) {
+            return false;
+          }
+          // Two independent captioned product photos (each already carrying its
+          // own photo + full product description/price) are separate catalog
+          // listings and must not cross-link on shared spec/category words.
+          if (messageIsSelfContainedMedia && isSelfContainedProductMedia(anchor)) {
+            return false;
+          }
+          return [...tokens].some((token) => run.anchorTokens.has(token)) ||
+            // Out-of-order arrival: the photo/price came first, the name later.
+            (run.anchorTokens.size === 0 && run.hasMedia && !run.greetingAnchor);
         })
       : [];
     // A name with no overlap starts a new bundle even when it follows another
@@ -581,6 +640,33 @@ export function findWhatsAppProductBundleSuggestions(
       if (anchor && sameBundleScope(anchor, message)) {
         active = run;
         break;
+      }
+    }
+    // During newest-first history sync, same-second messages can tie-break with
+    // a standalone captioned photo (which already has its own image) after a
+    // text-only product offer that needs photos. When unlabelled media arrives
+    // within the immediate proximity window of both, prefer the text-only
+    // product run that actually lacks media rather than hijacking the media
+    // onto an already-complete captioned photo.
+    if (!continuation && hasMedia && active) {
+      const activeAnchor = byId.get(active.anchorId);
+      if (activeAnchor && isSelfContainedProductMedia(activeAnchor)) {
+        for (let index = runs.length - 1; index >= 0; index--) {
+          const candidateRun = runs[index];
+          const candidateAnchor = byId.get(candidateRun.anchorId);
+          if (
+            candidateAnchor &&
+            sameBundleScope(candidateAnchor, message) &&
+            !candidateRun.greetingAnchor &&
+            !candidateRun.hasMedia &&
+            candidateRun.anchorTokens.size > 0 &&
+            candidateRun.lastSenderId === message.senderId &&
+            Math.abs(candidateRun.lastTime - time) <= WHATSAPP_ASSOCIATION_SUGGESTION_WINDOW_MS
+          ) {
+            active = candidateRun;
+            break;
+          }
+        }
       }
     }
     const canJoinActive = active && !active.greetingAnchor &&

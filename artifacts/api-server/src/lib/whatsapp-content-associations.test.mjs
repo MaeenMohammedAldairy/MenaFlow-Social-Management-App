@@ -534,3 +534,210 @@ test("same-second bursts preserve createdAt order, lock out-of-order photo runs,
   // Multi-product burst stays in review mode (0 false auto-accepts).
   assert.deepEqual(selectAutoAcceptableProductBundleSuggestions(grouped), []);
 });
+
+test("post-deploy multi-product phone burst and mixed text/album batch avoid false cross-links even while media is pending", () => {
+  for (const mediaCount of [0, 1]) {
+    const msgs = [
+      // Batch A: standalone hair-bows captioned photo + 2-photo military-jeans album
+      suggestionMessage({
+        id: "422be173",
+        remoteMessageId: "r-alb-a",
+        mediaAvailable: false,
+        mediaCount: 0,
+        mediaGroupId: "album:ec2f",
+        mediaGroupSource: "protocol_association",
+        groupId: "g1",
+        messageTimestamp: "2026-12-02T02:16:25.000Z",
+        createdAt: "2026-12-02T02:20:13.143Z",
+      }),
+      suggestionMessage({
+        id: "a58297b2",
+        remoteMessageId: "r-bows",
+        textBody: "🎀✨ دلّعي أميرتك! ربطات شعر بناتي بتصميم الفيونكة الكبير وألوان جذابة السعر بالريال السعودي",
+        caption: "🎀✨ دلّعي أميرتك! ربطات شعر بناتي بتصميم الفيونكة الكبير",
+        mediaAvailable: true,
+        mediaCount,
+        groupId: "g1",
+        messageTimestamp: "2026-12-02T02:16:25.000Z",
+        createdAt: "2026-12-02T02:20:14.312Z",
+      }),
+      suggestionMessage({
+        id: "a6d4f293",
+        remoteMessageId: "r-jeans-1",
+        textBody: "♦️وصل بديل الجنز العسكري الشبابي الشياكه بنطلون بديل الجنز المموه العسكري السعر عرطة 4.500 ريال فقط 32 ريال سعودي",
+        caption: "♦️وصل بديل الجنز العسكري الشبابي",
+        mediaAvailable: true,
+        mediaCount,
+        mediaGroupId: "album:ec2f",
+        mediaGroupSource: "protocol_association",
+        groupId: "g1",
+        messageTimestamp: "2026-12-02T02:16:25.000Z",
+        createdAt: "2026-12-02T02:20:15.949Z",
+      }),
+      suggestionMessage({
+        id: "03118ea7",
+        remoteMessageId: "r-jeans-2",
+        mediaAvailable: true,
+        mediaCount,
+        mediaGroupId: "album:ec2f",
+        mediaGroupSource: "protocol_association",
+        groupId: "g1",
+        messageTimestamp: "2026-12-02T02:16:26.000Z",
+        createdAt: "2026-12-02T02:20:11.505Z",
+      }),
+      // Batch B: 5 distinct captioned phone offers sharing spec/currency boilerplate
+      suggestionMessage({
+        id: "312bb968",
+        remoteMessageId: "r-note20",
+        textBody: "نووووت 20 الترا عرررررطه فيه 2 اخوال صغااااار ذاكرة 128 رام 12 شريحه اكتروني 499 ريال سعودي",
+        mediaAvailable: true,
+        mediaCount,
+        groupId: "g1",
+        messageTimestamp: "2026-12-02T02:16:50.000Z",
+        createdAt: "2026-12-02T02:20:08.663Z",
+      }),
+      suggestionMessage({
+        id: "219a7a73",
+        remoteMessageId: "r-s25",
+        textBody: "اسس 25 عادي وكاله زيروووووو مقرطس ذاكرة 128 رام 12 رسمي شريحه واحدة ري لوك 955 ريال سعودي",
+        mediaAvailable: true,
+        mediaCount,
+        groupId: "g1",
+        messageTimestamp: "2026-12-02T02:16:50.000Z",
+        createdAt: "2026-12-02T02:20:10.098Z",
+      }),
+      suggestionMessage({
+        id: "01f5b3fa",
+        remoteMessageId: "r-s21-a",
+        textBody: "اس 21 اف اي عرررررطه طبعه شعره خام ذاكرة 128 رام 6 رسمي شريحه واحدة الواي فاي مش شغال فقط 250 ريال سعودي",
+        mediaAvailable: true,
+        mediaCount,
+        groupId: "g1",
+        messageTimestamp: "2026-12-02T02:16:51.000Z",
+        createdAt: "2026-12-02T02:20:04.474Z",
+      }),
+      suggestionMessage({
+        id: "41221452",
+        remoteMessageId: "r-note10",
+        textBody: "عررررطه شاشه نوت 10 بلاص مشخ منقط 100 ريال سعودي",
+        mediaAvailable: true,
+        mediaCount,
+        groupId: "g1",
+        messageTimestamp: "2026-12-02T02:16:51.000Z",
+        createdAt: "2026-12-02T02:20:05.871Z",
+      }),
+      suggestionMessage({
+        id: "5986f8e8",
+        remoteMessageId: "r-s21-b",
+        textBody: "اسس 21 اف اي وكاله مشرخ فقط ذاكرة 128 رام 6 شريحه اكتروني 215 ريال سعودي فقط",
+        mediaAvailable: true,
+        mediaCount,
+        groupId: "g1",
+        messageTimestamp: "2026-12-02T02:16:51.000Z",
+        createdAt: "2026-12-02T02:20:07.267Z",
+      }),
+      // Batch C: text-only knee massager + standalone captioned kitchen rack + 4-photo album
+      suggestionMessage({
+        id: "2788f313",
+        remoteMessageId: "r-alb-c",
+        mediaAvailable: false,
+        mediaCount: 0,
+        mediaGroupId: "album:cba6",
+        mediaGroupSource: "protocol_association",
+        groupId: "g1",
+        messageTimestamp: "2026-12-02T02:17:42.000Z",
+        createdAt: "2026-12-02T02:20:03.073Z",
+      }),
+      suggestionMessage({
+        id: "501f2ce4",
+        remoteMessageId: "r-knee",
+        textBody: "🦵 جهاز مساج الركبة الثوري - راحة فورية جهاز بـ 3 تقنيات ضغط هوائي السعر :11000 ريال فقط : 78 سعودي",
+        mediaAvailable: false,
+        mediaCount: 0,
+        groupId: "g1",
+        messageTimestamp: "2026-12-02T02:17:43.000Z",
+        createdAt: "2026-12-02T02:19:57.014Z",
+      }),
+      suggestionMessage({
+        id: "a306a32b",
+        remoteMessageId: "r-kitchen",
+        textBody: "🔥 ودّعي فوضى المطبخ! منظّم المطبخ الذكي دورين يجمع صحونك وقدورك السعر : 17,500 ريال فقط : 125 ريال سعودي",
+        mediaAvailable: true,
+        mediaCount,
+        groupId: "g1",
+        messageTimestamp: "2026-12-02T02:17:43.000Z",
+        createdAt: "2026-12-02T02:19:58.408Z",
+      }),
+      suggestionMessage({
+        id: "ecd6a460",
+        remoteMessageId: "r-alb-c1",
+        mediaAvailable: true,
+        mediaCount,
+        mediaGroupId: "album:cba6",
+        mediaGroupSource: "protocol_association",
+        groupId: "g1",
+        messageTimestamp: "2026-12-02T02:17:43.000Z",
+        createdAt: "2026-12-02T02:19:59.805Z",
+      }),
+      suggestionMessage({
+        id: "95d7c092",
+        remoteMessageId: "r-alb-c2",
+        mediaAvailable: true,
+        mediaCount,
+        mediaGroupId: "album:cba6",
+        mediaGroupSource: "protocol_association",
+        groupId: "g1",
+        messageTimestamp: "2026-12-02T02:17:43.000Z",
+        createdAt: "2026-12-02T02:20:01.442Z",
+      }),
+      suggestionMessage({
+        id: "d0464551",
+        remoteMessageId: "r-alb-c3",
+        mediaAvailable: true,
+        mediaCount,
+        mediaGroupId: "album:cba6",
+        mediaGroupSource: "protocol_association",
+        groupId: "g1",
+        messageTimestamp: "2026-12-02T02:17:44.000Z",
+        createdAt: "2026-12-02T02:19:53.502Z",
+      }),
+      suggestionMessage({
+        id: "a1be34fc",
+        remoteMessageId: "r-alb-c4",
+        mediaAvailable: true,
+        mediaCount,
+        mediaGroupId: "album:cba6",
+        mediaGroupSource: "protocol_association",
+        groupId: "g1",
+        messageTimestamp: "2026-12-02T02:17:44.000Z",
+        createdAt: "2026-12-02T02:19:55.385Z",
+      }),
+    ];
+
+    const grouped = findWhatsAppProductBundleSuggestions(msgs);
+    const interactive = [...grouped.values()]
+      .flat()
+      .filter((item) => item.reason !== WHATSAPP_BUNDLE_REASON.album);
+
+    // Only the text-only knee massager should be suggested to link with the
+    // unlabelled 4-photo album — zero cross-links among the 5 phone ads, zero
+    // link from jeans to phone, and zero link between knee massager & kitchen rack.
+    assert.deepEqual(
+      interactive.map((item) => ({
+        src: item.sourceMessageId,
+        cand: item.candidateMessageId,
+        media: item.candidateMediaCount,
+        reason: item.reason,
+      })),
+      [
+        {
+          src: "501f2ce4",
+          cand: "ecd6a460",
+          media: 4,
+          reason: WHATSAPP_BUNDLE_REASON.mediaAfterProduct,
+        },
+      ],
+    );
+    assert.deepEqual(selectAutoAcceptableProductBundleSuggestions(grouped), []);
+  }
+});
