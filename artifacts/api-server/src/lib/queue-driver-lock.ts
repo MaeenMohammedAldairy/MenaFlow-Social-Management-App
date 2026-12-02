@@ -8,11 +8,20 @@ import { logger } from "./logger.ts";
  */
 export type LockConnection = {
   query: (sql: string, values?: unknown[]) => Promise<{ rows: Record<string, unknown>[] }>;
-  release: () => void;
+  release: (destroy?: boolean | Error) => void;
+  on?: (event: string, listener: (...args: unknown[]) => void) => unknown;
+  off?: (event: string, listener: (...args: unknown[]) => void) => unknown;
+  removeListener?: (event: string, listener: (...args: unknown[]) => void) => unknown;
 };
 
 export type LockPool = {
   connect: () => Promise<LockConnection>;
+};
+
+export type LockLogger = {
+  error: (...args: unknown[]) => void;
+  warn: (...args: unknown[]) => void;
+  info?: (...args: unknown[]) => void;
 };
 
 /**
@@ -62,11 +71,31 @@ export type QueueDriverLock = {
 };
 
 const defaultLockKey = 4711;
+const defaultKeepAliveMs = 60_000;
+const defaultRetryMs = 5_000;
 
 function lockKey(): number {
   const raw = process.env.MENAFLOW_WORKER_LOCK_KEY?.trim();
   const parsed = raw ? Number(raw) : NaN;
   return Number.isInteger(parsed) ? parsed : defaultLockKey;
+}
+
+function lockRetryMs(): number {
+  const raw = process.env.MENAFLOW_WORKER_LOCK_RETRY_MS?.trim();
+  const parsed = raw ? Number(raw) : NaN;
+  return Number.isFinite(parsed) && parsed >= 500 ? parsed : defaultRetryMs;
+}
+
+function detachListener(
+  client: LockConnection,
+  event: string,
+  listener: (...args: unknown[]) => void,
+): void {
+  if (typeof client.off === "function") {
+    client.off(event, listener);
+  } else if (typeof client.removeListener === "function") {
+    client.removeListener(event, listener);
+  }
 }
 
 /**
@@ -78,10 +107,18 @@ function lockKey(): number {
  * and the connection have the same lifetime.
  */
 export async function acquireQueueDriverLock(
-  options: { key?: number; log?: typeof logger; pool?: LockPool } = {},
+  options: {
+    key?: number;
+    log?: LockLogger;
+    pool?: LockPool;
+    keepAliveMs?: number;
+    onLost?: () => void;
+    quietHeldWarning?: boolean;
+  } = {},
 ): Promise<QueueDriverLock> {
   const log = options.log ?? logger;
   const key = options.key ?? lockKey();
+  const keepAliveMs = options.keepAliveMs ?? defaultKeepAliveMs;
   const noop = async () => {};
 
   if (!process.env.DATABASE_URL?.trim()) {
@@ -118,14 +155,66 @@ export async function acquireQueueDriverLock(
       // Release the check-out; the lock belongs to someone else's connection and
       // this process has no reason to hold a pool slot.
       client.release();
-      log.warn(
-        { key },
-        "Queue driver lock is held by another process; this instance will serve HTTP without running queues",
-      );
+      if (!options.quietHeldWarning) {
+        log.warn(
+          { key },
+          "Queue driver lock is held by another process; this instance will serve HTTP without running queues",
+        );
+      }
       return { acquired: false, ownsQueues: false, heldByAnother: true, release: noop };
     }
 
     let released = false;
+    let keepAliveTimer: ReturnType<typeof setInterval> | null = null;
+
+    const cleanupConnectionHandlers = () => {
+      if (keepAliveTimer) {
+        clearInterval(keepAliveTimer);
+        keepAliveTimer = null;
+      }
+      detachListener(client, "error", handleConnectionLost);
+      detachListener(client, "end", handleConnectionEnded);
+    };
+
+    const handleLost = (reason: string, error?: unknown) => {
+      if (released) return;
+      released = true;
+      cleanupConnectionHandlers();
+      log.warn(
+        { key, reason, ...(error ? { err: error } : {}) },
+        "Queue driver lock connection lost; stopping queues until lock is re-acquired",
+      );
+      try {
+        // Destroy the dead client instead of returning a broken socket to the pool.
+        client.release(true);
+      } catch {
+        // Already closed/released.
+      }
+      options.onLost?.();
+    };
+
+    const handleConnectionLost = (error: unknown) => {
+      handleLost("client_error", error);
+    };
+    const handleConnectionEnded = () => {
+      handleLost("client_ended");
+    };
+
+    client.on?.("error", handleConnectionLost);
+    client.on?.("end", handleConnectionEnded);
+
+    // Keep the dedicated session warm so poolers (e.g. Supavisor) and NAT idle
+    // timeouts do not silently reap the connection holding the advisory lock.
+    if (keepAliveMs > 0) {
+      keepAliveTimer = setInterval(() => {
+        if (released) return;
+        void client.query("SELECT 1").catch((error) => {
+          handleLost("keepalive_failed", error);
+        });
+      }, keepAliveMs);
+      keepAliveTimer.unref?.();
+    }
+
     return {
       acquired: true,
       ownsQueues: true,
@@ -133,6 +222,7 @@ export async function acquireQueueDriverLock(
       release: async () => {
         if (released) return;
         released = true;
+        cleanupConnectionHandlers();
         try {
           // Closing the connection is what actually drops the lock; the explicit
           // unlock keeps the intent readable and shortens the window if the pool
@@ -150,5 +240,152 @@ export async function acquireQueueDriverLock(
     log.error({ err: error }, "Queue driver lock: the lock query failed");
     return { acquired: false, ownsQueues: false, heldByAnother: false, release: noop };
   }
+}
+
+export type QueueDriverController = {
+  isRunning: () => boolean;
+  stop: () => Promise<void>;
+};
+
+/**
+ * Resiliently acquires and maintains the PostgreSQL queue-driver lock across
+ * zero-downtime rolling deploys and transient database/pooler disconnects.
+ *
+ * Without retry, a new container booting during a rolling deploy hits
+ * `heldByAnother: true` while the old container is still draining, gives up
+ * permanently, and leaves zero processes running background workers (media
+ * downloads, webhook inbox, product extraction, publishing) once the old
+ * container exits.
+ */
+export function startQueueDriverLockController(options: {
+  pool?: LockPool;
+  key?: number;
+  retryMs?: number;
+  keepAliveMs?: number;
+  log?: LockLogger;
+  onAcquire: () => void | Promise<void>;
+  onRelease: () => void | Promise<void>;
+}): QueueDriverController {
+  const log = options.log ?? logger;
+  const retryMs = options.retryMs ?? lockRetryMs();
+
+  let stopped = false;
+  let running = false;
+  let activeLock: QueueDriverLock | null = null;
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  let warnedWaiting = false;
+  let transition: Promise<void> = Promise.resolve();
+
+  const clearRetry = () => {
+    if (retryTimer) {
+      clearTimeout(retryTimer);
+      retryTimer = null;
+    }
+  };
+
+  const scheduleRetry = () => {
+    if (stopped || running || retryTimer) return;
+    if (!process.env.DATABASE_URL?.trim()) return;
+    retryTimer = setTimeout(() => {
+      retryTimer = null;
+      enqueueAttempt();
+    }, retryMs);
+    retryTimer.unref?.();
+  };
+
+  const enqueueTransition = (task: () => Promise<void>) => {
+    transition = transition.then(task, task);
+    return transition;
+  };
+
+  const handleLockLost = () => {
+    void enqueueTransition(async () => {
+      const wasRunning = running;
+      activeLock = null;
+      running = false;
+      warnedWaiting = false;
+      if (wasRunning) {
+        try {
+          await options.onRelease();
+        } catch (error) {
+          log.error({ err: error }, "Queue driver lock: failed to stop workers after lock loss");
+        }
+      }
+      if (!stopped) {
+        scheduleRetry();
+      }
+    });
+  };
+
+  const enqueueAttempt = () => {
+    void enqueueTransition(async () => {
+      if (stopped || running) return;
+      const lock = await acquireQueueDriverLock({
+        pool: options.pool,
+        key: options.key,
+        keepAliveMs: options.keepAliveMs,
+        log,
+        quietHeldWarning: warnedWaiting,
+        onLost: handleLockLost,
+      });
+
+      if (stopped) {
+        if (lock.ownsQueues) await lock.release();
+        return;
+      }
+
+      if (!lock.ownsQueues) {
+        if (!warnedWaiting) {
+          warnedWaiting = true;
+          log.warn(
+            {
+              heldByAnother: lock.heldByAnother,
+              databaseConfigured: Boolean(process.env.DATABASE_URL?.trim()),
+              retryMs,
+            },
+            "Background queues not started yet; will retry acquiring queue-driver lock",
+          );
+        }
+        scheduleRetry();
+        return;
+      }
+
+      activeLock = lock;
+      warnedWaiting = false;
+      running = true;
+      try {
+        await options.onAcquire();
+      } catch (error) {
+        log.error({ err: error }, "Queue driver lock: failed to start workers after acquiring lock");
+        running = false;
+        const lockToRelease = activeLock;
+        activeLock = null;
+        await lockToRelease?.release();
+        if (!stopped) scheduleRetry();
+      }
+    });
+  };
+
+  enqueueAttempt();
+
+  return {
+    isRunning: () => running,
+    stop: async () => {
+      stopped = true;
+      clearRetry();
+      await enqueueTransition(async () => {
+        const wasRunning = running;
+        const lockToRelease = activeLock;
+        running = false;
+        activeLock = null;
+        if (wasRunning) {
+          await options.onRelease();
+        }
+        if (lockToRelease) {
+          await lockToRelease.release();
+        }
+      });
+    },
+  };
 }
 

@@ -8,7 +8,10 @@ import {
 import { processWhatsAppMediaDownloadQueue } from "./lib/whatsapp-media-download";
 import { cancelActiveWhatsAppSyncsOnShutdown } from "./lib/whatsapp-sync";
 import { startAppWorkerLoops, type AppWorkerLoops } from "./lib/app-workers";
-import { acquireQueueDriverLock, type QueueDriverLock } from "./lib/queue-driver-lock";
+import {
+  startQueueDriverLockController,
+  type QueueDriverController,
+} from "./lib/queue-driver-lock";
 
 const rawPort = process.env["PORT"];
 
@@ -50,21 +53,9 @@ const server = app.listen(port, "0.0.0.0", (err) => {
  * - Starting the queues is asynchronous, so a slow database delays them without
  *   delaying the listener. The `/readyz` probe reports the database either way.
  */
-let queueDriverLock: QueueDriverLock | null = null;
+let queueDriverController: QueueDriverController | null = null;
 
-async function startQueuesOnceLocked(): Promise<void> {
-  queueDriverLock = await acquireQueueDriverLock({ pool });
-  if (!queueDriverLock.ownsQueues) {
-    logger.warn(
-      {
-        heldByAnother: queueDriverLock.heldByAnother,
-        databaseConfigured: Boolean(process.env.DATABASE_URL?.trim()),
-      },
-      "Background queues not started in this process",
-    );
-    return;
-  }
-
+function startWorkers(): void {
   appWorkerLoops = startAppWorkerLoops("all", {
     excludeInlineMediaDownload: true,
   });
@@ -90,6 +81,25 @@ async function startQueuesOnceLocked(): Promise<void> {
   }
 }
 
+async function stopWorkers(): Promise<void> {
+  const loops = appWorkerLoops;
+  const mediaHandle = mediaWorkerHandle;
+  appWorkerLoops = null;
+  mediaWorkerHandle = null;
+  await Promise.all([
+    loops?.stop() ?? Promise.resolve(),
+    mediaHandle?.stop() ?? Promise.resolve(),
+  ]);
+}
+
+function startQueuesOnceLocked(): void {
+  queueDriverController = startQueueDriverLockController({
+    pool,
+    onAcquire: startWorkers,
+    onRelease: stopWorkers,
+  });
+}
+
 function shutdown(signal: NodeJS.Signals): Promise<void> {
   if (shutdownPromise) return shutdownPromise;
 
@@ -97,8 +107,7 @@ function shutdown(signal: NodeJS.Signals): Promise<void> {
   shutdownPromise = (async () => {
     const workersStopped = Promise.all([
       cancelActiveWhatsAppSyncsOnShutdown(),
-      appWorkerLoops?.stop() ?? Promise.resolve(),
-      mediaWorkerHandle?.stop() ?? Promise.resolve(),
+      queueDriverController?.stop() ?? stopWorkers(),
     ]);
     const serverClosed = new Promise<void>((resolve, reject) => {
       server.close((error) => {
@@ -107,7 +116,6 @@ function shutdown(signal: NodeJS.Signals): Promise<void> {
       });
     });
     await Promise.all([workersStopped, serverClosed]);
-    await queueDriverLock?.release();
     await pool.end();
     logger.info({ signal }, "API server graceful shutdown completed");
   })();
@@ -122,9 +130,3 @@ for (const signal of ["SIGTERM", "SIGINT"] as const) {
     });
   });
 }
-process.once("SIGINT", () => {
-  void shutdown("SIGINT").catch((error: unknown) => {
-    logger.error({ err: error }, "API server shutdown failed");
-    process.exitCode = 1;
-  });
-});
