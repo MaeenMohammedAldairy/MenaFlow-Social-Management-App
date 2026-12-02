@@ -486,6 +486,11 @@ export default function ComposeScreen() {
           onPress={generateDraft}
           disabled={idea.trim().length < 3 || aiGeneration.isPending}
         />
+        {idea.trim().length > 0 && idea.trim().length < 3 ? (
+          <Text style={[styles.helper, { color: colors.mutedForeground }]}>
+            اكتب 3 أحرف على الأقل لفكرة المنشور حتى يتفعّل الإنشاء.
+          </Text>
+        ) : null}
       </Panel> : null}
       <Panel style={styles.contentPanel}>
         <View style={styles.sectionHeading}>

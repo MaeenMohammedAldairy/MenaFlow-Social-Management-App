@@ -664,12 +664,15 @@ function SettingsContent({
                           deletionRequestStatus === "loading",
                         busy: submittingDeletionRequest,
                       }}
+                      hitSlop={8}
                       disabled={
                         submittingDeletionRequest ||
                         deletionRequestStatus === "loading"
                       }
                       onPress={confirmWorkspaceDeletionRequest}
                       style={({ pressed }) => ({
+                        minHeight: 44,
+                        justifyContent: "center",
                         opacity:
                           submittingDeletionRequest ||
                           deletionRequestStatus === "loading"

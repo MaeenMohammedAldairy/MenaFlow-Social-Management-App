@@ -6,20 +6,11 @@ import { CairoText as Text } from "@/components/CairoTypography";
 import { LucideIcon as Icon } from "@/components/LucideIcon";
 import { MediaPreviewModal } from "@/components/sources/MediaPreviewModal";
 import { useColors } from "@/hooks/useColors";
+import { safeHttpsUrl } from "@/lib/formatting";
 import {
   whatsappDirectAttachmentStatusLabel,
   type WhatsAppDirectMessageAttachment,
 } from "@/lib/whatsapp-direct-inbox-api";
-
-function secureUrl(value: string | null): string | null {
-  if (!value) return null;
-  try {
-    const url = new URL(value);
-    return url.protocol === "https:" ? url.toString() : null;
-  } catch {
-    return null;
-  }
-}
 
 function attachmentIcon(mediaType: string): "image" | "play" | "file-text" {
   switch (mediaType) {
@@ -86,8 +77,8 @@ export function WhatsAppDirectMedia({
       <View style={styles.mediaList}>
         {attachments.map((attachment) => {
           const key = `${attachment.id}-${attachment.mediaIndex}`;
-          const url = secureUrl(attachment.url);
-          const thumbnailUrl = secureUrl(attachment.thumbnailUrl);
+          const url = safeHttpsUrl(attachment.url);
+          const thumbnailUrl = safeHttpsUrl(attachment.thumbnailUrl);
           const isImage = attachment.mediaType === "image";
           const isVideo = attachment.mediaType === "video";
           const preview = isImage ? url : isVideo ? thumbnailUrl : null;

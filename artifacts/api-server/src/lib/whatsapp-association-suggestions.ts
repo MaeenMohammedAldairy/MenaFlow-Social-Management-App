@@ -177,9 +177,10 @@ const AUTO_ACCEPTABLE_BUNDLE_REASONS = new Set<string>([
 const BUNDLE_GENERIC_TOKENS = new Set([
   "سعر", "اسعار", "ريال", "ريالات", "يمني", "دولار", "دولارات", "sar", "yer", "usd",
   "متوفر", "متوفره", "توفر", "يتوفر", "تتوفر", "موجود", "موجوده", "متاح", "متاحه",
+  "وصل", "وصلت", "وصلنا", "حصري", "حصريا", "عرض", "عروض", "تخفيض", "تخفيضات", "خصم",
   "لون", "الوان", "اسود", "ابيض", "احمر", "ازرق", "اخضر", "فضي", "ذهبي", "بيج",
   "صوره", "صور", "صوره/products", "كاميرا", "جديد", "جديده", "كميه", "مقاس",
-  "جوده", "عالي", "اصلي", "ضمان", "توصيل", "شحن", "طلب", "اطلب", "موقع",
+  "جوده", "عالي", "اصلي", "اصليه", "ضمان", "توصيل", "شحن", "طلب", "اطلب", "موقع",
   "ساعه", "ساعات", "حذاء", "منتج", "منتجات", "تفاصيل", "مواصفات", "وصف",
   "price", "color", "photo", "image", "available", "new", "product",
 ]);
@@ -195,7 +196,12 @@ function bundleTokens(text: string): Set<string> {
       .toLocaleLowerCase()
       .split(/[^\p{L}\p{N}]+/u)
       .filter((token) => token.length > 2 && !stopWords.has(token))
-      .map((token) => token.replace(/^ال/, "").replace(/^(?:وال|بال|و|ب|لل)/, "")),
+      .map((token) =>
+        token
+          .replace(/^ال(?=\p{L}{3,})/u, "")
+          .replace(/^(?:وال|بال|لل)(?=\p{L}{3,})/u, "")
+          .replace(/^[وب](?=\p{L}{3,})/u, ""),
+      ),
   );
 }
 
@@ -234,6 +240,11 @@ function isClearSingleProductTextAnchor(text: string | null): boolean {
 function messageTime(message: WhatsAppSuggestionMessage): number {
   const value = new Date(message.messageTimestamp ?? message.createdAt).getTime();
   return Number.isFinite(value) ? value : Number.NaN;
+}
+
+function messageCreatedAtTime(message: WhatsAppSuggestionMessage): number {
+  const value = new Date(message.createdAt).getTime();
+  return Number.isFinite(value) ? value : Number.POSITIVE_INFINITY;
 }
 
 function sameBundleScope(
@@ -298,7 +309,11 @@ export function findWhatsAppProductBundleSuggestions(
   }
   const ordered = [...messages]
     .filter((message) => message.groupId !== null && !isEmptyWhatsAppAlbumContainer(message))
-    .sort((left, right) => messageTime(left) - messageTime(right) || left.id.localeCompare(right.id));
+    .sort((left, right) =>
+      messageTime(left) - messageTime(right) ||
+      messageCreatedAtTime(left) - messageCreatedAtTime(right) ||
+      left.id.localeCompare(right.id),
+    );
 
   /**
    * Six-guard check for strong-signal automatic linking between a clear
@@ -405,6 +420,21 @@ export function findWhatsAppProductBundleSuggestions(
     reason: string,
   ) => {
     if (anchor.id === member.id) return;
+    // Confirmed album siblings already share a mediaGroupId — never emit
+    // non-album proximity/media-follows suggestions between two photos inside
+    // the same album. Structural WHATSAPP_BUNDLE_REASON.album entries remain
+    // available to callers that inspect album membership.
+    if (
+      reason !== WHATSAPP_BUNDLE_REASON.album &&
+      canShareWhatsAppMediaGroup({
+        mediaGroupId: anchor.mediaGroupId,
+        source: anchor.mediaGroupSource,
+        candidateMediaGroupId: member.mediaGroupId,
+        candidateSource: member.mediaGroupSource,
+      })
+    ) {
+      return;
+    }
     const current = suggestions.get(anchor.id) ?? [];
     if (current.some((item) => item.candidateMessageId === member.id)) return;
     current.push({
@@ -491,11 +521,29 @@ export function findWhatsAppProductBundleSuggestions(
     // message from the same sender within the same second.
     if (tokens.size > 0) {
       if (matchingRuns.length === 1) {
-        const anchor = byId.get(matchingRuns[0].anchorId);
+        const matchedRun = matchingRuns[0];
+        const anchor = byId.get(matchedRun.anchorId);
+        const claimedUnlabelledMediaRun = matchedRun.anchorTokens.size === 0;
         const involvesMedia = hasMedia || Boolean(anchor && (anchor.mediaAvailable || anchor.mediaCount > 0));
-        attach(matchingRuns[0], message, involvesMedia
-          ? WHATSAPP_BUNDLE_REASON.mediaAfterProduct
-          : WHATSAPP_BUNDLE_REASON.productName);
+        if (claimedUnlabelledMediaRun && anchor && !hasMedia) {
+          // Out-of-order arrival (photo first, product text second): anchor the
+          // suggestion on the product text and lock the run's tokens so later
+          // distinct products cannot be swallowed into this photo's run.
+          for (const token of tokens) matchedRun.anchorTokens.add(token);
+          matchedRun.anchorId = message.id;
+          addSuggestion(message, anchor, WHATSAPP_BUNDLE_REASON.mediaAfterProduct);
+          matchedRun.memberIds.add(message.id);
+          runByMessage.set(message.id, matchedRun);
+          matchedRun.lastTime = Math.max(matchedRun.lastTime, time);
+          matchedRun.lastSenderId = message.senderId;
+        } else {
+          if (claimedUnlabelledMediaRun) {
+            for (const token of tokens) matchedRun.anchorTokens.add(token);
+          }
+          attach(matchedRun, message, involvesMedia
+            ? WHATSAPP_BUNDLE_REASON.mediaAfterProduct
+            : WHATSAPP_BUNDLE_REASON.productName);
+        }
         continue;
       }
       if (matchingRuns.length > 1) {
@@ -580,12 +628,19 @@ export function findWhatsAppProductBundleSuggestions(
     }
   }
 
-  // Keep the older review-only suggestions where the run rules found no link:
-  // the merchant must still be able to decide those pairs manually.
+  // Keep the older review-only suggestions where the run rules found no media
+  // or auto-acceptable link: the merchant can still decide loose pairs manually
+  // without flooding product cards that already have sequential media matches.
   const reviewSuggestions = findWhatsAppAssociationSuggestions([...messages]);
   for (const [messageId, items] of reviewSuggestions) {
     const strong = suggestions.get(messageId) ?? [];
-    if (strong.some((item) => AUTO_ACCEPTABLE_BUNDLE_REASONS.has(item.reason))) continue;
+    const runAnchorId = runByMessage.get(messageId)?.anchorId;
+    const anchorSuggestions = runAnchorId ? (suggestions.get(runAnchorId) ?? []) : [];
+    const hasRunMediaOrAuto = [...strong, ...anchorSuggestions].some((item) =>
+      AUTO_ACCEPTABLE_BUNDLE_REASONS.has(item.reason) ||
+      item.candidateMediaCount > 0,
+    );
+    if (hasRunMediaOrAuto) continue;
     const existing = new Set(strong.map((item) => item.candidateGroupKey));
     const merged = [
       ...strong,

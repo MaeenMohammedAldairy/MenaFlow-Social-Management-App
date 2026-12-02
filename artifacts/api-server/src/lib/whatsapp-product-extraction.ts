@@ -545,8 +545,19 @@ export async function queueUnprocessedWhatsAppProductMessages(
       (id) => resolveProductGroup(workspaceId, id),
       GROUP_REOPEN_MEMBER_LIMIT,
     );
-    const results = await requestWhatsAppProductGroupsReview(workspaceId, groups);
-    onResolvedGroups?.(groups.map((members) => targetIds.find((id) => members.includes(id)) ?? members[0]));
+    const messagesById = new Map(messages.map((item) => [item.id, item]));
+    // Never enqueue an orphan empty provider album container (0 children, no
+    // text, no media) — it has nothing readable and would only record a noisy
+    // PRODUCT_TEXT_REQUIRED job. A container that actually has album siblings
+    // resolves with `members.length > 1` and passes through normally.
+    const actionableGroups = groups.filter((members) => {
+      if (members.length !== 1) return true;
+      const single = messagesById.get(members[0]);
+      return !single || !isEmptyWhatsAppAlbumContainer(single);
+    });
+    if (actionableGroups.length === 0) return 0;
+    const results = await requestWhatsAppProductGroupsReview(workspaceId, actionableGroups);
+    onResolvedGroups?.(actionableGroups.map((members) => targetIds.find((id) => members.includes(id)) ?? members[0]));
     return results.reduce((count, result) => count + result.reopened + result.deferred + result.created, 0);
   }
   // Legacy bulk and automatic paths keep their existing per-message reset.
@@ -1549,6 +1560,18 @@ export async function processProductExtractionJob(
   const requiresManualReview = visionUsed ||
     currencyDerivedFromCountry ||
     disagreement.mixedGroup;
+  // Count stored sibling photos that were intentionally folded inside confirmed
+  // albums (sampled via representative photos and re-attached to the winning
+  // candidate) so healthy >6-photo albums are marked `included`, not `partial`.
+  const storedByMessageId = new Map(
+    sourceMessages.map((item) => [item.id, item.mediaDownloadStatus === "stored"]),
+  );
+  const foldedStoredImages = foldedSources.albumFolds.reduce(
+    (count, fold) =>
+      count +
+      fold.siblingIds.filter((id) => storedByMessageId.get(id) === true).length,
+    0,
+  );
   // What the group's photos did, kept on the row so a text-only extraction is
   // never mistaken for a complete one.
   const mediaState: ProductExtractionMediaState =
@@ -1557,6 +1580,7 @@ export async function processProductExtractionJob(
           sent: visionImages.sent,
           stored: visionImages.stored,
           used: visionImages.used,
+          folded: foldedStoredImages,
           pending: visionImages.pending,
         })
       : mediaGate.outcome === "ready" && mediaGate.failedMediaSkipped.length > 0
@@ -2489,10 +2513,80 @@ export async function relinkCompletedExtractionMedia(): Promise<number> {
   const byProduct = new Map<string, { workspaceId: string; mediaIds: Set<string> }>();
   for (const suggestion of suggestions) {
     if (!suggestion.productId) continue;
-    const mediaIds = await resolveWhatsAppSourceMediaIds({
+    let mediaIds = await resolveWhatsAppSourceMediaIds({
       workspaceId: suggestion.workspaceId,
       suggestionId: suggestion.id,
     });
+    // If a text-only offer became a draft product BEFORE its photo album was
+    // linked into an accepted content bundle, follow the resolved bundle when
+    // unambiguous (no conflict, single product in the bundle, and no other
+    // unextracted product text outside this suggestion's sources).
+    const directSources = await db
+      .select({ messageId: productExtractionSources.messageId })
+      .from(productExtractionSources)
+      .where(and(
+        eq(productExtractionSources.workspaceId, suggestion.workspaceId),
+        eq(productExtractionSources.suggestionId, suggestion.id),
+      ));
+    const directMessageIds = [...new Set(directSources.map((row) => row.messageId))];
+    if (directMessageIds.length > 0) {
+      const resolvedGroup = await resolveProductGroup(
+        suggestion.workspaceId,
+        directMessageIds[0],
+      );
+      if (
+        resolvedGroup &&
+        !resolvedGroup.conflict &&
+        resolvedGroup.bundleId &&
+        resolvedGroup.memberIds.length > directMessageIds.length
+      ) {
+        const directSet = new Set(directMessageIds);
+        const extraMemberIds = resolvedGroup.memberIds.filter((id) => !directSet.has(id));
+        const competingProducts = await db
+          .select({ productId: productExtractionSuggestions.productId })
+          .from(productExtractionSources)
+          .innerJoin(
+            productExtractionSuggestions,
+            and(
+              eq(productExtractionSuggestions.id, productExtractionSources.suggestionId),
+              eq(productExtractionSuggestions.workspaceId, productExtractionSources.workspaceId),
+            ),
+          )
+          .where(and(
+            eq(productExtractionSources.workspaceId, suggestion.workspaceId),
+            inArray(productExtractionSources.messageId, resolvedGroup.memberIds),
+            isNotNull(productExtractionSuggestions.productId),
+            ne(productExtractionSuggestions.productId, suggestion.productId),
+            ne(productExtractionSuggestions.status, "dismissed"),
+            ne(productExtractionSuggestions.status, "superseded"),
+          ))
+          .limit(1);
+        const extraRows = extraMemberIds.length > 0
+          ? await db
+              .select({
+                textBody: menaWhatsAppMessages.textBody,
+                caption: menaWhatsAppMessages.caption,
+              })
+              .from(menaWhatsAppMessages)
+              .where(and(
+                eq(menaWhatsAppMessages.workspaceId, suggestion.workspaceId),
+                inArray(menaWhatsAppMessages.id, extraMemberIds),
+              ))
+          : [];
+        const extraHasUnrelatedText = extraRows.some((row) =>
+          Boolean(row.textBody?.trim() || row.caption?.trim()),
+        );
+        if (competingProducts.length === 0 && !extraHasUnrelatedText) {
+          const bundleMediaIds = await resolveWhatsAppSourceMediaIds({
+            workspaceId: suggestion.workspaceId,
+            messageIds: resolvedGroup.memberIds,
+          });
+          if (bundleMediaIds.length > 0) {
+            mediaIds = [...new Set([...mediaIds, ...bundleMediaIds])];
+          }
+        }
+      }
+    }
     if (mediaIds.length === 0) continue;
     const current = byProduct.get(suggestion.productId) ?? {
       workspaceId: suggestion.workspaceId,

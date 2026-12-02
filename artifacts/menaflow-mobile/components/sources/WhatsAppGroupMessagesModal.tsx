@@ -1172,10 +1172,15 @@ export function WhatsAppGroupMessagesModal({
                 onPress={() => setLightbox(null)}
                 style={styles.lightboxCloseBtn}
               >
-                <Icon name="x" size={20} color="#FFFFFF" />
+                <Icon name="x" size={20} color={colors.mediaOverlayForeground} />
               </Pressable>
               {lightbox.items.length > 1 ? (
-                <Text style={styles.lightboxCounter}>
+                <Text
+                  style={[
+                    styles.lightboxCounter,
+                    { color: colors.mediaOverlayForeground },
+                  ]}
+                >
                   {`${formatArabicNumber(lightbox.index + 1)} / ${formatArabicNumber(lightbox.items.length)}`}
                 </Text>
               ) : (
@@ -1189,7 +1194,11 @@ export function WhatsAppGroupMessagesModal({
                 }
                 style={styles.lightboxCloseBtn}
               >
-                <Icon name="external-link" size={18} color="#FFFFFF" />
+                <Icon
+                  name="external-link"
+                  size={18}
+                  color={colors.mediaOverlayForeground}
+                />
               </Pressable>
             </View>
 
@@ -1217,9 +1226,14 @@ export function WhatsAppGroupMessagesModal({
                             : "file-text"
                     }
                     size={36}
-                    color="#FFFFFF"
+                    color={colors.mediaOverlayForeground}
                   />
-                  <Text style={styles.lightboxFileTitle}>
+                  <Text
+                    style={[
+                      styles.lightboxFileTitle,
+                      { color: colors.mediaOverlayForeground },
+                    ]}
+                  >
                     {lightboxImageFailed
                       ? "تعذّر تحميل الصورة للمعاينة"
                       : activeLightboxItem.fileName ||
@@ -1281,8 +1295,19 @@ export function WhatsAppGroupMessagesModal({
                     { opacity: lightbox.index <= 0 ? 0.35 : 1 },
                   ]}
                 >
-                  <Icon name="chevron-right" size={18} color="#FFFFFF" />
-                  <Text style={styles.lightboxNavLabel}>السابق</Text>
+                  <Icon
+                    name="chevron-right"
+                    size={18}
+                    color={colors.mediaOverlayForeground}
+                  />
+                  <Text
+                    style={[
+                      styles.lightboxNavLabel,
+                      { color: colors.mediaOverlayForeground },
+                    ]}
+                  >
+                    السابق
+                  </Text>
                 </Pressable>
                 <Pressable
                   accessibilityRole="button"
@@ -1303,8 +1328,19 @@ export function WhatsAppGroupMessagesModal({
                     },
                   ]}
                 >
-                  <Text style={styles.lightboxNavLabel}>التالي</Text>
-                  <Icon name="chevron-left" size={18} color="#FFFFFF" />
+                  <Text
+                    style={[
+                      styles.lightboxNavLabel,
+                      { color: colors.mediaOverlayForeground },
+                    ]}
+                  >
+                    التالي
+                  </Text>
+                  <Icon
+                    name="chevron-left"
+                    size={18}
+                    color={colors.mediaOverlayForeground}
+                  />
                 </Pressable>
               </View>
             ) : null}
@@ -1753,7 +1789,6 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   lightboxCounter: {
-    color: "#FFFFFF",
     fontSize: 14,
     fontWeight: "800",
   },
@@ -1776,7 +1811,6 @@ const styles = StyleSheet.create({
     width: "100%",
   },
   lightboxFileTitle: {
-    color: "#FFFFFF",
     fontSize: 15,
     fontWeight: "800",
     textAlign: "center",
@@ -1808,7 +1842,6 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   lightboxNavLabel: {
-    color: "#FFFFFF",
     fontSize: 13,
     fontWeight: "800",
   },

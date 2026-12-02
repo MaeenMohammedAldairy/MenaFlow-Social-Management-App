@@ -541,3 +541,37 @@ test("translateLinkedPostStatusAr and describeAssociationReasonAr return clean A
   assert.ok(describeAssociationReasonAr("WHATSAPP_MEDIA_SEQUENCE_REQUIRES_REVIEW").includes("صور متتابعة"));
 });
 
+test("orphan empty provider album containers are non-convertible and hidden from the feed", () => {
+  const orphanShell = message({
+    id: "empty-album-shell",
+    messageType: "albumMessage",
+    mediaGroupId: "album:empty-shell",
+    mediaGroupSource: "provider_album_container",
+    mediaGroupExpectedCount: 10,
+    mediaAvailable: false,
+    media: [],
+  });
+  const realOffer = message({
+    id: "real-offer",
+    textBody: "غطاء عيون مع جل 700",
+  });
+  const grouped = groupWhatsAppMessages([orphanShell, realOffer]);
+  assert.equal(grouped.length, 1);
+  assert.equal(grouped[0].messages[0].id, "real-offer");
+
+  // Even if constructed directly, an empty album shell is blocked from conversion.
+  const emptyGroup = {
+    text: "",
+    media: [],
+    expectedCount: 10,
+    expiredMediaCount: 0,
+    mediaPending: false,
+    mediaFailed: false,
+    mediaGroupId: "album:empty-shell",
+    contentBundleId: null,
+    messages: [orphanShell],
+  };
+  assert.equal(canConvertWhatsAppMessageGroup(emptyGroup), false);
+  assert.ok(whatsAppGroupConversionBlocker(emptyGroup)?.includes("حاوية ألبوم فارغة"));
+});
+

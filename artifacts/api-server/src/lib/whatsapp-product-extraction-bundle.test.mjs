@@ -1465,3 +1465,91 @@ test("an album whose media never arrived still extracts (seals) instead of waiti
   assert.equal(job().status, "complete");
   assert.ok(suggestions().length >= 1, "expected a suggestion for the sealed album");
 });
+
+test("accepting two members of the same confirmed album does not create a redundant intra-album bundle", async () => {
+  seed();
+  rowsFor("menaWhatsAppContentAssociations").length = 0;
+  rowsFor("whatsappProductExtractionJobs").length = 0;
+  for (const row of rowsFor("menaWhatsAppMessages")) {
+    if (row.id === "price" || row.id === "image") {
+      row.mediaGroupId = "album-shared";
+      row.mediaGroupSource = "protocol_association";
+    }
+  }
+  const result = await decideWhatsAppContentAssociation({
+    workspaceId,
+    decidedBy: "merchant",
+    firstMessageId: "price",
+    secondMessageId: "image",
+    decision: "accepted",
+  });
+  assert.equal(result.decision, "accepted");
+  assert.equal(result.contentBundleId, null);
+  assert.equal(rowsFor("menaWhatsAppContentAssociations").length, 0);
+});
+
+test("linking a caption to an album photo unifies with any existing bundle on another sibling of that album", async () => {
+  seed();
+  rowsFor("menaWhatsAppContentAssociations").length = 0;
+  rowsFor("whatsappProductExtractionJobs").length = 0;
+  for (const row of rowsFor("menaWhatsAppMessages")) {
+    if (row.id === "price" || row.id === "color" || row.id === "image") {
+      row.mediaGroupId = "album-live";
+      row.mediaGroupSource = "protocol_association";
+    }
+  }
+  // Legacy intra-album bundle on siblings `price` <-> `color`.
+  rowsFor("menaWhatsAppContentAssociations").push({
+    id: "legacy-intra",
+    ownerId: "owner-1",
+    workspaceId,
+    instanceName: "instance-a",
+    groupId: "group-a",
+    leftMessageId: "color",
+    rightMessageId: "price",
+    decision: "accepted",
+    contentBundleId: "bundle-legacy",
+    decidedBy: "merchant",
+    createdAt: new Date("2026-12-01T21:11:00.000Z"),
+    updatedAt: new Date("2026-12-01T21:11:00.000Z"),
+  });
+  // Auto-association now links caption `name` to album sibling `image`.
+  const result = await decideWhatsAppContentAssociation({
+    workspaceId,
+    decidedBy: "whatsapp-auto-association",
+    firstMessageId: "name",
+    secondMessageId: "image",
+    decision: "accepted",
+  });
+  assert.equal(result.decision, "accepted");
+  assert.equal(result.contentBundleId, "bundle-legacy");
+  const distinctBundleIds = new Set(
+    rowsFor("menaWhatsAppContentAssociations").map((row) => row.contentBundleId),
+  );
+  assert.deepEqual([...distinctBundleIds], ["bundle-legacy"]);
+});
+
+test("accepting a link in manual mode reopens extraction when one side was already extracted earlier", async () => {
+  seed();
+  rowsFor("menaWhatsAppContentAssociations").length = 0;
+  rowsFor("whatsappProductExtractionJobs").length = 0;
+  rowsFor("menaWhatsAppGroupSelections")[0].productAutoExtract = false;
+  rowsFor("productExtractionSources").push({
+    id: "prior-src",
+    workspaceId,
+    suggestionId: "prior-sug",
+    messageId: "name",
+  });
+  await decideWhatsAppContentAssociation({
+    workspaceId,
+    decidedBy: "whatsapp-auto-association",
+    firstMessageId: "name",
+    secondMessageId: "image",
+    decision: "accepted",
+  });
+  assert.equal(rowsFor("whatsappProductExtractionJobs").length, 2);
+  assert.ok(
+    rowsFor("whatsappProductExtractionJobs").every((row) => row.status === "pending"),
+    "expected the merged bundle to be reopened for re-extraction",
+  );
+});

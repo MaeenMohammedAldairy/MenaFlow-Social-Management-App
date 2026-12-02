@@ -56,6 +56,7 @@ import { useAuth } from "@clerk/expo";
 import { isLocalAuthDisabled } from "@/constants/auth";
 import { POLL_AGGREGATE_MS, POLL_LIST_MS } from "@/lib/poll-intervals";
 import {
+  arabicCountPhrase,
   formatArabicDate,
   formatArabicDateTime,
   formatArabicNumber,
@@ -613,7 +614,12 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
                   { color: colors.foreground },
                 ]}
               >
-                {`${formatArabicNumber(totalPendingDrafts)} طلبات بانتظار المراجعة`}
+                {arabicCountPhrase(totalPendingDrafts, {
+                  one: "طلب واحد بانتظار المراجعة",
+                  two: "طلبان بانتظار المراجعة",
+                  few: "طلبات بانتظار المراجعة",
+                  many: "طلبًا بانتظار المراجعة",
+                })}
               </Text>
               <Text
                 style={[
@@ -814,13 +820,10 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
       >
         {(
           [
-            { label: "إنشاء منشور", icon: "plus", href: "/compose" },
-            { label: "الطلبات", icon: "shopping-bag", href: "/(tabs)/more/orders" },
             { label: "مصادر واتساب", icon: "whatsapp", href: "/(tabs)/more/sources" },
             { label: "الرد الآلي", icon: "zap", href: "/inbox/reply-settings" },
             { label: "النشر التلقائي", icon: "send", href: "/publishing-settings" },
             { label: "التقارير", icon: "bar-chart-2", href: "/(tabs)/more/reports" },
-            { label: "الإعدادات", icon: "settings", href: "/(tabs)/more/settings" },
           ] as Array<{ label: string; icon: LucideIconName; href: Href }>
         ).map((shortcut) => (
           <Pressable

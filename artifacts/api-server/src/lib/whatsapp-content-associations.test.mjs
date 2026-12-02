@@ -17,6 +17,9 @@ import {
 } from "./whatsapp-content-association-logic.ts";
 import {
   findWhatsAppAssociationSuggestions,
+  findWhatsAppProductBundleSuggestions,
+  selectAutoAcceptableProductBundleSuggestions,
+  WHATSAPP_BUNDLE_REASON,
 } from "./whatsapp-association-suggestions.ts";
 
 const groupJid = "120363012345678901@g.us";
@@ -375,4 +378,159 @@ test("album propagation respects rejections and never chooses between competing 
   assert.equal(conflicted.get("a")?.id, "bundle-1");
   assert.equal(conflicted.get("b")?.id, "bundle-2");
   assert.equal(conflicted.has("c"), false);
+});
+
+test("album propagation merges separate edge-components that share one unified bundle id", () => {
+  const members = ["container", "photo-1", "photo-2", "photo-3"].map((id) => ({
+    id, groupId: "group-a", mediaGroupId: "album-1", mediaGroupSource: "protocol_association",
+  }));
+  const edges = [
+    { leftMessageId: "container", rightMessageId: "photo-2", decision: "accepted", contentBundleId: "bundle-unified", createdAt: new Date(1000) },
+    { leftMessageId: "caption", rightMessageId: "photo-1", decision: "accepted", contentBundleId: "bundle-unified", createdAt: new Date(2000) },
+  ];
+  const explicit = groupWhatsAppContentAssociations(["caption", ...members.map((m) => m.id)], edges);
+  const expanded = expandWhatsAppAlbumBundles(members, explicit, new Map());
+  for (const id of ["caption", "container", "photo-1", "photo-2", "photo-3"]) {
+    assert.equal(expanded.get(id)?.id, "bundle-unified");
+  }
+  assert.deepEqual(
+    expanded.get("photo-3")?.messageIds,
+    ["caption", "container", "photo-1", "photo-2"],
+  );
+});
+
+test("same-second bursts preserve createdAt order, lock out-of-order photo runs, treat promo captions cleanly, and never emit intra-album suggestions", () => {
+  const msgs = [
+    suggestionMessage({
+      id: "23eb7b30",
+      remoteMessageId: "r-photo-before",
+      mediaAvailable: true,
+      mediaCount: 1,
+      groupId: "g1",
+      messageTimestamp: "2026-12-02T01:36:24.000Z",
+      createdAt: "2026-12-02T01:36:40.000Z",
+    }),
+    suggestionMessage({
+      id: "b5b511ac",
+      remoteMessageId: "r-wavefit",
+      textBody: "🔥 مقبض تصوير احترافي WaveFit 9 مع إضاءة LED مدمجة",
+      groupId: "g1",
+      messageTimestamp: "2026-12-02T01:36:24.000Z",
+      createdAt: "2026-12-02T01:36:46.000Z",
+    }),
+    suggestionMessage({
+      id: "d5fecf12",
+      remoteMessageId: "r-wavefit-photo",
+      caption: "الاصلي معا الإضاءة 🔥",
+      mediaAvailable: true,
+      mediaCount: 1,
+      groupId: "g1",
+      messageTimestamp: "2026-12-02T01:36:24.000Z",
+      createdAt: "2026-12-02T01:36:55.000Z",
+    }),
+    suggestionMessage({
+      id: "5532f280",
+      remoteMessageId: "r-wardrobe",
+      textBody: "👗 دولاب الملابس سفري متعدد الاستخدامات - قماش 2فتحات",
+      groupId: "g1",
+      messageTimestamp: "2026-12-02T01:36:24.000Z",
+      createdAt: "2026-12-02T01:37:01.000Z",
+    }),
+    suggestionMessage({
+      id: "e2bcd2b6",
+      remoteMessageId: "r-wardrobe-p1",
+      caption: "وصل وصل",
+      mediaAvailable: true,
+      mediaCount: 1,
+      groupId: "g1",
+      messageTimestamp: "2026-12-02T01:36:24.000Z",
+      createdAt: "2026-12-02T01:37:06.000Z",
+    }),
+    suggestionMessage({
+      id: "041f3f75",
+      remoteMessageId: "r-wardrobe-p2",
+      caption: "وصل وصل",
+      mediaAvailable: true,
+      mediaCount: 1,
+      groupId: "g1",
+      messageTimestamp: "2026-12-02T01:36:24.000Z",
+      createdAt: "2026-12-02T01:37:13.000Z",
+    }),
+    suggestionMessage({
+      id: "ccba8d0b",
+      remoteMessageId: "r-treadmill",
+      textBody: "🏃‍♂️ مشاية رياضية متعددة الوظائف – صالة رياضية متكاملة",
+      groupId: "g1",
+      messageTimestamp: "2026-12-02T01:36:24.000Z",
+      createdAt: "2026-12-02T01:37:19.000Z",
+    }),
+    suggestionMessage({
+      id: "92379806",
+      remoteMessageId: "r-treadmill-photo",
+      mediaAvailable: true,
+      mediaCount: 1,
+      groupId: "g1",
+      messageTimestamp: "2026-12-02T01:36:25.000Z",
+      createdAt: "2026-12-02T01:37:25.000Z",
+    }),
+    suggestionMessage({
+      id: "197faf33",
+      remoteMessageId: "r-wax",
+      textBody: "شمع إزالة الخدوش Scratch Removal Wax للعناية بالسيارة",
+      groupId: "g1",
+      messageTimestamp: "2026-12-02T01:36:25.000Z",
+      createdAt: "2026-12-02T01:37:33.000Z",
+    }),
+    suggestionMessage({
+      id: "0c6bda33",
+      remoteMessageId: "r-wax-a1",
+      mediaAvailable: true,
+      mediaCount: 1,
+      mediaGroupId: "album:e706",
+      mediaGroupSource: "protocol_association",
+      groupId: "g1",
+      messageTimestamp: "2026-12-02T01:36:25.000Z",
+      createdAt: "2026-12-02T01:37:45.000Z",
+    }),
+    suggestionMessage({
+      id: "3323e0f7",
+      remoteMessageId: "r-wax-a2",
+      mediaAvailable: true,
+      mediaCount: 1,
+      mediaGroupId: "album:e706",
+      mediaGroupSource: "protocol_association",
+      groupId: "g1",
+      messageTimestamp: "2026-12-02T01:36:25.000Z",
+      createdAt: "2026-12-02T01:37:52.000Z",
+    }),
+  ];
+
+  const grouped = findWhatsAppProductBundleSuggestions(msgs);
+  assert.deepEqual(
+    (grouped.get("b5b511ac") ?? []).map((item) => item.candidateMessageId),
+    ["23eb7b30", "d5fecf12"],
+  );
+  assert.deepEqual(
+    (grouped.get("5532f280") ?? []).map((item) => item.candidateMessageId),
+    ["e2bcd2b6", "041f3f75"],
+  );
+  assert.deepEqual(
+    (grouped.get("ccba8d0b") ?? []).map((item) => item.candidateMessageId),
+    ["92379806"],
+  );
+  assert.deepEqual(
+    (grouped.get("197faf33") ?? []).map((item) => item.candidateMessageId),
+    ["0c6bda33"],
+  );
+  // Intra-album entries only carry structural album metadata (never review/media noise).
+  assert.deepEqual(
+    (grouped.get("0c6bda33") ?? []).map((item) => [
+      item.candidateMessageId,
+      item.reason,
+    ]),
+    [["3323e0f7", WHATSAPP_BUNDLE_REASON.album]],
+  );
+  assert.equal(grouped.get("3323e0f7"), undefined);
+  // Multi-product burst stays in review mode (0 false auto-accepts).
+  assert.deepEqual(selectAutoAcceptableProductBundleSuggestions(grouped), []);
 });

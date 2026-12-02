@@ -224,7 +224,17 @@ export function expandWhatsAppAlbumBundles(
     const album = albums.get(key) ?? { groupId: member.groupId, members: [] as string[], bundles: new Map<string, ContentBundle>() };
     album.members.push(member.id);
     const bundle = explicitBundles.get(member.id);
-    if (bundle) album.bundles.set(bundle.id, bundle);
+    if (bundle) {
+      const existing = album.bundles.get(bundle.id);
+      if (existing) {
+        // Two edge-components unified under the same `contentBundleId` belong
+        // to one logical bundle; merge their member lists cleanly.
+        const mergedIds = [...new Set([...existing.messageIds, ...bundle.messageIds])].sort();
+        album.bundles.set(bundle.id, { id: bundle.id, messageIds: mergedIds });
+      } else {
+        album.bundles.set(bundle.id, bundle);
+      }
+    }
     albums.set(key, album);
   }
   for (const album of albums.values()) {
@@ -232,8 +242,15 @@ export function expandWhatsAppAlbumBundles(
     // overwrite a merchant decision based on database or pagination order.
     if (album.bundles.size !== 1) continue;
     const bundle = album.bundles.values().next().value!;
+    const decisions = decisionsByGroup.get(album.groupId);
+    for (const id of bundle.messageIds) {
+      const current = expanded.get(id);
+      if (current && current.id === bundle.id) {
+        expanded.set(id, bundle);
+      }
+    }
     for (const id of album.members) {
-      if (!expanded.has(id) && canAttachWhatsAppAlbumMember(id, bundle, decisionsByGroup.get(album.groupId))) {
+      if (!expanded.has(id) && canAttachWhatsAppAlbumMember(id, bundle, decisions)) {
         expanded.set(id, bundle);
       }
     }
