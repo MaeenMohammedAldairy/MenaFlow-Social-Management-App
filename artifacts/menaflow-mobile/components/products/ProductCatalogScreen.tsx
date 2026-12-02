@@ -61,7 +61,7 @@ import {
 } from "@workspace/api-client-react";
 import { CountryPickerModal } from "@/components/sources/CountryPickerModal";
 import type { CountryCode } from "libphonenumber-js";
-import { router, useLocalSearchParams } from "expo-router";
+import { router, useIsFocused, useLocalSearchParams } from "expo-router";
 import {
   useInfiniteQuery,
   useMutation,
@@ -193,7 +193,7 @@ function activeCatalogDraftFromSuggestion(
 }
 
 const NOT_PRODUCT_FILTER_NOTE =
-  "هذه رسائل قرأها الاستخراج ولم يجد فيها منتجًا: تحية، أو طلب، أو منشور. تُحفظ لتعرف أين ذهبت كل رسالة، وليست عمل مراجعة.";
+  "رسائل لم يجد فيها الاستخراج منتجًا، وليست عمل مراجعة. راجعها عند الحاجة فقط.";
 
 function catalogLoadErrorMessage(error: unknown): string {
   return formatUserErrorMessage(
@@ -214,6 +214,7 @@ function AuthenticatedProductCatalog() {
 
 function ProductCatalogContent({ userId }: { userId: string | null }) {
   const colors = useColors();
+  const isFocused = useIsFocused();
   const { returnTo, tab, sourceMessageId, groupSourceMessageIds, filter } =
     useLocalSearchParams<{
       returnTo?: string;
@@ -231,6 +232,7 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
   const [selectedProductIds, setSelectedProductIds] = useState<Set<string>>(
     new Set(),
   );
+  const [productSelectionMode, setProductSelectionMode] = useState(false);
   const [publishModalVisible, setPublishModalVisible] = useState(false);
   const [csvImportVisible, setCsvImportVisible] = useState(false);
   const [selectedTargetKeys, setSelectedTargetKeys] = useState<Set<string>>(
@@ -248,6 +250,7 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
   const [senderFiltersOpen, setSenderFiltersOpen] = useState(false);
   const [catalogToolsOpen, setCatalogToolsOpen] = useState(false);
   const [scanPanelOpen, setScanPanelOpen] = useState(false);
+  const [candidatePostsOpen, setCandidatePostsOpen] = useState(false);
   const [selectedScanPlatform, setSelectedScanPlatform] =
     useState<AccountPlatform | null>(null);
   const [selectedScanOperation, setSelectedScanOperation] = useState<
@@ -269,6 +272,7 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
     if (tab !== "extractions") return;
     setActiveTab("extractions");
     setSelectedProductIds(new Set());
+    setProductSelectionMode(false);
     setProductSearch("");
   }, [tab, sourceMessageId, groupSourceMessageIds]);
   const catalogKey = ["product-catalog", userId ?? "local", activeTab] as const;
@@ -307,6 +311,8 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
   }, [tab, sourceMessageId, groupSourceMessageIds, filter]);
   const [editorStep, setEditorStep] = useState<0 | 1 | 2>(0);
   const [editorSourceContextOpen, setEditorSourceContextOpen] = useState(false);
+  const [optionalProductFieldsOpen, setOptionalProductFieldsOpen] =
+    useState(false);
   const [countryPickerOpen, setCountryPickerOpen] = useState(false);
   const saveWorkspaceCountry = useMutation({
     mutationFn: (country: CountryCode) =>
@@ -345,14 +351,18 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
   const catalog = useQuery({
     queryKey: catalogKey,
     queryFn: () => getProductCatalog(activeTab === "archived"),
-    enabled: isLocalAuthDisabled || Boolean(userId),
+    enabled: isFocused && (isLocalAuthDisabled || Boolean(userId)),
     retry: false,
     staleTime: 60_000,
   });
   const candidates = useQuery({
     queryKey: candidatesKey,
     queryFn: getProductCandidates,
-    enabled: isLocalAuthDisabled || Boolean(userId),
+    enabled:
+      isFocused &&
+      activeTab === "extractions" &&
+      candidatePostsOpen &&
+      (isLocalAuthDisabled || Boolean(userId)),
     retry: false,
     refetchInterval: 45 * 60_000,
   });
@@ -371,14 +381,21 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
       }),
     initialPageParam: 0,
     getNextPageParam: (lastPage) => lastPage.pagination.nextOffset ?? undefined,
-    enabled: isLocalAuthDisabled || Boolean(userId),
+    enabled:
+      isFocused &&
+      activeTab === "extractions" &&
+      (isLocalAuthDisabled || Boolean(userId)),
     retry: false,
     refetchInterval: POLL_LIST_MS,
   });
   const targetedExtraction = useQuery({
     queryKey: [...extractionsKey.slice(0, 2), "source", targetedSourceMessageId],
     queryFn: () => getWhatsAppProductExtractions({ sourceMessageId: targetedSourceMessageId! }),
-    enabled: activeTab === "extractions" && !requestPanelClosed && Boolean(targetedSourceMessageId) &&
+    enabled:
+      isFocused &&
+      activeTab === "extractions" &&
+      !requestPanelClosed &&
+      Boolean(targetedSourceMessageId) &&
       (isLocalAuthDisabled || Boolean(userId)),
     retry: false,
     refetchInterval: (query) => {
@@ -392,7 +409,11 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
       userId ?? "local",
     ] as const,
     queryFn: getSocialConnections,
-    enabled: isLocalAuthDisabled || Boolean(userId),
+    enabled:
+      isFocused &&
+      activeTab === "extractions" &&
+      scanPanelOpen &&
+      (isLocalAuthDisabled || Boolean(userId)),
     retry: false,
   });
   // Same endpoint and same cache entry as `connections` above: the dialog used
@@ -406,7 +427,10 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
     ] as const,
     queryFn: getSocialConnections,
     select: publishableAccountsFrom,
-    enabled: (isLocalAuthDisabled || Boolean(userId)) && publishModalVisible,
+    enabled:
+      isFocused &&
+      (isLocalAuthDisabled || Boolean(userId)) &&
+      publishModalVisible,
     retry: false,
   });
   const publication = useQuery({
@@ -417,6 +441,7 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
     ],
     queryFn: () => getProductPublicationJobs(publicationRequestKey!),
     enabled:
+      isFocused &&
       (isLocalAuthDisabled || Boolean(userId)) &&
       Boolean(publicationRequestKey),
     retry: false,
@@ -466,6 +491,7 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
   const scrolledCompletionRef = useRef<CatalogCompletionField | null>(null);
   useEffect(() => {
     setEditorStep(completionField === "media" ? 1 : 0);
+    setOptionalProductFieldsOpen(completionField === "description");
     setEditorSourceContextOpen(false);
     scrolledCompletionRef.current = null;
     if (!editor) setCompletionTarget(null);
@@ -499,13 +525,14 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
       return getInventoryMovements(inventoryProductId);
     },
     enabled:
+      isFocused &&
       (isLocalAuthDisabled || Boolean(userId)) &&
       Boolean(editor?.id && editor.value.inventoryTracked),
   });
   const productChanges = useQuery<ProductChangeRecord[]>({
     queryKey: ["product-changes", userId ?? "local", editor?.id ?? "new"],
     queryFn: () => getProductChanges(editor!.id!),
-    enabled: (isLocalAuthDisabled || Boolean(userId)) && Boolean(editor?.id),
+    enabled: isFocused && (isLocalAuthDisabled || Boolean(userId)) && Boolean(editor?.id),
   });
   const scanConnectedPosts = useMutation({
     mutationFn: (platform: AccountPlatform) =>
@@ -541,6 +568,7 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
       setPublicationRequestKey(result.requestKey);
       setPendingRequestKey(null);
       setSelectedProductIds(new Set());
+      setProductSelectionMode(false);
       setPublishModalVisible(false);
       setError("");
       await queryClient.invalidateQueries({
@@ -602,8 +630,19 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
       if (publishAfter) {
         const blocker = productPublicationDisabledReason(product);
         if (!blocker) {
+          const refreshedCatalog =
+            queryClient.getQueryData<CatalogProduct[]>(catalogKey) ?? [];
+          queryClient.setQueryData<CatalogProduct[]>(
+            ["product-catalog", userId ?? "local", "active"],
+            [
+              product,
+              ...refreshedCatalog.filter((item) => item.id !== product.id),
+            ],
+            { updatedAt: 0 },
+          );
           setActiveTab("active");
           setSelectedProductIds(new Set([product.id]));
+          setProductSelectionMode(true);
           setPublishModalVisible(true);
           showAppNotice({
             title: "تم اعتماد المنتج",
@@ -781,6 +820,7 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
     if (tab === activeTab) return;
     setActiveTab(tab);
     setSelectedProductIds(new Set());
+    setProductSelectionMode(false);
     setReviewSelectionMode(false);
     setSelectedSuggestionIds(new Set());
     setError("");
@@ -977,7 +1017,11 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
   const changeProposals = useQuery({
     queryKey: ["product-change-proposals", userId ?? "local"],
     queryFn: () => getProductChangeProposals(),
-    enabled: (isLocalAuthDisabled || Boolean(userId)) && activeTab === "extractions",
+    enabled:
+      isFocused &&
+      (isLocalAuthDisabled || Boolean(userId)) &&
+      activeTab === "extractions" &&
+      extractionFilter === "updates",
     retry: false,
     refetchInterval: POLL_LIST_MS,
   });
@@ -1653,7 +1697,7 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
             </Pressable>
               <Pressable accessibilityRole="button" accessibilityState={{ expanded: reviewToolsOpen }}
                 style={styles.disclosureAction} onPress={() => setReviewToolsOpen((open) => !open)}>
-                <Text style={[styles.link, { color: colors.primary }]}>تحليل الرسائل</Text>
+                <Text style={[styles.link, { color: colors.primary }]}>حالة التحليل</Text>
                 <Icon name={reviewToolsOpen ? "chevron-up" : "chevron-down"} size={16} color={colors.primary} />
               </Pressable>
               {extractionSuggestions.length > 0 && extractionFilter !== "updates" ? (
@@ -1683,7 +1727,7 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
               onOpenSources={() => router.push("/(tabs)/more/sources")}
             />
             <ActionButton
-              label="اختيار رسائل واتساب من مصادر البيانات"
+              label="إضافة رسائل للمراجعة"
               icon="message-circle"
               secondary
               onPress={() => router.push("/(tabs)/more/sources")}
@@ -1907,9 +1951,11 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
                 {extractionFilterDefinition.emptyMessage}
               </Text>
             )}
-            <Text style={[styles.helper, { color: colors.mutedForeground }]}>
-              الاقتراحات لا تُستخدم في الردود قبل المراجعة والتفعيل.
-            </Text>
+            {extractionFilter === "pending" && extractionSuggestions.length > 0 ? (
+              <Text style={[styles.reviewSafetyNote, { color: colors.mutedForeground }]}>
+                لن يستخدم الرد الآلي أي اقتراح قبل اعتماده.
+              </Text>
+            ) : null}
             <Panel style={styles.scanPanel}>
               <Pressable accessibilityRole="button" accessibilityState={{ expanded: scanPanelOpen }}
                 style={styles.disclosureAction} onPress={() => setScanPanelOpen((open) => !open)}>
@@ -2323,36 +2369,109 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
                 ) : null}
               </View>
               <View style={styles.catalogActions}>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="إضافة منتج"
-                onPress={() =>
-                  openEditor({ id: null, value: emptyDraft, mediaPreviews: [] })
-                }
-                style={({ pressed }) => [
-                  styles.addButton,
-                  {
-                    backgroundColor: colors.primary,
-                    opacity: pressed ? 0.84 : 1,
-                  },
-                ]}
-              >
-                <Icon name="plus" size={16} color={colors.primaryForeground} />
-                <Text
-                  style={{
-                    color: colors.primaryForeground,
-                    fontWeight: "700",
-                    fontSize: 12,
-                  }}
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="إضافة منتج"
+                  onPress={() =>
+                    openEditor({ id: null, value: emptyDraft, mediaPreviews: [] })
+                  }
+                  style={({ pressed }) => [
+                    styles.addButton,
+                    {
+                      backgroundColor: colors.primary,
+                      opacity: pressed ? 0.84 : 1,
+                    },
+                  ]}
                 >
-                  إضافة منتج
-                </Text>
-              </Pressable>
-              <Pressable accessibilityRole="button" accessibilityLabel="إجراءات الكتالوج"
-                accessibilityState={{ expanded: catalogToolsOpen }} style={[styles.headerIconAction, { borderColor: colors.border }]}
-                onPress={() => setCatalogToolsOpen((open) => !open)}>
-                <Icon name={catalogToolsOpen ? "chevron-up" : "chevron-down"} size={17} color={colors.primary} />
-              </Pressable>
+                  <Icon
+                    name="plus"
+                    size={16}
+                    color={colors.primaryForeground}
+                  />
+                  <Text
+                    style={[
+                      styles.addButtonText,
+                      { color: colors.primaryForeground },
+                    ]}
+                  >
+                    إضافة منتج
+                  </Text>
+                </Pressable>
+                {activeTab === "all" || activeTab === "active" ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      productSelectionMode
+                        ? "إخفاء أدوات التحديد"
+                        : selectedProductIds.size > 0
+                          ? "متابعة تحديد المنتجات"
+                          : "تحديد منتجات للنشر"
+                    }
+                    accessibilityState={{ selected: productSelectionMode }}
+                    onPress={() => {
+                      setProductSelectionMode((mode) => !mode);
+                      setError("");
+                    }}
+                    style={({ pressed }) => [
+                      styles.catalogSecondaryAction,
+                      {
+                        backgroundColor: productSelectionMode
+                          ? colors.accent
+                          : colors.background,
+                        borderColor: productSelectionMode
+                          ? colors.primary
+                          : colors.border,
+                        opacity: pressed ? 0.78 : 1,
+                      },
+                    ]}
+                  >
+                    <Icon
+                      name={productSelectionMode ? "x" : "check-circle"}
+                      size={15}
+                      color={colors.primary}
+                    />
+                    <Text
+                      style={[
+                        styles.catalogSecondaryActionText,
+                        { color: colors.primary },
+                      ]}
+                    >
+                      {productSelectionMode
+                        ? "إخفاء التحديد"
+                        : selectedProductIds.size > 0
+                          ? "متابعة التحديد"
+                          : "تحديد للنشر"}
+                    </Text>
+                  </Pressable>
+                ) : null}
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="المزيد من خيارات الكتالوج"
+                  accessibilityState={{ expanded: catalogToolsOpen }}
+                  onPress={() => setCatalogToolsOpen((open) => !open)}
+                  style={({ pressed }) => [
+                    styles.catalogSecondaryAction,
+                    {
+                      backgroundColor: colors.background,
+                      borderColor: colors.border,
+                      opacity: pressed ? 0.78 : 1,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.catalogSecondaryActionText,
+                      { color: colors.foreground },
+                    ]}
+                  >
+                    المزيد
+                  </Text>
+                  <Icon
+                    name={catalogToolsOpen ? "chevron-up" : "chevron-down"}
+                    size={15}
+                    color={colors.mutedForeground}
+                  />
+                </Pressable>
               </View>
               {catalogToolsOpen ? (
                 <View style={styles.catalogToolsMenu}>
@@ -2406,90 +2525,61 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
                 </View>
               ) : null}
               <CatalogTabs activeTab={activeTab} counts={tabCounts} onSelect={selectCatalogTab} />
-              {selectedProductIds.size > 0 ? (
-              <View style={styles.selectionActions}>
-                {selectedProducts.length ? (
-                  <Text
-                    style={[styles.helper, { color: colors.mutedForeground }]}
-                  >
-                    المحدد: {formatArabicNumber(selectedProducts.length)}
-                  </Text>
-                ) : null}
-                {selectedProductIds.size ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="إلغاء تحديد المنتجات"
-                    hitSlop={10}
-                    onPress={() => {
-                      setSelectedProductIds(new Set());
-                      setError("");
-                    }}
-                  >
-                    <Text style={[styles.link, { color: colors.primary }]}>
-                      إلغاء التحديد
-                    </Text>
-                  </Pressable>
-                ) : null}
-                <Pressable
-                  accessibilityRole="checkbox"
-                  accessibilityLabel="تحديد جميع المنتجات المعتمدة المعروضة"
-                  accessibilityState={{
-                    checked: selectedAllVisible,
-                    disabled: selectableVisibleProducts.length === 0,
-                  }}
-                  disabled={selectableVisibleProducts.length === 0}
-                  onPress={toggleAllVisibleProducts}
-                  style={({ pressed }) => [
-                    styles.selectAll,
+              {productSelectionMode ? (
+                <View
+                  style={[
+                    styles.selectionActions,
                     {
-                      opacity:
-                        selectableVisibleProducts.length === 0
-                          ? 1
-                          : pressed
-                            ? 0.7
-                            : 1,
+                      backgroundColor: colors.background,
+                      borderColor: colors.border,
                     },
                   ]}
                 >
-                  <View
-                    style={[
-                      styles.checkbox,
-                      {
-                        borderColor:
-                          selectableVisibleProducts.length === 0
-                            ? colors.disabledForeground
-                            : selectedAllVisible
-                              ? colors.primary
-                              : colors.border,
-                        backgroundColor: selectedAllVisible
-                          ? colors.primary
-                          : "transparent",
-                      },
-                    ]}
-                  >
-                    {selectedAllVisible ? (
-                      <Icon
-                        name="check"
-                        size={13}
-                        color={colors.primaryForeground}
-                      />
-                    ) : null}
+                  <View style={styles.selectionCopy}>
+                    <Text style={[styles.selectionTitle, { color: colors.foreground }]}>
+                      {selectedProducts.length
+                        ? `تم تحديد ${formatArabicNumber(selectedProducts.length)} منتج`
+                        : "اختر منتجات جاهزة للنشر"}
+                    </Text>
+                    <Text style={[styles.selectionHint, { color: colors.mutedForeground }]}>
+                      مفعّلة ومكتملة فقط · حد {formatArabicNumber(MAX_SELECTED_PRODUCTS)}
+                    </Text>
                   </View>
-                  <Text
-                    style={[
-                      styles.link,
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      selectedAllVisible
+                        ? "إلغاء تحديد المنتجات المعروضة"
+                        : "تحديد المنتجات الجاهزة المعروضة"
+                    }
+                    accessibilityState={{
+                      selected: selectedAllVisible,
+                      disabled: selectableVisibleProducts.length === 0,
+                    }}
+                    disabled={selectableVisibleProducts.length === 0}
+                    onPress={toggleAllVisibleProducts}
+                    style={({ pressed }) => [
+                      styles.selectAll,
                       {
-                        color:
+                        opacity:
                           selectableVisibleProducts.length === 0
-                            ? colors.disabledForeground
-                            : colors.primary,
+                            ? 0.45
+                            : pressed
+                              ? 0.7
+                              : 1,
                       },
                     ]}
                   >
-                    تحديد الكل
-                  </Text>
-                </Pressable>
-              </View>
+                    <Icon
+                      name={selectedAllVisible ? "x" : "check"}
+                      size={15}
+                      color={colors.primary}
+                    />
+                    <Text style={[styles.link, { color: colors.primary }]}>
+                      {selectedAllVisible ? "إلغاء المعروض" : "تحديد المعروض"}
+                    </Text>
+                  </Pressable>
+                </View>
               ) : null}
             </Panel>
             {catalog.isRefetchError && catalog.data !== undefined ? (
@@ -2565,6 +2655,7 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
                   key={product.id}
                   product={product}
                   selected={selectedProductIds.has(product.id)}
+                  showSelection={productSelectionMode}
                   selectionDisabledReason={productPublicationDisabledReason(
                     product,
                   )}
@@ -2693,9 +2784,29 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
 
         {activeTab === "extractions" ? (
           <View style={styles.section}>
-            <Text style={[styles.sectionTitle, { color: colors.foreground }]}>
-              منشورات سابقة — استخراج بيانات المنتجات
-            </Text>
+            <Panel style={styles.scanPanel}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ expanded: candidatePostsOpen }}
+                onPress={() => setCandidatePostsOpen((open) => !open)}
+                style={styles.disclosureAction}
+              >
+                <View style={styles.candidateSectionCopy}>
+                  <Text style={[styles.sectionTitle, { color: colors.foreground }]}>
+                    منشورات سابقة
+                  </Text>
+                  <Text style={[styles.helper, { color: colors.mutedForeground }]}>
+                    استورد منتجًا من منشور لم يرتبط بمنتج بعد.
+                  </Text>
+                </View>
+                <Icon
+                  name={candidatePostsOpen ? "chevron-up" : "chevron-down"}
+                  size={16}
+                  color={colors.primary}
+                />
+              </Pressable>
+              {candidatePostsOpen ? (
+                <View style={styles.section}>
             {candidates.isError ? (
               <Text style={{ color: colors.destructive, textAlign: "right" }}>
                 {formatUserErrorMessage(
@@ -2778,6 +2889,9 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
                 لا توجد منشورات منشورة غير مرتبطة بمنتج.
               </Text>
             )}
+                </View>
+              ) : null}
+            </Panel>
           </View>
         ) : null}
       </Page>
@@ -2995,31 +3109,6 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
                   كاسم للمنتج.
                 </Text>
               ) : null}
-              <Field
-                label="رقم المنتج / SKU"
-                value={editor?.value.sku ?? ""}
-                onChangeText={(sku) => updateDraft({ sku: sku || null })}
-                writingDirection="ltr"
-              />
-              <Field
-                label="أسماء بديلة (افصل بينها بفاصلة)"
-                value={editor?.value.aliases.join("، ") ?? ""}
-                onChangeText={(value) =>
-                  updateDraft({
-                    aliases: value
-                      .split(/[,،]/)
-                      .map((alias) => alias.trim())
-                      .filter(Boolean),
-                  })
-                }
-              />
-              {completionAnchor("description")}
-              <Field
-                label="وصف مؤكد"
-                value={editor?.value.description ?? ""}
-                onChangeText={(description) => updateDraft({ description })}
-                multiline
-              />
               {completionAnchor("price")}
               {completionAnchor("currency")}
               <View style={styles.inlineFields}>
@@ -3098,6 +3187,57 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
                   }
                 />
               )}
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ expanded: optionalProductFieldsOpen }}
+                onPress={() => setOptionalProductFieldsOpen((open) => !open)}
+                style={[styles.optionalFieldsToggle, { borderColor: colors.border }]}
+              >
+                <View style={styles.optionalFieldsCopy}>
+                  <Text style={[styles.optionalFieldsTitle, { color: colors.foreground }]}>
+                    تفاصيل إضافية
+                  </Text>
+                  <Text style={[styles.helper, { color: colors.mutedForeground }]}>
+                    رمز المنتج، أسماء بديلة، ووصف
+                  </Text>
+                </View>
+                <Icon
+                  name={optionalProductFieldsOpen ? "chevron-up" : "chevron-down"}
+                  size={16}
+                  color={colors.primary}
+                />
+              </Pressable>
+              {optionalProductFieldsOpen ? (
+                <>
+                  {completionAnchor("description")}
+                  <View style={styles.optionalProductFields}>
+                    <Field
+                      label="رقم المنتج / SKU"
+                      value={editor?.value.sku ?? ""}
+                      onChangeText={(sku) => updateDraft({ sku: sku || null })}
+                      writingDirection="ltr"
+                    />
+                    <Field
+                      label="أسماء بديلة (افصل بينها بفاصلة)"
+                      value={editor?.value.aliases.join("، ") ?? ""}
+                      onChangeText={(value) =>
+                        updateDraft({
+                          aliases: value
+                            .split(/[,،]/)
+                            .map((alias) => alias.trim())
+                            .filter(Boolean),
+                        })
+                      }
+                    />
+                    <Field
+                      label="وصف مؤكد"
+                      value={editor?.value.description ?? ""}
+                      onChangeText={(description) => updateDraft({ description })}
+                      multiline
+                    />
+                  </View>
+                </>
+              ) : null}
               </>
               ) : null}
               {editorStep === 1 ? (
@@ -3929,9 +4069,17 @@ function ProductReviewSummaryCard({ suggestion, expanded, selected, showStatus =
       <View style={styles.productHeading}>
         {thumbnail ? <ProductMediaThumbnail uri={thumbnail.url} label="صورة من الرسائل المصدر" compact /> : null}
         <View style={styles.productHeadingCopy}>
-          <Text style={[styles.productName, { color: colors.foreground }]}>{summary.title}</Text>
+          <Text
+            numberOfLines={2}
+            style={[styles.productName, { color: colors.foreground }]}
+          >
+            {summary.title}
+          </Text>
           {headerMeta ? (
-            <Text style={[styles.helper, { color: colors.mutedForeground }]}>
+            <Text
+              numberOfLines={1}
+              style={[styles.helper, { color: colors.mutedForeground }]}
+            >
               {headerMeta}
             </Text>
           ) : null}
@@ -4681,6 +4829,20 @@ const styles = StyleSheet.create({
   proposalActions: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   matchComparison: { gap: 8, padding: 10, borderRadius: 12, borderWidth: 1 },
   editorSteps: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
+  optionalFieldsToggle: {
+    minHeight: 56,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+  optionalFieldsCopy: { flex: 1, gap: 1 },
+  optionalFieldsTitle: { fontSize: 13, fontWeight: "800", textAlign: "right" },
+  optionalProductFields: { gap: 12, paddingTop: 4 },
   editorStep: {
     minHeight: 40,
     paddingHorizontal: 10,
@@ -4703,6 +4865,12 @@ const styles = StyleSheet.create({
     lineHeight: 20,
     textAlign: "right",
   },
+  reviewSafetyNote: {
+    fontSize: 12,
+    lineHeight: 18,
+    textAlign: "right",
+    paddingHorizontal: 4,
+  },
   catalogEmptyPanel: { gap: 12, padding: 14 },
   catalogEmptyActions: {
     flexDirection: "row",
@@ -4717,14 +4885,6 @@ const styles = StyleSheet.create({
     gap: 8,
     flexWrap: "wrap",
   },
-  headerIconAction: {
-    width: 44,
-    height: 44,
-    alignItems: "center",
-    justifyContent: "center",
-    borderWidth: 1,
-    borderRadius: 12,
-  },
   addButton: {
     minHeight: 44,
     flexDirection: "row",
@@ -4734,9 +4894,22 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     paddingHorizontal: 14,
   },
+  addButtonText: { fontWeight: "700", fontSize: 12 },
+  catalogSecondaryAction: {
+    minHeight: 44,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 10,
+  },
+  catalogSecondaryActionText: { fontSize: 12.5, fontWeight: "700" },
   section: { gap: 10 },
   reviewToolsRow: { flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", gap: 8 },
   scanPanel: { gap: 10 },
+  candidateSectionCopy: { flex: 1, minWidth: 0, gap: 2 },
   disclosureAction: { minHeight: 44, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
   scanOptions: { gap: 8 },
   scanAccountOption: {
@@ -4828,7 +5001,13 @@ const styles = StyleSheet.create({
     writingDirection: "rtl",
   },
   catalogToolbar: { gap: 8, padding: 10 },
-  catalogActions: { flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" },
+  catalogActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+    flexWrap: "wrap",
+  },
   catalogError: {
     alignItems: "center",
     gap: 10,
@@ -4853,15 +5032,23 @@ const styles = StyleSheet.create({
   selectionActions: {
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "flex-start",
+    justifyContent: "space-between",
     flexWrap: "wrap",
-    gap: 10,
+    gap: 8,
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
   },
+  selectionCopy: { flex: 1, minWidth: 140, gap: 2 },
+  selectionTitle: { fontSize: 13, fontWeight: "800", textAlign: "right" },
+  selectionHint: { fontSize: 11.5, lineHeight: 16, textAlign: "right" },
   selectAll: {
     minHeight: 44,
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
+    paddingHorizontal: 4,
   },
   loadMore: {
     minHeight: 44,

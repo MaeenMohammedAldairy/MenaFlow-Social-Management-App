@@ -49,14 +49,14 @@ export const extractionFilterDefinitions: Array<{
 }> = [
   {
     id: "pending",
-    label: "بانتظار مراجعتك",
+    label: "بانتظار المراجعة",
     query: {
       classification: "product",
       statuses: ["review", "possible_duplicate"],
     },
     count: (counts) => counts.pendingProductReview + counts.possibleDuplicate,
     emptyMessage:
-      "لا يوجد منتج بانتظار المراجعة. تصل الاقتراحات إلى هنا تلقائيًا بعد مزامنة رسائل المجموعات المحددة.",
+      "لا توجد اقتراحات جديدة. ستظهر المنتجات المستخرجة تلقائيًا بعد المزامنة.",
   },
   {
     id: "processed",
@@ -76,7 +76,7 @@ export const extractionFilterDefinitions: Array<{
       counts.acceptedUpdate +
       counts.rejectedUpdate +
       counts.superseded,
-    emptyMessage: "لم تُنشأ مسودة أو مقترح تحديث من أي اقتراح بعد.",
+    emptyMessage: "لا توجد اقتراحات معالجة بعد.",
   },
   {
     id: "updates",
@@ -95,7 +95,7 @@ export const extractionFilterDefinitions: Array<{
       counts.rejectedUpdate +
       counts.superseded,
     emptyMessage:
-      "لا توجد مقترحات تحديث لمنتجاتك. عند ورود بيانات جديدة لمنتج مطابق، ستظهر هنا لتقرر اعتمادها أو رفضها.",
+      "لا توجد تحديثات مقترحة. ستظهر هنا عند وصول معلومات جديدة لمنتج موجود.",
   },
   {
     id: "not_product",
@@ -228,6 +228,9 @@ export function CatalogTabs({
     return tabs.map((tab) => {
       const selected = activeTab === tab.id;
       const count = counts[tab.id];
+      const showCount = primary
+        ? tab.id === "extractions" && count !== null && count > 0
+        : selected || (count !== null && count > 0);
       return (
         <Pressable
           key={tab.id}
@@ -253,8 +256,7 @@ export function CatalogTabs({
           >
             {tab.label}
           </Text>
-          {!primary ||
-          (tab.id === "extractions" && count !== null && count > 0) ? (
+          {showCount ? (
             <View
               style={[
                 styles.catalogTabCount,
@@ -305,7 +307,7 @@ export function ExtractionFilterTabs({
         {extractionFilterDefinitions.map((filter) => {
           const selected = activeFilter === filter.id;
           const count = filter.count(counts);
-          const showCount = loading || selected || count > 0;
+          const showCount = selected || (!loading && count > 0);
           return (
             <Pressable
               key={filter.id}

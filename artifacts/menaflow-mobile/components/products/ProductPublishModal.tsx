@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { router } from "expo-router";
 import {
   Linking,
@@ -137,6 +137,10 @@ export const ProductPublishModal = React.memo(function ProductPublishModal({
   onClose: () => void;
 }) {
   const colors = useColors();
+  const [previewExpanded, setPreviewExpanded] = useState(false);
+  useEffect(() => {
+    if (visible) setPreviewExpanded(false);
+  }, [visible]);
 
   return (
     <Modal
@@ -185,61 +189,102 @@ export const ProductPublishModal = React.memo(function ProductPublishModal({
                 },
               ]}
             >
-              <Text style={[styles.accountName, { color: colors.foreground }]}>
-                معاينة المنتجات
-              </Text>
-              {selectedProducts.map((product) => (
-                <View
-                  key={product.id}
-                  style={[
-                    styles.reviewProduct,
-                    { borderTopColor: colors.border },
-                  ]}
-                >
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ expanded: previewExpanded }}
+                onPress={() => setPreviewExpanded((expanded) => !expanded)}
+                style={styles.previewToggle}
+              >
+                <View style={styles.previewHeadingCopy}>
                   <Text
                     style={[styles.accountName, { color: colors.foreground }]}
                   >
-                    {product.name}
+                    معاينة محتوى المنشورات
                   </Text>
                   <Text
+                    numberOfLines={2}
                     style={[styles.helper, { color: colors.mutedForeground }]}
                   >
-                    معاينة نص المنشور{"\n"}
-                    {productPublicationPreview(product)}
+                    {selectedProducts
+                      .slice(0, 3)
+                      .map((product) => product.name)
+                      .join("، ")}
+                    {selectedProducts.length > 3
+                      ? ` · و${formatArabicNumber(selectedProducts.length - 3)} أخرى`
+                      : ""}
                   </Text>
-                  {product.mediaPreviews.length ? (
-                    <View style={styles.productMediaList}>
-                      {product.mediaPreviews.slice(0, 4).map((media) =>
-                        media.mediaType === "image" ? (
-                          <React.Fragment key={media.id}>
-                            {renderThumbnail(media, `معاينة صورة ${product.name}`)}
-                          </React.Fragment>
-                        ) : (
-                          <View
-                            key={media.id}
-                            style={[
-                              styles.videoPlaceholder,
-                              { backgroundColor: colors.accent },
-                            ]}
-                          >
-                            <Icon name="play" size={22} color={colors.primary} />
-                          </View>
-                        ),
-                      )}
-                    </View>
-                  ) : null}
-                  {product.postIds.length ? (
-                    <Text style={[styles.helper, { color: colors.warning }]}>
-                      مرتبط بـ {formatArabicNumber(product.postIds.length)} منشور
-                      سابق.
-                    </Text>
-                  ) : null}
-                  <ProductPublicationHistory
-                    history={product.publicationHistory}
-                    accounts={connectedAccounts}
-                  />
                 </View>
-              ))}
+                <Icon
+                  name={previewExpanded ? "chevron-up" : "chevron-down"}
+                  size={16}
+                  color={colors.primary}
+                />
+              </Pressable>
+              {previewExpanded ? (
+                selectedProducts.map((product) => (
+                  <View
+                    key={product.id}
+                    style={[
+                      styles.reviewProduct,
+                      { borderTopColor: colors.border },
+                    ]}
+                  >
+                    <Text
+                      style={[styles.accountName, { color: colors.foreground }]}
+                    >
+                      {product.name}
+                    </Text>
+                    <Text
+                      style={[styles.helper, { color: colors.mutedForeground }]}
+                    >
+                      {productPublicationPreview(product)}
+                    </Text>
+                    {product.mediaPreviews.length ? (
+                      <View style={styles.productMediaList}>
+                        {product.mediaPreviews.slice(0, 4).map((media) =>
+                          media.mediaType === "image" ? (
+                            <React.Fragment key={media.id}>
+                              {renderThumbnail(media, `معاينة صورة ${product.name}`)}
+                            </React.Fragment>
+                          ) : (
+                            <View
+                              key={media.id}
+                              style={[
+                                styles.videoPlaceholder,
+                                { backgroundColor: colors.accent },
+                              ]}
+                            >
+                              <Icon name="play" size={22} color={colors.primary} />
+                            </View>
+                          ),
+                        )}
+                      </View>
+                    ) : null}
+                    {product.postIds.length ? (
+                      <Text style={[styles.helper, { color: colors.warning }]}>
+                        مرتبط بـ {formatArabicNumber(product.postIds.length)} منشور
+                        سابق.
+                      </Text>
+                    ) : null}
+                    <ProductPublicationHistory
+                      history={product.publicationHistory}
+                      accounts={connectedAccounts}
+                    />
+                  </View>
+                ))
+              ) : (
+                <Text style={[styles.helper, { color: colors.mutedForeground }]}>
+                  افتح المعاينة لمراجعة النص والصور قبل الجدولة.
+                </Text>
+              )}
+            </View>
+            <View style={styles.targetSectionHeader}>
+              <Text style={[styles.accountName, { color: colors.foreground }]}>
+                اختر حسابات النشر
+              </Text>
+              <Text style={[styles.helper, { color: colors.mutedForeground }]}>
+                المحدد: {formatArabicNumber(selectedTargetsCount)}
+              </Text>
             </View>
             {accountsError ? (
               <Text
@@ -448,6 +493,21 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderRadius: 14,
     padding: 12,
+    gap: 10,
+  },
+  previewToggle: {
+    minHeight: 48,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+  },
+  previewHeadingCopy: { flex: 1, minWidth: 0, gap: 2 },
+  targetSectionHeader: {
+    minHeight: 44,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
     gap: 10,
   },
   reviewProduct: {

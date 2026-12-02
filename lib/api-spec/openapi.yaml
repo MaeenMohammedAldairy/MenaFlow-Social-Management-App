@@ -4595,6 +4595,10 @@ components:
           type: string
         candidateGroupKey:
           type: string
+        sourceText:
+          type: string
+          nullable: true
+          description: Text from the source side of the pair, included so a cross-page suggestion can preview the other message rather than itself.
         candidateMediaGroupId:
           type: string
           nullable: true

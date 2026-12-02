@@ -67,6 +67,7 @@ export function findWhatsAppAssociationSuggestions(
     const textTokens = distinctiveProductTokens(textMessage.textBody);
     for (const candidate of messages) {
       if (
+        candidate.id === textMessage.id ||
         !candidate.mediaAvailable ||
         !sharesSuggestionScope(textMessage, candidate) ||
         candidate.senderId !== textMessage.senderId ||

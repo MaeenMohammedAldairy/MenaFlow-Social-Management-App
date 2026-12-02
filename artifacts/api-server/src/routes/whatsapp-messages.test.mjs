@@ -194,6 +194,61 @@ test("group GET expands an accepted album bundle across pages without writes or 
   });
 });
 
+test("group GET carries off-page source text so the visible candidate does not preview itself", async () => {
+  const rows = rowsForScenario();
+  const baseTime = Date.parse("2026-10-27T00:00:00Z");
+  const textMessage = (id, offset, textBody) => ({
+    id,
+    workspaceId: "workspace-a",
+    instanceName: "instance-a",
+    groupId: "group-a",
+    groupJid: "group@g.us",
+    remoteMessageId: `remote-${id}`,
+    senderId: "seller",
+    senderName: "Seller",
+    fromMe: true,
+    messageType: "conversation",
+    textBody,
+    caption: null,
+    mediaAvailable: false,
+    mediaGroupId: null,
+    mediaGroupSource: null,
+    mediaGroupIndex: null,
+    mediaGroupExpectedCount: null,
+    mediaDownloadStatus: "not_required",
+    mediaDownloadError: null,
+    messageStatus: "received",
+    source: "webhook",
+    replyToRemoteId: null,
+    messageTimestamp: new Date(baseTime + offset),
+    createdAt: new Date(baseTime + offset),
+  });
+  rows.menaWhatsAppMessages = [
+    textMessage("source-text", 0, "Galaxy projector model X500"),
+    textMessage("visible-candidate", 1000, "Galaxy projector model X500 edition two"),
+  ];
+  rows.menaWhatsAppMessageMedia = [];
+  rows.menaWhatsAppContentAssociations = [];
+  rows.posts = [];
+
+  await withRoute(rows, async (url) => {
+    const response = await fetch(url, { headers: { "x-workspace": "workspace-a" } });
+    assert.equal(response.status, 200, JSON.stringify(fixture.errors));
+    const body = await response.json();
+    assert.equal(body.messages.length, 1);
+    assert.equal(body.messages[0].id, "visible-candidate");
+    assert.equal(body.messages[0].associationSuggestions.length, 1);
+    assert.equal(
+      body.messages[0].associationSuggestions[0].sourceText,
+      "Galaxy projector model X500",
+    );
+    assert.notEqual(
+      body.messages[0].associationSuggestions[0].sourceMessageId,
+      body.messages[0].associationSuggestions[0].candidateMessageId,
+    );
+  });
+});
+
 test("group GET compares the full off-page bundle and ignores other workspaces", async () => {
   const rows = rowsForScenario();
   rows.productExtractionSources = [

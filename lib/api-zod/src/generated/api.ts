@@ -2634,6 +2634,7 @@ export const ListWhatsAppGroupMessagesResponse = zod.object({
   "sourceMessageId": zod.string(),
   "candidateMessageId": zod.string(),
   "candidateGroupKey": zod.string(),
+  "sourceText": zod.string().nullish().describe('Text from the source side of the pair, included so a cross-page suggestion can preview the other message rather than itself.'),
   "candidateMediaGroupId": zod.string().nullable(),
   "candidateText": zod.string().nullable(),
   "candidateMediaCount": zod.number().int().min(listWhatsAppGroupMessagesResponseMessagesItemAssociationSuggestionsItemCandidateMediaCountMin),

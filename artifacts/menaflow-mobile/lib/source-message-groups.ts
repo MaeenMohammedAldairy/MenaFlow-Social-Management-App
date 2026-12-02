@@ -41,6 +41,9 @@ export type DisplayedWhatsAppMessageGroup = {
 export type DisplayedWhatsAppAssociationSuggestion =
   NonNullable<WhatsAppMessage["associationSuggestions"]>[number] & {
     candidateMedia: Array<{ message: WhatsAppMessage; item: WhatsAppMessageMedia }>;
+    previewSide: "source" | "candidate";
+    previewText: string | null;
+    previewMedia: Array<{ message: WhatsAppMessage; item: WhatsAppMessageMedia }>;
   };
 
 type ConvertibleWhatsAppGroup = Pick<
@@ -304,22 +307,60 @@ export function groupWhatsAppMessages(
       string,
       NonNullable<WhatsAppMessage["associationSuggestions"]>[number]
     >();
+    const groupMessageIds = new Set(group.messages.map((message) => message.id));
+    const confirmedAlbumIds = new Set(
+      group.messages.flatMap((message) =>
+        message.mediaGroupId &&
+        (message.mediaGroupSource === "protocol_association" ||
+          message.mediaGroupSource === "provider_album_container")
+          ? [message.mediaGroupId]
+          : [],
+      ),
+    );
     for (const message of group.messages) {
       for (const suggestion of message.associationSuggestions ?? []) {
-        if (suggestion.decision) continue;
+        if (
+          suggestion.decision ||
+          suggestion.sourceMessageId === suggestion.candidateMessageId
+        ) continue;
         suggestions.set(
           `${suggestion.sourceMessageId}:${suggestion.candidateGroupKey}`,
           suggestion,
         );
       }
     }
+    const displayedSuggestions = [...suggestions.values()].flatMap((suggestion) => {
+      const sourceIsDisplayed = groupMessageIds.has(suggestion.sourceMessageId);
+      const candidateIsDisplayed = groupMessageIds.has(suggestion.candidateMessageId) ||
+        Boolean(
+          suggestion.candidateMediaGroupId &&
+          confirmedAlbumIds.has(suggestion.candidateMediaGroupId),
+        );
+      // If both endpoints already render inside this same card, the proposed
+      // link is self-referential from the merchant's point of view.
+      if (sourceIsDisplayed && candidateIsDisplayed) return [];
+
+      // The API attaches a cross-page proposal to whichever endpoint is loaded.
+      // When that endpoint is the candidate, preview the off-page source instead
+      // of repeating the current card's own text or media as its "candidate".
+      const previewSide: "source" | "candidate" =
+        candidateIsDisplayed && !sourceIsDisplayed ? "source" : "candidate";
+      const candidateMedia =
+        mediaByCandidateGroup.get(suggestion.candidateGroupKey) ?? [];
+      return [{
+        ...suggestion,
+        candidateMedia,
+        previewSide,
+        previewText: previewSide === "source"
+          ? suggestion.sourceText ?? null
+          : suggestion.candidateText,
+        previewMedia: previewSide === "source" ? [] : candidateMedia,
+      }];
+    });
 
     return {
       ...group,
-      associationSuggestions: [...suggestions.values()].map((suggestion) => ({
-        ...suggestion,
-        candidateMedia: mediaByCandidateGroup.get(suggestion.candidateGroupKey) ?? [],
-      })),
+      associationSuggestions: displayedSuggestions,
       mediaGroupId: group.messages.find((message) =>
         (message.mediaGroupSource === "protocol_association" ||
           message.mediaGroupSource === "provider_album_container") &&

@@ -971,6 +971,7 @@ router.get(
             sourceMessageId: string;
             candidateMessageId: string;
             candidateGroupKey: string;
+            sourceText: string | null;
             candidateMediaGroupId: string | null;
             candidateText: string | null;
             candidateMediaCount: number;
@@ -1136,6 +1137,14 @@ router.get(
       const messagesById = new Map(messages.map((message) => [message.id, message]));
       for (const [messageId, suggestions] of suggestionsByMessage) {
         for (const suggestion of suggestions) {
+          if (suggestion.sourceMessageId === suggestion.candidateMessageId) continue;
+          const sourceBundle = bundlesByMessage.get(suggestion.sourceMessageId);
+          const candidateBundle = bundlesByMessage.get(suggestion.candidateMessageId);
+          if (sourceBundle && candidateBundle && sourceBundle.id === candidateBundle.id) {
+            // Both messages already render in the same accepted content card;
+            // asking the merchant to link that card to itself is redundant.
+            continue;
+          }
           // Confirmed album siblings already render together in one card; do
           // not expose an interactive "link" review button between two photos
           // inside the same album.
