@@ -174,6 +174,12 @@ export function decideWhatsAppExtractionMediaState(input: {
   stored: number;
   /** Images actually sent to the model (the vision cap may hold some back). */
   used: number;
+  /**
+   * Stored sibling images of a confirmed same-product album that were
+   * intentionally folded (sampled via representative photos and re-attached to
+   * the extracted candidate). Folding covers them without dropping them.
+   */
+  folded?: number;
   /** Rows still downloading, which is the only state worth waiting for. */
   pending?: number;
 }): ProductExtractionMediaState {
@@ -181,7 +187,8 @@ export function decideWhatsAppExtractionMediaState(input: {
   if (input.stored === 0) {
     return (input.pending ?? 0) > 0 ? "pending" : "lost";
   }
-  if (input.stored < input.sent || input.used < input.stored) return "partial";
+  const covered = input.used + Math.max(0, input.folded ?? 0);
+  if (input.stored < input.sent || covered < input.stored) return "partial";
   return "included";
 }
 

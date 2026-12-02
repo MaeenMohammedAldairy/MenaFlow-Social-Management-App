@@ -6,6 +6,7 @@ import {
   menaWhatsAppGroupSelections,
   menaWhatsAppGroups,
   menaWhatsAppMessages,
+  productExtractionSources,
   whatsappProductExtractionJobs,
 } from "@workspace/db";
 import {
@@ -290,9 +291,20 @@ export async function autoAcceptWhatsAppSuggestions(input: {
     const [leftMessageId, rightMessageId] = pair.split("\u0000");
     return { leftMessageId, rightMessageId, decision };
   });
+  const messagesById = new Map(input.messages.map((message) => [message.id, message]));
   const acceptedMessageIds = new Set<string>();
   let acceptedCount = 0;
   for (const suggestion of autoAcceptable) {
+    const sourceMessage = messagesById.get(suggestion.sourceMessageId);
+    const candidateMessage = messagesById.get(suggestion.candidateMessageId);
+    // Two members of the same confirmed album are already grouped by WhatsApp;
+    // never emit a redundant intra-album content association edge.
+    if (
+      sourceMessage?.mediaGroupId &&
+      sourceMessage.mediaGroupId === candidateMessage?.mediaGroupId &&
+      isConfirmedWhatsAppMediaGroupSource(sourceMessage.mediaGroupSource) &&
+      isConfirmedWhatsAppMediaGroupSource(candidateMessage?.mediaGroupSource)
+    ) continue;
     const pairKey = whatsappAssociationPairKey(
       suggestion.sourceMessageId,
       suggestion.candidateMessageId,
@@ -373,6 +385,8 @@ export async function decideWhatsAppContentAssociation(input: {
         groupId: menaWhatsAppMessages.groupId,
         groupJid: menaWhatsAppMessages.groupJid,
         messageStatus: menaWhatsAppMessages.messageStatus,
+        mediaGroupId: menaWhatsAppMessages.mediaGroupId,
+        mediaGroupSource: menaWhatsAppMessages.mediaGroupSource,
       })
       .from(menaWhatsAppMessages)
       .where(and(
@@ -389,6 +403,8 @@ export async function decideWhatsAppContentAssociation(input: {
         groupId: menaWhatsAppMessages.groupId,
         groupJid: menaWhatsAppMessages.groupJid,
         messageStatus: menaWhatsAppMessages.messageStatus,
+        mediaGroupId: menaWhatsAppMessages.mediaGroupId,
+        mediaGroupSource: menaWhatsAppMessages.mediaGroupSource,
       })
       .from(menaWhatsAppMessages)
       .where(and(
@@ -495,15 +511,117 @@ export async function decideWhatsAppContentAssociation(input: {
         eq(menaWhatsAppContentAssociations.instanceName, scope.instanceName),
         eq(menaWhatsAppContentAssociations.groupId, scope.groupId),
       ));
+    // Two messages that already share a confirmed WhatsApp album are already
+    // grouped by the provider. Creating a redundant intra-album edge would form
+    // a partial sub-album bundle that conflicts with later text-to-album links.
+    const sameConfirmedAlbum = Boolean(
+      leftMessage.mediaGroupId &&
+      leftMessage.mediaGroupId === rightMessage.mediaGroupId &&
+      isConfirmedWhatsAppMediaGroupSource(leftMessage.mediaGroupSource) &&
+      isConfirmedWhatsAppMediaGroupSource(rightMessage.mediaGroupSource),
+    );
+    if (input.decision === "accepted" && sameConfirmedAlbum) {
+      const albumSiblings = await transaction
+        .select({ id: menaWhatsAppMessages.id })
+        .from(menaWhatsAppMessages)
+        .where(and(
+          eq(menaWhatsAppMessages.workspaceId, scope.workspaceId),
+          eq(menaWhatsAppMessages.instanceName, scope.instanceName),
+          eq(menaWhatsAppMessages.groupId, scope.groupId),
+          eq(menaWhatsAppMessages.mediaGroupId, leftMessage.mediaGroupId!),
+          inArray(menaWhatsAppMessages.mediaGroupSource, [...WHATSAPP_MEDIA_GROUP_SOURCES]),
+        ));
+      const albumSiblingIds = new Set(albumSiblings.map((item) => item.id));
+      const existingAlbumBundles = [...new Set(
+        edges
+          .filter((edge) =>
+            edge.decision === "accepted" &&
+            edge.contentBundleId &&
+            (albumSiblingIds.has(edge.leftMessageId) || albumSiblingIds.has(edge.rightMessageId)),
+          )
+          .sort((left, right) => left.createdAt.getTime() - right.createdAt.getTime())
+          .map((edge) => edge.contentBundleId!),
+      )];
+      if (existingAlbumBundles.length > 1) {
+        throw new WhatsAppContentAssociationError("ASSOCIATION_DECISION_CONFLICT");
+      }
+      const affected = await affectedAssociationMessageIds(transaction, scope, [leftMessageId, rightMessageId]);
+      await resumeRejectedAssociationRequests(transaction, input.workspaceId, affected, false);
+      return {
+        decision: "accepted" as const,
+        contentBundleId: existingAlbumBundles[0] ?? null,
+      };
+    }
+
     const leftComponent = connectedWhatsAppMessageIds(leftMessageId, edges);
     const rightComponent = connectedWhatsAppMessageIds(rightMessageId, edges);
     const leftSet = new Set(leftComponent);
     const rightSet = new Set(rightComponent);
+
+    // Expand each side across confirmed WhatsApp album siblings (and any
+    // accepted bundles already attached to those siblings) so linking a text to
+    // one photo of an album unifies with any existing bundle on another photo
+    // of the same album instead of creating two conflicting bundle ids.
+    const expandComponentWithConfirmedAlbums = async (
+      componentIds: readonly string[],
+    ): Promise<Set<string>> => {
+      const expanded = new Set(componentIds);
+      const componentRows = await transaction
+        .select({
+          id: menaWhatsAppMessages.id,
+          mediaGroupId: menaWhatsAppMessages.mediaGroupId,
+          mediaGroupSource: menaWhatsAppMessages.mediaGroupSource,
+        })
+        .from(menaWhatsAppMessages)
+        .where(and(
+          eq(menaWhatsAppMessages.workspaceId, scope.workspaceId),
+          eq(menaWhatsAppMessages.instanceName, scope.instanceName),
+          eq(menaWhatsAppMessages.groupId, scope.groupId),
+          inArray(menaWhatsAppMessages.id, [...componentIds]),
+        ));
+      const confirmedAlbumIds = [...new Set(componentRows.flatMap((row) =>
+        row.mediaGroupId && isConfirmedWhatsAppMediaGroupSource(row.mediaGroupSource)
+          ? [row.mediaGroupId]
+          : [],
+      ))];
+      if (confirmedAlbumIds.length === 0) return expanded;
+      const albumSiblings = await transaction
+        .select({ id: menaWhatsAppMessages.id })
+        .from(menaWhatsAppMessages)
+        .where(and(
+          eq(menaWhatsAppMessages.workspaceId, scope.workspaceId),
+          eq(menaWhatsAppMessages.instanceName, scope.instanceName),
+          eq(menaWhatsAppMessages.groupId, scope.groupId),
+          inArray(menaWhatsAppMessages.mediaGroupId, confirmedAlbumIds),
+          inArray(menaWhatsAppMessages.mediaGroupSource, [...WHATSAPP_MEDIA_GROUP_SOURCES]),
+        ));
+      for (const sibling of albumSiblings) {
+        const rejectedAgainstComponent = edges.some((edge) =>
+          edge.decision === "rejected" &&
+          ((edge.leftMessageId === sibling.id && expanded.has(edge.rightMessageId)) ||
+            (edge.rightMessageId === sibling.id && expanded.has(edge.leftMessageId))),
+        );
+        if (rejectedAgainstComponent) continue;
+        expanded.add(sibling.id);
+        for (const connectedId of connectedWhatsAppMessageIds(sibling.id, edges)) {
+          expanded.add(connectedId);
+        }
+      }
+      return expanded;
+    };
+
+    const leftExpandedSet = input.decision === "accepted"
+      ? await expandComponentWithConfirmedAlbums(leftComponent)
+      : leftSet;
+    const rightExpandedSet = input.decision === "accepted"
+      ? await expandComponentWithConfirmedAlbums(rightComponent)
+      : rightSet;
+
     const alreadyConnected = leftSet.has(rightMessageId);
     const rejectedAcrossComponents = edges.some((edge) =>
       edge.decision === "rejected" &&
-      ((leftSet.has(edge.leftMessageId) && rightSet.has(edge.rightMessageId)) ||
-        (leftSet.has(edge.rightMessageId) && rightSet.has(edge.leftMessageId))),
+      ((leftExpandedSet.has(edge.leftMessageId) && rightExpandedSet.has(edge.rightMessageId)) ||
+        (leftExpandedSet.has(edge.rightMessageId) && rightExpandedSet.has(edge.leftMessageId))),
     );
     if ((input.decision === "accepted" && rejectedAcrossComponents) ||
         (input.decision === "rejected" && alreadyConnected)) {
@@ -519,10 +637,12 @@ export async function decideWhatsAppContentAssociation(input: {
       if (combinedIds.size > GROUP_REOPEN_MEMBER_LIMIT) {
         throw new WhatsAppContentAssociationError("ASSOCIATION_BUNDLE_TOO_LARGE");
       }
+      const combinedExpandedIds = new Set([...leftExpandedSet, ...rightExpandedSet]);
       const existingBundles = edges
         .filter((edge) =>
-          combinedIds.has(edge.leftMessageId) &&
-          combinedIds.has(edge.rightMessageId) &&
+          edge.decision === "accepted" &&
+          combinedExpandedIds.has(edge.leftMessageId) &&
+          combinedExpandedIds.has(edge.rightMessageId) &&
           edge.contentBundleId,
         )
         .sort((left, right) => left.createdAt.getTime() - right.createdAt.getTime())
@@ -573,9 +693,12 @@ export async function decideWhatsAppContentAssociation(input: {
       await resumeRejectedAssociationRequests(transaction, input.workspaceId, affected, true);
     }
     if (input.decision === "accepted" && bundleMemberIds.length > 1) {
-      // A link is not an extraction request in manual mode. Resume a request
-      // already in flight, but do not revive settled work merely because the
-      // merchant linked messages. Auto mode may schedule the changed bundle.
+      // A link on never-extracted messages is not an extraction request in
+      // manual mode. Resume any request already in flight — and if any member
+      // of the newly formed bundle was ALREADY extracted earlier (e.g. a text
+      // offer extracted before its photo album was linked), reopen the group so
+      // the merged text + photos are re-read together instead of leaving a
+      // photo-less draft beside orphaned album cards.
       const [activeJob] = await transaction.select({ id: whatsappProductExtractionJobs.id })
         .from(whatsappProductExtractionJobs)
         .where(and(
@@ -584,7 +707,16 @@ export async function decideWhatsAppContentAssociation(input: {
           inArray(whatsappProductExtractionJobs.status, ["pending", "processing", "waiting_media", "waiting_association"]),
         ))
         .limit(1);
-      if (selections.some((selection) => selection.productAutoExtract) || activeJob) {
+      const [priorExtraction] = activeJob
+        ? [undefined]
+        : await transaction.select({ suggestionId: productExtractionSources.suggestionId })
+            .from(productExtractionSources)
+            .where(and(
+              eq(productExtractionSources.workspaceId, input.workspaceId),
+              inArray(productExtractionSources.messageId, affected),
+            ))
+            .limit(1);
+      if (selections.some((selection) => selection.productAutoExtract) || activeJob || priorExtraction) {
         await reopenWhatsAppProductExtractionGroup({
           workspaceId: input.workspaceId,
           messageIds: bundleMemberIds,

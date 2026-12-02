@@ -16,6 +16,7 @@ import {
   formatArabicNumber,
   formatArabicRelativeTime,
   normalizeArabicDigits,
+  safeHttpsUrl,
 } from "./formatting.ts";
 
 test("normalizes Arabic and Persian digits and the Arabic decimal separator", () => {
@@ -152,4 +153,15 @@ test("formats relative sync timestamps concisely in Arabic", () => {
   assert.equal(formatArabicRelativeTime("2026-11-30T10:00:00.000Z", now), "منذ ساعتين");
   assert.equal(formatArabicRelativeTime("2026-11-28T12:00:00.000Z", now), "منذ يومين");
   assert.equal(formatArabicRelativeTime(null, now), null);
+});
+
+test("safeHttpsUrl accepts valid https URLs and rejects unsafe or malformed schemes", () => {
+  assert.equal(
+    safeHttpsUrl("https://cdn.example.com/media/1.jpg"),
+    "https://cdn.example.com/media/1.jpg",
+  );
+  assert.equal(safeHttpsUrl("http://cdn.example.com/media/1.jpg"), null);
+  assert.equal(safeHttpsUrl("javascript:alert(1)"), null);
+  assert.equal(safeHttpsUrl("not-a-url"), null);
+  assert.equal(safeHttpsUrl(null), null);
 });

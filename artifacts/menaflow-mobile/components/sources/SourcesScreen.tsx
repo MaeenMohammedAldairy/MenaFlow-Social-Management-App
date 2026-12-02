@@ -1649,6 +1649,20 @@ function SourcesContent({
           silent: true,
         });
       }
+      void queryClient.invalidateQueries({
+        queryKey: whatsappSyncStatusQueryKey,
+      });
+      showGroupMessagesFeedback(session, {
+        title:
+          decision === "accepted"
+            ? "تم ربط الرسائل"
+            : "تم تجاهل الاقتراح",
+        message:
+          decision === "accepted"
+            ? "تم ربط الرسالتين ضمن عرض واحد وتحديث القائمة."
+            : "تم تجاهل اقتراح الربط ولن يظهر مجددًا.",
+        tone: "success",
+      });
     } catch (error) {
       if (session !== groupMessagesSessionRef.current) return;
       setAssociationError(

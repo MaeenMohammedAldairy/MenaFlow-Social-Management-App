@@ -35,7 +35,12 @@ import {
   resolveWhatsAppMediaStorageRoot,
   streamMediaObject,
 } from "../lib/whatsapp-media-storage";
-import { findWhatsAppProductBundleSuggestions, WHATSAPP_PRODUCT_BUNDLE_WINDOW_MS, type WhatsAppSuggestionMessage } from "../lib/whatsapp-association-suggestions";
+import {
+  findWhatsAppProductBundleSuggestions,
+  WHATSAPP_BUNDLE_REASON,
+  WHATSAPP_PRODUCT_BUNDLE_WINDOW_MS,
+  type WhatsAppSuggestionMessage,
+} from "../lib/whatsapp-association-suggestions";
 import {
   getWhatsAppPageAssociations,
   whatsappAssociationPairKey,
@@ -1131,6 +1136,10 @@ router.get(
       const messagesById = new Map(messages.map((message) => [message.id, message]));
       for (const [messageId, suggestions] of suggestionsByMessage) {
         for (const suggestion of suggestions) {
+          // Confirmed album siblings already render together in one card; do
+          // not expose an interactive "link" review button between two photos
+          // inside the same album.
+          if (suggestion.reason === WHATSAPP_BUNDLE_REASON.album) continue;
           const currentCandidateAlbumMessage = suggestion.candidateMediaGroupId
             ? messages.find((message) =>
                 message.mediaGroupId === suggestion.candidateMediaGroupId &&

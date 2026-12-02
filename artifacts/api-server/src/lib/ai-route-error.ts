@@ -83,3 +83,26 @@ export function classifyAiRouteError(
     reason,
   };
 }
+
+/**
+ * Cleans accidental markdown code fences or outer quotation marks that LLMs
+ * occasionally wrap around generated Arabic social post copy.
+ */
+export function sanitizeAiGeneratedPostDraft(raw: string): string {
+  let text = raw.trim();
+  const fenced = text.match(/^```(?:[a-zA-Z0-9_-]+)?\s*\n([\s\S]*?)\n?```$/);
+  if (fenced) {
+    text = fenced[1].trim();
+  }
+  if (
+    (text.startsWith('"') && text.endsWith('"')) ||
+    (text.startsWith("«") && text.endsWith("»")) ||
+    (text.startsWith("“") && text.endsWith("”"))
+  ) {
+    const unwrapped = text.slice(1, -1).trim();
+    if (unwrapped.length > 0) {
+      text = unwrapped;
+    }
+  }
+  return text;
+}

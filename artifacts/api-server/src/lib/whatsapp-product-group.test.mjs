@@ -202,3 +202,21 @@ test("album sibling accepted into another bundle reports a conflict instead of g
   assert.equal(resolved?.bundleId, "bundle-b");
   assert.deepEqual(resolved?.memberIds, ["photo-1"]);
 });
+
+test("album siblings unified under the same bundle id resolve cleanly without conflict", async () => {
+  reset();
+  seedMessage({ id: "caption-1", mediaGroupId: null });
+  seedMessage({ id: "container", mediaGroupId: "album-1", mediaGroupSource: "protocol_association" });
+  seedMessage({ id: "photo-1", mediaGroupId: "album-1", mediaGroupSource: "protocol_association" });
+  seedMessage({ id: "photo-2", mediaGroupId: "album-1", mediaGroupSource: "protocol_association" });
+  seedMessage({ id: "photo-3", mediaGroupId: "album-1", mediaGroupSource: "protocol_association" });
+  seedAssociation("container", "photo-2", "accepted", "bundle-unified");
+  seedAssociation("caption-1", "photo-1", "accepted", "bundle-unified");
+  const resolved = await resolveProductGroup(workspaceId, "caption-1");
+  assert.equal(resolved?.conflict, false);
+  assert.equal(resolved?.bundleId, "bundle-unified");
+  assert.deepEqual(
+    [...(resolved?.memberIds ?? [])].sort(),
+    ["caption-1", "container", "photo-1", "photo-2", "photo-3"],
+  );
+});

@@ -6,17 +6,8 @@ import { CairoText as Text } from "@/components/CairoTypography";
 import { LucideIcon as Icon } from "@/components/LucideIcon";
 import { MediaPreviewModal } from "@/components/sources/MediaPreviewModal";
 import { useColors } from "@/hooks/useColors";
+import { safeHttpsUrl } from "@/lib/formatting";
 import type { MetaInboxMedia as MetaInboxMediaItem } from "@/lib/meta-inbox-api";
-
-function secureUrl(value: string | null): string | null {
-  if (!value) return null;
-  try {
-    const url = new URL(value);
-    return url.protocol === "https:" ? url.toString() : null;
-  } catch {
-    return null;
-  }
-}
 
 export function MetaInboxMedia({ media }: { media: MetaInboxMediaItem[] }) {
   const colors = useColors();
@@ -29,8 +20,8 @@ export function MetaInboxMedia({ media }: { media: MetaInboxMediaItem[] }) {
     <>
       <View style={styles.mediaList}>
         {media.map((item, index) => {
-          const url = secureUrl(item.url);
-          const thumbnailUrl = secureUrl(item.thumbnailUrl);
+          const url = safeHttpsUrl(item.url);
+          const thumbnailUrl = safeHttpsUrl(item.thumbnailUrl);
           const imageUrl = item.type === "image" ? url : thumbnailUrl;
           const isVideo = item.type === "video";
 

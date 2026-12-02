@@ -9,7 +9,7 @@ import {
   formatProductShareText,
 } from "@/lib/product-share-export";
 import { deliverCsvExport, shareTextContent } from "@/lib/export-delivery";
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { reviewSourcePreviews } from "@/lib/product-review-editor-media";
 import { extractionReviewDecision, extractionRequiresEditor, productReviewSummary } from "@/lib/product-review-editor-price";
 import { randomUUID } from "expo-crypto";
@@ -900,10 +900,11 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
               : allProducts,
     [activeTab, allProducts],
   );
+  const deferredProductSearch = useDeferredValue(productSearch);
   const normalizedProductSearch = useMemo(
     () =>
-      normalizeArabicDigits(productSearch).trim().toLocaleLowerCase("ar"),
-    [productSearch],
+      normalizeArabicDigits(deferredProductSearch).trim().toLocaleLowerCase("ar"),
+    [deferredProductSearch],
   );
   const visibleProducts = useMemo(
     () =>
@@ -4666,10 +4667,6 @@ function ProductExtractionCard({
               />
             </View>
           ) : null}
-
-          <Text style={[styles.helper, { color: colors.mutedForeground }]}>
-            نموذج التحليل: {suggestion.aiModel}
-          </Text>
         </View>
       ) : null}
     </Panel>

@@ -135,6 +135,7 @@ export async function resolveProductGroup(
       : [],
   ))];
   const albumMembers = await loadAlbumMembers(albumIds);
+  const unifiedMemberIds = new Set<string>(bundle.messageIds);
   if (albumMembers.length > 0) {
     const associations = await getWhatsAppPageAssociations(scope, new Map([[message.groupId, albumMembers.map((item) => item.id)]]));
     const decisions = associations.decisionsByGroup.get(message.groupId);
@@ -144,11 +145,17 @@ export async function resolveProductGroup(
         !canAttachWhatsAppAlbumMember(member.id, bundle, decisions)) {
         return { ...result, bundleId: bundle.id, conflict: true };
       }
+      unifiedMemberIds.add(member.id);
+      if (existing && existing.id === bundle.id) {
+        for (const linkedId of existing.messageIds) {
+          unifiedMemberIds.add(linkedId);
+        }
+      }
     }
   }
   return {
     ...result,
     bundleId: bundle.id,
-    memberIds: [...new Set([...bundle.messageIds, ...albumMembers.map((item) => item.id)])],
+    memberIds: [...unifiedMemberIds],
   };
 }

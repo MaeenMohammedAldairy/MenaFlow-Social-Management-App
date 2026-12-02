@@ -483,7 +483,7 @@ export function WhatsAppMessageGroupCard({
           {visualMedia[0].item.mediaType === "video" ? (
             <View style={styles.playBadgeOverlay}>
               <View style={styles.playBadgeCircle}>
-                <Icon name="play" size={18} color="#FFFFFF" />
+                <Icon name="play" size={18} color={colors.mediaOverlayForeground} />
               </View>
             </View>
           ) : null}
@@ -566,13 +566,13 @@ export function WhatsAppMessageGroupCard({
                 {item.mediaType === "video" && extraCount === 0 ? (
                   <View style={styles.playBadgeOverlay}>
                     <View style={styles.playBadgeCircleSmall}>
-                      <Icon name="play" size={14} color="#FFFFFF" />
+                      <Icon name="play" size={14} color={colors.mediaOverlayForeground} />
                     </View>
                   </View>
                 ) : null}
                 {extraCount > 0 ? (
                   <View style={styles.moreCountOverlay}>
-                    <Text style={styles.moreCountText}>
+                    <Text style={[styles.moreCountText, { color: colors.mediaOverlayForeground }]}>
                       +{formatArabicNumber(extraCount)}
                     </Text>
                   </View>
@@ -1314,7 +1314,6 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   moreCountText: {
-    color: "#FFFFFF",
     fontSize: 20,
     fontWeight: "800",
   },

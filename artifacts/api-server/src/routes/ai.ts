@@ -15,6 +15,10 @@ import {
   errorStatus,
   subscriptionDenial,
 } from "../lib/subscription-denial.ts";
+import {
+  classifyAiRouteError,
+  sanitizeAiGeneratedPostDraft,
+} from "../lib/ai-route-error.ts";
 
 const router: IRouter = Router();
 
@@ -83,7 +87,7 @@ router.post("/ai/content", requireWorkspace, async (req, res): Promise<void> => 
     });
     res.json(
       GenerateAiContentResponse.parse({
-        content: generated.content,
+        content: sanitizeAiGeneratedPostDraft(generated.content),
         provider: generated.provider,
         model: generated.model,
       }),
@@ -98,30 +102,31 @@ router.post("/ai/content", requireWorkspace, async (req, res): Promise<void> => 
       return;
     }
     const message = error instanceof Error ? error.message : "";
-    if (message.startsWith("MISSING_")) {
-      const code = "MISSING_AI_PROVIDER_KEY";
+    if (message.startsWith("AI model")) {
+      const code = "AI_MODEL_NAME_INVALID";
+      req.log.warn({ provider, reason: "model_config" }, "AI content generation failed");
       res.status(errorStatus(code)).json(
         errorPayload(
           code,
-          "خدمة الذكاء الاصطناعي غير مهيأة حاليًا. حاول لاحقًا أو تواصل مع الدعم.",
+          "إعداد نموذج الذكاء الاصطناعي غير صالح. راجع إعدادات الخدمة.",
         ),
       );
       return;
     }
-    const modelConfig = message.startsWith("AI model");
-    const code = modelConfig ? "AI_MODEL_NAME_INVALID" : "AI_PROVIDER_ERROR";
+    const classified = classifyAiRouteError(
+      error,
+      "تعذّر إنشاء المحتوى الآن. أعد المحاولة بعد قليل.",
+    );
+    const code = classified.reason.startsWith("MISSING_")
+      ? "MISSING_AI_PROVIDER_KEY"
+      : "AI_PROVIDER_ERROR";
     req.log.warn(
-      { provider, reason: modelConfig ? "model_config" : "provider_error" },
+      { provider, reason: classified.reason },
       "AI content generation failed",
     );
-    res.status(errorStatus(code)).json(
-      errorPayload(
-        code,
-        modelConfig
-          ? "إعداد نموذج الذكاء الاصطناعي غير صالح. راجع إعدادات الخدمة."
-          : "تعذر إنشاء المحتوى الآن. تحقق من إعداد الخدمة ثم حاول مرة أخرى.",
-      ),
-    );
+    res
+      .status(classified.status)
+      .json(errorPayload(code, classified.message));
   }
 });
 

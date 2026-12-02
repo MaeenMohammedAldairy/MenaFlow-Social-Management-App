@@ -48,9 +48,34 @@ type ConvertibleWhatsAppGroup = Pick<
   "text" | "media" | "expectedCount" | "expiredMediaCount" | "mediaPending" | "mediaFailed"
 > & Partial<Pick<DisplayedWhatsAppMessageGroup, "contentBundleId" | "mediaGroupId" | "messages">>;
 
+/**
+ * True for an orphan WhatsApp `albumMessage` shell (`provider_album_container`)
+ * that arrived with no text, no caption, no downloaded media, no `mediaAvailable`
+ * children, and no accepted content bundle.
+ */
+export function isEmptyAlbumContainerGroup(
+  group: Pick<
+    ConvertibleWhatsAppGroup,
+    "text" | "media" | "contentBundleId" | "messages"
+  >,
+): boolean {
+  if (group.text.trim() || group.media.length > 0 || group.contentBundleId) {
+    return false;
+  }
+  const messages = group.messages ?? [];
+  if (messages.length === 0) return false;
+  return messages.every(
+    (message) =>
+      !message.mediaAvailable &&
+      (message.mediaGroupSource === "provider_album_container" ||
+        message.messageType?.toLowerCase() === "albummessage"),
+  );
+}
+
 /** Individual photos can be requested too; the worker decides whether vision is
  * enabled and whether a pending/failed file can be read. */
 export function canConvertWhatsAppMessageGroup(group: ConvertibleWhatsAppGroup): boolean {
+  if (isEmptyAlbumContainerGroup(group)) return false;
   const hasImage = group.media.some(({ item }) => item.mediaType === "image") ||
     (group.messages ?? []).some((message) => message.mediaAvailable &&
       ["image", "imagemessage"].includes(message.messageType?.toLowerCase() ?? ""));
@@ -59,6 +84,9 @@ export function canConvertWhatsAppMessageGroup(group: ConvertibleWhatsAppGroup):
 
 /** Tells the merchant why «إضافة إلى مراجعة المنتجات» is unavailable. */
 export function whatsAppGroupConversionBlocker(group: ConvertibleWhatsAppGroup): string | null {
+  if (isEmptyAlbumContainerGroup(group)) {
+    return "هذه حاوية ألبوم فارغة بدون نص أو صور مرفقة.";
+  }
   return canConvertWhatsAppMessageGroup(group)
     ? null
     : "لا يوجد نص أو صورة قابلة للمراجعة في هذه الرسالة.";
@@ -222,7 +250,7 @@ export function groupWhatsAppMessages(
     grouped.set(key, group);
   }
 
-  return [...grouped.values()].map((group) => {
+  return [...grouped.values()].map((group): DisplayedWhatsAppMessageGroup => {
     group.media.sort((left, right) =>
       (left.message.mediaGroupIndex ?? Number.MAX_SAFE_INTEGER) -
         (right.message.mediaGroupIndex ?? Number.MAX_SAFE_INTEGER) ||
@@ -320,5 +348,12 @@ export function groupWhatsAppMessages(
         .filter((value): value is string => Boolean(value))
         .sort()[0] ?? null,
     };
-  });
+  }).filter(
+    (group) =>
+      !(
+        isEmptyAlbumContainerGroup(group) &&
+        !group.postId &&
+        group.associationSuggestions.length === 0
+      ),
+  );
 }

@@ -675,7 +675,7 @@ export function AppSwitch({
         <View
           style={[
             styles.appSwitchThumb,
-            { backgroundColor: value ? colors.primaryForeground : '#FFFFFF' },
+            { backgroundColor: value ? colors.primaryForeground : colors.card },
           ]}
         />
       </View>
