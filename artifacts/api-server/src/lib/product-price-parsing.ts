@@ -77,6 +77,24 @@ export function normalizePriceText(value: string): string {
 }
 
 /**
+ * Same digit/diacritic normalization as `normalizePriceText`, while preserving
+ * line breaks so a currency written at the end of one line («195000 الف ريال»
+ * or «499 ريال سعودي») cannot bleed onto a SKU or camera watermark on the next
+ * line («1552», «OnePlus 12»).
+ */
+export function normalizePriceTextPreservingLines(value: string): string {
+  return value
+    .normalize("NFKC")
+    .replace(DIACRITICS, "")
+    .replace(/[٠-٩]/g, (digit) => String(ARABIC_INDIC.indexOf(digit)))
+    .replace(/[۰-۹]/g, (digit) => String(PERSIAN_INDIC.indexOf(digit)))
+    .replace(/\r\n?/g, "\n")
+    .replace(/[^\S\n]+/g, " ")
+    .replace(/ *\n */g, "\n")
+    .trim();
+}
+
+/**
  * Turns one written number into a decimal string.
  *
  * `1,500` and `1.500` are thousands groups (English and European habits),
@@ -95,7 +113,20 @@ function applyMultiplier(value: string, multiplier: string): string | null {
   const word = multiplier.toLocaleLowerCase();
   const scale = /ين|ان/.test(word) ? 2_000 : 1_000;
   const [whole, fraction = ""] = value.split(".");
-  const scaled = `${BigInt(whole) * BigInt(scale)}${fraction ? `.${fraction}` : ""}`;
+  const wholeBig = BigInt(whole);
+  // Colloquial MENA ads often write the full thousands amount AND append
+  // «ألف/الف» for emphasis («65000 الف ريال», «195000 الف ريال», «15,000 ألف»).
+  // Scaling an integer already written as a whole multiple of 1,000 turns
+  // 65,000 into 65,000,000.
+  if (
+    !fraction &&
+    scale === 1_000 &&
+    wholeBig >= 1_000n &&
+    wholeBig % 1_000n === 0n
+  ) {
+    return whole;
+  }
+  const scaled = `${wholeBig * BigInt(scale)}${fraction ? `.${fraction}` : ""}`;
   return scaled.replace(/\.+$/, "");
 }
 
@@ -113,6 +144,14 @@ const CURRENCY_PHRASE = new RegExp(
 );
 
 /**
+ * Tokens allowed between a leading currency word and its digits on the same
+ * line (e.g. «بالريال السعودي: 125», «ريال يمني فقط ب 4500»). Keeping this
+ * list closed prevents a trailing currency from bleeding across a brand/model
+ * token («499 ريال سعودي OnePlus 12») into a fake price option.
+ */
+const BEFORE_CURRENCY_CONNECTOR = String.raw`(?:و?ب?(?:ال)?(?:${CURRENCY_TOKEN})|فقط|ب|سعر|السعر|بسعر|نحو|حوالي)`;
+
+/**
  * Every number in the text, priced or not, with its grounding flags.
  *
  * Adjacency is read from the context around the digits rather than from one
@@ -121,17 +160,20 @@ const CURRENCY_PHRASE = new RegExp(
  * after.
  */
 export function findNumberMentions(text: string): PriceMention[] {
-  const normalized = normalizePriceText(text);
+  const normalized = normalizePriceTextPreservingLines(text);
   if (!normalized) return [];
-  const currencyBefore = new RegExp(String.raw`(?:${CURRENCY_TOKEN})\s*$`, "u");
-  const currencyAfter = new RegExp(String.raw`^\s*\$?\s*(?:${CURRENCY_TOKEN})|\s*\$`, "u");
+  const currencyBefore = new RegExp(String.raw`(?:${CURRENCY_TOKEN}|\$)\s*$`, "u");
+  const currencyAfter = new RegExp(
+    String.raw`^\s*(?:\$\s*(?:${CURRENCY_TOKEN})?|(?:${CURRENCY_TOKEN})|\$)`,
+    "u",
+  );
   const multiplierAfter = new RegExp(String.raw`^\s*(${THOUSANDS_WORDS})(?![\p{L}])`, "u");
   const currencyWordsBefore = new RegExp(
-    String.raw`(${CURRENCY_TOKEN})[^\p{N}]*$`,
+    String.raw`(?:^|[\s:(\-–—*،/])(?:و?ب?(?:ال)?)?(${CURRENCY_TOKEN})(?:[\s:(\-–—*،/]+${BEFORE_CURRENCY_CONNECTOR})*[\s:(\-–—*،/]*\$?\s*$`,
     "u",
   );
   const currencyWordsAfter = new RegExp(
-    String.raw`^[^\p{N}]*(${CURRENCY_TOKEN})`,
+    String.raw`^(?:[\s:\-–—*،/]*(?:${THOUSANDS_WORDS}|فقط|ال))?[\s:\-–—*،/]*(?:و?ب?(?:ال)?)?(${CURRENCY_TOKEN})(?![\p{L}])`,
     "u",
   );
   const numbers = new RegExp(NUMBER_BODY, "g");
@@ -139,17 +181,19 @@ export function findNumberMentions(text: string): PriceMention[] {
   for (const match of normalized.matchAll(numbers)) {
     const digits = match[0];
     const index = match.index ?? 0;
-    const before = normalized.slice(Math.max(0, index - 24), index);
-    const after = normalized.slice(index + digits.length, index + digits.length + 24);
+    const lineStart = normalized.lastIndexOf("\n", index - 1) + 1;
+    const lineEndRaw = normalized.indexOf("\n", index + digits.length);
+    const lineEnd = lineEndRaw === -1 ? normalized.length : lineEndRaw;
+    const before = normalized.slice(Math.max(lineStart, index - 24), index);
+    const after = normalized.slice(
+      index + digits.length,
+      Math.min(lineEnd, index + digits.length + 24),
+    );
     const decimal = toDecimal(digits);
     if (!decimal) continue;
     const scaled = multiplierAfter.exec(after);
     const value = scaled ? applyMultiplier(decimal, scaled[1]) : decimal;
     if (!value) continue;
-    const currencies = [
-      ...(currencyWordsBefore.exec(before)?.slice(1) ?? []),
-      ...(currencyWordsAfter.exec(after)?.slice(1) ?? []),
-    ];
     // A neighbourhood ends where another number or another line begins, so a
     // bundle joined into one text cannot lend one message's currency to another.
     const boundary = /\p{N}|\n/u;
@@ -157,18 +201,29 @@ export function findNumberMentions(text: string): PriceMention[] {
     const afterWords = nextNumber === -1 ? after : after.slice(0, nextNumber);
     const beforeMatch = [...before.matchAll(new RegExp(boundary.source, "gu"))].at(-1);
     const beforeWords = before.slice((beforeMatch?.index ?? -1) + 1);
+    const beforeCurrencyMatch = currencyWordsBefore.exec(beforeWords);
+    const afterCurrencyMatch = currencyWordsAfter.exec(afterWords);
+    const currencies = [
+      ...(beforeCurrencyMatch?.slice(1) ?? []),
+      ...(afterCurrencyMatch?.slice(1) ?? []),
+    ];
     // Keep the currency phrase, not the whole window: the card shows this text,
     // and «واط) بشاشة لمس — بسعر» around a number is not evidence of a unit.
-    const phraseBefore = [
-      ...beforeWords.matchAll(new RegExp(CURRENCY_PHRASE.source, "gu")),
-    ].at(-1)?.[0];
+    const phraseBefore = beforeCurrencyMatch
+      ? [...beforeWords.matchAll(new RegExp(CURRENCY_PHRASE.source, "gu"))].at(-1)?.[0]
+      : undefined;
+    // Step past an immediate thousands word («65000 الف ريال», «25 ألف ريال»)
+    // so the currency written right after it still lands in `neighbourhood`.
+    const afterCurrencySlice = scaled
+      ? afterWords.slice(scaled[0].length)
+      : afterWords;
     const phraseAfter = new RegExp(
       // `String.raw`, not a plain template: `\s` inside one is the letter `s`,
       // and a pattern of `^s*` matches every phrase while saying nothing about
       // whitespace — which is how this line silently returned `undefined`.
       String.raw`^\s*(${CURRENCY_PHRASE.source})`,
       "u",
-    ).exec(afterWords)?.[0];
+    ).exec(afterCurrencySlice)?.[0];
     const neighbourhood = [phraseBefore, phraseAfter]
       .filter(Boolean)
       .join(" ")
@@ -181,9 +236,9 @@ export function findNumberMentions(text: string): PriceMention[] {
       multiplied: Boolean(scaled),
       hasCurrency:
         currencies.length > 0 ||
-        currencyBefore.test(before) ||
-        currencyAfter.test(after) ||
-        PRICE_LEAD_IN.test(before),
+        currencyBefore.test(beforeWords) ||
+        currencyAfter.test(afterWords) ||
+        PRICE_LEAD_IN.test(beforeWords),
       index,
     });
   }
@@ -267,7 +322,7 @@ function buildPriceOptions(
   sourceText: string,
   mentions: readonly PriceMention[],
 ): PriceOption[] {
-  const normalized = normalizePriceText(sourceText);
+  const normalized = normalizePriceTextPreservingLines(sourceText);
   if (!normalized || mentions.length === 0) return [];
   const seen = new Set<string>();
   const options: PriceOption[] = [];
@@ -309,6 +364,30 @@ function normalizeCandidate(value: unknown): string | null {
 }
 
 /**
+ * When a merchant writes a colloquial redundant thousands suffix such as
+ * «65000 الف ريال», a model may multiply 65,000 by 1,000 and return
+ * `"65000000"`. If a grounded mention already wrote those full thousands digits
+ * with a redundant «الف» suffix, recover the intended unscaled amount instead
+ * of storing 65 million or discarding the price.
+ */
+function matchRedundantThousandsClaim(
+  claimed: string,
+  mentions: readonly PriceMention[],
+): PriceMention | undefined {
+  if (!/^\d+$/.test(claimed)) return undefined;
+  const claimedBig = BigInt(claimed);
+  if (claimedBig < 1_000_000n || claimedBig % 1_000n !== 0n) return undefined;
+  const unscaled = String(claimedBig / 1_000n);
+  return mentions.find((mention) => {
+    if (!mention.multiplied || mention.value !== unscaled) return false;
+    const rawDecimal = toDecimal(mention.raw);
+    if (!rawDecimal || !/^\d+$/.test(rawDecimal)) return false;
+    const rawBig = BigInt(rawDecimal);
+    return rawBig >= 1_000n && rawBig % 1_000n === 0n;
+  });
+}
+
+/**
  * Resolves what the model claimed for `price` against the merchant's own text.
  *
  * The claim is never accepted on its own, and it is never thrown away over a
@@ -324,8 +403,8 @@ export function resolveExtractedPrice(input: {
   const sourceMentions = findPriceMentions(input.sourceText);
   const distinctSourcePrices = new Set(sourceMentions.map((mention) => mention.value));
   const options = buildPriceOptions(input.sourceText, sourceMentions);
-  const candidate = normalizeCandidate(input.claimed);
-  if (!candidate) {
+  const rawCandidate = normalizeCandidate(input.claimed);
+  if (!rawCandidate) {
     return {
       price: null,
       // A lone written price with no usable claim stays a gap, not a guess;
@@ -337,6 +416,13 @@ export function resolveExtractedPrice(input: {
     };
   }
   const quoteMentions = findPriceMentions(input.evidenceQuote ?? "");
+  const redundantCorrection =
+    !quoteMentions.some((mention) => mention.value === rawCandidate) &&
+    !sourceMentions.some((mention) => mention.value === rawCandidate)
+      ? matchRedundantThousandsClaim(rawCandidate, quoteMentions) ??
+        matchRedundantThousandsClaim(rawCandidate, sourceMentions)
+      : undefined;
+  const candidate = redundantCorrection?.value ?? rawCandidate;
   const quoteMatch = quoteMentions.find((mention) => mention.value === candidate);
   const sourceMatchAll = findNumberMentions(input.sourceText);
   const sourceMatchPrice = sourceMentions.find(
