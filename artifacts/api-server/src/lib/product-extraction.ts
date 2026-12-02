@@ -427,6 +427,7 @@ export function normalizeProductExtractionResponse(
       // dropping a grounded price to `null`.
       claimed: parsedPrice ?? rawPrice,
       evidenceQuote: evidence.price,
+      currencyQuote: evidence.currency,
       sourceText,
     });
     const priceAmbiguous = price.status === "ambiguous";

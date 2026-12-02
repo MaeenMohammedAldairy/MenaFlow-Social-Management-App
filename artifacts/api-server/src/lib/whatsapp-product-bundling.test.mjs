@@ -439,3 +439,36 @@ test("a بسعر price call-out naming a distinctive product is not a continuati
   assert.ok(edges.every((edge) =>
     edge.candidateMessageId !== "price" || edge.reason !== WHATSAPP_BUNDLE_REASON.continuation));
 });
+
+test("generic promotional captions like الاكثر طلباً or دلع الدلع never act as product anchors", () => {
+  for (const promoCaption of ["الاكثر طلباً", "دلع الدلع😍", "عرض خاص لفترة محدودة", "جديدنا"]) {
+    const messages = [
+      message({ id: "promo-photo", offset: 0, mediaAvailable: true, mediaCount: 1, caption: promoCaption }),
+      message({ id: "photo-1", offset: 2000, mediaAvailable: true, mediaCount: 1 }),
+      message({ id: "photo-2", offset: 3000, mediaAvailable: true, mediaCount: 1 }),
+    ];
+    const suggestions = findWhatsAppProductBundleSuggestions(messages);
+    assert.equal(
+      suggestions.get("promo-photo")?.length ?? 0,
+      0,
+      `promo caption «${promoCaption}» should not anchor following unlabelled photos`,
+    );
+  }
+
+  // A promo-captioned standalone photo after a product text must never start
+  // its own product-anchor run or steal subsequent photos into a promo bundle.
+  const mixedBurst = [
+    message({ id: "swan-text", offset: 0, textBody: "سلس البجعة الرائع بسعر 1300 ريال" }),
+    message({ id: "promo-photo", offset: 4000, mediaAvailable: true, mediaCount: 1, caption: "الاكثر طلباً" }),
+    message({ id: "band-photo", offset: 6000, mediaAvailable: true, mediaCount: 1 }),
+  ];
+  const burstSuggestions = findWhatsAppProductBundleSuggestions(mixedBurst);
+  assert.equal(burstSuggestions.get("promo-photo")?.length ?? 0, 0);
+  // A text-only promo message must never act as a product anchor either.
+  const promoTextOnly = [
+    message({ id: "promo-text", offset: 0, textBody: "عرض خاص لفترة محدودة" }),
+    message({ id: "photo-a", offset: 15_000, mediaAvailable: true, mediaCount: 1 }),
+    message({ id: "photo-b", offset: 20_000, mediaAvailable: true, mediaCount: 1 }),
+  ];
+  assert.equal(findWhatsAppProductBundleSuggestions(promoTextOnly).get("promo-text")?.length ?? 0, 0);
+});

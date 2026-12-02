@@ -211,6 +211,13 @@ const BUNDLE_GENERIC_TOKENS = new Set([
   "الان", "لدينا", "عندنا", "تجدون", "مناسب", "مناسبه", "جهاز",
   "ذاكره", "رام", "شريحه", "شريحتين", "اكتروني", "الكتروني", "واحده",
   "ساعه", "ساعات", "حذاء", "منتج", "منتجات", "تفاصيل", "مواصفات", "وصف",
+  // Generic merchant promotional/hype phrases that never identify a product
+  // (e.g. «الاكثر طلباً», «الأكثر مبيعاً», «دلع الدلع😍», «عرض خاص لفترة محدودة»).
+  "اكثر", "طلبا", "مبيعا", "دلع", "حديثا", "جديدنا", "خاص", "خاصه",
+  "فتره", "لفتره", "سارع", "سارعوا", "تفوت", "فرصه", "كبرى", "اقوى",
+  "افضل", "اروع", "اجمل", "روعه", "تحفه", "حكايه", "خيال", "مفاجاه",
+  "تنزيلات", "عاجل", "لحق", "لحقوا", "احجز", "حجز", "مميز", "مميزه",
+  "رائع", "رائعه", "فخم", "فخمه", "انيق", "انيقه", "ترند",
   "price", "color", "photo", "image", "available", "new", "product",
 ]);
 
@@ -242,6 +249,21 @@ function distinctiveProductTokens(text: string | null): Set<string> {
   return new Set([...bundleTokens(text ?? "")].filter((token) =>
     !BUNDLE_GENERIC_TOKENS.has(token) && !/^\d+$/.test(token),
   ));
+}
+
+/**
+ * Short promotional or hype captions such as «الاكثر طلباً», «دلع الدلع😍»,
+ * «جديدنا», or «عرض خاص لفترة محدودة» carry no product name and no price/number.
+ * They must never open a product-anchor run that sweeps later unrelated photos
+ * into a mixed bundle, nor silently attach a promo photo onto an earlier
+ * unrelated product text.
+ */
+function isGenericPromoOrHypeText(text: string | null): boolean {
+  const value = text?.trim() ?? "";
+  if (!value || /\d/.test(value)) return false;
+  if (isContinuationText(value)) return false;
+  if (distinctiveProductTokens(value).size > 0) return false;
+  return bundleTokens(value).size > 0 && value.length <= 40;
 }
 
 function isContinuationText(text: string | null): boolean {
@@ -669,6 +691,7 @@ export function findWhatsAppProductBundleSuggestions(
         }
       }
     }
+    const promoHypeText = isGenericPromoOrHypeText(text);
     const canJoinActive = active && !active.greetingAnchor &&
       active.lastSenderId === message.senderId &&
       Math.abs(active.lastTime - time) <= windowMs &&
@@ -703,7 +726,7 @@ export function findWhatsAppProductBundleSuggestions(
       lastSenderId: message.senderId,
       unlabelledMediaCount: hasMedia && !text?.trim() ? 1 : 0,
       hasMedia,
-      greetingAnchor: isGreetingLike(text) && tokens.size === 0,
+      greetingAnchor: (isGreetingLike(text) || promoHypeText) && tokens.size === 0,
       mediaGroupIds: new Set(),
     };
     runs.push(run);

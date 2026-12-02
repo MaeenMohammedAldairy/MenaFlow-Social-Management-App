@@ -398,6 +398,12 @@ function matchRedundantThousandsClaim(
 export function resolveExtractedPrice(input: {
   claimed: unknown;
   evidenceQuote: string | null;
+  /**
+   * Optional currency quote returned separately by the model (`evidence.currency`).
+   * Models frequently put bare digits in `evidence.price` («1500») and the unit
+   * in `evidence.currency` («ريال») even when the merchant wrote «السعر فقط 1500 ريال».
+   */
+  currencyQuote?: string | null;
   sourceText: string;
 }): ParsedPrice {
   const sourceMentions = findPriceMentions(input.sourceText);
@@ -454,9 +460,44 @@ export function resolveExtractedPrice(input: {
     };
   }
   if (sourceMatchPrice) {
+    // When the model split a single grounded price across `evidence.price`
+    // («1500») and `evidence.currency` («ريال»), verify both halves together
+    // against the grounded source mention so a real price is not downgraded to
+    // `unquoted` purely for separating digits from currency.
+    const evidenceQuoteText = input.evidenceQuote?.trim() ?? "";
+    const currencyQuoteText = input.currencyQuote?.trim() ?? "";
+    let splitQuoteConfirmed = false;
+    if (
+      distinctSourcePrices.size === 1 &&
+      (sourceMatchPrice.hasCurrency || sourceMatchPrice.multiplied) &&
+      evidenceQuoteText &&
+      currencyQuoteText &&
+      findNumberMentions(evidenceQuoteText).some((m) => m.value === candidate)
+    ) {
+      const combinedMentions = [
+        ...findPriceMentions(`${evidenceQuoteText} ${currencyQuoteText}`),
+        ...findPriceMentions(`${currencyQuoteText} ${evidenceQuoteText}`),
+      ];
+      const splitMatch = combinedMentions.find(
+        (mention) => mention.value === candidate && mention.hasCurrency,
+      );
+      if (splitMatch) {
+        const sourceFamilies = distinctCurrencyFamilies(sourceMatchPrice.neighbourhood);
+        const quoteFamilies = distinctCurrencyFamilies(currencyQuoteText);
+        const familyAgrees =
+          sourceFamilies.length === 0 ||
+          quoteFamilies.length === 0 ||
+          quoteFamilies.some((family) => sourceFamilies.includes(family));
+        splitQuoteConfirmed = familyAgrees;
+      }
+    }
     return {
       price: candidate,
-      status: distinctSourcePrices.size > 1 ? "ambiguous" : "unquoted",
+      status: distinctSourcePrices.size > 1
+        ? "ambiguous"
+        : splitQuoteConfirmed
+          ? "confirmed"
+          : "unquoted",
       raw: sourceMatchPrice.raw,
       currencyEvidence,
       ...(options.length > 0 ? { options } : {}),
