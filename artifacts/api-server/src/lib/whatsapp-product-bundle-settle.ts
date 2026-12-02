@@ -12,8 +12,9 @@
  *
  * Waiting a short settle window on single-half automatic messages lets the
  * companion half arrive, download, and auto-link into one bundle so the AI runs
- * once over the complete offer. Explicit manual requests and messages that
- * already contain both text and media bypass the wait immediately.
+ * once over the complete offer. Explicit manual requests and complete
+ * standalone messages bypass the wait immediately; a captioned album member
+ * uses the shorter album quiet window because its siblings arrive separately.
  */
 
 import { isConfirmedWhatsAppMediaGroupSource } from "./whatsapp-album-relations.ts";
@@ -23,6 +24,28 @@ export const DEFAULT_PRODUCT_BUNDLE_SETTLE_MS = 180_000;
 
 /** Upper cap so a misconfigured env variable cannot stall the queue for hours. */
 export const MAX_PRODUCT_BUNDLE_SETTLE_MS = 10 * 60_000;
+
+/**
+ * Default quiet window for a provider album whose first photo carries the
+ * caption. Album siblings arrive as separate webhooks a few seconds apart, so
+ * the captioned photo must not be treated as a complete standalone offer.
+ */
+export const DEFAULT_WHATSAPP_ALBUM_SETTLE_MS = 15_000;
+
+/** Upper cap so a misconfigured album window cannot stall the queue for hours. */
+export const MAX_WHATSAPP_ALBUM_SETTLE_MS = 2 * 60_000;
+
+export function resolveWhatsAppAlbumSettleMs(
+  env: NodeJS.ProcessEnv = process.env,
+): number {
+  const raw = env.WHATSAPP_ALBUM_SETTLE_MS?.trim();
+  if (!raw) return DEFAULT_WHATSAPP_ALBUM_SETTLE_MS;
+  const parsed = Number.parseInt(raw, 10);
+  if (!Number.isFinite(parsed) || parsed < 0) {
+    return DEFAULT_WHATSAPP_ALBUM_SETTLE_MS;
+  }
+  return Math.min(MAX_WHATSAPP_ALBUM_SETTLE_MS, parsed);
+}
 
 export function resolveProductBundleSettleMs(
   env: NodeJS.ProcessEnv = process.env,
@@ -60,11 +83,64 @@ export function isEmptyWhatsAppAlbumContainer(message: {
   );
 }
 
+export type AlbumArrivalQuietGate =
+  | { action: "ready" }
+  | {
+      action: "wait";
+      reason: "WHATSAPP_ALBUM_SETTLING";
+      nextRunAt: Date;
+    };
+
+/**
+ * Whether a confirmed album has stopped growing long enough to be read.
+ *
+ * Scheduling alone cannot close this race: a sibling can arrive after the
+ * first job became eligible but before the worker calls the model. The worker
+ * therefore re-checks the newest album activity and parks the job until the
+ * album has been quiet for `quietMs`. A missing activity timestamp is treated
+ * as "active now" — an album we cannot prove stable must not be read early.
+ */
+export function resolveAlbumArrivalQuietGate(input: {
+  now?: Date;
+  isAlbum: boolean;
+  latestActivityAt?: Date | string | null;
+  quietMs?: number;
+}): AlbumArrivalQuietGate {
+  if (!input.isAlbum) return { action: "ready" };
+  const now = input.now ?? new Date();
+  const requestedQuietMs = input.quietMs ?? DEFAULT_WHATSAPP_ALBUM_SETTLE_MS;
+  const quietMs = Number.isFinite(requestedQuietMs)
+    ? Math.max(0, Math.min(MAX_WHATSAPP_ALBUM_SETTLE_MS, requestedQuietMs))
+    : DEFAULT_WHATSAPP_ALBUM_SETTLE_MS;
+  if (quietMs === 0) return { action: "ready" };
+
+  const nowMs = now.getTime();
+  const parsedActivity = input.latestActivityAt instanceof Date
+    ? input.latestActivityAt.getTime()
+    : typeof input.latestActivityAt === "string"
+      ? Date.parse(input.latestActivityAt)
+      : Number.NaN;
+  const latestActivityMs = Number.isFinite(parsedActivity)
+    ? Math.min(parsedActivity, nowMs)
+    : nowMs;
+  const readyAt = latestActivityMs + quietMs;
+  return readyAt > nowMs
+    ? {
+        action: "wait",
+        reason: "WHATSAPP_ALBUM_SETTLING",
+        nextRunAt: new Date(readyAt),
+      }
+    : { action: "ready" };
+}
+
 /**
  * Computes `nextRunAt` when queueing an extraction job.
  *
  * - Manual intent (`"manual"`): always runs immediately (`now`).
- * - Complete message (has BOTH text AND media): runs immediately (`now`).
+ * - Complete standalone message (has BOTH text AND media, not an album member):
+ *   runs immediately (`now`).
+ * - Captioned album member: waits the short album settle window even though it
+ *   has text and media, because its siblings arrive as separate webhooks.
  * - Single-half automatic message (text-only or media-only): waits until
  *   `messageTimestamp + settleMs` (bounded to `[now, now + settleMs]`) so a
  *   companion album or caption can arrive and auto-bundle before the AI call.
@@ -76,18 +152,31 @@ export function resolveInitialExtractionNextRunAt(input: {
   messageTimestamp?: Date | string | null;
   hasText: boolean;
   mediaAvailable: boolean;
+  isAlbumMember?: boolean;
   settleMs?: number;
+  albumSettleMs?: number;
 }): Date {
   const now = input.now ?? new Date();
   if (input.intent === "manual") return now;
-  if (input.hasText && input.mediaAvailable) return now;
-  const settleMs = Math.max(
-    0,
-    Math.min(
-      MAX_PRODUCT_BUNDLE_SETTLE_MS,
-      input.settleMs ?? DEFAULT_PRODUCT_BUNDLE_SETTLE_MS,
-    ),
-  );
+  const captionedAlbumMember = input.isAlbumMember === true &&
+    input.hasText &&
+    input.mediaAvailable;
+  if (input.hasText && input.mediaAvailable && !captionedAlbumMember) return now;
+  const settleMs = captionedAlbumMember
+    ? Math.max(
+        0,
+        Math.min(
+          MAX_WHATSAPP_ALBUM_SETTLE_MS,
+          input.albumSettleMs ?? DEFAULT_WHATSAPP_ALBUM_SETTLE_MS,
+        ),
+      )
+    : Math.max(
+        0,
+        Math.min(
+          MAX_PRODUCT_BUNDLE_SETTLE_MS,
+          input.settleMs ?? DEFAULT_PRODUCT_BUNDLE_SETTLE_MS,
+        ),
+      );
   if (settleMs === 0) return now;
 
   const nowMs = now.getTime();

@@ -304,6 +304,8 @@ export function ExtractionFilterTabs({
       >
         {extractionFilterDefinitions.map((filter) => {
           const selected = activeFilter === filter.id;
+          const count = filter.count(counts);
+          const showCount = loading || selected || count > 0;
           return (
             <Pressable
               key={filter.id}
@@ -328,26 +330,28 @@ export function ExtractionFilterTabs({
               >
                 {filter.label}
               </Text>
-              <View
-                style={[
-                  styles.catalogTabCount,
-                  {
-                    backgroundColor: selected
-                      ? colors.accent
-                      : colors.secondary,
-                  },
-                ]}
-              >
-                <Text
-                  style={{
-                    color: selected ? colors.primary : colors.mutedForeground,
-                    fontSize: 12,
-                    fontWeight: "700",
-                  }}
+              {showCount ? (
+                <View
+                  style={[
+                    styles.catalogTabCount,
+                    {
+                      backgroundColor: selected
+                        ? colors.accent
+                        : colors.secondary,
+                    },
+                  ]}
                 >
-                  {loading ? "…" : formatArabicNumber(filter.count(counts))}
-                </Text>
-              </View>
+                  <Text
+                    style={{
+                      color: selected ? colors.primary : colors.mutedForeground,
+                      fontSize: 12,
+                      fontWeight: "700",
+                    }}
+                  >
+                    {loading ? "…" : formatArabicNumber(count)}
+                  </Text>
+                </View>
+              ) : null}
             </Pressable>
           );
         })}

@@ -3,9 +3,13 @@ import assert from "node:assert/strict";
 
 import {
   DEFAULT_PRODUCT_BUNDLE_SETTLE_MS,
+  DEFAULT_WHATSAPP_ALBUM_SETTLE_MS,
+  MAX_WHATSAPP_ALBUM_SETTLE_MS,
   isEmptyWhatsAppAlbumContainer,
+  resolveAlbumArrivalQuietGate,
   resolveInitialExtractionNextRunAt,
   resolveProductBundleSettleMs,
+  resolveWhatsAppAlbumSettleMs,
 } from "./whatsapp-product-bundle-settle.ts";
 import {
   WHATSAPP_BUNDLE_REASON,
@@ -130,6 +134,101 @@ test("bundle settle delays single-half automatic messages and runs complete or m
 
   assert.equal(resolveProductBundleSettleMs({}), DEFAULT_PRODUCT_BUNDLE_SETTLE_MS);
   assert.equal(resolveProductBundleSettleMs({ PRODUCT_EXTRACTION_BUNDLE_SETTLE_MS: "90000" }), 90_000);
+});
+
+test("captioned album members use the short album settle window instead of running immediately", () => {
+  const now = new Date("2026-12-01T21:03:20.000Z");
+  const msgTime = new Date("2026-12-01T21:03:16.000Z");
+
+  const captionedAlbum = resolveInitialExtractionNextRunAt({
+    intent: "automatic",
+    now,
+    messageTimestamp: msgTime,
+    hasText: true,
+    mediaAvailable: true,
+    isAlbumMember: true,
+    settleMs: 180_000,
+    albumSettleMs: 15_000,
+  });
+  assert.equal(captionedAlbum.toISOString(), "2026-12-01T21:03:31.000Z");
+
+  const standaloneComplete = resolveInitialExtractionNextRunAt({
+    intent: "automatic",
+    now,
+    messageTimestamp: msgTime,
+    hasText: true,
+    mediaAvailable: true,
+    isAlbumMember: false,
+    settleMs: 180_000,
+    albumSettleMs: 15_000,
+  });
+  assert.equal(standaloneComplete.getTime(), now.getTime());
+
+  const manualAlbum = resolveInitialExtractionNextRunAt({
+    intent: "manual",
+    now,
+    messageTimestamp: msgTime,
+    hasText: true,
+    mediaAvailable: true,
+    isAlbumMember: true,
+    albumSettleMs: 15_000,
+  });
+  assert.equal(manualAlbum.getTime(), now.getTime());
+});
+
+test("album settle env has a bounded default", () => {
+  assert.equal(resolveWhatsAppAlbumSettleMs({}), DEFAULT_WHATSAPP_ALBUM_SETTLE_MS);
+  assert.equal(
+    resolveWhatsAppAlbumSettleMs({ WHATSAPP_ALBUM_SETTLE_MS: "20000" }),
+    20_000,
+  );
+  assert.equal(
+    resolveWhatsAppAlbumSettleMs({ WHATSAPP_ALBUM_SETTLE_MS: "99999999" }),
+    MAX_WHATSAPP_ALBUM_SETTLE_MS,
+  );
+  assert.equal(
+    resolveWhatsAppAlbumSettleMs({ WHATSAPP_ALBUM_SETTLE_MS: "nope" }),
+    DEFAULT_WHATSAPP_ALBUM_SETTLE_MS,
+  );
+});
+
+test("album quiet gate waits for recent sibling activity and then releases", () => {
+  const now = new Date("2026-12-01T21:03:20.000Z");
+  const recent = resolveAlbumArrivalQuietGate({
+    now,
+    isAlbum: true,
+    latestActivityAt: new Date("2026-12-01T21:03:16.000Z"),
+    quietMs: 15_000,
+  });
+  assert.deepEqual(recent, {
+    action: "wait",
+    reason: "WHATSAPP_ALBUM_SETTLING",
+    nextRunAt: new Date("2026-12-01T21:03:31.000Z"),
+  });
+
+  const settled = resolveAlbumArrivalQuietGate({
+    now,
+    isAlbum: true,
+    latestActivityAt: new Date("2026-12-01T21:03:00.000Z"),
+    quietMs: 15_000,
+  });
+  assert.deepEqual(settled, { action: "ready" });
+
+  const notAnAlbum = resolveAlbumArrivalQuietGate({
+    now,
+    isAlbum: false,
+    latestActivityAt: now,
+    quietMs: 15_000,
+  });
+  assert.deepEqual(notAnAlbum, { action: "ready" });
+
+  const disabled = resolveAlbumArrivalQuietGate({
+    now,
+    isAlbum: true,
+    latestActivityAt: now,
+    quietMs: 0,
+  });
+  assert.deepEqual(disabled, { action: "ready" });
 });
 
 test("empty WhatsApp album container rows are detected without flagging media or text rows", () => {

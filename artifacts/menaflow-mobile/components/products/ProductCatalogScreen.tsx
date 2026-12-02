@@ -29,7 +29,13 @@ import {
 import { deliverCsvExport, shareTextContent } from "@/lib/export-delivery";
 import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { reviewSourcePreviews } from "@/lib/product-review-editor-media";
-import { extractionReviewDecision, extractionRequiresEditor, productReviewSummary } from "@/lib/product-review-editor-price";
+import {
+  bulkApprovableProductSuggestions,
+  canQuickApproveProductSuggestion,
+  extractionReviewDecision,
+  extractionRequiresEditor,
+  productReviewSummary,
+} from "@/lib/product-review-editor-price";
 import { randomUUID } from "expo-crypto";
 import {
   Linking,
@@ -174,6 +180,18 @@ function extractionStatusLabel(suggestion: ProductExtractionSuggestion): string 
   return extractionStatusLabels[suggestion.status] ?? "تحتاج مراجعة";
 }
 
+function activeCatalogDraftFromSuggestion(
+  suggestion: ProductExtractionSuggestion,
+): ProductDraft {
+  return {
+    ...draftFromExtraction(suggestion),
+    status: "active",
+    mediaUrls: reviewSourcePreviews(suggestion.sources).map(
+      (preview) => preview.id,
+    ),
+  };
+}
+
 const NOT_PRODUCT_FILTER_NOTE =
   "هذه رسائل قرأها الاستخراج ولم يجد فيها منتجًا: تحية، أو طلب، أو منشور. تُحفظ لتعرف أين ذهبت كل رسالة، وليست عمل مراجعة.";
 
@@ -268,8 +286,18 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
   const [selectedSuggestionIds, setSelectedSuggestionIds] = useState<
     Set<string>
   >(new Set());
+  const [bulkApprovingReady, setBulkApprovingReady] = useState(false);
+  const [bulkApproveProgress, setBulkApproveProgress] = useState({
+    done: 0,
+    total: 0,
+  });
+  const [reviewSelectionMode, setReviewSelectionMode] = useState(false);
   const [expandedReviewId, setExpandedReviewId] = useState<string | null>(null);
-  useEffect(() => setExpandedReviewId(null), [extractionFilter, senderRoleFilter]);
+  useEffect(() => {
+    setExpandedReviewId(null);
+    setReviewSelectionMode(false);
+    setSelectedSuggestionIds(new Set());
+  }, [extractionFilter, senderRoleFilter]);
   useEffect(() => {
     if (tab === "extractions" && (sourceMessageId || groupSourceMessageIds) && !filter) {
       setExtractionFilter("pending");
@@ -563,15 +591,11 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
     }: {
       suggestion: ProductExtractionSuggestion;
       publishAfter: boolean;
-    }) => {
-      const sourcePreviews = reviewSourcePreviews(suggestion.sources);
-      const activeDraft: ProductDraft = {
-        ...draftFromExtraction(suggestion),
-        status: "active",
-        mediaUrls: sourcePreviews.map((preview) => preview.id),
-      };
-      return createExtractionProductDraft(suggestion.id, activeDraft);
-    },
+    }) =>
+      createExtractionProductDraft(
+        suggestion.id,
+        activeCatalogDraftFromSuggestion(suggestion),
+      ),
     onSuccess: async (product, { publishAfter }) => {
       await refresh();
       setError("");
@@ -681,6 +705,10 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
     () => extractionPages.flatMap((page) => page.suggestions),
     [extractionPages],
   );
+  const bulkApprovableSuggestions = useMemo(
+    () => bulkApprovableProductSuggestions(extractionSuggestions),
+    [extractionSuggestions],
+  );
   const extractionQueue = extractionPages[0]?.pendingJobs;
   const extractionWorkspaceCountry = (
     extractionPages[0] as { workspaceCountry?: string | null } | undefined
@@ -753,6 +781,8 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
     if (tab === activeTab) return;
     setActiveTab(tab);
     setSelectedProductIds(new Set());
+    setReviewSelectionMode(false);
+    setSelectedSuggestionIds(new Set());
     setError("");
   };
   const selectedAllVisible =
@@ -1012,6 +1042,69 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
     );
   };
 
+  const approveReadySuggestions = () => {
+    const ready = bulkApprovableSuggestions;
+    if (bulkApprovingReady || ready.length === 0) return;
+    Alert.alert(
+      "اعتماد الاقتراحات الجاهزة؟",
+      `سيُضاف ${formatArabicNumber(ready.length)} اقتراحات إلى الكتالوج كمنتجات مفعّلة. لن يُنشر أي منتج على القنوات.`,
+      [
+        { text: "إلغاء", style: "cancel" },
+        {
+          text: "اعتماد",
+          onPress: () => {
+            void (async () => {
+              setBulkApprovingReady(true);
+              setBulkApproveProgress({ done: 0, total: ready.length });
+              setExpandedReviewId(null);
+              setReviewSelectionMode(false);
+              setError("");
+              let approved = 0;
+              let failed = 0;
+              try {
+                for (const suggestion of ready) {
+                  try {
+                    await createExtractionProductDraft(
+                      suggestion.id,
+                      activeCatalogDraftFromSuggestion(suggestion),
+                    );
+                    approved += 1;
+                  } catch {
+                    failed += 1;
+                  }
+                  setBulkApproveProgress({
+                    done: approved + failed,
+                    total: ready.length,
+                  });
+                }
+                setSelectedSuggestionIds(new Set());
+                await refresh().catch(() => {});
+                if (failed === 0) {
+                  showAppNotice({
+                    title: "تم اعتماد الاقتراحات الجاهزة",
+                    message: `أُضيف ${formatArabicNumber(approved)} إلى الكتالوج كمنتجات مفعّلة، دون نشرها على القنوات.`,
+                    tone: "success",
+                  });
+                } else {
+                  showAppNotice({
+                    title:
+                      approved > 0
+                        ? "اعتُمد جزء من الاقتراحات"
+                        : "تعذّر اعتماد الاقتراحات",
+                    message: `نجح ${formatArabicNumber(approved)} وتعذّر ${formatArabicNumber(failed)}. بقيت الاقتراحات غير المعتمدة في القائمة.`,
+                    tone: approved > 0 ? "info" : "error",
+                  });
+                }
+              } finally {
+                setBulkApprovingReady(false);
+              }
+            })();
+          },
+        },
+      ],
+    );
+  };
+
   const decideProposal = useMutation({
     mutationFn: (input: {
       proposalId: string;
@@ -1059,6 +1152,7 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
     Promise.all(suggestionIds.map((id) => dismissProductExtraction(id)))
       .then(async () => {
         setSelectedSuggestionIds(new Set());
+        setReviewSelectionMode(false);
         showAppNotice({
           title: `استُبعد ${formatArabicNumber(suggestionIds.length)} اقتراحًا`,
           message: "يمكنك التراجع عن ذلك من هذا الإشعار.",
@@ -1265,17 +1359,18 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
         proposeUpdate.isPending ||
         reprocessExtraction.isPending ||
         batchReprocessPending ||
+        bulkApprovingReady ||
         restoreExtraction.isPending ||
         decideProposal.isPending
       }
       selected={selectedSuggestionIds.has(suggestion.id)}
-      onToggleSelected={selectable ? () => toggleReviewSelection(suggestion.id) : undefined}
+      onToggleSelected={
+        selectable && reviewSelectionMode
+          ? () => toggleReviewSelection(suggestion.id)
+          : undefined
+      }
       onQuickApprove={
-        suggestion.classification === "product" &&
-        suggestion.status === "review" &&
-        !extractionRequiresEditor(suggestion) &&
-        suggestion.sourceMediaPreviewsComplete === true &&
-        Boolean(suggestion.extractedData.name?.trim())
+        canQuickApproveProductSuggestion(suggestion)
           ? (publishAfter) =>
               quickApproveExtraction.mutate({ suggestion, publishAfter })
           : undefined
@@ -1500,6 +1595,15 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
                 setError("");
               }}
             />
+            {extractionFilter === "pending" &&
+            bulkApprovableSuggestions.length > 0 ? (
+              <ProductBulkApproveBar
+                count={bulkApprovableSuggestions.length}
+                pending={bulkApprovingReady}
+                progress={bulkApprovingReady ? bulkApproveProgress : null}
+                onApprove={approveReadySuggestions}
+              />
+            ) : null}
             {needsWorkspaceCountryForCurrency ? (
               <View
                 style={[
@@ -1552,6 +1656,26 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
                 <Text style={[styles.link, { color: colors.primary }]}>تحليل الرسائل</Text>
                 <Icon name={reviewToolsOpen ? "chevron-up" : "chevron-down"} size={16} color={colors.primary} />
               </Pressable>
+              {extractionSuggestions.length > 0 && extractionFilter !== "updates" ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: reviewSelectionMode }}
+                  style={styles.disclosureAction}
+                  onPress={() => {
+                    setReviewSelectionMode((open) => !open);
+                    setSelectedSuggestionIds(new Set());
+                  }}
+                >
+                  <Text style={[styles.link, { color: colors.primary }]}>
+                    {reviewSelectionMode ? "إنهاء التحديد" : "تحديد"}
+                  </Text>
+                  <Icon
+                    name={reviewSelectionMode ? "x" : "check-circle"}
+                    size={16}
+                    color={colors.primary}
+                  />
+                </Pressable>
+              ) : null}
             </View>
             {reviewToolsOpen ? <View style={styles.section}>
             <ProductExtractionQueueStrip
@@ -1678,7 +1802,10 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
                 </Pressable>
                 <Pressable
                   accessibilityRole="button"
-                  onPress={() => setSelectedSuggestionIds(new Set())}
+                  onPress={() => {
+                    setSelectedSuggestionIds(new Set());
+                    setReviewSelectionMode(false);
+                  }}
                   style={({ pressed }) => [{ opacity: pressed ? 0.7 : 1 }]}
                 >
                   <Text style={[styles.link, { color: colors.mutedForeground }]}>
@@ -1735,7 +1862,12 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
                       suggestion={suggestion}
                       expanded={false}
                       selected={selectedSuggestionIds.has(suggestion.id)}
-                      onToggleSelected={() => toggleReviewSelection(suggestion.id)}
+                      showStatus={extractionFilter !== "pending"}
+                      onToggleSelected={
+                        reviewSelectionMode
+                          ? () => toggleReviewSelection(suggestion.id)
+                          : undefined
+                      }
                       onToggleDetails={() => setExpandedReviewId(suggestion.id)}
                     />
                   );
@@ -3718,11 +3850,58 @@ function ProductRefreshNotice({ fetching, onRetry }: { fetching: boolean; onRetr
   );
 }
 
-function ProductReviewSummaryCard({ suggestion, expanded, selected, onToggleSelected, onToggleDetails }: {
+function ProductBulkApproveBar({
+  count,
+  pending,
+  progress,
+  onApprove,
+}: {
+  count: number;
+  pending: boolean;
+  progress: { done: number; total: number } | null;
+  onApprove: () => void;
+}) {
+  const colors = useColors();
+  return (
+    <Panel
+      style={[
+        styles.bulkApproveBar,
+        { backgroundColor: colors.accent, borderColor: colors.primary },
+      ]}
+    >
+      <View style={styles.bulkApproveIcon}>
+        <Icon name="check-circle" size={19} color={colors.primary} />
+      </View>
+      <View style={styles.bulkApproveCopy}>
+        <Text
+          accessibilityRole="status"
+          style={[styles.bulkApproveTitle, { color: colors.foreground }]}
+        >
+          {pending && progress
+            ? `جارٍ اعتماد ${formatArabicNumber(progress.done)} من ${formatArabicNumber(progress.total)}…`
+            : `${formatArabicNumber(count)} جاهزة للاعتماد`}
+        </Text>
+        <Text style={[styles.helper, { color: colors.mutedForeground }]}>
+          اسم وسعر موثّق وعملة وتوفر وصور مكتملة، وليست مكررة.
+        </Text>
+      </View>
+      <ActionButton
+        label={pending ? "جارٍ الاعتماد…" : "اعتماد الكل"}
+        icon="check"
+        compact
+        disabled={pending}
+        onPress={onApprove}
+      />
+    </Panel>
+  );
+}
+
+function ProductReviewSummaryCard({ suggestion, expanded, selected, showStatus = true, onToggleSelected, onToggleDetails }: {
   suggestion: ProductExtractionSuggestion;
   expanded: boolean;
   selected: boolean;
-  onToggleSelected: () => void;
+  showStatus?: boolean;
+  onToggleSelected?: () => void;
   onToggleDetails: () => void;
 }) {
   const colors = useColors();
@@ -3738,22 +3917,33 @@ function ProductReviewSummaryCard({ suggestion, expanded, selected, onToggleSele
     suggestion.classification === "product" && uniqueMediaCount > 1
       ? `${formatArabicNumber(uniqueMediaCount)} صور`
       : null;
+  const headerMeta = [
+    showStatus ? extractionStatusLabel(suggestion) : null,
+    group,
+    mediaCountLabel,
+  ]
+    .filter(Boolean)
+    .join(" · ");
   return (
     <Panel style={styles.extractionCard}>
       <View style={styles.productHeading}>
         {thumbnail ? <ProductMediaThumbnail uri={thumbnail.url} label="صورة من الرسائل المصدر" compact /> : null}
         <View style={styles.productHeadingCopy}>
           <Text style={[styles.productName, { color: colors.foreground }]}>{summary.title}</Text>
-          <Text style={[styles.helper, { color: colors.mutedForeground }]}>
-            {[extractionStatusLabel(suggestion), group, mediaCountLabel].filter(Boolean).join(" · ")}
-          </Text>
+          {headerMeta ? (
+            <Text style={[styles.helper, { color: colors.mutedForeground }]}>
+              {headerMeta}
+            </Text>
+          ) : null}
         </View>
-        <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: selected }}
-          accessibilityLabel={`تحديد ${summary.title}`} style={styles.reviewSummarySelect} onPress={onToggleSelected}>
-          <View style={[styles.checkbox, { borderColor: selected ? colors.primary : colors.mutedForeground, backgroundColor: selected ? colors.primary : "transparent" }]}>
-            {selected ? <Icon name="check" size={13} color={colors.primaryForeground} /> : null}
-          </View>
-        </Pressable>
+        {onToggleSelected ? (
+          <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: selected }}
+            accessibilityLabel={`تحديد ${summary.title}`} style={styles.reviewSummarySelect} onPress={onToggleSelected}>
+            <View style={[styles.checkbox, { borderColor: selected ? colors.primary : colors.mutedForeground, backgroundColor: selected ? colors.primary : "transparent" }]}>
+              {selected ? <Icon name="check" size={13} color={colors.primaryForeground} /> : null}
+            </View>
+          </Pressable>
+        ) : null}
       </View>
       {summary.price ? <Text style={[styles.description, { color: colors.foreground }]}>{summary.price}</Text> : null}
       {summary.decision ? <Text style={[styles.helper, { color: colors.mutedForeground }]}>يحتاج قرارك: {summary.decision}</Text> : null}
@@ -4466,6 +4656,24 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     padding: 11,
   },
+  bulkApproveBar: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    gap: 10,
+    borderWidth: 1,
+    borderRadius: 14,
+    padding: 12,
+  },
+  bulkApproveIcon: {
+    width: 32,
+    height: 32,
+    borderRadius: 10,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  bulkApproveCopy: { flex: 1, minWidth: 190, gap: 2 },
+  bulkApproveTitle: { fontSize: 14, fontWeight: "800", textAlign: "right" },
   reviewSkeleton: { gap: 9, padding: 14 },
   cardSelect: { position: "absolute", left: 10, top: 10, zIndex: 2, padding: 4 },
   confidenceReasons: { gap: 2, marginTop: 2 },

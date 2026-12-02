@@ -1466,6 +1466,166 @@ test("an album whose media never arrived still extracts (seals) instead of waiti
   assert.ok(suggestions().length >= 1, "expected a suggestion for the sealed album");
 });
 
+function addStoredMediaRow(messageId, index = 0) {
+  rowsFor("menaWhatsAppMessageMedia").push({
+    id: `media-${messageId}-${index}`,
+    ownerId: "owner",
+    workspaceId,
+    instanceName: "instance-a",
+    groupJid: "120363012345678901@g.us",
+    groupId: "group-a",
+    messageId,
+    mediaIndex: index,
+    mediaType: "image",
+    storageKey: `key-${messageId}-${index}`,
+    storagePath: `path-${messageId}-${index}`,
+    downloadStatus: "stored",
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  });
+}
+
+function seedRecentCaptionedAlbumFirstPhoto() {
+  seed();
+  rowsFor("menaWhatsAppContentAssociations").length = 0;
+  const messages = rowsFor("menaWhatsAppMessages");
+  messages.splice(1);
+  const first = messages[0];
+  Object.assign(first, {
+    messageType: "imageMessage",
+    textBody: null,
+    caption: "ساعة NAVIFORCE",
+    mediaAvailable: true,
+    mediaDownloadStatus: "stored",
+    mediaGroupId: "album-live",
+    mediaGroupSource: "protocol_association",
+    mediaGroupIsAlbum: true,
+    mediaGroupExpectedCount: null,
+    createdAt: new Date(),
+  });
+  addStoredMediaRow(first.id);
+  job().messageId = first.id;
+  job().createdAt = new Date();
+  job().updatedAt = new Date();
+}
+
+test("a captioned first album photo waits for the album quiet window without calling AI", async () => {
+  const previousSettle = process.env.WHATSAPP_ALBUM_SETTLE_MS;
+  process.env.WHATSAPP_ALBUM_SETTLE_MS = "15000";
+  let extractionCalls = 0;
+  globalThis.__onAlbumExtraction = () => { extractionCalls += 1; };
+  try {
+    seedRecentCaptionedAlbumFirstPhoto();
+    await processProductExtractionJob(job());
+    assert.equal(job().status, "waiting_media");
+    assert.equal(job().lastError, "WHATSAPP_ALBUM_SETTLING");
+    assert.equal(suggestions().length, 0);
+    assert.equal(extractionCalls, 0);
+  } finally {
+    delete globalThis.__onAlbumExtraction;
+    if (previousSettle === undefined) delete process.env.WHATSAPP_ALBUM_SETTLE_MS;
+    else process.env.WHATSAPP_ALBUM_SETTLE_MS = previousSettle;
+  }
+});
+
+test("a stable album is read once and its sibling jobs are already covered", async () => {
+  const previousSettle = process.env.WHATSAPP_ALBUM_SETTLE_MS;
+  process.env.WHATSAPP_ALBUM_SETTLE_MS = "15000";
+  let extractionCalls = 0;
+  globalThis.__onAlbumExtraction = () => { extractionCalls += 1; };
+  try {
+    seed();
+    rowsFor("menaWhatsAppContentAssociations").length = 0;
+    const old = new Date(Date.now() - 60_000);
+    const messages = rowsFor("menaWhatsAppMessages");
+    for (const [index, row] of messages.entries()) {
+      Object.assign(row, {
+        messageType: "imageMessage",
+        textBody: null,
+        caption: row.id === "name" ? "ساعة NAVIFORCE" : null,
+        mediaAvailable: true,
+        mediaDownloadStatus: "stored",
+        mediaGroupId: "album-stable",
+        mediaGroupSource: "protocol_association",
+        mediaGroupIsAlbum: true,
+        mediaGroupExpectedCount: null,
+        createdAt: new Date(old.getTime() + index * 1000),
+      });
+      addStoredMediaRow(row.id, index);
+    }
+    job().messageId = "name";
+    job().createdAt = old;
+    job().updatedAt = old;
+
+    await processProductExtractionJob(job());
+    assert.equal(job().status, "complete");
+    assert.equal(suggestions().length, 1);
+    assert.equal(suggestions()[0].version, 1);
+    assert.equal(sources().length, messages.length);
+    assert.equal(extractionCalls, 1);
+
+    rowsFor("whatsappProductExtractionJobs").push({
+      id: "job-sibling",
+      ownerId: "owner",
+      workspaceId,
+      messageId: "price",
+      status: "pending",
+      stage: "received",
+      attempts: 0,
+      requestGeneration: 0,
+      claimToken: null,
+      rulesetVersion: "v1",
+      idempotencyKey: "sibling-key",
+      nextRunAt: old,
+      createdAt: old,
+      updatedAt: old,
+    });
+    const siblingJob = rowsFor("whatsappProductExtractionJobs")
+      .find((row) => row.id === "job-sibling");
+    await processProductExtractionJob(siblingJob);
+    assert.equal(siblingJob.status, "complete");
+    assert.equal(siblingJob.reasonCode, "SKIPPED_ALREADY_COVERED");
+    assert.equal(suggestions().length, 1);
+    assert.equal(extractionCalls, 1);
+  } finally {
+    delete globalThis.__onAlbumExtraction;
+    if (previousSettle === undefined) delete process.env.WHATSAPP_ALBUM_SETTLE_MS;
+    else process.env.WHATSAPP_ALBUM_SETTLE_MS = previousSettle;
+  }
+});
+
+test("a standalone captioned image is not delayed by the album quiet gate", async () => {
+  let extractionCalls = 0;
+  globalThis.__onAlbumExtraction = () => { extractionCalls += 1; };
+  try {
+    seed();
+    rowsFor("menaWhatsAppContentAssociations").length = 0;
+    const messages = rowsFor("menaWhatsAppMessages");
+    messages.splice(1);
+    Object.assign(messages[0], {
+      messageType: "imageMessage",
+      textBody: null,
+      caption: "ساعة NAVIFORCE",
+      mediaAvailable: true,
+      mediaDownloadStatus: "stored",
+      mediaGroupId: null,
+      mediaGroupSource: null,
+      createdAt: new Date(),
+    });
+    addStoredMediaRow(messages[0].id);
+    job().messageId = messages[0].id;
+    job().createdAt = new Date();
+    job().updatedAt = new Date();
+
+    await processProductExtractionJob(job());
+    assert.equal(job().status, "complete");
+    assert.equal(suggestions().length, 1);
+    assert.equal(extractionCalls, 1);
+  } finally {
+    delete globalThis.__onAlbumExtraction;
+  }
+});
+
 test("accepting two members of the same confirmed album does not create a redundant intra-album bundle", async () => {
   seed();
   rowsFor("menaWhatsAppContentAssociations").length = 0;
