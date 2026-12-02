@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import { CairoText as Text } from "@/components/CairoTypography";
 import { LucideIcon as Icon } from "@/components/LucideIcon";
@@ -18,6 +18,7 @@ import type {
 export const ProductCard = React.memo(function ProductCard({
   product,
   selected,
+  showSelection = false,
   selectionDisabledReason,
   onToggleSelection,
   onShare,
@@ -25,19 +26,21 @@ export const ProductCard = React.memo(function ProductCard({
 }: {
   product: CatalogProduct;
   selected: boolean;
+  showSelection?: boolean;
   selectionDisabledReason: string | null;
   onToggleSelection: () => void;
   onShare: () => void;
   onEdit: (field: CatalogCompletionField | null) => void;
 }) {
   const colors = useColors();
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const completion = catalogCardCompletion(product.missingFields);
   const actionLabel = completion.firstField ? "إكمال البيانات" : "تعديل المنتج";
   const formattedPrice = formatArabicCurrency(product.price, product.currency);
 
   const statusLabel =
     product.status === "active"
-      ? "مفعّل في الكتالوج"
+      ? "مفعّل"
       : product.status === "archived"
         ? "مؤرشف"
         : "مسودة";
@@ -47,13 +50,28 @@ export const ProductCard = React.memo(function ProductCard({
     out_of_stock: "غير متوفر",
     preorder: "طلب مسبق",
   }[product.availability];
+  const availableStock = Math.max(
+    0,
+    product.stockOnHand - product.stockReserved,
+  );
+  const lowStock =
+    product.inventoryTracked &&
+    product.lowStockThreshold > 0 &&
+    availableStock <= product.lowStockThreshold;
+  const hasExtraDetails = Boolean(
+    product.description.trim() ||
+      product.sku ||
+      product.aliases.length ||
+      product.inventoryTracked ||
+      product.publicationHistory?.length,
+  );
 
   return (
     <Panel
       style={[styles.productCard, selected && { borderColor: colors.primary }]}
     >
       <View style={styles.productHeading}>
-        {!selectionDisabledReason ? (
+        {showSelection && !selectionDisabledReason ? (
           <Pressable
             accessibilityRole="checkbox"
             accessibilityLabel={`تحديد المنتج ${product.name.trim() || "بدون اسم"}`}
@@ -148,42 +166,25 @@ export const ProductCard = React.memo(function ProductCard({
             : ""}
         </Text>
       ) : null}
-      {product.inventoryTracked ? (
-        <View style={styles.inventoryHistory}>
-          <Text
-            style={[styles.description, { color: colors.mutedForeground }]}
-          >
-            المخزون المتاح:{" "}
-            {formatArabicNumber(
-              Math.max(0, product.stockOnHand - product.stockReserved),
-            )}{" "}
-            · محجوز: {formatArabicNumber(product.stockReserved)}
+      {lowStock ? (
+        <View
+          style={[
+            styles.lowStockNotice,
+            { backgroundColor: colors.warningSoft },
+          ]}
+        >
+          <Icon name="alert-circle" size={14} color={colors.warning} />
+          <Text style={[styles.helper, { color: colors.warning }]}>
+            مخزون منخفض · المتاح {formatArabicNumber(availableStock)}
           </Text>
-          {product.lowStockThreshold > 0 &&
-          product.stockOnHand - product.stockReserved <=
-            product.lowStockThreshold ? (
-            <Text
-              style={[
-                styles.description,
-                { color: colors.warning, fontWeight: "700" },
-              ]}
-            >
-              مخزون منخفض · حد التنبيه{" "}
-              {formatArabicNumber(product.lowStockThreshold)}
-            </Text>
-          ) : null}
         </View>
       ) : null}
-      {product.publicationHistory?.length ? (
-        <Text style={[styles.helper, { color: colors.mutedForeground }]}>
-          نُشر سابقًا على قناة
-        </Text>
-      ) : null}
-      {product.status === "active" &&
-      !completion.firstField &&
-      selectionDisabledReason ? (
-        <Text style={[styles.helper, { color: colors.warning }]}>
-          {selectionDisabledReason}
+      {showSelection && selectionDisabledReason ? (
+        <Text
+          numberOfLines={2}
+          style={[styles.helper, { color: colors.warning }]}
+        >
+          لا يمكن تحديده للنشر: {selectionDisabledReason}
         </Text>
       ) : null}
       <View
@@ -226,6 +227,68 @@ export const ProductCard = React.memo(function ProductCard({
           </Text>
         </Pressable>
       </View>
+      {hasExtraDetails ? (
+        <>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={
+              `${detailsOpen ? "إخفاء" : "عرض"} معلومات ${product.name}`
+            }
+            accessibilityState={{ expanded: detailsOpen }}
+            onPress={() => setDetailsOpen((open) => !open)}
+            style={[
+              styles.detailsDrawerToggle,
+              { borderTopColor: colors.border },
+            ]}
+          >
+            <Text style={[styles.helper, { color: colors.primary }]}>
+              {detailsOpen ? "إخفاء التفاصيل" : "معلومات إضافية"}
+            </Text>
+            <Icon
+              name={detailsOpen ? "chevron-up" : "chevron-down"}
+              size={16}
+              color={colors.primary}
+            />
+          </Pressable>
+          {detailsOpen ? (
+            <View style={styles.detailsDrawerBody}>
+              {product.description.trim() ? (
+                <Text
+                  style={[styles.description, { color: colors.mutedForeground }]}
+                >
+                  {product.description.trim()}
+                </Text>
+              ) : null}
+              {product.sku ? (
+                <Text style={[styles.helper, { color: colors.mutedForeground }]}>
+                  رقم المنتج: {product.sku}
+                </Text>
+              ) : null}
+              {product.aliases.length ? (
+                <Text style={[styles.helper, { color: colors.mutedForeground }]}>
+                  أسماء بديلة: {product.aliases.join("، ")}
+                </Text>
+              ) : null}
+              {product.inventoryTracked ? (
+                <Text style={[styles.helper, { color: colors.mutedForeground }]}>
+                  المخزون المتاح: {formatArabicNumber(availableStock)}
+                  {product.stockReserved > 0
+                    ? ` · محجوز: ${formatArabicNumber(product.stockReserved)}`
+                    : ""}
+                  {product.lowStockThreshold > 0
+                    ? ` · حد التنبيه: ${formatArabicNumber(product.lowStockThreshold)}`
+                    : ""}
+                </Text>
+              ) : null}
+              {product.publicationHistory?.length ? (
+                <Text style={[styles.helper, { color: colors.mutedForeground }]}>
+                  عمليات نشر سابقة: {formatArabicNumber(product.publicationHistory.length)}
+                </Text>
+              ) : null}
+            </View>
+          ) : null}
+        </>
+      ) : null}
     </Panel>
   );
 });
@@ -246,6 +309,7 @@ export function ProductPublicationStatus({
   productNames: Map<string, string>;
 }) {
   const colors = useColors();
+  const [detailsOpen, setDetailsOpen] = useState(false);
   if (!snapshot && !loading && !error) return null;
   const statusLabels: Record<
     ProductPublicationSnapshot["jobs"][number]["status"],
@@ -259,6 +323,13 @@ export function ProductPublicationStatus({
   };
   const failedJobs =
     snapshot?.jobs.filter((job) => job.status === "failed") ?? [];
+  const attentionJobs =
+    snapshot?.jobs.filter(
+      (job) => job.status === "failed" || job.status === "action_required",
+    ) ?? [];
+  const visibleJobs = detailsOpen
+    ? (snapshot?.jobs ?? [])
+    : attentionJobs;
   return (
     <View style={styles.section}>
       <Text style={[styles.sectionTitle, { color: colors.foreground }]}>
@@ -276,13 +347,32 @@ export function ProductPublicationStatus({
       {snapshot ? (
         <Panel style={styles.publicationPanel}>
           <Text style={[styles.helper, { color: colors.foreground }]}>
-            الإجمالي {formatArabicNumber(snapshot.summary.total)} · نجح{" "}
-            {formatArabicNumber(snapshot.summary.successful)} · فشل{" "}
-            {formatArabicNumber(snapshot.summary.failed)} · قيد التنفيذ{" "}
-            {formatArabicNumber(snapshot.summary.inProgress)} · يحتاج إجراء{" "}
-            {formatArabicNumber(snapshot.summary.needsAction)}
+            نُشر {formatArabicNumber(snapshot.summary.successful)} · قيد التنفيذ{" "}
+            {formatArabicNumber(snapshot.summary.inProgress)} · يحتاج متابعة{" "}
+            {formatArabicNumber(snapshot.summary.failed + snapshot.summary.needsAction)}
           </Text>
-          {snapshot.jobs.map((job) => (
+          {snapshot.jobs.length > 0 ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{ expanded: detailsOpen }}
+              onPress={() => setDetailsOpen((open) => !open)}
+              style={styles.publicationDisclosureAction}
+            >
+              <Text style={[styles.link, { color: colors.primary }]}>
+                {detailsOpen
+                  ? "إخفاء تفاصيل العمليات"
+                  : attentionJobs.length
+                    ? "عرض جميع العمليات"
+                    : `عرض تفاصيل العمليات (${formatArabicNumber(snapshot.jobs.length)})`}
+              </Text>
+              <Icon
+                name={detailsOpen ? "chevron-up" : "chevron-down"}
+                size={16}
+                color={colors.primary}
+              />
+            </Pressable>
+          ) : null}
+          {visibleJobs.map((job) => (
             <View
               key={job.id}
               style={[styles.publicationJob, { borderTopColor: colors.border }]}
@@ -385,7 +475,24 @@ const styles = StyleSheet.create({
   },
   description: { fontSize: 14, lineHeight: 21, textAlign: "right" },
   helper: { fontSize: 13.5, lineHeight: 21, textAlign: "right" },
-  inventoryHistory: { gap: 4, paddingTop: 6 },
+  lowStockNotice: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+  },
+  detailsDrawerToggle: {
+    minHeight: 40,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingTop: 6,
+  },
+  detailsDrawerBody: { gap: 6 },
   reviewSummarySelect: {
     width: 44,
     height: 44,
@@ -437,6 +544,14 @@ const styles = StyleSheet.create({
     fontWeight: "700",
   },
   publicationPanel: { gap: 10 },
+  publicationDisclosureAction: {
+    minHeight: 40,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+  },
+  link: { fontSize: 13, fontWeight: "700", textAlign: "right" },
   publicationJob: {
     gap: 5,
     borderTopWidth: StyleSheet.hairlineWidth,

@@ -788,9 +788,19 @@ export function WhatsAppMessageGroupCard({
                   {describeAssociationReasonAr(suggestion.reason)}
                 </Text>
 
-                {suggestion.candidateMedia.length > 0 ? (
+                <Text
+                  style={[
+                    styles.associationDesc,
+                    { color: colors.foreground, fontWeight: "700" },
+                  ]}
+                >
+                  {suggestion.previewSide === "source"
+                    ? "الرسالة الأخرى المرشحة:"
+                    : "الرسالة المرشحة:"}
+                </Text>
+                {suggestion.previewMedia.length > 0 ? (
                   <View style={styles.candidateStrip}>
-                    {suggestion.candidateMedia.slice(0, 4).map(({ item }) =>
+                    {suggestion.previewMedia.slice(0, 4).map(({ item }) =>
                       item.downloadStatus === "stored" &&
                       item.mediaType === "image" &&
                       item.url ? (
@@ -832,7 +842,7 @@ export function WhatsAppMessageGroupCard({
                         </View>
                       ),
                     )}
-                    {suggestion.candidateMedia.length > 4 ? (
+                    {suggestion.previewMedia.length > 4 ? (
                       <View
                         style={[
                           styles.candidateThumbPlaceholder,
@@ -845,12 +855,12 @@ export function WhatsAppMessageGroupCard({
                             { color: colors.primary, fontWeight: "700" },
                           ]}
                         >
-                          +{formatArabicNumber(suggestion.candidateMedia.length - 4)}
+                          +{formatArabicNumber(suggestion.previewMedia.length - 4)}
                         </Text>
                       </View>
                     ) : null}
                   </View>
-                ) : suggestion.candidateText ? (
+                ) : suggestion.previewText ? (
                   <Text
                     numberOfLines={2}
                     style={[
@@ -861,9 +871,18 @@ export function WhatsAppMessageGroupCard({
                       },
                     ]}
                   >
-                    «{suggestion.candidateText}»
+                    «{suggestion.previewText}»
                   </Text>
-                ) : null}
+                ) : (
+                  <Text
+                    style={[
+                      styles.associationDesc,
+                      { color: colors.mutedForeground },
+                    ]}
+                  >
+                    محتوى الرسالة الأخرى غير ظاهر في هذه الصفحة.
+                  </Text>
+                )}
 
                 <View style={styles.associationActions}>
                   <Pressable

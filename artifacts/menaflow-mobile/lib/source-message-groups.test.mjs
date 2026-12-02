@@ -251,7 +251,8 @@ test("keeps cross-page association actions on the loaded candidate card", () => 
         sourceMessageId: "source-on-another-page",
         candidateMessageId: "candidate",
         candidateGroupKey: "message:candidate",
-        candidateText: null,
+        sourceText: "رسالة العرض السابقة من المرسل نفسه",
+        candidateText: "نص الرسالة الظاهرة الآن",
         candidateMediaCount: 1,
       }],
     }),
@@ -259,10 +260,48 @@ test("keeps cross-page association actions on the loaded candidate card", () => 
 
   assert.equal(grouped.length, 1);
   assert.equal(grouped[0].associationSuggestions.length, 1);
+  assert.equal(grouped[0].associationSuggestions[0].previewSide, "source");
+  assert.equal(
+    grouped[0].associationSuggestions[0].previewText,
+    "رسالة العرض السابقة من المرسل نفسه",
+  );
+  assert.equal(grouped[0].associationSuggestions[0].previewMedia.length, 0);
   assert.equal(
     grouped[0].associationSuggestions[0].candidateMedia[0].item.id,
     "candidate-media",
   );
+});
+
+test("suppresses self-links and pending links whose two messages are already on the same card", () => {
+  const grouped = groupWhatsAppMessages([
+    message({
+      id: "source",
+      contentBundleId: "same-card",
+      associationSuggestions: [
+        {
+          sourceMessageId: "source",
+          candidateMessageId: "source",
+          candidateGroupKey: "message:source",
+          sourceText: "نص الرسالة نفسها",
+          candidateText: "نص الرسالة نفسها",
+          candidateMediaCount: 0,
+        },
+        {
+          sourceMessageId: "source",
+          candidateMessageId: "candidate",
+          candidateGroupKey: "message:candidate",
+          sourceText: "نص المصدر",
+          candidateText: "نص المرشح",
+          candidateMediaCount: 0,
+        },
+      ],
+    }),
+    message({ id: "candidate", contentBundleId: "same-card" }),
+  ]);
+
+  assert.equal(grouped.length, 1);
+  assert.deepEqual(grouped[0].messages.map(({ id }) => id), ["source", "candidate"]);
+  assert.deepEqual(grouped[0].associationSuggestions, []);
 });
 
 test("does not display an association suggestion after it has been decided", () => {

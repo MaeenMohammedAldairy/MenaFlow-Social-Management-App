@@ -448,6 +448,11 @@ export interface WhatsAppAssociationSuggestion {
   sourceMessageId: string;
   candidateMessageId: string;
   candidateGroupKey: string;
+  /**
+     * Text from the source side of the pair, included so a cross-page suggestion can preview the other message rather than itself.
+     * @nullable
+     */
+  sourceText?: string | null;
   /** @nullable */
   candidateMediaGroupId: string | null;
   /** @nullable */
