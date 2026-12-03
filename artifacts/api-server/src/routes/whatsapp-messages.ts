@@ -681,6 +681,12 @@ router.get(
         member.groupId && member.mediaGroupId &&
         pageAlbumKeys.has(whatsappScopedAlbumKey(member.groupId, member.mediaGroupId)),
       );
+      const albumMemberCountByKey = new Map<string, number>();
+      for (const member of scopedAlbumMembers) {
+        if (!member.groupId || !member.mediaGroupId) continue;
+        const key = whatsappScopedAlbumKey(member.groupId, member.mediaGroupId);
+        albumMemberCountByKey.set(key, (albumMemberCountByKey.get(key) ?? 0) + 1);
+      }
       for (const member of scopedAlbumMembers) {
         if (!member.groupId) continue;
         const ids = messageIdsByGroup.get(member.groupId) ?? [];
@@ -944,6 +950,14 @@ router.get(
           mediaAvailable: message.mediaAvailable,
           mediaGroupId: message.mediaGroupId,
           mediaGroupSource: message.mediaGroupSource,
+          mediaGroupMemberCount:
+            message.groupId &&
+            message.mediaGroupId &&
+            isConfirmedWhatsAppMediaGroupSource(message.mediaGroupSource)
+              ? albumMemberCountByKey.get(
+                  whatsappScopedAlbumKey(message.groupId, message.mediaGroupId),
+                ) ?? 1
+              : null,
           contentBundleId: contentBundle?.id ?? null,
           extractionCoverage: whatsappExtractionCoverage(
             membersByMessage.get(message.id) ?? [message.id],

@@ -15,6 +15,7 @@ function message(overrides = {}) {
     id: "message-1",
     mediaGroupId: null,
     mediaGroupSource: null,
+    mediaGroupMemberCount: null,
     contentBundleId: null,
     mediaGroupIndex: null,
     mediaGroupExpectedCount: null,
@@ -578,6 +579,27 @@ test("translateLinkedPostStatusAr and describeAssociationReasonAr return clean A
   assert.ok(describeAssociationReasonAr("WHATSAPP_REPLY_REFERENCE").includes("ردّ"));
   assert.ok(describeAssociationReasonAr("WHATSAPP_PRODUCT_CONTINUATION").includes("تكملة"));
   assert.ok(describeAssociationReasonAr("WHATSAPP_MEDIA_SEQUENCE_REQUIRES_REVIEW").includes("صور متتابعة"));
+  assert.ok(describeAssociationReasonAr("WHATSAPP_REPLY_REFERENCE_REQUIRES_REVIEW").includes("المرشحة"));
+  assert.ok(describeAssociationReasonAr("SAME_GROUP_SENDER_AND_TIME_ONLY_REQUIRES_REVIEW").includes("لا يكفي"));
+});
+
+test("translates every WhatsApp association reason emitted by the server", () => {
+  const reasonsAndPhrases = [
+    ["WHATSAPP_REPLY_REFERENCE", "ردّ"],
+    ["WHATSAPP_ALBUM_REFERENCE", "ألبوم"],
+    ["WHATSAPP_UNAMBIGUOUS_PRODUCT_ALBUM", "ألبوم صور"],
+    ["WHATSAPP_PRODUCT_NAME_REFERENCE", "الاسم نفسه"],
+    ["WHATSAPP_PRODUCT_CONTINUATION", "تكملة"],
+    ["WHATSAPP_MEDIA_FOLLOWS_PRODUCT_ANCHOR", "الألبوم تأتي"],
+    ["WHATSAPP_MEDIA_SEQUENCE_REQUIRES_REVIEW", "صور متتابعة"],
+    ["WHATSAPP_PRODUCT_NAME_REQUIRES_REVIEW", "تشابه اسم المنتج"],
+    ["WHATSAPP_REPLY_REFERENCE_REQUIRES_REVIEW", "المرشحة"],
+    ["SAME_GROUP_SENDER_AND_TIME_ONLY_REQUIRES_REVIEW", "لا يكفي"],
+  ];
+
+  for (const [reason, phrase] of reasonsAndPhrases) {
+    assert.ok(describeAssociationReasonAr(reason).includes(phrase), reason);
+  }
 });
 
 test("orphan empty provider album containers are non-convertible and hidden from the feed", () => {
@@ -612,5 +634,40 @@ test("orphan empty provider album containers are non-convertible and hidden from
   };
   assert.equal(canConvertWhatsAppMessageGroup(emptyGroup), false);
   assert.ok(whatsAppGroupConversionBlocker(emptyGroup)?.includes("حاوية ألبوم فارغة"));
+});
+
+test("blocks a singleton empty protocol album but keeps an album with off-page siblings requestable", () => {
+  const singletonMessage = message({
+    id: "empty-protocol-album",
+    messageType: "imageMessage",
+    mediaGroupId: "protocol-album-one",
+    mediaGroupSource: "protocol_association",
+    mediaGroupMemberCount: 1,
+    mediaAvailable: false,
+  });
+  assert.deepEqual(groupWhatsAppMessages([singletonMessage]), []);
+  assert.equal(canConvertWhatsAppMessageGroup({
+    text: "",
+    media: [],
+    expectedCount: 0,
+    expiredMediaCount: 0,
+    mediaPending: false,
+    mediaFailed: false,
+    mediaGroupId: singletonMessage.mediaGroupId,
+    contentBundleId: null,
+    messages: [singletonMessage],
+  }), false);
+
+  const albumWithSibling = groupWhatsAppMessages([
+    message({
+      id: "album-visible-member",
+      messageType: "imageMessage",
+      mediaGroupId: "protocol-album-many",
+      mediaGroupSource: "protocol_association",
+      mediaGroupMemberCount: 2,
+      mediaAvailable: false,
+    }),
+  ])[0];
+  assert.equal(canConvertWhatsAppMessageGroup(albumWithSibling), true);
 });
 

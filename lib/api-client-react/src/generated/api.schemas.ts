@@ -430,6 +430,22 @@ export interface WhatsAppMessageMedia {
   createdAt?: string | null;
 }
 
+export type WhatsAppAssociationSuggestionReason = typeof WhatsAppAssociationSuggestionReason[keyof typeof WhatsAppAssociationSuggestionReason];
+
+
+export const WhatsAppAssociationSuggestionReason = {
+  WHATSAPP_REPLY_REFERENCE: 'WHATSAPP_REPLY_REFERENCE',
+  WHATSAPP_ALBUM_REFERENCE: 'WHATSAPP_ALBUM_REFERENCE',
+  WHATSAPP_UNAMBIGUOUS_PRODUCT_ALBUM: 'WHATSAPP_UNAMBIGUOUS_PRODUCT_ALBUM',
+  WHATSAPP_PRODUCT_NAME_REFERENCE: 'WHATSAPP_PRODUCT_NAME_REFERENCE',
+  WHATSAPP_PRODUCT_CONTINUATION: 'WHATSAPP_PRODUCT_CONTINUATION',
+  WHATSAPP_MEDIA_FOLLOWS_PRODUCT_ANCHOR: 'WHATSAPP_MEDIA_FOLLOWS_PRODUCT_ANCHOR',
+  WHATSAPP_MEDIA_SEQUENCE_REQUIRES_REVIEW: 'WHATSAPP_MEDIA_SEQUENCE_REQUIRES_REVIEW',
+  WHATSAPP_PRODUCT_NAME_REQUIRES_REVIEW: 'WHATSAPP_PRODUCT_NAME_REQUIRES_REVIEW',
+  WHATSAPP_REPLY_REFERENCE_REQUIRES_REVIEW: 'WHATSAPP_REPLY_REFERENCE_REQUIRES_REVIEW',
+  SAME_GROUP_SENDER_AND_TIME_ONLY_REQUIRES_REVIEW: 'SAME_GROUP_SENDER_AND_TIME_ONLY_REQUIRES_REVIEW',
+} as const;
+
 /**
  * @nullable
  */
@@ -459,7 +475,7 @@ export interface WhatsAppAssociationSuggestion {
   candidateText: string | null;
   /** @minimum 0 */
   candidateMediaCount: number;
-  reason: string;
+  reason: WhatsAppAssociationSuggestionReason;
   /** @nullable */
   decision: WhatsAppAssociationSuggestionDecision;
 }
@@ -520,6 +536,8 @@ export interface WhatsAppMessage {
   senderId?: string | null;
   /** @nullable */
   senderName?: string | null;
+  /** Whether this WhatsApp message was sent from the merchant's account. */
+  fromMe: boolean;
   messageType: string;
   /** @nullable */
   textBody?: string | null;
@@ -530,6 +548,12 @@ export interface WhatsAppMessage {
   mediaGroupId?: string | null;
   /** @nullable */
   mediaGroupSource?: WhatsAppMessageMediaGroupSource;
+  /**
+     * Number of confirmed messages in this album, scoped to the WhatsApp group; null when the message is not in a confirmed album.
+     * @minimum 1
+     * @nullable
+     */
+  mediaGroupMemberCount: number | null;
   /** @nullable */
   contentBundleId?: string | null;
   /** Membership coverage of the latest successful analysis; unknown for legacy snapshots or conflicting albums. */
@@ -2785,6 +2809,11 @@ export interface ProductExtractionListResponse {
   pendingJobs: ProductExtractionQueueCounts;
   suggestionCounts: ProductExtractionSuggestionCounts;
   pagination: ProductExtractionPagination;
+  /**
+     * Workspace country as an ISO 3166-1 alpha-2 code, or null when none is configured; used to explain country-derived currency suggestions.
+     * @nullable
+     */
+  workspaceCountry: string | null;
 }
 
 export interface ExtractWhatsAppProductsInput {

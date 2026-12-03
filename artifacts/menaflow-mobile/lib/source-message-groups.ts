@@ -52,9 +52,9 @@ type ConvertibleWhatsAppGroup = Pick<
 > & Partial<Pick<DisplayedWhatsAppMessageGroup, "contentBundleId" | "mediaGroupId" | "messages">>;
 
 /**
- * True for an orphan WhatsApp `albumMessage` shell (`provider_album_container`)
- * that arrived with no text, no caption, no downloaded media, no `mediaAvailable`
- * children, and no accepted content bundle.
+ * True when the API confirms this card is a single-member album with no text,
+ * available media, or accepted content bundle. This mirrors the server's
+ * targeted manual-queue guard while keeping albums with off-page siblings eligible.
  */
 export function isEmptyAlbumContainerGroup(
   group: Pick<
@@ -67,6 +67,21 @@ export function isEmptyAlbumContainerGroup(
   }
   const messages = group.messages ?? [];
   if (messages.length === 0) return false;
+  const hasServerAlbumMembership = messages.every(
+    (message) => message.mediaGroupMemberCount !== undefined &&
+      message.mediaGroupMemberCount !== null,
+  );
+  if (hasServerAlbumMembership) {
+    return messages.length === 1 &&
+      messages[0]?.mediaGroupMemberCount === 1 &&
+      Boolean(messages[0]?.mediaGroupId) &&
+      (messages[0]?.mediaGroupSource === "protocol_association" ||
+        messages[0]?.mediaGroupSource === "provider_album_container") &&
+      !messages[0]?.mediaAvailable;
+  }
+  // Older API deployments may omit membership counts during a staggered
+  // rollout. Preserve the legacy provider-container guard until the server
+  // returns this metadata.
   return messages.every(
     (message) =>
       !message.mediaAvailable &&
@@ -162,6 +177,10 @@ export function describeAssociationReasonAr(reason?: string | null): string {
       return "صور متتابعة من نفس المرسل — قد تخص هذا العرض، لكنها تحتاج قرارك.";
     case "WHATSAPP_PRODUCT_NAME_REQUIRES_REVIEW":
       return "تشابه اسم المنتج يحتاج قرارك — لن تُربط تلقائيًا.";
+    case "WHATSAPP_REPLY_REFERENCE_REQUIRES_REVIEW":
+      return "هذا الرد يشير إلى الرسالة المرشحة، لكن يلزم تأكيد ارتباطهما بالمنتج نفسه.";
+    case "SAME_GROUP_SENDER_AND_TIME_ONLY_REQUIRES_REVIEW":
+      return "أرسل المرسل الرسالتين خلال وقت متقارب، لكن هذا وحده لا يكفي لربطهما.";
     default:
       return "قد ترتبط هذه الرسالة بالوسائط أو النص المجاور ضمن عرض واحد.";
   }
@@ -378,7 +397,7 @@ export function groupWhatsAppMessages(
       postStatus: group.messages.find((message) => message.linkedPostStatus)?.linkedPostStatus ?? null,
       senderName: first.senderName || first.senderId || "مستخدم واتساب",
       senderRole: group.messages.some(
-        (message) => (message as { fromMe?: boolean }).fromMe === true,
+        (message) => message.fromMe === true,
       )
         ? "merchant"
         : group.messages.some((message) => message.senderId)

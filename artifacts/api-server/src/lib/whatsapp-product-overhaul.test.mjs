@@ -247,6 +247,17 @@ test("empty WhatsApp album container rows are detected without flagging media or
     isEmptyWhatsAppAlbumContainer({
       textBody: null,
       caption: null,
+      mediaAvailable: false,
+      mediaCount: 0,
+      mediaGroupId: "album-protocol-empty",
+      mediaGroupSource: "protocol_association",
+    }),
+    true,
+  );
+  assert.equal(
+    isEmptyWhatsAppAlbumContainer({
+      textBody: null,
+      caption: null,
       mediaAvailable: true,
       mediaCount: 1,
       mediaGroupId: "album-1",

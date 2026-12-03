@@ -186,6 +186,8 @@ test("group GET expands an accepted album bundle across pages without writes or 
     assert.equal(body.totalCount, 3);
     assert.equal(body.hasNextPage, true);
     assert.equal(body.messages[0].id, "photo-b");
+    assert.equal(body.messages[0].fromMe, false);
+    assert.equal(body.messages[0].mediaGroupMemberCount, 2);
     assert.equal(body.messages[0].contentBundleId, "bundle-a");
     assert.equal(body.messages[0].linkedPostId, "post-a");
     assert.deepEqual(body.messages[0].contentBundleMedia.map((item) => item.id).sort(), ["media-a", "media-b"]);

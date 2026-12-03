@@ -69,6 +69,11 @@ import {
   type ScannedPostExtraction,
   type ScannedPostExtractionInput,
 } from "@workspace/api-client-react";
+import {
+  chunkWhatsAppExtractionMessageIds,
+  submitWhatsAppExtractionBatches,
+  WHATSAPP_EXTRACTION_REQUEST_MAX_IDS,
+} from "./whatsapp-extraction-batches";
 
 /**
  * The wire shape, generated from `lib/api-spec/openapi.yaml`. It used to be a
@@ -299,7 +304,29 @@ export async function analyzeWhatsAppProductMessages(
   groupSourceMessageIds?: string[];
   quota?: ExtractionQuotaEstimate;
 }> {
-  return extractWhatsAppProductMessages(Array.isArray(target) ? { messageIds: target } : target ? { messageId: target } : {});
+  if (
+    !Array.isArray(target) ||
+    target.length <= WHATSAPP_EXTRACTION_REQUEST_MAX_IDS
+  ) {
+    return extractWhatsAppProductMessages(
+      Array.isArray(target)
+        ? { messageIds: target }
+        : target
+          ? { messageId: target }
+          : {},
+    );
+  }
+
+  const batches = chunkWhatsAppExtractionMessageIds(target);
+  if (batches.length <= 1) {
+    return extractWhatsAppProductMessages({ messageIds: batches[0] ?? [] });
+  }
+
+  // Quota estimates are snapshots for individual requests and cannot be
+  // meaningfully combined across the sequential requests needed for a large selection.
+  return submitWhatsAppExtractionBatches(target, (messageIds) =>
+    extractWhatsAppProductMessages({ messageIds }),
+  );
 }
 
 export async function createExtractionProductDraft(
