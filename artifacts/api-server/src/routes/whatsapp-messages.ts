@@ -41,6 +41,7 @@ import {
   WHATSAPP_PRODUCT_BUNDLE_WINDOW_MS,
   type WhatsAppSuggestionMessage,
 } from "../lib/whatsapp-association-suggestions";
+import { summarizeWhatsAppAssociationMediaRows } from "../lib/whatsapp-association-media-summary.ts";
 import {
   getWhatsAppPageAssociations,
   whatsappAssociationPairKey,
@@ -602,16 +603,21 @@ router.get(
         .from(menaWhatsAppMessages)
         .where(and(...messagePredicates));
 
+      const effectiveTimestamp = sql<Date>`coalesce(${menaWhatsAppMessages.messageTimestamp}, ${menaWhatsAppMessages.createdAt})`;
       const rows = await db
         .select()
         .from(menaWhatsAppMessages)
         .where(and(...messagePredicates))
         .orderBy(
           sort === "asc"
-            ? asc(menaWhatsAppMessages.messageTimestamp)
-            : desc(menaWhatsAppMessages.messageTimestamp),
-          desc(menaWhatsAppMessages.createdAt),
-          desc(menaWhatsAppMessages.id),
+            ? asc(effectiveTimestamp)
+            : desc(effectiveTimestamp),
+          sort === "asc"
+            ? asc(menaWhatsAppMessages.createdAt)
+            : desc(menaWhatsAppMessages.createdAt),
+          sort === "asc"
+            ? asc(menaWhatsAppMessages.id)
+            : desc(menaWhatsAppMessages.id),
         )
         .limit(limit)
         .offset(offset);
@@ -1009,20 +1015,31 @@ router.get(
         );
       }
       const associationContextConditions = messages.flatMap((message) => {
+        if (message.messageStatus !== "received") return [];
         const timestamp = message.messageTimestamp
           ? new Date(message.messageTimestamp)
           : new Date(message.createdAt);
         const groupId = groupIdByMessage.get(message.id);
-        if (!groupId || !message.senderId || !Number.isFinite(timestamp.getTime())) return [];
+        if (!groupId || !Number.isFinite(timestamp.getTime())) return [];
         const rangeStart = new Date(timestamp.getTime() - WHATSAPP_PRODUCT_BUNDLE_WINDOW_MS);
         const rangeEnd = new Date(timestamp.getTime() + WHATSAPP_PRODUCT_BUNDLE_WINDOW_MS);
-        const effectiveTimestamp = sql`coalesce(${menaWhatsAppMessages.messageTimestamp}, ${menaWhatsAppMessages.createdAt})`;
-        return [and(
-          eq(menaWhatsAppMessages.groupId, groupId),
-          eq(menaWhatsAppMessages.senderId, message.senderId),
-          gte(effectiveTimestamp, rangeStart),
-          lte(effectiveTimestamp, rangeEnd),
-        )];
+        const conditions = [
+          ...(message.senderId
+            ? [and(
+                eq(menaWhatsAppMessages.groupId, groupId),
+                eq(menaWhatsAppMessages.senderId, message.senderId),
+                gte(effectiveTimestamp, rangeStart),
+                lte(effectiveTimestamp, rangeEnd),
+              )]
+            : []),
+          ...(message.remoteMessageId
+            ? [eq(menaWhatsAppMessages.replyToRemoteId, message.remoteMessageId)]
+            : []),
+          ...(message.replyToRemoteId
+            ? [eq(menaWhatsAppMessages.remoteMessageId, message.replyToRemoteId)]
+            : []),
+        ];
+        return conditions.length > 0 ? [or(...conditions)] : [];
       });
       const associationContextRows = associationContextConditions.length > 0
         ? await db
@@ -1047,6 +1064,7 @@ router.get(
             .where(and(
               eq(menaWhatsAppMessages.workspaceId, workspaceId),
               eq(menaWhatsAppMessages.instanceName, connection.instanceName),
+              eq(menaWhatsAppMessages.messageStatus, "received"),
               inArray(menaWhatsAppMessages.groupId, messageGroupIds),
               or(...associationContextConditions),
             ))
@@ -1058,11 +1076,12 @@ router.get(
       for (const message of externalContextRows) {
         if (message.groupId) groupIdByMessage.set(message.id, message.groupId);
       }
-      const contextMediaCounts = externalContextRows.length > 0
+      const contextMediaRows = externalContextRows.length > 0
         ? await db
             .select({
               messageId: menaWhatsAppMessageMedia.messageId,
-              count: sql<number>`count(*)::int`,
+              downloadStatus: menaWhatsAppMessageMedia.downloadStatus,
+              failureReason: menaWhatsAppMessageMedia.failureReason,
             })
             .from(menaWhatsAppMessageMedia)
             .where(and(
@@ -1074,11 +1093,13 @@ router.get(
                 externalContextRows.map((message) => message.id),
               ),
             ))
-            .groupBy(menaWhatsAppMessageMedia.messageId)
         : [];
-      const contextMediaCountByMessageId = new Map(
-        contextMediaCounts.map(({ messageId, count }) => [messageId, count]),
-      );
+      const contextMediaByMessageId = new Map<string, typeof contextMediaRows>();
+      for (const media of contextMediaRows) {
+        const mediaForMessage = contextMediaByMessageId.get(media.messageId) ?? [];
+        mediaForMessage.push(media);
+        contextMediaByMessageId.set(media.messageId, mediaForMessage);
+      }
       const suggestionMessagesByGroup = new Map<
         string,
         WhatsAppSuggestionMessage[]
@@ -1094,6 +1115,13 @@ router.get(
       };
       for (const message of messages) {
         const row = rows.find((item) => item.id === message.id)!;
+        // Deleted rows remain visible for history, but are not valid source or
+        // context messages and cannot accept a later association decision.
+        if (row.messageStatus !== "received") continue;
+        const mediaSummary = summarizeWhatsAppAssociationMediaRows(
+          mediaByMessage.get(message.id) ?? [],
+          message.messageTimestamp,
+        );
         appendSuggestionMessage(groupIdByMessage.get(message.id), {
           id: message.id,
           remoteMessageId: message.remoteMessageId,
@@ -1106,7 +1134,11 @@ router.get(
           messageTimestamp: message.messageTimestamp,
           createdAt: message.createdAt,
           replyToRemoteId: message.replyToRemoteId,
-          mediaCount: message.media.length,
+          mediaCount: mediaSummary.mediaCount,
+          storedMediaCount: mediaSummary.storedMediaCount,
+          pendingMediaCount: mediaSummary.pendingMediaCount,
+          failedMediaCount: mediaSummary.failedMediaCount,
+          expiredMediaCount: mediaSummary.expiredMediaCount,
           workspaceId: row.workspaceId,
           instanceName: row.instanceName,
           groupId: row.groupId,
@@ -1114,6 +1146,10 @@ router.get(
         });
       }
       for (const message of externalContextRows) {
+        const mediaSummary = summarizeWhatsAppAssociationMediaRows(
+          contextMediaByMessageId.get(message.id) ?? [],
+          message.messageTimestamp,
+        );
         appendSuggestionMessage(message.groupId ?? undefined, {
           id: message.id,
           remoteMessageId: message.remoteMessageId,
@@ -1126,7 +1162,11 @@ router.get(
           messageTimestamp: message.messageTimestamp?.toISOString() ?? null,
           createdAt: message.createdAt.toISOString(),
           replyToRemoteId: message.replyToRemoteId,
-          mediaCount: contextMediaCountByMessageId.get(message.id) ?? 0,
+          mediaCount: mediaSummary.mediaCount,
+          storedMediaCount: mediaSummary.storedMediaCount,
+          pendingMediaCount: mediaSummary.pendingMediaCount,
+          failedMediaCount: mediaSummary.failedMediaCount,
+          expiredMediaCount: mediaSummary.expiredMediaCount,
           workspaceId: message.workspaceId,
           instanceName: message.instanceName,
           groupId: message.groupId,

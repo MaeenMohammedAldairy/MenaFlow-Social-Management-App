@@ -2642,7 +2642,7 @@ export const ListWhatsAppGroupMessagesResponse = zod.object({
   "sourceText": zod.string().nullish().describe('Text from the source side of the pair, included so a cross-page suggestion can preview the other message rather than itself.'),
   "candidateMediaGroupId": zod.string().nullable(),
   "candidateText": zod.string().nullable(),
-  "candidateMediaCount": zod.number().int().min(listWhatsAppGroupMessagesResponseMessagesItemAssociationSuggestionsItemCandidateMediaCountMin),
+  "candidateMediaCount": zod.number().int().min(listWhatsAppGroupMessagesResponseMessagesItemAssociationSuggestionsItemCandidateMediaCountMin).describe('Number of stored candidate media items available for preview; pending and failed attachments are excluded.'),
   "reason": zod.enum(['WHATSAPP_REPLY_REFERENCE', 'WHATSAPP_ALBUM_REFERENCE', 'WHATSAPP_UNAMBIGUOUS_PRODUCT_ALBUM', 'WHATSAPP_PRODUCT_NAME_REFERENCE', 'WHATSAPP_PRODUCT_CONTINUATION', 'WHATSAPP_MEDIA_FOLLOWS_PRODUCT_ANCHOR', 'WHATSAPP_MEDIA_SEQUENCE_REQUIRES_REVIEW', 'WHATSAPP_PRODUCT_NAME_REQUIRES_REVIEW', 'WHATSAPP_REPLY_REFERENCE_REQUIRES_REVIEW', 'SAME_GROUP_SENDER_AND_TIME_ONLY_REQUIRES_REVIEW']),
   "decision": zod.union([zod.literal('accepted'),zod.literal('rejected'),zod.literal(null)]).nullable()
 }).describe('A proposed link between an inbound message and a content bundle')).optional()

@@ -8,6 +8,7 @@ import {
   whatsAppGroupConversionBlocker,
   groupWhatsAppMessages,
   mergeLoadedWhatsAppMessages,
+  sortDisplayedWhatsAppMessageGroupsByRecency,
 } from "./source-message-groups.ts";
 
 function message(overrides = {}) {
@@ -70,6 +71,136 @@ test("groups related WhatsApp messages and deduplicates their text", () => {
   assert.deepEqual(
     grouped[0].media.map(({ item }) => item.mediaIndex),
     [0, 1],
+  );
+});
+
+test("orders merged text chronologically and applies album indexes only within the same album", () => {
+  const distinctAlbums = groupWhatsAppMessages([
+    message({
+      id: "newer-album",
+      contentBundleId: "bundle",
+      mediaGroupId: "album-b",
+      mediaGroupSource: "protocol_association",
+      mediaGroupIndex: 0,
+      messageTimestamp: "2026-01-01T00:00:02.000Z",
+      createdAt: "2026-01-01T00:00:02.500Z",
+      caption: "لاحقاً",
+      media: [{ id: "media-newer", mediaIndex: 0, downloadStatus: "stored" }],
+    }),
+    message({
+      id: "older-album",
+      contentBundleId: "bundle",
+      mediaGroupId: "album-a",
+      mediaGroupSource: "protocol_association",
+      mediaGroupIndex: 9,
+      messageTimestamp: "2026-01-01T00:00:01.000Z",
+      createdAt: "2026-01-01T00:00:01.500Z",
+      textBody: "سابقاً",
+      media: [{ id: "media-older", mediaIndex: 0, downloadStatus: "stored" }],
+    }),
+  ])[0];
+  assert.deepEqual(distinctAlbums.messages.map(({ id }) => id), ["newer-album", "older-album"]);
+  assert.equal(distinctAlbums.text, "سابقاً\nلاحقاً");
+  assert.deepEqual(distinctAlbums.media.map(({ item }) => item.id), ["media-older", "media-newer"]);
+
+  const sameAlbum = groupWhatsAppMessages([
+    message({
+      id: "album-index-2",
+      contentBundleId: "album-bundle",
+      mediaGroupId: "same-album",
+      mediaGroupSource: "protocol_association",
+      mediaGroupIndex: 2,
+      messageTimestamp: "2026-01-01T00:00:01.000Z",
+      media: [{ id: "media-index-2", mediaIndex: 0, downloadStatus: "stored" }],
+    }),
+    message({
+      id: "album-index-1",
+      contentBundleId: "album-bundle",
+      mediaGroupId: "same-album",
+      mediaGroupSource: "protocol_association",
+      mediaGroupIndex: 1,
+      messageTimestamp: "2026-01-01T00:00:02.000Z",
+      media: [{ id: "media-index-1", mediaIndex: 0, downloadStatus: "stored" }],
+    }),
+  ])[0];
+  assert.deepEqual(sameAlbum.media.map(({ item }) => item.id), ["media-index-1", "media-index-2"]);
+});
+
+test("uses createdAt when provider timestamps are missing or invalid for card chronology", () => {
+  const grouped = groupWhatsAppMessages([
+    message({
+      id: "invalid-provider-time",
+      contentBundleId: "fallback-bundle",
+      messageTimestamp: "not-a-timestamp",
+      createdAt: "2026-01-01T00:00:02.000Z",
+      textBody: "لاحقاً",
+    }),
+    message({
+      id: "valid-provider-time",
+      contentBundleId: "fallback-bundle",
+      messageTimestamp: "2026-01-01T00:00:01.000Z",
+      createdAt: "2026-01-01T00:00:03.000Z",
+      textBody: "سابقاً",
+    }),
+  ])[0];
+
+  assert.equal(grouped.text, "سابقاً\nلاحقاً");
+  assert.equal(grouped.messageTimestamp, "2026-01-01T00:00:01.000Z");
+
+  const fallbackOnly = groupWhatsAppMessages([
+    message({
+      id: "missing-provider-time",
+      messageTimestamp: null,
+      createdAt: "2026-01-01T00:00:04.000Z",
+      textBody: "رسالة",
+    }),
+  ])[0];
+  assert.equal(fallbackOnly.messageTimestamp, "2026-01-01T00:00:04.000Z");
+});
+
+test("sorts message cards by valid provider time, createdAt fallback, then a stable key", () => {
+  const groups = groupWhatsAppMessages([
+    message({
+      id: "tie-z",
+      textBody: "tie",
+      messageTimestamp: "2026-01-01T00:00:02.000Z",
+      createdAt: "2026-01-01T00:00:02.000Z",
+    }),
+    message({
+      id: "fallback-invalid",
+      textBody: "invalid provider time",
+      messageTimestamp: "not-a-date",
+      createdAt: "2026-01-01T00:00:05.000Z",
+    }),
+    message({
+      id: "provider-valid",
+      textBody: "provider time takes precedence",
+      messageTimestamp: "2026-01-01T00:00:03.000Z",
+      createdAt: "2026-01-01T00:00:06.000Z",
+    }),
+    message({
+      id: "unknown-time",
+      textBody: "unknown",
+      messageTimestamp: "not-a-date",
+      createdAt: "also-not-a-date",
+    }),
+    message({
+      id: "tie-a",
+      textBody: "tie",
+      messageTimestamp: "2026-01-01T00:00:02.000Z",
+      createdAt: "2026-01-01T00:00:02.000Z",
+    }),
+    message({
+      id: "fallback-missing",
+      textBody: "missing provider time",
+      messageTimestamp: null,
+      createdAt: "2026-01-01T00:00:04.000Z",
+    }),
+  ]);
+
+  assert.deepEqual(
+    sortDisplayedWhatsAppMessageGroupsByRecency(groups).map((group) => group.key),
+    ["fallback-invalid", "fallback-missing", "provider-valid", "tie-a", "tie-z", "unknown-time"],
   );
 });
 
@@ -182,7 +313,7 @@ test("keeps an image caption with its message and separate from another explicit
   assert.equal(grouped[0].mediaGroupId, null);
 });
 
-test("adds candidate album media to suggestions without merging the groups", () => {
+test("suggestion previews retain mixed stored, pending and expired album media without counting them as available", () => {
   const requester = message({
     id: "requester",
     associationSuggestions: [{
@@ -190,7 +321,7 @@ test("adds candidate album media to suggestions without merging the groups", () 
       candidateGroupKey: "album:candidate-album",
       candidateMessageId: "candidate-image",
       candidateText: null,
-      candidateMediaCount: 2,
+      candidateMediaCount: 1,
     }],
   });
   const candidateAlbumFirst = message({
@@ -205,22 +336,40 @@ test("adds candidate album media to suggestions without merging the groups", () 
     mediaGroupSource: "protocol_association",
     media: [{ id: "candidate-media-2", mediaType: "video", downloadStatus: "pending" }],
   });
+  const candidateAlbumExpired = message({
+    id: "candidate-expired",
+    mediaGroupId: "candidate-album",
+    mediaGroupSource: "protocol_association",
+    messageTimestamp: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString(),
+    media: [{
+      id: "candidate-media-expired",
+      mediaType: "image",
+      downloadStatus: "failed",
+      failureReason: "WHATSAPP_MEDIA_EXPIRED_UPSTREAM",
+    }],
+  });
 
   const grouped = groupWhatsAppMessages([
     requester,
     candidateAlbumFirst,
     candidateAlbumSecond,
+    candidateAlbumExpired,
   ]);
   const requesterGroup = grouped.find((group) => group.messages[0].id === "requester");
 
   assert.equal(grouped.length, 2);
+  assert.equal(requesterGroup.associationSuggestions[0].candidateMediaCount, 1);
   assert.deepEqual(
     requesterGroup.associationSuggestions[0].candidateMedia.map(({ item }) => item.id),
-    ["candidate-media-1", "candidate-media-2"],
+    ["candidate-media-1", "candidate-media-2", "candidate-media-expired"],
+  );
+  assert.deepEqual(
+    requesterGroup.associationSuggestions[0].previewMedia.map(({ item }) => item.downloadStatus),
+    ["stored", "pending", "failed"],
   );
   assert.deepEqual(
     grouped.map((group) => group.messages.map(({ id }) => id)),
-    [["requester"], ["candidate-image", "candidate-video"]],
+    [["requester"], ["candidate-image", "candidate-video", "candidate-expired"]],
   );
 });
 
@@ -499,6 +648,68 @@ test("an expired WhatsApp media item does not block conversion of its group", ()
   assert.equal(allExpired[0].mediaExpired, true);
   assert.equal(allExpired[0].mediaFailed, false);
   assert.equal(canConvertWhatsAppMessageGroup(allExpired[0]), true);
+
+  const mixedStatuses = groupWhatsAppMessages([
+    message({
+      id: "mixed-statuses",
+      mediaAvailable: true,
+      mediaDownloadStatus: "failed",
+      mediaDownloadError: "WHATSAPP_MEDIA_EXPIRED_UPSTREAM",
+      caption: "نص المنتج ما زال متاحًا",
+      messageTimestamp: new Date().toISOString(),
+      media: [
+        { id: "stored", downloadStatus: "stored", mediaType: "image" },
+        {
+          id: "expired",
+          downloadStatus: "failed",
+          mediaType: "image",
+          failureReason: "WHATSAPP_MEDIA_EXPIRED_UPSTREAM",
+        },
+        { id: "retryable", downloadStatus: "failed", mediaType: "image", failureReason: "EVOLUTION_API_REQUEST_FAILED" },
+        { id: "pending", downloadStatus: "pending", mediaType: "image" },
+      ],
+    }),
+  ]);
+  assert.equal(mixedStatuses[0].mediaExpired, true);
+  assert.equal(mixedStatuses[0].mediaPending, true);
+  assert.equal(mixedStatuses[0].mediaFailed, true);
+  assert.equal(mixedStatuses[0].expiredMediaCount, 1);
+  assert.equal(canConvertWhatsAppMessageGroup(mixedStatuses[0]), true);
+
+  const noReadableContent = groupWhatsAppMessages([
+    message({
+      id: "expired-only-photo",
+      mediaAvailable: true,
+      mediaDownloadStatus: "failed",
+      messageType: "imageMessage",
+      mediaGroupId: "expired-album",
+      mediaGroupSource: "protocol_association",
+      messageTimestamp: expiredTimestamp,
+      media: [{
+        id: "expired-only-item",
+        downloadStatus: "failed",
+        mediaType: "image",
+        failureReason: "WHATSAPP_MEDIA_EXPIRED_UPSTREAM",
+      }],
+    }),
+  ])[0];
+  assert.equal(noReadableContent.mediaExpired, true);
+  assert.equal(noReadableContent.mediaFailed, false);
+  assert.equal(canConvertWhatsAppMessageGroup(noReadableContent), false);
+
+  const legacyExpiredWithoutMediaRows = groupWhatsAppMessages([
+    message({
+      id: "legacy-expired-message",
+      mediaAvailable: true,
+      mediaDownloadStatus: "failed",
+      messageTimestamp: expiredTimestamp,
+      media: [],
+    }),
+  ])[0];
+  assert.equal(legacyExpiredWithoutMediaRows.mediaExpired, true);
+  assert.equal(legacyExpiredWithoutMediaRows.expiredMediaCount, 1);
+  assert.equal(legacyExpiredWithoutMediaRows.mediaFailed, false);
+  assert.equal(legacyExpiredWithoutMediaRows.mediaPending, false);
 });
 
 test("a recent failed download is still a failure, not an expiry", () => {
@@ -567,6 +778,20 @@ test("isShortTextInquiry compacts only short text-only messages from other parti
     message({ id: "m1", fromMe: true, textBody: "تم التوصيل" }),
   ])[0];
   assert.equal(isShortTextInquiry(merchantShortMessage), false);
+
+  const expiredShortQuestion = groupWhatsAppMessages([
+    message({
+      id: "expired-question",
+      senderId: "9665@s.whatsapp.net",
+      textBody: "بكم السعر؟",
+      mediaAvailable: true,
+      mediaDownloadStatus: "failed",
+      messageTimestamp: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString(),
+      media: [],
+    }),
+  ])[0];
+  assert.equal(expiredShortQuestion.mediaExpired, true);
+  assert.equal(isShortTextInquiry(expiredShortQuestion), false);
 });
 
 test("translateLinkedPostStatusAr and describeAssociationReasonAr return clean Arabic labels", () => {

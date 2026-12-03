@@ -22,8 +22,16 @@ class Query {
     result = result.filter(this.predicate);
     if (this.ordering) result = result.sort((a, b) => {
       for (const { field, direction } of this.ordering) {
-        if (field(a) < field(b)) return -direction;
-        if (field(a) > field(b)) return direction;
+        const left = field(a), right = field(b);
+        if (left == null || right == null) {
+          if (left === right) continue;
+          const nullsFirst = direction < 0;
+          return left == null
+            ? (nullsFirst ? -1 : 1)
+            : (nullsFirst ? 1 : -1);
+        }
+        if (left < right) return -direction;
+        if (left > right) return direction;
       }
       return 0;
     });
@@ -45,6 +53,12 @@ mock.module("drizzle-orm", { namedExports: {
   inArray: (field, values) => (row) => values.includes(val(field, row)),
   asc: (field) => ({ field, direction: 1 }),
   desc: (field) => ({ field, direction: -1 }),
+  sql: (parts, ...values) => {
+    if (parts.join("?").includes("coalesce")) {
+      return (row) => values[0](row) ?? values[1](row);
+    }
+    throw new Error(`unexpected SQL in auto-accept test: ${parts.join("?")}`);
+  },
 } });
 mock.module("@workspace/db", { namedExports: {
   db: { select: (projection) => new Query(projection), selectDistinct: (projection) => new Query(projection, true) },
@@ -134,6 +148,123 @@ test("a large selected community rotates through children without starvation", a
   const before = visited.length;
   for (let i = 0; i < 3; i++) await autoAcceptWhatsAppAssociationsForWorkspace(workspaceId);
   assert.equal(new Set(visited.slice(before)).size, 45);
+});
+
+test("the recency window sorts nullable provider timestamps by creation time instead of letting nulls crowd out recent messages", async () => {
+  const workspaceId = "workspace-null-provider-time";
+  const groupId = "group-null-provider-time";
+  const groupJid = "null-provider-time@g.us";
+  const baseTime = Date.parse("2026-12-01T00:00:00.000Z");
+  rows.groups.push({ id: groupId, workspaceId, instanceName: "instance", parentGroupId: null });
+  rows.selections.push({ id: "selection-null-provider-time", workspaceId, instanceName: "instance", groupId, selected: true });
+  for (let index = 0; index < 65; index++) {
+    const createdAt = new Date(baseTime + index * 1000);
+    rows.messages.push({
+      id: `null-time-${index}`,
+      workspaceId,
+      instanceName: "instance",
+      groupId,
+      groupJid,
+      remoteMessageId: `remote-null-time-${index}`,
+      replyToRemoteId: null,
+      messageStatus: "received",
+      messageTimestamp: null,
+      createdAt,
+    });
+  }
+  for (let index = 0; index < 60; index++) {
+    const sentAt = new Date(baseTime + (index + 65) * 1000);
+    rows.messages.push({
+      id: `valid-time-${index}`,
+      workspaceId,
+      instanceName: "instance",
+      groupId,
+      groupJid,
+      remoteMessageId: `remote-valid-time-${index}`,
+      replyToRemoteId: null,
+      messageStatus: "received",
+      messageTimestamp: sentAt,
+      createdAt: sentAt,
+    });
+  }
+
+  capturedMessages.length = 0;
+  await autoAcceptWhatsAppAssociationsForWorkspace(workspaceId);
+  const pass = capturedMessages.find((entry) => entry.groupId === groupId);
+  assert.ok(pass, "expected the pass to run for group-null-provider-time");
+  assert.equal(pass.ids.length, 60);
+  assert.ok(pass.ids.includes("valid-time-59"));
+  assert.ok(!pass.ids.some((id) => id.startsWith("null-time-")));
+});
+
+test("explicit reply targets survive the bounded query for a high-volume reply thread", async () => {
+  const workspaceId = "workspace-reply-flood";
+  const groupId = "group-reply-flood";
+  const baseTime = Date.parse("2026-12-02T00:00:00.000Z");
+  rows.groups.push({ id: groupId, workspaceId, instanceName: "instance", parentGroupId: null });
+  rows.selections.push({ id: "selection-reply-flood", workspaceId, instanceName: "instance", groupId, selected: true });
+  rows.messages.push({
+    id: "old-target",
+    workspaceId,
+    instanceName: "instance",
+    groupId,
+    remoteMessageId: "remote-old-target",
+    replyToRemoteId: null,
+    senderId: "seller",
+    messageStatus: "received",
+    messageTimestamp: new Date(baseTime - 24 * 60 * 60_000),
+    createdAt: new Date(baseTime - 24 * 60 * 60_000),
+    textBody: "عرض المنتج الأصلي بسعر 250 ريال",
+    caption: null,
+    mediaAvailable: false,
+  });
+
+  // The top-of-window seed is the subject of 501 older replies. In the old
+  // single OR + ASC + LIMIT query, these rows could fill the peer cap before
+  // the exact old target of a recent reply was returned.
+  for (let index = 0; index < 60; index++) {
+    const createdAt = new Date(baseTime + index * 1000);
+    rows.messages.push({
+      id: `recent-seed-${index}`,
+      workspaceId,
+      instanceName: "instance",
+      groupId,
+      remoteMessageId: `remote-recent-seed-${index}`,
+      replyToRemoteId: index === 59 ? "remote-old-target" : null,
+      senderId: index === 59 ? "buyer" : "seller",
+      messageStatus: "received",
+      messageTimestamp: createdAt,
+      createdAt,
+      textBody: index === 59 ? "هل المنتج متوفر؟" : null,
+      caption: null,
+      mediaAvailable: false,
+    });
+  }
+  for (let index = 0; index < 501; index++) {
+    const createdAt = new Date(baseTime - (60_000 + index * 1000));
+    rows.messages.push({
+      id: `old-reply-${index}`,
+      workspaceId,
+      instanceName: "instance",
+      groupId,
+      remoteMessageId: `remote-old-reply-${index}`,
+      replyToRemoteId: "remote-recent-seed-0",
+      senderId: "buyer",
+      messageStatus: "received",
+      messageTimestamp: null,
+      createdAt,
+      textBody: null,
+      caption: null,
+      mediaAvailable: false,
+    });
+  }
+
+  capturedMessages.length = 0;
+  await autoAcceptWhatsAppAssociationsForWorkspace(workspaceId);
+  const pass = capturedMessages.find((entry) => entry.groupId === groupId);
+  assert.ok(pass, "expected the pass to run for the reply-flood group");
+  assert.ok(pass.ids.includes("recent-seed-59"));
+  assert.ok(pass.ids.includes("old-target"), "the exact referenced parent must not be evicted by reply volume");
 });
 
 test("an explicit reply to a message older than the recency window is still surfaced to the pairer", async () => {

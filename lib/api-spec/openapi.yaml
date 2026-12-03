@@ -4608,6 +4608,7 @@ components:
         candidateMediaCount:
           type: integer
           minimum: 0
+          description: Number of stored candidate media items available for preview; pending and failed attachments are excluded.
         reason:
           type: string
           enum:

@@ -38,6 +38,7 @@ import {
 import { deviceCountry, parseWhatsAppPhoneNumber } from "@/lib/whatsapp-phone";
 import {
   focusManager,
+  isCancelledError,
   useMutation,
   useQuery,
   useQueryClient,
@@ -85,7 +86,11 @@ import {
   META_OAUTH_RETURN_CONTEXT_KEY,
   metaOAuthErrorMessage,
 } from "@/constants/meta-oauth";
-import { groupWhatsAppMessages, mergeLoadedWhatsAppMessages } from "@/lib/source-message-groups";
+import {
+  groupWhatsAppMessages,
+  mergeLoadedWhatsAppMessages,
+  sortDisplayedWhatsAppMessageGroupsByRecency,
+} from "@/lib/source-message-groups";
 import {
   formatArabicGroupsCount,
   formatArabicGroupsGenitive,
@@ -94,6 +99,16 @@ import {
 } from "@/lib/formatting";
 import { analyzeWhatsAppProductMessages } from "@/lib/product-catalog-api";
 import { WhatsAppExtractionBatchError } from "@/lib/whatsapp-extraction-batches";
+import {
+  didWhatsAppGroupSyncChange,
+  isDuplicateWhatsAppGroupMessagesRequest,
+  shouldReuseWhatsAppGroupMessagesCache,
+  whatsappGroupMessagesCacheOwnerScope,
+  whatsappGroupMessagesCacheScope,
+  whatsappGroupMessagesQueryFamilyKey,
+  whatsappGroupMessagesQueryKey,
+  WHATSAPP_GROUP_MESSAGES_CACHE_STALE_MS,
+} from "@/lib/whatsapp-group-messages-cache";
 import {
   CountryPickerModal,
   DisconnectConfirmModal,
@@ -233,7 +248,7 @@ function SourcesContent({
     userId ?? "local",
   ] as const;
   const { refreshPosts } = useStudio();
-  const { scopeReady } = useWorkspace();
+  const { activeWorkspaceId, scopeReady } = useWorkspace();
   const {
     connect: requestedConnect,
     reconnect: requestedReconnect,
@@ -354,8 +369,11 @@ function SourcesContent({
   const [associationError, setAssociationError] = useState("");
   const groupMessagesRequestRef = useRef<{
     key: string;
-    controller: AbortController;
+    queryKey: readonly unknown[];
+    requestId: number;
+    session: number;
   } | null>(null);
+  const groupMessagesRequestIdRef = useRef(0);
   // Async decisions must not refresh a dialog that was closed and reopened.
   const groupMessagesSessionRef = useRef(0);
   const countryNames = useMemo(
@@ -403,6 +421,17 @@ function SourcesContent({
         : false,
   });
   const connections = connectionsQuery.data;
+  const invalidateGroupMessagesCache = (groupJid?: string) => {
+    const scope = whatsappGroupMessagesCacheScope({
+      workspaceId: activeWorkspaceId,
+      userId,
+      connectionInstanceName: connections?.whatsapp?.instanceName ?? null,
+    });
+    return queryClient.invalidateQueries({
+      queryKey: groupJid ? [...scope, groupJid] : scope,
+      refetchType: "none",
+    });
+  };
   const eligibleSocialAccount =
     connections?.facebook?.authorizationStatus === "ready"
       ? {
@@ -504,19 +533,12 @@ function SourcesContent({
     refetchOnReconnect: false,
     staleTime: 5 * 60 * 1000,
   });
-  const displayedMessageGroups = useMemo(() => {
-    const groups = groupWhatsAppMessages(loadedGroupMessages);
-    groups.sort((left, right) => {
-      const leftTs = left.messageTimestamp
-        ? Date.parse(left.messageTimestamp)
-        : 0;
-      const rightTs = right.messageTimestamp
-        ? Date.parse(right.messageTimestamp)
-        : 0;
-      return rightTs - leftTs;
-    });
-    return groups;
-  }, [loadedGroupMessages]);
+  const displayedMessageGroups = useMemo(
+    () => sortDisplayedWhatsAppMessageGroupsByRecency(
+      groupWhatsAppMessages(loadedGroupMessages),
+    ),
+    [loadedGroupMessages],
+  );
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -527,12 +549,20 @@ function SourcesContent({
 
   useEffect(
     () => () => {
-      groupMessagesRequestRef.current?.controller.abort();
+      const request = groupMessagesRequestRef.current;
+      groupMessagesRequestRef.current = null;
+      groupMessagesRequestIdRef.current += 1;
+      if (request) {
+        void queryClient.cancelQueries({
+          queryKey: request.queryKey,
+          exact: true,
+        });
+      }
       if (sheetHandoffTimerRef.current) {
         clearTimeout(sheetHandoffTimerRef.current);
       }
     },
-    [],
+    [queryClient],
   );
 
   const scheduleAfterConnectionSheetClose = (action: () => void) => {
@@ -910,8 +940,21 @@ function SourcesContent({
       setGroupMessagesData(null);
       setLoadedGroupMessages([]);
       groupMessagesSessionRef.current += 1;
-      groupMessagesRequestRef.current?.controller.abort();
+      const groupMessagesRequest = groupMessagesRequestRef.current;
       groupMessagesRequestRef.current = null;
+      groupMessagesRequestIdRef.current += 1;
+      if (groupMessagesRequest) {
+        void queryClient.cancelQueries({
+          queryKey: groupMessagesRequest.queryKey,
+          exact: true,
+        });
+      }
+      queryClient.removeQueries({
+        queryKey: whatsappGroupMessagesCacheOwnerScope({
+          workspaceId: activeWorkspaceId,
+          userId,
+        }),
+      });
       setGroupMessagesLoading(false);
       setGroupMessagesLoadingMore(false);
       setGroupMessagesSilentRefreshing(false);
@@ -1057,6 +1100,47 @@ function SourcesContent({
             group.groupJid === activeGroupJid && group.status === "running",
         )),
   );
+  const previousGroupSyncStatusesRef = useRef<{
+    scopeKey: string;
+    statuses: Map<string, { status: string; lastSyncedAt: string | null }>;
+  }>({ scopeKey: "", statuses: new Map() });
+  useEffect(() => {
+    const groups = syncStatusQuery.data?.groups;
+    if (!groups) return;
+    const cacheScope = whatsappGroupMessagesCacheScope({
+      workspaceId: activeWorkspaceId,
+      userId,
+      connectionInstanceName: connections?.whatsapp?.instanceName ?? null,
+    });
+    const scopeKey = JSON.stringify(cacheScope);
+    if (previousGroupSyncStatusesRef.current.scopeKey !== scopeKey) {
+      previousGroupSyncStatusesRef.current = {
+        scopeKey,
+        statuses: new Map(),
+      };
+    }
+    const previousStatuses = previousGroupSyncStatusesRef.current.statuses;
+    for (const group of groups) {
+      const previous = previousStatuses.get(group.groupJid);
+      const current = {
+        status: group.status,
+        lastSyncedAt: group.lastSyncedAt ?? null,
+      };
+      if (didWhatsAppGroupSyncChange(previous, current)) {
+        void queryClient.invalidateQueries({
+          queryKey: [...cacheScope, group.groupJid],
+          refetchType: "none",
+        });
+      }
+      previousStatuses.set(group.groupJid, current);
+    }
+  }, [
+    activeWorkspaceId,
+    connections?.whatsapp?.instanceName,
+    queryClient,
+    syncStatusQuery.data,
+    userId,
+  ]);
 
   // Deep-link support: `?section=connections` opens the WhatsApp connection sheet when connected
   const sectionDeepLinkHandledRef = useRef(false);
@@ -1176,6 +1260,7 @@ function SourcesContent({
           tone: "info",
         });
       } else {
+        void invalidateGroupMessagesCache(targetGroupJid);
         setClientTrackedSyncs((current) => ({
           ...current,
           ...Object.fromEntries(
@@ -1357,18 +1442,101 @@ function SourcesContent({
     const q = options.q ?? debouncedGroupSearch;
     const filter = options.filter ?? groupMessagesFilter;
     const sender = options.sender ?? groupMessagesSender;
-    const requestKey = `${groupJid}:${page}:${q}:${filter}:${sender}`;
+    const queryInput = {
+      workspaceId: activeWorkspaceId,
+      userId,
+      connectionInstanceName: connections?.whatsapp?.instanceName ?? null,
+      groupJid,
+      q,
+      filter,
+      sender,
+    };
+    const queryFamilyKey = whatsappGroupMessagesQueryFamilyKey(queryInput);
+    const queryKey = whatsappGroupMessagesQueryKey({ ...queryInput, page });
+    const requestKey = JSON.stringify(queryKey);
+    const currentRequest = groupMessagesRequestRef.current;
+    const requestSession = groupMessagesSessionRef.current;
     if (
-      !options.replaceCached &&
-      !options.silent &&
-      groupMessagesRequestRef.current?.key === requestKey
+      isDuplicateWhatsAppGroupMessagesRequest({
+        requestKey,
+        requestSession,
+        currentRequestKey: currentRequest?.key,
+        currentRequestSession: currentRequest?.session,
+        replaceCached: options.replaceCached === true,
+      })
     ) {
       return;
     }
 
-    groupMessagesRequestRef.current?.controller.abort();
-    const controller = new AbortController();
-    groupMessagesRequestRef.current = { key: requestKey, controller };
+    const requestId = ++groupMessagesRequestIdRef.current;
+    groupMessagesRequestRef.current = {
+      key: requestKey,
+      queryKey,
+      requestId,
+      session: requestSession,
+    };
+    if (currentRequest) {
+      await queryClient.cancelQueries({
+        queryKey: currentRequest.queryKey,
+        exact: true,
+      });
+    }
+    if (
+      groupMessagesRequestIdRef.current !== requestId ||
+      groupMessagesSessionRef.current !== requestSession
+    ) {
+      return;
+    }
+
+    const forceRefresh =
+      options.replaceCached === true || options.silent === true;
+    if (forceRefresh) {
+      await queryClient.invalidateQueries({
+        queryKey: queryFamilyKey,
+        refetchType: "none",
+      });
+      if (
+        groupMessagesRequestIdRef.current !== requestId ||
+        groupMessagesSessionRef.current !== requestSession
+      ) {
+        return;
+      }
+    }
+    const cachedResponse =
+      queryClient.getQueryData<WhatsAppGroupMessagesResponse>(queryKey);
+    const cachedState =
+      queryClient.getQueryState<WhatsAppGroupMessagesResponse>(queryKey);
+    const useFreshCache = shouldReuseWhatsAppGroupMessagesCache({
+      hasData: Boolean(cachedResponse),
+      isFetching: cachedState?.fetchStatus === "fetching",
+      forceRefresh,
+      dataUpdatedAt: cachedState?.dataUpdatedAt ?? 0,
+      isInvalidated: cachedState?.isInvalidated ?? false,
+    });
+
+    if (useFreshCache && cachedResponse) {
+      setGroupMessagesData(cachedResponse);
+      setGroupMessagesPage(page);
+      setLoadedGroupMessages((current) =>
+        mergeLoadedWhatsAppMessages(
+          current,
+          cachedResponse.messages,
+          options.replaceCached === true,
+        ),
+      );
+      setGroupMessagesError("");
+      setGroupMessagesLoading(false);
+      setGroupMessagesLoadingMore(false);
+      setGroupMessagesSilentRefreshing(false);
+      if (groupMessagesRequestRef.current?.requestId === requestId) {
+        groupMessagesRequestRef.current = null;
+      }
+      return;
+    }
+
+    setGroupMessagesLoading(false);
+    setGroupMessagesLoadingMore(false);
+    setGroupMessagesSilentRefreshing(false);
     if (options.silent) {
       setGroupMessagesSilentRefreshing(true);
     } else if (options.append) {
@@ -1378,21 +1546,30 @@ function SourcesContent({
     }
     setGroupMessagesError("");
     try {
-      const response = await getWhatsAppGroupMessages(
-        groupJid,
-        {
-          page,
-          limit: 20,
-          sort: "desc",
-          ...(q ? { q } : {}),
-          ...(filter !== "all" ? { filter } : {}),
-          ...(sender !== "all" ? { sender } : {}),
-        },
-        {
-          signal: controller.signal,
-        },
-      );
-      if (controller.signal.aborted) return;
+      const response = await queryClient.fetchQuery({
+        queryKey,
+        queryFn: ({ signal }) =>
+          getWhatsAppGroupMessages(
+            groupJid,
+            {
+              page,
+              limit: 20,
+              sort: "desc",
+              ...(q ? { q } : {}),
+              ...(filter !== "all" ? { filter } : {}),
+              ...(sender !== "all" ? { sender } : {}),
+            },
+            { signal },
+          ),
+        staleTime: forceRefresh ? 0 : WHATSAPP_GROUP_MESSAGES_CACHE_STALE_MS,
+        retry: false,
+      });
+      if (
+        groupMessagesRequestRef.current?.requestId !== requestId ||
+        groupMessagesSessionRef.current !== requestSession
+      ) {
+        return;
+      }
       setGroupMessagesData(response);
       setGroupMessagesPage(page);
       setLoadedGroupMessages((current) =>
@@ -1403,12 +1580,18 @@ function SourcesContent({
         ),
       );
     } catch (error: unknown) {
-      if (controller.signal.aborted) return;
+      if (
+        groupMessagesRequestRef.current?.requestId !== requestId ||
+        groupMessagesSessionRef.current !== requestSession ||
+        isCancelledError(error)
+      ) {
+        return;
+      }
       setGroupMessagesError(
         formatUserErrorMessage(error, "تعذّر جلب رسائل المجموعة."),
       );
     } finally {
-      if (groupMessagesRequestRef.current?.controller === controller) {
+      if (groupMessagesRequestRef.current?.requestId === requestId) {
         groupMessagesRequestRef.current = null;
         setGroupMessagesLoading(false);
         setGroupMessagesLoadingMore(false);
@@ -1436,10 +1619,13 @@ function SourcesContent({
     });
   }, [
     activeGroupJid,
+    activeWorkspaceId,
+    connections?.whatsapp?.instanceName,
     debouncedGroupSearch,
     groupMessagesFilter,
     groupMessagesOpen,
     groupMessagesSender,
+    userId,
   ]);
 
   // Silent background refresh while group messages modal is open (never flickers)
@@ -1472,11 +1658,14 @@ function SourcesContent({
     };
   }, [
     activeGroupJid,
+    activeWorkspaceId,
+    connections?.whatsapp?.instanceName,
     debouncedGroupSearch,
     groupMessagesFilter,
     groupMessagesOpen,
     groupMessagesSender,
     hasPendingGroupMedia,
+    userId,
   ]);
 
   // Live auto-reload inside Screen 3 the moment the SAME active group finishes syncing
@@ -1529,8 +1718,15 @@ function SourcesContent({
 
   const closeGroupMessages = () => {
     groupMessagesSessionRef.current += 1;
-    groupMessagesRequestRef.current?.controller.abort();
+    const request = groupMessagesRequestRef.current;
     groupMessagesRequestRef.current = null;
+    groupMessagesRequestIdRef.current += 1;
+    if (request) {
+      void queryClient.cancelQueries({
+        queryKey: request.queryKey,
+        exact: true,
+      });
+    }
     setGroupMessagesLoading(false);
     setGroupMessagesLoadingMore(false);
     setGroupMessagesSilentRefreshing(false);
@@ -1589,14 +1785,21 @@ function SourcesContent({
 
   const addWhatsAppGroupToProductReview = async (messageId: string) => {
     const session = groupMessagesSessionRef.current;
+    const groupJid = activeGroupJid;
     setConvertingWhatsAppGroups((current) => ({
       ...current,
       [messageId]: true,
     }));
     try {
       const result = await analyzeWhatsAppProductMessages(messageId);
-      if (activeGroupJid && session === groupMessagesSessionRef.current) {
-        void loadGroupMessages(activeGroupJid, 1, { silent: true });
+      if (groupJid) {
+        void invalidateGroupMessagesCache(groupJid);
+        if (session === groupMessagesSessionRef.current) {
+          void loadGroupMessages(groupJid, 1, {
+            silent: true,
+            replaceCached: true,
+          });
+        }
       }
       void queryClient.invalidateQueries({
         queryKey: whatsappSyncStatusQueryKey,
@@ -1635,11 +1838,18 @@ function SourcesContent({
   const batchAddWhatsAppGroupsToProductReview = async (messageIds: string[]) => {
     if (!messageIds.length || batchConvertingWhatsApp) return;
     const session = groupMessagesSessionRef.current;
+    const groupJid = activeGroupJid;
     setBatchConvertingWhatsApp(true);
     try {
       const { queuedMessages, groupSourceMessageIds } = await analyzeWhatsAppProductMessages(messageIds);
-      if (activeGroupJid && session === groupMessagesSessionRef.current) {
-        void loadGroupMessages(activeGroupJid, 1, { silent: true });
+      if (groupJid) {
+        void invalidateGroupMessagesCache(groupJid);
+        if (session === groupMessagesSessionRef.current) {
+          void loadGroupMessages(groupJid, 1, {
+            silent: true,
+            replaceCached: true,
+          });
+        }
       }
       void queryClient.invalidateQueries({ queryKey: whatsappSyncStatusQueryKey });
       showGroupMessagesFeedback(session, {
@@ -1661,8 +1871,14 @@ function SourcesContent({
     } catch (error: unknown) {
       if (error instanceof WhatsAppExtractionBatchError) {
         const partialResult = error.partialResult;
-        if (activeGroupJid && session === groupMessagesSessionRef.current) {
-          void loadGroupMessages(activeGroupJid, 1, { silent: true });
+        if (groupJid) {
+          void invalidateGroupMessagesCache(groupJid);
+          if (session === groupMessagesSessionRef.current) {
+            void loadGroupMessages(groupJid, 1, {
+              silent: true,
+              replaceCached: true,
+            });
+          }
         }
         void queryClient.invalidateQueries({
           queryKey: whatsappSyncStatusQueryKey,
@@ -1712,6 +1928,7 @@ function SourcesContent({
   ) => {
     const actionKey = `${sourceMessageId}:${candidateMessageId}`;
     const session = groupMessagesSessionRef.current;
+    const groupJid = activeGroupJid;
     setAssociationDecisionPending(actionKey);
     setAssociationError("");
     try {
@@ -1720,6 +1937,7 @@ function SourcesContent({
         secondMessageId: candidateMessageId,
         decision,
       });
+      if (groupJid) void invalidateGroupMessagesCache(groupJid);
       if (session !== groupMessagesSessionRef.current) return;
       setLoadedGroupMessages((current) =>
         current.map((message) => {
@@ -1744,8 +1962,8 @@ function SourcesContent({
           };
         }),
       );
-      if (activeGroupJid) {
-        await loadGroupMessages(activeGroupJid, 1, {
+      if (groupJid) {
+        await loadGroupMessages(groupJid, 1, {
           replaceCached: true,
           silent: true,
         });
@@ -1794,7 +2012,6 @@ function SourcesContent({
     setGroupMessagesPage(1);
     setGroupMessagesOpen(true);
     await loadGroupMessages(groupJid, 1, {
-      replaceCached: true,
       q: "",
       filter: initialFilter,
       sender: "all",

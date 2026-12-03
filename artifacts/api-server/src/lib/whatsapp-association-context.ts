@@ -11,19 +11,24 @@
  * `findWhatsAppProductBundleSuggestions` / `findWhatsAppAssociationSuggestions`,
  * and accepting/rejecting a pair lives in `decideWhatsAppContentAssociation`.
  *
- * The ±window is a caller choice; explicit-reply peers are always read
- * regardless of age (an old reply is still answerable to its sender). The
- * review screen owns its own batched page-level query (a page of the selected
- * conversation) but runs the same bundle engine, scoped to the same 10-minute
- * window, as the extraction worker.
+ * The ±window is a caller choice; exact parents named by explicit replies are
+ * loaded regardless of age, while replies to seeds use a bounded newest-first
+ * context query. The review screen owns a batched page-level query for the
+ * selected conversation but runs the same bundle engine, scoped to the same
+ * 10-minute window as the extraction worker.
  */
-import { and, asc, eq, gte, inArray, isNull, lte, or } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import {
   db,
   menaWhatsAppMessageMedia,
   menaWhatsAppMessages,
 } from "@workspace/db";
 import type { WhatsAppSuggestionMessage } from "./whatsapp-association-suggestions.ts";
+import {
+  EMPTY_WHATSAPP_ASSOCIATION_MEDIA_SUMMARY,
+  summarizeWhatsAppAssociationMediaRows,
+  type WhatsAppAssociationMediaSummary,
+} from "./whatsapp-association-media-summary.ts";
 
 export type WhatsAppSuggestionContextSource = {
   id: string;
@@ -43,36 +48,50 @@ export type WhatsAppSuggestionContextSource = {
   createdAt: Date;
 };
 
-/** Count of media rows per message, batched. */
-export async function countWhatsAppMediaByMessage(
+/** Status-aware media counts per message, batched for an association context. */
+export async function summarizeWhatsAppMediaByMessage(
   workspaceId: string,
   instanceName: string,
   groupId: string,
-  messageIds: readonly string[],
-): Promise<Map<string, number>> {
+  messages: readonly Pick<WhatsAppSuggestionContextSource, "id" | "messageTimestamp">[],
+): Promise<Map<string, WhatsAppAssociationMediaSummary>> {
+  const timestampsById = new Map(messages.map((message) => [message.id, message.messageTimestamp]));
+  const messageIds = [...timestampsById.keys()];
   if (messageIds.length === 0) return new Map();
+
   const rows = await db
     .select({
       messageId: menaWhatsAppMessageMedia.messageId,
+      downloadStatus: menaWhatsAppMessageMedia.downloadStatus,
+      failureReason: menaWhatsAppMessageMedia.failureReason,
     })
     .from(menaWhatsAppMessageMedia)
     .where(and(
       eq(menaWhatsAppMessageMedia.workspaceId, workspaceId),
       eq(menaWhatsAppMessageMedia.instanceName, instanceName),
       eq(menaWhatsAppMessageMedia.groupId, groupId),
-      inArray(menaWhatsAppMessageMedia.messageId, [...messageIds]),
+      inArray(menaWhatsAppMessageMedia.messageId, messageIds),
     ));
-  const counts = new Map<string, number>();
+
+  const rowsByMessage = new Map<string, typeof rows>();
   for (const row of rows) {
-    counts.set(row.messageId, (counts.get(row.messageId) ?? 0) + 1);
+    const current = rowsByMessage.get(row.messageId) ?? [];
+    current.push(row);
+    rowsByMessage.set(row.messageId, current);
   }
-  return counts;
+  return new Map(messageIds.map((messageId) => [
+    messageId,
+    summarizeWhatsAppAssociationMediaRows(
+      rowsByMessage.get(messageId) ?? [],
+      timestampsById.get(messageId),
+    ),
+  ]));
 }
 
 /** Suggestion-ready view of one stored message. */
 export function toWhatsAppSuggestionMessage(
   message: WhatsAppSuggestionContextSource,
-  mediaCount: number,
+  mediaSummary: WhatsAppAssociationMediaSummary = EMPTY_WHATSAPP_ASSOCIATION_MEDIA_SUMMARY,
 ): WhatsAppSuggestionMessage {
   return {
     id: message.id,
@@ -86,7 +105,11 @@ export function toWhatsAppSuggestionMessage(
     messageTimestamp: message.messageTimestamp?.toISOString() ?? null,
     createdAt: message.createdAt.toISOString(),
     replyToRemoteId: message.replyToRemoteId,
-    mediaCount,
+    mediaCount: mediaSummary.mediaCount,
+    storedMediaCount: mediaSummary.storedMediaCount,
+    pendingMediaCount: mediaSummary.pendingMediaCount,
+    failedMediaCount: mediaSummary.failedMediaCount,
+    expiredMediaCount: mediaSummary.expiredMediaCount,
     workspaceId: message.workspaceId,
     instanceName: message.instanceName,
     groupId: message.groupId,
@@ -95,13 +118,13 @@ export function toWhatsAppSuggestionMessage(
 }
 
 /**
- * Explicit reply peers (either side of an explicit reply edge) regardless of
- * age. The gate already reads single-anchor peers inline; this is the same
- * union for a batched pass (auto-accept's window picks recent messages, then
- * asks for any peer that an explicit reply names, however old it is).
+ * Explicit reply peers regardless of age. Exact parent rows named by the seeds
+ * are fetched separately from child replies, so high reply volume cannot evict
+ * the message a reply actually references. Child replies are capped at 500 and
+ * ordered newest-first with a createdAt fallback.
  *
- * The caller merges this with its window rows (dedupe by id). Bounded so a
- * viral reply cannot turn one pass into a full table scan.
+ * The caller merges this with its window rows (dedupe by id), keeping a viral
+ * thread from turning one pass into a full table scan.
  */
 export async function loadExplicitReplyPeerRows(
   scope: { workspaceId: string; instanceName: string; groupId: string },
@@ -112,49 +135,74 @@ export async function loadExplicitReplyPeerRows(
   ))];
   const referencedLocalIds = [...new Set(seedMessages.map((message) => message.remoteMessageId))];
   if (referencedParentIds.length === 0 && referencedLocalIds.length === 0) return [];
-  const rows = await db
-    .select({
-      id: menaWhatsAppMessages.id,
-      workspaceId: menaWhatsAppMessages.workspaceId,
-      instanceName: menaWhatsAppMessages.instanceName,
-      groupId: menaWhatsAppMessages.groupId,
-      groupJid: menaWhatsAppMessages.groupJid,
-      remoteMessageId: menaWhatsAppMessages.remoteMessageId,
-      senderId: menaWhatsAppMessages.senderId,
-      textBody: menaWhatsAppMessages.textBody,
-      caption: menaWhatsAppMessages.caption,
-      mediaAvailable: menaWhatsAppMessages.mediaAvailable,
-      mediaGroupId: menaWhatsAppMessages.mediaGroupId,
-      mediaGroupSource: menaWhatsAppMessages.mediaGroupSource,
-      messageTimestamp: menaWhatsAppMessages.messageTimestamp,
-      createdAt: menaWhatsAppMessages.createdAt,
-      replyToRemoteId: menaWhatsAppMessages.replyToRemoteId,
-    })
-    .from(menaWhatsAppMessages)
-    .where(and(
-      eq(menaWhatsAppMessages.workspaceId, scope.workspaceId),
-      eq(menaWhatsAppMessages.instanceName, scope.instanceName),
-      eq(menaWhatsAppMessages.groupId, scope.groupId),
-      eq(menaWhatsAppMessages.messageStatus, "received"),
-      or(
-        ...(referencedParentIds.length > 0
-          ? [inArray(menaWhatsAppMessages.remoteMessageId, referencedParentIds)]
-          : []),
-        ...(referencedLocalIds.length > 0
-          ? [inArray(menaWhatsAppMessages.replyToRemoteId, referencedLocalIds)]
-          : []),
-      ),
-    ))
-    .orderBy(asc(menaWhatsAppMessages.messageTimestamp))
-    .limit(500);
+  const peerProjection = {
+    id: menaWhatsAppMessages.id,
+    workspaceId: menaWhatsAppMessages.workspaceId,
+    instanceName: menaWhatsAppMessages.instanceName,
+    groupId: menaWhatsAppMessages.groupId,
+    groupJid: menaWhatsAppMessages.groupJid,
+    remoteMessageId: menaWhatsAppMessages.remoteMessageId,
+    senderId: menaWhatsAppMessages.senderId,
+    textBody: menaWhatsAppMessages.textBody,
+    caption: menaWhatsAppMessages.caption,
+    mediaAvailable: menaWhatsAppMessages.mediaAvailable,
+    mediaGroupId: menaWhatsAppMessages.mediaGroupId,
+    mediaGroupSource: menaWhatsAppMessages.mediaGroupSource,
+    messageTimestamp: menaWhatsAppMessages.messageTimestamp,
+    createdAt: menaWhatsAppMessages.createdAt,
+    replyToRemoteId: menaWhatsAppMessages.replyToRemoteId,
+  };
+  const peerScope = and(
+    eq(menaWhatsAppMessages.workspaceId, scope.workspaceId),
+    eq(menaWhatsAppMessages.instanceName, scope.instanceName),
+    eq(menaWhatsAppMessages.groupId, scope.groupId),
+    eq(menaWhatsAppMessages.messageStatus, "received"),
+  );
+  const effectiveTimestamp = sql<Date>`coalesce(${menaWhatsAppMessages.messageTimestamp}, ${menaWhatsAppMessages.createdAt})`;
+  const [parents, replies] = await Promise.all([
+    referencedParentIds.length > 0
+      ? db
+          .select(peerProjection)
+          .from(menaWhatsAppMessages)
+          .where(and(
+            peerScope,
+            inArray(menaWhatsAppMessages.remoteMessageId, referencedParentIds),
+          ))
+      : Promise.resolve([]),
+    referencedLocalIds.length > 0
+      ? db
+          .select(peerProjection)
+          .from(menaWhatsAppMessages)
+          .where(and(
+            peerScope,
+            inArray(menaWhatsAppMessages.replyToRemoteId, referencedLocalIds),
+          ))
+          .orderBy(
+            desc(effectiveTimestamp),
+            desc(menaWhatsAppMessages.createdAt),
+            desc(menaWhatsAppMessages.id),
+          )
+          .limit(500)
+      : Promise.resolve([]),
+  ]);
+  // Keep named parents out of the bounded replies query: a busy announcement
+  // can have hundreds of replies and must not evict the exact message a reply
+  // pointed to. Newest-first plus createdAt fallback makes the remaining cap
+  // deterministic even when the provider omitted its timestamp.
+  const rows = [...new Map(
+    [...parents, ...replies].map((row) => [row.id, row]),
+  ).values()];
   if (rows.length === 0) return [];
-  const mediaCounts = await countWhatsAppMediaByMessage(
+  const mediaSummaries = await summarizeWhatsAppMediaByMessage(
     scope.workspaceId,
     scope.instanceName,
     scope.groupId,
-    rows.map((row) => row.id),
+    rows.map((row) => ({ id: row.id, messageTimestamp: row.messageTimestamp })),
   );
-  return rows.map((row) => toWhatsAppSuggestionMessage(row, mediaCounts.get(row.id) ?? 0));
+  return rows.map((row) => toWhatsAppSuggestionMessage(
+    row,
+    mediaSummaries.get(row.id) ?? EMPTY_WHATSAPP_ASSOCIATION_MEDIA_SUMMARY,
+  ));
 }
 
 export type AssociationAnchor = {
@@ -218,11 +266,14 @@ export async function loadAssociationContextRows(
       ),
     ))
     .orderBy(asc(menaWhatsAppMessages.messageTimestamp));
-  const mediaCounts = await countWhatsAppMediaByMessage(
+  const mediaSummaries = await summarizeWhatsAppMediaByMessage(
     anchor.workspaceId,
     anchor.instanceName,
     anchor.groupId,
-    rows.map((row) => row.id),
+    rows.map((row) => ({ id: row.id, messageTimestamp: row.messageTimestamp })),
   );
-  return rows.map((row) => toWhatsAppSuggestionMessage(row, mediaCounts.get(row.id) ?? 0));
+  return rows.map((row) => toWhatsAppSuggestionMessage(
+    row,
+    mediaSummaries.get(row.id) ?? EMPTY_WHATSAPP_ASSOCIATION_MEDIA_SUMMARY,
+  ));
 }

@@ -18,7 +18,10 @@ import {
   formatArabicRelativeTime,
 } from "@/lib/formatting";
 import { mediaUrlForApp } from "@/lib/content-utils";
-import { describeMediaDownloadFailure } from "@/lib/whatsapp-media-failure-copy";
+import {
+  describeMediaDownloadFailure,
+  isExpiredWhatsAppMediaFailure,
+} from "@/lib/whatsapp-media-failure-copy";
 import {
   canConvertWhatsAppMessageGroup,
   describeAssociationReasonAr,
@@ -303,7 +306,8 @@ export function WhatsAppMessageGroupCard({
             ? colors.primary
             : group.mediaFailed || jobStatus === "failed"
               ? colors.destructive
-              : group.associationSuggestions.length > 0
+              : group.mediaExpired || group.mediaPending ||
+                  group.associationSuggestions.length > 0
                 ? colors.warning
                 : colors.border,
           borderWidth: selected ? 1.5 : 1,
@@ -624,21 +628,36 @@ export function WhatsAppMessageGroupCard({
         <View style={styles.attachmentsList}>
           {otherMedia.map(({ item, message }) => {
             const isStored = item.downloadStatus === "stored" && Boolean(item.url);
+            const isExpired = item.downloadStatus === "failed" &&
+              isExpiredWhatsAppMediaFailure({
+                failureReason: item.failureReason ?? message.mediaDownloadError,
+                messageTimestamp: message.messageTimestamp,
+              });
+            const isPending = item.downloadStatus !== "failed" &&
+              item.downloadStatus !== "stored";
+            const unavailableColor = isExpired || isPending
+              ? colors.warning
+              : colors.destructive;
+            const unavailableBackground = isExpired || isPending
+              ? colors.warningSoft
+              : colors.destructiveSoft;
             const isDoc = item.mediaType === "document";
             const isAudio = item.mediaType === "audio";
             const iconName = !isStored
-              ? "wifi-off"
+              ? isExpired || isPending ? "clock" : "wifi-off"
               : isDoc
                 ? "file-text"
                 : isAudio
                   ? "volume-2"
                   : "image";
             const label = !isStored
-              ? describeMediaDownloadFailure({
-                  downloadStatus: item.downloadStatus,
-                  failureReason: item.failureReason,
-                  messageTimestamp: message.messageTimestamp,
-                })
+              ? item.downloadStatus === "stored"
+                ? "الرابط غير متاح"
+                : describeMediaDownloadFailure({
+                    downloadStatus: item.downloadStatus,
+                    failureReason: item.failureReason ?? message.mediaDownloadError,
+                    messageTimestamp: message.messageTimestamp,
+                  })
               : item.fileName ||
                 (isDoc
                   ? "مستند مرفق"
@@ -658,10 +677,10 @@ export function WhatsAppMessageGroupCard({
                   styles.attachmentRow,
                   {
                     backgroundColor: !isStored
-                      ? colors.destructiveSoft
+                      ? unavailableBackground
                       : colors.background,
                     borderColor: !isStored
-                      ? colors.destructive
+                      ? unavailableColor
                       : colors.border,
                   },
                 ]}
@@ -669,13 +688,13 @@ export function WhatsAppMessageGroupCard({
                 <Icon
                   name={iconName}
                   size={16}
-                  color={!isStored ? colors.destructive : colors.primary}
+                  color={!isStored ? unavailableColor : colors.primary}
                 />
                 <Text
                   numberOfLines={1}
                   style={[
                     styles.attachmentLabel,
-                    { color: !isStored ? colors.destructive : colors.foreground },
+                    { color: !isStored ? unavailableColor : colors.foreground },
                   ]}
                 >
                   {label}
@@ -696,7 +715,30 @@ export function WhatsAppMessageGroupCard({
         </View>
       ) : null}
 
-      {/* Media Expiry / Failure Inline Notice */}
+      {/* Media expiry, pending download and retryable failure are separate states. */}
+      {group.mediaExpired ? (
+        <View
+          style={[styles.inlineNotice, { backgroundColor: colors.warningSoft }]}
+        >
+          <Icon name="clock" size={15} color={colors.warning} />
+          <Text style={[styles.inlineNoticeText, { color: colors.warning }]}>
+            {`انتهت صلاحية ${formatArabicNumber(group.expiredMediaCount)} من وسائط واتساب؛ لن تدخل الوسائط المنتهية في اقتراح الربط.`}
+            {group.text.trim() || group.media.some(({ item }) => item.downloadStatus === "stored")
+              ? " النص والوسائط المخزنة الأخرى ما زالت متاحة للمراجعة."
+              : " لا يوجد نص أو وسيط مخزّن متاح في هذه الرسالة."}
+          </Text>
+        </View>
+      ) : null}
+      {group.mediaPending ? (
+        <View
+          style={[styles.inlineNotice, { backgroundColor: colors.warningSoft }]}
+        >
+          <Icon name="clock" size={15} color={colors.warning} />
+          <Text style={[styles.inlineNoticeText, { color: colors.warning }]}>
+            جارٍ تنزيل بعض الوسائط؛ لن تُستخدم كمرشح للربط حتى تُحفظ، وستُعاد مراجعة الاقتراحات بعد اكتمال التنزيل.
+          </Text>
+        </View>
+      ) : null}
       {group.mediaFailed ? (
         <View
           style={[
@@ -708,18 +750,7 @@ export function WhatsAppMessageGroupCard({
           <Text
             style={[styles.inlineNoticeText, { color: colors.destructive }]}
           >
-            تعذّر تحميل بعض الوسائط؛ يمكنك المراجعة بالنص المتاح أو إعادة مزامنة المجموعة.
-          </Text>
-        </View>
-      ) : group.mediaExpired ? (
-        <View
-          style={[styles.inlineNotice, { backgroundColor: colors.warningSoft }]}
-        >
-          <Icon name="clock" size={15} color={colors.warning} />
-          <Text style={[styles.inlineNoticeText, { color: colors.warning }]}>
-            {group.media.length > group.expiredMediaCount
-              ? `انتهت صلاحية ${formatArabicNumber(group.expiredMediaCount)} وسائط لدى واتساب؛ سيُستخدم النص والوسائط المتاحة فقط.`
-              : "انتهت صلاحية وسائط هذه الرسالة لدى واتساب."}
+            تعذّر تحميل بعض الوسائط غير المنتهية؛ لا تدخل اقتراحات الربط حتى تُحفظ، ويمكن إعادة محاولة المزامنة إذا ظل مصدرها متاحًا.
           </Text>
         </View>
       ) : null}
@@ -773,6 +804,34 @@ export function WhatsAppMessageGroupCard({
           {group.associationSuggestions.map((suggestion) => {
             const actionKey = `${suggestion.sourceMessageId}:${suggestion.candidateMessageId}`;
             const pending = associationDecisionPending === actionKey;
+            const previewMediaStatus = suggestion.previewMedia.reduce(
+              (counts, { item, message }) => {
+                if (item.downloadStatus === "pending") counts.pending += 1;
+                if (item.downloadStatus === "failed") {
+                  if (isExpiredWhatsAppMediaFailure({
+                    failureReason: item.failureReason ?? message.mediaDownloadError,
+                    messageTimestamp: message.messageTimestamp,
+                  })) {
+                    counts.expired += 1;
+                  } else {
+                    counts.failed += 1;
+                  }
+                }
+                return counts;
+              },
+              { pending: 0, expired: 0, failed: 0 },
+            );
+            const previewMediaStatusCopy = [
+              previewMediaStatus.expired > 0
+                ? `منتهية: ${formatArabicNumber(previewMediaStatus.expired)}`
+                : null,
+              previewMediaStatus.pending > 0
+                ? `قيد التنزيل: ${formatArabicNumber(previewMediaStatus.pending)}`
+                : null,
+              previewMediaStatus.failed > 0
+                ? `تعذّر تحميلها: ${formatArabicNumber(previewMediaStatus.failed)}`
+                : null,
+            ].filter(Boolean).join(" · ");
 
             return (
               <View
@@ -883,6 +942,28 @@ export function WhatsAppMessageGroupCard({
                     محتوى الرسالة الأخرى غير ظاهر في هذه الصفحة.
                   </Text>
                 )}
+                {previewMediaStatusCopy ? (
+                  <Text
+                    style={[
+                      styles.associationDesc,
+                      { color: colors.mutedForeground },
+                    ]}
+                  >
+                    حالة وسائط المعاينة: {previewMediaStatusCopy}
+                  </Text>
+                ) : null}
+                {suggestion.previewSide === "candidate" &&
+                suggestion.previewMedia.length === 0 &&
+                suggestion.candidateMediaCount > 0 ? (
+                  <Text
+                    style={[
+                      styles.associationDesc,
+                      { color: colors.mutedForeground },
+                    ]}
+                  >
+                    يتوفر {formatArabicNumber(suggestion.candidateMediaCount)} وسيط مخزّن، لكن معاينته خارج الصفحة الحالية.
+                  </Text>
+                ) : null}
 
                 <View style={styles.associationActions}>
                   <Pressable
