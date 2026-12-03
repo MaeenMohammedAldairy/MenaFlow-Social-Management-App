@@ -473,7 +473,9 @@ export interface WhatsAppAssociationSuggestion {
   candidateMediaGroupId: string | null;
   /** @nullable */
   candidateText: string | null;
-  /** @minimum 0 */
+  /** Number of stored candidate media items available for preview; pending and failed attachments are excluded.
+     * @minimum 0
+     */
   candidateMediaCount: number;
   reason: WhatsAppAssociationSuggestionReason;
   /** @nullable */

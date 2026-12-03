@@ -276,6 +276,32 @@ test("empty WhatsApp album container rows are detected without flagging media or
     }),
     false,
   );
+  assert.equal(
+    isEmptyWhatsAppAlbumContainer({
+      textBody: null,
+      caption: null,
+      mediaAvailable: true,
+      mediaCount: 1,
+      storedMediaCount: 0,
+      mediaGroupId: "expired-album",
+      mediaGroupSource: "protocol_association",
+    }),
+    true,
+    "a pending/expired-only album member without text is not a readable association candidate",
+  );
+  assert.equal(
+    isEmptyWhatsAppAlbumContainer({
+      textBody: null,
+      caption: null,
+      mediaAvailable: false,
+      mediaCount: 1,
+      storedMediaCount: 1,
+      mediaGroupId: "stored-album",
+      mediaGroupSource: "protocol_association",
+    }),
+    false,
+    "a stored media row remains usable even when the message flag is stale",
+  );
 });
 
 // ---------------------------------------------------------------------------

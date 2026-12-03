@@ -144,7 +144,7 @@ test("retains provider candidates without merging close products or repeated tex
   );
   assert.deepEqual(
     suggestions.get("text-after").map((item) => item.candidateMessageId),
-    ["image-first", "image-second"],
+    ["image-second", "image-first"],
   );
   assert.ok([textBefore, firstProduct, secondProduct, textAfterAlbum]
     .every((message) => message.mediaGroupId === null));
@@ -207,6 +207,31 @@ test("a greeting beside a captioned product still shows one suggestion", () => {
   });
   const suggestions = findWhatsAppAssociationSuggestions([greeting, product]);
   assert.equal(suggestions.get("greeting")?.length, 1);
+});
+
+test("a full Arabic greeting remains a time-only review candidate, not a product anchor", () => {
+  const baseTime = Date.parse("2026-12-02T03:10:00.000Z");
+  const greeting = suggestionMessage({
+    id: "full-greeting",
+    remoteMessageId: "remote-full-greeting",
+    textBody: "السلام عليكم ورحمة الله وبركاته",
+    groupId: "g1",
+    messageTimestamp: new Date(baseTime).toISOString(),
+    createdAt: new Date(baseTime).toISOString(),
+  });
+  const photo = suggestionMessage({
+    id: "nearby-unlabelled-photo",
+    remoteMessageId: "remote-nearby-unlabelled-photo",
+    mediaAvailable: true,
+    mediaCount: 1,
+    groupId: "g1",
+    messageTimestamp: new Date(baseTime + 1000).toISOString(),
+    createdAt: new Date(baseTime + 1000).toISOString(),
+  });
+  const suggestions = findWhatsAppProductBundleSuggestions([greeting, photo]);
+  const proposal = suggestions.get(greeting.id)?.find((item) => item.candidateMessageId === photo.id);
+  assert.equal(proposal?.reason, "SAME_GROUP_SENDER_AND_TIME_ONLY_REQUIRES_REVIEW");
+  assert.deepEqual(selectAutoAcceptableProductBundleSuggestions(suggestions), []);
 });
 
 test("does not suggest across different or missing sender identities", () => {
@@ -328,6 +353,194 @@ test("suggestion window is ten seconds and scoped to the same group and workspac
   assert.equal(findWhatsAppAssociationSuggestions([text, { ...candidate, groupId: null }]).size, 0);
 });
 
+test("proximity suggestions use media rows, fall back to valid creation times, and reject invalid windows", () => {
+  const baseTime = Date.parse("2026-10-27T00:00:00.000Z");
+  const text = suggestionMessage({
+    id: "text",
+    textBody: "وصف المنتج",
+    messageTimestamp: "invalid-provider-time",
+    createdAt: new Date(baseTime).toISOString(),
+  });
+  const media = suggestionMessage({
+    id: "media",
+    mediaAvailable: false,
+    mediaCount: 2,
+    messageTimestamp: "invalid-provider-time",
+    createdAt: new Date(baseTime + 500).toISOString(),
+  });
+  const suggestions = findWhatsAppAssociationSuggestions([text, media]);
+  assert.equal(suggestions.get("text")?.[0].candidateMessageId, "media");
+  assert.equal(suggestions.get("text")?.[0].candidateMediaCount, 2);
+
+  const textWithMedia = { ...text, id: "captioned", mediaCount: 1 };
+  assert.equal(findWhatsAppAssociationSuggestions([textWithMedia, media]).size, 0);
+  assert.equal(findWhatsAppAssociationSuggestions([
+    text,
+    { ...media, createdAt: new Date(baseTime + 60_000).toISOString() },
+  ], Number.NaN).size, 0);
+});
+
+test("same-brand messages with conflicting model numbers never cross-link, while the same model still matches", () => {
+  const baseTime = Date.parse("2026-12-02T03:00:00.000Z");
+  const offer = suggestionMessage({
+    id: "galaxy-s25-offer",
+    remoteMessageId: "remote-galaxy-s25-offer",
+    textBody: "Samsung Galaxy S25 Ultra 256GB بسعر 300 ريال سعودي",
+    groupId: "g1",
+    messageTimestamp: new Date(baseTime).toISOString(),
+    createdAt: new Date(baseTime).toISOString(),
+  });
+  const differentModel = suggestionMessage({
+    id: "galaxy-a25-photo",
+    remoteMessageId: "remote-galaxy-a25-photo",
+    caption: "Samsung Galaxy A25 128GB بسعر 250 ريال",
+    mediaAvailable: true,
+    mediaCount: 1,
+    groupId: "g1",
+    messageTimestamp: new Date(baseTime + 1000).toISOString(),
+    createdAt: new Date(baseTime + 1000).toISOString(),
+  });
+
+  assert.equal(findWhatsAppAssociationSuggestions([offer, differentModel]).has(offer.id), false);
+  assert.equal(
+    (findWhatsAppProductBundleSuggestions([offer, differentModel]).get(offer.id) ?? [])
+      .some((item) => item.candidateMessageId === differentModel.id),
+    false,
+  );
+
+  const sameModel = {
+    ...differentModel,
+    id: "galaxy-s25-photo",
+    remoteMessageId: "remote-galaxy-s25-photo",
+    caption: "Samsung Galaxy S25 Ultra 256GB بسعر 290 ريال",
+  };
+  assert.equal(
+    findWhatsAppProductBundleSuggestions([offer, sameModel]).get(offer.id)
+      ?.some((item) => item.candidateMessageId === sameModel.id),
+    true,
+  );
+
+  const noteTwenty = suggestionMessage({
+    id: "note-20-offer",
+    textBody: "سامسونج نوت ٢٠ الترا 256GB بسعر 300 ريال سعودي",
+    groupId: "g1",
+    messageTimestamp: new Date(baseTime).toISOString(),
+    createdAt: new Date(baseTime).toISOString(),
+  });
+  const noteTen = suggestionMessage({
+    id: "note-10-photo",
+    caption: "سامسونج نوت ١٠ الترا 128GB بسعر 250 ريال",
+    mediaAvailable: true,
+    mediaCount: 1,
+    groupId: "g1",
+    messageTimestamp: new Date(baseTime + 1000).toISOString(),
+    createdAt: new Date(baseTime + 1000).toISOString(),
+  });
+  assert.equal(findWhatsAppAssociationSuggestions([noteTwenty, noteTen]).has(noteTwenty.id), false);
+  assert.equal(
+    (findWhatsAppProductBundleSuggestions([noteTwenty, noteTen]).get(noteTwenty.id) ?? [])
+      .some((item) => item.candidateMessageId === noteTen.id),
+    false,
+  );
+});
+
+test("suggestions fail closed when one message has missing or mismatched scope metadata", () => {
+  const text = suggestionMessage({
+    id: "scoped-text",
+    textBody: "Samsung phone product",
+    workspaceId: "workspace-a",
+    instanceName: "instance-a",
+    groupId: "group-a",
+  });
+  const media = suggestionMessage({
+    id: "unscoped-media",
+    mediaAvailable: true,
+    mediaCount: 1,
+    workspaceId: "workspace-a",
+    instanceName: "instance-a",
+  });
+  assert.equal(findWhatsAppAssociationSuggestions([text, media]).has(text.id), false);
+  assert.equal(
+    (findWhatsAppProductBundleSuggestions([text, media]).get(text.id) ?? [])
+      .some((item) => item.candidateMessageId === media.id),
+    false,
+  );
+});
+
+test("cross-page album suggestions select a stable member and prefer an explicit reply", () => {
+  const baseTime = Date.parse("2026-10-27T00:00:00.000Z");
+  const text = suggestionMessage({
+    id: "text",
+    remoteMessageId: "remote-text",
+    textBody: "وصف المنتج",
+    groupId: "g1",
+    messageTimestamp: new Date(baseTime).toISOString(),
+    createdAt: new Date(baseTime).toISOString(),
+  });
+  const firstAlbumMember = suggestionMessage({
+    id: "photo-first",
+    mediaAvailable: true,
+    mediaCount: 1,
+    mediaGroupId: "shared-album",
+    mediaGroupSource: "protocol_association",
+    groupId: "g1",
+    messageTimestamp: new Date(baseTime + 1000).toISOString(),
+    createdAt: new Date(baseTime + 1000).toISOString(),
+  });
+  const laterAlbumMember = {
+    ...firstAlbumMember,
+    id: "photo-later",
+    remoteMessageId: "remote-photo-later",
+    messageTimestamp: new Date(baseTime + 2000).toISOString(),
+    createdAt: new Date(baseTime + 2000).toISOString(),
+  };
+  const nearestStandalonePhoto = suggestionMessage({
+    id: "photo-nearest",
+    mediaAvailable: true,
+    mediaCount: 1,
+    groupId: "g1",
+    messageTimestamp: new Date(baseTime + 500).toISOString(),
+    createdAt: new Date(baseTime + 500).toISOString(),
+  });
+
+  const forward = findWhatsAppAssociationSuggestions([
+    text,
+    laterAlbumMember,
+    firstAlbumMember,
+    firstAlbumMember,
+    nearestStandalonePhoto,
+  ]).get("text");
+  const reverse = findWhatsAppAssociationSuggestions([
+    nearestStandalonePhoto,
+    firstAlbumMember,
+    text,
+    laterAlbumMember,
+  ]).get("text");
+  assert.equal(forward?.find((item) => item.candidateMediaGroupId === "shared-album")?.candidateMessageId, "photo-first");
+  assert.equal(reverse?.find((item) => item.candidateMediaGroupId === "shared-album")?.candidateMessageId, "photo-first");
+  assert.deepEqual(
+    forward?.map((item) => item.candidateMessageId),
+    ["photo-nearest", "photo-first"],
+  );
+  assert.deepEqual(
+    reverse?.map((item) => item.candidateMessageId),
+    ["photo-nearest", "photo-first"],
+  );
+  assert.equal(forward?.find((item) => item.candidateMediaGroupId === "shared-album")?.candidateMediaCount, 2);
+
+  const explicitReply = {
+    ...laterAlbumMember,
+    replyToRemoteId: text.remoteMessageId,
+  };
+  const replySuggestion = findWhatsAppAssociationSuggestions([
+    text,
+    firstAlbumMember,
+    explicitReply,
+  ]).get("text")?.[0];
+  assert.equal(replySuggestion?.candidateMessageId, "photo-later");
+  assert.equal(replySuggestion?.reason, "WHATSAPP_REPLY_REFERENCE_REQUIRES_REVIEW");
+});
+
 test("album suggestion counts all confirmed member sources, not unconfirmed ids", () => {
   const text = suggestionMessage({ id: "text", textBody: "وصف" });
   const photo = suggestionMessage({ id: "photo", mediaAvailable: true, mediaCount: 1, mediaGroupId: "album", mediaGroupSource: "protocol_association" });
@@ -337,6 +550,117 @@ test("album suggestion counts all confirmed member sources, not unconfirmed ids"
   assert.equal(suggestions.find((suggestion) => suggestion.candidateMediaGroupId === "album").candidateMediaCount, 3);
 });
 
+
+test("expired, pending and failed attachments are not media candidates, but stored album members remain eligible", () => {
+  const baseTime = Date.parse("2026-12-02T03:30:00.000Z");
+  const text = suggestionMessage({
+    id: "status-text",
+    textBody: "وصف المنتج",
+    groupId: "g1",
+    messageTimestamp: new Date(baseTime).toISOString(),
+    createdAt: new Date(baseTime).toISOString(),
+  });
+  const attachment = (id, offset, status) => suggestionMessage({
+    id,
+    remoteMessageId: `remote-${id}`,
+    mediaAvailable: true,
+    mediaCount: 1,
+    storedMediaCount: status === "stored" ? 1 : 0,
+    pendingMediaCount: status === "pending" ? 1 : 0,
+    failedMediaCount: status === "failed" || status === "expired" ? 1 : 0,
+    expiredMediaCount: status === "expired" ? 1 : 0,
+    groupId: "g1",
+    messageTimestamp: new Date(baseTime + offset).toISOString(),
+    createdAt: new Date(baseTime + offset).toISOString(),
+  });
+  const expired = attachment("expired-only", 100, "expired");
+  const pending = attachment("pending-only", 200, "pending");
+  const retryableFailure = attachment("retryable-failure", 300, "failed");
+  const stored = attachment("stored-photo", 400, "stored");
+
+  const suggestions = findWhatsAppAssociationSuggestions([
+    text, expired, pending, retryableFailure, stored,
+  ]).get(text.id);
+  assert.deepEqual(suggestions.map((item) => item.candidateMessageId), [stored.id]);
+  assert.equal(suggestions[0].candidateMediaCount, 1);
+
+  const albumText = { ...text, id: "album-text", remoteMessageId: "remote-album-text" };
+  const storedAlbumMember = {
+    ...stored,
+    id: "album-stored",
+    mediaGroupId: "mixed-album",
+    mediaGroupSource: "protocol_association",
+  };
+  const expiredAlbumMember = {
+    ...expired,
+    id: "album-expired",
+    mediaGroupId: "mixed-album",
+    mediaGroupSource: "protocol_association",
+  };
+  const albumSuggestion = findWhatsAppAssociationSuggestions([
+    albumText, storedAlbumMember, expiredAlbumMember,
+  ]).get(albumText.id)?.[0];
+  assert.equal(albumSuggestion?.candidateMediaGroupId, "mixed-album");
+  assert.equal(albumSuggestion?.candidateMediaCount, 1);
+});
+
+test("text from a message with expired media can still link to a stored companion photo", () => {
+  const baseTime = Date.parse("2026-12-02T03:40:00.000Z");
+  const expiredText = suggestionMessage({
+    id: "expired-text",
+    remoteMessageId: "remote-expired-text",
+    textBody: "Samsung Galaxy S25 Ultra 256GB بسعر 300 ريال",
+    mediaAvailable: true,
+    mediaCount: 1,
+    storedMediaCount: 0,
+    failedMediaCount: 1,
+    expiredMediaCount: 1,
+    groupId: "g1",
+    messageTimestamp: new Date(baseTime).toISOString(),
+    createdAt: new Date(baseTime).toISOString(),
+  });
+  const expiredBlankAttachment = {
+    ...expiredText,
+    id: "expired-blank-attachment",
+    remoteMessageId: "remote-expired-blank-attachment",
+    textBody: null,
+    mediaCount: 1,
+    messageTimestamp: new Date(baseTime + 250).toISOString(),
+    createdAt: new Date(baseTime + 250).toISOString(),
+  };
+  const pendingBlankAttachment = {
+    ...expiredBlankAttachment,
+    id: "pending-blank-attachment",
+    remoteMessageId: "remote-pending-blank-attachment",
+    storedMediaCount: 0,
+    pendingMediaCount: 1,
+    failedMediaCount: 0,
+    expiredMediaCount: 0,
+    messageTimestamp: new Date(baseTime + 500).toISOString(),
+    createdAt: new Date(baseTime + 500).toISOString(),
+  };
+  const storedPhoto = suggestionMessage({
+    id: "stored-follow-up",
+    remoteMessageId: "remote-stored-follow-up",
+    mediaAvailable: true,
+    mediaCount: 1,
+    storedMediaCount: 1,
+    groupId: "g1",
+    messageTimestamp: new Date(baseTime + 1000).toISOString(),
+    createdAt: new Date(baseTime + 1000).toISOString(),
+  });
+
+  const proposal = findWhatsAppProductBundleSuggestions([
+    expiredText,
+    expiredBlankAttachment,
+    pendingBlankAttachment,
+    storedPhoto,
+  ])
+    .get(expiredText.id)
+    ?.find((item) => item.candidateMessageId === storedPhoto.id);
+  assert.ok(proposal, "the text remains a usable anchor despite its expired attachment");
+  assert.equal(proposal.candidateMediaCount, 1);
+});
 
 test("album lookup keys are scoped and cannot collide through separator characters", () => {
   const lookup = new Map([[whatsappScopedAlbumKey("group-a", "album"), "bundle-a"]]);
@@ -397,6 +721,89 @@ test("album propagation merges separate edge-components that share one unified b
     expanded.get("photo-3")?.messageIds,
     ["caption", "container", "photo-1", "photo-2"],
   );
+});
+
+test("Arabic-Indic numbers stay numeric, cannot connect separate products, and remain valid price signals", () => {
+  const separateProducts = [
+    suggestionMessage({
+      id: "wardrobe",
+      textBody: "دولاب ملابس ١٢٨",
+      groupId: "g1",
+      createdAt: "2026-12-02T01:00:00.000Z",
+      messageTimestamp: "2026-12-02T01:00:00.000Z",
+    }),
+    suggestionMessage({
+      id: "lamp",
+      textBody: "مصباح طاولة ١٢٨",
+      groupId: "g1",
+      createdAt: "2026-12-02T01:00:01.000Z",
+      messageTimestamp: "2026-12-02T01:00:01.000Z",
+    }),
+  ];
+  const separateSuggestions = findWhatsAppProductBundleSuggestions(separateProducts);
+  assert.equal(
+    (separateSuggestions.get("wardrobe") ?? []).some((item) => item.candidateMessageId === "lamp"),
+    false,
+  );
+
+  const anchor = suggestionMessage({
+    id: "pillow",
+    textBody: "وسادة طبية مريحة للظهر",
+    groupId: "g1",
+    createdAt: "2026-12-02T01:00:00.000Z",
+    messageTimestamp: "2026-12-02T01:00:00.000Z",
+  });
+  const price = suggestionMessage({
+    id: "price",
+    textBody: "١٥٠ ريال",
+    groupId: "g1",
+    createdAt: "2026-12-02T01:00:01.000Z",
+    messageTimestamp: "2026-12-02T01:00:01.000Z",
+  });
+  const continuation = findWhatsAppProductBundleSuggestions([anchor, price])
+    .get("pillow")
+    ?.find((item) => item.candidateMessageId === "price");
+  assert.equal(continuation?.reason, WHATSAPP_BUNDLE_REASON.continuation);
+});
+
+test("product bundle windows fall back safely and include media rows when download availability lags", () => {
+  const offer = suggestionMessage({
+    id: "offer",
+    textBody: "مصباح مكتبي قوي السعر ١٢٨ ريال",
+    groupId: "g1",
+    messageTimestamp: "invalid-provider-time",
+    createdAt: "2026-12-02T01:00:00.000Z",
+  });
+  const album = suggestionMessage({
+    id: "album-photo",
+    mediaAvailable: false,
+    mediaCount: 2,
+    mediaGroupId: "album-1",
+    mediaGroupSource: "protocol_association",
+    groupId: "g1",
+    messageTimestamp: "invalid-provider-time",
+    createdAt: "2026-12-02T01:00:01.000Z",
+  });
+  const bundled = findWhatsAppProductBundleSuggestions([offer, album]);
+  const strongSuggestion = bundled.get("offer")?.find((item) => item.candidateMessageId === "album-photo");
+  assert.equal(strongSuggestion?.reason, WHATSAPP_BUNDLE_REASON.unambiguousProductAlbum);
+  assert.equal(strongSuggestion?.candidateMediaCount, 2);
+  assert.equal(selectAutoAcceptableProductBundleSuggestions(bundled).length, 1);
+  const duplicatePageRows = findWhatsAppProductBundleSuggestions([offer, album, album]);
+  assert.equal(
+    duplicatePageRows.get("offer")?.find((item) => item.candidateMessageId === "album-photo")?.candidateMediaCount,
+    2,
+  );
+
+  const laterOffer = {
+    ...offer,
+    id: "later-offer",
+    remoteMessageId: "remote-later-offer",
+    createdAt: "2026-12-02T02:00:00.000Z",
+    messageTimestamp: "2026-12-02T02:00:00.000Z",
+  };
+  const staleWindow = findWhatsAppProductBundleSuggestions([offer, laterOffer], Number.NaN);
+  assert.equal((staleWindow.get("offer") ?? []).length, 0);
 });
 
 test("same-second bursts preserve createdAt order, lock out-of-order photo runs, treat promo captions cleanly, and never emit intra-album suggestions", () => {

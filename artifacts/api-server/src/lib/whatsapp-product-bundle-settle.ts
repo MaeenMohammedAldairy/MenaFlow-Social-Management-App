@@ -70,11 +70,15 @@ export function isEmptyWhatsAppAlbumContainer(message: {
   caption?: string | null;
   mediaAvailable?: boolean | null;
   mediaCount?: number | null;
+  /** Live callers use the readable count so expired/pending rows stay empty. */
+  storedMediaCount?: number | null;
   mediaGroupId?: string | null;
   mediaGroupSource?: string | null;
 }): boolean {
   const hasText = Boolean(message.textBody?.trim() || message.caption?.trim());
-  const hasMedia = Boolean(message.mediaAvailable) || (message.mediaCount ?? 0) > 0;
+  const hasMedia = message.storedMediaCount !== undefined && message.storedMediaCount !== null
+    ? message.storedMediaCount > 0
+    : Boolean(message.mediaAvailable) || (message.mediaCount ?? 0) > 0;
   return (
     !hasText &&
     !hasMedia &&

@@ -53,6 +53,13 @@ class Query {
       if (this.orders) rows.sort((a, b) => {
         for (const { field, descending } of this.orders) {
           const left = field(a), right = field(b);
+          if (left == null || right == null) {
+            if (left === right) continue;
+            const nullsFirst = descending;
+            return left == null
+              ? (nullsFirst ? -1 : 1)
+              : (nullsFirst ? 1 : -1);
+          }
           const result = left < right ? -1 : left > right ? 1 : 0;
           if (result) return descending ? -result : result;
         }
@@ -251,6 +258,201 @@ test("group GET carries off-page source text so the visible candidate does not p
   });
 });
 
+
+test("group GET never suggests linking to a deleted message", async () => {
+  const rows = rowsForScenario();
+  const baseTime = Date.parse("2026-10-27T00:00:00Z");
+  const source = {
+    ...rows.menaWhatsAppMessages.find((row) => row.id === "caption"),
+    id: "live-product-text",
+    remoteMessageId: "remote-live-product-text",
+    textBody: "Samsung Galaxy S25 Ultra 256GB بسعر 300 ريال سعودي",
+    messageTimestamp: new Date(baseTime),
+    createdAt: new Date(baseTime),
+    messageStatus: "received",
+  };
+  const deletedMedia = {
+    ...source,
+    id: "deleted-photo",
+    remoteMessageId: "remote-deleted-photo",
+    textBody: null,
+    mediaAvailable: true,
+    mediaGroupId: null,
+    mediaGroupSource: null,
+    messageTimestamp: new Date(baseTime + 1000),
+    createdAt: new Date(baseTime + 1000),
+    messageStatus: "deleted",
+  };
+  rows.menaWhatsAppMessages = [source, deletedMedia];
+  rows.menaWhatsAppMessageMedia = [{
+    ...rows.menaWhatsAppMessageMedia[0],
+    id: "deleted-media",
+    messageId: deletedMedia.id,
+  }];
+  rows.menaWhatsAppContentAssociations = [];
+  rows.posts = [];
+
+  await withRoute(rows, async (url) => {
+    const endpoint = url.replace(/\?.*$/, "");
+    const response = await fetch(`${endpoint}?limit=10`, {
+      headers: { "x-workspace": "workspace-a" },
+    });
+    assert.equal(response.status, 200, JSON.stringify(fixture.errors));
+    const body = await response.json();
+    assert.deepEqual(body.messages.map((message) => message.id).sort(), ["deleted-photo", "live-product-text"]);
+    assert.ok(body.messages.every((message) => message.associationSuggestions.length === 0));
+  });
+});
+
+test("group GET loads explicit reply peers across distant pages and differing senders", async () => {
+  const rows = rowsForScenario();
+  const template = rows.menaWhatsAppMessages.find((row) => row.id === "caption");
+  const oldTime = new Date("2026-10-26T00:00:00.000Z");
+  const recentTime = new Date("2026-10-27T00:00:00.000Z");
+  const oldOffer = {
+    ...template,
+    id: "old-offer",
+    remoteMessageId: "remote-old-offer",
+    senderId: "seller",
+    fromMe: true,
+    messageType: "conversation",
+    textBody: "ساعة NAVIFORCE بسعر 250 ريال",
+    caption: null,
+    mediaAvailable: false,
+    mediaGroupId: null,
+    mediaGroupSource: null,
+    messageTimestamp: oldTime,
+    createdAt: oldTime,
+    replyToRemoteId: null,
+  };
+  const recentPhoto = {
+    ...template,
+    id: "recent-photo",
+    remoteMessageId: "remote-recent-photo",
+    senderId: "buyer",
+    fromMe: false,
+    textBody: null,
+    caption: null,
+    mediaAvailable: true,
+    mediaGroupId: null,
+    mediaGroupSource: null,
+    messageTimestamp: recentTime,
+    createdAt: recentTime,
+    replyToRemoteId: "remote-old-offer",
+  };
+  rows.menaWhatsAppMessages = [oldOffer, recentPhoto];
+  rows.menaWhatsAppMessageMedia = [{
+    ...rows.menaWhatsAppMessageMedia[0],
+    id: "media-recent-photo",
+    messageId: recentPhoto.id,
+  }];
+  rows.menaWhatsAppContentAssociations = [];
+  rows.posts = [];
+
+  await withRoute(rows, async (baseUrl) => {
+    const endpoint = baseUrl.replace(/\?.*$/, "");
+    for (const page of [1, 2]) {
+      const response = await fetch(`${endpoint}?page=${page}&limit=1`, {
+        headers: { "x-workspace": "workspace-a" },
+      });
+      assert.equal(response.status, 200, JSON.stringify(fixture.errors));
+      const body = await response.json();
+      assert.equal(body.messages.length, 1);
+      assert.equal(body.messages[0].associationSuggestions.length, 1);
+      assert.deepEqual(
+        {
+          source: body.messages[0].associationSuggestions[0].sourceMessageId,
+          candidate: body.messages[0].associationSuggestions[0].candidateMessageId,
+          reason: body.messages[0].associationSuggestions[0].reason,
+        },
+        {
+          source: "old-offer",
+          candidate: "recent-photo",
+          reason: "WHATSAPP_REPLY_REFERENCE",
+        },
+      );
+    }
+  });
+});
+
+test("group GET sorts null provider timestamps by createdAt before paginating", async () => {
+  const rows = rowsForScenario();
+  const base = rows.menaWhatsAppMessages.find((row) => row.id === "caption");
+  rows.menaWhatsAppMessages = [
+    {
+      ...base,
+      id: "missing-provider-time",
+      remoteMessageId: "remote-missing-provider-time",
+      textBody: null,
+      messageTimestamp: null,
+      createdAt: new Date("2026-10-27T00:00:10.000Z"),
+    },
+    {
+      ...base,
+      id: "valid-provider-time",
+      remoteMessageId: "remote-valid-provider-time",
+      textBody: null,
+      messageTimestamp: new Date("2026-10-27T00:00:20.000Z"),
+      createdAt: new Date("2026-10-27T00:00:30.000Z"),
+    },
+  ];
+  rows.menaWhatsAppMessageMedia = [];
+  rows.menaWhatsAppContentAssociations = [];
+  rows.posts = [];
+
+  await withRoute(rows, async (url) => {
+    const response = await fetch(url, {
+      headers: { "x-workspace": "workspace-a" },
+    });
+    assert.equal(response.status, 200, JSON.stringify(fixture.errors));
+    const body = await response.json();
+    assert.equal(body.messages[0].id, "valid-provider-time");
+  });
+});
+
+test("group GET keeps ascending pagination chronological through timestamp ties", async () => {
+  const rows = rowsForScenario();
+  const base = rows.menaWhatsAppMessages.find((row) => row.id === "caption");
+  const messageTimestamp = new Date("2026-10-27T00:00:00.000Z");
+  const createdAt = new Date("2026-10-27T00:00:01.000Z");
+  rows.menaWhatsAppMessages = [
+    {
+      ...base,
+      id: "z-same-time",
+      remoteMessageId: "remote-z-same-time",
+      messageTimestamp,
+      createdAt,
+    },
+    {
+      ...base,
+      id: "a-same-time",
+      remoteMessageId: "remote-a-same-time",
+      messageTimestamp,
+      createdAt,
+    },
+    {
+      ...base,
+      id: "later-created",
+      remoteMessageId: "remote-later-created",
+      messageTimestamp,
+      createdAt: new Date("2026-10-27T00:00:02.000Z"),
+    },
+  ];
+  rows.menaWhatsAppMessageMedia = [];
+  rows.menaWhatsAppContentAssociations = [];
+  rows.posts = [];
+
+  await withRoute(rows, async (url) => {
+    const endpoint = url.replace(/\?.*$/, "");
+    const response = await fetch(`${endpoint}?sort=asc&limit=1`, {
+      headers: { "x-workspace": "workspace-a" },
+    });
+    assert.equal(response.status, 200, JSON.stringify(fixture.errors));
+    const body = await response.json();
+    assert.equal(body.messages[0].id, "a-same-time");
+  });
+});
+
 test("group GET compares the full off-page bundle and ignores other workspaces", async () => {
   const rows = rowsForScenario();
   rows.productExtractionSources = [
@@ -405,6 +607,92 @@ test("group GET expands a 13-member protocol album across single-message pages",
     assert.equal(body.messages[0].contentBundleId, "bundle-a");
     assert.equal(body.messages[0].contentBundleMedia.length, 13);
     assert.equal(db.reads.filter((table) => table === "menaWhatsAppContentAssociations").length, 1);
+    assert.equal(db.writes, 0);
+  });
+});
+
+test("group GET suggests only stored media while keeping expired media separate from pending and other failures", async () => {
+  const rows = rowsForScenario();
+  const template = rows.menaWhatsAppMessages.find((row) => row.id === "photo-a");
+  const time = Date.parse("2026-12-02T04:00:00Z");
+  const makeMessage = (id, offset, overrides = {}) => ({
+    ...template,
+    id,
+    remoteMessageId: `remote-${id}`,
+    mediaGroupId: null,
+    mediaGroupSource: null,
+    mediaGroupIndex: null,
+    mediaGroupExpectedCount: null,
+    messageTimestamp: new Date(time + offset * 1000),
+    createdAt: new Date(time + offset * 1000),
+    textBody: null,
+    caption: null,
+    mediaAvailable: false,
+    mediaDownloadStatus: "not_required",
+    mediaDownloadError: null,
+    messageType: "conversation",
+    ...overrides,
+  });
+  rows.menaWhatsAppMessages = [
+    makeMessage("offer-text", 0, {
+      textBody: "Samsung Galaxy S25 Ultra 256GB بسعر 300 ريال",
+    }),
+    makeMessage("expired-photo", 1, {
+      mediaAvailable: true,
+      mediaDownloadStatus: "failed",
+      mediaDownloadError: "MEDIA_DOWNLOAD_FAILED_REQUIRES_REVIEW",
+      messageType: "imageMessage",
+    }),
+    makeMessage("pending-photo", 2, {
+      mediaAvailable: true,
+      mediaDownloadStatus: "pending",
+      messageType: "imageMessage",
+    }),
+    makeMessage("retryable-photo", 3, {
+      mediaAvailable: true,
+      mediaDownloadStatus: "failed",
+      messageType: "imageMessage",
+    }),
+    makeMessage("stored-photo", 4, {
+      mediaAvailable: true,
+      mediaDownloadStatus: "stored",
+      messageType: "imageMessage",
+    }),
+  ];
+  const makeMedia = (id, messageId, downloadStatus, failureReason = null) => ({
+    id,
+    workspaceId: "workspace-a",
+    instanceName: "instance-a",
+    groupId: "group-a",
+    messageId,
+    mediaIndex: 0,
+    mediaType: "image",
+    storageKey: id,
+    downloadStatus,
+    failureReason,
+    createdAt: new Date(time),
+  });
+  rows.menaWhatsAppMessageMedia = [
+    makeMedia("expired-media", "expired-photo", "failed", "WHATSAPP_MEDIA_EXPIRED_UPSTREAM"),
+    makeMedia("pending-media", "pending-photo", "pending"),
+    makeMedia("retryable-media", "retryable-photo", "failed", "EVOLUTION_API_REQUEST_FAILED"),
+    makeMedia("stored-media", "stored-photo", "stored"),
+  ];
+  rows.menaWhatsAppContentAssociations = [];
+
+  await withRoute(rows, async (url, db) => {
+    const response = await fetch(url.replace("limit=1", "limit=10"), {
+      headers: { "x-workspace": "workspace-a" },
+    });
+    assert.equal(response.status, 200, JSON.stringify(fixture.errors));
+    const body = await response.json();
+    const offer = body.messages.find((message) => message.id === "offer-text");
+    const suggestions = offer.associationSuggestions;
+    assert.ok(suggestions.some((item) => item.candidateMessageId === "stored-photo"));
+    assert.equal(suggestions.find((item) => item.candidateMessageId === "stored-photo").candidateMediaCount, 1);
+    assert.ok(!suggestions.some((item) =>
+      ["expired-photo", "pending-photo", "retryable-photo"].includes(item.candidateMessageId),
+    ));
     assert.equal(db.writes, 0);
   });
 });

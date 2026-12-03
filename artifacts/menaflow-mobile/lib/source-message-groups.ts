@@ -9,9 +9,119 @@ import type {
 const MEDIA_UPSTREAM_EXPIRED_REASON = "WHATSAPP_MEDIA_EXPIRED_UPSTREAM";
 const MEDIA_UPSTREAM_EXPIRY_AGE_MS = 21 * 24 * 60 * 60 * 1000;
 
+function timestampValue(value: string | null | undefined): number {
+  if (!value) return Number.POSITIVE_INFINITY;
+  const parsed = new Date(value).getTime();
+  return Number.isFinite(parsed) ? parsed : Number.POSITIVE_INFINITY;
+}
+
+function compareTimestampValues(left: number, right: number): number {
+  if (left === right) return 0;
+  if (!Number.isFinite(left)) return 1;
+  if (!Number.isFinite(right)) return -1;
+  return left - right;
+}
+
+function messageTimestampValue(message: WhatsAppMessage): number {
+  const messageTimestamp = timestampValue(message.messageTimestamp);
+  return Number.isFinite(messageTimestamp)
+    ? messageTimestamp
+    : timestampValue(message.createdAt);
+}
+
+function compareWhatsAppMessages(left: WhatsAppMessage, right: WhatsAppMessage): number {
+  return compareTimestampValues(
+    messageTimestampValue(left),
+    messageTimestampValue(right),
+  ) ||
+    compareTimestampValues(
+      timestampValue(left.createdAt),
+      timestampValue(right.createdAt),
+    ) ||
+    left.id.localeCompare(right.id);
+}
+
+function compareOptionalIndexes(
+  left: number | null | undefined,
+  right: number | null | undefined,
+): number {
+  const leftKnown = typeof left === "number" && Number.isFinite(left);
+  const rightKnown = typeof right === "number" && Number.isFinite(right);
+  if (!leftKnown) return rightKnown ? 1 : 0;
+  if (!rightKnown) return -1;
+  return left - right;
+}
+
+function confirmedAlbumId(message: WhatsAppMessage): string | null {
+  return message.mediaGroupId &&
+    (message.mediaGroupSource === "protocol_association" ||
+      message.mediaGroupSource === "provider_album_container")
+    ? message.mediaGroupId
+    : null;
+}
+
+type DisplayedMediaEntry = {
+  message: WhatsAppMessage;
+  item: WhatsAppMessageMedia;
+};
+
+/** Keep each album's protocol order intact, then order distinct media groups by time. */
+function sortWhatsAppMediaEntries(entries: DisplayedMediaEntry[]): DisplayedMediaEntry[] {
+  const groups = new Map<string, {
+    key: string;
+    albumId: string | null;
+    firstMessage: WhatsAppMessage;
+    entries: DisplayedMediaEntry[];
+  }>();
+  for (const entry of entries) {
+    const albumId = confirmedAlbumId(entry.message);
+    const key = albumId ? `album:${albumId}` : `message:${entry.message.id}`;
+    const group = groups.get(key) ?? {
+      key,
+      albumId,
+      firstMessage: entry.message,
+      entries: [],
+    };
+    if (compareWhatsAppMessages(entry.message, group.firstMessage) < 0) {
+      group.firstMessage = entry.message;
+    }
+    group.entries.push(entry);
+    groups.set(key, group);
+  }
+
+  return [...groups.values()]
+    .sort((left, right) =>
+      compareWhatsAppMessages(left.firstMessage, right.firstMessage) ||
+        left.key.localeCompare(right.key),
+    )
+    .flatMap((group) =>
+      group.entries.sort((left, right) =>
+        (group.albumId
+          ? compareOptionalIndexes(
+              left.message.mediaGroupIndex,
+              right.message.mediaGroupIndex,
+            )
+          : 0) ||
+        compareWhatsAppMessages(left.message, right.message) ||
+        compareOptionalIndexes(left.item.mediaIndex, right.item.mediaIndex) ||
+        (left.item.id ?? "").localeCompare(right.item.id ?? ""),
+      ),
+    );
+}
+
+function isExpiredMessageMediaFailure(message: WhatsAppMessage): boolean {
+  if (message.mediaDownloadStatus !== "failed") return false;
+  if (message.mediaDownloadError === MEDIA_UPSTREAM_EXPIRED_REASON) return true;
+  const sentAt = message.messageTimestamp
+    ? new Date(message.messageTimestamp).getTime()
+    : Number.NaN;
+  return Number.isFinite(sentAt) && Date.now() - sentAt > MEDIA_UPSTREAM_EXPIRY_AGE_MS;
+}
+
 function isExpiredMediaItem(item: WhatsAppMessageMedia, message: WhatsAppMessage): boolean {
   if (item.downloadStatus !== "failed") return false;
-  if (item.failureReason === MEDIA_UPSTREAM_EXPIRED_REASON) return true;
+  const failureReason = item.failureReason ?? message.mediaDownloadError;
+  if (failureReason === MEDIA_UPSTREAM_EXPIRED_REASON) return true;
   const sentAt = message.messageTimestamp
     ? new Date(message.messageTimestamp).getTime()
     : Number.NaN;
@@ -37,6 +147,31 @@ export type DisplayedWhatsAppMessageGroup = {
   senderRole: "merchant" | "customer" | "unknown";
   messageTimestamp: string | null;
 };
+
+/** Sort cards newest-first without allowing a missing or malformed provider
+ * timestamp to become NaN and silently preserve an arbitrary input order. */
+export function sortDisplayedWhatsAppMessageGroupsByRecency(
+  groups: readonly DisplayedWhatsAppMessageGroup[],
+): DisplayedWhatsAppMessageGroup[] {
+  const groupTime = (group: DisplayedWhatsAppMessageGroup): number => {
+    const timestamp = timestampValue(group.messageTimestamp);
+    if (Number.isFinite(timestamp)) return timestamp;
+    const messageTimes = group.messages
+      .map(messageTimestampValue)
+      .filter(Number.isFinite);
+    return messageTimes.length > 0 ? Math.min(...messageTimes) : Number.NaN;
+  };
+
+  return [...groups].sort((left, right) => {
+    const leftTime = groupTime(left);
+    const rightTime = groupTime(right);
+    if (!Number.isFinite(leftTime)) {
+      return Number.isFinite(rightTime) ? 1 : left.key.localeCompare(right.key);
+    }
+    if (!Number.isFinite(rightTime)) return -1;
+    return rightTime - leftTime || left.key.localeCompare(right.key);
+  });
+}
 
 export type DisplayedWhatsAppAssociationSuggestion =
   NonNullable<WhatsAppMessage["associationSuggestions"]>[number] & {
@@ -94,10 +229,32 @@ export function isEmptyAlbumContainerGroup(
  * enabled and whether a pending/failed file can be read. */
 export function canConvertWhatsAppMessageGroup(group: ConvertibleWhatsAppGroup): boolean {
   if (isEmptyAlbumContainerGroup(group)) return false;
-  const hasImage = group.media.some(({ item }) => item.mediaType === "image") ||
-    (group.messages ?? []).some((message) => message.mediaAvailable &&
-      ["image", "imagemessage"].includes(message.messageType?.toLowerCase() ?? ""));
-  return Boolean(group.text.trim() || group.contentBundleId || group.mediaGroupId || hasImage);
+  const hasImage = group.media.some(({ item, message }) =>
+    item.mediaType === "image" && !isExpiredMediaItem(item, message),
+  ) || (group.messages ?? []).some((message) =>
+    message.mediaAvailable &&
+    !isExpiredMessageMediaFailure(message) &&
+    ["image", "imagemessage"].includes(message.messageType?.toLowerCase() ?? ""),
+  );
+  const hasUsableAlbumMedia = Boolean(group.mediaGroupId) && (
+    group.media.some(({ item, message }) => !isExpiredMediaItem(item, message)) ||
+    (group.messages ?? []).some((message) =>
+      message.mediaAvailable && !isExpiredMessageMediaFailure(message),
+    )
+  );
+  const visibleAlbumMembers = (group.messages ?? []).filter((message) =>
+    confirmedAlbumId(message) === group.mediaGroupId,
+  ).length;
+  const hasUnloadedAlbumSibling = Boolean(group.mediaGroupId) &&
+    (group.messages ?? []).some((message) =>
+      confirmedAlbumId(message) === group.mediaGroupId &&
+      typeof message.mediaGroupMemberCount === "number" &&
+      message.mediaGroupMemberCount > visibleAlbumMembers,
+    );
+  return Boolean(
+    group.text.trim() || group.contentBundleId || hasImage || hasUsableAlbumMedia ||
+    hasUnloadedAlbumSibling,
+  );
 }
 
 /** Tells the merchant why «إضافة إلى مراجعة المنتجات» is unavailable. */
@@ -120,6 +277,9 @@ export function isShortTextInquiry(
     DisplayedWhatsAppMessageGroup,
     | "senderRole"
     | "media"
+    | "mediaExpired"
+    | "mediaPending"
+    | "mediaFailed"
     | "postId"
     | "contentBundleId"
     | "mediaGroupId"
@@ -128,7 +288,7 @@ export function isShortTextInquiry(
   >,
 ): boolean {
   if (group.senderRole !== "customer") return false;
-  if (group.media.length > 0) return false;
+  if (group.media.length > 0 || group.mediaExpired || group.mediaPending || group.mediaFailed) return false;
   if (group.postId || group.contentBundleId || group.mediaGroupId) return false;
   if (group.associationSuggestions.length > 0) return false;
   const trimmed = group.text.trim();
@@ -273,20 +433,15 @@ export function groupWhatsAppMessages(
   }
 
   return [...grouped.values()].map((group): DisplayedWhatsAppMessageGroup => {
-    group.media.sort((left, right) =>
-      (left.message.mediaGroupIndex ?? Number.MAX_SAFE_INTEGER) -
-        (right.message.mediaGroupIndex ?? Number.MAX_SAFE_INTEGER) ||
-      new Date(left.message.messageTimestamp ?? left.message.createdAt ?? 0).getTime() -
-        new Date(right.message.messageTimestamp ?? right.message.createdAt ?? 0).getTime() ||
-      (left.item.mediaIndex ?? 0) - (right.item.mediaIndex ?? 0),
-    );
+    const chronologicalMessages = [...group.messages].sort(compareWhatsAppMessages);
+    group.media = sortWhatsAppMediaEntries(group.media);
     group.media = [...new Map(
       group.media.map((entry, index) => [
         entry.item.id ? `media:${entry.item.id}` : `entry:${index}`,
         entry,
       ]),
     ).values()];
-    const text = [...new Set(group.messages.flatMap((message) =>
+    const text = [...new Set(chronologicalMessages.flatMap((message) =>
       [message.textBody, message.caption]
         .filter((value): value is string => Boolean(value?.trim()))
         .map((value) => value.trim()),
@@ -300,28 +455,50 @@ export function groupWhatsAppMessages(
           : 0,
       ),
     );
+    const failedEntriesByMessage = new Map<string, number>();
+    for (const { item, message } of group.media) {
+      if (item.downloadStatus !== "failed") continue;
+      failedEntriesByMessage.set(
+        message.id,
+        (failedEntriesByMessage.get(message.id) ?? 0) + 1,
+      );
+    }
     const expiredEntries = group.media.filter(({ item, message }) =>
       isExpiredMediaItem(item, message),
     );
-    const expiredMediaCount = expiredEntries.length;
-    const messagesWithExpiredMedia = new Set(
-      expiredEntries.map(({ message }) => message.id),
+    const expiredMessageFallbacks = group.messages.filter((message) =>
+      message.mediaDownloadStatus === "failed" &&
+      (failedEntriesByMessage.get(message.id) ?? 0) === 0 &&
+      isExpiredMessageMediaFailure(message),
     );
+    const expiredMediaCount = expiredEntries.length + expiredMessageFallbacks.length;
     const mediaExpired = expiredMediaCount > 0;
     const mediaFailed = group.media.some(({ item, message }) =>
       item.downloadStatus === "failed" && !isExpiredMediaItem(item, message),
     ) || group.messages.some((message) =>
       message.mediaDownloadStatus === "failed" &&
-      !messagesWithExpiredMedia.has(message.id),
+      (failedEntriesByMessage.get(message.id) ?? 0) === 0 &&
+      !isExpiredMessageMediaFailure(message),
     );
-    const mediaPending = group.messages.some((message) =>
-      message.mediaAvailable &&
-      message.mediaDownloadStatus !== "failed" &&
-      (message.mediaDownloadStatus === "pending" ||
-        !message.media.some((item) => item.downloadStatus === "stored")),
-    );
+    const mediaPending = group.media.some(({ item }) => item.downloadStatus === "pending") ||
+      group.messages.some((message) => {
+        if (!message.mediaAvailable || message.mediaDownloadStatus === "failed") return false;
+        if (message.mediaDownloadStatus === "pending") return true;
+        const itemRows = message.media ?? [];
+        return !itemRows.some((item) => item.downloadStatus === "stored") &&
+          !itemRows.some((item) => item.downloadStatus === "pending") &&
+          !itemRows.some((item) => item.downloadStatus === "failed");
+      });
     const postId = group.messages.find((message) => message.linkedPostId)?.linkedPostId ?? null;
     const first = group.messages[0];
+    const earliestTimestampedMessage = chronologicalMessages.find((message) =>
+      Number.isFinite(messageTimestampValue(message)),
+    );
+    const messageTimestamp = earliestTimestampedMessage
+      ? Number.isFinite(timestampValue(earliestTimestampedMessage.messageTimestamp))
+        ? earliestTimestampedMessage.messageTimestamp ?? null
+        : earliestTimestampedMessage.createdAt ?? null
+      : null;
     const suggestions = new Map<
       string,
       NonNullable<WhatsAppMessage["associationSuggestions"]>[number]
@@ -403,10 +580,7 @@ export function groupWhatsAppMessages(
         : group.messages.some((message) => message.senderId)
           ? "customer"
           : "unknown",
-      messageTimestamp: group.messages
-        .map((message) => message.messageTimestamp)
-        .filter((value): value is string => Boolean(value))
-        .sort()[0] ?? null,
+      messageTimestamp,
     };
   }).filter(
     (group) =>

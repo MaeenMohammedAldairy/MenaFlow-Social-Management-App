@@ -21,7 +21,7 @@
  * that stays half-written.
  */
 
-import { and, asc, desc, eq, gt, or } from "drizzle-orm";
+import { and, asc, desc, eq, gt, or, sql } from "drizzle-orm";
 import {
   db,
   menaWhatsAppGroupSelections,
@@ -30,10 +30,11 @@ import {
 } from "@workspace/db";
 import { autoAcceptWhatsAppSuggestions } from "./whatsapp-content-associations.ts";
 import {
-  countWhatsAppMediaByMessage,
   loadExplicitReplyPeerRows,
+  summarizeWhatsAppMediaByMessage,
   toWhatsAppSuggestionMessage,
 } from "./whatsapp-association-context.ts";
+import { EMPTY_WHATSAPP_ASSOCIATION_MEDIA_SUMMARY } from "./whatsapp-association-media-summary.ts";
 import { logger } from "./logger.ts";
 
 /**
@@ -129,26 +130,30 @@ export async function autoAcceptWhatsAppAssociationsForWorkspace(
           eq(menaWhatsAppMessages.groupId, groupId),
           eq(menaWhatsAppMessages.messageStatus, "received"),
         ))
-        .orderBy(desc(menaWhatsAppMessages.messageTimestamp))
+        .orderBy(
+          desc(sql<Date>`coalesce(${menaWhatsAppMessages.messageTimestamp}, ${menaWhatsAppMessages.createdAt})`),
+          desc(menaWhatsAppMessages.createdAt),
+          desc(menaWhatsAppMessages.id),
+        )
         .limit(WHATSAPP_ASSOCIATION_AUTO_ACCEPT_WINDOW);
       // The recency window picks the working set; an explicit reply to (or from)
       // an older message is still a fact about the conversation, so the reply
       // peers inside the group are read regardless of age — exactly what the
-      // extraction gate does for its anchor. Peer rows carry their own media
-      // counts; only the window rows are counted here.
+      // extraction gate does for its anchor. Peer rows carry their own
+      // status-aware summaries; only the window rows are summarized here.
       const windowIds = new Set(rows.map((row) => row.id));
-      const windowCounts = await countWhatsAppMediaByMessage(
+      const windowMediaSummaries = await summarizeWhatsAppMediaByMessage(
         workspaceId,
         selection.instanceName,
         groupId,
-        rows.map((row) => row.id),
+        rows.map((row) => ({ id: row.id, messageTimestamp: row.messageTimestamp })),
       );
       const windowMessages = rows.map((message) => toWhatsAppSuggestionMessage(
         {
           ...message,
           groupJid: message.groupJid ?? null,
         },
-        windowCounts.get(message.id) ?? 0,
+        windowMediaSummaries.get(message.id) ?? EMPTY_WHATSAPP_ASSOCIATION_MEDIA_SUMMARY,
       ));
       const peerMessages = (await loadExplicitReplyPeerRows(
         { workspaceId, instanceName: selection.instanceName, groupId },
