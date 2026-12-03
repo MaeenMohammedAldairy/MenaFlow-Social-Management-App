@@ -1,4 +1,13 @@
-import { useRef, useState, type ReactElement, type ReactNode } from "react";
+import {
+  memo,
+  useCallback,
+  useRef,
+  useState,
+  type Dispatch,
+  type ReactElement,
+  type ReactNode,
+  type SetStateAction,
+} from "react";
 import {
   AccessibilityInfo,
   FlatList,
@@ -146,67 +155,66 @@ function videoThumbnailUrl(
   return thumbnail ? mediaUrlForApp(thumbnail) : null;
 }
 
-export function ContentPostList({
-  header,
-  ready = true,
-  refreshControl,
-  onScroll,
-  visiblePosts,
-  groupedPosts,
+type PostCardProps = {
+  post: Post;
+  ready: boolean;
+  filter: PostStatus | "all";
+  autoPublish: boolean;
+  mediaPreviewUrls: Record<string, string>;
+  failedMediaUrls: Set<string>;
+  markMediaFailed: (mediaUrl: string) => void;
+  verifyingPostId: string | null;
+  verificationFeedback: Record<string, string>;
+  onVerifyFacebookStatus: (postId: string) => void;
+  onEdit: (post: Post) => void;
+  onPublish: (post: Post) => void;
+  onApprove: (post: Post, options?: { silent?: boolean }) => Promise<boolean>;
+  updatePostStatus: (postId: string, status: PostStatus) => Promise<void>;
+  deletePost: (postId: string) => Promise<void>;
+  expandedPostIds: Set<string>;
+  setExpandedPostIds: Dispatch<SetStateAction<Set<string>>>;
+  expandedActionPostIds: Set<string>;
+  setExpandedActionPostIds: Dispatch<SetStateAction<Set<string>>>;
+  approvingPostId: string | null;
+  setApprovingPostId: Dispatch<SetStateAction<string | null>>;
+  setPreviewPost: Dispatch<SetStateAction<Post | null>>;
+  setPreviewChannel: Dispatch<SetStateAction<MetaChannel>>;
+};
+
+/**
+ * One post card, memoized (2026-12-03 UI/UX review, F12).
+ *
+ * The card body moved here verbatim from the inline renderPostCard closure.
+ * Memoization only pays because ContentPostList hands it stable callbacks
+ * (latest-ref delegation below) — otherwise every parent render recreated
+ * the handlers and re-rendered every visible media-heavy card.
+ */
+const PostCard = memo(function PostCard({
+  post,
+  ready,
   filter,
-  hasActiveFilters,
-  onClearFilters,
-  onCreatePost,
-  loadingMorePosts,
-  loadMoreError,
-  onRetryLoadMore,
+  autoPublish,
   mediaPreviewUrls,
-  onMediaError,
+  failedMediaUrls,
+  markMediaFailed,
   verifyingPostId,
   verificationFeedback,
   onVerifyFacebookStatus,
-  autoPublish = false,
   onEdit,
   onPublish,
   onApprove,
   updatePostStatus,
   deletePost,
-}: ContentPostListProps) {
+  expandedPostIds,
+  setExpandedPostIds,
+  expandedActionPostIds,
+  setExpandedActionPostIds,
+  approvingPostId,
+  setApprovingPostId,
+  setPreviewPost,
+  setPreviewChannel,
+}: PostCardProps) {
   const colors = useColors();
-  const insets = useSafeAreaInsets();
-  const [expandedPostIds, setExpandedPostIds] = useState<Set<string>>(
-    () => new Set(),
-  );
-  const [expandedActionPostIds, setExpandedActionPostIds] = useState<
-    Set<string>
-  >(() => new Set());
-  const [failedMediaUrls, setFailedMediaUrls] = useState<Set<string>>(
-    () => new Set(),
-  );
-  const mediaRefreshAttempts = useRef(new Map<string, number>());
-  const [approvingPostId, setApprovingPostId] = useState<string | null>(null);
-  const [previewPost, setPreviewPost] = useState<Post | null>(null);
-  const [previewChannel, setPreviewChannel] = useState<MetaChannel>("facebook");
-  const activePreviewChannels = previewPost ? previewChannels(previewPost) : [];
-
-  const markMediaFailed = (mediaUrl: string) => {
-    setFailedMediaUrls((current) => new Set(current).add(mediaUrl));
-    const resourceKey = signedMediaResourceKey(mediaUrl);
-    if (!resourceKey) return;
-    const lastAttempt = mediaRefreshAttempts.current.get(resourceKey) ?? 0;
-    if (Date.now() - lastAttempt < 60_000) return;
-    mediaRefreshAttempts.current.set(resourceKey, Date.now());
-    onMediaError();
-  };
-
-  const listItems = ready
-    ? groupedPosts.flatMap((group) => [
-        { kind: "group" as const, group },
-        ...group.posts.map((post) => ({ kind: "post" as const, post })),
-      ])
-    : [];
-
-  const renderPostCard = (post: Post) => {
     const status = statusInfo(post.status, { autoPublish });
     const displayTitle = displayPostTitle(post);
     // Without a title the helper returns the body's first line, which the card
@@ -469,12 +477,12 @@ export function ContentPostList({
                     <Icon
                       name="play"
                       size={22}
-                      color={colors.primary}
+                      color={colors.accentForeground}
                     />
                     <Text
                       style={[
                         styles.mediaVideoLabel,
-                        { color: colors.primary },
+                        { color: colors.accentForeground },
                       ]}
                     >
                       فيديو
@@ -527,7 +535,7 @@ export function ContentPostList({
                     <Text
                       style={[
                         styles.mediaVideoLabel,
-                        { color: colors.primary },
+                        { color: colors.accentForeground },
                       ]}
                     >
                       مستند
@@ -683,6 +691,7 @@ export function ContentPostList({
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="إكمال المنشور عبر التعديل"
+              testID="post-complete-edit"
               onPress={() => onEdit(post)}
               hitSlop={8}
               style={styles.expandContentButton}
@@ -859,6 +868,7 @@ export function ContentPostList({
                   approvingPostId === post.id
                 }
                 accessibilityLabel={`اعتماد ${post.title || "المنشور"} للنشر التلقائي`}
+                testID="post-approve-auto"
                 accessibilityState={{
                   disabled: Boolean(readinessMessage),
                   busy: approvingPostId === post.id,
@@ -939,6 +949,7 @@ export function ContentPostList({
               >
                 <Pressable
                   accessibilityRole="button"
+                  testID="post-edit"
                   onPress={() => onEdit(post)}
                   style={[
                     styles.postActionButton,
@@ -957,6 +968,7 @@ export function ContentPostList({
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel="معاينة المنشور والنتيجة"
+                  testID="post-preview"
                   onPress={() => {
                     setPreviewChannel(
                       previewChannels(post)[0] ?? "facebook",
@@ -986,6 +998,7 @@ export function ContentPostList({
                     accessibilityState={{
                       disabled: Boolean(readinessMessage),
                     }}
+                    testID="post-publish"
                     onPress={() => onPublish(post)}
                     style={[
                       styles.postActionButton,
@@ -1016,6 +1029,7 @@ export function ContentPostList({
                 post.status !== "publishing" ? (
                   <Pressable
                     accessibilityRole="button"
+                    testID="post-save-draft"
                     onPress={() =>
                       void updatePostStatus(post.id, "draft").catch(
                         (error) =>
@@ -1047,6 +1061,7 @@ export function ContentPostList({
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel="حذف المنشور"
+                  testID="post-delete"
                   style={styles.deleteActionButton}
                   onPress={() =>
                     Alert.alert(
@@ -1087,12 +1102,118 @@ export function ContentPostList({
         </View>
       </View>
     );
+  
+});
+
+export function ContentPostList({
+  header,
+  ready = true,
+  refreshControl,
+  onScroll,
+  visiblePosts,
+  groupedPosts,
+  filter,
+  hasActiveFilters,
+  onClearFilters,
+  onCreatePost,
+  loadingMorePosts,
+  loadMoreError,
+  onRetryLoadMore,
+  mediaPreviewUrls,
+  onMediaError,
+  verifyingPostId,
+  verificationFeedback,
+  onVerifyFacebookStatus,
+  autoPublish = false,
+  onEdit,
+  onPublish,
+  onApprove,
+  updatePostStatus,
+  deletePost,
+}: ContentPostListProps) {
+  const colors = useColors();
+  const insets = useSafeAreaInsets();
+  const [expandedPostIds, setExpandedPostIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [expandedActionPostIds, setExpandedActionPostIds] = useState<
+    Set<string>
+  >(() => new Set());
+  const [failedMediaUrls, setFailedMediaUrls] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const mediaRefreshAttempts = useRef(new Map<string, number>());
+  const [approvingPostId, setApprovingPostId] = useState<string | null>(null);
+  const [previewPost, setPreviewPost] = useState<Post | null>(null);
+  const [previewChannel, setPreviewChannel] = useState<MetaChannel>("facebook");
+  const activePreviewChannels = previewPost ? previewChannels(previewPost) : [];
+
+  // Latest-ref delegation: the parent recreates these handlers on every
+  // render (search typing, polling). Forwarding through a ref keeps the
+  // identities passed to PostCard stable, which is what makes memo work,
+  // while always invoking the freshest closure — behavior is unchanged.
+  const handlersRef = useRef({
+    onEdit,
+    onPublish,
+    onApprove,
+    onVerifyFacebookStatus,
+    updatePostStatus,
+    deletePost,
+    onMediaError,
+  });
+  handlersRef.current = {
+    onEdit,
+    onPublish,
+    onApprove,
+    onVerifyFacebookStatus,
+    updatePostStatus,
+    deletePost,
+    onMediaError,
   };
+  const stableOnEdit = useCallback((post: Post) => handlersRef.current.onEdit(post), []);
+  const stableOnPublish = useCallback((post: Post) => handlersRef.current.onPublish(post), []);
+  const stableOnApprove = useCallback(
+    (post: Post, options?: { silent?: boolean }) =>
+      handlersRef.current.onApprove(post, options),
+    [],
+  );
+  const stableOnVerify = useCallback(
+    (postId: string) => handlersRef.current.onVerifyFacebookStatus(postId),
+    [],
+  );
+  const stableUpdatePostStatus = useCallback(
+    (postId: string, status: PostStatus) =>
+      handlersRef.current.updatePostStatus(postId, status),
+    [],
+  );
+  const stableDeletePost = useCallback(
+    (postId: string) => handlersRef.current.deletePost(postId),
+    [],
+  );
+  const markMediaFailed = useCallback((mediaUrl: string) => {
+    setFailedMediaUrls((current) => new Set(current).add(mediaUrl));
+    const resourceKey = signedMediaResourceKey(mediaUrl);
+    if (!resourceKey) return;
+    const lastAttempt = mediaRefreshAttempts.current.get(resourceKey) ?? 0;
+    if (Date.now() - lastAttempt < 60_000) return;
+    mediaRefreshAttempts.current.set(resourceKey, Date.now());
+    handlersRef.current.onMediaError();
+  }, []);
+
+  const listItems = ready
+    ? groupedPosts.flatMap((group) => [
+        { kind: "group" as const, group },
+        ...group.posts.map((post) => ({ kind: "post" as const, post })),
+      ])
+    : [];
 
   return (
     <>
       <FlatList
         data={listItems}
+        initialNumToRender={8}
+        maxToRenderPerBatch={8}
+        windowSize={7}
         keyExtractor={(item) =>
           item.kind === "group"
             ? `group-${item.group.key}`
@@ -1104,7 +1225,31 @@ export function ContentPostList({
               {item.group.title}
             </Text>
           ) : (
-            renderPostCard(item.post)
+            <PostCard
+              post={item.post}
+              ready={ready}
+              filter={filter}
+              autoPublish={autoPublish}
+              mediaPreviewUrls={mediaPreviewUrls}
+              failedMediaUrls={failedMediaUrls}
+              markMediaFailed={markMediaFailed}
+              verifyingPostId={verifyingPostId}
+              verificationFeedback={verificationFeedback}
+              onVerifyFacebookStatus={stableOnVerify}
+              onEdit={stableOnEdit}
+              onPublish={stableOnPublish}
+              onApprove={stableOnApprove}
+              updatePostStatus={stableUpdatePostStatus}
+              deletePost={stableDeletePost}
+              expandedPostIds={expandedPostIds}
+              setExpandedPostIds={setExpandedPostIds}
+              expandedActionPostIds={expandedActionPostIds}
+              setExpandedActionPostIds={setExpandedActionPostIds}
+              approvingPostId={approvingPostId}
+              setApprovingPostId={setApprovingPostId}
+              setPreviewPost={setPreviewPost}
+              setPreviewChannel={setPreviewChannel}
+            />
           )
         }
         ListHeaderComponent={header ? <>{header}</> : undefined}
@@ -1143,6 +1288,7 @@ export function ContentPostList({
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="إنشاء منشور جديد"
+            testID="post-create-empty"
             onPress={onCreatePost}
             style={({ pressed }) => [
               styles.emptyStatePrimaryAction,
@@ -1343,7 +1489,7 @@ export function ContentPostList({
                           <Text
                             style={[
                               styles.previewBullet,
-                              { color: colors.primary },
+                              { color: colors.accentForeground },
                             ]}
                           >
                             •
@@ -1445,12 +1591,12 @@ export function ContentPostList({
                                   mediaType === "video" ? "play" : "file-text"
                                 }
                                 size={18}
-                                color={colors.primary}
+                                color={colors.accentForeground}
                               />
                               <Text
                                 style={[
                                   styles.mediaVideoLabel,
-                                  { color: colors.primary },
+                                  { color: colors.accentForeground },
                                 ]}
                               >
                                 {mediaType === "video" ? "فيديو" : "مستند"}

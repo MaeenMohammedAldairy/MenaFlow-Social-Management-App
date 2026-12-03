@@ -146,7 +146,7 @@ export function MetaInboxItemCard({
               style={[
                 styles.autoReplyRetry,
                 {
-                  borderColor: colors.border,
+                  borderColor: colors.controlBorder,
                   backgroundColor: retryingAutoReply
                     ? colors.disabled
                     : colors.secondary,
@@ -188,8 +188,8 @@ export function MetaInboxItemCard({
           ]}
         >
           <View style={styles.replyHeading}>
-            <Icon name="send" size={13} color={colors.primary} />
-            <Text style={[styles.sentLabel, { color: colors.primary }]}>
+            <Icon name="send" size={13} color={colors.accentForeground} />
+            <Text style={[styles.sentLabel, { color: colors.accentForeground }]}>
               الرد المرسل
             </Text>
             {item.repliedAt ? (
@@ -285,7 +285,7 @@ export function MetaInboxItemCard({
                 styles.input,
                 {
                   color: colors.foreground,
-                  borderColor: colors.border,
+                  borderColor: colors.controlBorder,
                   backgroundColor: colors.background,
                 },
               ]}

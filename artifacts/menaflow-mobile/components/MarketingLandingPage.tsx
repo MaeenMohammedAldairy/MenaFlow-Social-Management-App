@@ -258,7 +258,7 @@ export function MarketingLandingPage() {
               <Text accessibilityRole="header" aria-level={1} style={styles.heroTitle}>
                 إدارة نشاطك التجاري
               </Text>
-              <Text accessibilityRole="header" aria-level={1} style={styles.heroTitleAccent}>
+              <Text style={styles.heroTitleAccent}>
                 بكامل من منصة واحدة
               </Text>
               <Text style={styles.heroBody}>
@@ -350,7 +350,15 @@ export function MarketingLandingPage() {
                 ))}
               </View>
             </View>
-            <View style={[styles.phoneWrap, wide && styles.phoneWrapWide]}>
+            {/* Decorative mockup with illustrative numbers: hidden from
+                assistive tech so screen readers never announce fabricated
+                stats as real product data (2026-12-03 review, F14). */}
+            <View
+              style={[styles.phoneWrap, wide && styles.phoneWrapWide]}
+              accessibilityElementsHidden
+              importantForAccessibility="no-hide-descendants"
+              aria-hidden
+            >
               <View style={styles.phone}>
                 <View style={styles.phoneNotch} />
                 <View style={styles.phoneHeader}>
@@ -876,7 +884,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 4,
     backgroundColor: palette.phoneBadgeSurface,
-    borderRadius: 99,
+    borderRadius: 999,
     paddingHorizontal: 6,
     paddingVertical: 2,
   },

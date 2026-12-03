@@ -228,7 +228,7 @@ export function ContentPostDialogs({
               textAlign="right"
               style={[
                 styles.editInput,
-                { color: colors.foreground, borderColor: colors.border },
+                { color: colors.foreground, borderColor: colors.controlBorder },
               ]}
             />
             {editingMediaUrls.length > 0 ? (
@@ -282,7 +282,7 @@ export function ContentPostDialogs({
                             <Text
                               style={[
                                 styles.mediaVideoLabel,
-                                { color: colors.primary },
+                                { color: colors.accentForeground },
                               ]}
                             >
                               {mediaType === "video" ? "فيديو" : "مستند"}

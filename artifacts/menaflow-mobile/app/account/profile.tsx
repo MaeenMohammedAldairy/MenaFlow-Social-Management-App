@@ -215,7 +215,7 @@ function AuthenticatedProfileScreen() {
                 {
                   color: colors.foreground,
                   backgroundColor: colors.background,
-                  borderColor: colors.border,
+                  borderColor: colors.controlBorder,
                 },
               ]}
             />
@@ -240,7 +240,7 @@ function AuthenticatedProfileScreen() {
                 {
                   color: colors.foreground,
                   backgroundColor: colors.background,
-                  borderColor: colors.border,
+                  borderColor: colors.controlBorder,
                 },
               ]}
             />
@@ -257,7 +257,7 @@ function AuthenticatedProfileScreen() {
                 {
                   color: colors.mutedForeground,
                   backgroundColor: colors.secondary,
-                  borderColor: colors.border,
+                  borderColor: colors.controlBorder,
                 },
               ]}
             />

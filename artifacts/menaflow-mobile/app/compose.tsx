@@ -11,7 +11,7 @@ import { LucideIcon as Icon, type LucideIconName } from '@/components/LucideIcon
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { KeyboardAwareScrollViewCompat } from '@/components/KeyboardAwareScrollViewCompat';
 import { ActionButton, BrandHeader, confirmDiscardChanges, navigateBack, Panel, SectionTitle } from '@/components/Ui';
-import { useStudio, type Channel } from '@/context/StudioContext';
+import { useStudioActions, type Channel } from '@/context/StudioContext';
 import { useWorkspace } from '@/context/WorkspaceContext';
 import { useColors } from '@/hooks/useColors';
 import {
@@ -34,7 +34,7 @@ const channelOptions: { key: Channel; label: string; icon: LucideIconName }[] = 
 export default function ComposeScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const { addPost } = useStudio();
+  const { addPost } = useStudioActions();
   const { activeWorkspaceId } = useWorkspace();
   const draftKey = composeDraftStorageKey(activeWorkspaceId);
   const { channel: initialChannel } = useLocalSearchParams<{ channel?: string }>();
@@ -437,7 +437,7 @@ export default function ComposeScreen() {
             onPress={clearRestoredDraft}
             hitSlop={8}
           >
-            <Text style={[styles.restoredClear, { color: colors.primary }]}>
+            <Text style={[styles.restoredClear, { color: colors.accentForeground }]}>
               مسح
             </Text>
           </Pressable>
@@ -481,7 +481,7 @@ export default function ComposeScreen() {
           }}
           placeholder="مثال: عرض نهاية الأسبوع على منتجاتنا الجديدة"
           placeholderTextColor={colors.mutedForeground}
-          style={[styles.input, { backgroundColor: colors.background, borderColor: colors.border, color: colors.foreground }]}
+          style={[styles.input, { backgroundColor: colors.background, borderColor: colors.controlBorder, color: colors.foreground }]}
           textAlign="right"
           accessibilityLabel="فكرة المنشور"
         />
@@ -496,7 +496,7 @@ export default function ComposeScreen() {
           }}
           placeholder="معلومة اختيارية عن النشاط أو العرض"
           placeholderTextColor={colors.mutedForeground}
-          style={[styles.input, { backgroundColor: colors.background, borderColor: colors.border, color: colors.foreground }]}
+          style={[styles.input, { backgroundColor: colors.background, borderColor: colors.controlBorder, color: colors.foreground }]}
           textAlign="right"
           accessibilityLabel="معلومات إضافية عن النشاط"
         />
@@ -570,7 +570,7 @@ export default function ComposeScreen() {
           placeholder="عنوان اختياري"
           placeholderTextColor={colors.mutedForeground}
           accessibilityLabel="عنوان المنشور"
-          style={[styles.input, { backgroundColor: colors.background, borderColor: colors.border, color: colors.foreground }]}
+          style={[styles.input, { backgroundColor: colors.background, borderColor: colors.controlBorder, color: colors.foreground }]}
           textAlign="right"
           returnKeyType="next"
         />
@@ -608,7 +608,7 @@ export default function ComposeScreen() {
             accessibilityLabel="نص المنشور"
             multiline
             textAlignVertical="top"
-            style={[styles.bodyInput, { backgroundColor: colors.background, borderColor: colors.border, color: colors.foreground }]}
+            style={[styles.bodyInput, { backgroundColor: colors.background, borderColor: colors.controlBorder, color: colors.foreground }]}
             textAlign="right"
             testID="post-body-input"
           />
@@ -718,7 +718,7 @@ export default function ComposeScreen() {
             القنوات المستهدفة
           </Text>
           <View style={[styles.selectionBadge, { backgroundColor: colors.accent }]}>
-            <Text style={[styles.selectionBadgeText, { color: colors.primary }]}>
+            <Text style={[styles.selectionBadgeText, { color: colors.accentForeground }]}>
               {formatArabicNumber(selected.length)} محددة
             </Text>
           </View>
@@ -752,7 +752,7 @@ export default function ComposeScreen() {
             onPress={addMedia}
             style={({ pressed }) => [
               styles.addMediaButton,
-              { borderColor: colors.border, backgroundColor: colors.background, opacity: pressed || mediaUploading ? 0.65 : 1 },
+              { borderColor: colors.controlBorder, backgroundColor: colors.background, opacity: pressed || mediaUploading ? 0.65 : 1 },
             ]}
           >
             <Icon name="image" size={17} color={colors.primary} />
@@ -769,8 +769,8 @@ export default function ComposeScreen() {
                     <Image source={{ uri: item.url }} contentFit="cover" style={styles.mediaImage} />
                   ) : (
                     <View style={[styles.mediaPlaceholder, { backgroundColor: colors.accent }]}>
-                      <Icon name="play" size={20} color={colors.primary} />
-                      <Text style={[styles.mediaTypeLabel, { color: colors.primary }]}>فيديو</Text>
+                      <Icon name="play" size={20} color={colors.accentForeground} />
+                      <Text style={[styles.mediaTypeLabel, { color: colors.accentForeground }]}>فيديو</Text>
                     </View>
                   )}
                   <Pressable
@@ -826,7 +826,7 @@ export default function ComposeScreen() {
                     key={label}
                     accessibilityRole="button"
                     onPress={() => applySchedulePreset(preset())}
-                    style={[styles.channelChip, { backgroundColor: colors.background, borderColor: colors.border }]}
+                    style={[styles.channelChip, { backgroundColor: colors.background, borderColor: colors.controlBorder }]}
                   >
                     <Text style={[styles.chipLabel, { color: colors.primary }]}>{label}</Text>
                   </Pressable>
@@ -848,7 +848,7 @@ export default function ComposeScreen() {
                     keyboardType={Platform.OS === 'web' ? 'default' : 'numbers-and-punctuation'}
                     returnKeyType="next"
                     accessibilityLabel="تاريخ النشر المجدول"
-                    style={[styles.input, styles.scheduleInput, { backgroundColor: colors.background, borderColor: colors.border, color: colors.foreground }]}
+                    style={[styles.input, styles.scheduleInput, { backgroundColor: colors.background, borderColor: colors.controlBorder, color: colors.foreground }]}
                     textAlign="right"
                   />
                 </View>
@@ -867,7 +867,7 @@ export default function ComposeScreen() {
                     keyboardType={Platform.OS === 'web' ? 'default' : 'number-pad'}
                     returnKeyType="done"
                     accessibilityLabel="وقت النشر المجدول"
-                    style={[styles.input, styles.scheduleInput, { backgroundColor: colors.background, borderColor: colors.border, color: colors.foreground }]}
+                    style={[styles.input, styles.scheduleInput, { backgroundColor: colors.background, borderColor: colors.controlBorder, color: colors.foreground }]}
                     textAlign="right"
                   />
                 </View>

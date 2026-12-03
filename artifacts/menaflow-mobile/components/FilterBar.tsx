@@ -1,7 +1,9 @@
-import { Modal, Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { Pressable, StyleSheet, View } from "react-native";
 import { CairoText as Text } from "@/components/CairoTypography";
 import { LucideIcon as Icon } from "@/components/LucideIcon";
 import { ActionButton } from "@/components/Ui";
+import { AppSheet } from "@/components/AppSheet";
+import { AppChip } from "@/components/AppChip";
 import { useColors } from "@/hooks/useColors";
 import { formatArabicNumber } from "@/lib/formatting";
 
@@ -24,7 +26,10 @@ export function FilterBar({
       <View
         style={[
           styles.searchBox,
-          { backgroundColor: colors.background, borderColor: colors.border },
+          // controlBorder (≥3:1), not border: the field sits on the page
+          // background, so its outline is the only visible boundary
+          // (WCAG 1.4.11).
+          { backgroundColor: colors.background, borderColor: colors.controlBorder },
         ]}
       >
         <Icon name="search" size={17} color={colors.mutedForeground} />
@@ -40,7 +45,7 @@ export function FilterBar({
           styles.filterButton,
           {
             backgroundColor: activeCount > 0 ? colors.accent : colors.card,
-            borderColor: colors.border,
+            borderColor: colors.controlBorder,
             opacity: pressed ? 0.8 : 1,
           },
         ]}
@@ -67,7 +72,13 @@ export function FilterBar({
   );
 }
 
-/** Bottom sheet that hosts every filter group for a screen. */
+/**
+ * Bottom sheet that hosts every filter group for a screen.
+ *
+ * Rebuilt on AppSheet (2026-12-03 UI/UX review, F7): same API, plus the
+ * shared close button, safe-area bottom padding, and modal semantics the
+ * hand-rolled version lacked.
+ */
 export function FilterSheet({
   visible,
   onClose,
@@ -85,56 +96,35 @@ export function FilterSheet({
 }) {
   const colors = useColors();
   return (
-    <Modal
+    <AppSheet
       visible={visible}
-      transparent
-      animationType="slide"
-      onRequestClose={onClose}
-    >
-      <View style={styles.sheetWrap}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="إغلاق التصفية"
-          onPress={onClose}
-          style={[styles.backdrop, { backgroundColor: colors.overlay }]}
-        />
-        <View
-          style={[
-            styles.sheet,
-            { backgroundColor: colors.card, borderColor: colors.border },
-          ]}
-        >
-          <View style={styles.sheetHeader}>
-            <Text style={[styles.sheetTitle, { color: colors.foreground }]}>
-              {title}
-            </Text>
-            {onClear ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="مسح كل التصفية"
-                onPress={onClear}
-                hitSlop={8}
-              >
-                <Text style={[styles.clearLabel, { color: colors.primary }]}>
-                  مسح الكل
-                </Text>
-              </Pressable>
-            ) : null}
-          </View>
-          <ScrollView
-            contentContainerStyle={styles.sheetBody}
-            showsVerticalScrollIndicator={false}
+      onClose={onClose}
+      title={title}
+      headerAction={
+        onClear ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="مسح كل التصفية"
+            onPress={onClear}
+            hitSlop={8}
           >
-            {children}
-          </ScrollView>
-          <ActionButton label={confirmLabel} icon="check" onPress={onClose} />
-        </View>
-      </View>
-    </Modal>
+            <Text style={[styles.clearLabel, { color: colors.primary }]}>
+              مسح الكل
+            </Text>
+          </Pressable>
+        ) : null
+      }
+      footer={<ActionButton label={confirmLabel} icon="check" onPress={onClose} />}
+    >
+      {children}
+    </AppSheet>
   );
 }
 
-/** One titled row of selectable chips, optionally with counts. */
+/**
+ * One titled row of selectable chips, optionally with counts.
+ * Chips render through AppChip (2026-12-03 UI/UX review, F9).
+ */
 export function FilterChipGroup({
   title,
   options,
@@ -153,48 +143,15 @@ export function FilterChipGroup({
         {title}
       </Text>
       <View style={styles.groupRow}>
-        {options.map((option) => {
-          const isSelected = option.key === selected;
-          const label =
-            option.count === undefined
-              ? option.label
-              : `${option.label} · ${formatArabicNumber(option.count)}`;
-          return (
-            <Pressable
-              key={option.key}
-              accessibilityRole="button"
-              accessibilityState={{ selected: isSelected }}
-              accessibilityLabel={
-                option.count === undefined
-                  ? option.label
-                  : `${option.label}: ${formatArabicNumber(option.count)}`
-              }
-              onPress={() => onSelect(option.key)}
-              style={({ pressed }) => [
-                styles.chip,
-                {
-                  backgroundColor: isSelected
-                    ? colors.primary
-                    : colors.secondary,
-                  opacity: pressed ? 0.8 : 1,
-                },
-              ]}
-            >
-              <Text
-                style={[
-                  styles.chipLabel,
-                  {
-                    color: isSelected
-                      ? colors.primaryForeground
-                      : colors.mutedForeground,
-                  },
-                ]}
-              >
-                {label}
-              </Text>
-            </Pressable>
-          );
-        })}
+        {options.map((option) => (
+          <AppChip
+            key={option.key}
+            label={option.label}
+            count={option.count}
+            selected={option.key === selected}
+            onPress={() => onSelect(option.key)}
+          />
+        ))}
       </View>
     </View>
   );
@@ -230,41 +187,8 @@ const styles = StyleSheet.create({
     alignItems: "center",
   },
   badgeText: { fontSize: 12, fontWeight: "700" },
-  sheetWrap: { flex: 1, justifyContent: "flex-end" },
-  backdrop: {
-    position: "absolute",
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
-  },
-  sheet: {
-    borderWidth: 1,
-    borderBottomWidth: 0,
-    borderTopLeftRadius: 22,
-    borderTopRightRadius: 22,
-    paddingHorizontal: 16,
-    paddingTop: 14,
-    paddingBottom: 18,
-    gap: 12,
-    maxHeight: "82%",
-  },
-  sheetHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-  },
-  sheetTitle: { fontSize: 16, fontWeight: "700" },
   clearLabel: { fontSize: 13.5, fontWeight: "600" },
-  sheetBody: { gap: 12, paddingBottom: 6 },
   group: { gap: 6 },
   groupLabel: { fontSize: 13.5, fontWeight: "700", textAlign: "right" },
   groupRow: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
-  chip: {
-    minHeight: 44,
-    justifyContent: "center",
-    paddingHorizontal: 14,
-    borderRadius: 12,
-  },
-  chipLabel: { fontSize: 13 },
 });

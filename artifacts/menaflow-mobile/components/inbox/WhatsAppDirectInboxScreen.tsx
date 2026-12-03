@@ -428,7 +428,7 @@ function WhatsAppDirectInboxContent({ userId }: { userId: string | null }) {
                 styles.input,
                 {
                   color: colors.foreground,
-                  borderColor: colors.border,
+                  borderColor: colors.controlBorder,
                   backgroundColor: colors.background,
                 },
               ]}

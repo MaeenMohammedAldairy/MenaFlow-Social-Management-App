@@ -670,6 +670,7 @@ function SettingsContent({
                         deletionRequestStatus === "loading"
                       }
                       onPress={confirmWorkspaceDeletionRequest}
+                      testID="settings-delete-workspace"
                       style={({ pressed }) => ({
                         minHeight: 44,
                         justifyContent: "center",
@@ -1018,6 +1019,7 @@ function SettingsContent({
             accessibilityState={{ disabled: signingOut, busy: signingOut }}
             disabled={signingOut}
             onPress={confirmSignOut}
+            testID="settings-sign-out"
             style={{ opacity: signingOut ? 0.6 : 1 }}
           >
             <SettingRow

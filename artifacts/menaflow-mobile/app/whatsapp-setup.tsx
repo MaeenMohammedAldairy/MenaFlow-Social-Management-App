@@ -324,7 +324,7 @@ function WhatsAppReplyContent({
                   styles.textInput,
                   {
                     backgroundColor: colors.background,
-                    borderColor: colors.border,
+                    borderColor: colors.controlBorder,
                     color: colors.foreground,
                   },
                 ]}
@@ -358,7 +358,7 @@ function WhatsAppReplyContent({
                       styles.presetChip,
                       {
                         backgroundColor: colors.card,
-                        borderColor: colors.border,
+                        borderColor: colors.controlBorder,
                         color: colors.foreground,
                       },
                     ]}
@@ -386,7 +386,7 @@ function WhatsAppReplyContent({
                   styles.testMessageInput,
                   {
                     backgroundColor: colors.background,
-                    borderColor: colors.border,
+                    borderColor: colors.controlBorder,
                     color: colors.foreground,
                   },
                 ]}

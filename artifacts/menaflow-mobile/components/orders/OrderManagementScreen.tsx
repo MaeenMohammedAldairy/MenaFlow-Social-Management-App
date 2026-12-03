@@ -644,7 +644,7 @@ function OrderManagementContent({
                           deliveryForm.deliveryStatus === status
                             ? colors.primary
                             : colors.background,
-                        borderColor: colors.border,
+                        borderColor: colors.controlBorder,
                       },
                     ]}
                   >
@@ -680,7 +680,7 @@ function OrderManagementContent({
                   styles.input,
                   {
                     color: colors.foreground,
-                    borderColor: colors.border,
+                    borderColor: colors.controlBorder,
                     backgroundColor: colors.background,
                   },
                 ]}
@@ -702,7 +702,7 @@ function OrderManagementContent({
                   styles.input,
                   {
                     color: colors.foreground,
-                    borderColor: colors.border,
+                    borderColor: colors.controlBorder,
                     backgroundColor: colors.background,
                   },
                 ]}
@@ -721,7 +721,7 @@ function OrderManagementContent({
                   styles.input,
                   {
                     color: colors.foreground,
-                    borderColor: colors.border,
+                    borderColor: colors.controlBorder,
                     backgroundColor: colors.background,
                   },
                 ]}
@@ -756,7 +756,7 @@ function OrderManagementContent({
                           deliveryForm.collectionStatus === status
                             ? colors.primary
                             : colors.background,
-                        borderColor: colors.border,
+                        borderColor: colors.controlBorder,
                       },
                     ]}
                   >
@@ -792,7 +792,7 @@ function OrderManagementContent({
                   styles.input,
                   {
                     color: colors.foreground,
-                    borderColor: colors.border,
+                    borderColor: colors.controlBorder,
                     backgroundColor: colors.background,
                   },
                 ]}
@@ -918,11 +918,11 @@ function OrderManagementContent({
 
       {successMessage ? (
         <Panel style={[styles.noticePanel, { backgroundColor: colors.accent }]}>
-          <Icon name="check-circle" size={18} color={colors.primary} />
+          <Icon name="check-circle" size={18} color={colors.accentForeground} />
           <Text
             accessibilityRole="alert"
             style={{
-              color: colors.primary,
+              color: colors.accentForeground,
               flex: 1,
               textAlign: "right",
               fontWeight: "700",
@@ -959,10 +959,10 @@ function OrderManagementContent({
             <View
               style={[styles.sourceNotice, { backgroundColor: colors.accent }]}
             >
-              <Icon name="message-square" size={16} color={colors.primary} />
+              <Icon name="message-square" size={16} color={colors.accentForeground} />
               <Text
                 style={{
-                  color: colors.primary,
+                  color: colors.accentForeground,
                   flex: 1,
                   textAlign: "right",
                   fontSize: 13.5,
@@ -990,7 +990,7 @@ function OrderManagementContent({
               styles.input,
               {
                 color: colors.foreground,
-                borderColor: colors.border,
+                borderColor: colors.controlBorder,
                 backgroundColor: colors.background,
               },
             ]}
@@ -1013,7 +1013,7 @@ function OrderManagementContent({
               styles.input,
               {
                 color: colors.foreground,
-                borderColor: colors.border,
+                borderColor: colors.controlBorder,
                 backgroundColor: colors.background,
               },
             ]}
@@ -1037,7 +1037,7 @@ function OrderManagementContent({
                   styles.input,
                   {
                     color: colors.foreground,
-                    borderColor: colors.border,
+                    borderColor: colors.controlBorder,
                     backgroundColor: colors.background,
                   },
                 ]}
@@ -1061,7 +1061,7 @@ function OrderManagementContent({
                   styles.multiline,
                   {
                     color: colors.foreground,
-                    borderColor: colors.border,
+                    borderColor: colors.controlBorder,
                     backgroundColor: colors.background,
                   },
                 ]}
@@ -1075,7 +1075,7 @@ function OrderManagementContent({
               style={({ pressed }) => [
                 styles.optionalToggle,
                 {
-                  borderColor: colors.border,
+                  borderColor: colors.controlBorder,
                   backgroundColor: colors.background,
                   opacity: pressed ? 0.72 : 1,
                 },
@@ -1103,7 +1103,7 @@ function OrderManagementContent({
               styles.searchBox,
               {
                 backgroundColor: colors.background,
-                borderColor: colors.border,
+                borderColor: colors.controlBorder,
               },
             ]}
           >
@@ -1211,7 +1211,7 @@ function OrderManagementContent({
                             styles.quantityButton,
                             {
                               backgroundColor: colors.card,
-                              borderColor: colors.border,
+                              borderColor: colors.controlBorder,
                             },
                           ]}
                         >
@@ -1235,7 +1235,7 @@ function OrderManagementContent({
                             styles.quantityButton,
                             {
                               backgroundColor: colors.card,
-                              borderColor: colors.border,
+                              borderColor: colors.controlBorder,
                             },
                           ]}
                         >
@@ -1337,7 +1337,7 @@ function OrderManagementContent({
               style={({ pressed }) => [
                 styles.exportCsvButton,
                 {
-                  borderColor: colors.border,
+                  borderColor: colors.controlBorder,
                   backgroundColor: colors.background,
                   opacity: pressed ? 0.72 : 1,
                 },

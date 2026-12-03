@@ -230,6 +230,7 @@ export default function SignInScreen() {
                 <Pressable
                   accessibilityRole="button"
                   onPress={handleSubmit}
+                  testID="sign-in-submit"
                   disabled={submitDisabled}
                   style={[
                     authStyles.button,
@@ -259,6 +260,7 @@ export default function SignInScreen() {
                 accessibilityRole="button"
                 accessibilityLabel="المتابعة عبر فيسبوك"
                 onPress={() => void signInWithProvider("oauth_facebook")}
+                testID="sign-in-facebook"
                 accessibilityState={{ disabled: busy, busy: socialLoading === "facebook" }}
                 disabled={busy}
                 style={[
@@ -290,6 +292,7 @@ export default function SignInScreen() {
                 accessibilityRole="button"
                 accessibilityLabel="المتابعة عبر جوجل"
                 onPress={() => void signInWithProvider("oauth_google")}
+                testID="sign-in-google"
                 accessibilityState={{ disabled: busy, busy: socialLoading === "google" }}
                 disabled={busy}
                 style={[

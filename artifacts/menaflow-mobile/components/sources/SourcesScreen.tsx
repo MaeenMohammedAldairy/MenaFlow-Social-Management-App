@@ -75,7 +75,7 @@ import {
 } from "@/components/Ui";
 import { useColors } from "@/hooks/useColors";
 import { markSetupCompleted } from "@/lib/setup-reminders";
-import { useStudio } from "@/context/StudioContext";
+import { useStudioActions } from "@/context/StudioContext";
 import {
   router,
   useIsFocused,
@@ -247,7 +247,7 @@ function SourcesContent({
     "whatsappSyncStatus",
     userId ?? "local",
   ] as const;
-  const { refreshPosts } = useStudio();
+  const { refreshPosts } = useStudioActions();
   const { activeWorkspaceId, scopeReady } = useWorkspace();
   const {
     connect: requestedConnect,
