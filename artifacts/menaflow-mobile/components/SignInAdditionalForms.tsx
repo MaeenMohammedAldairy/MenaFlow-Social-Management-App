@@ -269,7 +269,7 @@ export function PasswordResetForm({
               styles.resendButton,
               {
                 backgroundColor: loading ? colors.disabled : colors.card,
-                borderColor: colors.border,
+                borderColor: colors.controlBorder,
                 opacity: !loading && pressed ? 0.75 : 1,
               },
             ]}

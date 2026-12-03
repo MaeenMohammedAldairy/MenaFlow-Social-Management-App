@@ -561,6 +561,7 @@ export default function SignUpScreen() {
               return (
                 <Pressable
                   accessibilityRole="button"
+                  testID="sign-up-verify-code"
                   onPress={verifyCode}
                   disabled={verifyDisabled}
                   style={[
@@ -855,6 +856,7 @@ export default function SignUpScreen() {
 
             <Pressable
               accessibilityRole="button"
+              testID="sign-up-complete-oauth"
               onPress={() => void completeOAuthSignUp()}
               disabled={!canCompleteOAuth}
               style={[
@@ -1081,6 +1083,7 @@ export default function SignUpScreen() {
 
             <Pressable
               accessibilityRole="button"
+              testID="sign-up-submit"
               onPress={startSignUp}
               disabled={!canCreate}
               style={[

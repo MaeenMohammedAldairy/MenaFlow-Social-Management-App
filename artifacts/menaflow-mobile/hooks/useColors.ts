@@ -5,8 +5,9 @@ import { useAppearanceMode } from '@/lib/appearance';
 /**
  * Returns the design tokens for the current color scheme.
  *
- * The returned object contains all color tokens for the active palette
- * plus scheme-independent values like `radius`.
+ * The returned object contains all color tokens for the active palette.
+ * Scheme-independent scales (typography, spacing, radius) live in
+ * `constants/design.ts`.
  *
  * Falls back to the light palette when no dark key is defined in
  * constants/colors.ts (the scaffold ships light-only by default).
@@ -19,5 +20,5 @@ export function useColors() {
   const appearanceMode = useAppearanceMode();
   const activeScheme = appearanceMode === 'system' ? scheme : appearanceMode;
   const palette = activeScheme === 'dark' ? colors.dark : colors.light;
-  return { ...palette, radius: colors.radius };
+  return { ...palette };
 }

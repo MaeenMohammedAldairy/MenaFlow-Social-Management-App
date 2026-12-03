@@ -332,6 +332,7 @@ export function WhatsAppPairingModal({
                 accessibilityRole="button"
                 disabled={busy}
                 onPress={() => onSubmit(true)}
+                testID="whatsapp-pairing-code-submit"
                 style={[
                   styles.pairingRefresh,
                   { opacity: busy ? 0.6 : 1 },
@@ -374,7 +375,7 @@ export function WhatsAppPairingModal({
                     styles.countryCodeButton,
                     {
                       backgroundColor: colors.background,
-                      borderColor: colors.border,
+                      borderColor: colors.controlBorder,
                     },
                   ]}
                 >
@@ -394,6 +395,7 @@ export function WhatsAppPairingModal({
                 </Pressable>
                 <CairoTextInput
                   accessibilityLabel="رقم هاتف واتساب"
+                  testID="whatsapp-phone-input"
                   placeholder="اكتب رقم الهاتف"
                   placeholderTextColor={colors.mutedForeground}
                   value={input.phoneNumber ?? ""}
@@ -411,7 +413,7 @@ export function WhatsAppPairingModal({
                     styles.phoneInput,
                     {
                       backgroundColor: colors.background,
-                      borderColor: colors.border,
+                      borderColor: colors.controlBorder,
                       color: colors.foreground,
                     },
                   ]}
@@ -459,7 +461,7 @@ export function WhatsAppPairingModal({
               style={[
                 styles.dialogButton,
                 {
-                  borderColor: colors.border,
+                  borderColor: colors.controlBorder,
                   backgroundColor: busy ? colors.disabled : "transparent",
                 },
               ]}
@@ -482,6 +484,7 @@ export function WhatsAppPairingModal({
                 accessibilityRole="button"
                 disabled={busy}
                 onPress={() => onSubmit(false)}
+                testID="whatsapp-pairing-submit"
                 style={[
                   styles.dialogButton,
                   {

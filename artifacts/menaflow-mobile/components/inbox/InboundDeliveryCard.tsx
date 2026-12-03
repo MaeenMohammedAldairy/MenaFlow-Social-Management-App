@@ -179,7 +179,7 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   factLabel: { fontSize: 13, textAlign: "right" },
-  factValue: { fontSize: 13, fontWeight: "700", textAlign: "left" },
+  factValue: { fontSize: 13, fontWeight: "700" },
   issues: { gap: 6 },
   issueRow: {
     flexDirection: "row",

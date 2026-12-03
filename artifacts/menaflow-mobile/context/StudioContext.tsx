@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   createPost,
   fetchApiResponse,
@@ -153,14 +153,16 @@ interface StudioState {
   autoPublishSettings: AutoPublishSettings;
 }
 
-interface StudioContextValue extends StudioState {
-  ready: boolean;
-  syncing: boolean;
-  syncError: string | null;
-  loadingMorePosts: boolean;
-  hasMorePosts: boolean;
-  storageError: string | null;
-  autoPublishSettings: AutoPublishSettings;
+/**
+ * The mutation surface, split from state (2026-12-03 UI/UX review, F11).
+ *
+ * Actions are exposed through a second context with a permanently stable
+ * identity: each method delegates to the latest closure via a ref, so callers
+ * always run fresh logic but a component that only needs actions (compose,
+ * sources) no longer re-renders on every post sync. `useStudio()` keeps its
+ * exact previous shape for state consumers.
+ */
+interface StudioActions {
   addPost: (post: Omit<Post, 'id' | 'createdAt'>) => Promise<void>;
   updatePost: (id: string, patch: Partial<Omit<Post, 'id' | 'createdAt'>>) => Promise<void>;
   updatePostStatus: (id: string, status: PostStatus) => Promise<void>;
@@ -170,6 +172,15 @@ interface StudioContextValue extends StudioState {
   updatePreference: (key: keyof Preferences, value: boolean) => void;
   refreshPosts: () => Promise<void>;
   loadMorePosts: () => Promise<void>;
+}
+
+interface StudioContextValue extends StudioState, StudioActions {
+  ready: boolean;
+  syncing: boolean;
+  syncError: string | null;
+  loadingMorePosts: boolean;
+  hasMorePosts: boolean;
+  storageError: string | null;
 }
 
 const defaults: StudioState = {
@@ -216,6 +227,7 @@ async function carryOverPreferences(
 }
 
 const StudioContext = createContext<StudioContextValue | null>(null);
+const StudioActionsContext = createContext<StudioActions | null>(null);
 
 export function StudioProvider({
   children,
@@ -584,16 +596,25 @@ export function StudioProvider({
     }
   };
 
-  const value: StudioContextValue = {
-    posts: state?.posts ?? [],
-    preferences: state?.preferences ?? defaults.preferences,
-    ready: state !== null && storageError === null,
-    syncing,
-    syncError,
-    loadingMorePosts,
-    hasMorePosts,
-    storageError,
-    autoPublishSettings: state?.autoPublishSettings ?? defaults.autoPublishSettings,
+  // Stable action identities: built once, delegating to the freshest closures
+  // recorded in actionsRef on every render. Behavior is identical to calling
+  // the inline actions directly; only the reference identity is stabilized.
+  const actionsRef = useRef<StudioActions | null>(null);
+  const actions = useMemo<StudioActions>(() => ({
+    refreshPosts: () => actionsRef.current!.refreshPosts(),
+    loadMorePosts: () => actionsRef.current!.loadMorePosts(),
+    addPost: (post) => actionsRef.current!.addPost(post),
+    updatePost: (id, patch) => actionsRef.current!.updatePost(id, patch),
+    updatePostStatus: (id, status) => actionsRef.current!.updatePostStatus(id, status),
+    publishPost: (id, channels, retryUncertain) =>
+      actionsRef.current!.publishPost(id, channels, retryUncertain),
+    updateAutoPublishSettings: (enabled, channels) =>
+      actionsRef.current!.updateAutoPublishSettings(enabled, channels),
+    deletePost: (id) => actionsRef.current!.deletePost(id),
+    updatePreference: (key, value) => actionsRef.current!.updatePreference(key, value),
+  }), []);
+
+  const latestActions: StudioActions = {
     refreshPosts: () =>
       syncWithServer({ includeSettings: true, showProgress: true }),
     loadMorePosts,
@@ -787,12 +808,40 @@ export function StudioProvider({
         preferences: { ...current.preferences, [key]: preference },
       })),
   };
+  actionsRef.current = latestActions;
 
-  return <StudioContext.Provider value={value}>{children}</StudioContext.Provider>;
+  const value: StudioContextValue = {
+    posts: state?.posts ?? [],
+    preferences: state?.preferences ?? defaults.preferences,
+    ready: state !== null && storageError === null,
+    syncing,
+    syncError,
+    loadingMorePosts,
+    hasMorePosts,
+    storageError,
+    autoPublishSettings: state?.autoPublishSettings ?? defaults.autoPublishSettings,
+    ...actions,
+  };
+
+  return (
+    <StudioActionsContext.Provider value={actions}>
+      <StudioContext.Provider value={value}>{children}</StudioContext.Provider>
+    </StudioActionsContext.Provider>
+  );
 }
 
 export function useStudio() {
   const context = useContext(StudioContext);
   if (!context) throw new Error('useStudio must be used inside StudioProvider');
+  return context;
+}
+
+/**
+ * Actions-only access. Prefer this in components that mutate studio data but
+ * never read posts/preferences: they skip re-renders caused by post syncs.
+ */
+export function useStudioActions(): StudioActions {
+  const context = useContext(StudioActionsContext);
+  if (!context) throw new Error('useStudioActions must be used inside StudioProvider');
   return context;
 }

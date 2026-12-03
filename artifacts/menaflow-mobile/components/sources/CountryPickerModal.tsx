@@ -100,7 +100,7 @@ export function CountryPickerModal({
               styles.countrySearchInput,
               {
                 backgroundColor: colors.background,
-                borderColor: colors.border,
+                borderColor: colors.controlBorder,
                 color: colors.foreground,
               },
             ]}
@@ -137,7 +137,7 @@ export function CountryPickerModal({
                   {!businessCountry ? <Text
                     style={[
                       styles.countryCallingCode,
-                      { color: colors.primary },
+                      { color: colors.accentForeground },
                     ]}
                   >
                     +{callingCode}
@@ -169,7 +169,7 @@ export function CountryPickerModal({
             onPress={onClose}
             style={[
               styles.dialogButton,
-              { borderColor: colors.border, marginTop: 4 },
+              { borderColor: colors.controlBorder, marginTop: 4 },
             ]}
           >
             <Text

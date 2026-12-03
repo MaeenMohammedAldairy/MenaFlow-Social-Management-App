@@ -327,8 +327,8 @@ function ChannelCard({
               },
             ]}
           >
-            <Icon name="link-2" size={14} color={colors.primary} />
-            <Text style={[styles.connectInlineLabel, { color: colors.primary }]}>
+            <Icon name="link-2" size={14} color={colors.accentForeground} />
+            <Text style={[styles.connectInlineLabel, { color: colors.accentForeground }]}>
               ربط الآن
             </Text>
           </Pressable>

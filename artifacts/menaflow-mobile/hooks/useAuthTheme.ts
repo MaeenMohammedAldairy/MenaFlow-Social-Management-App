@@ -24,6 +24,7 @@ export type AuthTheme = {
   accent: string;
   accentForeground: string;
   border: string;
+  controlBorder: string;
   inputSurface: string;
   link: string;
   subtitle: string;
@@ -52,6 +53,7 @@ const light: AuthTheme = {
   accent: colors.light.accent,
   accentForeground: colors.light.accentForeground,
   border: colors.light.border,
+  controlBorder: colors.light.controlBorder,
   inputSurface: colors.light.background,
   link: colors.light.primary,
   subtitle: colors.light.blue,
@@ -80,6 +82,7 @@ const dark: AuthTheme = {
   accent: colors.dark.accent,
   accentForeground: colors.dark.accentForeground,
   border: colors.dark.border,
+  controlBorder: colors.dark.controlBorder,
   // Slightly lighter than card so fields read clearly on dark surfaces.
   inputSurface: colors.dark.secondary,
   link: colors.dark.primary,

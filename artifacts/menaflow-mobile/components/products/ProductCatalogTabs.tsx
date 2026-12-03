@@ -1,6 +1,6 @@
-import React, { useRef, useState } from "react";
+import React, { useRef } from "react";
 import { Pressable, ScrollView, StyleSheet, View } from "react-native";
-import { Image } from "expo-image";
+import { AppImage } from "@/components/AppImage";
 import { useQueryClient } from "@tanstack/react-query";
 import { CairoText as Text } from "@/components/CairoTypography";
 import { useColors } from "@/hooks/useColors";
@@ -131,14 +131,13 @@ export function ProductMediaThumbnail({
   label: string;
   compact?: boolean;
 }) {
-  const colors = useColors();
   const queryClient = useQueryClient();
   const resolvedUri = mediaUrlForApp(uri);
-  const [failedUri, setFailedUri] = useState<string | null>(null);
   const refreshAttempts = useRef(new Map<string, number>());
 
+  // AppImage owns the failed state and fallback (2026-12-03 review, F8);
+  // this hook only refreshes the signed URLs behind the failed resource.
   const handleError = () => {
-    setFailedUri(resolvedUri);
     const resourceKey = signedMediaResourceKey(resolvedUri);
     if (!resourceKey) return;
     const lastAttempt = refreshAttempts.current.get(resourceKey) ?? 0;
@@ -153,39 +152,12 @@ export function ProductMediaThumbnail({
     });
   };
 
-  if (failedUri === resolvedUri) {
-    return (
-      <View
-        accessibilityLabel="تعذر تحميل الصورة"
-        style={[
-          compact ? styles.productHeadingThumb : styles.productMediaThumbnail,
-          styles.productVideoPlaceholder,
-          { backgroundColor: colors.secondary },
-        ]}
-      >
-        <Text
-          style={{
-            color: colors.mutedForeground,
-            fontSize: 12,
-            textAlign: "center",
-          }}
-        >
-          تعذر تحميل الصورة
-        </Text>
-      </View>
-    );
-  }
-
   return (
-    <Image
-      source={{ uri: resolvedUri }}
-      style={[
-        compact ? styles.productHeadingThumb : styles.productMediaThumbnail,
-        { backgroundColor: colors.muted },
-      ]}
-      contentFit="cover"
-      cachePolicy="disk"
-      accessibilityLabel={label}
+    <AppImage
+      uri={resolvedUri}
+      label={label}
+      style={compact ? styles.productHeadingThumb : styles.productMediaThumbnail}
+      fallbackText="تعذر تحميل الصورة"
       onError={handleError}
     />
   );
@@ -267,7 +239,11 @@ export function CatalogTabs({
             >
               <Text
                 style={{
-                  color: selected ? colors.primary : colors.mutedForeground,
+                  // accentForeground, not primary: 12px text on the accent
+                  // badge needs 4.5:1 (primary on accent is 4.26 in light).
+                  color: selected
+                    ? colors.accentForeground
+                    : colors.mutedForeground,
                   fontSize: 12,
                   fontWeight: "700",
                 }}
@@ -345,7 +321,10 @@ export function ExtractionFilterTabs({
                 >
                   <Text
                     style={{
-                      color: selected ? colors.primary : colors.mutedForeground,
+                      // accentForeground for AA on the accent badge (see above).
+                      color: selected
+                        ? colors.accentForeground
+                        : colors.mutedForeground,
                       fontSize: 12,
                       fontWeight: "700",
                     }}

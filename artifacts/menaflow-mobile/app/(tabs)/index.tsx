@@ -8,9 +8,9 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
-import { Image } from "expo-image";
 import { CairoText as Text } from "@/components/CairoTypography";
 import { Skeleton } from "@/components/Skeleton";
+import { AppImage } from "@/components/AppImage";
 import {
   LucideIcon as Icon,
   type LucideIconName,
@@ -93,29 +93,11 @@ function postThumbnailUrl(post: Post): string | null {
 }
 
 function ActivityMediaThumbnail({ uri }: { uri: string }) {
-  const colors = useColors();
-  const [failedUri, setFailedUri] = useState<string | null>(null);
-  const resolvedUri = mediaUrlForApp(uri);
-  if (failedUri === resolvedUri) {
-    return (
-      <View
-        style={[
-          styles.activityThumbnailFallback,
-          { backgroundColor: colors.secondary },
-        ]}
-      >
-        <Icon name="image" size={18} color={colors.mutedForeground} />
-      </View>
-    );
-  }
   return (
-    <Image
-      source={{ uri: resolvedUri }}
+    <AppImage
+      uri={mediaUrlForApp(uri)}
+      label="صورة مصغرة لوسائط النشاط"
       style={styles.activityThumbnail}
-      contentFit="cover"
-      cachePolicy="disk"
-      accessibilityLabel="صورة مصغرة لوسائط النشاط"
-      onError={() => setFailedUri(resolvedUri)}
     />
   );
 }
@@ -1766,13 +1748,6 @@ const styles = StyleSheet.create({
     height: 54,
     borderRadius: 13,
     overflow: "hidden",
-  },
-  activityThumbnailFallback: {
-    width: 54,
-    height: 54,
-    borderRadius: 13,
-    alignItems: "center",
-    justifyContent: "center",
   },
   activityCopy: { flex: 1, minWidth: 0, alignItems: "stretch", gap: 5 },
   activityTopline: {

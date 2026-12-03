@@ -46,7 +46,7 @@ export function Field({
           {
             color: colors.foreground,
             backgroundColor: colors.background,
-            borderColor: colors.border,
+            borderColor: colors.controlBorder,
             writingDirection,
           },
         ]}
@@ -84,7 +84,7 @@ export function ChoiceField({
               {
                 backgroundColor:
                   option.value === value ? colors.primary : colors.background,
-                borderColor: colors.border,
+                borderColor: colors.controlBorder,
               },
             ]}
           >
@@ -135,7 +135,7 @@ export function DropdownField({
           styles.dropdownButton,
           {
             backgroundColor: colors.background,
-            borderColor: colors.border,
+            borderColor: colors.controlBorder,
           },
         ]}
       >

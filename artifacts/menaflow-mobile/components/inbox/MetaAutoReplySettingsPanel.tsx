@@ -580,7 +580,7 @@ export function MetaAutoReplySettingsPanel({
                     {
                       color: colors.foreground,
                       backgroundColor: colors.background,
-                      borderColor: colors.border,
+                      borderColor: colors.controlBorder,
                     },
                   ]}
                 />
@@ -646,7 +646,9 @@ export function MetaAutoReplySettingsPanel({
                 style={[
                   styles.testSimulatorBlock,
                   {
-                    backgroundColor: colors.muted,
+                    // secondary, not muted: the block's mutedForeground hint
+                    // text is 4.39:1 on muted in light mode (below AA 4.5).
+                    backgroundColor: colors.secondary,
                     borderColor: colors.border,
                   },
                 ]}
@@ -741,7 +743,7 @@ export function MetaAutoReplySettingsPanel({
                         styles.presetChip,
                         {
                           backgroundColor: colors.card,
-                          borderColor: colors.border,
+                          borderColor: colors.controlBorder,
                           color: colors.foreground,
                         },
                       ]}
@@ -761,7 +763,7 @@ export function MetaAutoReplySettingsPanel({
                     {
                       backgroundColor: colors.background,
                       color: colors.foreground,
-                      borderColor: colors.border,
+                      borderColor: colors.controlBorder,
                     },
                   ]}
                   maxLength={1000}

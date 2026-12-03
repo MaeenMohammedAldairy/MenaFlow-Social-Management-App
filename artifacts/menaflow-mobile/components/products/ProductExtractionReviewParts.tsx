@@ -1,0 +1,1202 @@
+/**
+ * Extraction-review building blocks for the product catalog screen.
+ * Extracted verbatim from ProductCatalogScreen.tsx (2026-12-03 UI/UX review,
+ * batch 3); behavior unchanged. Styles live in product-catalog-styles.ts.
+ */
+import React, { useState } from "react";
+import { Pressable, ScrollView, View } from "react-native";
+import { Image } from "expo-image";
+import { CairoText as Text } from "@/components/CairoTypography";
+import { LucideIcon as Icon } from "@/components/LucideIcon";
+import { Skeleton } from "@/components/Skeleton";
+import { ActionButton, Panel } from "@/components/Ui";
+import { AppAlert as Alert } from "@/components/AppFeedback";
+import { useColors } from "@/hooks/useColors";
+import { styles } from "@/components/products/product-catalog-styles";
+import { ProductMediaThumbnail } from "@/components/products/ProductCatalogTabs";
+import {
+  formatArabicCurrency,
+  formatArabicDateTime,
+  formatArabicNumber,
+} from "@/lib/formatting";
+import {
+  productExtractionConfidenceReasons,
+  productExtractionEvidenceSpans,
+  type CatalogProduct,
+  type ProductChangeProposal,
+  type ProductExtractionReviewInputField,
+  type ProductExtractionSuggestion,
+} from "@/lib/product-catalog-api";
+import {
+  draftFromProduct,
+  type ProductDraft,
+} from "@/hooks/use-product-editor-workflow";
+import {
+  extractedProductDifferences,
+  productComparisonLabel,
+  productComparisonValue,
+} from "@/lib/product-comparison";
+import {
+  extractionReviewDecision,
+  productReviewSummary,
+} from "@/lib/product-review-editor-price";
+import { productReviewFieldSource } from "@/lib/product-review-field-source";
+import {
+  productExtractionFactLines,
+  productExtractionMediaNote,
+} from "@/lib/product-extraction-card-copy";
+
+/** One Arabic label for a status wherever it appears in the review flow. */
+const extractionStatusLabels: Record<string, string> = {
+  review: "تحتاج مراجعة",
+  draft_created: "أُنشئت مسودة",
+  possible_duplicate: "مطابقة محتملة",
+  update_proposed: "تحديث مقترح",
+  accepted_update: "تحديث معتمد",
+  rejected_update: "تحديث مرفوض",
+  superseded: "نسخة قديمة",
+  dismissed: "مستبعد",
+};
+
+export function extractionStatusLabel(
+  suggestion: ProductExtractionSuggestion,
+): string {
+  if (suggestion.classification === "not_product") {
+    return "لم يُصنف كمنتج — راجع الرسالة";
+  }
+  return extractionStatusLabels[suggestion.status] ?? "تحتاج مراجعة";
+}
+
+export function ExtractionFieldReview({
+  correct,
+  disabled,
+  correctLabel = "صحيح",
+  incorrectLabel = "خاطئ أو ناقص",
+  onSelect,
+}: {
+  correct: boolean | undefined;
+  disabled: boolean;
+  correctLabel?: string;
+  incorrectLabel?: string;
+  onSelect: (correct: boolean) => void;
+}) {
+  const colors = useColors();
+  return (
+    <View style={styles.fieldReview}>
+      {(
+        [
+          [true, correctLabel],
+          [false, incorrectLabel],
+        ] as const
+      ).map(([value, label]) => {
+        const selected = correct === value;
+        return (
+          <Pressable
+            key={label}
+            accessibilityRole="button"
+            accessibilityLabel={label}
+            accessibilityState={{ selected, disabled }}
+            disabled={disabled}
+            onPress={() => onSelect(value)}
+            style={[
+              styles.reviewChoice,
+              {
+                backgroundColor: selected ? colors.primary : colors.secondary,
+                borderColor: colors.controlBorder,
+              },
+            ]}
+          >
+            <Text
+              style={{
+                color: selected ? colors.primaryForeground : colors.foreground,
+                fontSize: 12,
+              }}
+            >
+              {label}
+            </Text>
+          </Pressable>
+        );
+      })}
+      <Text style={[styles.evidence, { color: colors.mutedForeground }]}>
+        {correct === undefined
+          ? "لم يراجع"
+          : correct
+            ? "تم تأكيده"
+            : "يحتاج تصحيحًا"}
+      </Text>
+    </View>
+  );
+}
+
+/** Marks the exact words the extraction relied on, instead of only quoting them. */
+export function EvidenceHighlightedText({
+  text,
+  sourceId,
+  spans,
+  numberOfLines,
+  style,
+}: {
+  text: string;
+  sourceId: string;
+  spans: Array<{ sourceId: string; start: number; end: number }>;
+  numberOfLines?: number;
+  style?: React.ComponentProps<typeof Text>["style"];
+}) {
+  const colors = useColors();
+  const pieces: React.ReactNode[] = [];
+  let cursor = 0;
+  const relevant = spans
+    .filter(
+      (span) =>
+        span.sourceId === sourceId &&
+        span.start >= 0 &&
+        span.end > span.start &&
+        span.start < text.length,
+    )
+    .sort((a, b) => a.start - b.start);
+  for (const span of relevant) {
+    const start = Math.max(cursor, Math.min(span.start, text.length));
+    const end = Math.max(start, Math.min(span.end, text.length));
+    if (start > cursor) {
+      pieces.push(<React.Fragment key={`plain-${cursor}`}>{text.slice(cursor, start)}</React.Fragment>);
+    }
+    if (end > start) {
+      pieces.push(
+        <Text
+          key={`span-${start}-${end}`}
+          accessibilityLabel={`الدليل: ${text.slice(start, end)}`}
+          style={{
+            backgroundColor: colors.accent,
+            color: colors.foreground,
+            fontWeight: "700",
+          }}
+        >
+          {text.slice(start, end)}
+        </Text>,
+      );
+      cursor = end;
+    }
+  }
+  if (cursor < text.length) {
+    pieces.push(<React.Fragment key={`plain-end`}>{text.slice(cursor)}</React.Fragment>);
+  }
+  return (
+    <Text numberOfLines={numberOfLines} style={style}>
+      {pieces.length ? pieces : text}
+    </Text>
+  );
+}
+
+export function editorDraftDiff(
+  product: CatalogProduct,
+  draft: ProductDraft,
+): Array<{ label: string; before: string; after: string }> {
+  const baseline = draftFromProduct(product);
+  const fields: Array<[keyof ProductDraft, string]> = [
+    ["name", "الاسم"],
+    ["sku", "رقم المنتج"],
+    ["description", "الوصف"],
+    ["price", "السعر"],
+    ["currency", "العملة"],
+    ["availability", "التوفر"],
+    ["status", "حالة السجل"],
+    ["stockOnHand", "الكمية المتاحة"],
+    ["lowStockThreshold", "حد التنبيه"],
+  ];
+  return fields
+    .filter(([key]) =>
+      Array.isArray(baseline[key]) && Array.isArray(draft[key])
+        ? JSON.stringify(baseline[key]) !== JSON.stringify(draft[key])
+        : baseline[key] !== draft[key],
+    )
+    .map(([key, label]) => ({
+      label,
+      before: formatProposalFieldValue(key, baseline[key]),
+      after: formatProposalFieldValue(key, draft[key]),
+    }));
+}
+
+function formatProposalFieldValue(field: keyof ProductDraft, value: unknown): string {
+  if (field === "availability") {
+    return (
+      {
+        unknown: "غير محدد",
+        in_stock: "متوفر",
+        out_of_stock: "غير متوفر",
+        preorder: "طلب مسبق",
+      }[String(value)] ?? formatProposalValue(value)
+    );
+  }
+  if (field === "status") {
+    return (
+      {
+        active: "مفعّل في الكتالوج",
+        draft: "مسودة",
+        archived: "مؤرشف",
+      }[String(value)] ?? formatProposalValue(value)
+    );
+  }
+  return formatProposalValue(value);
+}
+
+function formatProposalValue(value: unknown): string {
+  if (value === null || value === undefined || value === "") return "فارغ";
+  if (Array.isArray(value)) return value.join("، ") || "فارغ";
+  return String(value);
+}
+
+const proposalStatusLabels: Record<ProductChangeProposal["status"], string> = {
+  proposed: "بانتظار قرارك",
+  accepted: "معتمد",
+  rejected: "مرفوض",
+  expired: "انتهت صلاحيته",
+};
+
+export function ProductComparisonRow({ field, before, after, evidence }: {
+  field: string;
+  before: unknown;
+  after: unknown;
+  evidence?: string | null;
+}) {
+  const colors = useColors();
+  return (
+    <View style={styles.proposalDiffRow}>
+      <Text style={[styles.fieldLabel, { color: colors.foreground }]}>{productComparisonLabel(field)}</Text>
+      <Text style={[styles.evidence, { color: colors.mutedForeground }]}>
+        الحالي: {productComparisonValue(field, before)}
+      </Text>
+      <Text style={[styles.description, { color: colors.primary }]}>
+        المقترح: {productComparisonValue(field, after)}
+      </Text>
+      {evidence ? (
+        <Text style={[styles.evidence, { color: colors.mutedForeground }]}>الدليل: «{evidence}»</Text>
+      ) : null}
+    </View>
+  );
+}
+
+export function ChangeProposalList({
+  proposals,
+  loading,
+  error,
+  pending,
+  bulkProgress,
+  onDecide,
+  onAcceptAll,
+  onRetry,
+}: {
+  proposals: ProductChangeProposal[];
+  loading: boolean;
+  error: string | null;
+  pending: boolean;
+  bulkProgress: { done: number; total: number } | null;
+  onDecide: (proposalId: string, decision: "accepted" | "rejected") => void;
+  onAcceptAll: (proposalIds: string[]) => void;
+  onRetry: () => void;
+}) {
+  const colors = useColors();
+  const pendingProposalIds = proposals
+    .filter((proposal) => proposal.status === "proposed")
+    .map((proposal) => proposal.id);
+  if (loading) {
+    return (
+      <View accessibilityRole="progressbar" style={styles.reviewSkeleton}>
+        <Skeleton width="100%" height={18} />
+        <Skeleton width="80%" height={54} />
+      </View>
+    );
+  }
+  if (error) {
+    return (
+      <View style={styles.inventoryHistory}>
+        <Text accessibilityRole="alert" style={[styles.helper, { color: colors.destructive }]}>
+          {error}
+        </Text>
+        <ActionButton label="إعادة المحاولة" icon="refresh-cw" secondary onPress={onRetry} />
+      </View>
+    );
+  }
+  if (!proposals.length) {
+    return (
+      <Text style={[styles.helper, { color: colors.mutedForeground }]}>
+        لا توجد مقترحات تحديث لمنتجاتك. عند ورود بيانات جديدة لمنتج مطابق، ستظهر هنا لتقرر اعتمادها أو رفضها.
+      </Text>
+    );
+  }
+  return (
+    <>
+      {pendingProposalIds.length >= 2 ? (
+        <ActionButton
+          label={
+            bulkProgress
+              ? `جارٍ اعتماد ${formatArabicNumber(bulkProgress.done)} من ${formatArabicNumber(bulkProgress.total)}…`
+              : `اعتماد جميع التحديثات (${formatArabicNumber(pendingProposalIds.length)})`
+          }
+          icon="check"
+          compact
+          disabled={pending}
+          onPress={() => onAcceptAll(pendingProposalIds)}
+        />
+      ) : null}
+      {[...proposals].sort((a, b) => Number(b.status === "proposed") - Number(a.status === "proposed")).map((proposal) => (
+        <Panel key={proposal.id} style={styles.extractionCard}>
+          <View style={styles.productHeading}>
+            <Text style={[styles.productName, { color: colors.foreground }]}>
+              {proposal.product?.name ?? "منتج محذوف"}
+            </Text>
+            <Text
+              style={[
+                styles.badge,
+                {
+                  color:
+                    proposal.status === "proposed"
+                      ? colors.primary
+                      : colors.mutedForeground,
+                  backgroundColor: colors.secondary,
+                },
+              ]}
+            >
+              {proposalStatusLabels[proposal.status]}
+            </Text>
+          </View>
+          <Text style={[styles.evidence, { color: colors.mutedForeground }]}>
+            {formatArabicDateTime(proposal.createdAt) ?? "وقت غير محدد"}
+            {proposal.decidedAt
+              ? ` · بُتّ فيه ${formatArabicDateTime(proposal.decidedAt) ?? ""}`
+              : ""}
+          </Text>
+          {Object.entries(proposal.diff).map(([field, change]) => (
+            <ProductComparisonRow key={field} field={field} before={change.before} after={change.after} evidence={change.evidence} />
+          ))}
+          {proposal.status === "proposed" ? (
+            <View style={styles.proposalActions}>
+              <ActionButton
+                label="اعتماد التحديث"
+                icon="check"
+                disabled={pending}
+                onPress={() => Alert.alert(
+                  "اعتماد تحديث المنتج؟",
+                  "ستُطبّق القيم المقترحة على المنتج الحالي. هذا الإجراء لا ينشر المنتج على القنوات.",
+                  [
+                    { text: "إلغاء", style: "cancel" },
+                    { text: "اعتماد التحديث", onPress: () => onDecide(proposal.id, "accepted") },
+                  ],
+                )}
+              />
+              <ActionButton
+                label="رفض التحديث"
+                icon="x"
+                secondary
+                disabled={pending}
+                onPress={() => onDecide(proposal.id, "rejected")}
+              />
+            </View>
+          ) : null}
+        </Panel>
+      ))}
+    </>
+  );
+}
+
+export function ProductRefreshNotice({ fetching, onRetry }: { fetching: boolean; onRetry: () => void }) {
+  const colors = useColors();
+  return (
+    <Panel style={styles.section}>
+      <Text accessibilityRole="alert" style={[styles.helper, { color: colors.warning }]}>
+        تعذّر التحديث. تُعرض آخر بيانات تم تحميلها.
+      </Text>
+      <ActionButton label={fetching ? "جارٍ التحديث…" : "إعادة المحاولة"} icon="refresh-cw"
+        secondary compact disabled={fetching} onPress={onRetry} />
+    </Panel>
+  );
+}
+
+export function ProductBulkApproveBar({
+  count,
+  pending,
+  progress,
+  onApprove,
+}: {
+  count: number;
+  pending: boolean;
+  progress: { done: number; total: number } | null;
+  onApprove: () => void;
+}) {
+  const colors = useColors();
+  return (
+    <Panel
+      style={[
+        styles.bulkApproveBar,
+        { backgroundColor: colors.accent, borderColor: colors.primary },
+      ]}
+    >
+      <View style={styles.bulkApproveIcon}>
+        <Icon name="check-circle" size={19} color={colors.primary} />
+      </View>
+      <View style={styles.bulkApproveCopy}>
+        <Text
+          accessibilityRole="status"
+          style={[styles.bulkApproveTitle, { color: colors.foreground }]}
+        >
+          {pending && progress
+            ? `جارٍ اعتماد ${formatArabicNumber(progress.done)} من ${formatArabicNumber(progress.total)}…`
+            : `${formatArabicNumber(count)} جاهزة للاعتماد`}
+        </Text>
+        <Text style={[styles.helper, { color: colors.mutedForeground }]}>
+          اسم وسعر موثّق وعملة وتوفر وصور مكتملة، وليست مكررة.
+        </Text>
+      </View>
+      <ActionButton
+        label={pending ? "جارٍ الاعتماد…" : "اعتماد الكل"}
+        icon="check"
+        compact
+        disabled={pending}
+        onPress={onApprove}
+      />
+    </Panel>
+  );
+}
+
+export function ProductReviewSummaryCard({ suggestion, expanded, selected, showStatus = true, onToggleSelected, onToggleDetails }: {
+  suggestion: ProductExtractionSuggestion;
+  expanded: boolean;
+  selected: boolean;
+  showStatus?: boolean;
+  onToggleSelected?: () => void;
+  onToggleDetails: () => void;
+}) {
+  const colors = useColors();
+  const { price, currency } = suggestion.extractedData;
+  const summary = productReviewSummary(suggestion, formatArabicCurrency(price, currency?.trim() || null));
+  const allMedia = suggestion.sources.flatMap((source) => source.mediaPreviews);
+  const uniqueMediaCount = new Set(allMedia.map((media) => media.id)).size;
+  const thumbnail = suggestion.classification === "product"
+    ? allMedia.find((media) => media.mediaType === "image")
+    : undefined;
+  const group = suggestion.sources.find((source) => source.groupName)?.groupName;
+  const mediaCountLabel =
+    suggestion.classification === "product" && uniqueMediaCount > 1
+      ? `${formatArabicNumber(uniqueMediaCount)} صور`
+      : null;
+  const headerMeta = [
+    showStatus ? extractionStatusLabel(suggestion) : null,
+    group,
+    mediaCountLabel,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  return (
+    <Panel style={styles.extractionCard}>
+      <View style={styles.productHeading}>
+        {thumbnail ? <ProductMediaThumbnail uri={thumbnail.url} label="صورة من الرسائل المصدر" compact /> : null}
+        <View style={styles.productHeadingCopy}>
+          <Text
+            numberOfLines={2}
+            style={[styles.productName, { color: colors.foreground }]}
+          >
+            {summary.title}
+          </Text>
+          {headerMeta ? (
+            <Text
+              numberOfLines={1}
+              style={[styles.helper, { color: colors.mutedForeground }]}
+            >
+              {headerMeta}
+            </Text>
+          ) : null}
+        </View>
+        {onToggleSelected ? (
+          <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: selected }}
+            accessibilityLabel={`تحديد ${summary.title}`} style={styles.reviewSummarySelect} onPress={onToggleSelected}>
+            <View style={[styles.checkbox, { borderColor: selected ? colors.primary : colors.mutedForeground, backgroundColor: selected ? colors.primary : "transparent" }]}>
+              {selected ? <Icon name="check" size={13} color={colors.primaryForeground} /> : null}
+            </View>
+          </Pressable>
+        ) : null}
+      </View>
+      {summary.price ? <Text style={[styles.description, { color: colors.foreground }]}>{summary.price}</Text> : null}
+      {summary.decision ? <Text style={[styles.helper, { color: colors.mutedForeground }]}>يحتاج قرارك: {summary.decision}</Text> : null}
+      <Pressable accessibilityRole="button" accessibilityState={{ expanded }}
+        accessibilityLabel={`${expanded ? "إخفاء تفاصيل" : summary.action} — ${summary.title}`}
+        style={styles.disclosureAction} onPress={onToggleDetails}>
+        <Text style={[styles.link, { color: colors.primary }]}>{expanded ? "إخفاء التفاصيل" : summary.action}</Text>
+        <Icon name={expanded ? "chevron-up" : "chevron-down"} size={16} color={colors.primary} />
+      </Pressable>
+    </Panel>
+  );
+}
+
+export function ProductExtractionCard({
+  suggestion,
+  product,
+  actionPending,
+  selected,
+  onToggleSelected,
+  onCollapse,
+  onQuickApprove,
+  onCreateDraft,
+  onSelectPriceOption,
+  onDismiss,
+  onProposeUpdate,
+  onReprocess,
+  onReview,
+  onEditProduct,
+}: {
+  suggestion: ProductExtractionSuggestion;
+  product: CatalogProduct | null;
+  actionPending: boolean;
+  selected: boolean;
+  onToggleSelected?: () => void;
+  onCollapse?: () => void;
+  onQuickApprove?: (publishAfter: boolean) => void;
+  onCreateDraft: () => void;
+  onSelectPriceOption?: (price: string) => void;
+  onDismiss: () => void;
+  onProposeUpdate: (productId?: string) => void;
+  onReprocess: () => void;
+  onReview: (field: ProductExtractionReviewInputField, correct: boolean) => void;
+  onEditProduct: (product: CatalogProduct) => void;
+}) {
+  const colors = useColors();
+  const [openEvidenceField, setOpenEvidenceField] = useState<ProductExtractionReviewInputField | null>(null);
+  const [detailsOpen, setDetailsOpen] = useState(
+    suggestion.classification === "not_product",
+  );
+  const [factsExpanded, setFactsExpanded] = useState(false);
+  const [expandedSourceIds, setExpandedSourceIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const extractedAvailabilityLabel =
+    suggestion.extractedData.availability === "in_stock"
+      ? "متوفر"
+      : suggestion.extractedData.availability === "out_of_stock"
+        ? "غير متوفر"
+        : suggestion.extractedData.availability === "preorder"
+          ? "طلب مسبق"
+          : null;
+  const formattedPrice = formatArabicCurrency(
+    suggestion.extractedData.price,
+    suggestion.extractedData.currency,
+  );
+  const fields: Array<
+    [string, string, ProductExtractionReviewInputField | null]
+  > = [
+    ["الاسم", suggestion.extractedData.name ?? "غير مستخرج", "name"],
+    [
+      "الوصف",
+      suggestion.extractedData.description ?? "غير مستخرج",
+      "description",
+    ],
+    ["السعر", formattedPrice ?? "غير مستخرج", "price"],
+    ["التوفر", extractedAvailabilityLabel ?? "غير مستخرج", "availability"],
+    ["رقم المنتج", suggestion.extractedData.sku ?? "غير مستخرج", "sku"],
+  ];
+  const senderLabel =
+    suggestion.senderRole === "merchant"
+      ? "رسالة من التاجر"
+      : suggestion.senderRole === "customer"
+        ? "إشارة من عميل"
+        : null;
+  const reviewDecision = suggestion.classification === "product" &&
+    (suggestion.status === "review" || suggestion.status === "possible_duplicate")
+    ? extractionReviewDecision(suggestion)
+    : null;
+  const statusLabel = extractionStatusLabel(suggestion);
+  const evidenceSpans = productExtractionEvidenceSpans(suggestion);
+  const confidenceReasons = productExtractionConfidenceReasons(suggestion);
+  const mediaNote = productExtractionMediaNote(suggestion);
+  const factLines = productExtractionFactLines(suggestion.extractedData);
+  const visibleFactLines = factsExpanded ? factLines : factLines.slice(0, 4);
+  const priceOptions = (
+    suggestion.extractedData as {
+      priceOptions?: Array<{
+        price: string;
+        raw: string;
+        currencyEvidence?: string | null;
+        context: string;
+      }>;
+    }
+  ).priceOptions;
+  const seenMediaIds = new Set<string>();
+  const combinedMedia = suggestion.sources
+    .flatMap((source) => source.mediaPreviews)
+    .filter((media) => {
+      if (seenMediaIds.has(media.id)) return false;
+      seenMediaIds.add(media.id);
+      return true;
+    });
+  const textSources = suggestion.sources.filter(
+    (source) => source.text.trim().length > 0,
+  );
+  const primaryGroupName = suggestion.sources.find((s) => s.groupName)?.groupName ?? null;
+  const headerMeta = [
+    senderLabel,
+    primaryGroupName,
+    combinedMedia.length > 0 ? `${formatArabicNumber(combinedMedia.length)} صور` : null,
+    suggestion.version > 1 ? `النسخة ${formatArabicNumber(suggestion.version)}` : null,
+  ].filter(Boolean).join(" · ");
+  const conciseAlert =
+    reviewDecision ??
+    (suggestion.missingFieldMessages?.length
+      ? `يحتاج استكمال: ${suggestion.missingFieldMessages.join(" · ")}`
+      : null) ??
+    mediaNote;
+
+  return (
+    <Panel style={styles.extractionCard}>
+      {/* Zone 1: Clean Header & Media First */}
+      <View style={styles.productHeading}>
+        {onToggleSelected ? (
+          <Pressable
+            accessibilityRole="checkbox"
+            accessibilityLabel={`تحديد اقتراح ${suggestion.extractedData.name ?? "بدون اسم"}`}
+            accessibilityState={{ checked: selected }}
+            hitSlop={8}
+            onPress={onToggleSelected}
+            style={styles.cardSelect}
+          >
+            <Icon
+              name={selected ? "check-circle" : "plus"}
+              size={20}
+              color={selected ? colors.primary : colors.mutedForeground}
+            />
+          </Pressable>
+        ) : null}
+        <View style={styles.productHeadingCopy}>
+          <Text style={[styles.productName, { color: colors.foreground }]}>
+            {suggestion.classification === "not_product"
+              ? "لم يُستخرج منتج من الرسالة"
+              : (suggestion.extractedData.name ?? "اقتراح بدون اسم واضح")}
+          </Text>
+          {headerMeta ? (
+            <Text style={[styles.helper, { color: colors.mutedForeground }]}>
+              {headerMeta}
+            </Text>
+          ) : null}
+        </View>
+        <Text
+          style={[
+            styles.badge,
+            {
+              color:
+                suggestion.status === "possible_duplicate"
+                  ? colors.destructive
+                  : colors.primary,
+              backgroundColor: colors.secondary,
+            },
+          ]}
+        >
+          {statusLabel}
+        </Text>
+        {onCollapse ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="إخفاء تفاصيل الاقتراح"
+            hitSlop={10}
+            onPress={onCollapse}
+            style={styles.reviewSummarySelect}
+          >
+            <Icon name="chevron-up" size={18} color={colors.mutedForeground} />
+          </Pressable>
+        ) : null}
+      </View>
+
+      {combinedMedia.length > 0 ? (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.galleryScrollContent}
+          accessibilityLabel={`وسائط العرض، ${combinedMedia.length} عنصر`}
+        >
+          {combinedMedia.map((media) =>
+            media.mediaType === "image" ? (
+              <ProductMediaThumbnail
+                key={media.id}
+                uri={media.url}
+                label="معاينة وسيط الرسالة"
+              />
+            ) : (
+              <View
+                key={media.id}
+                style={[
+                  styles.productMediaThumbnail,
+                  styles.productVideoPlaceholder,
+                  { backgroundColor: colors.accent },
+                ]}
+              >
+                <Icon name="play" size={22} color={colors.primary} />
+              </View>
+            ),
+          )}
+        </ScrollView>
+      ) : null}
+
+      {conciseAlert ? (
+        <View
+          style={[
+            styles.calloutBanner,
+            { backgroundColor: colors.accent, borderColor: colors.border },
+          ]}
+        >
+          <Icon name="info" size={15} color={colors.warning} />
+          <Text style={[styles.compactBannerText, { color: colors.foreground }]}>
+            {conciseAlert}
+          </Text>
+        </View>
+      ) : null}
+
+      {/* Zone 2: Clean Product Summary (No Debug/Rating Noise) */}
+      {suggestion.classification === "product" ? (
+        <View
+          style={[
+            styles.cardSummaryBox,
+            { backgroundColor: colors.secondary, borderColor: colors.border },
+          ]}
+        >
+          <View style={styles.cardSummaryRow}>
+            <Text style={[styles.cardSummaryLabel, { color: colors.mutedForeground }]}>
+              السعر
+            </Text>
+            <Text style={[styles.cardSummaryValue, { color: colors.foreground }]}>
+              {formattedPrice
+                ? `${formattedPrice}${suggestion.extractedData.currency?.trim() ? "" : " (العملة غير محددة)"}`
+                : "غير مستخرج"}
+            </Text>
+          </View>
+          {extractedAvailabilityLabel ? (
+            <View style={styles.cardSummaryRow}>
+              <Text style={[styles.cardSummaryLabel, { color: colors.mutedForeground }]}>
+                التوفر
+              </Text>
+              <Text style={[styles.cardSummaryValue, { color: colors.foreground }]}>
+                {extractedAvailabilityLabel}
+              </Text>
+            </View>
+          ) : null}
+          {suggestion.extractedData.sku ? (
+            <View style={styles.cardSummaryRow}>
+              <Text style={[styles.cardSummaryLabel, { color: colors.mutedForeground }]}>
+                الرمز
+              </Text>
+              <Text style={[styles.cardSummaryValue, { color: colors.foreground }]}>
+                {suggestion.extractedData.sku}
+              </Text>
+            </View>
+          ) : null}
+          {suggestion.extractedData.description ? (
+            <View style={styles.cardDescriptionBlock}>
+              <Text
+                numberOfLines={4}
+                style={[styles.description, { color: colors.foreground }]}
+              >
+                {suggestion.extractedData.description}
+              </Text>
+            </View>
+          ) : null}
+        </View>
+      ) : null}
+
+      {suggestion.classification === "product" &&
+      priceOptions &&
+      priceOptions.length > 1 &&
+      onSelectPriceOption &&
+      (suggestion.status === "review" ||
+        suggestion.status === "possible_duplicate") ? (
+        <View
+          style={[
+            styles.priceOptionsBox,
+            { backgroundColor: colors.accent, borderColor: colors.border },
+          ]}
+          accessibilityLabel="الأسعار المذكورة في الرسالة"
+        >
+          <Text style={[styles.helper, { color: colors.warning, fontWeight: "700" }]}>
+            ذُكر أكثر من سعر — اختر السعر المعتمد:
+          </Text>
+          {priceOptions.map((option) => {
+            const formattedOptionPrice = Number.isFinite(Number(option.price))
+              ? formatArabicNumber(Number(option.price))
+              : option.price;
+            return (
+              <Pressable
+                key={`${option.price}-${option.raw}`}
+                accessibilityRole="button"
+                accessibilityLabel={`اختيار السعر ${formattedOptionPrice}`}
+                disabled={actionPending}
+                onPress={() => onSelectPriceOption(option.price)}
+                style={[
+                  styles.priceOptionRow,
+                  { backgroundColor: colors.card, borderColor: colors.border },
+                  actionPending ? { opacity: 0.5 } : null,
+                ]}
+              >
+                <View style={styles.priceOptionCopy}>
+                  <Text style={[styles.priceOptionAmount, { color: colors.foreground }]}>
+                    {formattedOptionPrice}
+                    {suggestion.extractedData.currency ? ` ${suggestion.extractedData.currency}` : ""}
+                  </Text>
+                  {option.context ? (
+                    <Text
+                      numberOfLines={2}
+                      style={[styles.evidence, { color: colors.mutedForeground }]}
+                    >
+                      {option.context}
+                    </Text>
+                  ) : null}
+                </View>
+                <View style={[styles.priceOptionBadge, { backgroundColor: colors.primary }]}>
+                  <Text style={[styles.priceOptionBadgeText, { color: colors.primaryForeground }]}>
+                    اختيار
+                  </Text>
+                </View>
+              </Pressable>
+            );
+          })}
+        </View>
+      ) : null}
+
+      {factLines.length ? (
+        <View
+          style={styles.confidenceReasons}
+          accessibilityLabel="حقائق مذكورة في الرسالة"
+        >
+          {visibleFactLines.map((line) => (
+            <Text
+              key={line.key}
+              style={[
+                styles.evidence,
+                {
+                  color: line.verified
+                    ? colors.mutedForeground
+                    : colors.warning,
+                },
+              ]}
+            >
+              • {line.text}
+            </Text>
+          ))}
+          {factLines.length > 4 ? (
+            <Pressable
+              accessibilityRole="button"
+              hitSlop={8}
+              onPress={() => setFactsExpanded((open) => !open)}
+            >
+              <Text style={[styles.sourceMessageToggle, { color: colors.primary }]}>
+                {factsExpanded
+                  ? "عرض أقل"
+                  : `عرض جميع التفاصيل (${formatArabicNumber(factLines.length)})`}
+              </Text>
+            </Pressable>
+          ) : null}
+        </View>
+      ) : null}
+
+      {suggestion.status === "possible_duplicate" ? (
+        <View style={[styles.sourceMessage, { borderTopColor: colors.border }]}>
+          <Text style={[styles.description, { color: colors.warning }]}>
+            منتج مشابه موجود في الكتالوج:
+          </Text>
+          {suggestion.possibleDuplicateProducts?.length ? (
+            suggestion.possibleDuplicateProducts.map((duplicate) => {
+              const differences = extractedProductDifferences(duplicate, suggestion.extractedData);
+              return (
+                <View key={duplicate.id} style={[styles.matchComparison, { borderColor: colors.border }]}>
+                  <Text style={[styles.productName, { color: colors.foreground }]}>{duplicate.name}</Text>
+                  {differences.length ? differences.map(({ field, before, after }) => (
+                    <ProductComparisonRow key={field} field={field} before={before} after={after} />
+                  )) : (
+                    <Text style={[styles.helper, { color: colors.mutedForeground }]}>
+                      لا توجد فروق في الحقول المتاحة للمقارنة.
+                    </Text>
+                  )}
+                  <ActionButton label="تحديث هذا المنتج" icon="refresh-cw" secondary compact
+                    disabled={actionPending} onPress={() => onProposeUpdate(duplicate.id)} />
+                </View>
+              );
+            })
+          ) : (
+            <Text style={[styles.evidence, { color: colors.mutedForeground }]}>
+              راجع قائمة المنتجات قبل إنشاء منتج جديد.
+            </Text>
+          )}
+        </View>
+      ) : null}
+
+      {/* Zone 3: Clear Primary CTA + Compact Secondary Row */}
+      {product ? (
+        <ActionButton
+          label="مراجعة مسودة المنتج"
+          icon="edit-3"
+          onPress={() => onEditProduct(product)}
+        />
+      ) : suggestion.status === "draft_created" ? (
+        <Text style={[styles.helper, { color: colors.primary }]}>
+          أُنشئت مسودة المنتج وستظهر في قائمة المنتجات.
+        </Text>
+      ) : null}
+
+      {suggestion.classification === "product" &&
+      (suggestion.status === "review" ||
+        suggestion.status === "possible_duplicate") ? (
+        onQuickApprove ? (
+          <View style={styles.section}>
+            <ActionButton
+              label="اعتماد سريع في الكتالوج"
+              icon="check"
+              disabled={actionPending}
+              onPress={() => onQuickApprove(false)}
+            />
+            <View style={styles.secondaryActionsRow}>
+              <ActionButton
+                label="اعتماد ونشر"
+                icon="send"
+                secondary
+                compact
+                disabled={actionPending}
+                onPress={() => onQuickApprove(true)}
+              />
+              <ActionButton
+                label="تعديل كمسودة"
+                icon="edit-3"
+                secondary
+                compact
+                disabled={actionPending}
+                onPress={onCreateDraft}
+              />
+            </View>
+          </View>
+        ) : (
+          <ActionButton
+            label={
+              suggestion.status === "possible_duplicate"
+                ? "إنشاء مسودة لمنتج مختلف"
+                : suggestion.extractedData.name?.trim()
+                  ? suggestion.extractedData.price &&
+                    !suggestion.extractedData.currency?.trim()
+                    ? "مراجعة العملة وحفظ المسودة"
+                    : "حفظ كمسودة"
+                  : "إكمال بيانات المنتج"
+            }
+            icon="file-plus"
+            secondary={suggestion.status === "possible_duplicate"}
+            disabled={actionPending}
+            onPress={onCreateDraft}
+          />
+        )
+      ) : null}
+
+      {suggestion.matchedProductId &&
+      !suggestion.possibleDuplicateProducts?.some((item) => item.id === suggestion.matchedProductId) &&
+      suggestion.classification === "product" &&
+      suggestion.status !== "accepted_update" ? (
+        <ActionButton
+          label="اقتراح تحديث المنتج المطابق"
+          icon="refresh-cw"
+          secondary
+          compact
+          disabled={actionPending}
+          onPress={() => onProposeUpdate(suggestion.matchedProductId ?? undefined)}
+        />
+      ) : null}
+
+      {suggestion.status !== "draft_created" ? (
+        <View style={styles.secondaryActionsRow}>
+          {suggestion.classification === "product" ? (
+            <View style={styles.secondaryActionSlot}>
+              <ActionButton
+                label="إعادة تحليل"
+                icon="refresh-cw"
+                secondary
+                compact
+                disabled={actionPending}
+                onPress={onReprocess}
+              />
+            </View>
+          ) : null}
+          <View style={styles.secondaryActionSlot}>
+            <ActionButton
+              label="استبعاد"
+              icon="x"
+              secondary
+              compact
+              disabled={actionPending}
+              onPress={onDismiss}
+            />
+          </View>
+        </View>
+      ) : null}
+
+      {/* Zone 4: Progressive Disclosure — Original Message & Accuracy Feedback */}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded: detailsOpen }}
+        onPress={() => setDetailsOpen((open) => !open)}
+        style={[styles.detailsDrawerToggle, { borderTopColor: colors.border }]}
+      >
+        <Text style={[styles.link, { color: colors.mutedForeground }]}>
+          {detailsOpen ? "إخفاء الرسالة الأصلية وتقييم الدقة" : "عرض الرسالة الأصلية وتقييم الدقة"}
+        </Text>
+        <Icon
+          name={detailsOpen ? "chevron-up" : "chevron-down"}
+          size={16}
+          color={colors.mutedForeground}
+        />
+      </Pressable>
+
+      {detailsOpen ? (
+        <View style={styles.detailsDrawerBody}>
+          {textSources.map((source) => {
+            const expanded = expandedSourceIds.has(source.id);
+            const canExpand = source.text.length > 240;
+            return (
+              <View
+                key={source.id}
+                style={[styles.sourceMessage, { borderTopColor: colors.border }]}
+              >
+                <Text style={[styles.evidence, { color: colors.mutedForeground }]}>
+                  {source.groupName ?? "مجموعة"}
+                  {source.senderName ? ` · ${source.senderName}` : ""}
+                </Text>
+                <EvidenceHighlightedText
+                  text={source.text}
+                  sourceId={source.id}
+                  spans={evidenceSpans}
+                  numberOfLines={expanded ? undefined : 5}
+                  style={[styles.description, { color: colors.foreground }]}
+                />
+                {canExpand ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityState={{ expanded }}
+                    hitSlop={10}
+                    onPress={() =>
+                      setExpandedSourceIds((current) => {
+                        const next = new Set(current);
+                        if (next.has(source.id)) next.delete(source.id);
+                        else next.add(source.id);
+                        return next;
+                      })
+                    }
+                  >
+                    <Text
+                      style={[
+                        styles.sourceMessageToggle,
+                        { color: colors.primary },
+                      ]}
+                    >
+                      {expanded ? "عرض أقل" : "عرض النص الكامل"}
+                    </Text>
+                  </Pressable>
+                ) : null}
+              </View>
+            );
+          })}
+
+          {suggestion.classification === "product" &&
+          suggestion.extractedData.aliases.length ? (
+            <Text style={[styles.evidence, { color: colors.mutedForeground }]}>
+              أسماء بديلة: {suggestion.extractedData.aliases.join("، ")}
+            </Text>
+          ) : null}
+
+          {confidenceReasons.length ? (
+            <View style={styles.confidenceReasons}>
+              {confidenceReasons.map((reason) => (
+                <Text
+                  key={reason}
+                  style={[styles.evidence, { color: colors.mutedForeground }]}
+                >
+                  • {reason}
+                </Text>
+              ))}
+            </View>
+          ) : null}
+
+          {suggestion.classification === "product"
+            ? fields.map(([label, value, key]) => {
+                const source = key ? productReviewFieldSource(
+                  suggestion.sources,
+                  suggestion.evidence[key],
+                  suggestion.extractedData.evidence_spans?.[key],
+                ) : null;
+                return (
+                  <View key={label} style={styles.extractionField}>
+                    <Text style={[styles.evidence, { color: colors.foreground }]}>
+                      {label}: {value}
+                    </Text>
+                    {key && suggestion.evidence[key] ? (
+                      <Text
+                        style={[styles.evidence, { color: colors.mutedForeground }]}
+                      >
+                        الدليل: «{suggestion.evidence[key]}»
+                      </Text>
+                    ) : null}
+                    {key && source ? (
+                      <>
+                        <Pressable accessibilityRole="button" accessibilityState={{ expanded: openEvidenceField === key }}
+                          onPress={() => setOpenEvidenceField(openEvidenceField === key ? null : key)} style={styles.evidenceSourceAction}>
+                          <Text style={[styles.sourceMessageToggle, { color: colors.primary }]}>
+                            {openEvidenceField === key ? "إخفاء الموضع" : `موضع ${label} في الرسالة`}
+                          </Text>
+                        </Pressable>
+                        {openEvidenceField === key ? (
+                          <View style={[styles.sourceMessage, { borderTopColor: colors.border }]}>
+                            <EvidenceHighlightedText text={source.text} sourceId={source.id} spans={evidenceSpans}
+                              style={[styles.description, { color: colors.foreground }]} />
+                          </View>
+                        ) : null}
+                      </>
+                    ) : null}
+                    {key ? (
+                      <ExtractionFieldReview
+                        correct={suggestion.fieldReview[key]}
+                        disabled={actionPending}
+                        onSelect={(correct) => onReview(key, correct)}
+                      />
+                    ) : null}
+                  </View>
+                );
+              })
+            : null}
+
+          <View style={styles.extractionField}>
+            <Text style={[styles.evidence, { color: colors.foreground }]}>
+              التصنيف: {suggestion.classification === "product" ? "منتج" : "ليس منتجًا"}
+            </Text>
+            <ExtractionFieldReview
+              correct={suggestion.fieldReview.classification}
+              disabled={actionPending}
+              correctLabel={
+                suggestion.classification === "product"
+                  ? "صحيح: منتج"
+                  : "صحيح: ليس منتجًا"
+              }
+              incorrectLabel={
+                suggestion.classification === "product"
+                  ? "ليس منتجًا"
+                  : "فاتنا منتج"
+              }
+              onSelect={(correct) => onReview("classification", correct)}
+            />
+          </View>
+
+          {suggestion.classification === "product" &&
+          suggestion.sources.length > 1 ? (
+            <View style={styles.extractionField}>
+              <Text style={[styles.evidence, { color: colors.foreground }]}>
+                هل جُمعت الرسائل للمنتج نفسه؟
+              </Text>
+              <ExtractionFieldReview
+                correct={suggestion.fieldReview.grouping}
+                disabled={actionPending}
+                correctLabel="نعم"
+                incorrectLabel="لا"
+                onSelect={(correct) => onReview("grouping", correct)}
+              />
+            </View>
+          ) : null}
+        </View>
+      ) : null}
+    </Panel>
+  );
+}
+

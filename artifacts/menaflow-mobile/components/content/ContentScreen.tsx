@@ -648,7 +648,7 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
                   style={[
                     styles.activeFilterChip,
                     {
-                      borderColor: colors.border,
+                      borderColor: colors.controlBorder,
                       backgroundColor: colors.card,
                     },
                   ]}
@@ -684,7 +684,7 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
                   <Text
                     style={[
                       styles.activeFilterChipText,
-                      { color: colors.primary },
+                      { color: colors.accentForeground },
                     ]}
                   >
                     مسح الكل
@@ -833,7 +833,9 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
             <Icon
               name="zap"
               size={13}
-              color={autoPublish ? colors.primary : colors.mutedForeground}
+              color={
+                autoPublish ? colors.accentForeground : colors.mutedForeground
+              }
             />
             <Text
               numberOfLines={1}
@@ -841,7 +843,7 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
                 styles.autoPublishChipText,
                 {
                   color: autoPublish
-                    ? colors.primary
+                    ? colors.accentForeground
                     : colors.mutedForeground,
                 },
               ]}

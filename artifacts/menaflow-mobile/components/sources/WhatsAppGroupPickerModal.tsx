@@ -104,7 +104,7 @@ export function WhatsAppGroupPickerModal({
                 onPress={onRefetch}
                 style={[
                   styles.secondaryAction,
-                  { borderColor: colors.border },
+                  { borderColor: colors.controlBorder },
                 ]}
               >
                 <Icon name="refresh-cw" size={15} color={colors.primary} />
@@ -135,7 +135,7 @@ export function WhatsAppGroupPickerModal({
                   onPress={onRefetch}
                   style={[
                     styles.refreshGroupsButton,
-                    { borderColor: colors.border },
+                    { borderColor: colors.controlBorder },
                   ]}
                 >
                   {isFetching ? (
@@ -175,7 +175,7 @@ export function WhatsAppGroupPickerModal({
                   styles.dialogInput,
                   {
                     backgroundColor: colors.background,
-                    borderColor: colors.border,
+                    borderColor: colors.controlBorder,
                     color: colors.foreground,
                   },
                 ]}
@@ -205,7 +205,7 @@ export function WhatsAppGroupPickerModal({
                   );
                   onSetSelection(allSelected ? [] : groupJids);
                 }}
-                style={[styles.selectAllRow, { borderColor: colors.border }]}
+                style={[styles.selectAllRow, { borderColor: colors.controlBorder }]}
               >
                 <View
                   style={[
@@ -250,7 +250,7 @@ export function WhatsAppGroupPickerModal({
                     onPress={onRefetch}
                     style={[
                       styles.secondaryAction,
-                      { borderColor: colors.border },
+                      { borderColor: colors.controlBorder },
                     ]}
                   >
                     <Icon
@@ -360,7 +360,7 @@ export function WhatsAppGroupPickerModal({
             <Pressable
               accessibilityRole="button"
               onPress={onClose}
-              style={[styles.dialogButton, { borderColor: colors.border }]}
+              style={[styles.dialogButton, { borderColor: colors.controlBorder }]}
             >
               <Text
                 style={[
