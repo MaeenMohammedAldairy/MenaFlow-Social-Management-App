@@ -192,10 +192,14 @@ test("the documented suggestion shape is what the route actually spreads", () =>
       "missingFields",
       "missingFieldMessages",
       "possibleDuplicateProducts",
-      // Derived beside the row, in the server's words: the mobile card reads it
-      // (`productExtractionMediaNote`), and `mediaState` alone is a column the
-      // merchant cannot interpret.
+      // Derived beside the row, in the server's words: the mobile card reads it,
+      // and `mediaState` alone is a column the merchant cannot interpret.
       "mediaStateMessage",
+      // The review rule itself, computed once on the server: why the row is
+      // waiting, and whether one tap may create the draft.
+      "reviewReasons",
+      "canQuickApprove",
+      "canBulkApprove",
     ],
   );
 });
@@ -211,6 +215,9 @@ test("the documented catalog product shape is what the route actually spreads", 
     "publicationBlocked",
     "advisoryFields",
     "publicationHistory",
+    // The price as the merchant reads it, and the exact text a post will carry.
+    "priceLabel",
+    "publicationText",
   ]);
 });
 

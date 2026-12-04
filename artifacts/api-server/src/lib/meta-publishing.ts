@@ -14,18 +14,19 @@ import {
   classifyFacebookVerification,
   decideUncertainFacebookRetry,
   type FacebookRetryVerification,
-} from "./publish-retry";
+} from "./publish-retry.ts";
 import {
   PublicMediaUrlError,
   signedWhatsAppMediaUrl,
-} from "./public-media-url";
+} from "./public-media-url.ts";
 import { metaConnectionAccessToken } from "./meta-connection-token.ts";
-import { getMetaGraphVersion } from "./meta-graph-config";
-import { logger } from "./logger";
-import { makePublishActivityEvent } from "./post-activity";
-import { assertPostWorkspace } from "./workspace-record-access";
-import { selectFacebookPhotoMedia } from "./meta-publishing-media";
-import { readMediaObject, resolveWhatsAppMediaStorageRoot } from "./whatsapp-media-storage";
+import { getMetaGraphVersion } from "./meta-graph-config.ts";
+import { missingMetaPublishPermissions } from "./meta-oauth.ts";
+import { logger } from "./logger.ts";
+import { makePublishActivityEvent } from "./post-activity.ts";
+import { assertPostWorkspace } from "./workspace-record-access.ts";
+import { selectFacebookPhotoMedia } from "./meta-publishing-media.ts";
+import { readMediaObject, resolveWhatsAppMediaStorageRoot } from "./whatsapp-media-storage.ts";
 import { productMediaInfo } from "./product-utils.ts";
 import { isVerifiedActiveProduct } from "./product-publishing-logic.ts";
 
@@ -41,10 +42,29 @@ type ChannelResult = {
   attemptedAt?: string;
 };
 
+/**
+ * A token this close to its expiry is treated as expired. A publish is several
+ * Graph calls long, and one that starts a minute before the token dies ends with
+ * half the channels sent and a token error nobody can act on.
+ */
+export const META_TOKEN_EXPIRY_SKEW_MS = 60_000;
+
+// The two error classes below declare their fields explicitly instead of using
+// TypeScript parameter properties. The test runner loads this module with
+// strip-only type stripping, which cannot erase a parameter property, and a
+// module the engine's tests cannot import is a module nobody can characterize.
+
 class MetaApiError extends Error {
+  readonly details: {
+    status: number;
+    code?: number;
+    subcode?: number;
+    type?: string;
+  };
+
   constructor(
     message: string,
-    readonly details: {
+    details: {
       status: number;
       code?: number;
       subcode?: number;
@@ -52,16 +72,19 @@ class MetaApiError extends Error {
     },
   ) {
     super(message);
+    this.details = details;
   }
 }
 
 class MetaNetworkError extends Error {
-  readonly causeCode?: string;
+  readonly stage: string;
   readonly causeName: string;
+  readonly causeCode?: string;
 
-  constructor(readonly stage: string, cause: unknown) {
+  constructor(stage: string, cause: unknown) {
     super("META_GRAPH_NETWORK_FAILED");
     this.name = "MetaNetworkError";
+    this.stage = stage;
     this.causeName = cause instanceof Error ? cause.name : "UnknownError";
     const nestedCause = cause && typeof cause === "object" && "cause" in cause
       ? cause.cause
@@ -75,6 +98,50 @@ class MetaNetworkError extends Error {
       this.causeCode = String(nestedCause.code);
     }
   }
+}
+
+/**
+ * Why this channel must not be sent to Meta right now, or `null` when it may be.
+ *
+ * Two checks, both on data the connection row already carries:
+ *
+ * - **Token expiry.** `accessTokenExpiresAt` is the page token's expiry from
+ *   Meta's `debug_token`. Null means Meta reported no expiry, which is the
+ *   normal case for a long-lived page token, and is not treated as a problem.
+ * - **Publish scopes.** Enforced only when `authorizationVerifiedAt` is set,
+ *   i.e. when Meta has actually told us what was granted. A connection saved
+ *   before permissions were recorded has an empty list that means "unknown",
+ *   not "none", and blocking on it would stop working accounts from publishing.
+ *   This mirrors `metaAuthorizationStatus`.
+ *
+ * The check is per channel on purpose (BR-06): a merchant who revoked Instagram
+ * publishing must still be able to publish to Facebook.
+ */
+export function metaPublishPreflightIssue(
+  channel: string,
+  connection: {
+    grantedPermissions: string[] | null;
+    authorizationVerifiedAt: Date | null;
+    accessTokenExpiresAt: Date | null;
+  },
+  now = new Date(),
+): string | null {
+  const expiresAt = connection.accessTokenExpiresAt;
+  if (
+    expiresAt &&
+    expiresAt.getTime() - now.getTime() <= META_TOKEN_EXPIRY_SKEW_MS
+  ) {
+    return "META_ACCESS_TOKEN_EXPIRED";
+  }
+  if (channel !== "facebook" && channel !== "instagram") return null;
+  if (!connection.authorizationVerifiedAt) return null;
+  const missing = missingMetaPublishPermissions(
+    channel,
+    connection.grantedPermissions ?? [],
+  );
+  return missing.length > 0
+    ? `META_PUBLISH_PERMISSION_MISSING:${missing.join(",")}`
+    : null;
 }
 
 async function graphRequest(
@@ -687,7 +754,32 @@ export async function publishPostToMeta(
       output[channel] = existing;
       continue;
     }
-    if (existing?.status === "publishing" || existing?.status === "unknown") {
+    const uncertain =
+      existing?.status === "publishing" || existing?.status === "unknown";
+    const preflightIssue = metaPublishPreflightIssue(
+      channel,
+      connection,
+      new Date(),
+    );
+    if (preflightIssue) {
+      // Nothing is sent to Meta, and the channel records why. A channel whose
+      // earlier attempt is still uncertain stays uncertain: downgrading it to
+      // `failed` would let the next attempt publish without the merchant's
+      // confirmation, and that attempt may already have reached Meta.
+      const blocked: ChannelResult = uncertain
+        ? {
+            status: "unknown",
+            reason: preflightIssue,
+            ...(existing?.attemptedAt
+              ? { attemptedAt: existing.attemptedAt }
+              : {}),
+          }
+        : { status: "failed", reason: preflightIssue };
+      output[channel] = blocked;
+      await recordResult(channel, blocked);
+      continue;
+    }
+    if (uncertain) {
       if (channel === "facebook") {
         const decision = await decideUncertainFacebookRetry(
           retryUncertain,

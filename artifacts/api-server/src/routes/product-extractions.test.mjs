@@ -241,6 +241,76 @@ test("draft approval preserves legacy sources and supports explicit authorized m
   });
 });
 
+test("an advertisement with sizes creates one draft per chosen size", async () => {
+  await withRoutes(async (url) => {
+    const suggestion = () => ({
+      id: "s", workspaceId: "ws", status: "review", classification: "product", senderRole: "merchant",
+      extractedData: {
+        name: "دواليب تخزين ملابس الاطفال", price: null, currency: "YER", priceStatus: "ambiguous",
+        variants: [
+          { label: "6 فتحات", price: "9000", rawPriceText: "9000", quote: "ابو 6 خانات ب 9000 رياال" },
+          { label: "8 فتحات", price: "10500", rawPriceText: "10500", quote: "ابو 8 خانات 10500 ريال" },
+        ],
+      },
+    });
+    const endpoint = `${url}/social/products/whatsapp-extractions/s/create-draft`;
+    fixture.sources = ["source-a"];
+    fixture.rows.productExtractionSuggestions = [suggestion()];
+
+    // No size named: the server asks which one instead of picking a price.
+    let response = await post(endpoint, {});
+    assert.equal(response.status, 409);
+    let body = await response.json();
+    assert.equal(body.code, "VARIANT_REQUIRED");
+    assert.deepEqual(body.variants, [
+      { label: "6 فتحات", price: "9000" },
+      { label: "8 فتحات", price: "10500" },
+    ]);
+    assert.equal(fixture.inserted.length, 0);
+
+    // A size the advertisement does not list, and a list that is not labels.
+    response = await post(endpoint, { variants: ["10 فتحات"] });
+    assert.equal(response.status, 422);
+    response = await post(endpoint, { variants: [7] });
+    assert.equal(response.status, 400);
+    assert.equal(fixture.inserted.length, 0);
+
+    // Both sizes in one transaction: each with its own price, both drafts.
+    response = await post(endpoint, { variants: ["8 فتحات", "6 فتحات"] });
+    assert.equal(response.status, 201);
+    body = await response.json();
+    assert.deepEqual(
+      body.products.map((product) => [product.name, product.price, product.currency, product.priceStatus, product.rawPriceText, product.status, product.verifiedAt]),
+      [
+        ["دواليب تخزين ملابس الاطفال — 8 فتحات", "10500", "YER", "confirmed", "10500", "draft", null],
+        ["دواليب تخزين ملابس الاطفال — 6 فتحات", "9000", "YER", "confirmed", "9000", "draft", null],
+      ],
+    );
+    assert.equal(body.product.id, body.products[0].id);
+    assert.deepEqual(body.products.map((product) => product.mediaUrls), [["source-a"], ["source-a"]]);
+    const suggestionRow = fixture.rows.productExtractionSuggestions[0];
+    assert.equal(suggestionRow.status, "draft_created");
+    assert.equal(suggestionRow.productId, body.products[0].id);
+    assert.deepEqual(suggestionRow.extractedData.createdProductIds, body.products.map((product) => product.id));
+
+    // A repeat returns the sizes already created, in the order they were made.
+    fixture.rows.products = body.products.map((product) => ({ ...product, workspaceId: "ws" }));
+    const inserted = fixture.inserted.length;
+    response = await post(endpoint, { variants: ["6 فتحات"] });
+    assert.equal(response.status, 201);
+    assert.deepEqual((await response.json()).products.map((product) => product.id), body.products.map((product) => product.id));
+    assert.equal(fixture.inserted.length, inserted);
+
+    // A size without a confirmed currency needs the merchant's answer, for every
+    // size, before anything is written.
+    fixture.rows.productExtractionSuggestions = [{ ...suggestion(), extractedData: { ...suggestion().extractedData, currency: null } }];
+    response = await post(endpoint, { variants: ["6 فتحات", "8 فتحات"] });
+    assert.equal(response.status, 422);
+    assert.match((await response.json()).error, /عملة/);
+    assert.equal(fixture.inserted.length, inserted);
+  });
+});
+
 const socket = process.env.MENAFLOW_TEST_PG_SOCKET;
 test("approval HTTP with PostgreSQL uses scoped sources, stored uploads and price constraints", { skip: !socket, timeout: 30000 }, async () => {
   assert.ok(socket.startsWith("/"), "only local Unix sockets are allowed");

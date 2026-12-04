@@ -734,6 +734,57 @@ export const menaWhatsAppMessageMedia = pgTable(
 );
 
 /**
+ * What a model read off one stored WhatsApp photo: the brand, the model code,
+ * the words printed on it and a short category. Grouping compares this with the
+ * text of the ads in the same group instead of guessing from time alone.
+ *
+ * One row per media row, and keyed for reuse by the image's content hash: the
+ * same photo forwarded into three groups is read once. The JSON is the model's
+ * answer as normalized by the server — a description of the image, never a
+ * product — and is read back through the same normalizer, so a row written by
+ * an older prompt version cannot smuggle a different shape into grouping.
+ */
+export const menaWhatsAppImageFingerprints = pgTable(
+  "mena_whatsapp_image_fingerprints",
+  {
+    id: text("id").primaryKey(),
+    ownerId: text("owner_id").notNull(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "restrict" }),
+    mediaId: text("media_id")
+      .notNull()
+      .references(() => menaWhatsAppMessageMedia.id, { onDelete: "cascade" }),
+    messageId: text("message_id").notNull(),
+    imageSha256: text("image_sha256").notNull(),
+    promptVersion: text("prompt_version").notNull(),
+    fingerprint: jsonb("fingerprint").$type<Record<string, unknown>>().notNull(),
+    provider: text("provider").notNull(),
+    model: text("model").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("mena_whatsapp_image_fingerprints_media_key").on(
+      table.workspaceId,
+      table.mediaId,
+    ),
+    index("mena_whatsapp_image_fingerprints_sha256_idx").on(
+      table.workspaceId,
+      table.imageSha256,
+    ),
+    index("mena_whatsapp_image_fingerprints_message_idx").on(
+      table.workspaceId,
+      table.messageId,
+    ),
+  ],
+);
+
+/**
  * A customer's automation consent, scoped to one workspace and to the same
  * conversation identity the direct messages already use (`remote_jid_hash`).
  * One row per customer/workspace: opt-in and opt-out update that row instead

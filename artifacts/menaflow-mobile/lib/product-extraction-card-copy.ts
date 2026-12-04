@@ -1,8 +1,8 @@
 /**
  * product-extraction-card-copy.ts
  *
- * The three derivations the extraction review card and the reprocess action need
- * for what the run *did*, as opposed to what the model found.
+ * The derivations the extraction review card and the reprocess action need for
+ * what the run *did*, as opposed to what the model found.
  *
  * Both used to be improvised at the call site. A card said nothing about the
  * group's photos, so a price read from text alone looked identical to a price
@@ -10,41 +10,79 @@
  * whether or not anything had been armed, which is how a re-extraction that the
  * server refused as already-covered read as success for days.
  *
- * The wording comes from the server (`mediaStateMessage`, and the fact records
- * with their quotes); this module only decides when a line has to be shown. Pure
- * and separate from `product-catalog-api.ts` because that one imports the
- * generated client, so a node test cannot read it.
+ * The wording comes from the server: `reviewReasons` for what is still
+ * unanswered, the fact records with their quotes for what was found, and
+ * `vision_images` for how many photos were read. This module only turns counts
+ * into a line and decides when a line has to be shown. Pure and separate from
+ * `product-catalog-api.ts` because that one imports the generated client, so a
+ * node test cannot read it.
  */
 
-/** The part of a suggestion row this module needs; the card passes the row. */
-export type ProductExtractionMediaSignals = {
-  /** What happened to the group's photos, as the extraction recorded it. */
-  mediaState?: string | null;
-  /** The server's sentence for that state, in the merchant's language. */
-  mediaStateMessage?: string | null;
+/** How many of the group's photos the model actually read. */
+export type ProductExtractionVisionCounts = {
+  sent?: number;
+  stored?: number;
+  used?: number;
+  folded?: number;
+  pending?: number;
 };
 
 /**
- * States worth a line on the card.
+ * «قُرئت 4 من 4 صور», or `null` when there were no photos to read.
  *
- * `included` needs none — nothing went wrong — and `not_applicable` would put a
- * warning about missing photos on a message that never had any, which is the
- * mistake the field was added to fix rather than to repeat.
+ * `stored` is the denominator, not `sent`: a photo WhatsApp never delivered was
+ * never there to be read, and the reason the server sends for it says so. What
+ * the merchant needs from this line is whether a size or a number he expected
+ * might be on a photo nobody opened.
  */
-const INCOMPLETE_MEDIA_STATES: readonly string[] = ["partial", "lost", "pending"];
+export function productExtractionVisionLine(
+  counts: ProductExtractionVisionCounts | null | undefined,
+): string | null {
+  if (!counts) return null;
+  const stored = Math.max(0, counts.stored ?? 0);
+  const used = Math.min(stored, Math.max(0, counts.used ?? 0));
+  if (stored === 0) return null;
+  if (used >= stored) {
+    return stored === 1 ? "قُرئت الصورة مع النص." : `قُرئت ${stored} من ${stored} صور مع النص.`;
+  }
+  return `قُرئت ${used} من ${stored} صورة — قد تنقص معلومة مكتوبة في الباقي.`;
+}
+
+/** One size of an advertisement that lists several, as the card shows it. */
+export type ProductExtractionVariantLine = {
+  label: string;
+  price: string;
+  /** The size's price as the server formatted it, when the currency is known. */
+  priceLabel: string | null;
+  quote: string | null;
+};
 
 /**
- * The one line saying what the reading could not see, or `null` when the card
- * should stay quiet about images.
+ * The sizes stored on a suggestion, or `[]`. Malformed entries are dropped
+ * rather than shown: a size is a product the merchant will pay for, so it has
+ * to be a label and a price the extraction actually stored.
  */
-export function productExtractionMediaNote(
-  signals: ProductExtractionMediaSignals,
-): string | null {
-  if (!signals.mediaState) return null;
-  if (!INCOMPLETE_MEDIA_STATES.includes(signals.mediaState)) return null;
-  // No invented fallback text: a state without its sentence is a contract gap,
-  // and a silent card is truer here than a sentence about the wrong problem.
-  return signals.mediaStateMessage ?? null;
+export function productExtractionVariants(
+  extractedData: unknown,
+): ProductExtractionVariantLine[] {
+  const data = (extractedData ?? {}) as { variants?: unknown };
+  if (!Array.isArray(data.variants)) return [];
+  const variants: ProductExtractionVariantLine[] = [];
+  for (const entry of data.variants) {
+    if (!entry || typeof entry !== "object") continue;
+    const record = entry as Record<string, unknown>;
+    const label = typeof record.label === "string" ? record.label.trim() : "";
+    const price = typeof record.price === "string" ? record.price.trim() : "";
+    if (!label || !price) continue;
+    if (variants.some((variant) => variant.label === label)) continue;
+    variants.push({
+      label,
+      price,
+      priceLabel: typeof record.priceLabel === "string" ? record.priceLabel : null,
+      quote: typeof record.quote === "string" ? record.quote : null,
+    });
+  }
+  return variants;
 }
 
 /** The reprocess endpoint's answer for one suggestion. */

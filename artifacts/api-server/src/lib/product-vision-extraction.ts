@@ -30,8 +30,13 @@ import {
 } from "./ai-image-validation.ts";
 import { logger } from "./logger.ts";
 
-/** Images sent to the model per extraction. A product shot needs one or two. */
-export const MAX_VISION_IMAGES = 3;
+/**
+ * Images sent to the model per extraction. The provider accepts four per call
+ * (`MAX_AI_IMAGES_PER_CALL`), and a four-photo ad — the front, the back, the
+ * label and the size chart — was being read with one photo left out, which is
+ * how a size or a capacity written on the fourth photo went missing.
+ */
+export const MAX_VISION_IMAGES = 4;
 
 /** Source objects larger than this are skipped rather than decoded. */
 export const MAX_VISION_SOURCE_BYTES = 12 * 1024 * 1024;

@@ -12,6 +12,8 @@ import {
   isMetaAccessTokenInvalid,
   normalizeMetaAccountId,
   missingMetaIntegrationPermissions,
+  missingMetaPublishPermissions,
+  META_PUBLISH_SCOPES,
 } from "./meta-oauth.ts";
 
 test("recognizes Graph error 190 as an invalid access token", () => {
@@ -290,4 +292,104 @@ test("extracts only non-secret Meta Graph error diagnostics", () => {
   assert.equal(metaGraphErrorDetails({ data: [] }), undefined);
   assert.deepEqual(metaGraphErrorDetails({ error: "invalid" }), {});
   assert.equal(metaGraphErrorDetails({ error: null }), undefined);
+});
+
+test("publishing needs only the scopes the publish call itself uses", () => {
+  // Reporting scopes are deliberately not required: a merchant who revoked
+  // insights can still publish, and refusing would turn an analytics choice
+  // into a publishing outage.
+  assert.deepEqual(META_PUBLISH_SCOPES, {
+    facebook: ["pages_manage_posts", "pages_read_engagement"],
+    instagram: ["instagram_basic", "instagram_content_publish"],
+  });
+  assert.deepEqual(
+    missingMetaPublishPermissions("facebook", [
+      "pages_manage_posts",
+      "pages_read_engagement",
+      "read_insights",
+      "instagram_basic",
+      "instagram_content_publish",
+    ]),
+    [],
+  );
+  assert.deepEqual(
+    missingMetaPublishPermissions("instagram", [
+      "pages_manage_posts",
+      "pages_read_engagement",
+      "read_insights",
+      "instagram_basic",
+      "instagram_content_publish",
+    ]),
+    [],
+  );
+});
+
+test("a revoked publish scope is reported for the channel that needs it", () => {
+  assert.deepEqual(
+    missingMetaPublishPermissions("facebook", [
+      "pages_read_engagement",
+      "instagram_basic",
+      "instagram_content_publish",
+    ]),
+    ["pages_manage_posts"],
+  );
+  assert.deepEqual(
+    missingMetaPublishPermissions("instagram", [
+      "pages_manage_posts",
+      "pages_read_engagement",
+      "instagram_content_publish",
+    ]),
+    ["instagram_basic"],
+  );
+  // Losing Facebook's scopes must not block Instagram, and the reverse.
+  assert.deepEqual(
+    missingMetaPublishPermissions("instagram", [
+      "instagram_basic",
+      "instagram_content_publish",
+    ]),
+    [],
+  );
+  assert.deepEqual(
+    missingMetaPublishPermissions("facebook", [
+      "pages_manage_posts",
+      "pages_read_engagement",
+    ]),
+    [],
+  );
+});
+
+test("a connection with no recorded permissions is missing every publish scope", () => {
+  assert.deepEqual(missingMetaPublishPermissions("facebook", []), [
+    "pages_manage_posts",
+    "pages_read_engagement",
+  ]);
+  assert.deepEqual(missingMetaPublishPermissions("instagram", []), [
+    "instagram_basic",
+    "instagram_content_publish",
+  ]);
+});
+
+test("a permission is granted or not: similar names and other cases do not count", () => {
+  assert.deepEqual(
+    missingMetaPublishPermissions("facebook", [
+      "PAGES_MANAGE_POSTS",
+      "pages_manage_post",
+      "pages_manage_posts ",
+      " pages_manage_posts",
+      "pages_manage_engagement",
+    ]),
+    ["pages_manage_posts", "pages_read_engagement"],
+  );
+});
+
+test("every publish scope is one the OAuth request asks for", () => {
+  const requested = new Set(metaOAuthScopes("facebook"));
+  for (const integration of ["facebook", "instagram"]) {
+    for (const scope of META_PUBLISH_SCOPES[integration]) {
+      assert.ok(
+        requested.has(scope),
+        `${scope} is required to publish but never requested`,
+      );
+    }
+  }
 });

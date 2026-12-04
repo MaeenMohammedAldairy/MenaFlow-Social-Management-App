@@ -1058,44 +1058,46 @@ const PostCard = memo(function PostCard({
                     </Text>
                   </Pressable>
                 ) : null}
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="حذف المنشور"
-                  testID="post-delete"
-                  style={styles.deleteActionButton}
-                  onPress={() =>
-                    Alert.alert(
-                      "حذف المنشور؟",
-                      post.status === "published"
-                        ? "سيُحذف سجل المنشور من مساحة العمل والخادم فقط؛ وسيبقى المنشور على المنصة."
-                        : "سيُحذف هذا المنشور نهائياً من مساحة العمل والخادم.",
-                      [
-                        { text: "إلغاء", style: "cancel" },
-                        {
-                          text: "حذف",
-                          style: "destructive",
-                          onPress: () =>
-                            void deletePost(post.id).catch((error) =>
-                              showAppNotice({
-                                title: "تعذر حذف المنشور",
-                                message: formatUserErrorMessage(
-                                  error,
-                                  "تعذر حذف المنشور من مساحة العمل.",
-                                ),
-                                tone: "error",
-                              }),
-                            ),
-                        },
-                      ],
-                    )
-                  }
-                >
-                  <Icon
-                    name="trash-2"
-                    size={16}
-                    color={colors.destructive}
-                  />
-                </Pressable>
+                {post.status !== "publishing" ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="حذف المنشور"
+                    testID="post-delete"
+                    style={styles.deleteActionButton}
+                    onPress={() =>
+                      Alert.alert(
+                        "حذف المنشور؟",
+                        post.status === "published"
+                          ? "سيُحذف سجل المنشور من مساحة العمل والخادم فقط؛ وسيبقى المنشور على المنصة."
+                          : "سيُحذف هذا المنشور نهائياً من مساحة العمل والخادم.",
+                        [
+                          { text: "إلغاء", style: "cancel" },
+                          {
+                            text: "حذف",
+                            style: "destructive",
+                            onPress: () =>
+                              void deletePost(post.id).catch((error) =>
+                                showAppNotice({
+                                  title: "تعذر حذف المنشور",
+                                  message: formatUserErrorMessage(
+                                    error,
+                                    "تعذر حذف المنشور من مساحة العمل.",
+                                  ),
+                                  tone: "error",
+                                }),
+                              ),
+                          },
+                        ],
+                      )
+                    }
+                  >
+                    <Icon
+                      name="trash-2"
+                      size={16}
+                      color={colors.destructive}
+                    />
+                  </Pressable>
+                ) : null}
               </View>
             ) : null}
           </View>

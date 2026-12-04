@@ -68,12 +68,23 @@ mock.module("@workspace/db", { namedExports: {
   menaWhatsAppMessageMedia: media,
 } });
 const capturedMessages = [];
+const passOrder = [];
 mock.module("./whatsapp-content-associations.ts", { namedExports: {
   autoAcceptWhatsAppSuggestions: async ({ workspaceId, groupId, messages }) => {
+    passOrder.push("time-rules");
     visited.push(`${workspaceId}:${groupId}`);
     capturedMessages.push({ workspaceId, groupId, ids: (messages ?? []).map((message) => message.id) });
     return { acceptedCount: 0, messageIds: [] };
   },
+} });
+const visionCalls = [];
+mock.module("./whatsapp-vision-grouping.ts", { namedExports: {
+  runWhatsAppVisionGroupingForGroup: async (input) => {
+    passOrder.push("vision");
+    visionCalls.push(input);
+    return { mode: input.mode, images: 0, read: 0, reused: 0, auto: 0, review: 0, orphan: 0, linked: [] };
+  },
+  WHATSAPP_VISION_GROUPING_MAX_CALLS_PER_PASS: 4,
 } });
 mock.module("./logger.ts", { namedExports: { logger: { info() {}, warn() {} } } });
 const { autoAcceptWhatsAppAssociationsForWorkspace } = await import("./whatsapp-association-auto-accept.ts");
@@ -298,4 +309,48 @@ test("an explicit reply to a message older than the recency window is still surf
   assert.ok(pass, "expected the pass to run for group-p5");
   assert.ok(pass.ids.includes("reply-recent"), "the window member must be passed");
   assert.ok(pass.ids.includes("offer-ancient"), "the replied-to offer outside the recency window must be surfaced as a peer");
+});
+
+test("content grouping runs before the time rules, with no configuration at all", async () => {
+  const workspaceId = "workspace-vision-default";
+  const groupId = "group-vision-default";
+  rows.groups.push({ id: groupId, workspaceId, instanceName: "instance", parentGroupId: null });
+  rows.selections.push({ id: "s-vision-default", workspaceId, instanceName: "instance", groupId, selected: true });
+  for (let index = 0; index < 2; index++) {
+    rows.messages.push({
+      id: `vision-default-${index}`, workspaceId, instanceName: "instance", groupId,
+      messageStatus: "received", messageTimestamp: new Date(), createdAt: new Date(),
+    });
+  }
+  visionCalls.length = 0;
+  passOrder.length = 0;
+  await autoAcceptWhatsAppAssociationsForWorkspace(workspaceId);
+  assert.equal(visionCalls.length, 1);
+  assert.equal(visionCalls[0].mode, "live");
+  assert.equal(visionCalls[0].groupId, groupId);
+  assert.deepEqual(visionCalls[0].messages.map((message) => message.id), ["vision-default-1", "vision-default-0"]);
+  assert.deepEqual(passOrder, ["vision", "time-rules"]);
+  // One budget for the whole workspace pass, shared by every group it visits.
+  assert.equal(typeof visionCalls[0].budget.remainingCalls, "number");
+});
+
+test("the pass can still be switched off with a flag", async () => {
+  const workspaceId = "workspace-vision-off";
+  const groupId = "group-vision-off";
+  rows.groups.push({ id: groupId, workspaceId, instanceName: "instance", parentGroupId: null });
+  rows.selections.push({ id: "s-vision-off", workspaceId, instanceName: "instance", groupId, selected: true });
+  for (let index = 0; index < 2; index++) {
+    rows.messages.push({
+      id: `vision-off-${index}`, workspaceId, instanceName: "instance", groupId,
+      messageStatus: "received", messageTimestamp: new Date(), createdAt: new Date(),
+    });
+  }
+  process.env.WHATSAPP_VISION_GROUPING_ENABLED = "false";
+  try {
+    visionCalls.length = 0;
+    await autoAcceptWhatsAppAssociationsForWorkspace(workspaceId);
+    assert.equal(visionCalls.length, 0);
+  } finally {
+    delete process.env.WHATSAPP_VISION_GROUPING_ENABLED;
+  }
 });

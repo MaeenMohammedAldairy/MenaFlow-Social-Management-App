@@ -11,26 +11,28 @@ import { Router, type IRouter } from "express";
 import { requireOwnerId } from "../lib/owner-access";
 import { requireWorkspace, requestWorkspaceId } from "../lib/workspace-context";
 import { recordOrEmpty as safeRecord } from "../lib/value-utils.ts";
-import {
-  publishPostToMeta,
-  verifyFacebookPublishStatus,
-} from "../lib/meta-publishing";
+import { verifyFacebookPublishStatus } from "../lib/meta-publishing";
 
 import { parsePublishRequestBody } from "../lib/publish-retry";
 import { postReadinessMessage } from "../lib/post-readiness";
 
 import { notifyPostsChanged } from "../lib/post-events";
+import {
+  markPostPublishFailed,
+  publishClaimedPost,
+  summarizePublishResults,
+} from "../lib/post-publish";
+import {
+  normalizeChannels,
+  publishableChannels,
+} from "../lib/post-channels";
+import { STALE_PUBLISHING_AFTER_MS } from "../lib/post-publish-recovery";
 import { logger } from "../lib/logger";
 
 import { makePostActivityEvent } from "../lib/post-activity";
 
 const router: IRouter = Router();
-import {
-  markPostPublishFailed,
-  normalizeChannels,
-  postReadinessIssueForRow,
-  responseForRow,
-} from "./posts-domain";
+import { postReadinessIssueForRow, responseForRow } from "./posts-domain";
 
 router.post(
   "/posts/:id/verify-facebook",
@@ -79,23 +81,10 @@ router.post(
           facebook: verification.result,
         };
         const channels = normalizeChannels(row.channels);
-        const fullyPublished =
-          channels.length > 0 &&
-          channels.every(
-            (channel) =>
-              safeRecord(publishResults[channel]).status === "published",
-          );
-        const error = fullyPublished
-          ? null
-          : channels
-              .map((channel) => {
-                const result = safeRecord(publishResults[channel]);
-                return result.status === "published"
-                  ? null
-                  : `${channel}: ${String(result.reason ?? result.status ?? "PUBLISH_FAILED")}`;
-              })
-              .filter(Boolean)
-              .join("; ");
+        const summary = summarizePublishResults(channels, publishResults);
+        // A post that carries no channel at all is not published by default.
+        const fullyPublished = channels.length > 0 && summary.fullyPublished;
+        const error = summary.error;
         [updated] = await db
           .update(posts)
           .set({
@@ -154,15 +143,7 @@ router.post(
             reason: "FACEBOOK_POST_NOT_FOUND_AFTER_VERIFICATION",
           },
         };
-        const error = channels
-          .map((channel) => {
-            const result = safeRecord(publishResults[channel]);
-            return result.status === "published"
-              ? null
-              : `${channel}: ${String(result.reason ?? result.status ?? "PUBLISH_FAILED")}`;
-          })
-          .filter(Boolean)
-          .join("; ");
+        const error = summarizePublishResults(channels, publishResults).error;
         [updated] = await db
           .update(posts)
           .set({
@@ -271,7 +252,8 @@ router.post("/posts/:id/publish", requireWorkspace, async (req, res) => {
       res.status(400).json({ error: "النشر متاح لفيسبوك وإنستغرام فقط." });
       return;
     }
-    const channels = selectedChannels;
+    // The guard above leaves exactly the channels Meta publishes to.
+    const channels = publishableChannels(selectedChannels);
     const retryUncertain = publishRequest.retryUncertain;
     logger.info(
       {
@@ -310,8 +292,16 @@ router.post("/posts/:id/publish", requireWorkspace, async (req, res) => {
       return;
     }
     if (row.status === "publishing" || row.status === "published") {
+      // A row left in `publishing` by a process that died is not "being sent";
+      // it is waiting for the recovery worker, and saying otherwise left the
+      // merchant with a spinner they could do nothing about.
+      const abandoned =
+        row.status === "publishing" &&
+        row.updatedAt.getTime() <= Date.now() - STALE_PUBLISHING_AFTER_MS;
       res.status(409).json({
-        error: "المنشور قيد الإرسال أو سبق نشره؛ لا يمكن إعادة إرساله.",
+        error: abandoned
+          ? "توقفت محاولة نشر سابقة لهذا المنشور قبل اكتمالها؛ لا يمكن إعادة الإرسال قبل أن يراجع النظام نتيجتها."
+          : "المنشور قيد الإرسال أو سبق نشره؛ لا يمكن إعادة إرساله.",
       });
       return;
     }
@@ -339,98 +329,72 @@ router.post("/posts/:id/publish", requireWorkspace, async (req, res) => {
       return;
     }
 
-    let latestResults = safeRecord(claimed.publishResults);
-    try {
-      const results = await publishPostToMeta(
-        claimed,
-        channels,
-        async (channel, result) => {
-          latestResults = { ...latestResults, [channel]: result };
-          await db
-            .update(posts)
-            .set({ publishResults: latestResults, updatedAt: new Date() })
-            .where(
-              and(eq(posts.id, claimed.id), eq(posts.workspaceId, workspaceId)),
-            );
-        },
-        workspaceId,
-        retryUncertain,
-        false,
-      );
-      latestResults = { ...latestResults, ...results };
-      const fullyPublished = targetChannels.every(
-        (channel) => safeRecord(latestResults[channel]).status === "published",
-      );
-      const errorMessage = fullyPublished
-        ? null
-        : targetChannels
-            .map((channel) => {
-              const result = safeRecord(latestResults[channel]);
-              return result.status === "published"
-                ? null
-                : `${channel}: ${String(result.reason ?? result.status ?? "PUBLISH_FAILED")}`;
-            })
-            .filter(Boolean)
-            .join("; ");
-      const [updated] = await db
-        .update(posts)
-        .set({
-          status: fullyPublished ? "published" : "failed",
-          channels: targetChannels,
-          publishResults: latestResults,
-          error: errorMessage,
-          updatedAt: new Date(),
-        })
-        .where(
-          and(eq(posts.id, claimed.id), eq(posts.workspaceId, workspaceId)),
-        )
-        .returning();
-
-      logger.info(
-        {
-          requestId: req.id,
-          retryUncertain,
-          channelStatuses: Object.fromEntries(
-            Object.entries(latestResults).map(([channel, result]) => [
-              channel,
-              safeRecord(result).status,
-            ]),
-          ),
-        },
-        "Post publish request completed",
+    // Sending it and recording the outcome is the same for every publish path.
+    // A manual publish counts every channel the post carries, so a post that is
+    // already on Instagram is only `published` once Facebook is published too.
+    const outcome = await publishClaimedPost({
+      post: claimed,
+      channels,
+      resultChannels: targetChannels,
+      workspaceId,
+      retryUncertain,
+      finalChannels: targetChannels,
+      thrownMessage: (error) => {
+        const rawMessage = error instanceof Error ? error.message : "";
+        return /[\u0600-\u06FF]/.test(rawMessage)
+          ? rawMessage
+          : "تعذّر نشر المنشور على القنوات المحددة. تحقق من حالة الاتصال ثم أعد المحاولة.";
+      },
+    });
+    if (outcome.thrown) {
+      logger.error(
+        { error: outcome.thrown, postId: claimed.id },
+        "Error publishing claimed post",
       );
       notifyPostsChanged(ownerId);
       notifyPostsChanged(workspaceId);
-      res.json({
-        success: fullyPublished,
-        results: latestResults,
-        post: await responseForRow(
-          updated,
-          workspaceId,
-          undefined,
-          undefined,
-          req.get("host") ? `${req.protocol}://${req.get("host")}` : undefined,
-        ),
+      res.status(400).json({
+        error: outcome.error,
+        results: outcome.publishResults,
       });
-    } catch (error) {
-      logger.error({ error, postId: claimed.id }, "Error publishing claimed post");
-      const rawMessage = error instanceof Error ? error.message : "";
-      const clientMessage = /[\u0600-\u06FF]/.test(rawMessage)
-        ? rawMessage
-        : "تعذّر نشر المنشور على القنوات المحددة. تحقق من حالة الاتصال ثم أعد المحاولة.";
-      try {
-        await markPostPublishFailed({
-          postId: claimed.id,
-          workspaceId,
-          message: clientMessage,
-        });
-      } catch (markError) {
-        logger.error({ error: markError, postId: claimed.id }, "Failed to mark post publish failure");
-      }
-      notifyPostsChanged(ownerId);
-      notifyPostsChanged(workspaceId);
-      res.status(400).json({ error: clientMessage, results: latestResults });
+      return;
     }
+
+    logger.info(
+      {
+        requestId: req.id,
+        retryUncertain,
+        channelStatuses: Object.fromEntries(
+          Object.entries(outcome.publishResults).map(([channel, result]) => [
+            channel,
+            safeRecord(result).status,
+          ]),
+        ),
+      },
+      "Post publish request completed",
+    );
+    notifyPostsChanged(ownerId);
+    notifyPostsChanged(workspaceId);
+    if (!outcome.row) {
+      // The post was deleted or moved while Meta was answering. The attempt is
+      // over and its results are in hand, but there is no row to return.
+      res.status(409).json({
+        error: "تغيّرت حالة المنشور أثناء النشر؛ حدّث الصفحة للتحقق من النتيجة.",
+        results: outcome.publishResults,
+      });
+      return;
+    }
+    res.json({
+      success: outcome.status === "published",
+      results: outcome.publishResults,
+      post: await responseForRow(
+        outcome.row,
+        workspaceId,
+        undefined,
+        undefined,
+        req.get("host") ? `${req.protocol}://${req.get("host")}` : undefined,
+      ),
+    });
   } catch (error) {
     logger.error({ error }, "Error publishing post");
     const rawMessage = error instanceof Error ? error.message : "";

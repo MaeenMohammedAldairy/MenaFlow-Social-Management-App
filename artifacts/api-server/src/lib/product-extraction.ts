@@ -12,13 +12,25 @@ import {
 import { logger } from "./logger.ts";
 
 import {
-  currencyCodeFromEvidence,
+  collapseWhitespace,
+  containsIgnoringSpacing,
+  foldArabicLetters,
+  stripArabicDiacritics,
+  stripArabicHarakat,
+  stripEmoji,
+  stripFormattingMarkers,
+  toLatinDigits,
+} from "./arabic-text.ts";
+import {
+  isCurrencyDerivedFromCountry,
   resolveCurrencyFromEvidence,
 } from "./product-currency-resolution.ts";
 import {
   distinctCurrencyFamilies,
+  findPriceMentions,
   normalizePriceTextPreservingLines,
   resolveExtractedPrice,
+  type PriceMention,
   type PriceOption,
   type PriceStatus,
 } from "./product-price-parsing.ts";
@@ -69,6 +81,28 @@ export type ExtractedProductData = {
    * surrounding context so the merchant can pick one instead of retyping it.
    */
   priceOptions?: PriceOption[];
+  /**
+   * Two or more sizes or versions of one product, each with the price the
+   * merchant wrote for it. With variants there is no single «the price»: the
+   * number stays a choice for the merchant, and each size becomes its own
+   * product when drafts are created.
+   */
+  variants?: ExtractedProductVariant[];
+  /** The literal title the display name was taken from. */
+  originalName?: string | null;
+  /** The literal offer text the cleaned description was taken from. */
+  originalDescription?: string | null;
+};
+
+export type ExtractedProductVariant = {
+  /** The size or version as the merchant named it («6 فتحات», «كبير (XL)»). */
+  label: string;
+  /** Decimal price of this size, checked against the merchant's own numbers. */
+  price: string;
+  /** The digits as written. */
+  rawPriceText: string | null;
+  /** The literal words tying the size to its price, when they were quoted. */
+  quote: string | null;
 };
 
 export type ProductExtractionCandidate = {
@@ -89,6 +123,12 @@ export type ProductExtractionCandidate = {
    */
   facts: ProductFactMap;
   complete: boolean;
+  /**
+   * True when the currency was settled by the workspace's country instead of
+   * being named in the message. The word «ريال» is the merchant's; which rial
+   * it is came from a setting, so the card says so and quick approval waits.
+   */
+  currencyDerivedFromCountry: boolean;
 };
 
 const fieldNames = [
@@ -103,7 +143,7 @@ const fieldNames = [
 const highConfidence = 0.85;
 
 function normalizedText(value: string): string {
-  return value.normalize("NFKC").replace(/\s+/g, " ").trim().toLocaleLowerCase();
+  return collapseWhitespace(value.normalize("NFKC")).toLocaleLowerCase();
 }
 
 /**
@@ -114,17 +154,13 @@ function normalizedText(value: string): string {
  * description or product name.
  */
 function normalizeForGrounding(value: string): string {
-  return value
-    .normalize("NFKC")
-    .replace(/[*_~`]+/g, "")
-    .replace(/[\p{Extended_Pictographic}\uFE0E\uFE0F\u200D]/gu, " ")
-    .replace(/[\u0640\u064B-\u065F\u0670]/g, "")
-    .replace(/[أإآٱ]/g, "ا")
-    .replace(/ة/g, "ه")
-    .replace(/ى/g, "ي")
-    .replace(/\s+/g, " ")
-    .trim()
-    .toLocaleLowerCase();
+  return collapseWhitespace(
+    foldArabicLetters(
+      stripArabicDiacritics(
+        stripEmoji(stripFormattingMarkers(value.normalize("NFKC"))),
+      ),
+    ),
+  );
 }
 
 function groundingContains(haystack: string, needle: string): boolean {
@@ -134,6 +170,13 @@ function groundingContains(haystack: string, needle: string): boolean {
   const relaxedNeedle = normalizeForGrounding(needle);
   if (relaxedNeedle.length < 2) return false;
   return normalizeForGrounding(haystack).includes(relaxedNeedle);
+}
+
+/** Two currency quotes are the same phrase when one contains the other. */
+function phraseContainsPhrase(left: string, right: string): boolean {
+  const a = normalizeForGrounding(left);
+  const b = normalizeForGrounding(right);
+  return Boolean(a) && Boolean(b) && (a.includes(b) || b.includes(a));
 }
 
 function hasArabicLetters(value: string): boolean {
@@ -154,16 +197,123 @@ function productNameTokens(value: string): Set<string> {
     "for",
   ]);
   return new Set(
-    value
-      .normalize("NFKC")
-      .replace(/[\u064B-\u065F\u0670]/g, "")
-      .replace(/[أإآ]/g, "ا")
-      .replace(/ة/g, "ه")
-      .toLocaleLowerCase()
-      .split(/[^\p{L}\p{N}]+/u)
+    nameWords(value)
       .filter((token) => token.length > 2 && !stopWords.has(token))
-      .map((token) => token.replace(/^ال/, "")),
+      .map(withoutDefiniteArticle),
   );
+}
+
+/** The words of a name or title, folded. */
+function nameWords(value: string): string[] {
+  return foldArabicLetters(stripArabicHarakat(value.normalize("NFKC")))
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter(Boolean);
+}
+
+function withoutDefiniteArticle(word: string): string {
+  const stripped = word.replace(/^ال/, "");
+  return stripped || word;
+}
+
+/**
+ * A display name is the merchant's literal title with words removed or
+ * reordered — never with a word the model added. «دواليب تخزين ملابس الاطفال»
+ * is a fair display name for the title «دواليب تخزين ملابس الاطفال البلاستيك
+ * المتين المزود باطار من الحديد الفولاذ»; «خزانة ملابس حديثة» is not, because
+ * «حديثة» is nowhere in the title.
+ */
+function displayNameUsesOnlyTitleWords(
+  displayName: string,
+  literalTitle: string,
+): boolean {
+  const titleWords = new Set(nameWords(literalTitle).map(withoutDefiniteArticle));
+  const words = nameWords(displayName).map(withoutDefiniteArticle);
+  return words.length > 0 && words.every((word) => titleWords.has(word));
+}
+
+/** A sentence ends at a period, an exclamation, a question mark or a line break. */
+const SENTENCE_BOUNDARY = /(?<=[.!?؟])\s+|\n+/u;
+/** Punctuation a sentence is wrapped in, which the merchant rarely wrote. */
+const SENTENCE_EDGE = /^[\s*_~`\-–—:،,.;!?؟()«»"']+|[\s*_~`\-–—:،,.;!?؟()«»"']+$/gu;
+
+/**
+ * The cleaned description, keeping only the sentences the merchant actually
+ * wrote. A model may drop sentences (the price, the phone number, the opening
+ * flourish); it may not rewrite one, so each sentence is checked on its own and
+ * an invented one is removed instead of costing the whole description. The
+ * check ignores the punctuation the model put around a sentence — the merchant
+ * wrote «مضادة للخدوش:-----------» where the model wrote «مضادة للخدوش.» — but
+ * never a word.
+ */
+function groundedCleanedDescription(
+  cleaned: string | null,
+  sourceText: string,
+): string | null {
+  if (!cleaned) return null;
+  const sentences = cleaned
+    .split(SENTENCE_BOUNDARY)
+    .map((sentence) => sentence.trim())
+    .filter((sentence) => sentence.replace(SENTENCE_EDGE, "").length >= 2)
+    .filter((sentence) =>
+      groundingContains(sourceText, sentence.replace(SENTENCE_EDGE, "")),
+    );
+  return sentences.length ? sentences.join(" ") : null;
+}
+
+const PLAIN_AMOUNT = /^(?:0|[1-9]\d{0,9})(?:\.\d{1,2})?$/;
+
+/**
+ * The sizes or versions the model reported, each checked against the
+ * merchant's own words: the label has to appear in the source, and the price
+ * has to be one of the amounts `findPriceMentions` read from it. A quote is
+ * kept only when it shows both together, because a quote that names the size
+ * alone says nothing about which price belongs to it.
+ */
+function normalizeVariants(
+  raw: unknown,
+  sourceText: string,
+  mentions: readonly PriceMention[],
+): ExtractedProductVariant[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const variants: ExtractedProductVariant[] = [];
+  for (const entry of raw) {
+    const item = record(entry);
+    const label = extractedString(item?.label, 80);
+    const rawPrice = item?.price;
+    const priceText =
+      typeof rawPrice === "number" && Number.isFinite(rawPrice)
+        ? String(rawPrice)
+        : extractedString(rawPrice, 30);
+    const normalized = priceText ? normalizedNumber(priceText) : null;
+    const price = normalized && PLAIN_AMOUNT.test(normalized) ? normalized : null;
+    if (!label || !price) continue;
+    const mention = mentions.find((candidate) => candidate.value === price);
+    if (!mention) continue;
+    // «6 فتحات» is the merchant's «6فتحات»; a label that only differs in
+    // spacing is theirs, and a label whose number is part of a longer number is
+    // not.
+    if (
+      !containsIgnoringSpacing(
+        normalizeForGrounding(sourceText),
+        normalizeForGrounding(label),
+      )
+    ) {
+      continue;
+    }
+    const rawQuote = sourceQuote(item?.evidence, sourceText, 300);
+    const quote =
+      rawQuote &&
+      findPriceMentions(rawQuote).some((candidate) => candidate.value === price)
+        ? rawQuote
+        : null;
+    const key = normalizeForGrounding(label);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    variants.push({ label, price, rawPriceText: mention.raw, quote });
+    if (variants.length >= 20) break;
+  }
+  return variants;
 }
 
 function aliasMatchesProductName(alias: string, name: string): boolean {
@@ -228,12 +378,7 @@ function fieldConfidence(value: unknown): number {
 }
 
 function normalizedNumber(value: string): string {
-  return value
-    .replace(/[٠-٩۰-۹]/g, (digit) =>
-      String("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹".indexOf(digit) % 10),
-    )
-    .replace(/[٬,]/g, "")
-    .trim();
+  return toLatinDigits(value).replace(/[٬,]/g, "").trim();
 }
 
 // The price used to be read here by a pattern that required a currency word to
@@ -430,40 +575,60 @@ export function normalizeProductExtractionResponse(
       currencyQuote: evidence.currency,
       sourceText,
     });
-    const priceAmbiguous = price.status === "ambiguous";
+    const priceMentions = findPriceMentions(sourceText);
+    const variants = normalizeVariants(rawData.variants, sourceText, priceMentions);
+    const variantPrices = new Set(variants.map((variant) => variant.price));
+    // Sizes with different prices are not an ambiguity to resolve by picking a
+    // number: they are different products, and the price stays a choice.
+    const priceIsPerVariant = variants.length >= 2 && variantPrices.size > 1;
     const currency = extractedString(rawData.currency, 3)?.toUpperCase() ?? null;
     const normalizedCurrency =
       currency && /^[A-Z]{3}$/.test(currency) ? currency : null;
-    // Strict resolution first; the workspace's country settles only an
-    // ambiguity the quote itself left open («45 ريال»). The model's claimed code
-    // still has to equal the resolved one, so a pair is never accepted on the
-    // country alone.
-    const evidencedCurrency = evidence.currency
-      ? resolveCurrencyFromEvidence({
-          evidence: evidence.currency,
-          country: context.workspaceCountry ?? null,
-        }).code
+    // One rule decides which currency belongs to a price: the phrase the price
+    // parser found next to the amount (`neighbourhood`), which never crosses
+    // another number or a line break. For a product with one price that is the
+    // claimed price's phrase; for a product whose sizes each carry a price it is
+    // the phrases beside those prices, which all have to agree on one currency.
+    // The model's own currency quote is used only when it *is* one of those
+    // phrases: a quote that merely appears somewhere in the message used to be
+    // able to lend one number's currency to another («بـ 3,000 او 21 ريال سعودي»
+    // stamped SAR on the 3,000), and the quote a model returns for a price is
+    // often only the digits anyway.
+    const country = context.workspaceCountry ?? null;
+    const variantPhrases = [...new Set(variants.flatMap((variant) => {
+      const mention = priceMentions.find(
+        (candidate) => candidate.value === variant.price,
+      );
+      return mention?.neighbourhood ? [mention.neighbourhood] : [];
+    }))];
+    const variantCodes = variantPhrases.map(
+      (phrase) => resolveCurrencyFromEvidence({ evidence: phrase, country }).code,
+    );
+    const variantCurrency = variantCodes.length > 0 &&
+        variantCodes.every((code) => code !== null && code === variantCodes[0])
+      ? variantCodes[0]
       : null;
+    const adjacentPhrases = price.currencyEvidence
+      ? [price.currencyEvidence]
+      : variantPhrases;
+    const adjacentCurrencyEvidence = adjacentPhrases[0] ?? null;
+    const modelCurrencyQuote = evidence.currency;
+    const quoteIsTheAdjacentPhrase = Boolean(modelCurrencyQuote) &&
+      adjacentPhrases.some((phrase) => phraseContainsPhrase(phrase, modelCurrencyQuote!));
+    // Strict resolution first; the workspace's country settles only an ambiguity
+    // the phrase itself left open («45 ريال»). The model's claimed code still has
+    // to equal the resolved one, so a pair is never accepted on the country alone.
+    const resolvedCurrency = price.currencyEvidence
+      ? resolveCurrencyFromEvidence({
+          evidence: price.currencyEvidence,
+          country,
+        }).code
+      : variantCurrency;
     // Two currencies written for the same number («١٢٥ ريال أو ١٢٥ دولار») is a
     // question about the unit, not about the price: the number stays and the
     // code is left for a person, because a draft with the wrong currency is
     // worth more than a draft with no currency at all.
     const currencyFamilies = distinctCurrencyFamilies(sourceText);
-    // The quote a model returns for a price is often only the digits («2500»),
-    // and then the currency is not missing — it is written next to the number in
-    // the merchant's own message («بسعر 2500 ريال يمني»). Measured on the live
-    // workspace: 0 of 57 suggestions had a currency, because nothing looked
-    // beyond the quote, and the accept step then threw the number away with it.
-    // Only the strict resolver runs on this text — the one that needs the
-    // nationality or a literal code — so a country setting never becomes the
-    // evidence for a price, and the phrase cannot cross another number or line.
-    const adjacentCurrency = !evidencedCurrency && price.currencyEvidence
-      ? resolveCurrencyFromEvidence({
-          evidence: price.currencyEvidence,
-          country: context.workspaceCountry ?? null,
-        }).code
-      : null;
-    const resolvedCurrency = evidencedCurrency ?? adjacentCurrency;
     // A code the model claimed is still checked against the evidence: agreeing
     // with the message is required, claiming nothing is not a contradiction.
     const claimAgrees = normalizedCurrency === null ||
@@ -473,23 +638,32 @@ export function normalizeProductExtractionResponse(
         currencyFamilies.length < 2
       ? resolvedCurrency
       : null;
-    if (verifiedCurrency && !evidence.currency && price.currencyEvidence) {
-      // Show what the code came from. `confidence` is left at whatever the model
-      // claimed, so a derived currency cannot by itself make the row complete
-      // enough to skip a person.
-      evidence.currency = price.currencyEvidence;
-    }
-    if (!verifiedCurrency) {
-      evidence.currency = null;
+    // Show what the code came from: the model's quote when it is the phrase
+    // beside the number, otherwise that phrase itself.
+    evidence.currency = verifiedCurrency
+      ? quoteIsTheAdjacentPhrase
+        ? modelCurrencyQuote
+        : adjacentCurrencyEvidence
+      : null;
+    // `confidence` counts only what the model itself quoted, so a code read from
+    // the text beside the number cannot by itself make the row complete enough
+    // to skip a person.
+    if (!verifiedCurrency || !quoteIsTheAdjacentPhrase) {
       confidence.currency = 0;
     }
+    const currencyDerivedFromCountry = Boolean(verifiedCurrency) &&
+      isCurrencyDerivedFromCountry({
+        evidence: adjacentCurrencyEvidence,
+        code: verifiedCurrency,
+        country,
+      });
     const aliasEvidence = evidence.aliases;
     const rawAliases = Array.isArray(rawData.aliases) ? rawData.aliases : [];
     const extractedName = evidence.name
       ? extractedString(rawData.name, 200)
       : null;
     const name = extractedName && evidence.name &&
-        groundingContains(evidence.name, extractedName)
+        displayNameUsesOnlyTitleWords(extractedName, evidence.name)
       ? extractedName
       : null;
     const aliases = aliasEvidence && name &&
@@ -504,19 +678,30 @@ export function normalizeProductExtractionResponse(
           }),
         )].slice(0, 20)
       : [];
+    // The description the product gets is the cleaned one, sentence by sentence
+    // checked against the merchant's words; the literal offer text stays beside
+    // it as `originalDescription`. A model that wrote nothing grounded falls
+    // back to the quote itself, which is the merchant's own text, and a model
+    // that could not quote the offer at all gets no description: without the
+    // literal text to check it against, its summary is not evidence.
+    const cleanedDescription = evidence.description
+      ? groundedCleanedDescription(
+          extractedString(rawData.description, 3000),
+          sourceText,
+        )
+      : null;
+    const description = cleanedDescription ?? evidence.description ?? null;
     const extractedData: ExtractedProductData = {
       name,
       sku: evidence.sku ? extractedString(rawData.sku, 100) : null,
       aliases,
-      description: evidence.description
-        ? extractedString(rawData.description, 3000)
-        : null,
+      description,
       // Kept whenever the number is written in the source, even when the model
       // failed to quote it: dropping the value is what made a correct price
       // indistinguishable from no price. `complete` still requires the quote, so
       // an unquoted number can never become a draft by itself.
       price: price.price,
-      currency: evidence.currency ? verifiedCurrency : null,
+      currency: verifiedCurrency,
       availability: evidence.availability ? availability : null,
     };
 
@@ -527,17 +712,26 @@ export function normalizeProductExtractionResponse(
     const data: ExtractedProductData = {
       ...extractedData,
       sku: verifiedSku,
-      description:
-        extractedData.description && evidence.description
-          ? evidence.description
-          : null,
       // An ambiguous price keeps its number and loses its claim to be trusted:
       // the reviewer sees both candidates with their quotes instead of an empty
       // field that looks like the merchant never wrote one.
-      priceStatus: evidence.price || extractedData.price ? price.status : "missing",
+      priceStatus: priceIsPerVariant
+        ? "ambiguous"
+        : evidence.price || extractedData.price ? price.status : "missing",
       rawPriceText: extractedData.price ? price.raw : null,
       ...(price.options && price.options.length > 1
         ? { priceOptions: price.options }
+        : {}),
+      ...(variants.length >= 2 ? { variants } : {}),
+      // The literal title stays beside the display name only when the two
+      // differ: a card that already shows the merchant's own title has nothing
+      // to reveal.
+      ...(name && evidence.name && name !== evidence.name
+        ? { originalName: evidence.name }
+        : {}),
+      ...(cleanedDescription && evidence.description &&
+          cleanedDescription !== evidence.description
+        ? { originalDescription: evidence.description }
         : {}),
     };
     const sourceTextsById = new Map(
@@ -576,6 +770,7 @@ export function normalizeProductExtractionResponse(
         confidence: {},
         facts: emptyProductFacts(),
         complete: false,
+        currencyDerivedFromCountry: false,
       });
       continue;
     }
@@ -630,6 +825,7 @@ export function normalizeProductExtractionResponse(
       evidenceSpans: verifiedSpans,
       facts,
       complete,
+      currencyDerivedFromCountry,
     });
   }
 
@@ -662,6 +858,7 @@ export function normalizeProductExtractionResponse(
       confidence: {},
       facts: emptyProductFacts(),
       complete: false,
+      currencyDerivedFromCountry: false,
     });
   }
   if (assignedIds.size !== sources.length) {
@@ -876,14 +1073,16 @@ export async function extractWhatsAppProductCandidates(
     "اكتب price رقماً عشرياً بعد حساب كل ما يضاعف العدد: «25 ألف» = 25000، «20 الف» = 20000، «65000 الف» = 65000 (لا تضاعف رقماً مكتوباً أصلاً بالآلاف)، «1.500» و«1,500» = 1500، «30$» = 30. لا تغيّر الرقم ولا تقرّبه، واكتب evidence.price اقتباساً حرفياً يورد الرقم كما كُتب.",
     "إذا احتوى المصدر على أكثر من سعر (مثل سعر صنعاء/الشمال وسعر عدن/الجنوب أو جملة ومفرق)، لا تختر واحداً بشكل عشوائي ولا تجمعها: اذكر السعر الأساسي الأقرب لاسم المنتج وضع الاقتباس الحرفي له، وسيحفظ النظام بقية الأسعار كخيارات قابلة للاختيار للمراجعة.",
     "أخرج features وspecifications وaccessories قوائم منفصلة وشاملة لكل ما ذكره التاجر في الرسالة: features كل ميزة أو فائدة أو استخدام مذكور (مثل «12 رأس تدليك»، «ضد الماء»، «مريح للعين»، «ممتاز للصداع»)، specifications الأرقام بوحداتها (الوزن، الطاقة، الضمان، المقاس)، accessories ما يأتي معه (شاحن، حوامل، قطع غيار، كيس جل). كل عنصر {value,evidence} حيث value لفظ المصدر كما كتبها وevidence اقتباس حرفي يسنده؛ اترك القائمة فارغة إن لم يصرح المصدر بشيء، ولا تنقل معلومة من معرفتك بالمنتج.",
-    "اجعل name وsku قيمًا حرفية موجودة في المصدر. اجعل description اقتباسًا حرفيًا متصلًا من المصدر لا إعادة صياغة ولا مواصفات مستنتجة. أرفق لكل قيمة evidence حرفية؛ اتركها null إذا لم يوجد سند حرفي.",
+    "اجعل name اسم عرض مختصرًا للمنتج تتكون كل كلماته من كلمات العنوان الحرفي في المصدر: احذف كلمات زائدة أو أعد ترتيبها، ولا تضف كلمة غير موجودة في العنوان. ضع في evidence.name العنوان الحرفي الكامل كما كتبه التاجر. اجعل sku قيمة حرفية موجودة في المصدر.",
+    "اجعل description وصفًا نظيفًا للمنتج: انسخ جمل المصدر حرفيًا كما كتبها التاجر، واحذف فقط جمل السعر وأرقام التواصل والعبارات الإعلانية، ولا تعد صياغة جملة ولا تضف كلمة من عندك؛ كل جملة في description يجب أن تظهر حرفيًا في المصدر. ضع في evidence.description النص الأصلي للإعلان كاملًا كما ورد (اقتباس حرفي). أرفق لكل قيمة evidence حرفية؛ اتركها null إذا لم يوجد سند حرفي.",
+    "إذا كان للمنتج أكثر من حجم أو نسخة ولكل منها سعر مختلف، أعد variants قائمة عناصر {label,price,evidence}: label اسم الحجم أو النسخة كما ورد في المصدر (مثل «6 فتحات» أو «كبير (XL)»)، price الرقم العشري لذلك الحجم، evidence اقتباس حرفي يجمع الحجم وسعره. في هذه الحالة اترك price فارغة (null)، لأن السعر الواحد للمنتج غير موجود. اترك variants فارغة إذا كان للمنتج سعر واحد لكل الأحجام.",
     "ولّد من اسم المنتج وسياق المصدر من 1 إلى 5 أسماء بديلة قصيرة وملائمة للبحث، مثل المرادف الدارج أو اسم الفئة المذكورة. لا تضف علامة تجارية أو طرازاً أو صفة أو استخداماً غير مذكور أو غير واضح. أعط evidence.aliases اقتباساً حرفياً يسند هوية المنتج، واترك القائمة فارغة إذا تعذر ذلك.",
     "أعط confidence بين 0 و1 لكل من name وsku وaliases وdescription وprice وcurrency وavailability. لا ترفع الثقة للرسائل القديمة أو العروض المؤقتة أو الأرقام ذات الوحدات الملتبسة. الثقة النهائية يحسبها النظام، وقيمتك للمراقبة فقط.",
     "إذا ذكرت رسالة واحدة أكثر من منتج، أعد منتجًا مستقلًا لكل عنصر مع نفس sourceMessageIds، وأضف evidence_spans يحدد لكل حقل source_id وموضع start/end داخل نص المصدر. بدون مواضع دقيقة تُرفض العناصر المتعددة.",
     "صنّف كل معرّف مصدر مرة واحدة على الأقل: إما ضمن منتج واضح في products أو ضمن nonProductMessageIds. لا تترك رسائل دون تصنيف.",
     images.length > 0
-      ? "أعد JSON بالشكل {visibleText:\"\",products:[{sourceMessageIds:[],evidence_spans:{},data:{name,sku,aliases:[],description,price,currency,availability,features:[{value,evidence}],specifications:[{value,evidence}],accessories:[{value,evidence}]},evidence:{name,sku,aliases,description,price,currency,availability},confidence:{name,sku,aliases,description,price,currency,availability}}],nonProductMessageIds:[]}."
-      : "أعد JSON بالشكل {products:[{sourceMessageIds:[],evidence_spans:{},data:{name,sku,aliases:[],description,price,currency,availability,features:[{value,evidence}],specifications:[{value,evidence}],accessories:[{value,evidence}]},evidence:{name,sku,aliases,description,price,currency,availability},confidence:{name,sku,aliases,description,price,currency,availability}}],nonProductMessageIds:[]}.",
+      ? "أعد JSON بالشكل {visibleText:\"\",products:[{sourceMessageIds:[],evidence_spans:{},data:{name,sku,aliases:[],description,price,currency,availability,variants:[{label,price,evidence}],features:[{value,evidence}],specifications:[{value,evidence}],accessories:[{value,evidence}]},evidence:{name,sku,aliases,description,price,currency,availability},confidence:{name,sku,aliases,description,price,currency,availability}}],nonProductMessageIds:[]}."
+      : "أعد JSON بالشكل {products:[{sourceMessageIds:[],evidence_spans:{},data:{name,sku,aliases:[],description,price,currency,availability,variants:[{label,price,evidence}],features:[{value,evidence}],specifications:[{value,evidence}],accessories:[{value,evidence}]},evidence:{name,sku,aliases,description,price,currency,availability},confidence:{name,sku,aliases,description,price,currency,availability}}],nonProductMessageIds:[]}.",
   ].filter((line): line is string => line !== null).join("\n");
   const factListSchema = {
     type: "array",
@@ -963,6 +1162,23 @@ export async function extractWhatsAppProductCandidates(
                           { type: "null" },
                         ],
                       },
+                      variants: {
+                        type: "array",
+                        items: {
+                          type: "object",
+                          additionalProperties: false,
+                          properties: {
+                            label: { type: "string" },
+                            price: {
+                              anyOf: [{ type: "string" }, { type: "null" }],
+                            },
+                            evidence: {
+                              anyOf: [{ type: "string" }, { type: "null" }],
+                            },
+                          },
+                          required: ["label", "price", "evidence"],
+                        },
+                      },
                       features: factListSchema,
                       specifications: factListSchema,
                       accessories: factListSchema,
@@ -975,6 +1191,7 @@ export async function extractWhatsAppProductCandidates(
                       "price",
                       "currency",
                       "availability",
+                      "variants",
                       "features",
                       "specifications",
                       "accessories",

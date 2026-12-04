@@ -24,6 +24,8 @@ import { markStaleWhatsAppAutoRepliesUnknown } from "./whatsapp-auto-reply-recov
 import { purgeExpiredWhatsAppDirectMessages } from "./whatsapp-direct-message-retention";
 import { purgeOldInboundWebhookEvents } from "./inbound-delivery-log";
 import { processScheduledPostsQueue } from "./scheduled-posts";
+import { processApprovedPostsQueue } from "./approved-posts";
+import { recoverStalePublishingPosts } from "./post-publish-recovery";
 import { processWorkspaceDeletionQueue } from "./workspace-deletion";
 import { runWhatsAppWebhookSelfHeal } from "./whatsapp-webhook-self-heal";
 import {
@@ -36,6 +38,8 @@ type WorkerName =
   | "whatsapp-webhook-inbox"
   | "whatsapp-webhook-inbox-retention"
   | "scheduled-posts"
+  | "approved-posts"
+  | "post-publish-recovery"
   | "workspace-deletion"
   | "auto-reply-recovery"
   | "meta-auto-replies"
@@ -95,6 +99,30 @@ const workers: WorkerDefinition[] = [
     run: processScheduledPostsQueue,
     disabledMessage: "Scheduled posts worker disabled",
     errorMessage: "Scheduled posts queue poll failed",
+  },
+  {
+    // Auto-publish on approval. This used to run inside the PATCH that approved
+    // a post, which held the request open for one Meta round-trip per approved
+    // post in the workspace; five seconds here is fast enough that the merchant
+    // sees the post leave `approved` without waiting on anything.
+    name: "approved-posts",
+    intervalMs: 5_000,
+    enabled: () => process.env.APPROVED_POSTS_WORKER_ENABLED !== "false",
+    run: processApprovedPostsQueue,
+    disabledMessage: "Approved posts auto-publish worker disabled",
+    errorMessage: "Approved posts auto-publish poll failed",
+  },
+  {
+    // A post claimed for publishing whose process died stays `publishing`
+    // forever unless something looks for it. A minute is plenty: the threshold
+    // inside the recovery is an hour, so the tick only decides how quickly an
+    // already-abandoned post is noticed.
+    name: "post-publish-recovery",
+    intervalMs: 60_000,
+    enabled: () => process.env.POST_PUBLISH_RECOVERY_WORKER_ENABLED !== "false",
+    run: recoverStalePublishingPosts,
+    disabledMessage: "Post publish recovery worker disabled",
+    errorMessage: "Stale post publish recovery poll failed",
   },
   {
     // Requests past the 30-day grace period are erased (§3.4). Hourly polling

@@ -1,9 +1,17 @@
 import { createHash } from "node:crypto";
 
+import { stripArabicHarakat } from "./arabic-text.ts";
+
+/**
+ * Match key for product names.
+ *
+ * Built from the shared Arabic primitives, and deliberately the narrowest of
+ * them: this value is stored on every product row, so changing what it folds
+ * would make a stored key and a freshly computed one disagree and let a
+ * duplicate through. Tatweel stays a separator here for that reason.
+ */
 export function normalizedProductName(value: string): string {
-  return value
-    .normalize("NFKC")
-    .replace(/[\u064B-\u065F\u0670]/g, "")
+  return stripArabicHarakat(value.normalize("NFKC"))
     .toLocaleLowerCase()
     .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim();

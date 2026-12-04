@@ -51,7 +51,65 @@ test("composes platform copy only from saved product facts", () => {
       currency: "SAR",
       availability: "in_stock",
     }),
-    "خلاط\nسرعتان\n25.00 SAR\nمتوفر",
+    "خلاط\nسرعتان\n25 ريال سعودي\nمتوفر",
+  );
+});
+
+test("says the title once when the description already opens with it", () => {
+  // The old shape of an extracted product: the description is the literal
+  // advertisement, and its first line is the title the composer prepended.
+  assert.equal(
+    composeProductPostBody({
+      name: "دواليب تخزين ملابس الاطفال",
+      description: [
+        "دواليب تخزين ملابس الاطفال البلاستيك المتين المزود باطار من الحديد الفولاذ.",
+        "الدولاب طربال قوي قابل للفك والتركيب.",
+      ].join("\n"),
+      price: null,
+      currency: null,
+      availability: "in_stock",
+    }),
+    [
+      "دواليب تخزين ملابس الاطفال البلاستيك المتين المزود باطار من الحديد الفولاذ.",
+      "الدولاب طربال قوي قابل للفك والتركيب.",
+      "متوفر",
+    ].join("\n"),
+  );
+  // A description that does not open with the name keeps the name line.
+  assert.equal(
+    composeProductPostBody({
+      name: "خلاط",
+      description: "سرعتان",
+      price: null,
+      currency: null,
+      availability: "unknown",
+    }),
+    "خلاط\nسرعتان",
+  );
+});
+
+test("says the price once when the description already states it", () => {
+  assert.equal(
+    composeProductPostBody({
+      name: "خزانة ملابس",
+      description: "خزانة ملابس\nفقط ابو 8 خانات 10500 ريال",
+      price: "10500.00",
+      currency: "YER",
+      availability: "in_stock",
+    }),
+    "خزانة ملابس\nفقط ابو 8 خانات 10500 ريال\nمتوفر",
+  );
+  // A number that is not written as a price («12 قطعة») does not stand in for
+  // the price line, and a different price in the text does not either.
+  assert.equal(
+    composeProductPostBody({
+      name: "طقم مطبخ",
+      description: "مجموعة من 12 قطعة",
+      price: "3500",
+      currency: "YER",
+      availability: "unknown",
+    }),
+    "طقم مطبخ\nمجموعة من 12 قطعة\n3,500 ريال يمني",
   );
 });
 

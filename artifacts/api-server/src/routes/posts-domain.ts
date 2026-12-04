@@ -9,45 +9,33 @@ import {
 
 import { recordOrEmpty as safeRecord } from "../lib/value-utils.ts";
 import { subscriptionDenial } from "../lib/subscription-denial.ts";
-import { publishPostToMeta } from "../lib/meta-publishing";
+import { publishClaimedPost } from "../lib/post-publish.ts";
 import {
   signedProductMediaUrl,
   signedWhatsAppMediaUrl,
-} from "../lib/public-media-url";
+} from "../lib/public-media-url.ts";
 import {
   productMediaIdFromUrl,
   productMediaInfo,
 } from "../lib/product-utils.ts";
 
-import { postReadinessIssue } from "../lib/post-readiness";
+import {
+  postReadinessIssue,
+  postReadinessMessage,
+} from "../lib/post-readiness.ts";
 
-import { notifyPostsChanged } from "../lib/post-events";
-import { notifyPublishFailure } from "../lib/push-notifications";
+import { notifyPostsChanged } from "../lib/post-events.ts";
 
 import {
   makePostActivityEvent,
   type PostActivityEventType,
-} from "../lib/post-activity";
+} from "../lib/post-activity.ts";
 
 type InitialReviewPublishSummary = {
   processed: number;
   published: number;
   failed: number;
 };
-
-export function normalizeChannels(value: unknown): string[] {
-  if (!Array.isArray(value)) return [];
-  const list = value
-    .map((item) => (typeof item === "string" ? item.trim().toLowerCase() : ""))
-    .filter((item): item is string => Boolean(item));
-  return [
-    ...new Set(
-      list.filter((item) =>
-        ["instagram", "facebook", "whatsapp"].includes(item),
-      ),
-    ),
-  ];
-}
 
 export function sendPostQuotaError(
   res: import("express").Response,
@@ -122,11 +110,13 @@ export async function publishApprovedPosts(
       if (!post) continue;
       const readinessIssue = await postReadinessIssueForRow(workspaceId, post);
       if (readinessIssue) {
+        // The reason the merchant reads, the same text the scheduled worker
+        // writes and the manual route answers with.
         await db
           .update(posts)
           .set({
             status: "review",
-            error: readinessIssue,
+            error: postReadinessMessage(readinessIssue),
             updatedAt: new Date(),
           })
           .where(
@@ -161,80 +151,23 @@ export async function publishApprovedPosts(
       if (!claimed) continue;
 
       summary.processed += 1;
-      let latestResults = safeRecord(claimed.publishResults);
-      try {
-        const results = await publishPostToMeta(
-          claimed,
-          channels,
-          async (channel, result) => {
-            latestResults = { ...latestResults, [channel]: result };
-            await db
-              .update(posts)
-              .set({ publishResults: latestResults, updatedAt: new Date() })
-              .where(
-                and(
-                  eq(posts.id, claimed.id),
-                  eq(posts.workspaceId, workspaceId),
-                ),
-              );
-          },
-          workspaceId,
-          false,
-          true,
-        );
-        latestResults = { ...latestResults, ...results };
-        const fullyPublished = channels.every(
-          (channel) =>
-            safeRecord(latestResults[channel]).status === "published",
-        );
-        const error = fullyPublished
-          ? null
-          : channels
-              .map((channel) => {
-                const result = safeRecord(latestResults[channel]);
-                return result.status === "published"
-                  ? null
-                  : `${channel}: ${String(result.reason ?? result.status ?? "PUBLISH_FAILED")}`;
-              })
-              .filter(Boolean)
-              .join("; ");
-        if (fullyPublished) {
-          await db
-            .update(posts)
-            .set({
-              status: "published",
-              publishResults: latestResults,
-              error,
-              updatedAt: new Date(),
-            })
-            .where(
-              and(eq(posts.id, claimed.id), eq(posts.workspaceId, workspaceId)),
-            );
-          summary.published += 1;
-        } else {
-          await markPostPublishFailed({
-            postId: claimed.id,
-            workspaceId,
-            message: error || "AUTO_PUBLISH_PARTIAL",
-            publishResults: latestResults,
-          });
-          summary.failed += 1;
-        }
-      } catch (error) {
-        const message =
-          error instanceof Error ? error.message : "AUTO_PUBLISH_FAILED";
-        await markPostPublishFailed({
-          postId: claimed.id,
-          workspaceId,
-          message,
-          publishResults: latestResults,
-        });
-        summary.failed += 1;
-      }
+      // Sending it and recording the outcome is the same for every publish
+      // path; an engine error comes back as `thrown`, already on the row.
+      const outcome = await publishClaimedPost({
+        post: claimed,
+        channels,
+        workspaceId,
+        autoPublish: true,
+      });
+      if (outcome.status === "published") summary.published += 1;
+      else summary.failed += 1;
     }
   }
 
-  if (summary.processed > 0) notifyPostsChanged(ownerId);
+  if (summary.processed > 0) {
+    notifyPostsChanged(ownerId);
+    notifyPostsChanged(workspaceId);
+  }
   return summary;
 }
 
@@ -354,65 +287,6 @@ export async function workspaceMediaIds(
     for (const row of rows) authorizedIds.add(row.id);
   }
   return authorizedIds;
-}
-
-/**
- * Marks a post as failed and tells the merchant.
- *
- * Publishing a post is silent until it works — the app only finds out the
- * next time someone opens the list. Products already alert on failure
- * (`notifyPublishFailure` in `product-publishing.ts`); posts were the gap.
- *
- * `notifyPublishFailure` never throws and writes through the shared pool, so
- * this is safe to call from any of these catch blocks (none of them run inside
- * a transaction).
- *
- * The alert reaches every member of the workspace, not just the owner who
- * triggered the publish: `notifyPublishFailure` does not pass a
- * `recipientUserId`, matching how orders, messages and product failures
- * already resolve their audience.
- */
-export async function markPostPublishFailed(input: {
-  postId: string;
-  workspaceId: string;
-  message: string;
-  publishResults?: Record<string, unknown>;
-}): Promise<void> {
-  await db
-    .update(posts)
-    .set({
-      status: "failed",
-      error: input.message,
-      updatedAt: new Date(),
-      ...(input.publishResults ? { publishResults: input.publishResults } : {}),
-    })
-    .where(
-      and(eq(posts.id, input.postId), eq(posts.workspaceId, input.workspaceId)),
-    );
-
-  let subjectName = "منشور";
-  try {
-    const [row] = await db
-      .select({ title: posts.title, body: posts.body })
-      .from(posts)
-      .where(
-        and(eq(posts.id, input.postId), eq(posts.workspaceId, input.workspaceId)),
-      )
-      .limit(1);
-    const candidate = row?.title?.trim() || row?.body?.trim().split(/\r?\n/)[0];
-    if (candidate) subjectName = candidate.slice(0, 60);
-  } catch {
-    // The alert is advisory; a missing title must not turn a publish failure
-    // into a crash. "منشور" is a usable fallback.
-  }
-
-  await notifyPublishFailure({
-    workspaceId: input.workspaceId,
-    subjectKind: "post",
-    subjectName,
-    reason: input.message,
-    jobId: input.postId,
-  });
 }
 
 export async function postReadinessIssueForRow(

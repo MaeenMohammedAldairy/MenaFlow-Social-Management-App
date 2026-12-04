@@ -17,6 +17,14 @@
  * Pure: no database, no model, no side effects.
  */
 
+import {
+  collapseWhitespace,
+  collapseWhitespacePreservingLines,
+  snapToTokenBoundary,
+  stripArabicDiacritics,
+  toLatinDigits,
+} from "./arabic-text.ts";
+
 /**
  * Words that scale a number instead of naming a currency.
  *
@@ -29,10 +37,6 @@ const THOUSANDS_WORDS = String.raw`(?:[أآا]?ل[ا]?ف(?:ين|ان)?|[kK])`;
 
 /** Currency words and codes, including the shapes the old pattern missed. */
 const CURRENCY_TOKEN = String.raw`(?:ر\s*ي+\s*ا+\s*ل+|ر\.\s*[سيقع]\.?|د\.\s*[إأاكب]\.?|ج\.\s*م\.?|SAR|YER|AED|KWD|QAR|OMR|BHD|EGP|JOD|IQD|MAD|TND|DZD|LBP|LYD|SDG|SYP|TRY|USD|EUR|GBP|دولار(?:ات)?|سعودي(?:ة|ه)?|يمني(?:ة|ه)?|اماراتي(?:ة|ه)?|إماراتي(?:ة|ه)?|مصري(?:ة|ه)?|كويتي(?:ة|ه)?|قطري(?:ة|ه)?|عماني(?:ة|ه)?|بحريني(?:ة|ه)?|اردني(?:ة|ه)?|أردني(?:ة|ه)?|دينار|درهم|جنيه|يورو|ليرة|ليره)`;
-
-const ARABIC_INDIC = "٠١٢٣٤٥٦٧٨٩";
-const PERSIAN_INDIC = "۰۱۲۳۴۵۶۷۸۹";
-const DIACRITICS = /[\u064B-\u065F\u0670\u0640]/g;
 
 export type PriceMention = {
   /** The digits as written, in Latin form, separators kept. */
@@ -67,13 +71,9 @@ export type PriceMention = {
  * the currency word would read as "no price mentioned".
  */
 export function normalizePriceText(value: string): string {
-  return value
-    .normalize("NFKC")
-    .replace(DIACRITICS, "")
-    .replace(/[٠-٩]/g, (digit) => String(ARABIC_INDIC.indexOf(digit)))
-    .replace(/[۰-۹]/g, (digit) => String(PERSIAN_INDIC.indexOf(digit)))
-    .replace(/\s+/g, " ")
-    .trim();
+  return collapseWhitespace(
+    toLatinDigits(stripArabicDiacritics(value.normalize("NFKC"))),
+  );
 }
 
 /**
@@ -83,15 +83,9 @@ export function normalizePriceText(value: string): string {
  * line («1552», «OnePlus 12»).
  */
 export function normalizePriceTextPreservingLines(value: string): string {
-  return value
-    .normalize("NFKC")
-    .replace(DIACRITICS, "")
-    .replace(/[٠-٩]/g, (digit) => String(ARABIC_INDIC.indexOf(digit)))
-    .replace(/[۰-۹]/g, (digit) => String(PERSIAN_INDIC.indexOf(digit)))
-    .replace(/\r\n?/g, "\n")
-    .replace(/[^\S\n]+/g, " ")
-    .replace(/ *\n */g, "\n")
-    .trim();
+  return collapseWhitespacePreservingLines(
+    toLatinDigits(stripArabicDiacritics(value.normalize("NFKC"))),
+  );
 }
 
 /**
@@ -318,6 +312,9 @@ export type ParsedPrice = {
   options?: PriceOption[];
 };
 
+/** Characters of context shown on each side of an advertised price. */
+const PRICE_OPTION_CONTEXT = 28;
+
 function buildPriceOptions(
   sourceText: string,
   mentions: readonly PriceMention[],
@@ -329,10 +326,15 @@ function buildPriceOptions(
   for (const mention of mentions) {
     if (seen.has(mention.value)) continue;
     seen.add(mention.value);
-    const start = Math.max(0, mention.index - 28);
-    const end = Math.min(normalized.length, mention.index + mention.raw.length + 28);
+    // The card shows this snippet next to the amount, so it has to read as a
+    // phrase: a fixed window cut «10500 ريال» into «10» … «00 رياال».
+    const window = snapToTokenBoundary(
+      normalized,
+      mention.index - PRICE_OPTION_CONTEXT,
+      mention.index + mention.raw.length + PRICE_OPTION_CONTEXT,
+    );
     const snippet = normalized
-      .slice(start, end)
+      .slice(window.start, window.end)
       .replace(/[*_~`]/g, "")
       .replace(/\s+/g, " ")
       .trim();

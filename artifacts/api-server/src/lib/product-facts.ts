@@ -16,6 +16,12 @@
  * Pure: no database, no model, no side effects.
  */
 
+import {
+  containsIgnoringSpacing,
+  foldArabicLetters,
+  stripEmoji,
+  stripFormattingMarkers,
+} from "./arabic-text.ts";
 import { normalizePriceText } from "./product-price-parsing.ts";
 
 export const PRODUCT_FACT_KINDS = [
@@ -66,22 +72,19 @@ function boundedValue(value: unknown): string | null {
  * find the merchant's «*غطاء عيون مع جل* 👀» and «تأتي» has to find «تاتي», or
  * a fact the merchant wrote verbatim would be thrown away for styling.
  */
-function foldArabic(value: string): string {
-  return normalizePriceText(value)
-    .replace(/[*_~`]+/g, "")
-    .replace(/[\p{Extended_Pictographic}\uFE0E\uFE0F\u200D]/gu, " ")
-    .replace(/[\u0640\u064B-\u065F\u0670]/g, "")
-    .replace(/[أإآٱ]/g, "ا")
-    .replace(/ة/g, "ه")
-    .replace(/ى/g, "ي")
-    .replace(/\s+/g, " ")
-    .trim();
+function foldFactText(value: string): string {
+  return normalizePriceText(
+    foldArabicLetters(stripEmoji(stripFormattingMarkers(value))),
+  );
 }
 
+/**
+ * Containment that also ignores how the merchant spaced the words — the model
+ * reads «6 فتحات» off the photo while the label says «6فتحات» — without ever
+ * matching a number inside a longer number («12 قطعة» is not «112 قطعة»).
+ */
 function containsValue(haystack: string, needle: string): boolean {
-  const left = foldArabic(haystack);
-  const right = foldArabic(needle);
-  return Boolean(right) && left.includes(right);
+  return containsIgnoringSpacing(foldFactText(haystack), foldFactText(needle));
 }
 
 function spanOf(sourceText: string, quote: string): { start: number; end: number } | null {

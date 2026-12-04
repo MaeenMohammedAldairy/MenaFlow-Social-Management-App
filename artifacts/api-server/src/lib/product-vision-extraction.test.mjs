@@ -65,9 +65,13 @@ test("only stored, readable images within the size cap are selected, in album or
     mediaRow({ id: "m6", mediaIndex: 5, storageProvider: "s3" }),
     mediaRow({ id: "m7", mediaIndex: 6, sizeBytes: null }),
     mediaRow({ id: "m8", mediaIndex: 7 }),
+    mediaRow({ id: "m9", mediaIndex: 8 }),
   ];
   const selected = selectVisionMedia(rows);
-  assert.deepEqual(selected.map((row) => row.id), ["m1", "m3", "m7"]);
+  // Five readable photos, four of them read: a four-photo ad is read whole, and
+  // the fifth is the one the cap holds back.
+  assert.equal(MAX_VISION_IMAGES, 4);
+  assert.deepEqual(selected.map((row) => row.id), ["m1", "m3", "m7", "m8"]);
   assert.equal(selected.length, MAX_VISION_IMAGES);
 });
 

@@ -63,10 +63,17 @@ export interface AiContentResponse {
   model: string;
 }
 
+export type ApiErrorVariantsItem = {
+  label: string;
+  price: string;
+};
+
 export interface ApiError {
   error: string;
   code?: string;
   requestId?: string;
+  /** Present with `code: VARIANT_REQUIRED`: the sizes to choose from when an advertisement lists several with their own prices. */
+  variants?: ApiErrorVariantsItem[];
 }
 
 export type OrderStatus = typeof OrderStatus[keyof typeof OrderStatus];
@@ -752,6 +759,13 @@ export interface CatalogProduct {
   publicationBlocked: boolean;
   /** Worth completing, but not enforced */
   advisoryFields: ProductFieldKey[];
+  /**
+     * The price as a merchant reads it, e.g. `9,000 ريال يمني`. Written by the server so every screen formats the same price the same way. Null when there is no price; a price without a currency is still shown as a number.
+     * @nullable
+     */
+  priceLabel: string | null;
+  /** The exact text a post of this product will carry, composed by the server: the name, the description, the price and the availability, each said once. The publish dialog and the share action show this instead of composing their own copy. */
+  publicationText: string;
   /** Newest completed publication per channel+account, only for jobs that actually reached "published". Returned by the catalog list; omitted by single-product reads. */
   publicationHistory?: ProductPublicationHistory[];
 }
@@ -1091,15 +1105,6 @@ export interface FacebookPostVerification {
   post: PostItem;
 }
 
-/**
- * Present only on the save that turned the setting on: what happened to the posts already waiting in `approved`.
- */
-export type AutoPublishSettingsInitialPublish = {
-  processed: number;
-  published: number;
-  failed: number;
-};
-
 export type AutoPublishChannelsItem = typeof AutoPublishChannelsItem[keyof typeof AutoPublishChannelsItem];
 
 
@@ -1117,8 +1122,6 @@ export interface AutoPublishSettings {
   channels: AutoPublishChannels;
   /** @nullable */
   enabledAt: string | null;
-  /** Present only on the save that turned the setting on: what happened to the posts already waiting in `approved`. */
-  initialPublish?: AutoPublishSettingsInitialPublish;
 }
 
 export interface AutoPublishSettingsInput {
@@ -1419,6 +1422,17 @@ export interface PostPublishResponse {
   success: boolean;
   results: PostPublishResponseResults;
   post: PostItem;
+}
+
+/**
+ * What had been recorded when the attempt broke; absent when nothing was sent.
+ */
+export type PostPublishFailureResults = {[key: string]: ChannelPublishResult};
+
+export interface PostPublishFailure {
+  error: string;
+  /** What had been recorded when the attempt broke; absent when nothing was sent. */
+  results?: PostPublishFailureResults;
 }
 
 export type PublishPostInputChannelsItem = typeof PublishPostInputChannelsItem[keyof typeof PublishPostInputChannelsItem];
@@ -2183,6 +2197,28 @@ export const ExtractedProductDataAvailability = {
   preorder: 'preorder',
 } as const;
 
+export interface ExtractedProductVariant {
+  /** The size as the merchant wrote it, e.g. `6 فتحات`. */
+  label: string;
+  /** The price the message states for this size, as a decimal string. */
+  price: string;
+  /**
+     * The merchant's own words for the number.
+     * @nullable
+     */
+  rawPriceText?: string | null;
+  /**
+     * The merchant's sentence for this size and price, when it could be quoted.
+     * @nullable
+     */
+  quote?: string | null;
+  /**
+     * The size's price as a merchant reads it, e.g. `9,000 ريال يمني`, written by the server. Null when the currency is still unknown.
+     * @nullable
+     */
+  priceLabel?: string | null;
+}
+
 /**
  * What the extractor read out of a message or post, before anyone edits it.
  */
@@ -2200,12 +2236,64 @@ export interface ExtractedProductData {
   currency: string | null;
   /** @nullable */
   availability: ExtractedProductDataAvailability;
+  /**
+     * The literal title the merchant wrote, kept whenever `name` is a different, shorter display name built only from words of that title.
+     * @nullable
+     */
+  originalName?: string | null;
+  /**
+     * The literal advertisement text, kept whenever `description` is a cleaned version of it: the sentences the merchant wrote, without the price lines, phone numbers and opening flourishes.
+     * @nullable
+     */
+  originalDescription?: string | null;
+  /** Present only when the advertisement lists several sizes with their own prices. Each size is a product of its own, so `price` is null and `priceStatus` is `ambiguous`; a client asks which size to create. */
+  variants?: ExtractedProductVariant[];
+  /** True when the currency word alone did not identify the currency and the workspace's country settled it (`ريال` in a Yemeni store is YER). The merchant is asked to confirm it before one-tap approval. */
+  currencyDerivedFromCountry?: boolean;
 }
 
 export interface ScannedPostExtraction {
   classification: ScannedPostExtractionClassification;
   /** Null when the post held no product. */
   extractedData: ExtractedProductData | null;
+}
+
+export type ProductReviewReasonCode = typeof ProductReviewReasonCode[keyof typeof ProductReviewReasonCode];
+
+
+export const ProductReviewReasonCode = {
+  possible_duplicate: 'possible_duplicate',
+  missing_name: 'missing_name',
+  missing_price: 'missing_price',
+  price_unquoted: 'price_unquoted',
+  price_ambiguous: 'price_ambiguous',
+  choose_variant: 'choose_variant',
+  missing_currency: 'missing_currency',
+  currency_from_country: 'currency_from_country',
+  missing_availability: 'missing_availability',
+  media_unreadable: 'media_unreadable',
+  media_partial: 'media_partial',
+  media_pending: 'media_pending',
+  media_lost: 'media_lost',
+  missing_description: 'missing_description',
+  customer_sender: 'customer_sender',
+  generated_sku: 'generated_sku',
+} as const;
+
+/**
+ * One reason a suggestion is waiting for the merchant, in their language.
+ */
+export interface ProductReviewReason {
+  code: ProductReviewReasonCode;
+  /** The sentence to show, written by the server. */
+  message: string;
+  /**
+     * Which answer the reason asks for, or null when there is nothing to fill.
+     * @nullable
+     */
+  field: string | null;
+  /** True while a draft cannot be created with one tap until this is answered. */
+  blocking: boolean;
 }
 
 export type InventoryMovementType = typeof InventoryMovementType[keyof typeof InventoryMovementType];
@@ -2586,6 +2674,17 @@ export type ProductExtractionSuggestionExtractedDataEvidenceSpans = {[key: strin
 }};
 
 /**
+ * What happened to the group's photos, as counts: `sent` arrived with the messages, `stored` reached storage, `used` were read by the model, `folded` were represented by a sampled sibling, `pending` are still downloading.
+ */
+export type ProductExtractionSuggestionExtractedDataVisionImages = {
+  sent?: number;
+  stored?: number;
+  used?: number;
+  folded?: number;
+  pending?: number;
+};
+
+/**
  * The extracted values, plus the extraction's own bookkeeping written in snake_case alongside them. Those extras are not a stable API — read the camelCase fields, and treat the rest as diagnostic.
  */
 export type ProductExtractionSuggestionExtractedData = {
@@ -2625,6 +2724,27 @@ export type ProductExtractionSuggestionExtractedData = {
   self_confidence?: number;
   generated_sku?: boolean;
   sender_role?: string;
+  /**
+     * The literal title, kept whenever `name` is a different, shorter display name.
+     * @nullable
+     */
+  originalName?: string | null;
+  /**
+     * The literal advertisement text, kept whenever `description` is a cleaned version of it.
+     * @nullable
+     */
+  originalDescription?: string | null;
+  variants?: ExtractedProductVariant[];
+  currencyDerivedFromCountry?: boolean;
+  /**
+     * The extracted price as a merchant reads it, e.g. `9,000 ريال يمني`, written by the server. Null when there is no price; a price without a currency is still shown as a number.
+     * @nullable
+     */
+  priceLabel?: string | null;
+  /** What happened to the group's photos, as counts: `sent` arrived with the messages, `stored` reached storage, `used` were read by the model, `folded` were represented by a sampled sibling, `pending` are still downloading. */
+  vision_images?: ProductExtractionSuggestionExtractedDataVisionImages;
+  /** Every product created from this suggestion, in creation order. `productId` is the first of them; one size is one product. */
+  createdProductIds?: string[];
   [key: string]: unknown;
  };
 
@@ -2709,6 +2829,12 @@ export interface ProductExtractionSuggestion {
   fieldReview: ProductExtractionSuggestionFieldReview;
   missingFields?: ProductFieldKey[];
   missingFieldMessages?: string[];
+  /** Every reason this suggestion is waiting for the merchant, most urgent first, computed by the server. A client shows these sentences instead of writing its own summary. */
+  reviewReasons?: ProductReviewReason[];
+  /** Whether one tap may create the draft. False while any blocking reason is unanswered, and always false for a row that is not in review. */
+  canQuickApprove?: boolean;
+  /** Whether the bulk action may take this row: quick-approvable, with at least one source photo or video to attach, and no size to choose. */
+  canBulkApprove?: boolean;
   /** Model that produced the suggestion. A `+vision` suffix means the values were read from the message images rather than from its text, and the suggestion always needs a human review. */
   aiModel: string;
   status: ProductExtractionSuggestionStatus;
@@ -2806,6 +2932,13 @@ export type ProductExtractionListResponseSourceJob = {
   outcome: ProductExtractionListResponseSourceJobOutcome;
 };
 
+export interface CurrencyOption {
+  /** ISO 4217 code. */
+  code: string;
+  /** The currency's name in Arabic, as the server writes it after a price. */
+  label: string;
+}
+
 export interface ProductExtractionListResponse {
   suggestions: ProductExtractionSuggestion[];
   sourceJob?: ProductExtractionListResponseSourceJob;
@@ -2817,6 +2950,8 @@ export interface ProductExtractionListResponse {
      * @nullable
      */
   workspaceCountry: string | null;
+  /** The currencies a product price can be written in, with the Arabic name the server uses for each. A review card asks the merchant to pick one of these when the message named no currency or the workspace's country only guessed it. */
+  currencies: CurrencyOption[];
 }
 
 export interface ExtractWhatsAppProductsInput {
@@ -2859,10 +2994,17 @@ export interface CreateProductDraftInput {
   useProvidedMedia?: boolean;
   /** Required when the suggestion is `possible_duplicate` and a `product` is sent: it is the merchant's stated reason for creating a product that looks like one he already has. Without it the server refuses rather than silently adding a duplicate. */
   overrideReason?: string;
+  /**
+     * The sizes to create, by label, when the advertisement lists several with their own prices. One product is created per label, in one transaction: each takes the price the message states for it and gets the size written into its name. Without this list a suggestion that has several sizes is refused with `409 VARIANT_REQUIRED` and the sizes to choose from, unless a `product` is sent. A `product` sent alongside this list supplies the other fields; its price is replaced by each size's own.
+     * @maxItems 20
+     */
+  variants?: string[];
 }
 
 export interface ProductDraftResponse {
   product: CatalogProduct;
+  /** Every product this request created, in creation order. `product` is the first of them, so a client that creates one size can read either. */
+  products: CatalogProduct[];
 }
 
 export interface ProductExtractionDismissResponse {

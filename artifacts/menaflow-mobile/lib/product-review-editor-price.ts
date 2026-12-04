@@ -1,3 +1,15 @@
+/**
+ * What the review card needs to decide about a suggestion.
+ *
+ * The rules themselves live on the server (`product-extraction-review.ts`): it
+ * sends `reviewReasons`, `canQuickApprove` and `canBulkApprove` with every
+ * suggestion. The app used to re-derive the same three things from its own
+ * reading of the fields, and the two drifted until a card offered a one-tap
+ * approval the server would refuse and put a generic «تحقّق من البيانات» on
+ * every waiting row. What is left here is the part that is presentation: which
+ * sentence the compact card shows, and reading the server's answers.
+ */
+
 /** Keep an extracted number visible even when its currency needs review. */
 export function extractionEditorPrice(candidate: {
   price?: string | null;
@@ -6,7 +18,11 @@ export function extractionEditorPrice(candidate: {
   return { price: candidate.price ?? null, currency: candidate.currency ?? null };
 }
 
-/** Cases that need a merchant correction before creating the product draft. */
+/**
+ * Cases that need the editor before a draft can be created: a possible
+ * duplicate (the server requires the merchant's stated reason) and a price
+ * without a currency (the product table requires both).
+ */
 export function extractionRequiresEditor(suggestion: {
   status: string;
   extractedData: { name: string | null; price: string | null; currency: string | null };
@@ -15,103 +31,146 @@ export function extractionRequiresEditor(suggestion: {
   return suggestion.status === "possible_duplicate" || !name?.trim() || Boolean(price && !currency?.trim());
 }
 
-/** Give the merchant a decision, not a confidence score. */
-export function extractionReviewDecision(suggestion: Parameters<typeof extractionRequiresEditor>[0]): string {
-  const { name, price, currency } = suggestion.extractedData;
-  if (suggestion.status === "possible_duplicate") return "قارن بمنتج موجود قبل إنشاء مسودة جديدة.";
-  if (!name?.trim()) return "أكمل اسم المنتج.";
-  if (price && !currency?.trim()) return "حدّد عملة السعر.";
-  if (!price?.trim()) return "السعر غير مستخرج؛ راجع المصدر قبل اعتماد المنتج.";
-  return "تحقّق من البيانات قبل حفظ المسودة.";
-}
-
-type Suggestion = Parameters<typeof extractionReviewDecision>[0] & { classification: string };
-
-export function productReviewSummary(suggestion: Suggestion, amount: string | null) {
-  if (suggestion.classification !== "product") {
-    return { title: "لم يُستخرج منتج من الرسالة", price: null, decision: null, action: "عرض التفاصيل" };
-  }
-  const { name, currency } = suggestion.extractedData;
-  const requiresReview = suggestion.status === "review" || suggestion.status === "possible_duplicate";
-  return {
-    title: name?.trim() || "اقتراح منتج بدون اسم",
-    price: amount ? `${amount}${currency?.trim() ? "" : " · العملة غير مذكورة"}` : "السعر غير مستخرج",
-    decision: requiresReview ? extractionReviewDecision(suggestion) : null,
-    action: suggestion.status === "possible_duplicate"
-      ? "مقارنة بمنتج موجود"
-      : requiresReview ? "مراجعة الاقتراح" : "عرض التفاصيل",
-  };
-}
+export type ReviewReason = {
+  code: string;
+  message: string;
+  field: string | null;
+  blocking: boolean;
+};
 
 export type ReviewQueueSuggestion = {
   classification: string;
   status: string;
-  sourceMediaPreviewsComplete?: boolean;
-  mediaState?: string | null;
+  /** The server's answers. Absent on a row cached before the server sent them. */
+  canQuickApprove?: boolean;
+  canBulkApprove?: boolean;
+  reviewReasons?: readonly ReviewReason[];
   extractedData: {
     name: string | null;
     price: string | null;
     currency: string | null;
-    availability?: string | null;
-    priceStatus?: string | null;
-    priceOptions?: unknown;
+    priceLabel?: string | null;
+    variants?: readonly unknown[];
   };
-  sources?: ReadonlyArray<{
-    mediaPreviews?: ReadonlyArray<unknown>;
-  }>;
 };
 
+/** The first question only the merchant can answer, or `null` when there is none. */
+export function firstBlockingReviewReason(
+  suggestion: Pick<ReviewQueueSuggestion, "reviewReasons">,
+): ReviewReason | null {
+  return suggestion.reviewReasons?.find((reason) => reason.blocking) ?? null;
+}
+
 /**
- * The exact condition the expanded card uses to offer "اعتماد سريع في الكتالوج".
- * Keep this the single source of truth for both the card and the queue summary.
+ * Whether one tap may create the draft. This is the server's decision; a row
+ * without it (an older cached page) is not offered the action.
  */
 export function canQuickApproveProductSuggestion(
   suggestion: ReviewQueueSuggestion,
 ): boolean {
-  return (
-    suggestion.classification === "product" &&
-    suggestion.status === "review" &&
-    !extractionRequiresEditor(suggestion) &&
-    suggestion.sourceMediaPreviewsComplete === true &&
-    Boolean(suggestion.extractedData.name?.trim())
-  );
+  return suggestion.canQuickApprove === true;
 }
 
-/**
- * A stricter subset for the one-tap queue action. Quick approval may legitimately
- * leave an unknown availability or an empty price for the merchant to finish
- * later, but a row advertised as "ready for bulk approval" must not: it should
- * describe a complete catalog product, with a grounded single price, a currency,
- * an availability answer, and at least one source photo/video that can be
- * attached. An ambiguous or unquoted price stays a human decision.
- */
+/** The stricter subset the bulk action may take, again as the server decided it. */
 export function canBulkApproveProductSuggestion(
   suggestion: ReviewQueueSuggestion,
 ): boolean {
-  if (!canQuickApproveProductSuggestion(suggestion)) return false;
-  const { price, currency, availability, priceStatus, priceOptions } =
-    suggestion.extractedData;
-  const hasMedia = (suggestion.sources ?? []).some(
-    (source) => (source.mediaPreviews?.length ?? 0) > 0,
-  );
-  const hasSeveralPrices = Array.isArray(priceOptions) && priceOptions.length > 1;
-  const mediaWasRead =
-    !suggestion.mediaState ||
-    suggestion.mediaState === "included" ||
-    suggestion.mediaState === "not_applicable";
-  return (
-    Boolean(price?.trim()) &&
-    Boolean(currency?.trim()) &&
-    priceStatus === "confirmed" &&
-    !hasSeveralPrices &&
-    Boolean(availability && availability !== "unknown") &&
-    hasMedia &&
-    mediaWasRead
-  );
+  return suggestion.canBulkApprove === true;
 }
 
 export function bulkApprovableProductSuggestions<T extends ReviewQueueSuggestion>(
   suggestions: readonly T[],
 ): T[] {
   return suggestions.filter(canBulkApproveProductSuggestion);
+}
+
+/** The questions a review card can ask and answer on the spot. */
+export const CARD_ANSWERABLE_FIELDS: readonly string[] = [
+  "currency",
+  "availability",
+  "variant",
+];
+
+export type CardAnswers = {
+  currency?: string;
+  availability?: string;
+  variant?: string;
+};
+
+export type CardApprovalState = {
+  /** The card may offer to create the draft. */
+  canApprove: boolean;
+  needsCurrency: boolean;
+  needsAvailability: boolean;
+  needsVariant: boolean;
+  /** A question the card asked is still unanswered. */
+  unanswered: boolean;
+  /** A reason is open that only the editor can answer. */
+  needsEditor: boolean;
+};
+
+/**
+ * Whether the card may create the draft, given what the merchant just answered
+ * on it.
+ *
+ * The server's `canQuickApprove` says nothing is left to answer. When something
+ * is, the card asks the questions it can — the currency, the availability, the
+ * size — and the draft it then creates carries the merchant's answers. A reason
+ * the card cannot answer (a missing name, a price nobody wrote, unreadable
+ * photos, a possible duplicate) goes to the editor, and the card does not offer
+ * to create anything.
+ */
+export function cardApprovalState(
+  suggestion: ReviewQueueSuggestion,
+  answers: CardAnswers,
+): CardApprovalState {
+  const reasons = (suggestion.reviewReasons ?? []).filter(
+    (reason) => reason.blocking,
+  );
+  const fields = new Set(reasons.map((reason) => reason.field));
+  const needsCurrency = fields.has("currency");
+  const needsAvailability = fields.has("availability");
+  const needsVariant = fields.has("variant");
+  const needsEditor = reasons.some(
+    (reason) => !reason.field || !CARD_ANSWERABLE_FIELDS.includes(reason.field),
+  );
+  const unanswered =
+    (needsCurrency && !answers.currency) ||
+    (needsAvailability && !answers.availability) ||
+    (needsVariant && !answers.variant);
+  const open =
+    suggestion.classification === "product" && suggestion.status === "review";
+  return {
+    canApprove:
+      open &&
+      !needsEditor &&
+      !unanswered &&
+      (reasons.length > 0 || suggestion.canQuickApprove === true),
+    needsCurrency,
+    needsAvailability,
+    needsVariant,
+    unanswered,
+    needsEditor,
+  };
+}
+
+export function productReviewSummary(
+  suggestion: ReviewQueueSuggestion,
+  amount: string | null,
+) {
+  if (suggestion.classification !== "product") {
+    return { title: "لم يُستخرج منتج من الرسالة", price: null, decision: null, action: "عرض التفاصيل" };
+  }
+  const { name } = suggestion.extractedData;
+  const requiresReview = suggestion.status === "review" || suggestion.status === "possible_duplicate";
+  const sizes = suggestion.extractedData.variants?.length ?? 0;
+  return {
+    title: name?.trim() || "اقتراح منتج بدون اسم",
+    // A product with sizes has no single price: each size carries its own.
+    price: sizes > 1 ? `لكل حجم سعره (${sizes})` : amount ?? "السعر غير مستخرج",
+    decision: requiresReview ? firstBlockingReviewReason(suggestion)?.message ?? null : null,
+    action: suggestion.status === "possible_duplicate"
+      ? "مقارنة بمنتج موجود"
+      : requiresReview ? "مراجعة الاقتراح" : "عرض التفاصيل",
+  };
 }

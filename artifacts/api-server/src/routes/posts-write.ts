@@ -1,7 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import {
   db,
-  menaContentSettings,
   menaMetaConnections,
   menaPostActivityEvents,
   posts,
@@ -13,29 +12,28 @@ import {
 } from "@workspace/api-zod";
 import { randomUUID } from "node:crypto";
 import { Router, type IRouter } from "express";
-import { requireOwnerId } from "../lib/owner-access";
-import { requireWorkspace, requestWorkspaceId } from "../lib/workspace-context";
+import { requireOwnerId } from "../lib/owner-access.ts";
+import { requireWorkspace, requestWorkspaceId } from "../lib/workspace-context.ts";
 import { recordOrEmpty as safeRecord } from "../lib/value-utils.ts";
 
-import { postReadinessMessage } from "../lib/post-readiness";
-import { parseScheduledAt } from "../lib/scheduling";
+import { postReadinessMessage } from "../lib/post-readiness.ts";
+import { parseScheduledAt } from "../lib/scheduling.ts";
 
-import { notifyPostsChanged } from "../lib/post-events";
+import { notifyPostsChanged } from "../lib/post-events.ts";
+import { normalizeChannels } from "../lib/post-channels.ts";
 
-import { type PostActivityEventType } from "../lib/post-activity";
+import { type PostActivityEventType } from "../lib/post-activity.ts";
 
 const router: IRouter = Router();
 import {
-  normalizeChannels,
   sendPostQuotaError,
   normalizePostMediaUrls,
-  publishApprovedPosts,
   normalizeClientSettableStatus,
   postActivityEvents,
   workspaceMediaIds,
   postReadinessIssueForRow,
   responseForRow,
-} from "./posts-domain";
+} from "./posts-domain.ts";
 import { logger } from "../lib/logger.ts";
 
 router.post("/posts", requireWorkspace, async (req, res) => {
@@ -218,12 +216,18 @@ router.patch("/posts/:id", requireWorkspace, async (req, res) => {
       res.status(404).json({ error: "المنشور غير موجود." });
       return;
     }
+    // While a post is being sent, nothing that can change what Meta receives
+    // may be written. `metadata` is in that list because the engine reads
+    // `metadata.instagramBody` as the Instagram caption at the moment it
+    // processes that channel, so a metadata write mid-publish can change the
+    // post that goes out.
     if (
       current.status === "publishing" &&
       (updates.title !== undefined ||
         updates.body !== undefined ||
         updates.channels !== undefined ||
-        Array.isArray(rawBody.mediaUrls))
+        Array.isArray(rawBody.mediaUrls) ||
+        rawBody.metadata !== undefined)
     ) {
       res
         .status(409)
@@ -419,38 +423,18 @@ router.patch("/posts/:id", requireWorkspace, async (req, res) => {
         await db.insert(menaPostActivityEvents).values(events);
     }
 
-    let responsePost = updated;
-    if (current.status !== "approved" && updated.status === "approved") {
-      const [settings] = await db
-        .select()
-        .from(menaContentSettings)
-        .where(eq(menaContentSettings.workspaceId, workspaceId))
-        .limit(1);
-      const autoPublishChannels = normalizeChannels(
-        settings?.autoPublishChannels,
-      );
-      if (settings?.autoPublishEnabled && autoPublishChannels.length > 0) {
-        await publishApprovedPosts(
-          ownerId,
-          workspaceId,
-          autoPublishChannels as Array<"facebook" | "instagram">,
-        );
-        const [latest] = await db
-          .select()
-          .from(posts)
-          .where(
-            and(eq(posts.id, updated.id), eq(posts.workspaceId, workspaceId)),
-          )
-          .limit(1);
-        if (latest) responsePost = latest;
-      }
-    }
-
+    // Approving a post no longer publishes it here. When the workspace's
+    // auto-publish setting is on, the approved-posts worker claims it within a
+    // few seconds and the app hears about the result on the post-change stream;
+    // the approval itself answers immediately. Publishing inside this request
+    // meant one Meta round-trip per approved post in the workspace before the
+    // merchant got a response, and a request that died mid-way left posts
+    // claimed in `publishing` with nobody to reconcile them.
     notifyPostsChanged(ownerId);
     notifyPostsChanged(workspaceId);
     res.json(
       await responseForRow(
-        responsePost,
+        updated,
         workspaceId,
         undefined,
         undefined,

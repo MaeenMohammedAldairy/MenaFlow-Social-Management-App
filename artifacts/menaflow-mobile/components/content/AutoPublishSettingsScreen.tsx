@@ -24,7 +24,6 @@ import { useColors } from "@/hooks/useColors";
 import { useStudio, type Channel } from "@/context/StudioContext";
 import { isLocalAuthDisabled } from "@/constants/auth";
 import { platformLabel } from "@/lib/content-utils";
-import { formatArabicNumber } from "@/lib/formatting";
 import { formatUserErrorMessage } from "@/lib/user-error-message";
 import { styles } from "@/components/content/content-styles";
 
@@ -142,14 +141,14 @@ function AutoPublishSettingsContent({ userId }: { userId: string | null }) {
       const saved = await saveSettings(enabled, autoPublishChannels);
       if (saved) {
         setAutoPublish(enabled);
-        const report = saved.initialPublish;
-        if (enabled && report) {
-          setAutoPublishNotice(
-            report.processed > 0
-              ? `تمت معالجة ${formatArabicNumber(report.processed)} منشورًا معتمدًا للنشر التلقائي. نُشر ${formatArabicNumber(report.published)} بنجاح، وفشل ${formatArabicNumber(report.failed)}.`
-              : "لا توجد منشورات معتمدة للنشر التلقائي الآن.",
-          );
-        }
+        // Publishing runs in a background worker, so there is no per-post report
+        // to show here any more: the post list follows the outcome on the
+        // post-change stream.
+        setAutoPublishNotice(
+          enabled
+            ? "تم تفعيل النشر التلقائي. ستُنشر المنشورات المعتمدة خلال لحظات."
+            : "تم إيقاف النشر التلقائي.",
+        );
       }
     } finally {
       setSaving(false);
