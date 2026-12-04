@@ -8,6 +8,7 @@ import { useColors } from "@/hooks/useColors";
 import {
   catalogCardCompletion,
   publicationJobErrorLabel,
+  publicationJobStatusLabel,
   publicationProgress,
   type CatalogCompletionField,
 } from "@/lib/catalog-card";
@@ -318,16 +319,6 @@ export function ProductPublicationStatus({
   // A key that returns no jobs is a stale link, not a status: three zeroes would
   // read as a finished empty batch.
   if (progress?.state === "empty" && !loading && !error) return null;
-  const statusLabels: Record<
-    ProductPublicationSnapshot["jobs"][number]["status"],
-    string
-  > = {
-    queued: "في انتظار النشر",
-    processing: "جارٍ تجهيز المحتوى أو النشر",
-    published: "تم النشر بنجاح",
-    failed: "فشل النشر",
-    action_required: "يحتاج إلى إجراء",
-  };
   const failedJobs =
     snapshot?.jobs.filter((job) => job.status === "failed") ?? [];
   const attentionJobs =
@@ -434,7 +425,7 @@ export function ProductPublicationStatus({
                     },
                   ]}
                 >
-                  {statusLabels[job.status]}
+                  {publicationJobStatusLabel(job.status)}
                 </Text>
               </View>
               {job.permalink ? (

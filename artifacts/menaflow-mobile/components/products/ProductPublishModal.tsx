@@ -23,6 +23,9 @@ import { useColors } from "@/hooks/useColors";
 import {
   INSTAGRAM_CAPTION_LIMIT,
   previousPublications,
+  publicationJobErrorLabel,
+  publicationJobStatusLabel,
+  publicationProgress,
   publicationQuota,
   reviewProductIssue,
 } from "@/lib/catalog-card";
@@ -33,6 +36,7 @@ import {
 } from "@/lib/formatting";
 import type {
   CatalogProduct,
+  ProductPublicationSnapshot,
   PublishableAccount,
 } from "@/lib/product-catalog-api";
 import { formatUserErrorMessage } from "@/lib/user-error-message";
@@ -67,10 +71,144 @@ function accountKey(account: { channel: string; accountId: string }): string {
   return `${account.channel}:${account.accountId}`;
 }
 
+/** Opening a post is the one action a merchant takes from this dialog. */
+function openPublishedPost(url: string) {
+  void Linking.openURL(url).catch(() =>
+    showAppNotice({
+      title: "تعذر فتح المنشور",
+      message: "تحقق من اتصال الإنترنت.",
+      tone: "error",
+    }),
+  );
+}
+
+/**
+ * What the dialog shows once the batch is in the queue.
+ *
+ * The dialog used to close on the 202 and hand the merchant a toast, so the only
+ * evidence that anything was happening was a line appearing somewhere below on
+ * a screen he had just backed out of. Here he watches the same rows the queue
+ * writes, and can close whenever he likes — the queue does not depend on the
+ * screen being open.
+ */
+function PublishProgress({
+  snapshot,
+  loading,
+  error,
+  products,
+}: {
+  snapshot: ProductPublicationSnapshot | null;
+  loading: boolean;
+  error: string | null;
+  products: CatalogProduct[];
+}) {
+  const colors = useColors();
+  const names = new Map(products.map((product) => [product.id, product.name]));
+  const progress = snapshot ? publicationProgress(snapshot.summary) : null;
+
+  if (error) {
+    return (
+      <Text accessibilityRole="alert" style={[styles.helper, { color: colors.destructive }]}>
+        {error}
+      </Text>
+    );
+  }
+  if (!snapshot) {
+    return (
+      <Text style={[styles.helper, { color: colors.mutedForeground }]}>
+        {loading ? "جارٍ بدء النشر..." : "لم تبدأ أي عملية بعد."}
+      </Text>
+    );
+  }
+  return (
+    <View style={styles.progressList}>
+      <Text
+        style={[
+          styles.helper,
+          {
+            color:
+              progress?.state === "complete"
+                ? colors.primary
+                : progress?.state === "incomplete"
+                  ? colors.destructive
+                  : colors.warning,
+          },
+        ]}
+      >
+        {progress?.state === "complete"
+          ? `اكتمل النشر · ${formatArabicNumber(progress.successful)} من ${formatArabicNumber(progress.total)}`
+          : progress?.state === "incomplete"
+            ? `نُشر ${formatArabicNumber(progress.successful)} من ${formatArabicNumber(progress.total)} · يحتاج متابعة ${formatArabicNumber(progress.unattended)}`
+            : `جارٍ النشر · اكتمل ${formatArabicNumber(progress?.settled ?? 0)} من ${formatArabicNumber(progress?.total ?? 0)}`}
+      </Text>
+      {snapshot.jobs.map((job) => {
+        const settledElsewhere =
+          job.status === "failed" || job.status === "action_required";
+        return (
+          <View
+            key={job.id}
+            style={[styles.progressRow, { borderColor: colors.border }]}
+          >
+            <View style={styles.progressRowHead}>
+              <Text
+                numberOfLines={1}
+                style={[styles.progressName, { color: colors.foreground }]}
+              >
+                {names.get(job.productId) ?? "منتج"} · {channelLabel(job.channel)}
+              </Text>
+              <Text
+                style={[
+                  styles.helper,
+                  {
+                    color:
+                      job.status === "published"
+                        ? colors.primary
+                        : settledElsewhere
+                          ? colors.destructive
+                          : colors.warning,
+                  },
+                ]}
+              >
+                {publicationJobStatusLabel(job.status)}
+              </Text>
+            </View>
+            {job.permalink ? (
+              <Pressable
+                accessibilityRole="link"
+                accessibilityLabel={`فتح منشور ${names.get(job.productId) ?? "المنتج"} على ${channelLabel(job.channel)}`}
+                hitSlop={8}
+                onPress={() => openPublishedPost(job.permalink as string)}
+              >
+                <Text style={[styles.link, { color: colors.primary }]}>
+                  فتح المنشور
+                </Text>
+              </Pressable>
+            ) : null}
+            {job.error ? (
+              <Text
+                selectable
+                style={[styles.helper, { color: colors.destructive }]}
+              >
+                {publicationJobErrorLabel(job.error) ?? job.error}
+              </Text>
+            ) : null}
+          </View>
+        );
+      })}
+    </View>
+  );
+}
+
 export const ProductPublishModal = React.memo(function ProductPublishModal({
   visible,
   userId,
   isPending,
+  phase,
+  progress,
+  progressLoading,
+  progressError,
+  retryPending,
+  onRetryFailed,
   textActionsPending,
   selectedProducts,
   connectedAccounts,
@@ -94,6 +232,13 @@ export const ProductPublishModal = React.memo(function ProductPublishModal({
   /** Shared with the plan screens, so the quota below is one cached request. */
   userId: string | null;
   isPending: boolean;
+  /** `progress` once the queue has accepted the batch; `review` before that. */
+  phase: "review" | "progress";
+  progress: ProductPublicationSnapshot | null;
+  progressLoading: boolean;
+  progressError: string | null;
+  retryPending: boolean;
+  onRetryFailed: (jobIds: string[]) => void;
   /** A text generation or reset is running; publishing must wait for it. */
   textActionsPending: boolean;
   selectedProducts: CatalogProduct[];
@@ -217,6 +362,17 @@ export const ProductPublishModal = React.memo(function ProductPublishModal({
     onResetPostText(pending.productId);
   };
 
+  const progressState = progress ? publicationProgress(progress.summary) : null;
+  const failedJobIds = (progress?.jobs ?? [])
+    .filter((job) => job.status === "failed")
+    .map((job) => job.id);
+  const progressTitle =
+    progressState?.state === "complete"
+      ? "تمّ النشر"
+      : progressState?.state === "incomplete"
+        ? "انتهى النشر مع مشكلات"
+        : "جارٍ النشر";
+
   const busyLabel = generatingPostTextId
     ? "جارٍ توليد نص المنشور..."
     : isPending
@@ -250,15 +406,19 @@ export const ProductPublishModal = React.memo(function ProductPublishModal({
             <View style={styles.header}>
               <View style={styles.headerCopy}>
                 <Text style={[styles.title, { color: colors.foreground }]}>
-                  مراجعة النشر
+                  {phase === "progress" ? progressTitle : "مراجعة النشر"}
                 </Text>
                 <Text style={[styles.subtitle, { color: colors.mutedForeground }]}>
-                  سيبدأ النشر بعد ثوانٍ. النص المعروض هو ما سيُنشر.
+                  {phase === "progress"
+                    ? "الطابور يعمل الآن، والنتائج تظهر تحت تباعاً."
+                    : "سيبدأ النشر بعد ثوانٍ. النص المعروض هو ما سيُنشر."}
                 </Text>
               </View>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="إغلاق مراجعة النشر"
+                accessibilityLabel={
+                  phase === "progress" ? "إغلاق متابعة النشر" : "إغلاق مراجعة النشر"
+                }
                 hitSlop={8}
                 style={styles.closeButton}
                 onPress={() => {
@@ -276,6 +436,15 @@ export const ProductPublishModal = React.memo(function ProductPublishModal({
               keyboardShouldPersistTaps="handled"
               keyboardDismissMode="on-drag"
             >
+              {phase === "progress" ? (
+                <PublishProgress
+                  snapshot={progress}
+                  loading={progressLoading}
+                  error={progressError}
+                  products={selectedProducts}
+                />
+              ) : (
+                <>
               {selectedProducts.map((product, index) => {
                 const text = draftPostTexts[product.id] ?? product.publicationText;
                 const expanded =
@@ -585,17 +754,9 @@ export const ProductPublishModal = React.memo(function ProductPublishModal({
                                 accessibilityRole="link"
                                 accessibilityLabel="فتح المنشور السابق"
                                 hitSlop={10}
-                                onPress={(event) => {
-                                  event.stopPropagation();
+                                onPress={() => {
                                   const permalink = previous.latest?.permalink;
-                                  if (!permalink) return;
-                                  void Linking.openURL(permalink).catch(() =>
-                                    showAppNotice({
-                                      title: "تعذر فتح المنشور",
-                                      message: "تحقق من اتصال الإنترنت.",
-                                      tone: "error",
-                                    }),
-                                  );
+                                  if (permalink) openPublishedPost(permalink);
                                 }}
                               >
                                 <Text
@@ -778,12 +939,82 @@ export const ProductPublishModal = React.memo(function ProductPublishModal({
                     : "."}
                 </Text>
               ) : null}
+                </>
+              )}
             </ScrollView>
 
             {/* The primary action stays under the thumb: with nine products
                 reviewed, a button at the end of a long scroll is a button the
                 merchant has to go looking for. */}
             <View style={[styles.footer, { borderTopColor: colors.border }]}>
+              {phase === "progress" ? (
+                <>
+                  {publishError ? (
+                    <Text
+                      accessibilityRole="alert"
+                      style={[styles.helper, { color: colors.destructive }]}
+                    >
+                      {publishError}
+                    </Text>
+                  ) : null}
+                  <Text
+                    style={[styles.helper, { color: colors.mutedForeground }]}
+                  >
+                    {progressState?.state === "complete"
+                      ? "انتهى النشر. يمكنك إغلاق هذه الشاشة."
+                      : progressState?.state === "incomplete"
+                        ? "العمليات التي تحتاج إجراءً لا تُصلحها إعادة المحاولة."
+                        : "يمكنك الإغلاق؛ النشر يكمل في الخلفية."}
+                  </Text>
+                  {failedJobIds.length > 0 ? (
+                    <>
+                      <ActionButton
+                        label={
+                          retryPending
+                            ? "جارٍ إعادة المحاولة..."
+                            : arabicCountPhrase(failedJobIds.length, {
+                                one: "إعادة محاولة العملية الفاشلة",
+                                two: "إعادة محاولة العمليتين الفاشلتين",
+                                few: "إعادة محاولة عمليات فاشلة",
+                                many: "إعادة محاولة عملية فاشلة",
+                              })
+                        }
+                        icon="refresh-cw"
+                        disabled={retryPending}
+                        onPress={() => onRetryFailed(failedJobIds)}
+                      />
+                      <Pressable
+                        accessibilityRole="button"
+                        hitSlop={8}
+                        style={styles.secondaryAction}
+                        onPress={onClose}
+                      >
+                        <Text
+                          style={[
+                            styles.link,
+                            { color: colors.mutedForeground },
+                          ]}
+                        >
+                          إغلاق
+                        </Text>
+                      </Pressable>
+                    </>
+                  ) : (
+                    <ActionButton
+                      label={
+                        progressState?.state === "running" ? "إغلاق" : "تمّ"
+                      }
+                      icon={
+                        progressState?.state === "running"
+                          ? "x"
+                          : "check-circle"
+                      }
+                      onPress={onClose}
+                    />
+                  )}
+                </>
+              ) : (
+                <>
               {publishError ? (
                 <Text
                   accessibilityRole="alert"
@@ -814,6 +1045,8 @@ export const ProductPublishModal = React.memo(function ProductPublishModal({
                 }
                 onPress={onStartPublication}
               />
+                </>
+              )}
             </View>
           </View>
         </KeyboardAvoidingView>
@@ -993,6 +1226,32 @@ const styles = StyleSheet.create({
   },
   emptyAccounts: {
     gap: 10,
+  },
+  progressList: {
+    gap: 10,
+  },
+  progressRow: {
+    borderWidth: 1,
+    borderRadius: 12,
+    padding: 10,
+    gap: 6,
+  },
+  progressRowHead: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+  },
+  progressName: {
+    flex: 1,
+    fontSize: 13.5,
+    fontWeight: "700",
+    textAlign: "right",
+  },
+  secondaryAction: {
+    minHeight: 44,
+    alignItems: "center",
+    justifyContent: "center",
   },
   footer: {
     gap: 10,

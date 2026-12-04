@@ -5,6 +5,7 @@ import {
   previousPublications,
   publicationProgress,
   publicationJobErrorLabel,
+  publicationJobStatusLabel,
   publicationQuota,
   reviewProductIssue,
 } from "./catalog-card.ts";
@@ -202,4 +203,12 @@ test("a finished batch says it finished, not three zeros", () => {
     publicationProgress({ total: 0, successful: 0, failed: 0, inProgress: 0, needsAction: 0 }).state,
     "empty",
   );
+});
+
+test("a job status has one wording, and it never comes back as a code", () => {
+  assert.equal(publicationJobStatusLabel("published"), "تم النشر بنجاح");
+  assert.equal(publicationJobStatusLabel("action_required"), "يحتاج إلى إجراء");
+  // A status the app has not learned yet reads as Arabic, not as `paused`.
+  assert.equal(publicationJobStatusLabel("paused"), "حالة غير معروفة");
+  assert.equal(publicationJobStatusLabel(null), "حالة غير معروفة");
 });

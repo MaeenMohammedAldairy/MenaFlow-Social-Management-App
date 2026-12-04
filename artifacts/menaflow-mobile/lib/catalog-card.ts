@@ -126,6 +126,27 @@ const publicationJobErrorLabels: Record<string, string> = {
   ),
 };
 
+/**
+ * The five states a publication job can be in, in the merchant's words.
+ *
+ * Lived in the status panel; the dialog needs the same words while the batch
+ * runs, and a second copy is how «failed» becomes «فشل» on one screen and
+ * «تعذر» on another.
+ */
+const publicationJobStatusLabels: Record<string, string> = {
+  queued: "في انتظار النشر",
+  processing: "جارٍ تجهيز المحتوى أو النشر",
+  published: "تم النشر بنجاح",
+  failed: "فشل النشر",
+  action_required: "يحتاج إلى إجراء",
+};
+
+export function publicationJobStatusLabel(status: unknown): string {
+  return typeof status === "string"
+    ? (publicationJobStatusLabels[status] ?? "حالة غير معروفة")
+    : "حالة غير معروفة";
+}
+
 /** `INSTAGRAM_MEDIA_REQUIRED`, not `Application does not have permission`. */
 const PUBLICATION_CODE = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/;
 

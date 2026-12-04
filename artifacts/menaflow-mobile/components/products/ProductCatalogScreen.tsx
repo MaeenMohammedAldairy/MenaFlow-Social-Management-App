@@ -250,6 +250,13 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
   const [pendingRequestKey, setPendingRequestKey] = useState<string | null>(
     null,
   );
+  // The dialog has two faces: review, then the queue it started. The phase is
+  // explicit state rather than «a snapshot exists», because the snapshot of the
+  // previous batch outlives it and would reopen the dialog on the wrong face.
+  const [publicationPhase, setPublicationPhase] = useState<
+    "review" | "progress"
+  >("review");
+  const [publishedInDialog, setPublishedInDialog] = useState(false);
   const [error, setError] = useState("");
   const [analysisSummary, setAnalysisSummary] = useState("");
   const [reviewToolsOpen, setReviewToolsOpen] = useState(false);
@@ -576,21 +583,16 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
       setPublishError("");
       setDraftPostTexts({});
       setPostTextError(null);
-      setSelectedProductIds(new Set());
-      setSelectedTargetKeys(new Set());
       setProductSelectionMode(false);
-      setPublishModalVisible(false);
       setError("");
+      // The dialog stays open and shows the queue it just filled: closing on the
+      // 202 left the merchant with a toast and a status panel somewhere below.
+      // The selection is kept until he closes, so a stray tap cannot re-publish
+      // the same products, and cleared when he does.
+      setPublicationPhase("progress");
+      setPublishedInDialog(true);
       await queryClient.invalidateQueries({
         queryKey: ["product-publication-jobs", userId ?? "local"],
-      });
-      // Closing the dialog was the only signal a schedule succeeded; the jobs
-      // appear further down the screen, and a merchant who missed them had no
-      // way to tell «تمّ» from «لم أضغط».
-      showAppNotice({
-        title: "أُضيفت عمليات النشر إلى الطابور",
-        message: `${formatArabicNumber(variables.productIds.length)} منتج على ${formatArabicNumber(variables.targets.length)} حساب. تابع التقدّم في لوحة حالة النشر، والنتيجة النهائية في بطاقة المنتج.`,
-        tone: "success",
       });
     },
     onError: (cause) => {
@@ -599,6 +601,10 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
   });
   const retryPublication = useMutation({
     mutationFn: retryProductPublicationJobs,
+    // The same failure can be triggered from the dialog and from the panel, and
+    // the dialog covers the panel: a message only the panel shows is a message
+    // the merchant never reads.
+    onMutate: () => setPublishError(""),
     onSuccess: async () => {
       if (publicationRequestKey) {
         await queryClient.invalidateQueries({
@@ -611,7 +617,9 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
       }
     },
     onError: (cause) => {
-      setError(formatUserErrorMessage(cause, "تعذرت إعادة محاولة النشر."));
+      const message = formatUserErrorMessage(cause, "تعذرت إعادة محاولة النشر.");
+      setError(message);
+      setPublishError(message);
     },
   });
   const createExtractionDraft = useMutation({
@@ -2988,6 +2996,8 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
               // The chosen accounts survive closing the review: wiping them made
               // a merchant who backed out to fix one product re-pick them all.
               // A successful publish clears them.
+              setPublicationPhase("review");
+              setPublishedInDialog(false);
               setPendingRequestKey(randomUUID());
               setDraftPostTexts({});
               setPostTextError(null);
@@ -3677,6 +3687,19 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
         visible={publishModalVisible}
         userId={userId}
         isPending={publishProducts.isPending}
+        phase={publicationPhase}
+        progress={publication.data ?? null}
+        progressLoading={publication.isPending || publication.isRefetching}
+        progressError={
+          publication.isError
+            ? formatUserErrorMessage(
+                publication.error,
+                "تعذر تحميل حالة النشر.",
+              )
+            : null
+        }
+        retryPending={retryPublication.isPending}
+        onRetryFailed={(jobIds) => retryPublication.mutate(jobIds)}
         // A generation or a reset still in flight would leave the queue reading
         // one text while the dialog shows another, so publishing waits for both
         // — but the dialog stays closable while they run.
@@ -3725,6 +3748,14 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
         onStartPublication={startProductPublication}
         onClose={() => {
           setPublishModalVisible(false);
+          setPublicationPhase("review");
+          // Only a batch that actually reached the queue consumes the selection:
+          // backing out of the review must leave it intact for the next open.
+          if (publishedInDialog) {
+            setSelectedProductIds(new Set());
+            setSelectedTargetKeys(new Set());
+          }
+          setPublishedInDialog(false);
           setPublishError("");
           setDraftPostTexts({});
           setPostTextError(null);
