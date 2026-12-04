@@ -1425,8 +1425,7 @@ router.get(
               ? bundlesByMessage.get(currentCandidateAlbumMessage.id)
               : undefined);
           const isExplicitReplySuggestion =
-            suggestion.reason === WHATSAPP_BUNDLE_REASON.reply ||
-            suggestion.reason === WHATSAPP_BUNDLE_REASON.replyReview;
+            suggestion.reason === WHATSAPP_BUNDLE_REASON.reply;
           if (
             !isExplicitReplySuggestion &&
             resolvedCandidateBundle &&

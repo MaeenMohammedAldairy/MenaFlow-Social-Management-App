@@ -1822,9 +1822,9 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
               ) : null}
             </View>
             {(reviewToolsOpen ||
-              extractionQueue.waitingAssociation > 0 ||
-              extractionQueue.failed > 0 ||
-              extractionQueue.quotaPaused > 0) ? (
+              (extractionQueue?.waitingAssociation ?? 0) > 0 ||
+              (extractionQueue?.failed ?? 0) > 0 ||
+              (extractionQueue?.quotaPaused ?? 0) > 0) ? (
               <ProductExtractionQueueStrip
                 counts={extractionQueue}
                 onOpenSources={() => router.push("/(tabs)/more/sources")}
