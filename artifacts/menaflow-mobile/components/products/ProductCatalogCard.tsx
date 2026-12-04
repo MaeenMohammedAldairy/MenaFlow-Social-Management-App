@@ -8,9 +8,10 @@ import { useColors } from "@/hooks/useColors";
 import {
   catalogCardCompletion,
   publicationJobErrorLabel,
+  publicationProgress,
   type CatalogCompletionField,
 } from "@/lib/catalog-card";
-import { formatArabicNumber } from "@/lib/formatting";
+import { arabicCountPhrase, formatArabicNumber } from "@/lib/formatting";
 import type {
   CatalogProduct,
   ProductPublicationSnapshot,
@@ -313,6 +314,10 @@ export function ProductPublicationStatus({
   const colors = useColors();
   const [detailsOpen, setDetailsOpen] = useState(false);
   if (!snapshot && !loading && !error) return null;
+  const progress = snapshot ? publicationProgress(snapshot.summary) : null;
+  // A key that returns no jobs is a stale link, not a status: three zeroes would
+  // read as a finished empty batch.
+  if (progress?.state === "empty" && !loading && !error) return null;
   const statusLabels: Record<
     ProductPublicationSnapshot["jobs"][number]["status"],
     string
@@ -348,11 +353,40 @@ export function ProductPublicationStatus({
       ) : null}
       {snapshot ? (
         <Panel style={styles.publicationPanel}>
-          <Text style={[styles.helper, { color: colors.foreground }]}>
-            نُشر {formatArabicNumber(snapshot.summary.successful)} · قيد التنفيذ{" "}
-            {formatArabicNumber(snapshot.summary.inProgress)} · يحتاج متابعة{" "}
-            {formatArabicNumber(snapshot.summary.failed + snapshot.summary.needsAction)}
+          {/* One line, and it answers the question the merchant actually asks:
+              «هل انتهى؟» — not «كم في كل خانة؟». */}
+          <Text
+            style={[
+              styles.helper,
+              {
+                color:
+                  progress?.state === "complete"
+                    ? colors.primary
+                    : progress?.state === "incomplete"
+                      ? colors.destructive
+                      : colors.warning,
+              },
+            ]}
+          >
+            {progress?.state === "complete"
+              ? `اكتمل النشر · ${formatArabicNumber(progress.successful)} من ${formatArabicNumber(progress.total)}`
+              : progress?.state === "incomplete"
+                ? progress.successful > 0
+                  ? `نُشر ${formatArabicNumber(progress.successful)} من ${formatArabicNumber(progress.total)} · يحتاج متابعة ${formatArabicNumber(progress.unattended)}`
+                  : `لم يُنشر شيء · يحتاج متابعة ${formatArabicNumber(progress.unattended)} من ${formatArabicNumber(progress.total)}`
+                : `جارٍ النشر · اكتمل ${formatArabicNumber(progress?.settled ?? 0)} من ${formatArabicNumber(progress?.total ?? 0)}${
+                    progress?.unattended
+                      ? ` · يحتاج متابعة ${formatArabicNumber(progress.unattended)}`
+                      : ""
+                  }`}
           </Text>
+          {progress?.needsAction ? (
+            <Text style={[styles.helper, { color: colors.warning }]}>
+              {formatArabicNumber(progress.needsAction)} من العمليات تحتاج إجراءً منك
+              (غالباً إعادة ربط الحساب)؛ إعادة المحاولة لا تُصلحها. عالج السبب ثم
+              أعد النشر.
+            </Text>
+          ) : null}
           {snapshot.jobs.length > 0 ? (
             <Pressable
               accessibilityRole="button"
@@ -426,7 +460,12 @@ export function ProductPublicationStatus({
               label={
                 pending
                   ? "جارٍ إعادة المحاولة..."
-                  : `إعادة محاولة ${formatArabicNumber(failedJobs.length)} عملية فاشلة`
+                  : arabicCountPhrase(failedJobs.length, {
+                      one: "إعادة محاولة العملية الفاشلة",
+                      two: "إعادة محاولة العمليتين الفاشلتين",
+                      few: "إعادة محاولة عمليات فاشلة",
+                      many: "إعادة محاولة عملية فاشلة",
+                    })
               }
               icon="refresh-cw"
               disabled={pending}

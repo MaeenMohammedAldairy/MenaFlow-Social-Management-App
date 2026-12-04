@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   catalogCardCompletion,
   previousPublications,
+  publicationProgress,
   publicationJobErrorLabel,
   publicationQuota,
   reviewProductIssue,
@@ -32,8 +33,22 @@ test("a job's error code is read as a sentence, an unknown one is not swallowed"
   );
   // The queue can also store a sentence it wrote itself, or Meta's own words.
   assert.equal(publicationJobErrorLabel("تعذّر النشر: انتهت صلاحية الربط."), "تعذّر النشر: انتهت صلاحية الربط.");
-  // An unmapped code still shows: a code beats an empty line.
-  assert.equal(publicationJobErrorLabel("SOMETHING_NEW_FROM_META"), "SOMETHING_NEW_FROM_META");
+  // Codes the publisher can emit beyond the first ten are translated too, so a
+  // merchant never reads INSTAGRAM_CAROUSEL_REQUIRES_2_TO_10_ITEMS as itself.
+  assert.match(
+    publicationJobErrorLabel("INSTAGRAM_CAROUSEL_REQUIRES_2_TO_10_ITEMS") ?? "",
+    /عنصرين إلى عشرة/,
+  );
+  assert.match(
+    publicationJobErrorLabel("META_RESPONSE_MISSING_POST_ID") ?? "",
+    /راجع حساب المنصة/,
+  );
+  // An unmapped code keeps its token inside an Arabic sentence: the row stays
+  // readable and the token stays available for support.
+  assert.equal(
+    publicationJobErrorLabel("SOMETHING_NEW_FROM_META"),
+    "تعذر النشر (SOMETHING_NEW_FROM_META). أعد المحاولة، وإن تكرر فتحقق من الحساب وبيانات المنتج.",
+  );
   assert.equal(publicationJobErrorLabel("   "), null);
   assert.equal(publicationJobErrorLabel(null), null);
 });
@@ -113,6 +128,7 @@ test("only publications on the selected destinations count as duplicates", () =>
     previousPublications(product, [{ channel: "facebook", accountId: "page-1" }]),
     {
       count: 1,
+      channels: ["facebook"],
       latest: {
         channel: "facebook",
         accountId: "page-1",
@@ -128,10 +144,62 @@ test("only publications on the selected destinations count as duplicates", () =>
     { channel: "instagram", accountId: "ig-1" },
   ]);
   assert.equal(both.count, 2);
+  // Two accounts on the same channel are one channel, not two sentences.
+  assert.deepEqual(both.channels, ["instagram", "facebook"]);
   assert.equal(both.latest?.channel, "instagram");
   // A destination never used before is not a duplicate.
   assert.deepEqual(
     previousPublications(product, [{ channel: "instagram", accountId: "other" }]),
-    { count: 0, latest: null },
+    { count: 0, channels: [], latest: null },
+  );
+});
+
+test("a finished batch says it finished, not three zeros", () => {
+  assert.deepEqual(
+    publicationProgress({ total: 6, successful: 6, failed: 0, inProgress: 0, needsAction: 0 }),
+    {
+      state: "complete",
+      total: 6,
+      settled: 6,
+      successful: 6,
+      unattended: 0,
+      needsAction: 0,
+    },
+  );
+  // Still running: the moving number is what has settled, not what succeeded.
+  const running = publicationProgress({
+    total: 6,
+    successful: 2,
+    failed: 1,
+    inProgress: 3,
+    needsAction: 0,
+  });
+  assert.equal(running.state, "running");
+  assert.equal(running.settled, 3);
+  // Nothing in flight, one row the queue gave up on: not complete.
+  const stuck = publicationProgress({
+    total: 6,
+    successful: 4,
+    failed: 1,
+    inProgress: 0,
+    needsAction: 1,
+  });
+  assert.equal(stuck.state, "incomplete");
+  assert.equal(stuck.unattended, 2);
+  assert.equal(stuck.needsAction, 1);
+  // All failed is incomplete, never complete-by-vacuity.
+  const allFailed = publicationProgress({
+    total: 3,
+    successful: 0,
+    failed: 3,
+    inProgress: 0,
+    needsAction: 0,
+  });
+  assert.equal(allFailed.state, "incomplete");
+  assert.equal(allFailed.settled, 3);
+  // An empty batch draws nothing at all.
+  assert.equal(
+    publicationProgress({ total: 0, successful: 0, failed: 0, inProgress: 0, needsAction: 0 }).state,
+    "empty",
   );
 });

@@ -571,12 +571,10 @@ export const ProductPublishModal = React.memo(function ProductPublishModal({
                                 { color: colors.warning },
                               ]}
                             >
-                              سبق النشر على {channelLabel(previous.latest.channel)}
-                              {previous.count === 2
-                                ? " وحساب آخر"
-                                : previous.count > 2
-                                  ? ` و${formatArabicNumber(previous.count - 1)} غيرها`
-                                  : ""}{" "}
+                              سبق النشر على{" "}
+                              {previous.channels
+                                .map((channel) => channelLabel(channel))
+                                .join(" و")}{" "}
                               ·{" "}
                               {formatArabicDateTime(previous.latest.at) ??
                                 "بتاريخ غير محدد"}

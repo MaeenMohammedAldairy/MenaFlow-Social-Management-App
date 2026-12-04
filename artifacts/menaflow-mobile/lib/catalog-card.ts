@@ -33,14 +33,73 @@ export function catalogCardCompletion(fields: readonly string[] = []) {
  * already written in Arabic is passed through untouched, and an unknown code is
  * shown as it is — silence would be worse than a code.
  */
+/**
+ * The outcome the job cannot report: the request left, the answer did not come
+ * back. Retrying blindly is how a merchant publishes twice.
+ */
+const PUBLICATION_UNKNOWN_RESULT =
+  "لم نتأكد من نتيجة المحاولة. راجع حساب المنصة قبل إعادة المحاولة لتفادي منشور مكرر.";
+
+/**
+ * The reasons the queue writes into `last_error`, in the merchant's words.
+ *
+ * The map used to cover ten codes; the publisher can emit forty-one. A carousel
+ * refused for `INSTAGRAM_CAROUSEL_REQUIRES_2_TO_10_ITEMS` reached the screen as
+ * that string. Each sentence ends with what to do, because a reason without an
+ * action is a mystery, not an explanation.
+ */
 const publicationJobErrorLabels: Record<string, string> = {
   PRODUCT_NOT_AVAILABLE:
     "المنتج لم يعد معتمداً أو متاحاً للنشر. راجعه ثم أعد المحاولة.",
   PRODUCT_FIELDS_INCOMPLETE:
     "بيانات المنتج ناقصة (الاسم أو الوصف أو السعر أو الوسائط). أكملها ثم أعد المحاولة.",
+  PRODUCT_MEDIA_UNAVAILABLE:
+    "وسائط المنتج غير متاحة أو لم تُرفع. أعد رفع الصورة ثم حاول مجدداً.",
+  PRODUCT_EXTERNAL_MEDIA_NOT_SUPPORTED:
+    "إنستغرام لا ينشر وسائط من رابط خارجي. ارفع الوسائط إلى المنتج أولاً.",
+  PRODUCT_POST_SOURCE_UNAVAILABLE:
+    "لا يوجد منشور مصدر صالح لهذا المنتج. أعد توليد النص أو اكتبه يدوياً.",
+  PRODUCT_POST_PREPARATION_FAILED:
+    "تعذر تجهيز نص المنشور. أعد المحاولة، وإن تكرر أعد توليد النص.",
   META_ACCOUNT_NOT_CONNECTED:
     "الحساب الذي اختير لهذه العملية لم يعد مرتبطاً. أعد ربطه ثم حاول مجدداً.",
+  INSTAGRAM_ACCOUNT_NOT_CONNECTED:
+    "حساب إنستغرام غير مرتبط. أعد ربطه ثم حاول مجدداً.",
+  META_ACCESS_TOKEN_EXPIRED:
+    "انتهت صلاحية ربط ميتا. أعد ربط الحساب ثم حاول مجدداً.",
+  META_GRAPH_NETWORK_FAILED:
+    "تعذر الوصول إلى ميتا. تحقق من الشبكة ثم أعد المحاولة.",
+  META_REQUEST_FAILED:
+    "لم يكتمل الطلب إلى ميتا. تحقق من الشبكة ثم أعد المحاولة.",
+  META_PUBLISH_FAILED:
+    "فشل النشر لدى ميتا دون سبب واضح. أعد المحاولة، وإن تكرر راجع الحساب.",
+  PRODUCT_PUBLISH_FAILED:
+    "فشل النشر دون سبب واضح. أعد المحاولة، وإن تكرر راجع الحساب.",
+  UNKNOWN_ERROR:
+    "فشل النشر دون سبب واضح. أعد المحاولة، وإن تكرر راجع الحساب.",
   INSTAGRAM_MEDIA_REQUIRED: "إنستغرام يحتاج صورة أو فيديو لهذا المنتج.",
+  INSTAGRAM_CAROUSEL_REQUIRES_2_TO_10_ITEMS:
+    "ألبوم إنستغرام يقبل من عنصرين إلى عشرة. عدّل عدد الوسائط.",
+  INSTAGRAM_MEDIA_TYPE_UNSUPPORTED:
+    "نوع الوسائط غير مدعوم في إنستغرام. استخدم JPG أو MP4.",
+  INSTAGRAM_IMAGE_JPEG_REQUIRED:
+    "إنستغرام يقبل صور JPEG هنا. حوّل الصورة ثم أعد المحاولة.",
+  INSTAGRAM_VIDEO_MP4_REQUIRED:
+    "إنستغرام يقبل فيديو MP4 فقط. حوّل الفيديو ثم أعد المحاولة.",
+  FACEBOOK_NO_SUPPORTED_MEDIA:
+    "فيسبوك لم يقبل وسائط المنتج. استخدم صورة JPG أو فيديو MP4.",
+  INSTAGRAM_MEDIA_PROCESSING_TIMEOUT:
+    "تأخر تجهيز الوسائط لدى إنستغرام. أعد المحاولة بعد قليل.",
+  INSTAGRAM_CAROUSEL_ITEM_PROCESSING_FAILED:
+    "تعذر تجهيز أحد عناصر الألبوم لدى إنستغرام. أعد المحاولة، وإن تكرر استبدل تلك الصورة.",
+  MEDIA_FILE_MISSING:
+    "ملف الوسائط لم يعد موجوداً. أعد رفعه ثم حاول مجدداً.",
+  INVALID_MEDIA_STORAGE_PATH:
+    "مسار الوسائط غير صالح. أعد رفع الصورة ثم حاول مجدداً.",
+  INVALID_PRODUCT_MEDIA_PATH:
+    "مسار وسائط المنتج غير صالح. أعد رفع الصورة ثم حاول مجدداً.",
+  MEDIA_VALIDATION_FAILED:
+    "لم تُجتز الوسائط فحص الصلاحية. استخدم صورة JPG أو فيديو MP4.",
   PRODUCT_POST_CONTENT_REQUIRED:
     "لا يوجد نص منشور لهذا المنتج. اكتبه أو استعد النص التلقائي.",
   PRODUCT_POST_TEXT_REQUIRED:
@@ -50,9 +109,25 @@ const publicationJobErrorLabels: Record<string, string> = {
     "النص يذكر سعراً لا يطابق سعر المنتج الحالي. صحّح السعر في النص ثم أعد المحاولة.",
   PRODUCT_POST_TEXT_AVAILABILITY_MISMATCH:
     "النص يذكر توفراً لا يطابق حالة المنتج. صحّح النص ثم أعد المحاولة.",
-  PUBLISH_RESULT_UNCERTAIN:
-    "لم نتأكد من نتيجة المحاولة. راجع حساب المنصة قبل إعادة المحاولة لتفادي منشور مكرر.",
+  PUBLISH_RESULT_UNCERTAIN: PUBLICATION_UNKNOWN_RESULT,
+  PUBLISH_RESULT_PENDING:
+    "النشر ما زال قيد المعالجة لدى المنصة. لا تعد المحاولة قبل ظهور النتيجة.",
+  ...Object.fromEntries(
+    [
+      "PREVIOUS_RESULT_UNCERTAIN",
+      "META_PUBLISH_RESULT_MISSING",
+      "META_GRAPH_RESPONSE_MISSING",
+      "META_RESPONSE_MISSING_POST_ID",
+      "META_RESPONSE_MISSING_CONTAINER_ID",
+      "META_RESPONSE_MISSING_ALBUM_PHOTO_ID",
+      "META_RESPONSE_MISSING_CAROUSEL_ITEM_ID",
+      "META_RESPONSE_MISSING_FEED_DATA",
+    ].map((code) => [code, PUBLICATION_UNKNOWN_RESULT]),
+  ),
 };
+
+/** `INSTAGRAM_MEDIA_REQUIRED`, not `Application does not have permission`. */
+const PUBLICATION_CODE = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/;
 
 export function publicationJobErrorLabel(reason: unknown): string | null {
   if (typeof reason !== "string") return null;
@@ -60,6 +135,12 @@ export function publicationJobErrorLabel(reason: unknown): string | null {
   if (!text) return null;
   const known = publicationJobErrorLabels[text];
   if (known) return known;
+  // A code we do not know is still a code: it goes inside a sentence so the row
+  // stays Arabic, and it stays visible for whoever reads the logs.
+  if (PUBLICATION_CODE.test(text)) {
+    return `تعذر النشر (${text}). أعد المحاولة، وإن تكرر فتحقق من الحساب وبيانات المنتج.`;
+  }
+  // Meta's own words, or a sentence the queue wrote: shown as they are.
   return text;
 }
 
@@ -134,10 +215,13 @@ export function reviewProductIssue(
  *
  * The dialog used to say «سبق نشر 2 من المنتجات»: a number that names neither
  * the account nor the day, so a merchant could not tell a repost from a typo.
- * `latest` is the most recent of them, already ordered.
+ * `channels` and `latest` are what the sentence needs, already computed here so
+ * the copy stays a formatting decision.
  */
 export type PreviousPublication = {
   count: number;
+  /** Distinct channels among them: «على فيسبوك وإنستغرام», never a bare number. */
+  channels: string[];
   latest: {
     channel: string;
     accountId: string;
@@ -167,7 +251,7 @@ export function previousPublications(
         target.accountId === publication.accountId,
     ),
   );
-  if (matching.length === 0) return { count: 0, latest: null };
+  if (matching.length === 0) return { count: 0, channels: [], latest: null };
   const sorted = [...matching].sort((left, right) => {
     const leftAt = Date.parse(left.completedAt ?? left.createdAt) || 0;
     const rightAt = Date.parse(right.completedAt ?? right.createdAt) || 0;
@@ -176,11 +260,64 @@ export function previousPublications(
   const newest = sorted[0]!;
   return {
     count: sorted.length,
+    channels: [...new Set(sorted.map((publication) => publication.channel))],
     latest: {
       channel: newest.channel,
       accountId: newest.accountId,
       permalink: newest.permalink,
       at: newest.completedAt ?? newest.createdAt,
     },
+  };
+}
+
+/**
+ * Where a batch of publication jobs actually stands.
+ *
+ * The panel used to print «نُشر 6 · قيد التنفيذ 0 · يحتاج متابعة 0» for a
+ * finished batch: correct, and unreadable, because zero-in-progress is the only
+ * part that answers «هل انتهى؟». The state is derived here so the component only
+ * chooses words.
+ *
+ * `settled` counts the jobs that reached a final status — published, failed, or
+ * waiting for the merchant — because during a run the remaining ones are the
+ * only number that is still moving.
+ */
+export type PublicationProgress = {
+  state: "empty" | "running" | "complete" | "incomplete";
+  total: number;
+  settled: number;
+  successful: number;
+  /** Failed plus action-required: work the queue will not finish on its own. */
+  unattended: number;
+  /** Jobs that must be fixed by the merchant; retrying cannot help them. */
+  needsAction: number;
+};
+
+export function publicationProgress(summary: {
+  total: number;
+  successful: number;
+  failed: number;
+  inProgress: number;
+  needsAction: number;
+}): PublicationProgress {
+  const total = Math.max(0, summary.total);
+  const successful = Math.max(0, summary.successful);
+  const unattended = Math.max(0, summary.failed) + Math.max(0, summary.needsAction);
+  const settled = successful + unattended;
+  const state: PublicationProgress["state"] =
+    total === 0
+      ? "empty"
+      : summary.inProgress > 0
+        ? "running"
+        : unattended === 0
+          ? "complete"
+          : "incomplete";
+  return {
+    state,
+    total,
+    settled,
+    successful,
+    unattended,
+    needsAction: Math.max(0, summary.needsAction),
   };
 }

@@ -94,6 +94,7 @@ import { useColors } from "@/hooks/useColors";
 import { ProductCsvImportModal } from "@/components/products/ProductCsvImportModal";
 import { ProductPublishModal } from "@/components/products/ProductPublishModal";
 import {
+  arabicCountPhrase,
   formatArabicDate,
   formatArabicDateTime,
   formatArabicNumber,
@@ -576,6 +577,7 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
       setDraftPostTexts({});
       setPostTextError(null);
       setSelectedProductIds(new Set());
+      setSelectedTargetKeys(new Set());
       setProductSelectionMode(false);
       setPublishModalVisible(false);
       setError("");
@@ -587,12 +589,12 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
       // way to tell «تمّ» from «لم أضغط».
       showAppNotice({
         title: "أُضيفت عمليات النشر إلى الطابور",
-        message: `${formatArabicNumber(variables.productIds.length)} منتج على ${formatArabicNumber(variables.targets.length)} حساب. تابع النتيجة في بطاقة المنتج.`,
+        message: `${formatArabicNumber(variables.productIds.length)} منتج على ${formatArabicNumber(variables.targets.length)} حساب. تابع التقدّم في لوحة حالة النشر، والنتيجة النهائية في بطاقة المنتج.`,
         tone: "success",
       });
     },
     onError: (cause) => {
-      setPublishError(formatUserErrorMessage(cause, "تعذر جدولة عمليات النشر."));
+      setPublishError(formatUserErrorMessage(cause, "تعذر بدء النشر."));
     },
   });
   const retryPublication = useMutation({
@@ -971,6 +973,9 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
       selectedTargets.some(({ channel }) => channel === "instagram") &&
       selectedProducts.some((product) => product.mediaUrls.length === 0)
     ) {
+      // The dialog blocks this before the tap; saying it here too means the
+      // guard can never look like a dead button if the two ever disagree.
+      setPublishError("إنستغرام يحتاج صورة أو فيديو لكل منتج محدد.");
       return;
     }
     // Save every edited text before queueing: the queue reads the product row,
@@ -2961,21 +2966,28 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
             <Text
               style={[styles.publishBarCount, { color: colors.foreground }]}
             >
-              {formatArabicNumber(selectedProducts.length)} منتجات محددة
+              {arabicCountPhrase(selectedProducts.length, {
+                one: "منتج واحد محدد",
+                two: "منتجان محددان",
+                few: "منتجات محددة",
+                many: "منتجاً محدداً",
+              })}
             </Text>
             <Text
               style={[styles.publishBarHint, { color: colors.mutedForeground }]}
             >
               {hiddenSelectedCount > 0
                 ? `منها ${formatArabicNumber(hiddenSelectedCount)} خارج نتائج البحث الحالية`
-                : "راجع الحسابات والمحتوى قبل الجدولة"}
+                : "راجع المحتوى والحسابات قبل النشر"}
             </Text>
           </View>
           <ActionButton
             label="مراجعة النشر"
             icon="send"
             onPress={() => {
-              setSelectedTargetKeys(new Set());
+              // The chosen accounts survive closing the review: wiping them made
+              // a merchant who backed out to fix one product re-pick them all.
+              // A successful publish clears them.
               setPendingRequestKey(randomUUID());
               setDraftPostTexts({});
               setPostTextError(null);
