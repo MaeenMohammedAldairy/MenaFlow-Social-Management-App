@@ -1,0 +1,453 @@
+# فحص مسار إنشاء المنشورات ونشر المنتجات — تقرير فني
+
+**التاريخ:** 2026-12-04
+**الفرع:** `arena/6897d9a1-menaflow-social-management-app` (من `main` عند `956ef6f`)
+**النطاق:** إنشاء المنشور وتعديله واعتماده وجدولته ونشره، ونشر المنتجات من الكتالوج إلى فيسبوك/إنستغرام، من الواجهة إلى قاعدة البيانات إلى Meta Graph.
+**الحالة:** تقرير فحص فقط — **لم يُعدَّل أي كود**. كل بند أدناه مرفق بدليل من الملف والسطر.
+
+---
+
+## 0. ملخص تنفيذي
+
+المساران مبنيان بجودة أعلى من المتوسط بكثير: محرك نشر واحد (`meta-publishing.ts`) تستهلكه كل المسارات، وحجز ذرّي (compare-and-set) يمنع النشر المزدوج، وتعافٍ متحفظ لا يعيد النشر عندما تكون النتيجة غير مؤكدة، ورسائل خطأ عربية مترجمة، وسجل نشاط لكل محاولة، و31 اختبار وحدة للمنطق النقي (30 تمر، والوحيد الذي لم يمر سببه غياب `node_modules` لا عيب في الكود).
+
+لكن الفحص كشف **عشرين ملاحظة**، منها **ست ذات أثر مباشر على التاجر**:
+
+1. **تعارض عتبات التعافي:** طابور المنتجات يعتبر العملية "عالقة" بعد **10 دقائق**، بينما محرك النشر نفسه يعترف بأن نشر ألبوم إنستغرام قد يستغرق **~46 دقيقة** — والتعافي للمنشورات يستخدم **60 دقيقة** لهذا السبب بالضبط. النتيجة: `action_required` كاذب + إشعار "نتيجة غير مؤكدة" + نافذة لنشر مكرر.
+2. **لا حماية من النشر المكرر على الخادم:** `requestKey` يأتي من العميل ويُحفظ في ذاكرة الشاشة فقط؛ إعادة تشغيل التطبيق = مفتاح جديد = منشور جديد على نفس الحساب.
+3. **الحصة تُحسب لكل صف `mena_posts`:** نشر منتج واحد على قناتين يستهلك وحدتين، واستيراد منشور منشور مسبقاً يستهلك وحدة، ولا فحص مسبق في مسار نشر المنتجات → فشل غير مفهوم ("SUBSCRIPTION_LIMIT_REACHED:posts") داخل طابور خلفي.
+4. **النشر التلقائي للاعتماد يتجاوز اختيار التاجر:** العامل يكتب قنوات الإعداد العامة على المنشور وينشر إليها، بينما رسالة التطبيق تقول "سيبدأ نشره على المنصات المختارة".
+5. **`verifiedAt` لا تعني ما يُبنى عليها:** أي حفظ للمنتج بحالة `active` يختم `verifiedAt = now`، فيصبح المنتج "معتمداً" وقابلاً للنشر — وتُستخدم نفس القيمة "حقائق معتمدة" في الطلبات والردود الآلية.
+6. **طابور قد لا يتقدم إطلاقاً على Vercel:** لا يوجد `crons` في `vercel.json`، وميزانية دورة العمال (25 ثانية) تُفحص **بين** العمال لا داخلهم، وعامل الاعتماد يعمل بحلقة غير محدودة → تجويع `product-publication` و`scheduled-posts`.
+
+---
+
+## 1. المنهجية
+
+| ما فُحص | الملفات |
+| --- | --- |
+| مسارات المنشورات | `routes/posts-write.ts`, `posts-publishing.ts`, `posts-read.ts`, `posts-workflow.ts`, `posts-domain.ts`, `posts-whatsapp.ts` |
+| محرك النشر | `lib/meta-publishing.ts`, `meta-publishing-media.ts`, `post-publish.ts`, `post-publish-recovery.ts`, `publish-retry.ts`, `post-readiness.ts`, `public-media-url.ts` |
+| العمال | `lib/approved-posts.ts`, `scheduled-posts.ts`, `app-workers.ts`, `app-worker-pass.ts`, `worker-tick-policy.ts` |
+| المنتجات | `routes/product-management.ts`, `product-publishing.ts`, `product-catalog.ts`, `product-media.ts`, `product-route-helpers.ts` |
+| منطق المنتجات | `lib/product-publishing.ts`, `product-publishing-logic.ts`, `product-draft-policy.ts`, `product-validation.ts`, `product-media-storage.ts`, `notification-content.ts` |
+| المخطط والقيود | `lib/db/src/schema/posts.ts`, `products.ts`, `supabase/migrations/20261104001000_workspace_subscriptions.sql` |
+| الواجهة | `app/compose.tsx`, `components/content/*`, `components/products/*`, `hooks/use-content-publishing-workflow.ts`, `context/StudioContext.tsx` |
+| العقد والتوثيق | `lib/api-spec/openapi.yaml`, `lib/api-zod/src/generated/api.ts`, `docs/HOW_IT_WORKS.md`, `docs/PRODUCT_PUBLICATION_RUNBOOK.md` |
+
+**تحقق تشغيلي:** `node --experimental-strip-types --test` على `product-publishing-logic`, `post-readiness`, `product-draft-policy`, `publish-retry` → 30/31 ناجح؛ الأخير يحتاج `esbuild` من `node_modules` (غير مثبّتة في هذه البيئة). لم أستطع تشغيل `pnpm lint/typecheck` لنفس السبب.
+
+---
+
+## 2. خريطة المسارين (كما هي فعلاً في الكود)
+
+### 2.1 المنشور
+
+```
+compose.tsx ──media──► POST /social/products/media (product-media-*)
+     │
+     └► POST /api/posts  (status: draft | review | scheduled)
+             │  normalizeClientSettableStatus  ← draft/review/scheduled فقط
+             │  فحص وسائط مساحة العمل (workspaceMediaIds)
+             │  trigger: mena_posts_subscription_limit (حصة)
+             ▼
+     PATCH /api/posts/:id  (اعتماد approved ← السماح الوحيد)
+             │  422 لو الجاهزية ناقصة
+             ▼
+   ┌─────────┴──────────────┬────────────────────────┬──────────────────┐
+   │ scheduled-posts (15s)  │ approved-posts (5s)    │ POST /:id/publish│
+   │ يقلب إلى publishing    │ إذا autoPublish مفعّل  │ نشر يدوي فوري     │
+   └─────────┬──────────────┴────────────┬───────────┴──────────┬───────┘
+             └──────────── publishClaimedPost ─────────────────┘
+                                   │
+                        publishPostToMeta (Graph)
+                     facebook / instagram → publishResults[ch]
+                                   │
+                    published | failed | unknown + إشعار + حدث
+                                   │
+                 post-publish-recovery (60 دقيقة) للصفوف المعلّقة
+```
+
+### 2.2 المنتج
+
+```
+POST /api/social/products (status=active → verifiedAt=now فوراً)
+   أو PUT /:id  (أي تعديل + active → verifiedAt=now من جديد)
+        │
+POST /api/social/products/publish  { requestKey, productIds[], targets[] }
+        │  شروط: اتصال واحد مطابق + authorizationVerifiedAt + صلاحيات + توكن
+        │         active && verifiedAt + لا مانع حقول
+        ▼
+mena_product_publication_jobs (صف لكل منتج × قناة × حساب)
+        │  unique (workspace, request_key, product, channel, account)
+        ▼
+product-publication worker (كل 3s، دفعة 2، SKIP LOCKED)
+        │  preparePost: يتحقق من المنتج → ينشئ صف mena_posts (status=publishing)
+        │  publishPostToMeta للقناة الواحدة
+        ▼
+published | failed | action_required  + permalink + إشعار
+```
+
+---
+
+## 3. النتائج
+
+> الرمز: **P1..P20**. الخطورة: 🔴 حرجة، 🟠 عالية، 🟡 متوسطة، 🔵 منخفضة.
+
+### 🔴 P1 — عتبة "العلوق" في طابور المنتجات (10 دقائق) أقصر من أطول نشر مشروع (~46 دقيقة)
+
+**الدليل**
+- `artifacts/api-server/src/lib/product-publishing.ts:268`
+  ```ts
+  const staleBefore = new Date(Date.now() - 10 * 60_000);
+  // processing && updatedAt < staleBefore → action_required / PUBLISH_RESULT_UNCERTAIN
+  ```
+- نفس المستودع يوثّق في `lib/post-publish-recovery.ts` أن أطول نشر ممكن ≈ **46 دقيقة** (10 حاويات ألبوم × 120s طلب + 120s معالجة + حاوية الألبوم + النشر)، ولهذا اختار للمنشورات **60 دقيقة**:
+  ```ts
+  export const STALE_PUBLISHING_AFTER_MS = 60 * 60_000;
+  ```
+- `updatedAt` للوظيفة لا يُحدَّث أثناء النشر: `processPublicationJob` يكتب النتائج على **جدول المنشورات** فقط، و`updateJob` يُنادى في النهاية (`product-publishing.ts:189-250`).
+
+**الأثر**
+1. عملية نشر إنستغرام سليمة (ألبوم/ريل بطيء) تُقلب إلى `action_required` مع إشعار "نتيجة النشر غير مؤكدة".
+2. المنشور المرتبط يُكتب `failed / PUBLISH_RESULT_UNCERTAIN` بينما النشر لا يزال جارياً — فيرى التاجر فشلاً كاذباً ويُغرى بإعادة النشر ⇒ **منشور مكرر** (وهذا بالضبط ما تمنعه `post-publish-recovery`).
+3. عند اكتمال النشر فعلاً، تُكتب الوظيفة `published` فوق `action_required` — أي أن الحالة الظاهرة تعتمد على توقيت عشوائي، وتُرسل إشعارات متعارضة.
+
+**الإصلاح المقترح**
+- توحيد العتبة: `import { STALE_PUBLISHING_AFTER_MS }` واستخدامها في طابور المنتجات، أو الأفضل:
+- **نبضة تقدّم**: `updateJob(job, {})` (تحديث `updatedAt` فقط) قبل كل نداء Graph، واعتبار العتبة مبنية على آخر نبضة + هامش. عندها يمكن الإبقاء على عتبة قصيرة (5 دقائق) بلا مخاطرة.
+- في مسار التعافي: لا تكتب `failed` على المنشور إذا كان `publishResults[channel].status === "publishing"`؛ اكتب `unknown` (كما يفعل `reconcileInterruptedPublish`) بدل `failed`، لأن `failed` تعني "لم يصل" في ذهن التاجر.
+
+---
+
+### 🔴 P2 — لا حماية خادمية من النشر المكرر لمنتج على نفس الحساب
+
+**الدليل**
+- القيد الفريد `mena_product_publication_job_request_product_channel_key` يحمي **داخل نفس `requestKey`** فقط (`lib/db/src/schema/products.ts:589-596`).
+- `requestKey` يأتي من العميل: `posts[].requestKey` يُتحقق من شكله فقط (`routes/product-publishing.ts:106-118`).
+- في التطبيق المفتاح **حالة React** لا تُحفظ: `ProductCatalogScreen.tsx:915-918` (`pendingRequestKey ?? randomUUID()`)، ويُصفَّر بعد النجاح (`:555`). إغلاق التطبيق أو إعادة تحميل الشاشة ⇒ مفتاح جديد.
+- لا يوجد أي فحص على الخادم لوجود وظيفة `published` سابقة لنفس (منتج، قناة، حساب).
+- الواجهة تنبّه فقط: `ProductPublishModal.tsx:384-400` ("المتابعة ستنشئ منشورًا جديدًا").
+
+**الأثر:** ضغطة مزدوجة بعد إعادة التشغيل، أو رجوع تلقائي من شاشة توقف، ⇒ منشوران متطابقان على صفحة التاجر. الأثر تجاري مباشر (إزعاج المتابعين، حذف يدوي، مظهر غير احترافي) وأحياناً حظر مؤقت من Meta.
+
+**الإصلاح المقترح (بأقل تغيير)**
+1. في `POST /social/products/publish`: ابحث عن وظيفة `published` لنفس `(workspaceId, productId, channel, accountId)` خلال نافذة (مثل 24 ساعة) — إن وُجدت ولا يوجد `body.confirmRepublish === true` فأعد `409 PRODUCT_ALREADY_PUBLISHED` مع قائمة `alreadyPublished[]` (نفس نمط `alreadyPublished` في مسار نشر المنشور).
+2. حفظ `pendingRequestKey` في `AsyncStorage` مقترناً ببصمة (productIds + targets) واسترجاعه عند فتح الشاشة — يمنع التكرار داخل نفس الجهاز بلا تغيير في العقد.
+
+---
+
+### 🔴 P3 — حصة المنشورات تُستهلك لكل قناة ولكل استيراد، وبلا فحص مسبق في نشر المنتجات
+
+**الدليل**
+- المحفّز في قاعدة البيانات يزيد العدّاد عند **كل** INSERT على `mena_posts`:
+  `supabase/migrations/20261104001000_workspace_subscriptions.sql:60-131` (`AFTER INSERT ... posts_created + 1`).
+- نشر منتج على قناتين = وظيفتان = **صفَّان** في `mena_posts` (`lib/product-publishing.ts:135`).
+- استيراد منشور Meta قائم يُنشئ صف `mena_posts` بحالة `published` → يستهلك وحدة حصة:
+  `routes/product-management.ts:382`.
+- مسار نشر المنتجات لا يفحص الحصة قبل `202`: لا استدعاء لـ `consumeSubscriptionUsage` ولا قراءة للاستخدام (`routes/product-publishing.ts:100-246`).
+- الفشل يظهر في الطابور الخلفي كـ `last_error = "SUBSCRIPTION_LIMIT_REACHED:posts"` مصنّفاً `failed` (قابل لإعادة المحاولة بلا جدوى)، والإشعار يقع على النص العام لأن المفتاح غير موجود في `PUBLISH_FAILURE_REASONS` (`lib/notification-content.ts:112-131`).
+
+**الأثر:** التاجر على خطة Free (10 منشورات) يبدأ "نشر 5 منتجات على قناتين" فيرى 5 عمليات تفشل برسالة عامة، مع استهلاك جزئي للحصة. والأخطر أن **استيراد المحتوى القديم** يُحاسب عليه.
+
+**الإصلاح المقترح**
+- تحديد معنى الوحدة: هل هي "منشور محرَّر" أم "عملية نشر"؟ الأنسب تجارياً: **الوحدة = منتج × حملة، لا قناة**. عملياً: لا تنشئ صف `mena_posts` منفصلاً لكل قناة — أنشئ صفاً واحداً بقناتين (كما يفعل المسار اليدوي) ووظيفتين مرتبطتين به. هذا يقلّل الصفوف للنصف ويجعل سجل المحتوى صادقاً (منشور واحد بقناتين، لا "منشوران").
+- استثناء الاستيراد من الحصة: عمود `counts_toward_quota` أو تعديل المحفّز ليستثني `source_type IN ('meta_import')`.
+- فحص مسبق في المسار: `used >= limit` ⇒ `403` برسالة عربية + `notifyQuotaExhausted` (الدالة موجودة في `push-notifications.ts:427` وغير مستخدمة لهذا المقياس).
+- إضافة أكواد الحصة والصلاحيات إلى `PUBLISH_FAILURE_REASONS`.
+
+---
+
+### 🔴 P4 — "النشر التلقائي للاعتماد" ينشر على قنوات الإعداد العامة، لا قنوات المنشور، ويكتبها على الصف
+
+**الدليل**
+- `artifacts/api-server/src/routes/posts-domain.ts:126-141`:
+  ```ts
+  const [claimed] = await db.update(posts).set({
+    status: "publishing",
+    channels,                 // ← قنوات mena_content_settings، لا قنوات المنشور
+    autoPublish: true,
+    autoPublishChannels: channels,
+    ...
+  ```
+- ثم `publishClaimedPost({ post: claimed, channels, ... })` أي النشر إلى نفس القنوات (`:150-158`).
+- رسالة التطبيق عند الاعتماد: «تم اعتماد المنشور، وسيبدأ نشره **على المنصات المختارة**» `hooks/use-content-publishing-workflow.ts:127-128`.
+
+**الأثر:** منشور اختار له التاجر إنستغرام فقط (مثلاً لأنه لا يريد منشوراً على الصفحة) يُنشر على فيسبوك أيضاً بمجرد تفعيل النشر التلقائي على القناتين. وإذا فشلت القناة غير المرغوبة يصبح المنشور `failed` كله رغم نجاح القناة المطلوبة.
+
+**الإصلاح المقترح (سطران + اختبار)**
+```ts
+const postChannels = publishableChannels(claimed.channels).filter((c) => channels.includes(c));
+const target = postChannels.length > 0 ? postChannels : channels; // أو: أعد المنشور للمراجعة
+```
+الأفضل: إذا لم يتقاطع اختيار المنشور مع إعداد النشر التلقائي ⇒ أعِد المنشور إلى `review` مع سبب واضح (نمط `POST_...` الموجود)، ولا تنشر على قناة لم يخترها التاجر. وأضف اختباراً في `posts-domain.test.mjs` (موجود) يثبت ذلك.
+
+---
+
+### 🟠 P5 — الطابور قد لا يتقدم إطلاقاً على بيئة serverless، وعامل واحد قد يُجوّع البقية
+
+**الدليل**
+- `vercel.json` في جذر المستودع لا يحتوي `crons` (تحويلات Expo فقط). التوثيق نفسه يقول إن الأمر "قرار نشر" (`docs/PRODUCTION_DEPLOYMENT.md:67`).
+- ميزانية الدورة تُفحص **بين** العمال فقط: `lib/app-worker-pass.ts:96-110`؛ لا شيء يوقف عاملاً تجاوز ميزانيته.
+- `publishApprovedPosts` حلقة `while (true)` على كل المساحات المفعّلة، بلا سقف عددي ولا سقف زمني (`routes/posts-domain.ts:87`)، وكل نشر Graph قد يستغرق دقائق.
+- ترتيب العمال: `scheduled-posts` (15s) → `approved-posts` (5s) → … → `product-publication` (3s) في ذيل القائمة (`lib/app-workers.ts:96,108,252`).
+
+**الأثر:** مساحة واحدة فيها 50 منشوراً معتمداً تجعل دورة العمال تتجاوز الميزانية كل مرة ⇒ `product-publication` وكل ما بعده يظهر `deferred` **دائماً**، والطلبات المجدولة تتأخر. وعلى Vercel بلا cron، لا تتحرك الطوابير أصلاً إلا إذا فتح التاجر التطبيق — وهي الحادثة الموثقة في 2026-11-27.
+
+**الإصلاح المقترح**
+- سقف لكل عامل: `min(25, N)` منشوراً لكل دورة في `publishApprovedPosts` (حقل `processed` موجود، والبقية في الدورة القادمة).
+- `deadline` داخلي يمرَّر إلى العمال الطويلة، أو على الأقل فحص `Date.now()` داخل حلقة الاعتماد والكشف عن `deferred` صريح.
+- إعادة ترتيب العمال: النشر أولاً (`scheduled-posts`, `product-publication`, `approved-posts`) لأنها عمليات موجّهة للمستخدم، ثم الأرشفة/التنظيف.
+- إضافة `"crons": [{ "path": "/api/internal/worker-tick", "schedule": "* * * * *" }]` إلى `vercel.json` مع `CRON_SECRET` (أو خدمة عامل طويلة العمر) — وإلا فالميزات الزمنية (الجدولة، النشر التلقائي) غير موثوقة تشغيلياً.
+
+---
+
+### 🟠 P6 — `verifiedAt` ليست "مراجعة بشرية": أي حفظ بحالة `active` يختمها، وتعديل حقل واحد يعتمد كل الحقول
+
+**الدليل**
+- `routes/product-management.ts:322` (إنشاء): `verifiedAt: input.status === "active" ? now : null`
+- `routes/product-management.ts:525` (تعديل): نفس السطر — حتى لو عدّل التاجر حقل السعر فقط في منتج مستخرج آلياً
+- `routes/product-management.ts:773` (استيراد منشور)
+- المحرك يعتبرها بوابة نشر: `lib/product-publishing-logic.ts:19-23`، ومسار النشر أيضاً (`routes/product-publishing.ts:175-183`)
+- وتُستخدم "حقائق معتمدة" في الطلبات والردود الآلية: `lib/order-validation.ts:318`, `lib/meta-order-intake.ts:213`, `lib/meta-auto-reply-worker.ts:124-161`
+
+**الأثر**
+1. مسار المراجعة الحقيقي (اقتراح مستخرج → مسودة `verifiedAt = null`) يمكن تجاوزه عملياً بحفظ المنتج كـ active من النموذج مباشرة — بلا أي مراجعة.
+2. تعديل السعر فقط "يعتمد" وصفاً ومواصفاتٍ لم يرها أحد، ثم تُستخدم هذه "الحقائق" في الرد الآلي على العملاء ⇒ خطر معلومات خاطئة موجّهة للعميل.
+
+**الإصلاح المقترح**
+- أبقِ `verifiedAt` كما هي، لكن **أضف قاعدة**: إذا تغيّر أي حقل يدخل في النشر (`name, description, price, currency, availability, mediaUrls`) ⇒ `verifiedAt = null` ما لم يأتِ الطلب من فعل اعتماد صريح (`POST /products/:id/verify`) مع `body.verifiedFields`.
+- الأفضل متوسط المدى: عمود `reviewed_fields jsonb` أو `verified_snapshot jsonb` (بصمة الحقول المعتمدة)، ويُقارن عند النشر.
+- الحد الأدنى الآن (تغيير سطرين): في `PUT`، إذا كانت `productPublicationBlockers` غير فارغة قبل التعديل ⇒ `verifiedAt = null`، والتعامل مع AUTO_REPLY/الطلبات على أنها "بيانات غير معتمدة".
+
+---
+
+### 🟠 P7 — المنشور المنشور قابل للتعديل والنص الحي لا يتغيّر؛ وتعديل المنتج لا يحدّث المنشور الحي
+
+**الدليل**
+- `routes/posts-write.ts:225-236`: المنع يقتصر على `status === "publishing"`. بعد `published` يمكن تعديل `title/body/channels/mediaUrls/metadata` بحرية.
+- `routes/product-management.ts:456-600`: تعديل المنتج لا يمسّ الوظائف المنشورة ولا المنشورات المرتبطة (`.lastError`، `permalink` ثابت).
+- محرك النشر يتخطى القناة `published` فقط عند إعادة المحاولة (`lib/meta-publishing.ts`)، ويستخدم **النص الحالي** للقناة الأخرى.
+
+**الأثر**
+1. سجل المحتوى يقول نصاً مختلفاً عمّا هو حي على فيسبوك، بلا أي إشارة.
+2. منشور نُشر على فيسبوك وفشل على إنستغرام: تعديل النص ثم إعادة المحاولة ⇒ نصان مختلفان على القناتين.
+3. منتج منشور: تعديل السعر في الكتالوج لا يحدّث المنشور ⇒ العميل يرى سعراً قديماً ويطلب به (وهذا يضرب مسار الطلب مباشرة).
+
+**الإصلاح المقترح**
+- قفل المحتوى بعد `published`: إما رفض تعديل `body/mediaUrls` (`409 PUBLISHED_CONTENT_IMMUTABLE`) والسماح بالبيانات الوصفية فقط، أو تسجيل "تعديل بعد النشر" وعرض تحذير صريح للمراجع.
+- للمنتجات: عند تعديل حقل يظهر في المنشور ووجود `publicationHistory`، اعرض تنبيهاً في التطبيق («المنشور المنشور يحمل النص السابق») و/أو أضف إجراء "تحديث المنشور الحي" عبر `POST /{post-id}` على Graph (تعديل رسالة منشور الصفحة ممكن؛ إنستغرام لا يقبل تعديل النص ⇒ إعادة نشر مع أرشفة).
+- في الكتالوج، علامة `stale` على سجل النشر (`published snapshot ≠ current product`) — بدل ترك `permalink` يبدو صحيحاً.
+
+---
+
+### 🟠 P8 — بوابتا اتصال غير متناسقتين بين المنشورات والمنتجات
+
+**الدليل**
+- مسار المنتجات يرفض اتصالاً بلا `authorizationVerifiedAt`:
+  `routes/product-publishing.ts:60-72` → `META_PERMISSIONS_UNVERIFIED`
+- محرك نشر المنشورات يعتبر القائمة الفارغة "غير معروفة" ولا يحجب:
+  `lib/meta-publishing.ts:120-145` (`if (!connection.authorizationVerifiedAt) return null;`)
+
+**الأثر:** مساحة ربطت Meta قبل تسجيل الصلاحيات تنشر المنشورات ولا تنشر المنتجات أبداً، برسالة "تحقق من صلاحيات…" بلا مخرج واضح. هذا يصنع تذكرة دعم يصعب تشخيصها.
+
+**الإصلاح المقترح:** مصدر حقيقة واحد (`metaAuthorizationStatus` أو `metaPublishPreflightIssue`) يستخدمه المساران؛ ورسالة واحدة مع زر "تحقق من الصلاحيات/أعد الربط" في التطبيق. إن كان القرار هو التشدد للمنتجات، فليكن التشدد في المحرك أيضاً.
+
+---
+
+### 🟡 P9 — أخطاء "يلزمها إجراء" تُصنَّف `failed`، و`action_required` لا تُعاد محاولتها أبداً
+
+**الدليل**
+- `lib/product-publishing-logic.ts:126-130` (regex): يشمل `INSTAGRAM_*`, `PRODUCT_*`, `META_ACCOUNT_NOT_CONNECTED`, `PUBLISH_RESULT_UNCERTAIN` — ولا يشمل `META_ACCESS_TOKEN_EXPIRED` ولا `META_PUBLISH_PERMISSION_MISSING:<scopes>` التي يولّدها المحرك (`meta-publishing.ts:120-145`).
+- مسار الإعادة يرشّح `status = "failed"` فقط: `routes/product-publishing.ts:318-330`. بعد إصلاح السبب لا يوجد مسار لتحريك `action_required` — التوثيق يقول "أعِد إرسال طلب جديد" (`docs/PRODUCT_PUBLICATION_RUNBOOK.md:441`)، لكن الوظائف القديمة تبقى في العدّاد `needsAction` إلى الأبد.
+
+**الإصلاح المقترح**
+- إضافة الكودين إلى `isProductPublicationActionRequired`.
+- السماح بإعادة محاولة `action_required` من نفس الـ endpoint بعد إعادة الفحص (أعد التحقق من الاتصال/الحقول قبل الترقية إلى `queued`)، أو تنظيف الوظائف `action_required` الأقدم من X يوماً إلى `failed` مع سبب `SUPERSEDED`.
+
+---
+
+### 🟡 P10 — لا تراجع تلقائي (backoff)، رغم أن المخطط مهيّأ له
+
+**الدليل:** `attempts` و`nextRunAt` موجودان (`schema/products.ts:570-576`)، لكن الطابور يختار `queued` فقط، و`attempts` يُعاد تصفيره يدوياً، و`nextRunAt` لا يُستخدم إلا عند الإنشاء/الإعادة اليدوية (`routes/product-publishing.ts:318-330`, `lib/product-publishing.ts:300-330`). المنشورات أيضاً لا تعيد المحاولة تلقائياً.
+
+**الأثر:** أي `META_GRAPH_NETWORK_FAILED` أو `429` عابر يتحول إلى عمل يدوي، وأحياناً يبقى أياماً لأن أحداً لا ينظر إلى الكتالوج.
+
+**الإصلاح المقترح:** في `processProductPublicationQueue`، عند فشل عابر (`META_GRAPH_NETWORK_FAILED*`, `META_HTTP_5xx`, `META_HTTP_429`) وبعد `attempts < 3` ⇒ `status = "queued"` مع `nextRunAt = now + 2^attempts × 30s`. هذا يستخدم الأعمدة الموجودة بلا ترحيل جديد.
+
+---
+
+### 🟡 P11 — وسائط إنستغرام: لا تحقق من الأبعاد/الصيغة قبل الطابور، و`createMediaJpeg` تحوّل فقط
+
+**الدليل**
+- `lib/whatsapp-media-storage.ts:196-202`: `.rotate().flatten().jpeg()` — بلا `resize` أو قص إلى نسبة مدعومة.
+- إنستغرام يقبل 4:5…1.91:1 لصور التغذية؛ صورة 9:16 (لقطة شاشة/ستوري) ستُرفض من Meta برسالة نسبة أبعاد، بعد أن تكون العملية في الطابور.
+- أنواع مقبولة عند الرفع وغير قابلة للنشر: `image/heic`, `image/heif`, `video/quicktime` (`lib/product-media-storage.ts:13-21`)، بينما النشر يرفضها لاحقاً (`INSTAGRAM_VIDEO_MP4_REQUIRED`, إلخ).
+- الحد 20MB للوسيط الواحد ونسبة/مدة الفيديو غير مفحوصة إطلاقاً.
+
+**الأثر:** فشل يظهر كـ `action_required` بعد الجدولة، والتاجر لا يفهم السبب ("إنستغرام رفض الوسائط") ولا يعرف الحل.
+
+**الإصلاح المقترح**
+- في `storeProductMedia`: حوّل HEIC/HEIF إلى JPEG (sharp مع libheif) أو ارفضها بوضوح، وحوّل MOV إلى MP4 إن أمكن أو ارفضه برسالة صريحة.
+- قبل الطابور (وفي `productPublicationBlockers`): احسب أبعاد الصورة وتحقق من النسبة/الحد الأدنى (320px)، وأضف سبب `PRODUCT_MEDIA_ASPECT_UNSUPPORTED`.
+- في `createMediaJpeg`: `resize({ width: 1440, height: 1440, fit: "inside", withoutEnlargement: true })` كحد أدنى لتقليل المفاجآت.
+
+---
+
+### 🟡 P12 — قص نص إنستغرام إلى 2200 حرف بصمت
+
+**الدليل**
+- `lib/meta-publishing.ts:621,631`: `caption: (post.body || post.title).trim().slice(0, 2200)`
+- التطبيق يحذّر فقط: `app/compose.tsx:615-621`، ولا يمنع الإرسال (`submit` لا يفحص الطول).
+- `post-readiness.ts` لا يحتوي أي فحص لطول النص (رغم أن `docs/HOW_IT_WORKS.md:245` يدّعي وجود `INSTAGRAM_CAPTION_LIMIT`).
+
+**الأثر:** منشور من واتساب/منتج طويل يُنشر مقصوصاً في منتصف جملة، والمصدر في التطبيق يظهر كاملاً ⇒ فرق بين ما يراه التاجر وما يراه الجمهور.
+
+**الإصلاح المقترح**
+- إضافة `"POST_TEXT_TOO_LONG_FOR_INSTAGRAM"` إلى `PostReadinessIssue` عند تجاوز 2200 **إن كانت إنستغرام ضمن القنوات**، ورسالة تقول الرقم الزائد بالضبط.
+- في المحرك: لا تقصّ صامتاً — إن تجاوز النص الحد وكانت القناة إنستغرام أعد `failed` برسالة، أو اقصر عند آخر جملة/سطر كامل مع `reason: "INSTAGRAM_CAPTION_TRUNCATED"` ليظهر في الواجهة.
+- تصحيح `docs/HOW_IT_WORKS.md` §9.3 ليطابق الكود.
+
+---
+
+### 🟡 P13 — `metadata` القادمة من العميل تُغذّي فحوصات الجاهزية وسلوك النشر
+
+**الدليل**
+- `routes/posts-write.ts:350-357`: دمج حرّ لـ `rawBody.metadata`.
+- `routes/posts-domain.ts:308-320`: الجاهزية تقرأ `metadata.sourceMediaComplete` و`sourceExpectedMediaCount` و`removedSourceMediaIds` — وكلها قابلة للكتابة من العميل.
+- `lib/meta-publishing.ts:800-820`: نص إنستغرام يُقرأ من `metadata.instagramBody` بينما الجاهزية تفحص `body`.
+
+**الأثر:** عميل بخطأ (أو نسخة قديمة) يمكن أن يتجاوز حارس "وسائط المصدر غير مكتملة" بكتابة `sourceMediaComplete: true`، أو ينشر نصاً مختلفاً عن المعاينة.
+
+**الإصلاح المقترح**
+- قائمة مفاتيح مسموحة من العميل في CREATE/PATCH (`aiGenerated*`, `instagramBody` مع تحقق أنه نص غير فارغ ومطابق للـ body إن لزم)، وأي مفتاح آخر يُهمَل.
+- أو أفضل: انقل مفاتيح الجاهزية إلى أعمدة مستقلة لا يكتبها العميل (أو بادئة `server:` تُميَّز في الخدمة).
+- على الأقل: في PATCH، اجعل `metadata.instagramBody` مشتقاً من `body` دائماً لباقي أنواع المصادر.
+
+---
+
+### 🟡 P14 — فشل "اعتمد الجاهزة" صامت تماماً
+
+**الدليل**
+- `components/content/ContentScreen.tsx:449-470`: `await onApprove(post, { silent: true }); if (!approved) break;`
+- و`onApprove` مع `silent` **لا يعرض خطأً**: `hooks/use-content-publishing-workflow.ts:134-146` يمنع الإشعار في الحالتين (نجاح وفشل).
+- النتيجة في الواجهة: الزر يعود إلى `اعتمد الجاهزة (N)` بلا أي تفسير (`ContentScreen.tsx:790-805`) — وإذا فشل الأول فلا شيء يحدث إطلاقاً.
+
+**الأثر:** زر يبدو معطلاً؛ التاجر يكرر الضغط، أو يظن أن المنشورات اعتمدت.
+
+**الإصلاح المقترح**
+```ts
+if (!approved) {
+  showAppNotice({ title: "توقف الاعتماد", message: `اعتُمد ${done} من ${targets.length}. ${سبب آخر خطأ}`, tone: "error" });
+  break;
+}
+```
+مع تمرير سبب الخطأ من `onApprove` (أعد `{ ok, error }` أو `throw` بعد التعامل مع الحالة الصامتة).
+
+---
+
+### 🟡 P15 — توثيق مهم يخالف الكود في نقاط حرجة
+
+| ما يقوله `docs/HOW_IT_WORKS.md` | الكود الفعلي |
+| --- | --- |
+| §9.3: فحص `INSTAGRAM_IMAGE_JPEG_REQUIRED` و`INSTAGRAM_CAPTION_LIMIT` في الجاهزية | `post-readiness.ts` فيه 4 أنواع فقط، ولا فحص JPEG/2200 |
+| §9.2: `PUT /api/posts/:id` | `router.patch("/posts/:id")` فقط (`posts-write.ts:183`) |
+| §9.3: "إنستغرام requires صورة (وإلا 422)" | الوسائط مطلوبة **لكل** القنوات (`post-readiness.ts:35`) |
+| §9.7: `POST /products/publish ... `/publish-jobs/retry`" | صحيح، لكن `retry` يعمل على `failed` فقط |
+
+**الأثر:** مطوّر/مراجع يعتمد على التوثيق يبني توقعات خاطئة (خصوصاً في اختبار قبول مع Meta).
+
+**الإصلاح:** تحديث §9.2–9.7 ليطابق الكود، أو إضافة الفحوصات الناقصة (المفضّل، انظر P12/P19).
+
+---
+
+### 🟡 P16 — سياسة أخطاء غير متسقة عند الإنشاء: تحويل صامت للحالة
+
+**الدليل:** `routes/posts-write.ts:108`
+```ts
+status: normalizeClientSettableStatus(data.status, "draft"),
+```
+`CreatePostBody` يسمح بـ `approved` و`published`، وكلاهما يُحوَّل صامتاً إلى `draft` (استجابة `201` بحالة مختلفة عمّا طُلب)، بينما نفس المسار يعيد `422` صريحاً للجدولة بلا موعد. التطبيق يعالجها يدوياً (`StudioContext` يحوّل `approved` → `review`).
+
+**ملاحظة مرتبطة (الاعتماد ليس بوابة إلزامية):** مسار النشر يقبل **أي** حالة ما عدا `publishing/published` (`routes/posts-publishing.ts:304-327`)، أي أن `POST /posts/:id/publish` ينشر مسودة أو منشوراً في `review` بلا اعتماد. الواجهة لا تعرض هذا الزر إلا لـ `approved/scheduled/failed` (`ContentPostList.tsx:264-269`)، فالفجوة نظرية اليوم لكنها تُبطل ضمانة "المراجعة قبل النشر" لأي عميل آخر (ويب/سكربت/نسخة أقدم).
+
+**الإصلاح:** `422 POST_NOT_APPROVED` عندما تكون الحالة `draft` أو `review`، أو توثيق الاستثناء صراحةً إن كان مقصوداً.
+
+**الإصلاح:** `422` برسالة واضحة ("لا يمكن إنشاء منشور بحالة معتمد/منشور؛ أرسله للمراجعة ثم اعتمده")، أو إزالة `approved/published` من مخطط الإنشاء (تغيير عقد — يستوجب إعادة توليد العملاء).
+
+---
+
+### 🔵 P17 — رفض الحصة لا يرسل إشعار `quota_exhausted`
+
+`sendPostQuotaError` (`routes/posts-domain.ts:40-50`) يعيد `403` بلغة عربية لكنه لا يستدعي `notifyQuotaExhausted` (المستخدَمة فقط لمقياس `aiGenerations` في `lib/subscriptions.ts:189`). التاجر الذي لم يفتح التطبيق لا يعرف أن الحصة انتهت. إصلاح: استدعاء الإشعار (مع `periodKey` لمنع التكرار، وهو موجود في الدالة).
+
+---
+
+### 🔵 P18 — حدود الخطط مكرّرة في SQL وفي TypeScript
+
+`supabase/migrations/...workspace_subscriptions.sql:88-93` ترمّز `10/100/500`، و`lib/plan-catalog.ts:28-40` يرمّز نفس الأرقام. أي تغيير في الكتالوج لا يغيّر الحكم الفعلي. إصلاح: جدول `mena_plan_limits` تقرأه الدالة، أو على الأقل اختبار يقرأ الاثنين ويقارن (ممكن في CI بدون قاعدة بيانات بقراءة ملف الترحيل نصياً — قبيح لكنه يحمي).
+
+---
+
+### 🔵 P19 — منشور نصي على فيسبوك مستحيل
+
+`post-readiness.ts:35` يرفض أي منشور بلا وسائط (لكل القنوات)، بينما المحرك يدعم منشور فيسبوك نصياً (`meta-publishing.ts:541`: `graphRequest(.../feed, { message, published: true })`)، والتوثيق يربط شرط الوسائط بإنستغرام. النتيجة: حالة استخدام مشروعة (إعلان نصي، اقتباس، سؤال) غير متاحة، وشاشة التحرير تكرّر نفس القيد (`compose.tsx:190-196`).
+
+**القرار المطلوب منك:** هل هذا قيد منتج مقصود (المنصّة "كتالوج بصري") أم سهو؟ إن كان سهواً فالإصلاح صغير: اجعل `POST_MEDIA_REQUIRED` مشروطاً بوجود `instagram` في القنوات.
+
+---
+
+### 🔵 P20 — تسريبات تخزين ونصوص واجهة مضللة
+
+- **وسائط يتيمة:** `compose.tsx` يرفع إلى `POST /social/products/media` قبل الحفظ؛ إهمال المسودة أو حذف المنشور لا يحذف الملف (لا يوجد GC؛ الحذف موجود فقط لإنهاء المساحة `lib/workspace-deletion.ts`). مع 20MB للفيديو هذا تراكم حقيقي. إصلاح: عامل دوري يحذف `product-media-*` غير المرتبطة بأي `products.mediaUrls`/`posts.mediaUrls` بعد 7 أيام.
+- **عنوان مضلل:** `ProductPublishModal` عنوانه «مراجعة **وجدولة** النشر» ولا توجد جدولة للمنتجات (`components/products/ProductPublishModal.tsx:143`).
+- **نص مضلل:** `statusInfo("approved", { autoPublish: true })` يقول «سيُنشر تلقائيًا **في موعده**» (`lib/content-utils.ts:47`) بينما النشر يحدث خلال ثوانٍ ولا موعد أصلاً (الجدولة حالة أخرى `scheduled`).
+- **`autoPublish` على المنشور:** يُكتب `true` عند الجدولة (`scheduled-posts.ts:44`) وعند الاعتماد الآلي، فيصبح الحقل بلا معنى موحّد (هو "من بدأ النشر" لا "إعداد التاجر"). إصلاح: إعادة تسميته `triggeredBy` أو تصفير `autoPublish` بعد النشر.
+
+---
+
+## 4. أولويات التنفيذ المقترحة
+
+| # | البند | الجهد | الأثر | متى |
+| --- | --- | --- | --- | --- |
+| 1 | P1 عتبة التعافي 10↔60 دقيقة (+ `unknown` بدل `failed`) | ½ يوم | يمنع نشراً مكرراً وإشعارات كاذبة | فوراً |
+| 2 | P4 نشر المعتمد على قنوات المنشور | ½ يوم + اختبار | يمنع نشراً لقناة لم تُختر | فوراً |
+| 3 | P5 سقف للاعتماد + ترتيب العمال + cron | 1 يوم | الجدولة والنشر يعملان فعلاً | فوراً |
+| 4 | P3 فحص الحصة + صف واحد للقناتين + استثناء الاستيراد | 1–2 يوم (+ترحيل) | يوقف فشلاً مربكاً وخصماً مزدوجاً | هذا الأسبوع |
+| 5 | P2 منع التكرار على الخادم + حفظ `requestKey` | 1 يوم | يمنع منشوراً مكرراً على الصفحة | هذا الأسبوع |
+| 6 | P12/P11 فحص الطول والنسبة قبل الطابور | 1–2 يوم | يقلّل `action_required` | هذا الأسبوع |
+| 7 | P14/P16/P20 نصوص وسلوك واجهة | ½ يوم | صدق الواجهة | هذا الأسبوع |
+| 8 | P6/P7 دلالة `verifiedAt` + قفل المنشور المنشور | 2–3 أيام | سلامة "حقائق" الطلبات والردود | الشهر القادم |
+| 9 | P9/P10 إعادة المحاولة والتصنيف | 1 يوم | تشغيل بلا تدخل | الشهر القادم |
+| 10 | P8/P13/P15/P17/P18/P19 توحيد وتنظيف | متنوّع | تقليل الانحراف | مستمر |
+
+---
+
+## 5. ما هو جيد ويستحق الحفاظ عليه (لا تكسره أثناء الإصلاح)
+
+1. **محرك نشر واحد** (`publishClaimedPost`) بثلاثة مداخل — أفضل قرار معماري في هذا المسار.
+2. **الحجز بـ compare-and-set / `FOR UPDATE SKIP LOCKED`** في كل الطوابير.
+3. **الرفض المتحفظ** للمحاولة غير المؤكدة (`decideUncertainFacebookRetry`, `verifyFacebookPost`) — يمنع التكرار على حساب السرعة، وهذا الاختيار الصحيح.
+4. **`publishResults` لكل قناة على حدة** مع `attemptedAt` — يجعل التعافي ممكناً ويجعل "نشر جزئي" حالة حقيقية لا خطأ.
+5. **رسائل عربية مُترجمة** في الخادم والتطبيق مع إبقاء الأكواد في السجلات (`publishFailureLabel`, `publishReasonLabel`).
+6. **سجل النشاط لكل محاولة** (`mena_post_activity_events`) — أساس أي دعم عملاء لاحق.
+7. **حدود مخطط api-zod** و`GET /posts/page` بمؤشر (cursor) بدل قائمة غير محدودة.
+
+---
+
+## 6. أسئلة قرار تحتاج جوابك (تغيّر شكل الإصلاح)
+
+1. **معنى وحدة الحصة:** منشور محرَّر أم عملية نشر على قناة؟ (P3)
+2. **هل منشور فيسبوك النصي مطلوب؟** (P19)
+3. **سياسة تعديل منشور منشور:** قفل كامل، أم سماح مع تحذير؟ (P7)
+4. **هل `verifiedAt` يجب أن تكون "اعتماد صريح بزر"؟** هذا يغيّر تدفق مراجعة المنتجات وواجهتها. (P6)
+5. **مكان تشغيل العمال في الإنتاج:** Vercel cron (خطة Pro) أم خدمة عامل دائمة؟ (P5)
+
+---
+
+## 7. ما لم أتحقق منه (شفافية)
+
+- لم أشغّل `pnpm lint / typecheck / build` ولا مجموعة الاختبارات الكاملة: لا `node_modules` في البيئة، وتثبيت المستودع (pnpm workspace + Expo + sharp) لا يتسع لدورة واحدة بأمان. شغّلت فقط الاختبارات النقية القابلة للتحميل (30/31).
+- سلوك Meta الفعلي (نِسب الأبعاد، حدود الفيديو، زمن معالجة الألبوم) مأخوذ من الوثائق وقيم المهلات في الكود لا من نداء حقيقي.
+- قدرة `sharp` على فك HEIC تعتمد على بناء `libheif` في صورة النشر — تحتاج تأكيداً على البيئة الفعلية.
+- استنتاج "لا cron على Vercel" مبني على `vercel.json` في المستودع؛ قد يكون المجدول مضبوطاً في لوحة Vercel خارج الكود.
