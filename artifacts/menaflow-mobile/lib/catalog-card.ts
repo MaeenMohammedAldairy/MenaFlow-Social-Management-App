@@ -209,24 +209,77 @@ export function publicationQuota(
  * text is a paragraph the merchant can cut. `ready` is returned when nothing in
  * this dialog can block it — the server still runs its own preflight.
  */
-export type ProductReviewIssue = "needs_media" | "text_too_long" | "ready";
+export type ProductReviewIssue =
+  | "needs_media"
+  | "missing_fields"
+  | "text_too_long"
+  | "ready";
 
+/**
+ * What stops one product, judged by the server's own blocker list rather than by
+ * the client's guess.
+ *
+ * The dialog used to test `mediaUrls.length === 0` and only when Instagram was
+ * selected. The queue, however, refuses any product missing `name`, `price`,
+ * `currency`, `availability` or `media` **on every channel**: a product with no
+ * photo and only a Facebook page was badged «جاهز» and then failed a second
+ * later with «بيانات المنتج ناقصة». The rules live in `productPublicationBlockers`
+ * on the server and reach the client as `publicationBlockers`, so this only reads
+ * them.
+ *
+ * The caption limit stays client-side and Instagram-only: it is a formatting rule
+ * the dialog can see, and Facebook accepts far more text.
+ */
 export function reviewProductIssue(
-  product: { mediaUrls: readonly string[] },
+  product: {
+    mediaUrls: readonly string[];
+    /** From the API: the fields whose absence stops publication. */
+    publicationBlockers: readonly string[];
+  },
   options: {
     instagramSelected: boolean;
     text: string;
     captionLimit?: number;
   },
 ): ProductReviewIssue {
-  if (options.instagramSelected && product.mediaUrls.length === 0) {
-    return "needs_media";
-  }
+  if (product.publicationBlockers.includes("media")) return "needs_media";
+  if (product.publicationBlockers.length > 0) return "missing_fields";
   const limit = options.captionLimit ?? INSTAGRAM_CAPTION_LIMIT;
   if (options.instagramSelected && options.text.trim().length > limit) {
     return "text_too_long";
   }
   return "ready";
+}
+
+/**
+ * The first product the queue would refuse for missing data, plus how many share
+ * its fate — the sentence a confirmation screen owes before the tap.
+ */
+export type PublicationBlockerNotice = {
+  name: string;
+  messages: string[];
+  others: number;
+};
+
+export function publicationBlockerNotice(
+  products: ReadonlyArray<{
+    name: string;
+    publicationBlocked: boolean;
+    publicationBlockerMessages?: readonly string[];
+  }>,
+): PublicationBlockerNotice | null {
+  const blocked = products.filter(
+    (product) =>
+      product.publicationBlocked ||
+      (product.publicationBlockerMessages?.length ?? 0) > 0,
+  );
+  const first = blocked[0];
+  if (!first) return null;
+  return {
+    name: first.name,
+    messages: [...(first.publicationBlockerMessages ?? [])],
+    others: blocked.length - 1,
+  };
 }
 
 /**

@@ -6,6 +6,7 @@ import {
   previousPublications,
   publicationProgress,
   publicationJobErrorLabel,
+  publicationBlockerNotice,
   publicationJobStatusLabel,
   publicationQuota,
   reviewProductIssue,
@@ -88,21 +89,71 @@ test("an unknown quota stays unknown instead of guessing", () => {
   );
 });
 
-test("one badge per product, media before length", () => {
+test("one badge per product, and the server's blockers come first", () => {
   const base = { instagramSelected: true, text: "نص قصير" };
-  assert.equal(reviewProductIssue({ mediaUrls: [] }, base), "needs_media");
   assert.equal(
-    reviewProductIssue({ mediaUrls: ["a"] }, { ...base, text: "ا".repeat(2201) }),
-    "text_too_long",
+    reviewProductIssue({ mediaUrls: [], publicationBlockers: ["media"] }, base),
+    "needs_media",
   );
-  assert.equal(reviewProductIssue({ mediaUrls: ["a"] }, base), "ready");
-  // Facebook takes the same text and does not need media, so nothing blocks it.
+  // A product with no photo is refused on Facebook too: this used to read «جاهز».
   assert.equal(
     reviewProductIssue(
-      { mediaUrls: [] },
+      { mediaUrls: [], publicationBlockers: ["media"] },
+      { ...base, instagramSelected: false },
+    ),
+    "needs_media",
+  );
+  // Missing price, currency or availability has its own badge.
+  assert.equal(
+    reviewProductIssue(
+      { mediaUrls: ["a"], publicationBlockers: ["price"] },
+      base,
+    ),
+    "missing_fields",
+  );
+  assert.equal(
+    reviewProductIssue(
+      { mediaUrls: ["a"], publicationBlockers: ["media", "price"] },
+      base,
+    ),
+    "needs_media",
+  );
+  assert.equal(
+    reviewProductIssue({ mediaUrls: ["a"], publicationBlockers: [] }, base),
+    "ready",
+  );
+  assert.equal(
+    reviewProductIssue(
+      { mediaUrls: ["a"], publicationBlockers: [] },
+      { ...base, text: "ا".repeat(2201) },
+    ),
+    "text_too_long",
+  );
+  // Facebook accepts the long text, so nothing blocks it there.
+  assert.equal(
+    reviewProductIssue(
+      { mediaUrls: ["a"], publicationBlockers: [] },
       { ...base, instagramSelected: false, text: "ا".repeat(2201) },
     ),
     "ready",
+  );
+});
+
+test("the blocked product is named with what it lacks, and its companions counted", () => {
+  assert.equal(publicationBlockerNotice([]), null);
+  assert.equal(
+    publicationBlockerNotice([
+      { name: "شاي", publicationBlocked: false, publicationBlockerMessages: [] },
+    ]),
+    null,
+  );
+  assert.deepEqual(
+    publicationBlockerNotice([
+      { name: "شاي", publicationBlocked: false, publicationBlockerMessages: [] },
+      { name: "بن", publicationBlocked: true, publicationBlockerMessages: ["السعر"] },
+      { name: "سكر", publicationBlocked: true, publicationBlockerMessages: ["السعر", "صورة أو فيديو واحد على الأقل"] },
+    ]),
+    { name: "بن", messages: ["السعر"], others: 1 },
   );
 });
 

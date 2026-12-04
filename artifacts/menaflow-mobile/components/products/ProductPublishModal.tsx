@@ -23,6 +23,7 @@ import { useColors } from "@/hooks/useColors";
 import {
   INSTAGRAM_CAPTION_LIMIT,
   previousPublications,
+  publicationBlockerNotice,
   publicationJobErrorLabel,
   publicationJobStatusLabel,
   publicationProgress,
@@ -299,9 +300,10 @@ export const ProductPublishModal = React.memo(function ProductPublishModal({
   const instagramSelected = targets.some(
     (account) => account.channel === "instagram",
   );
-  const mediaMissing =
-    instagramSelected &&
-    selectedProducts.some((product) => product.mediaUrls.length === 0);
+  // The queue refuses a product missing any of name, price, currency,
+  // availability or media — on Facebook as well as Instagram. The server says
+  // which fields and in what words; the dialog only repeats it before the tap.
+  const blockedNotice = publicationBlockerNotice(selectedProducts);
 
   const subscriptionQuery = useGetSubscription({
     query: {
@@ -326,8 +328,12 @@ export const ProductPublishModal = React.memo(function ProductPublishModal({
       ? "لم يعد هناك منتج محدد."
       : targets.length === 0
         ? "اختر حساباً واحداً على الأقل."
-        : mediaMissing
-          ? "إنستغرام يحتاج صورة أو فيديو لكل منتج محدد."
+        : blockedNotice
+          ? `«${blockedNotice.name}»: ${blockedNotice.messages.join(" · ") || "بيانات ناقصة"} — أكمل بيانات المنتج قبل النشر.${
+              blockedNotice.others > 0
+                ? ` و${formatArabicNumber(blockedNotice.others)} منتجات أخرى كذلك.`
+                : ""
+            }`
           : quotaBlocks && quota
             ? `الحصة لا تكفي: المتبقي ${formatArabicNumber(quota.remaining)} من ${formatArabicNumber(quota.limit)}، والمطلوب ${formatArabicNumber(quota.requested)}. قلّل المنتجات أو الحسابات، أو ارتقِ بالخطة.`
             : null;
@@ -456,10 +462,12 @@ export const ProductPublishModal = React.memo(function ProductPublishModal({
                 });
                 const issueLabel =
                   issue === "needs_media"
-                    ? "يحتاج صورة لإنستغرام"
-                    : issue === "text_too_long"
-                      ? "النص أطول من حد إنستغرام"
-                      : "جاهز";
+                    ? "يحتاج صورة أو فيديو"
+                    : issue === "missing_fields"
+                      ? `ناقص: ${product.publicationBlockerMessages.join(" · ") || "بيانات"}`
+                      : issue === "text_too_long"
+                        ? "النص أطول من حد إنستغرام"
+                        : "جاهز";
                 const previous = previousPublications(product, targets);
                 // Unknown availability is left out of the facts line: «بلا سعر ·
                 // غير محدد» says nothing the merchant can act on, and the badge

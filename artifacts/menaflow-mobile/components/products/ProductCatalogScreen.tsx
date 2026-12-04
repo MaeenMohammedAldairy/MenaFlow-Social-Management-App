@@ -772,6 +772,12 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
         .length,
     [selectedProducts, visibleProductIds],
   );
+  // Products the queue would refuse for missing data: worth saying on the bar,
+  // before the merchant opens a review that can only end in a refusal.
+  const blockedSelectedCount = useMemo(
+    () => selectedProducts.filter((product) => product.publicationBlocked).length,
+    [selectedProducts],
+  );
   const selectableVisibleProducts = useMemo(
     () =>
       visibleProducts.filter(
@@ -924,9 +930,6 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
       account.authorizationStatus === "ready" &&
       selectedTargetKeys.has(`${account.channel}:${account.accountId}`),
   );
-  const instagramMediaMissing =
-    selectedTargets.some(({ channel }) => channel === "instagram") &&
-    selectedProducts.some((product) => product.mediaUrls.length === 0);
   const toggleProductSelection = (productId: string) => {
     if (
       !selectedProductIds.has(productId) &&
@@ -1013,13 +1016,10 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
   const startProductPublication = async () => {
     if (selectedTargets.length === 0 || selectedProducts.length === 0) return;
     setPublishError("");
-    if (
-      selectedTargets.some(({ channel }) => channel === "instagram") &&
-      selectedProducts.some((product) => product.mediaUrls.length === 0)
-    ) {
-      // The dialog blocks this before the tap; saying it here too means the
-      // guard can never look like a dead button if the two ever disagree.
-      setPublishError("إنستغرام يحتاج صورة أو فيديو لكل منتج محدد.");
+    if (selectedProducts.some((product) => product.publicationBlocked)) {
+      // The dialog names the product and what it lacks; this guard only exists so
+      // the button can never be silently dead if the two ever disagree.
+      setPublishError("منتج محدد تنقصه بيانات مطلوبة للنشر. أكملها ثم أعد المحاولة.");
       return;
     }
     // Save every edited text before queueing: the queue reads the product row,
@@ -3022,7 +3022,14 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
             >
               {hiddenSelectedCount > 0
                 ? `منها ${formatArabicNumber(hiddenSelectedCount)} خارج نتائج البحث الحالية`
-                : "راجع المحتوى والحسابات قبل النشر"}
+                : blockedSelectedCount > 0
+                  ? `${arabicCountPhrase(blockedSelectedCount, {
+                      one: "منتج واحد",
+                      two: "منتجان",
+                      few: "منتجات",
+                      many: "منتجاً",
+                    })} بلا بيانات مطلوبة للنشر`
+                  : "راجع المحتوى والحسابات قبل النشر"}
             </Text>
           </View>
           <ActionButton
