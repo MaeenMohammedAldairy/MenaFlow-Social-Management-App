@@ -18,6 +18,7 @@ import {
   visionReviewSuggestions,
 } from "./whatsapp-vision-matching.ts";
 import {
+  distinctiveProductTokens,
   selectAutoAcceptableProductBundleSuggestions,
   WHATSAPP_BUNDLE_REASON,
 } from "./whatsapp-association-suggestions.ts";
@@ -334,6 +335,60 @@ test("a word two ads share is batch vocabulary, not evidence", () => {
     })],
   );
   assert.equal(decisions[0].decision, "orphan");
+});
+
+test("marketing adjectives سريع and راقي are not distinctive evidence", () => {
+  // A photo that only shares «سريع» and «راقي» with an ad must not become a
+  // false candidate for it: both words are generic praise, even when only
+  // that one ad uses them.
+  const decisions = matchWhatsAppImagesToTexts(
+    [{ id: "ad", text: "شاحن سريع راقي للسيارة", timestampMs: at(0) }],
+    [photo("p", 20, {
+      brand: null, model: null, visibleText: "سريع راقي", category: "",
+      colors: [], isLogoOnly: false, isProduct: true,
+    })],
+  );
+  assert.equal(decisions[0].decision, "orphan");
+  assert.equal(decisions[0].lexical, 0);
+  assert.deepEqual(decisions[0].matchedWords, []);
+  assert.equal(decisions[0].score, 0.5, "only the clock speaks for it");
+});
+
+test("marketing adjectives in one ad among two never create a false candidate", () => {
+  const decisions = matchWhatsAppImagesToTexts(
+    [
+      { id: "sonax", text: "منظف سريع راقي للسيارة", timestampMs: at(0) },
+      { id: "other", text: "خلاط كهربائي منزلي بسعة 2 لتر", timestampMs: at(180) },
+    ],
+    [photo("p", 200, {
+      brand: null, model: null, visibleText: "سريع راقي", category: "",
+      colors: [], isLogoOnly: false, isProduct: true,
+    })],
+  );
+  assert.equal(decisions[0].decision, "orphan");
+  assert.equal(decisions[0].textId, null, "an orphan is offered to nobody");
+});
+
+test("feminine and adverb forms of سريع and راقي are generic too", () => {
+  const tokens = distinctiveProductTokens("شاحن سريعة راقية سريعا راقيا سرعة");
+  assert.ok(!tokens.has("سريعه"));
+  assert.ok(!tokens.has("راقيه"));
+  assert.ok(!tokens.has("سريعا"));
+  assert.ok(!tokens.has("راقيا"));
+  assert.ok(!tokens.has("سرعه"));
+  assert.ok(tokens.has("شاحن"), "a real product word stays distinctive");
+});
+
+test("distinctive product words still match after the marketing tightening", () => {
+  const decisions = matchWhatsAppImagesToTexts(
+    [{ id: "ad", text: "كماشة تثبيت كباسة", timestampMs: at(0) }],
+    [photo("p", 20, {
+      brand: null, model: null, visibleText: "كماشه كباسه", category: "كماشه تثبيت",
+      colors: [], isLogoOnly: false, isProduct: true,
+    })],
+  );
+  assert.equal(decisions[0].decision, "auto");
+  assert.ok(decisions[0].lexical >= 2);
 });
 
 test("vision grouping needs no configuration, and two flags can still change it", () => {

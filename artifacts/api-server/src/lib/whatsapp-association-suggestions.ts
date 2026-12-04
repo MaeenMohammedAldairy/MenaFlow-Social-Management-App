@@ -323,6 +323,9 @@ export const BUNDLE_GENERIC_TOKENS = new Set([
   "افضل", "اروع", "اجمل", "روعه", "تحفه", "حكايه", "خيال", "مفاجاه",
   "تنزيلات", "عاجل", "لحق", "لحقوا", "احجز", "حجز", "مميز", "مميزه",
   "رائع", "رائعه", "فخم", "فخمه", "انيق", "انيقه", "ترند",
+  // Speed / elegance praise («سريع», «راقي») never identifies a product: a
+  // photo that only shares these with one ad must not become a false candidate.
+  "سريع", "سريعه", "سريعا", "سرعه", "راقي", "راقيه", "راقيا",
   "price", "color", "photo", "image", "available", "new", "product",
 ]);
 
