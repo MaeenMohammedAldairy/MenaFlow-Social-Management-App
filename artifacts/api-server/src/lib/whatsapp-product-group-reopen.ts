@@ -81,7 +81,12 @@ type ExtractionTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0]
 export async function reopenWhatsAppProductExtractionGroup(input: {
   workspaceId: string;
   messageIds: readonly string[];
-  reason: "association_accepted" | "bundle_grown" | "media_arrived" | "manual_reprocess";
+  reason:
+    | "association_accepted"
+    | "association_reverted"
+    | "bundle_grown"
+    | "media_arrived"
+    | "manual_reprocess";
   /** An explicit button press is idempotent while this group is already queued. */
   skipActive?: boolean;
 }, transaction?: ExtractionTransaction): Promise<GroupReopenResult> {

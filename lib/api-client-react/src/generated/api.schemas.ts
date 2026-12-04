@@ -492,6 +492,24 @@ export interface WhatsAppAssociationSuggestion {
 }
 
 /**
+ * A saved accepted pair that can be explicitly unlinked by the merchant
+ */
+export interface WhatsAppAcceptedContentAssociation {
+  firstMessageId: string;
+  secondMessageId: string;
+  /** @nullable */
+  firstText: string | null;
+  /** @nullable */
+  secondText: string | null;
+  firstHasMedia: boolean;
+  secondHasMedia: boolean;
+  /** @nullable */
+  firstTimestamp: string | null;
+  /** @nullable */
+  secondTimestamp: string | null;
+}
+
+/**
  * @nullable
  */
 export type WhatsAppMessageMediaGroupSource = typeof WhatsAppMessageMediaGroupSource[keyof typeof WhatsAppMessageMediaGroupSource] | null;
@@ -607,6 +625,8 @@ export interface WhatsAppMessage {
   linkedPostStatus?: string | null;
   media: WhatsAppMessageMedia[];
   associationSuggestions?: WhatsAppAssociationSuggestion[];
+  /** Saved accepted pairs relevant to this message's visible bundle */
+  acceptedContentAssociations?: WhatsAppAcceptedContentAssociation[];
 }
 
 export interface WhatsAppGroupMessagesResponse {
@@ -2052,6 +2072,20 @@ export interface WhatsAppContentAssociationDecision {
      * @nullable
      */
   contentBundleId: string | null;
+}
+
+export interface WhatsAppContentAssociationUndoInput {
+  /** @minLength 1 */
+  firstMessageId: string;
+  /** @minLength 1 */
+  secondMessageId: string;
+}
+
+export interface WhatsAppContentAssociationUndoResult {
+  /** True only when an accepted decision was changed to rejected. */
+  undone: boolean;
+  /** Whether the accepted-message component split as a result. */
+  groupMembershipChanged: boolean;
 }
 
 export type ProductMediaUploadResponseMedia = {

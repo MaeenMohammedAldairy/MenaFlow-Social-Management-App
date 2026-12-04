@@ -1,6 +1,7 @@
 import {
   deleteWhatsAppConnection,
   decideWhatsAppContentAssociation,
+  undoWhatsAppContentAssociation,
   deleteMetaConnectionForPlatform,
   markSocialAccountsSetupComplete,
   saveOnboardingProgress,
@@ -1992,6 +1993,50 @@ function SourcesContent({
     }
   };
 
+  const undoWhatsAppAssociation = async (
+    firstMessageId: string,
+    secondMessageId: string,
+  ) => {
+    const actionKey = `undo:${firstMessageId}:${secondMessageId}`;
+    const session = groupMessagesSessionRef.current;
+    const groupJid = activeGroupJid;
+    setAssociationDecisionPending(actionKey);
+    setAssociationError("");
+    try {
+      const result = await undoWhatsAppContentAssociation({
+        firstMessageId,
+        secondMessageId,
+      });
+      if (groupJid) void invalidateGroupMessagesCache(groupJid);
+      if (session !== groupMessagesSessionRef.current) return;
+      if (groupJid) {
+        await loadGroupMessages(groupJid, 1, {
+          replaceCached: true,
+          silent: true,
+        });
+      }
+      void queryClient.invalidateQueries({
+        queryKey: whatsappSyncStatusQueryKey,
+      });
+      showGroupMessagesFeedback(session, {
+        title: result.undone ? "تم إلغاء الربط" : "الفصل محفوظ مسبقًا",
+        message: result.groupMembershipChanged
+          ? "فُصلت المجموعة. ستُعاد معالجة الرسائل إذا سبق تحليلها أو كان الاستخراج التلقائي مفعّلًا."
+          : result.undone
+            ? "أُلغي هذا الرابط، لكن قد تبقى الرسائل ضمن الحزمة عبر روابط أخرى محفوظة."
+            : "هذا الزوج محفوظ بالفعل كرسالتين منفصلتين.",
+        tone: "success",
+      });
+    } catch (error) {
+      if (session !== groupMessagesSessionRef.current) return;
+      setAssociationError(
+        formatUserErrorMessage(error, "تعذّر إلغاء ارتباط الرسائل."),
+      );
+    } finally {
+      setAssociationDecisionPending(null);
+    }
+  };
+
   const openGroupMessages = async (
     groupJid: string,
     groupName: string,
@@ -2791,6 +2836,9 @@ function SourcesContent({
             candidateMessageId,
             decision,
           )
+        }
+        onUndoAssociation={(firstMessageId, secondMessageId) =>
+          void undoWhatsAppAssociation(firstMessageId, secondMessageId)
         }
         onRefresh={() => {
           if (!activeGroupJid) return;

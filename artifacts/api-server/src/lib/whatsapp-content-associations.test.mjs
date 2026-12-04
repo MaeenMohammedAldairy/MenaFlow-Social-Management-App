@@ -14,6 +14,7 @@ import {
   expandWhatsAppAlbumBundles,
   normalizeWhatsAppAssociationPair,
   whatsappAssociationPairKey,
+  whatsAppContentAssociationComponents,
 } from "./whatsapp-content-association-logic.ts";
 import {
   findWhatsAppAssociationSuggestions,
@@ -322,6 +323,28 @@ test("repeated webhook delivery cannot create duplicate relation pair identities
   assert.equal(first, replay);
 });
 
+
+test("removing an accepted edge partitions only disconnected components", () => {
+  const accepted = [
+    { leftMessageId: "a", rightMessageId: "b", decision: "accepted" },
+    { leftMessageId: "b", rightMessageId: "c", decision: "accepted" },
+    { leftMessageId: "c", rightMessageId: "d", decision: "accepted" },
+  ];
+  assert.deepEqual(
+    whatsAppContentAssociationComponents(["d", "c", "b", "a"], accepted),
+    [["a", "b", "c", "d"]],
+  );
+  const split = accepted.map((edge) =>
+    edge.leftMessageId === "b" && edge.rightMessageId === "c"
+      ? { ...edge, decision: "rejected" }
+      : edge,
+  );
+  assert.deepEqual(
+    whatsAppContentAssociationComponents(["d", "c", "b", "a"], split),
+    [["a", "b"], ["c", "d"]],
+  );
+  assert.deepEqual(whatsAppContentAssociationComponents([], accepted), []);
+});
 
 test("page grouping resolves accepted transitive components once and preserves the earliest bundle id", () => {
   const edges = [

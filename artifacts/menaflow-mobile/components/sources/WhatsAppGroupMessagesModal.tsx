@@ -87,6 +87,7 @@ interface WhatsAppGroupMessagesModalProps {
     candidateMessageId: string,
     decision: "accepted" | "rejected",
   ) => void;
+  onUndoAssociation: (firstMessageId: string, secondMessageId: string) => void;
   onRefresh: () => void;
   onLoadMore: () => void;
 }
@@ -142,6 +143,7 @@ export function WhatsAppGroupMessagesModal({
   onBatchAddToProductReview,
   onOpenLinkedProducts,
   onAssociationDecision,
+  onUndoAssociation,
   onRefresh,
   onLoadMore,
 }: WhatsAppGroupMessagesModalProps) {
@@ -906,6 +908,7 @@ export function WhatsAppGroupMessagesModal({
                 onOpenLinkedProducts={onOpenLinkedProducts}
                 associationDecisionPending={associationDecisionPending}
                 onAssociationDecision={onAssociationDecision}
+                onUndoAssociation={onUndoAssociation}
               />
             );
           }}

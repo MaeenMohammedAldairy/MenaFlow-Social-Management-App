@@ -8,6 +8,7 @@ import {
 } from "react-native";
 import * as Haptics from "expo-haptics";
 import { Image } from "expo-image";
+import { AppAlert } from "@/components/AppFeedback";
 import { CairoText as Text } from "@/components/CairoTypography";
 import { LucideIcon as Icon } from "@/components/LucideIcon";
 import { StatusPill } from "@/components/Ui";
@@ -57,7 +58,24 @@ type Props = {
     candidateMessageId: string,
     decision: "accepted" | "rejected",
   ) => void;
+  onUndoAssociation: (firstMessageId: string, secondMessageId: string) => void;
 };
+
+function describeAssociationEndpoint(
+  text: string | null,
+  hasMedia: boolean,
+  timestamp: string | null,
+): string {
+  const trimmed = text?.trim() ?? "";
+  const content = trimmed
+    ? `«${trimmed.slice(0, 100)}${trimmed.length > 100 ? "…" : ""}»`
+    : hasMedia
+      ? "صورة أو وسيط مرفق"
+      : "رسالة بلا نص";
+  const time =
+    formatArabicRelativeTime(timestamp) ?? formatArabicDateTime(timestamp);
+  return time ? `${content} · ${time}` : content;
+}
 
 export function WhatsAppMessageGroupCard({
   group,
@@ -71,6 +89,7 @@ export function WhatsAppMessageGroupCard({
   onOpenLinkedProducts,
   associationDecisionPending,
   onAssociationDecision,
+  onUndoAssociation,
 }: Props) {
   const colors = useColors();
   const [textExpanded, setTextExpanded] = useState(false);
@@ -1043,6 +1062,91 @@ export function WhatsAppMessageGroupCard({
         </View>
       ) : null}
 
+      {!selectionMode && group.acceptedContentAssociations.length > 0 ? (
+        <View
+          style={[
+            styles.savedAssociationsCard,
+            { backgroundColor: colors.secondary, borderColor: colors.border },
+          ]}
+        >
+          <View style={styles.associationHeader}>
+            <Icon name="link-2" size={15} color={colors.primary} />
+            <Text style={[styles.associationTitle, { color: colors.foreground }]}>
+              روابط محفوظة في هذه المجموعة
+            </Text>
+          </View>
+          {group.acceptedContentAssociations.map((association) => {
+            const actionKey = `undo:${association.firstMessageId}:${association.secondMessageId}`;
+            const pending = associationDecisionPending === actionKey;
+            const firstPreview = describeAssociationEndpoint(
+              association.firstText,
+              association.firstHasMedia,
+              association.firstTimestamp,
+            );
+            const secondPreview = describeAssociationEndpoint(
+              association.secondText,
+              association.secondHasMedia,
+              association.secondTimestamp,
+            );
+            return (
+              <View
+                key={`${association.firstMessageId}:${association.secondMessageId}`}
+                style={[styles.savedAssociationItem, { borderTopColor: colors.border }]}
+              >
+                <Text style={[styles.savedAssociationPreview, { color: colors.foreground }]}>
+                  ١ · {firstPreview}
+                </Text>
+                <Text style={[styles.savedAssociationPreview, { color: colors.foreground }]}>
+                  ٢ · {secondPreview}
+                </Text>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="إلغاء ربط الرسالتين المحفوظ"
+                  disabled={Boolean(associationDecisionPending)}
+                  onPress={() =>
+                    AppAlert.alert(
+                      "إلغاء هذا الارتباط؟",
+                      "سيُحفظ الفصل صراحةً حتى لا يعيد المطابق التلقائي الربط نفسه. وإذا انقسمت مجموعة سبق تحليلها، ستُعاد معالجتها وفق إعدادات الاستخراج.",
+                      [
+                        { text: "إبقاء الارتباط", style: "cancel" },
+                        {
+                          text: "إلغاء الربط",
+                          style: "destructive",
+                          onPress: () =>
+                            onUndoAssociation(
+                              association.firstMessageId,
+                              association.secondMessageId,
+                            ),
+                        },
+                      ],
+                    )
+                  }
+                  style={({ pressed }) => [
+                    styles.undoAssociationButton,
+                    {
+                      borderColor: colors.destructive,
+                      opacity: associationDecisionPending
+                        ? 0.55
+                        : pressed
+                          ? 0.82
+                          : 1,
+                    },
+                  ]}
+                >
+                  {pending ? (
+                    <ActivityIndicator size="small" color={colors.destructive} />
+                  ) : (
+                    <Text style={[styles.undoAssociationLabel, { color: colors.destructive }]}>
+                      إلغاء هذا الربط
+                    </Text>
+                  )}
+                </Pressable>
+              </View>
+            );
+          })}
+        </View>
+      ) : null}
+
       {/* Needs-Text / Quota-Paused Warning */}
       {quotaPaused ? (
         <Text style={[styles.hintText, { color: colors.warning }]}>
@@ -1476,6 +1580,35 @@ const styles = StyleSheet.create({
     borderRadius: 13,
     padding: 10,
     gap: 8,
+  },
+  savedAssociationsCard: {
+    borderWidth: 1,
+    borderRadius: 13,
+    padding: 10,
+    gap: 8,
+  },
+  savedAssociationItem: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingTop: 8,
+    gap: 7,
+  },
+  savedAssociationPreview: {
+    fontSize: 12,
+    lineHeight: 18,
+    textAlign: "right",
+  },
+  undoAssociationButton: {
+    alignSelf: "flex-start",
+    minHeight: 34,
+    borderWidth: 1,
+    borderRadius: 9,
+    paddingHorizontal: 10,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  undoAssociationLabel: {
+    fontSize: 12,
+    fontWeight: "800",
   },
   associationHeader: {
     flexDirection: "row",

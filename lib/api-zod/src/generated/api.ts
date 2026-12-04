@@ -2751,7 +2751,17 @@ export const ListWhatsAppGroupMessagesResponse = zod.object({
   "candidateMediaCount": zod.number().int().min(listWhatsAppGroupMessagesResponseMessagesItemAssociationSuggestionsItemCandidateMediaCountMin).describe('Number of stored candidate media items available for preview; pending and failed attachments are excluded.'),
   "reason": zod.enum(['WHATSAPP_REPLY_REFERENCE', 'WHATSAPP_ALBUM_REFERENCE', 'WHATSAPP_UNAMBIGUOUS_PRODUCT_ALBUM', 'WHATSAPP_PRODUCT_NAME_REFERENCE', 'WHATSAPP_PRODUCT_CONTINUATION', 'WHATSAPP_MEDIA_FOLLOWS_PRODUCT_ANCHOR', 'WHATSAPP_MEDIA_SEQUENCE_REQUIRES_REVIEW', 'WHATSAPP_PRODUCT_NAME_REQUIRES_REVIEW', 'WHATSAPP_REPLY_REFERENCE_REQUIRES_REVIEW', 'SAME_GROUP_SENDER_AND_TIME_ONLY_REQUIRES_REVIEW', 'WHATSAPP_VISION_MATCH_REQUIRES_REVIEW']),
   "decision": zod.union([zod.literal('accepted'),zod.literal('rejected'),zod.literal(null)]).nullable()
-}).describe('A proposed link between an inbound message and a content bundle')).optional()
+}).describe('A proposed link between an inbound message and a content bundle')).optional(),
+  "acceptedContentAssociations": zod.array(zod.object({
+  "firstMessageId": zod.string(),
+  "secondMessageId": zod.string(),
+  "firstText": zod.string().nullable(),
+  "secondText": zod.string().nullable(),
+  "firstHasMedia": zod.boolean(),
+  "secondHasMedia": zod.boolean(),
+  "firstTimestamp": zod.string().datetime({"offset":true}).nullable(),
+  "secondTimestamp": zod.string().datetime({"offset":true}).nullable()
+}).describe('A saved accepted pair that can be explicitly unlinked by the merchant')).optional().describe('Saved accepted pairs relevant to this message\'s visible bundle')
 }))
 })
 
@@ -3213,6 +3223,27 @@ export const DecideWhatsAppContentAssociationBody = zod.object({
 export const DecideWhatsAppContentAssociationResponse = zod.object({
   "decision": zod.enum(['accepted', 'rejected']),
   "contentBundleId": zod.string().nullable().describe('The bundle the pair was linked into. Null when rejected.')
+})
+
+
+/**
+ * Converts the accepted pair into a retained rejection instead of deleting its audit row, reassigns bundle ids if the accepted graph splits, and re-arms changed extraction groups when automatic extraction or prior work requires it. The explicit rejection prevents an automatic matcher from immediately restoring the same link.
+ * @summary Undo a saved WhatsApp content association
+ */
+export const undoWhatsAppContentAssociationBodyFirstMessageIdMin = 1;
+
+export const undoWhatsAppContentAssociationBodySecondMessageIdMin = 1;
+
+
+
+export const UndoWhatsAppContentAssociationBody = zod.object({
+  "firstMessageId": zod.string().min(undoWhatsAppContentAssociationBodyFirstMessageIdMin),
+  "secondMessageId": zod.string().min(undoWhatsAppContentAssociationBodySecondMessageIdMin)
+})
+
+export const UndoWhatsAppContentAssociationResponse = zod.object({
+  "undone": zod.boolean().describe('True only when an accepted decision was changed to rejected.'),
+  "groupMembershipChanged": zod.boolean().describe('Whether the accepted-message component split as a result.')
 })
 
 

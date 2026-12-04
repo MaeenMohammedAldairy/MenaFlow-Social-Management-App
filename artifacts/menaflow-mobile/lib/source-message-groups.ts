@@ -133,6 +133,7 @@ export type DisplayedWhatsAppMessageGroup = {
   messages: WhatsAppMessage[];
   media: Array<{ message: WhatsAppMessage; item: WhatsAppMessageMedia }>;
   associationSuggestions: DisplayedWhatsAppAssociationSuggestion[];
+  acceptedContentAssociations: NonNullable<WhatsAppMessage["acceptedContentAssociations"]>;
   mediaGroupId: string | null;
   contentBundleId: string | null;
   text: string;
@@ -527,6 +528,18 @@ export function groupWhatsAppMessages(
         );
       }
     }
+    const acceptedContentAssociations = new Map<
+      string,
+      NonNullable<WhatsAppMessage["acceptedContentAssociations"]>[number]
+    >();
+    for (const message of group.messages) {
+      for (const association of message.acceptedContentAssociations ?? []) {
+        const pair = [association.firstMessageId, association.secondMessageId]
+          .sort()
+          .join("\u0000");
+        acceptedContentAssociations.set(pair, association);
+      }
+    }
     const displayedSuggestions = [...suggestions.values()].flatMap((suggestion) => {
       const sourceIsDisplayed = groupMessageIds.has(suggestion.sourceMessageId);
       const candidateIsDisplayed = groupMessageIds.has(suggestion.candidateMessageId) ||
@@ -559,6 +572,7 @@ export function groupWhatsAppMessages(
     return {
       ...group,
       associationSuggestions: displayedSuggestions,
+      acceptedContentAssociations: [...acceptedContentAssociations.values()],
       mediaGroupId: group.messages.find((message) =>
         (message.mediaGroupSource === "protocol_association" ||
           message.mediaGroupSource === "provider_album_container") &&
