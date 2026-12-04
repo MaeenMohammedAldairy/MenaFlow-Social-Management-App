@@ -15,7 +15,6 @@ import { useColors } from "@/hooks/useColors";
 import { styles } from "@/components/products/product-catalog-styles";
 import { ProductMediaThumbnail } from "@/components/products/ProductCatalogTabs";
 import {
-  formatArabicCurrency,
   formatArabicDateTime,
   formatArabicNumber,
 } from "@/lib/formatting";
@@ -37,14 +36,31 @@ import {
   productComparisonValue,
 } from "@/lib/product-comparison";
 import {
-  extractionReviewDecision,
+  cardApprovalState,
   productReviewSummary,
 } from "@/lib/product-review-editor-price";
 import { productReviewFieldSource } from "@/lib/product-review-field-source";
 import {
   productExtractionFactLines,
-  productExtractionMediaNote,
+  productExtractionVariants,
+  productExtractionVisionLine,
 } from "@/lib/product-extraction-card-copy";
+
+/** What the merchant answered on the card, sent with the draft it creates. */
+export type ExtractionQuickAnswers = {
+  /** The sizes to create, when the advertisement lists several. */
+  variants?: string[];
+  currency?: string;
+  availability?: "in_stock" | "out_of_stock" | "preorder";
+};
+
+const AVAILABILITY_CHOICES: ReadonlyArray<
+  readonly [ExtractionQuickAnswers["availability"], string]
+> = [
+  ["in_stock", "متوفر"],
+  ["out_of_stock", "غير متوفر"],
+  ["preorder", "طلب مسبق"],
+];
 
 /** One Arabic label for a status wherever it appears in the review flow. */
 const extractionStatusLabels: Record<string, string> = {
@@ -443,7 +459,7 @@ export function ProductBulkApproveBar({
             : `${formatArabicNumber(count)} جاهزة للاعتماد`}
         </Text>
         <Text style={[styles.helper, { color: colors.mutedForeground }]}>
-          اسم وسعر موثّق وعملة وتوفر وصور مكتملة، وليست مكررة.
+          اسم وسعر موثّق وعملة وتوفر وصور مكتملة، وليست مكررة. تُحفظ كمسودات دون نشر.
         </Text>
       </View>
       <ActionButton
@@ -466,8 +482,10 @@ export function ProductReviewSummaryCard({ suggestion, expanded, selected, showS
   onToggleDetails: () => void;
 }) {
   const colors = useColors();
-  const { price, currency } = suggestion.extractedData;
-  const summary = productReviewSummary(suggestion, formatArabicCurrency(price, currency?.trim() || null));
+  const summary = productReviewSummary(
+    suggestion,
+    suggestion.extractedData.priceLabel ?? null,
+  );
   const allMedia = suggestion.sources.flatMap((source) => source.mediaPreviews);
   const uniqueMediaCount = new Set(allMedia.map((media) => media.id)).size;
   const thumbnail = suggestion.classification === "product"
@@ -534,6 +552,7 @@ export function ProductExtractionCard({
   onToggleSelected,
   onCollapse,
   onQuickApprove,
+  currencies = [],
   onCreateDraft,
   onSelectPriceOption,
   onDismiss,
@@ -548,7 +567,10 @@ export function ProductExtractionCard({
   selected: boolean;
   onToggleSelected?: () => void;
   onCollapse?: () => void;
-  onQuickApprove?: (publishAfter: boolean) => void;
+  /** Creates the draft, carrying whatever the merchant answered on the card. */
+  onQuickApprove?: (answers?: ExtractionQuickAnswers) => void;
+  /** The currencies the server can write a price in, for the currency question. */
+  currencies?: ReadonlyArray<{ code: string; label: string }>;
   onCreateDraft: () => void;
   onSelectPriceOption?: (price: string) => void;
   onDismiss: () => void;
@@ -563,6 +585,14 @@ export function ProductExtractionCard({
     suggestion.classification === "not_product",
   );
   const [factsExpanded, setFactsExpanded] = useState(false);
+  const [originalTextOpen, setOriginalTextOpen] = useState(false);
+  // The answers the merchant gives on this card. Nothing is pre-selected: a
+  // currency the country guessed is a question, not an answer.
+  const [answers, setAnswers] = useState<{
+    currency?: string;
+    availability?: string;
+    variant?: string;
+  }>({});
   const [expandedSourceIds, setExpandedSourceIds] = useState<Set<string>>(
     () => new Set(),
   );
@@ -574,10 +604,38 @@ export function ProductExtractionCard({
         : suggestion.extractedData.availability === "preorder"
           ? "طلب مسبق"
           : null;
-  const formattedPrice = formatArabicCurrency(
-    suggestion.extractedData.price,
-    suggestion.extractedData.currency,
+  // One price format, written by the server: the same string the catalog card
+  // and the published text show.
+  const formattedPrice = suggestion.extractedData.priceLabel ?? null;
+  const variants = productExtractionVariants(suggestion.extractedData);
+  const hasSizes = variants.length > 1;
+  // Why this row is waiting, in the server's words. A blocking reason is an
+  // answer only the merchant has; the rest is worth a look.
+  const reviewReasons = suggestion.reviewReasons ?? [];
+  const blockingReasons = reviewReasons.filter((reason) => reason.blocking);
+  const advisoryReasons = reviewReasons.filter((reason) => !reason.blocking);
+  const visionLine = productExtractionVisionLine(
+    suggestion.extractedData.vision_images,
   );
+  const approval = cardApprovalState(suggestion, answers);
+  const selectedVariant = variants.find(
+    (variant) => variant.label === answers.variant,
+  );
+  const canAskQuestions =
+    suggestion.classification === "product" &&
+    suggestion.status === "review" &&
+    (approval.needsVariant || approval.needsCurrency || approval.needsAvailability);
+  const originalName =
+    suggestion.extractedData.originalName &&
+    suggestion.extractedData.originalName !== suggestion.extractedData.name
+      ? suggestion.extractedData.originalName
+      : null;
+  const originalDescription =
+    suggestion.extractedData.originalDescription &&
+    suggestion.extractedData.originalDescription !==
+      suggestion.extractedData.description
+      ? suggestion.extractedData.originalDescription
+      : null;
   const fields: Array<
     [string, string, ProductExtractionReviewInputField | null]
   > = [
@@ -597,14 +655,9 @@ export function ProductExtractionCard({
       : suggestion.senderRole === "customer"
         ? "إشارة من عميل"
         : null;
-  const reviewDecision = suggestion.classification === "product" &&
-    (suggestion.status === "review" || suggestion.status === "possible_duplicate")
-    ? extractionReviewDecision(suggestion)
-    : null;
   const statusLabel = extractionStatusLabel(suggestion);
   const evidenceSpans = productExtractionEvidenceSpans(suggestion);
   const confidenceReasons = productExtractionConfidenceReasons(suggestion);
-  const mediaNote = productExtractionMediaNote(suggestion);
   const factLines = productExtractionFactLines(suggestion.extractedData);
   const visibleFactLines = factsExpanded ? factLines : factLines.slice(0, 4);
   const priceOptions = (
@@ -635,13 +688,6 @@ export function ProductExtractionCard({
     combinedMedia.length > 0 ? `${formatArabicNumber(combinedMedia.length)} صور` : null,
     suggestion.version > 1 ? `النسخة ${formatArabicNumber(suggestion.version)}` : null,
   ].filter(Boolean).join(" · ");
-  const conciseAlert =
-    reviewDecision ??
-    (suggestion.missingFieldMessages?.length
-      ? `يحتاج استكمال: ${suggestion.missingFieldMessages.join(" · ")}`
-      : null) ??
-    mediaNote;
-
   return (
     <Panel style={styles.extractionCard}>
       {/* Zone 1: Clean Header & Media First */}
@@ -701,6 +747,12 @@ export function ProductExtractionCard({
         ) : null}
       </View>
 
+      {visionLine ? (
+        <Text style={[styles.evidence, { color: colors.mutedForeground }]}>
+          {visionLine}
+        </Text>
+      ) : null}
+
       {combinedMedia.length > 0 ? (
         <ScrollView
           horizontal
@@ -731,17 +783,37 @@ export function ProductExtractionCard({
         </ScrollView>
       ) : null}
 
-      {conciseAlert ? (
+      {blockingReasons.length ? (
         <View
           style={[
             styles.calloutBanner,
             { backgroundColor: colors.accent, borderColor: colors.border },
           ]}
+          accessibilityLabel="ما يحتاج قرارك"
         >
           <Icon name="info" size={15} color={colors.warning} />
-          <Text style={[styles.compactBannerText, { color: colors.foreground }]}>
-            {conciseAlert}
-          </Text>
+          <View style={{ flex: 1, gap: 2 }}>
+            {blockingReasons.map((reason) => (
+              <Text
+                key={reason.code}
+                style={[styles.compactBannerText, { color: colors.foreground }]}
+              >
+                {reason.message}
+              </Text>
+            ))}
+          </View>
+        </View>
+      ) : null}
+      {advisoryReasons.length ? (
+        <View style={styles.confidenceReasons}>
+          {advisoryReasons.map((reason) => (
+            <Text
+              key={reason.code}
+              style={[styles.evidence, { color: colors.mutedForeground }]}
+            >
+              • {reason.message}
+            </Text>
+          ))}
         </View>
       ) : null}
 
@@ -758,11 +830,18 @@ export function ProductExtractionCard({
               السعر
             </Text>
             <Text style={[styles.cardSummaryValue, { color: colors.foreground }]}>
-              {formattedPrice
-                ? `${formattedPrice}${suggestion.extractedData.currency?.trim() ? "" : " (العملة غير محددة)"}`
-                : "غير مستخرج"}
+              {hasSizes
+                ? "لكل حجم سعره"
+                : formattedPrice
+                  ? `${formattedPrice}${suggestion.extractedData.currency?.trim() ? "" : " (العملة غير محددة)"}`
+                  : "غير مستخرج"}
             </Text>
           </View>
+          {originalName ? (
+            <Text style={[styles.evidence, { color: colors.mutedForeground }]}>
+              العنوان في الرسالة: {originalName}
+            </Text>
+          ) : null}
           {extractedAvailabilityLabel ? (
             <View style={styles.cardSummaryRow}>
               <Text style={[styles.cardSummaryLabel, { color: colors.mutedForeground }]}>
@@ -786,17 +865,185 @@ export function ProductExtractionCard({
           {suggestion.extractedData.description ? (
             <View style={styles.cardDescriptionBlock}>
               <Text
-                numberOfLines={4}
+                numberOfLines={originalTextOpen ? undefined : 4}
                 style={[styles.description, { color: colors.foreground }]}
               >
-                {suggestion.extractedData.description}
+                {originalTextOpen && originalDescription
+                  ? originalDescription
+                  : suggestion.extractedData.description}
               </Text>
+              {originalDescription ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityState={{ expanded: originalTextOpen }}
+                  hitSlop={8}
+                  onPress={() => setOriginalTextOpen((open) => !open)}
+                >
+                  <Text
+                    style={[styles.sourceMessageToggle, { color: colors.primary }]}
+                  >
+                    {originalTextOpen
+                      ? "عرض الوصف المختصر"
+                      : "عرض نص الإعلان الأصلي"}
+                  </Text>
+                </Pressable>
+              ) : null}
+            </View>
+          ) : null}
+        </View>
+      ) : null}
+
+      {canAskQuestions ? (
+        <View
+          style={[
+            styles.priceOptionsBox,
+            { backgroundColor: colors.accent, borderColor: colors.border },
+          ]}
+          accessibilityLabel="أسئلة قبل الحفظ"
+        >
+          <Text style={[styles.helper, { color: colors.warning, fontWeight: "700" }]}>
+            أكمل هذه البيانات قبل الحفظ:
+          </Text>
+          {approval.needsVariant ? (
+            <View style={{ gap: 6 }}>
+              <Text style={[styles.evidence, { color: colors.mutedForeground }]}>
+                الحجم — لكل حجم سعره
+              </Text>
+              <View style={styles.reviewToolsRow}>
+                {variants.map((variant) => {
+                  const selected = answers.variant === variant.label;
+                  return (
+                    <Pressable
+                      key={variant.label}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected }}
+                      accessibilityLabel={`الحجم ${variant.label} بسعر ${variant.priceLabel ?? variant.price}`}
+                      onPress={() =>
+                        setAnswers((current) => ({
+                          ...current,
+                          variant: selected ? undefined : variant.label,
+                        }))
+                      }
+                      style={[
+                        styles.reviewChoice,
+                        {
+                          backgroundColor: selected ? colors.primary : colors.secondary,
+                          borderColor: colors.controlBorder,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={{
+                          color: selected ? colors.primaryForeground : colors.foreground,
+                          fontSize: 12,
+                        }}
+                      >
+                        {variant.label} · {variant.priceLabel ?? variant.price}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+              {selectedVariant?.quote ? (
+                <Text style={[styles.evidence, { color: colors.mutedForeground }]}>
+                  «{selectedVariant.quote}»
+                </Text>
+              ) : null}
+            </View>
+          ) : null}
+          {approval.needsCurrency ? (
+            <View style={{ gap: 6 }}>
+              <Text style={[styles.evidence, { color: colors.mutedForeground }]}>
+                العملة
+              </Text>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={{ gap: 8 }}
+              >
+                {currencies.map((currency) => {
+                  const selected = answers.currency === currency.code;
+                  return (
+                    <Pressable
+                      key={currency.code}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected }}
+                      accessibilityLabel={`العملة ${currency.label}`}
+                      onPress={() =>
+                        setAnswers((current) => ({
+                          ...current,
+                          currency: selected ? undefined : currency.code,
+                        }))
+                      }
+                      style={[
+                        styles.reviewChoice,
+                        {
+                          backgroundColor: selected ? colors.primary : colors.secondary,
+                          borderColor: colors.controlBorder,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={{
+                          color: selected ? colors.primaryForeground : colors.foreground,
+                          fontSize: 12,
+                        }}
+                      >
+                        {currency.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+            </View>
+          ) : null}
+          {approval.needsAvailability ? (
+            <View style={{ gap: 6 }}>
+              <Text style={[styles.evidence, { color: colors.mutedForeground }]}>
+                التوفر
+              </Text>
+              <View style={styles.reviewToolsRow}>
+                {AVAILABILITY_CHOICES.map(([value, label]) => {
+                  const selected = answers.availability === value;
+                  return (
+                    <Pressable
+                      key={value}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected }}
+                      accessibilityLabel={`التوفر: ${label}`}
+                      onPress={() =>
+                        setAnswers((current) => ({
+                          ...current,
+                          availability: selected ? undefined : value,
+                        }))
+                      }
+                      style={[
+                        styles.reviewChoice,
+                        {
+                          backgroundColor: selected ? colors.primary : colors.secondary,
+                          borderColor: colors.controlBorder,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={{
+                          color: selected ? colors.primaryForeground : colors.foreground,
+                          fontSize: 12,
+                        }}
+                      >
+                        {label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
             </View>
           ) : null}
         </View>
       ) : null}
 
       {suggestion.classification === "product" &&
+      !hasSizes &&
       priceOptions &&
       priceOptions.length > 1 &&
       onSelectPriceOption &&
@@ -937,44 +1184,78 @@ export function ProductExtractionCard({
       {suggestion.classification === "product" &&
       (suggestion.status === "review" ||
         suggestion.status === "possible_duplicate") ? (
-        onQuickApprove ? (
+        onQuickApprove && approval.canApprove ? (
           <View style={styles.section}>
+            {/* A draft, not a published product: activation is a separate,
+                deliberate step and the label says what this tap does. */}
             <ActionButton
-              label="اعتماد سريع في الكتالوج"
+              label={
+                blockingReasons.length
+                  ? hasSizes
+                    ? "حفظ الحجم المختار كمسودة"
+                    : "حفظ كمسودة"
+                  : "اعتماد سريع كمسودة"
+              }
               icon="check"
               disabled={actionPending}
-              onPress={() => onQuickApprove(false)}
+              onPress={() =>
+                onQuickApprove({
+                  ...(hasSizes && answers.variant
+                    ? { variants: [answers.variant] }
+                    : {}),
+                  ...(answers.currency ? { currency: answers.currency } : {}),
+                  ...(answers.availability
+                    ? {
+                        availability:
+                          answers.availability as ExtractionQuickAnswers["availability"],
+                      }
+                    : {}),
+                })
+              }
             />
-            <View style={styles.secondaryActionsRow}>
+            {hasSizes ? (
               <ActionButton
-                label="اعتماد ونشر"
-                icon="send"
+                label={`حفظ كل الأحجام (${formatArabicNumber(variants.length)}) كمسودات`}
+                icon="check"
                 secondary
                 compact
-                disabled={actionPending}
-                onPress={() => onQuickApprove(true)}
+                disabled={actionPending || approval.unanswered}
+                onPress={() =>
+                  onQuickApprove({
+                    variants: variants.map((variant) => variant.label),
+                    ...(answers.currency ? { currency: answers.currency } : {}),
+                    ...(answers.availability
+                      ? {
+                          availability:
+                            answers.availability as ExtractionQuickAnswers["availability"],
+                        }
+                      : {}),
+                  })
+                }
               />
-              <ActionButton
-                label="تعديل كمسودة"
-                icon="edit-3"
-                secondary
-                compact
-                disabled={actionPending}
-                onPress={onCreateDraft}
-              />
-            </View>
+            ) : null}
+            <ActionButton
+              label="تعديل كمسودة"
+              icon="edit-3"
+              secondary
+              compact
+              disabled={actionPending}
+              onPress={onCreateDraft}
+            />
           </View>
         ) : (
           <ActionButton
             label={
               suggestion.status === "possible_duplicate"
                 ? "إنشاء مسودة لمنتج مختلف"
-                : suggestion.extractedData.name?.trim()
-                  ? suggestion.extractedData.price &&
-                    !suggestion.extractedData.currency?.trim()
-                    ? "مراجعة العملة وحفظ المسودة"
-                    : "حفظ كمسودة"
-                  : "إكمال بيانات المنتج"
+                : hasSizes
+                  ? "تعديل كمسودة"
+                  : suggestion.extractedData.name?.trim()
+                    ? suggestion.extractedData.price &&
+                      !suggestion.extractedData.currency?.trim()
+                      ? "مراجعة العملة وحفظ المسودة"
+                      : "حفظ كمسودة"
+                    : "إكمال بيانات المنتج"
             }
             icon="file-plus"
             secondary={suggestion.status === "possible_duplicate"}

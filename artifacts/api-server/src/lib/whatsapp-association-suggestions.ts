@@ -295,7 +295,7 @@ const AUTO_ACCEPTABLE_BUNDLE_REASONS = new Set<string>([
 // Category, colour, price, currency, spec, and boilerplate words cannot
 // identify a product. Only the distinctive remainder of a message can open or
 // join a named run.
-const BUNDLE_GENERIC_TOKENS = new Set([
+export const BUNDLE_GENERIC_TOKENS = new Set([
   "سعر", "اسعار", "ريال", "ريالات", "يمني", "يمنيه", "سعودي", "سعوديه",
   "اماراتي", "دولار", "دولارات", "درهم", "دينار", "جنيه", "ليره",
   "عمله", "قديمه", "جديده", "sar", "yer", "usd", "aed",
@@ -351,19 +351,108 @@ function canonicalBundleWord(token: string): string {
     .replace(/^[وب](?=\p{L}{3,})/u, "");
 }
 
-function bundleTokens(text: string): Set<string> {
-  const stopWords = new Set(["من", "في", "مع", "the", "and", "for", "على", "الى", "إلى"]);
-  return new Set(
-    normalizedBundleWords(text)
-      .filter((token) => token.length > 2 && !stopWords.has(token))
-      .map(canonicalBundleWord),
-  );
+const BUNDLE_STOP_WORDS = new Set(["من", "في", "مع", "the", "and", "for", "على", "الى", "إلى"]);
+
+/** Canonical words in the order they were written, duplicates included. */
+function canonicalWordList(text: string): string[] {
+  return normalizedBundleWords(text)
+    .filter((token) => token.length > 2 && !BUNDLE_STOP_WORDS.has(token))
+    .map(canonicalBundleWord);
 }
 
-function distinctiveProductTokens(text: string | null): Set<string> {
+function bundleTokens(text: string): Set<string> {
+  return new Set(canonicalWordList(text));
+}
+
+/**
+ * Canonical words of a text, in the order they were written: normalized,
+ * digits in Latin, definite article and و/ب/ل prefixes stripped. Callers that
+ * compare a message with something other than another message — the text
+ * printed on a photo, for instance — tokenize through here so both sides fold
+ * identically. Order is kept because a brand is two words that only mean
+ * something next to each other («Spin & Tone» inside «Relax & Spin Tone»).
+ */
+export function canonicalProductWords(text: string | null): string[] {
+  return canonicalWordList(text ?? "");
+}
+
+/** Distinctive words of a message: what may open or join a named product run. */
+export function distinctiveProductTokens(text: string | null): Set<string> {
   return new Set([...bundleTokens(text ?? "")].filter((token) =>
     !BUNDLE_GENERIC_TOKENS.has(token) && !/^\p{N}+$/u.test(token),
   ));
+}
+
+/**
+ * Function words: pronouns, auxiliaries, prepositions and adverbs that carry no
+ * product identity. They are deliberately NOT added to `BUNDLE_GENERIC_TOKENS`,
+ * because that set also decides what may anchor a run and what counts as a
+ * greeting; widening it would change how a short caption such as «متوفر اليوم»
+ * behaves. They are removed only when two product texts are compared, where a
+ * shared «تساعد» or «تحت» must not make two different products look alike.
+ *
+ * Entries are canonical forms (definite article and و/ب/ل prefixes stripped).
+ */
+export const BUNDLE_FUNCTION_WORDS = new Set([
+  "علي", "الي", "هذا", "هذه", "هاذا", "هاذه", "هذي", "ذلك", "تلك", "الذي", "التي", "الذين", "لاتي",
+  "يمكن", "يمكنك", "كل", "بعض", "حيث", "بعد", "قبل", "فوق", "تحت", "حول", "بين",
+  "او", "ام", "لكن", "بل", "قد", "كان", "كانت", "يكون", "تكون", "هو", "هي", "هم", "هن",
+  "ان", "انا", "نحن", "انت", "كم", "ما", "لا", "لم", "لن", "اذا", "لو", "مما",
+  "منها", "منه", "بها", "به", "لها", "له", "عليها", "عليه", "ايضا", "جدا", "فان", "وان",
+  "تاتي", "ياتي", "جاء", "جاءت", "تم", "تتم", "اليوم", "امس", "غدا", "شكل", "طريقه",
+  "فيديو", "فيديوهات", "يوم", "ايام", "حاجه", "شي", "شيء", "وقت", "مره", "مرات", "اكيد",
+]);
+
+/** A brand, model or code: Latin letters or digits inside a canonical token. */
+const IDENTITY_TOKEN_PATTERN = /[A-Za-z0-9]/;
+
+/**
+ * How alike two product texts must be, by distinctive-token overlap, before the
+ * second may join the first's run.
+ *
+ * Two different products share a handful of ordinary words («حرارة», «كهرباء»,
+ * «حجم»), and one shared word used to chain a whole batch of offers into a
+ * single run: every later photo was then suggested to the first product, and
+ * the strong text → album link could never fire because the run held more than
+ * one message. A run is one product, so two product texts now join only when
+ * they share a brand/model/code token or are lexically near-identical.
+ */
+export const SAME_PRODUCT_TEXT_SIMILARITY = 0.5;
+
+/** Distinctive tokens minus function words: what may equate two product texts. */
+export function productIdentityTokens(text: string | null): Set<string> {
+  return new Set([...distinctiveProductTokens(text)].filter((token) =>
+    !BUNDLE_FUNCTION_WORDS.has(token),
+  ));
+}
+
+function tokenOverlap(left: ReadonlySet<string>, right: ReadonlySet<string>): number {
+  if (left.size === 0 || right.size === 0) return 0;
+  let shared = 0;
+  for (const token of left) if (right.has(token)) shared += 1;
+  return shared / (left.size + right.size - shared);
+}
+
+/** A message that describes a product, as opposed to a price/colour continuation. */
+function isProductTextMessage(message: WhatsAppSuggestionMessage): boolean {
+  const text = messageText(message);
+  return Boolean(text) && !isContinuationText(text);
+}
+
+/**
+ * Whether a product text describes the same product as a run's anchor text.
+ * A shared brand/model/code is enough; otherwise the two texts must be lexically
+ * near-identical (the same offer split across two messages).
+ */
+function describesSameProduct(
+  identityTokens: ReadonlySet<string>,
+  run: ProductBundleRun,
+): boolean {
+  const sharedIdentity = [...identityTokens].some((token) =>
+    run.anchorIdentityTokens.has(token) && IDENTITY_TOKEN_PATTERN.test(token),
+  );
+  return sharedIdentity ||
+    tokenOverlap(identityTokens, run.anchorIdentityTokens) >= SAME_PRODUCT_TEXT_SIMILARITY;
 }
 
 const MODEL_FAMILY_ALIASES = new Map<string, string>([
@@ -519,6 +608,8 @@ type ProductBundleRun = {
   anchorId: string;
   memberIds: Set<string>;
   anchorTokens: Set<string>;
+  /** The anchor's identity tokens: what a second product text must match. */
+  anchorIdentityTokens: Set<string>;
   lastTime: number;
   lastSenderId: string | null;
   unlabelledMediaCount: number;
@@ -714,8 +805,10 @@ export function findWhatsAppProductBundleSuggestions(
     if (!Number.isFinite(time)) continue;
     const text = messageText(message);
     const tokens = distinctiveProductTokens(text);
+    const identityTokens = productIdentityTokens(text);
     const continuation = isContinuationText(text);
     const hasMedia = hasMessageMedia(message);
+    const productText = Boolean(text) && !continuation;
     const replyReference = message.replyToRemoteId
       ? byRemoteId.get(message.replyToRemoteId)?.flatMap((target) => {
           const run = runByMessage.get(target.id);
@@ -768,6 +861,15 @@ export function findWhatsAppProductBundleSuggestions(
           // Shared brands and families (e.g. "Samsung Galaxy") cannot override
           // explicit model-number disagreement (e.g. S25 versus A25).
           if (hasConflictingProductModels(messageText(anchor), text)) return false;
+          // Two product texts are one product only on a shared brand/model/code
+          // or near-identical wording. Ordinary shared words start a new run.
+          // A captioned photo is exempt: its caption is often a fragment of the
+          // offer it follows («الاصلي معا الإضاءة»), and it is media, not a
+          // second product description competing for the photos.
+          if (productText && !hasMedia && isProductTextMessage(anchor) &&
+            !describesSameProduct(identityTokens, run)) {
+            return false;
+          }
           return [...tokens].some((token) => run.anchorTokens.has(token)) ||
             // Out-of-order arrival: the photo/price came first, the name later.
             (run.anchorTokens.size === 0 && run.hasMedia && !run.greetingAnchor);
@@ -786,6 +888,7 @@ export function findWhatsAppProductBundleSuggestions(
           // suggestion on the product text and lock the run's tokens so later
           // distinct products cannot be swallowed into this photo's run.
           for (const token of tokens) matchedRun.anchorTokens.add(token);
+          for (const token of identityTokens) matchedRun.anchorIdentityTokens.add(token);
           matchedRun.anchorId = message.id;
           addSuggestion(message, anchor, WHATSAPP_BUNDLE_REASON.mediaAfterProduct);
           matchedRun.memberIds.add(message.id);
@@ -812,6 +915,7 @@ export function findWhatsAppProductBundleSuggestions(
         anchorId: message.id,
         memberIds: new Set([message.id]),
         anchorTokens: tokens,
+        anchorIdentityTokens: identityTokens,
         lastTime: time,
         lastSenderId: message.senderId,
         unlabelledMediaCount: hasMedia && !text?.trim() ? 1 : 0,
@@ -897,6 +1001,7 @@ export function findWhatsAppProductBundleSuggestions(
       anchorId: message.id,
       memberIds: new Set([message.id]),
       anchorTokens: new Set(),
+      anchorIdentityTokens: new Set(),
       lastTime: time,
       lastSenderId: message.senderId,
       unlabelledMediaCount: hasMedia && !text?.trim() ? 1 : 0,

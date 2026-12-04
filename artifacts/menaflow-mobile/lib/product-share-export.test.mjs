@@ -7,21 +7,29 @@ import {
   formatProductShareText,
 } from "./product-share-export.ts";
 
-test("formats a concise Arabic product card suitable for WhatsApp sharing", () => {
-  const text = formatProductShareText({
-    name: "عطر العود الملكي",
-    sku: "OUD-01",
-    price: "15000",
-    currency: "YER",
-    availability: "in_stock",
-    status: "active",
-    description: "ثبات يدوم 24 ساعة مع علبة فاخرة.",
-  });
-  assert.match(text, /^عطر العود الملكي\n/);
-  assert.match(text, /السعر: 15000 ريال يمني/);
-  assert.match(text, /التوفر: متوفر/);
-  assert.match(text, /الرمز: OUD-01/);
-  assert.match(text, /ثبات يدوم 24 ساعة/);
+test("sharing sends the server's published text, unchanged", () => {
+  // The text a post will carry. The app does not rewrite it, reformat the price
+  // or cut the description: what was shared used to differ from what was
+  // published, and a 360-character cut was applied without a word.
+  const publicationText = [
+    "عطر العود الملكي",
+    "ثبات يدوم 24 ساعة مع علبة فاخرة.",
+    "15,000 ريال يمني",
+    "متوفر",
+  ].join("\n");
+  assert.equal(
+    formatProductShareText({
+      name: "عطر العود الملكي",
+      sku: "OUD-01",
+      price: "15000",
+      currency: "YER",
+      availability: "in_stock",
+      status: "active",
+      description: "ثبات يدوم 24 ساعة مع علبة فاخرة.",
+      publicationText,
+    }),
+    publicationText,
+  );
 });
 
 test("escapes commas, quotes, newlines, and neutralizes CSV formula injection", () => {
@@ -40,6 +48,7 @@ test("builds UTF-8 BOM CSV for products and orders", () => {
       availability: "in_stock",
       status: "active",
       description: "مقاومة للماء",
+      publicationText: "ساعة ذكية\nمقاومة للماء\n120 ريال سعودي\nمتوفر",
       inventoryTracked: true,
       stockOnHand: 10,
       stockReserved: 2,

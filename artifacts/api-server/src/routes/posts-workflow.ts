@@ -6,9 +6,9 @@ import { requireOwnerId } from "../lib/owner-access";
 import { requireWorkspace, requestWorkspaceId } from "../lib/workspace-context";
 
 import { unconnectedMetaChannels } from "../lib/meta-channel-routing";
+import { normalizeChannels } from "../lib/post-channels";
 
 const router: IRouter = Router();
-import { normalizeChannels, publishApprovedPosts } from "./posts-domain";
 import { logger } from "../lib/logger.ts";
 
 router.get(
@@ -112,15 +112,14 @@ router.put(
           },
         })
         .returning();
-      const initialPublish =
-        enabled && !current?.autoPublishEnabled
-          ? await publishApprovedPosts(ownerId, workspaceId, channels)
-          : undefined;
+      // Turning the setting on does not publish anything here. The
+      // approved-posts worker picks up whatever is waiting in `approved`, so
+      // the save returns as soon as the setting is stored instead of holding
+      // the request open for one Meta round-trip per approved post.
       res.json({
         enabled: saved.autoPublishEnabled,
         channels: normalizeChannels(saved.autoPublishChannels),
         enabledAt: saved.enabledAt?.toISOString() ?? null,
-        ...(initialPublish ? { initialPublish } : {}),
       });
     } catch (error) {
       logger.error({ error }, "Error saving auto-publish settings");

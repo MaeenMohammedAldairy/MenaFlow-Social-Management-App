@@ -140,6 +140,8 @@ export type ProductInput = Omit<
   | "publicationBlocked"
   | "advisoryFields"
   | "publicationHistory"
+  | "priceLabel"
+  | "publicationText"
   | "createdAt"
   | "updatedAt"
   | "verifiedAt"
@@ -329,14 +331,22 @@ export async function analyzeWhatsAppProductMessages(
   );
 }
 
+/**
+ * Create the draft (or drafts) of a suggestion. `variants` names the sizes to
+ * create when the advertisement lists several with their own prices: the server
+ * writes one product per size, and the first one is returned here. Every product
+ * is a draft — this endpoint never activates or publishes anything.
+ */
 export async function createExtractionProductDraft(
   suggestionId: string,
   product?: ProductInput,
   overrideReason?: string,
+  variants?: readonly string[],
 ): Promise<CatalogProduct> {
   const created = await createProductExtractionDraft(suggestionId, {
     ...(product ? { product, useProvidedMedia: true } : {}),
     ...(overrideReason ? { overrideReason } : {}),
+    ...(variants?.length ? { variants: [...variants] } : {}),
   });
   return created.product;
 }

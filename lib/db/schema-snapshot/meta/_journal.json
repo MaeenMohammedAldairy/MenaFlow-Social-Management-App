@@ -134,6 +134,13 @@
       "when": 1796056525722,
       "tag": "0018_loving_risque",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1796345839275,
+      "tag": "0019_familiar_lionheart",
+      "breakpoints": true
     }
   ]
 }

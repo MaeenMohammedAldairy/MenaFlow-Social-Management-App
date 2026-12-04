@@ -6,6 +6,14 @@ export type ShareableProduct = {
   availability: "unknown" | "in_stock" | "out_of_stock" | "preorder";
   status: "draft" | "active" | "archived";
   description: string;
+  /**
+   * The text a post of this product will carry, composed by the server. The
+   * share action sends this exact text; it used to write its own — with its own
+   * price format, its own currency table and a description cut off at 360
+   * characters without saying so — so a shared card and a published post said
+   * different things about the same product.
+   */
+  publicationText: string;
   inventoryTracked?: boolean;
   stockOnHand?: number;
   stockReserved?: number;
@@ -54,30 +62,6 @@ const DELIVERY_STATUS_LABELS: Record<string, string> = {
   returned: "مرتجع",
 };
 
-const CURRENCY_LABELS: Record<string, string> = {
-  YER: "ريال يمني",
-  SAR: "ريال سعودي",
-  AED: "درهم إماراتي",
-  USD: "دولار أمريكي",
-  EUR: "يورو",
-  EGP: "جنيه مصري",
-  KWD: "دينار كويتي",
-  QAR: "ريال قطري",
-  BHD: "دينار بحريني",
-  OMR: "ريال عماني",
-  JOD: "دينار أردني",
-  IQD: "دينار عراقي",
-  MAD: "درهم مغربي",
-  TND: "دينار تونسي",
-  DZD: "دينار جزائري",
-  LYD: "دينار ليبي",
-  LBP: "ليرة لبنانية",
-  SYP: "ليرة سورية",
-  SDG: "جنيه سوداني",
-  MRU: "أوقية موريتانية",
-  GBP: "جنيه إسترليني",
-};
-
 /**
  * Escapes a single CSV cell per RFC-4180 and neutralizes spreadsheet formula
  * injection (cells starting with =, +, -, @, tab, or CR).
@@ -94,37 +78,9 @@ export function escapeCsvCell(raw: string | number | null | undefined): string {
   return value;
 }
 
+/** The text to share: the server's published text for the product, unchanged. */
 export function formatProductShareText(product: ShareableProduct): string {
-  const lines: string[] = [];
-  const name = product.name.trim() || "منتج";
-  lines.push(name);
-
-  if (product.price && product.price.trim()) {
-    const code = product.currency?.trim().toUpperCase() ?? "";
-    const currencyLabel = code ? (CURRENCY_LABELS[code] ?? code) : "";
-    lines.push(
-      currencyLabel
-        ? `السعر: ${product.price.trim()} ${currencyLabel}`
-        : `السعر: ${product.price.trim()}`,
-    );
-  }
-
-  if (product.availability !== "unknown") {
-    lines.push(`التوفر: ${AVAILABILITY_LABELS[product.availability]}`);
-  }
-
-  if (product.sku?.trim()) {
-    lines.push(`الرمز: ${product.sku.trim()}`);
-  }
-
-  const description = product.description.trim();
-  if (description) {
-    lines.push(
-      description.length > 360 ? `${description.slice(0, 357)}…` : description,
-    );
-  }
-
-  return lines.join("\n");
+  return product.publicationText;
 }
 
 export function buildProductsCsv(products: ShareableProduct[]): string {

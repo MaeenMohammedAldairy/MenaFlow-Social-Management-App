@@ -30,6 +30,12 @@
  * it came from a setting rather than from the message.
  */
 
+import {
+  collapseArabicLetterRuns,
+  foldArabicLetters,
+  stripArabicDiacritics,
+} from "./arabic-text.ts";
+
 /** ISO 3166-1 alpha-2 → ISO 4217. Markets this product serves, plus the majors. */
 const COUNTRY_CURRENCY: Record<string, string> = {
   YE: "YER",
@@ -108,14 +114,17 @@ const CURRENCY_WORD_CODES: Array<[RegExp, string[]]> = [
   [currencyWord("يورو"), ["EUR"]],
 ];
 
-/** Same normalization the strict resolver uses, so both see one spelling. */
+/**
+ * Same normalization the strict resolver uses, so both see one spelling.
+ *
+ * A held-down key is a spelling variant too: the price parser has always read
+ * «رياال» as a rial, while this resolver did not, so one ad could have a
+ * currency token and no currency at the same time.
+ */
 function normalizeCurrencyText(value: string): string {
-  return value
-    .normalize("NFKC")
-    .replace(/[\u064B-\u065F\u0670]/g, "")
-    .replace(/[أإآ]/g, "ا")
-    .replace(/ة/g, "ه")
-    .toLocaleLowerCase();
+  return collapseArabicLetterRuns(
+    stripArabicDiacritics(foldArabicLetters(value.normalize("NFKC"))),
+  );
 }
 
 /**

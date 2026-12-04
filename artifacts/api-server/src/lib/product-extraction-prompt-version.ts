@@ -21,4 +21,6 @@
 // v4 supplies the message identity for each image in attachment order.
 // v5 adds WhatsApp markdown/emoji-resilient grounding, ISO-4217 currency instruction,
 // decorative-vs-product vision guidance, multi-price options, and album-wide visual grouping.
-export const PRODUCT_EXTRACTION_PROMPT_VERSION = "v5";
+// v6 asks for a display name built from the literal title, a cleaned description
+// beside the literal offer text, and per-size variants with their own prices.
+export const PRODUCT_EXTRACTION_PROMPT_VERSION = "v6";

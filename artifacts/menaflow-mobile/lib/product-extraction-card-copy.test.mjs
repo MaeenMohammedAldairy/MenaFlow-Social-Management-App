@@ -1,5 +1,5 @@
 /**
- * The three derivations the extraction review card makes from what the run *did*.
+ * The derivations the extraction review card makes from what the run *did*.
  *
  * Each one exists because the alternative was a card that said something false:
  * silence about the photos made a text-only reading look complete, a green
@@ -12,36 +12,51 @@ import test from "node:test";
 
 import {
   productExtractionFactLines,
-  productExtractionMediaNote,
   productExtractionReprocessNotice,
+  productExtractionVariants,
+  productExtractionVisionLine,
 } from "./product-extraction-card-copy.ts";
 
-test("a photo the reading could not use is said out loud", () => {
-  for (const state of ["partial", "lost", "pending"]) {
-    assert.equal(
-      productExtractionMediaNote({
-        mediaState: state,
-        mediaStateMessage: "وصلت بعض صور المجموعة بعد أن قرأ النموذج النص.",
-      }),
-      "وصلت بعض صور المجموعة بعد أن قرأ النموذج النص.",
-      `media_state=${state} has to reach the card`,
-    );
-  }
-  // Nothing went wrong in these two, so a warning about photos would be a lie
-  // about a message that never had any.
-  for (const state of ["included", "not_applicable"]) {
-    assert.equal(
-      productExtractionMediaNote({
-        mediaState: state,
-        mediaStateMessage: "وصلت بعض الصور متأخرة.",
-      }),
-      null,
-    );
-  }
-  // A state without its sentence is a contract gap. The card stays quiet rather
-  // than inventing a line about the wrong problem.
-  assert.equal(productExtractionMediaNote({ mediaState: "lost" }), null);
-  assert.equal(productExtractionMediaNote({}), null);
+test("the card says how many of the photos were read", () => {
+  assert.equal(
+    productExtractionVisionLine({ sent: 4, stored: 4, used: 4 }),
+    "قُرئت 4 من 4 صور مع النص.",
+  );
+  assert.equal(
+    productExtractionVisionLine({ sent: 1, stored: 1, used: 1 }),
+    "قُرئت الصورة مع النص.",
+  );
+  // Fewer read than stored: a size or a number may be on a photo nobody opened.
+  assert.equal(
+    productExtractionVisionLine({ sent: 6, stored: 6, used: 4 }),
+    "قُرئت 4 من 6 صورة — قد تنقص معلومة مكتوبة في الباقي.",
+  );
+  // A photo that never reached storage was never there to be read; the server's
+  // reason for it says so, and this line stays out of it.
+  assert.equal(productExtractionVisionLine({ sent: 3, stored: 0, used: 0 }), null);
+  assert.equal(productExtractionVisionLine({}), null);
+  assert.equal(productExtractionVisionLine(null), null);
+});
+
+test("the sizes of an advertisement are listed with their own prices", () => {
+  assert.deepEqual(
+    productExtractionVariants({
+      variants: [
+        { label: "6 فتحات", price: "9000", priceLabel: "9,000 ريال يمني", quote: "ابو 6 خانات ب 9000 رياال" },
+        { label: "8 فتحات", price: "10500", priceLabel: "10,500 ريال يمني" },
+        { label: "6 فتحات", price: "9500" },
+        { label: "", price: "1" },
+        { price: "2" },
+        null,
+      ],
+    }),
+    [
+      { label: "6 فتحات", price: "9000", priceLabel: "9,000 ريال يمني", quote: "ابو 6 خانات ب 9000 رياال" },
+      { label: "8 فتحات", price: "10500", priceLabel: "10,500 ريال يمني", quote: null },
+    ],
+  );
+  assert.deepEqual(productExtractionVariants({}), []);
+  assert.deepEqual(productExtractionVariants(null), []);
 });
 
 test("the notice after a reprocess says what was actually armed", () => {

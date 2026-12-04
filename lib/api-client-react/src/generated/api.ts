@@ -82,6 +82,7 @@ import type {
   PlansResponse,
   PostDeleteResult,
   PostItem,
+  PostPublishFailure,
   PostPublishResponse,
   PostReportSummary,
   ProductCandidateListResponse,
@@ -2402,7 +2403,7 @@ export const getCreateProductExtractionDraftUrl = (suggestionId: string,) => {
 }
 
 /**
- * Without a body the extracted data is used as-is. A `product` body creates a draft from merchant-supplied values, which is also the way to resolve a possible duplicate or to keep a message the model classified as not-a-product.
+ * Without a body the extracted data is used as-is. A `product` body creates a draft from merchant-supplied values, which is also the way to resolve a possible duplicate or to keep a message the model classified as not-a-product. An advertisement that lists sizes with their own prices is several products: `variants` names the sizes to create and one draft is written per size. Every draft is a draft — the server never activates or verifies a product from this endpoint.
  * @summary Turn a suggestion into a product draft
  */
 export const createProductExtractionDraft = async (suggestionId: string,
@@ -2456,7 +2457,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type CreateProductExtractionDraftMutationVariables = {suggestionId: string;data?: BodyType<CreateProductDraftInput>}
 
     /**
- * Without a body the extracted data is used as-is. A `product` body creates a draft from merchant-supplied values, which is also the way to resolve a possible duplicate or to keep a message the model classified as not-a-product.
+ * Without a body the extracted data is used as-is. A `product` body creates a draft from merchant-supplied values, which is also the way to resolve a possible duplicate or to keep a message the model classified as not-a-product. An advertisement that lists sizes with their own prices is several products: `variants` names the sizes to create and one draft is written per size. Every draft is a draft — the server never activates or verifies a product from this endpoint.
  * @summary Turn a suggestion into a product draft
  */
 export const useCreateProductExtractionDraft = <TError = ErrorType<ApiError>,
@@ -3378,7 +3379,7 @@ export const getUpdatePostUrl = (id: string,) => {
 }
 
 /**
- * Owner-only. Only the properties present are changed. Content edits (title, body, channels, mediaUrls, metadata) are refused with 409 while the post is being published. Moving a post to "approved" runs the readiness check, and "scheduled" (or a non-null scheduledAt) requires a future instant.
+ * Owner-only. Only the properties present are changed. Content edits (title, body, channels, mediaUrls, metadata) are refused with 409 while the post is being published. Moving a post to "approved" runs the readiness check and returns as soon as the approval is recorded — auto-publish, where the workspace enables it, is done by a background worker. "scheduled" (or a non-null scheduledAt) requires a future instant.
  * @summary Update a post
  */
 export const updatePost = async (id: string,
@@ -3432,7 +3433,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type UpdatePostMutationVariables = {id: string;data: BodyType<UpdatePostInput>}
 
     /**
- * Owner-only. Only the properties present are changed. Content edits (title, body, channels, mediaUrls, metadata) are refused with 409 while the post is being published. Moving a post to "approved" runs the readiness check, and "scheduled" (or a non-null scheduledAt) requires a future instant.
+ * Owner-only. Only the properties present are changed. Content edits (title, body, channels, mediaUrls, metadata) are refused with 409 while the post is being published. Moving a post to "approved" runs the readiness check and returns as soon as the approval is recorded — auto-publish, where the workspace enables it, is done by a background worker. "scheduled" (or a non-null scheduledAt) requires a future instant.
  * @summary Update a post
  */
 export const useUpdatePost = <TError = ErrorType<ApiError>,
@@ -3455,6 +3456,7 @@ export const getDeletePostUrl = (id: string,) => {
 }
 
 /**
+ * Owner-only. Refused with 409 while the post is being published: the publish engine records each channel result and its activity events against the post, and deleting it mid-publish would lose that record while the post may already be live on the channel.
  * @summary Delete a post
  */
 export const deletePost = async (id: string, options?: Parameters<typeof customFetch>[1]): Promise<PostDeleteResult> => {
@@ -3506,7 +3508,10 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type DeletePostMutationError = ErrorType<ApiError>
     export type DeletePostMutationVariables = {id: string}
 
-    /** @summary Delete a post */
+    /**
+ * Owner-only. Refused with 409 while the post is being published: the publish engine records each channel result and its activity events against the post, and deleting it mid-publish would lose that record while the post may already be live on the channel.
+ * @summary Delete a post
+ */
 export const useDeletePost = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deletePost>>, TError,DeletePostMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
  ): UseMutationResult<
@@ -7465,7 +7470,7 @@ export const getUpdateAutoPublishSettingsUrl = () => {
 }
 
 /**
- * Turning it on publishes the posts already sitting in `approved` as well, and reports how that went in `initialPublish` — otherwise the merchant would enable the setting and watch nothing happen.
+ * Turning it on also publishes the posts already sitting in `approved`, otherwise the merchant would enable the setting and watch nothing happen. That publishing runs in a background worker, not in this request: the response is the setting as saved, and the outcome reaches the app on the post-change stream.
  * @summary Turn automatic publishing on or off, and choose the channels
  */
 export const updateAutoPublishSettings = async (autoPublishSettingsInput: AutoPublishSettingsInput, options?: Parameters<typeof customFetch>[1]): Promise<AutoPublishSettings> => {
@@ -7518,7 +7523,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type UpdateAutoPublishSettingsMutationVariables = {data: BodyType<AutoPublishSettingsInput>}
 
     /**
- * Turning it on publishes the posts already sitting in `approved` as well, and reports how that went in `initialPublish` — otherwise the merchant would enable the setting and watch nothing happen.
+ * Turning it on also publishes the posts already sitting in `approved`, otherwise the merchant would enable the setting and watch nothing happen. That publishing runs in a background worker, not in this request: the response is the setting as saved, and the outcome reaches the app on the post-change stream.
  * @summary Turn automatic publishing on or off, and choose the channels
  */
 export const useUpdateAutoPublishSettings = <TError = ErrorType<ApiError>,
@@ -7541,7 +7546,7 @@ export const getPublishPostUrl = (id: string,) => {
 }
 
 /**
- * Claims the post, publishes to each channel in turn and records every outcome as it lands, so a failure part-way leaves a post with one channel live and the result saying which. The response is `400` when any channel failed, but still carries `results` and `post` — read them, do not show a generic error over a half-successful publish.
+ * Claims the post, publishes to each channel in turn and records every outcome as it lands, so a failure part-way leaves a post with one channel live and the result saying which. The attempt finishing is `200` even when a channel failed: `success` is true only when every channel the post carries is published, and `results` says what each one did — read them, do not show a generic error over a half-successful publish. `400` is for a request that never got that far, or an attempt that broke before a channel answered.
  * @summary Publish a post to Facebook and Instagram
  */
 export const publishPost = async (id: string,
@@ -7562,7 +7567,7 @@ export const publishPost = async (id: string,
 
 export const getPublishPostMutationKey = () => ['publishPost'] as const;
 
-export const getPublishPostMutationOptions = <TError = ErrorType<PostPublishResponse | ApiError>,
+export const getPublishPostMutationOptions = <TError = ErrorType<PostPublishFailure | ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof publishPost>>, TError,PublishPostMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
 ): UseMutationOptions<Awaited<ReturnType<typeof publishPost>>, TError,PublishPostMutationVariables, TContext> => {
 
@@ -7591,14 +7596,14 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     export type PublishPostMutationResult = NonNullable<Awaited<ReturnType<typeof publishPost>>>
     export type PublishPostMutationBody = BodyType<PublishPostInput>
-    export type PublishPostMutationError = ErrorType<PostPublishResponse | ApiError>
+    export type PublishPostMutationError = ErrorType<PostPublishFailure | ApiError>
     export type PublishPostMutationVariables = {id: string;data: BodyType<PublishPostInput>}
 
     /**
- * Claims the post, publishes to each channel in turn and records every outcome as it lands, so a failure part-way leaves a post with one channel live and the result saying which. The response is `400` when any channel failed, but still carries `results` and `post` — read them, do not show a generic error over a half-successful publish.
+ * Claims the post, publishes to each channel in turn and records every outcome as it lands, so a failure part-way leaves a post with one channel live and the result saying which. The attempt finishing is `200` even when a channel failed: `success` is true only when every channel the post carries is published, and `results` says what each one did — read them, do not show a generic error over a half-successful publish. `400` is for a request that never got that far, or an attempt that broke before a channel answered.
  * @summary Publish a post to Facebook and Instagram
  */
-export const usePublishPost = <TError = ErrorType<PostPublishResponse | ApiError>,
+export const usePublishPost = <TError = ErrorType<PostPublishFailure | ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof publishPost>>, TError,PublishPostMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
  ): UseMutationResult<
         Awaited<ReturnType<typeof publishPost>>,

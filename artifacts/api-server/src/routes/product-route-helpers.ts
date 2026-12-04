@@ -9,6 +9,8 @@ import {
 } from "../lib/public-media-url.ts";
 
 import { productMediaInfo } from "../lib/product-utils.ts";
+import { formatProductPrice } from "../lib/product-price-format.ts";
+import { composeProductPostBody } from "../lib/product-publishing-logic.ts";
 import {
   missingProductFieldMessages,
   missingProductFields,
@@ -157,5 +159,19 @@ export async function catalogProductResponse(
     publicationBlocked: publicationBlockers.length > 0,
     /** Worth completing, but not enforced. */
     advisoryFields: productAdvisoryFields(fields),
+    /** The price as a merchant reads it: «9,000 ريال يمني». */
+    priceLabel: formatProductPrice(product.price, product.currency),
+    /**
+     * The text a post of this product will carry, composed by the server. The
+     * publish dialog and the share action show this instead of composing their
+     * own, so what the merchant previews is what gets published.
+     */
+    publicationText: composeProductPostBody({
+      name: product.name,
+      description: product.description,
+      price: product.price,
+      currency: product.currency,
+      availability: product.availability,
+    }),
   };
 }

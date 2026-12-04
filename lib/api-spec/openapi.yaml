@@ -1082,7 +1082,10 @@ paths:
         Without a body the extracted data is used as-is. A `product` body creates
         a draft from merchant-supplied values, which is also the way to resolve a
         possible duplicate or to keep a message the model classified as
-        not-a-product.
+        not-a-product. An advertisement that lists sizes with their own prices is
+        several products: `variants` names the sizes to create and one draft is
+        written per size. Every draft is a draft — the server never activates or
+        verifies a product from this endpoint.
       parameters:
         - $ref: "#/components/parameters/ProductSuggestionId"
       requestBody:
@@ -1120,13 +1123,18 @@ paths:
           description: >-
             The suggestion is not in a state a draft can be created from (already a
             draft, or already decided), or a `product` was sent for a possible
-            duplicate without the `overrideReason` that has to justify it.
+            duplicate without the `overrideReason` that has to justify it, or the
+            advertisement lists several sizes and the request named none. The last
+            case answers with `code: VARIANT_REQUIRED` and a `variants` array of
+            `{label, price}` to choose from.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiError"
         "422":
-          description: No product name could be extracted
+          description: >-
+            No product name could be extracted, a price has no currency, or a
+            named size is not one the advertisement lists.
           content:
             application/json:
               schema:
@@ -1593,8 +1601,10 @@ paths:
         Owner-only. Only the properties present are changed. Content edits
         (title, body, channels, mediaUrls, metadata) are refused with 409 while
         the post is being published. Moving a post to "approved" runs the
-        readiness check, and "scheduled" (or a non-null scheduledAt) requires a
-        future instant.
+        readiness check and returns as soon as the approval is recorded —
+        auto-publish, where the workspace enables it, is done by a background
+        worker. "scheduled" (or a non-null scheduledAt) requires a future
+        instant.
       parameters:
         - name: id
           in: path
@@ -1650,6 +1660,11 @@ paths:
       security:
         - bearerAuth: []
       summary: Delete a post
+      description: >-
+        Owner-only. Refused with 409 while the post is being published: the
+        publish engine records each channel result and its activity events
+        against the post, and deleting it mid-publish would lose that record
+        while the post may already be live on the channel.
       parameters:
         - name: id
           in: path
@@ -1665,6 +1680,12 @@ paths:
                 $ref: "#/components/schemas/PostDeleteResult"
         "404":
           description: Post not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: The post is being published
           content:
             application/json:
               schema:
@@ -3850,9 +3871,11 @@ paths:
         - bearerAuth: []
       summary: Turn automatic publishing on or off, and choose the channels
       description: >-
-        Turning it on publishes the posts already sitting in `approved` as well,
-        and reports how that went in `initialPublish` — otherwise the merchant
-        would enable the setting and watch nothing happen.
+        Turning it on also publishes the posts already sitting in `approved`,
+        otherwise the merchant would enable the setting and watch nothing
+        happen. That publishing runs in a background worker, not in this
+        request: the response is the setting as saved, and the outcome reaches
+        the app on the post-change stream.
       requestBody:
         required: true
         content:
@@ -3861,7 +3884,7 @@ paths:
               $ref: "#/components/schemas/AutoPublishSettingsInput"
       responses:
         "200":
-          description: The settings as saved, plus the result of publishing the backlog
+          description: The settings as saved
           content:
             application/json:
               schema:
@@ -3895,9 +3918,12 @@ paths:
       description: >-
         Claims the post, publishes to each channel in turn and records every
         outcome as it lands, so a failure part-way leaves a post with one channel
-        live and the result saying which. The response is `400` when any channel
-        failed, but still carries `results` and `post` — read them, do not show a
-        generic error over a half-successful publish.
+        live and the result saying which. The attempt finishing is `200` even
+        when a channel failed: `success` is true only when every channel the post
+        carries is published, and `results` says what each one did — read them,
+        do not show a generic error over a half-successful publish. `400` is for
+        a request that never got that far, or an attempt that broke before a
+        channel answered.
       parameters:
         - name: id
           in: path
@@ -3912,19 +3938,21 @@ paths:
               $ref: "#/components/schemas/PublishPostInput"
       responses:
         "200":
-          description: Every requested channel published
+          description: >-
+            The attempt finished; `success` and `results` say what each channel
+            did, and `post` is the post as recorded
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/PostPublishResponse"
         "400":
           description: >-
-            Invalid body, id or channel; or a channel failed — `results` says
-            which, and `post` is the post as recorded
+            Invalid body, id or channel; or the attempt itself failed — `error`
+            says why and `results` holds whatever was recorded before it did
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/PostPublishResponse"
+                $ref: "#/components/schemas/PostPublishFailure"
         "401":
           description: Authentication required
           content:
@@ -3938,7 +3966,10 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
         "409":
-          description: Another publish attempt for this post is already running
+          description: >-
+            Another publish attempt for this post is already running, a
+            requested channel is already published, or the post changed while
+            the platforms were answering
           content:
             application/json:
               schema:
@@ -4093,6 +4124,19 @@ components:
           type: string
         requestId:
           type: string
+        variants:
+          type: array
+          description: >-
+            Present with `code: VARIANT_REQUIRED`: the sizes to choose from when
+            an advertisement lists several with their own prices.
+          items:
+            type: object
+            required: [label, price]
+            properties:
+              label:
+                type: string
+              price:
+                type: string
       required: [error]
     OrderStatus:
       type: string
@@ -4824,6 +4868,8 @@ components:
         - publicationBlockerMessages
         - publicationBlocked
         - advisoryFields
+        - priceLabel
+        - publicationText
       properties:
         id:
           type: string
@@ -4932,6 +4978,20 @@ components:
           description: Worth completing, but not enforced
           items:
             $ref: "#/components/schemas/ProductFieldKey"
+        priceLabel:
+          type: [string, "null"]
+          description: >-
+            The price as a merchant reads it, e.g. `9,000 ريال يمني`. Written by
+            the server so every screen formats the same price the same way. Null
+            when there is no price; a price without a currency is still shown as
+            a number.
+        publicationText:
+          type: string
+          description: >-
+            The exact text a post of this product will carry, composed by the
+            server: the name, the description, the price and the availability,
+            each said once. The publish dialog and the share action show this
+            instead of composing their own copy.
         publicationHistory:
           type: array
           description: >-
@@ -5193,19 +5253,6 @@ components:
         enabledAt:
           type: [string, "null"]
           format: date-time
-        initialPublish:
-          type: object
-          description: >-
-            Present only on the save that turned the setting on: what happened to
-            the posts already waiting in `approved`.
-          required: [processed, published, failed]
-          properties:
-            processed:
-              type: integer
-            published:
-              type: integer
-            failed:
-              type: integer
     AutoPublishChannels:
       type: array
       items:
@@ -5743,6 +5790,19 @@ components:
             $ref: "#/components/schemas/ChannelPublishResult"
         post:
           $ref: "#/components/schemas/PostItem"
+    PostPublishFailure:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+        results:
+          type: object
+          description: >-
+            What had been recorded when the attempt broke; absent when nothing
+            was sent.
+          additionalProperties:
+            $ref: "#/components/schemas/ChannelPublishResult"
     PublishPostInput:
       type: object
       required: [channels]
@@ -6502,6 +6562,85 @@ components:
         availability:
           type: [string, "null"]
           enum: [in_stock, out_of_stock, preorder]
+        originalName:
+          type: [string, "null"]
+          description: >-
+            The literal title the merchant wrote, kept whenever `name` is a
+            different, shorter display name built only from words of that title.
+        originalDescription:
+          type: [string, "null"]
+          description: >-
+            The literal advertisement text, kept whenever `description` is a
+            cleaned version of it: the sentences the merchant wrote, without the
+            price lines, phone numbers and opening flourishes.
+        variants:
+          type: array
+          description: >-
+            Present only when the advertisement lists several sizes with their
+            own prices. Each size is a product of its own, so `price` is null and
+            `priceStatus` is `ambiguous`; a client asks which size to create.
+          items:
+            $ref: "#/components/schemas/ExtractedProductVariant"
+        currencyDerivedFromCountry:
+          type: boolean
+          description: >-
+            True when the currency word alone did not identify the currency and
+            the workspace's country settled it (`ريال` in a Yemeni store is YER).
+            The merchant is asked to confirm it before one-tap approval.
+    ExtractedProductVariant:
+      type: object
+      required: [label, price]
+      properties:
+        label:
+          type: string
+          description: The size as the merchant wrote it, e.g. `6 فتحات`.
+        price:
+          type: string
+          description: The price the message states for this size, as a decimal string.
+        rawPriceText:
+          type: [string, "null"]
+          description: The merchant's own words for the number.
+        quote:
+          type: [string, "null"]
+          description: The merchant's sentence for this size and price, when it could be quoted.
+        priceLabel:
+          type: [string, "null"]
+          description: >-
+            The size's price as a merchant reads it, e.g. `9,000 ريال يمني`,
+            written by the server. Null when the currency is still unknown.
+    ProductReviewReason:
+      type: object
+      description: One reason a suggestion is waiting for the merchant, in their language.
+      required: [code, message, field, blocking]
+      properties:
+        code:
+          type: string
+          enum:
+            - possible_duplicate
+            - missing_name
+            - missing_price
+            - price_unquoted
+            - price_ambiguous
+            - choose_variant
+            - missing_currency
+            - currency_from_country
+            - missing_availability
+            - media_unreadable
+            - media_partial
+            - media_pending
+            - media_lost
+            - missing_description
+            - customer_sender
+            - generated_sku
+        message:
+          type: string
+          description: The sentence to show, written by the server.
+        field:
+          type: [string, "null"]
+          description: Which answer the reason asks for, or null when there is nothing to fill.
+        blocking:
+          type: boolean
+          description: True while a draft cannot be created with one tap until this is answered.
     InventoryMovement:
       type: object
       required: [id, type, stockDelta, reservedDelta, reason, createdAt]
@@ -7039,6 +7178,50 @@ components:
               type: boolean
             sender_role:
               type: string
+            originalName:
+              type: [string, "null"]
+              description: The literal title, kept whenever `name` is a different, shorter display name.
+            originalDescription:
+              type: [string, "null"]
+              description: The literal advertisement text, kept whenever `description` is a cleaned version of it.
+            variants:
+              type: array
+              items:
+                $ref: "#/components/schemas/ExtractedProductVariant"
+            currencyDerivedFromCountry:
+              type: boolean
+            priceLabel:
+              type: [string, "null"]
+              description: >-
+                The extracted price as a merchant reads it, e.g.
+                `9,000 ريال يمني`, written by the server. Null when there is no
+                price; a price without a currency is still shown as a number.
+            vision_images:
+              type: object
+              description: >-
+                What happened to the group's photos, as counts: `sent` arrived
+                with the messages, `stored` reached storage, `used` were read by
+                the model, `folded` were represented by a sampled sibling,
+                `pending` are still downloading.
+              properties:
+                sent:
+                  type: integer
+                stored:
+                  type: integer
+                used:
+                  type: integer
+                folded:
+                  type: integer
+                pending:
+                  type: integer
+            createdProductIds:
+              type: array
+              description: >-
+                Every product created from this suggestion, in creation order.
+                `productId` is the first of them; one size is one product.
+              items:
+                type: string
+                format: uuid
           additionalProperties: true
         evidence:
           type: object
@@ -7060,6 +7243,24 @@ components:
           type: array
           items:
             type: string
+        reviewReasons:
+          type: array
+          description: >-
+            Every reason this suggestion is waiting for the merchant, most urgent
+            first, computed by the server. A client shows these sentences instead
+            of writing its own summary.
+          items:
+            $ref: "#/components/schemas/ProductReviewReason"
+        canQuickApprove:
+          type: boolean
+          description: >-
+            Whether one tap may create the draft. False while any blocking reason
+            is unanswered, and always false for a row that is not in review.
+        canBulkApprove:
+          type: boolean
+          description: >-
+            Whether the bulk action may take this row: quick-approvable, with at
+            least one source photo or video to attach, and no size to choose.
         aiModel:
           type: string
           description: >-
@@ -7248,7 +7449,26 @@ components:
           type: string
           nullable: true
           description: Workspace country as an ISO 3166-1 alpha-2 code, or null when none is configured; used to explain country-derived currency suggestions.
-      required: [suggestions, pendingJobs, suggestionCounts, pagination, workspaceCountry]
+        currencies:
+          type: array
+          description: >-
+            The currencies a product price can be written in, with the Arabic
+            name the server uses for each. A review card asks the merchant to
+            pick one of these when the message named no currency or the
+            workspace's country only guessed it.
+          items:
+            $ref: "#/components/schemas/CurrencyOption"
+      required: [suggestions, pendingJobs, suggestionCounts, pagination, workspaceCountry, currencies]
+    CurrencyOption:
+      type: object
+      required: [code, label]
+      properties:
+        code:
+          type: string
+          description: ISO 4217 code.
+        label:
+          type: string
+          description: The currency's name in Arabic, as the server writes it after a price.
     ExtractWhatsAppProductsInput:
       type: object
       properties:
@@ -7333,6 +7553,20 @@ components:
             is sent: it is the merchant's stated reason for creating a product
             that looks like one he already has. Without it the server refuses
             rather than silently adding a duplicate.
+        variants:
+          type: array
+          description: >-
+            The sizes to create, by label, when the advertisement lists several
+            with their own prices. One product is created per label, in one
+            transaction: each takes the price the message states for it and gets
+            the size written into its name. Without this list a suggestion that
+            has several sizes is refused with `409 VARIANT_REQUIRED` and the
+            sizes to choose from, unless a `product` is sent. A `product` sent
+            alongside this list supplies the other fields; its price is replaced
+            by each size's own.
+          maxItems: 20
+          items:
+            type: string
       additionalProperties: false
     ProductInput:
       type: object
@@ -7375,7 +7609,14 @@ components:
       properties:
         product:
           $ref: "#/components/schemas/CatalogProduct"
-      required: [product]
+        products:
+          type: array
+          description: >-
+            Every product this request created, in creation order. `product` is
+            the first of them, so a client that creates one size can read either.
+          items:
+            $ref: "#/components/schemas/CatalogProduct"
+      required: [product, products]
     ProductExtractionDismissResponse:
       type: object
       properties:

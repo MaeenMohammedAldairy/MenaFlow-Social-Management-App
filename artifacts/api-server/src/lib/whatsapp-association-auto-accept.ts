@@ -35,6 +35,7 @@ import {
   toWhatsAppSuggestionMessage,
 } from "./whatsapp-association-context.ts";
 import { EMPTY_WHATSAPP_ASSOCIATION_MEDIA_SUMMARY } from "./whatsapp-association-media-summary.ts";
+import { visionGroupingMode } from "./whatsapp-image-fingerprint.ts";
 import { logger } from "./logger.ts";
 
 /**
@@ -117,6 +118,12 @@ export async function autoAcceptWhatsAppAssociationsForWorkspace(
     accepted: 0,
     linked: [],
   };
+  // Content first, then time. What a photo says about itself outranks what
+  // the clock says about it, and a link written here is already a fact when
+  // the proximity rules look at the same messages. On by default; the budget
+  // is for the whole workspace pass, not for one group.
+  const visionMode = visionGroupingMode();
+  const visionBudget = { remainingCalls: 0 };
   for (const selection of selections) {
     const groupId = selection.groupId;
     if (!groupId) continue;
@@ -161,6 +168,33 @@ export async function autoAcceptWhatsAppAssociationsForWorkspace(
       )).filter((peer) => !windowIds.has(peer.id));
       const messages = [...windowMessages, ...peerMessages];
       if (messages.length < 2) continue;
+      if (visionMode !== "off") {
+        try {
+          // Loaded on demand: with grouping switched off the vision pass and
+          // the storage, model and association modules it pulls in are never
+          // part of the worker's graph.
+          const {
+            runWhatsAppVisionGroupingForGroup,
+            WHATSAPP_VISION_GROUPING_MAX_CALLS_PER_PASS,
+          } = await import("./whatsapp-vision-grouping.ts");
+          if (visionBudget.remainingCalls <= 0) {
+            visionBudget.remainingCalls = WHATSAPP_VISION_GROUPING_MAX_CALLS_PER_PASS;
+          }
+          await runWhatsAppVisionGroupingForGroup({
+            workspaceId,
+            instanceName: selection.instanceName,
+            groupId,
+            messages,
+            mode: visionMode,
+            budget: visionBudget,
+          });
+        } catch (error) {
+          logger.warn(
+            { error, workspaceId, groupId },
+            "WHATSAPP_VISION_GROUPING_PASS_FAILED",
+          );
+        }
+      }
       const accepted = await autoAcceptWhatsAppSuggestions({
         workspaceId,
         instanceName: selection.instanceName,

@@ -1,3 +1,12 @@
+import {
+  foldArabicLetters,
+  stripArabicDiacritics,
+  stripEmoji,
+  stripFormattingMarkers,
+} from "./arabic-text.ts";
+import { formatProductPrice } from "./product-price-format.ts";
+import { findPriceMentions } from "./product-price-parsing.ts";
+
 export type ProductPublishChannel = "facebook" | "instagram";
 
 export type ProductPublicationTarget = {
@@ -36,6 +45,46 @@ export function buildProductPublicationMatrix(
   );
 }
 
+function foldedWithoutSpacing(value: string): string {
+  return foldArabicLetters(
+    stripArabicDiacritics(
+      stripEmoji(stripFormattingMarkers(value.normalize("NFKC"))),
+    ),
+  ).replace(/\s+/g, "");
+}
+
+/** True when the description's first line already opens with the product name. */
+function opensWithName(line: string, name: string): boolean {
+  const right = foldedWithoutSpacing(name);
+  return Boolean(right) && foldedWithoutSpacing(line).startsWith(right);
+}
+
+/**
+ * True when the description already states this price as a price — «9000 ريال»
+ * or «25 ألف» — so appending the price line would say it twice.
+ */
+function descriptionStatesPrice(
+  description: string,
+  price: string | null,
+): boolean {
+  const amount = Number(String(price ?? "").replace(/[٬,]/g, ""));
+  if (!Number.isFinite(amount)) return false;
+  return findPriceMentions(description).some(
+    (mention) => Number(mention.value) === amount,
+  );
+}
+
+/**
+ * The text of a product post: the name, the description, the price, the
+ * availability — each said once.
+ *
+ * The description used to be a literal quote of the whole advertisement, so the
+ * name was written by the composer on top of the title the quote already opened
+ * with, and the price was appended under the price line the quote already ended
+ * with. Both are checked here instead of assumed: the name is not prepended to a
+ * description that opens with it, and the price line is not appended to a
+ * description that already states that price.
+ */
 export function composeProductPostBody(product: {
   name: string;
   description: string;
@@ -43,12 +92,22 @@ export function composeProductPostBody(product: {
   currency: string | null;
   availability: string;
 }): string {
+  const name = product.name.trim();
+  const descriptionLines = product.description
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const priceLine = formatProductPrice(product.price, product.currency) ?? "";
   const lines = [
-    product.name.trim(),
-    product.description.trim(),
-    product.price !== null
-      ? [product.price, product.currency].filter(Boolean).join(" ")
-      : "",
+    // Title once.
+    ...(descriptionLines.length > 0 && opensWithName(descriptionLines[0], name)
+      ? []
+      : [name]),
+    ...descriptionLines,
+    // Price once.
+    ...(priceLine && !descriptionStatesPrice(product.description, product.price)
+      ? [priceLine]
+      : []),
     product.availability === "unknown"
       ? ""
       : product.availability === "in_stock"

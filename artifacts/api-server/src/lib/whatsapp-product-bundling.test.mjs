@@ -472,3 +472,269 @@ test("generic promotional captions like الاكثر طلباً or دلع الد
   ];
   assert.equal(findWhatsAppProductBundleSuggestions(promoTextOnly).get("promo-text")?.length ?? 0, 0);
 });
+
+
+// ---------------------------------------------------------------------------
+// Dense batches: several different product ads posted minutes apart.
+// Real merchant ads, kept verbatim, because what chains them is ordinary
+// wording («حرارة», «كهرباء», «حجم») rather than anything about the product.
+// ---------------------------------------------------------------------------
+
+const brush = `*🌹مشط كهربائي ماركة dSP مع علبه زيت الاصلي على ضمان*🤩👍🏻
+
+*-- يعمل على الطاقه والكهرباء بقدرة  37 وات  ودرجة حرارة 450f*
+
+*-- يعمل على تسريح الشعر وتنعيمه خصوصا الشعر المجعد والمتشابك*👍🏻
+
+*-- درجة الحرارة 450 تعمل على تنعيم الشعر بشكل ممتاز *
+
+*-- مشط خفيف الوزن وسهل الاستخدام يسخن بسرعةوخلال  30 ثانيه ويقوم بالفصل بشكل تلقائي عند وصول الحرارة 450 درجة*
+
+*-- ياتي بجانب المشط هدية وهي عباره عن  سيروم شعر من ماركة dSP الذي يستخدم بعد تمشيط الشعر حيث يقوم السيروم  حماية الشعر من التقصفمن خلال تقوية الشعيرات وتعزيز قوة الجذور*
+
+*➖موضح اكثر عن المنتج اسفل الفيديو👇🏻*
+
+*فقط ب 6300 ريااال*🤩
+
+*فقط ب 45 ريال سعودي*🤩`;
+
+const containers = `طقم حافظات طعام حرارية للاحتفاظ بالاطعمة الساخنة 3 حبات من الاستنالس استيل♨️
+
+حافظات طعام هندي مصنوعة من الاستالس استيل غير قابل لصدا
+
+➖ ذات جودة عالية جدا و صناعة هندية ممتازة وصحية 100%
+
+➖ غطاء محكم الاغلاق يتم إغلاق الغطاء بسهولة وأمان بنظام قفل فريد😉
+
+➖ طقم 3 حبات مميزة متوفر بمقاسات مختلفة تناسب إحتياجاتك اليومية تتكون من طبقتين من الإستانلس إستيل غير ممغنط
+
+➖ يأتي مع طبقة عازلة للحرارة من الاستانلس استيل المقاوم للصدا و الذحل يحفظ طعامك آمن وصحي غير ملوث بالميكروبات و البكتيريا😍
+
+*➖يتكون الطقم من 3 حافظات حسب المقاسات :--
+
+*--الحجم الصغير:- (1000 ملي )
+
+*-- الحجم الوسط :- (1500 ملي)
+
+*-- الحجم الكبير :-  (  2500 ملي )
+
+*السعر للطقم كامل 3 حبات  6500يال فقط🔥*
+
+بالسعودي 47`;
+
+const kitchen = `*🔶عروضاااات خااااااصه*😇👇🏻
+
+*🌹سهلنا لكل من يرغب في الزواج بتاثيث مطبخ متكامل👰🏼👰🏻‍♀️👨🏻‍⚖️🤵‍♂️*
+
+🥳🥳🥳🥳🥳🥳🥳🥳🥳🥳
+
+*🔹عرض مكون من 19 صنف متعدد ومكتمل*👇🏻🤩
+
+*--تنور  وسط نوعيه ممتاز مضمون ومجرب لدينا*
+
+*--عصاره كهرباء اقتصادي في الكهرباء وتشتغل على محول طاقه شمسيه قلصين مكينه نحاس*
+
+*--شوله غاز 3عيون نوع ممتاز ومضمون ماتصدي اقتصادي في استهلاك الغاز*
+
+*-- طقم قدور معدن مكون من 5 مقاسات مختلفه نوعيه ممتاز بقاسات مناسبه*
+
+*--سله حضروات مدور مكون من اربعه دور*
+
+*--طقم بالدي مع المغرق بلون موحد بمنظر جميل*
+
+*--طاوه دباخه تيفال حجم متوسط*
+
+*--عصاره سحاوق ومكسرات بلاستيك*
+
+*--ثلاجه شاهي ابو قلص نوع رسمي مضمون من التبريد*
+
+*--6 قلاصات شاهي نوع رسمي بحجم مناسب لمنزلك*
+
+*--6كاسات عصير نوع ممتاز*
+
+*--صحن تقديم الكاسات ملامين*
+
+*--جاك عصير بلاستيك مع 6كاسات بلاستيك*
+
+*--15صحون ميلامين بأشكال مختلفه*
+
+*--طقم علب بهارات مكون من 6 حبات مع الملاعق*
+
+*--جزوه معدن حجم كبير*
+
+*--ملعقه دباخه المنيوم*
+
+*--2سكاكين تقطيع شرمه وساده*
+
+*--6ملاعق اكل استيل  نوع ممتاز*
+
+🎈🎈🎈🎈🎈🎈🎈🎈🎈
+
+*الكل يعرض والاصناف متكامله*📸
+
+*فقط ب 49000 ريااال*🔥😁
+
+*السعر بالعمله السعودي 350 ريال*`;
+
+const massager = `*توفر من جديد الاصلي احذروو التقليدددد😍🔥🔥🔥*
+
+*: جهاز مساج ريلاكس اند تون للمساج وشد الترهلات والتخسيس Relax Tone Spin Body Massagerجهاز مساج Relax & Spin Tone مثالي للفخذين والأرداف والظهر والمعدة والذراعين والساقين.يوفر تدليكًا عميقًا تحت الجلد واحترافيًا مع تأثير إعادة التشكيل ، وذلك بفضل سرعة الاهتزاز العالية وحركاته الدورانية التي تخلق تقلصات عضلية شديدة 45 مرة في الثانية.*
+
+*يساعد جهاز Pro Cellulite Massager أيضًا على تحسين الدورة الدموية وإزالة السموم ويساعد على تقليل ظهور السيلوليت بشكل أسرع بكثير من الطرق التقليدية.*
+
+*كما أنه مثالي لتخفيف الألم وتخفيف التوتر - بضع دقائق فقط كل يوم في المنزل!*
+
+*مع مدلك Relax & Spin Tone ، يمكنك الحصول على جسم منحوت بشكل مثالي في بضع دقائق فقط في اليوم! في المنزل ، أثناء مشاهدة التلفزيون ، والاستماع إلى الموسيقى أو عندما تحصل على قسط من الراحة لم تعد بحاجة إلى الذهاب إلى صالة الألعاب الرياضية أو المنتجع الصحي ستوفر الكثير من المال!*
+
+*جهاز مساج الجسم Relax & Spin 
+
+*يسمح الرأس الأملس بتدليك مريح لتقليل التوتر*
+
+*السعر 5500 رياال *
+
+*السعر ب العمله السعودي 40 ريااال`;
+
+const threader = `*جديد وحصري لدينا فقط* 😎
+
+*ضروريه في كل بيت اكيد كل واحد فينا قد مر بالموقف هاذا تدخيل الخيط للابره اليوم جبنا لكم الحل الامثل لهاذه المشكله* 😜
+
+*اله الخياطه العجيبه والسريعه اله لتدخيل الخيط للابره* 🪡
+
+*حلوه وجميله لكبار السن والذي لديهم ضعف في النظر وتساعد علئ العمل السريع سهله ومريحه* 😌
+
+*لا حاجه للتركيز لثقب الابره مع الاله العجيبه* 👁️
+
+*مصنوعه من البلاستيك القوي* 💪🏻
+
+*هديه جميله للامهات* 🤭
+
+*سيتم توضيح اكثر عن المنتج في الفيديو* 👇🏻
+
+*فقط ب 300 ريال* 💃🏻`;
+
+const denseAds = [
+  { key: "brush", text: brush, photos: ["brush-1", "brush-2"] },
+  { key: "containers", text: containers, photos: ["containers-1"] },
+  { key: "kitchen", text: kitchen, photos: [] },
+  { key: "massager", text: massager, photos: ["massager-1", "massager-2", "massager-3"] },
+  { key: "threader", text: threader, photos: [] },
+];
+
+function denseBatch({ gapMs, albumSource = "provider_album_container", photoGapMs = 20_000 }) {
+  const messages = [];
+  let offset = 0;
+  for (const ad of denseAds) {
+    messages.push(message({ id: ad.key, offset, textBody: ad.text }));
+    ad.photos.forEach((photoId, index) => {
+      messages.push(message({
+        id: photoId,
+        offset: offset + photoGapMs + index * 1000,
+        mediaAvailable: true,
+        mediaCount: 1,
+        ...(albumSource
+          ? { mediaGroupId: `album-${ad.key}`, mediaGroupSource: albumSource }
+          : {}),
+      }));
+    });
+    offset += gapMs;
+  }
+  return messages;
+}
+
+function suggestionPairs(messages) {
+  return [...findWhatsAppProductBundleSuggestions(messages).entries()]
+    .flatMap(([sourceId, items]) => items.map((item) => [sourceId, item.candidateMessageId, item.reason]));
+}
+
+test("a dense batch of different ads never chains its texts into one run", () => {
+  const messages = denseBatch({ gapMs: 3 * 60_000 });
+  const pairs = suggestionPairs(messages);
+  // No suggestion may join two product texts: every pair is a text and its own
+  // album, or two members of one album.
+  for (const [sourceId, candidateId] of pairs) {
+    const sourceAd = denseAds.find((ad) => ad.key === sourceId);
+    const candidateAd = denseAds.find((ad) => ad.key === candidateId);
+    assert.ok(!(sourceAd && candidateAd), `unexpected text-to-text suggestion ${sourceId} -> ${candidateId}`);
+  }
+  // Each text is suggested its own album once (through the album's first
+  // member), with the whole album's photo count — never another ad's album.
+  const suggestions = findWhatsAppProductBundleSuggestions(messages);
+  for (const ad of denseAds) {
+    const own = suggestions.get(ad.key) ?? [];
+    assert.equal(own.length, ad.photos.length > 0 ? 1 : 0, `${ad.key} suggestions`);
+    if (ad.photos.length === 0) continue;
+    assert.equal(own[0].candidateMessageId, ad.photos[0]);
+    assert.equal(own[0].candidateGroupKey, `album:album-${ad.key}`);
+    assert.equal(own[0].candidateMediaCount, ad.photos.length);
+  }
+  // Two product texts in the same five minutes never auto-link.
+  assert.deepEqual(acceptedEdges(messages), []);
+});
+
+test("ads six minutes apart each auto-link to their own album", () => {
+  const messages = denseBatch({ gapMs: 6 * 60_000 });
+  const edges = acceptedEdges(messages);
+  assert.deepEqual(
+    edges.map((edge) => [edge.sourceMessageId, edge.reason]).sort(),
+    [
+      ["brush", WHATSAPP_BUNDLE_REASON.unambiguousProductAlbum],
+      ["containers", WHATSAPP_BUNDLE_REASON.unambiguousProductAlbum],
+      ["massager", WHATSAPP_BUNDLE_REASON.unambiguousProductAlbum],
+    ],
+  );
+});
+
+test("loose photos in a dense batch stay with the text they follow", () => {
+  const messages = denseBatch({ gapMs: 3 * 60_000, albumSource: null, photoGapMs: 22_000 });
+  const pairs = suggestionPairs(messages);
+  for (const ad of denseAds) {
+    const own = pairs.filter(([sourceId]) => sourceId === ad.key).map(([, candidateId]) => candidateId);
+    assert.deepEqual(own.sort(), [...ad.photos].sort(), `${ad.key} should only be suggested its own photos`);
+  }
+  assert.deepEqual(acceptedEdges(messages), []);
+});
+
+test("texts first, photos after: the photos wait on the latest text for review", () => {
+  const messages = denseAds.map((ad, index) =>
+    message({ id: ad.key, offset: index * 20_000, textBody: ad.text }));
+  ["photo-1", "photo-2", "photo-3"].forEach((id, index) => {
+    messages.push(message({ id, offset: 120_000 + index * 8_000, mediaAvailable: true, mediaCount: 1 }));
+  });
+  const pairs = suggestionPairs(messages);
+  assert.deepEqual(
+    pairs.map(([sourceId, candidateId]) => `${sourceId}->${candidateId}`).sort(),
+    ["threader->photo-1", "threader->photo-2", "threader->photo-3"],
+  );
+  assert.deepEqual(acceptedEdges(messages), []);
+});
+
+test("a second text about the same product still joins the first text's run", () => {
+  const messages = [
+    message({ id: "first", offset: 0, textBody: "مشط حراري للشعر الجاف" }),
+    message({ id: "second", offset: 60_000, textBody: "مشط حراري للشعر الجاف السعر 6300 ريال" }),
+    message({ id: "photo", offset: 80_000, mediaAvailable: true, mediaCount: 1 }),
+  ];
+  const suggestions = findWhatsAppProductBundleSuggestions(messages).get("first") ?? [];
+  assert.ok(suggestions.some((item) =>
+    item.candidateMessageId === "second" && item.reason === WHATSAPP_BUNDLE_REASON.productName));
+  assert.ok(suggestions.some((item) =>
+    item.candidateMessageId === "photo" && item.reason === WHATSAPP_BUNDLE_REASON.mediaAfterProduct));
+});
+
+test("a shared brand or model code joins two texts that are worded differently", () => {
+  const messages = [
+    message({ id: "first", offset: 0, textBody: "مشط كهربائي ماركة dSP بقدرة 37 وات" }),
+    message({ id: "second", offset: 60_000, textBody: "dSP متوفر الآن بلون جديد" }),
+  ];
+  const suggestions = findWhatsAppProductBundleSuggestions(messages).get("first") ?? [];
+  assert.ok(suggestions.some((item) =>
+    item.candidateMessageId === "second" && item.reason === WHATSAPP_BUNDLE_REASON.productName));
+});
+
+test("a function word shared by two different products does not join their texts", () => {
+  const messages = [
+    message({ id: "first", offset: 0, textBody: "خلاط كهربائي يساعد في المطبخ" }),
+    message({ id: "second", offset: 60_000, textBody: "مكنسة كهربائية تساعد في التنظيف" }),
+  ];
+  assert.deepEqual(suggestionPairs(messages), []);
+});

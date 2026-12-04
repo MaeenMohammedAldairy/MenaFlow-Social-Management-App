@@ -1,15 +1,11 @@
 import { and, asc, eq, inArray, lte } from "drizzle-orm";
 import { db, posts } from "@workspace/db";
-import { logger } from "./logger";
-import { publishPostToMeta } from "./meta-publishing";
-import { notifyPostsChanged } from "./post-events";
-import {
-  markPostPublishFailed,
-  normalizeChannels,
-  postReadinessIssueForRow,
-} from "../routes/posts-domain";
-import { postReadinessMessage } from "./post-readiness";
-import { recordOrEmpty as safeRecord } from "./value-utils.ts";
+import { logger } from "./logger.ts";
+import { notifyPostsChanged } from "./post-events.ts";
+import { publishableChannels } from "./post-channels.ts";
+import { publishClaimedPost } from "./post-publish.ts";
+import { postReadinessIssueForRow } from "../routes/posts-domain.ts";
+import { postReadinessMessage } from "./post-readiness.ts";
 
 /**
  * The scheduled-posts worker (§4.7 of the audit): publishes posts whose
@@ -22,9 +18,9 @@ import { recordOrEmpty as safeRecord } from "./value-utils.ts";
  * the approval auto-publish path does, which keeps the mobile UI honest while
  * the Meta round-trip runs.
  *
- * Publishing reuses `publishPostToMeta` — the same function the auto-publish
- * flow uses — with the post's own channels; scheduling never invents
- * destinations.
+ * Sending the post and recording the outcome is `publishClaimedPost` — the same
+ * routine the manual route and the approval queue use — with the post's own
+ * channels; scheduling never invents destinations.
  */
 
 const BATCH_LIMIT = 10;
@@ -63,11 +59,8 @@ async function claimDuePosts(now: Date): Promise<ScheduledPost[]> {
   });
 }
 
-async function publishClaimedPost(post: ScheduledPost): Promise<void> {
-  const channels = normalizeChannels(post.channels).filter(
-    (channel): channel is "facebook" | "instagram" =>
-      channel === "facebook" || channel === "instagram",
-  );
+async function publishDuePost(post: ScheduledPost): Promise<void> {
+  const channels = publishableChannels(post.channels);
 
   // A post that lost its publishable channels or media between scheduling and
   // its due time goes back to review with the reason, exactly like the
@@ -92,63 +85,18 @@ async function publishClaimedPost(post: ScheduledPost): Promise<void> {
     return;
   }
 
-  let latestResults = safeRecord(post.publishResults);
-  const persistResults = async () => {
-    await db
-      .update(posts)
-      .set({ publishResults: latestResults, updatedAt: new Date() })
-      .where(and(eq(posts.id, post.id), eq(posts.workspaceId, post.workspaceId)));
-  };
-
-  try {
-    const results = await publishPostToMeta(
-      post,
-      channels,
-      async (channel, result) => {
-        latestResults = { ...latestResults, [channel]: result };
-        await persistResults();
-      },
-      post.workspaceId,
-      false,
-      true,
-    );
-    latestResults = { ...latestResults, ...results };
-    const fullyPublished = channels.every(
-      (channel) => safeRecord(latestResults[channel]).status === "published",
-    );
-    const error = fullyPublished
-      ? null
-      : channels
-          .map((channel) => {
-            const result = safeRecord(latestResults[channel]);
-            return result.status === "published"
-              ? null
-              : `${channel}: ${String(result.reason ?? result.status ?? "PUBLISH_FAILED")}`;
-          })
-          .filter(Boolean)
-          .join("; ");
-    await db
-      .update(posts)
-      .set({
-        status: fullyPublished ? "published" : "failed",
-        publishResults: latestResults,
-        error,
-        updatedAt: new Date(),
-      })
-      .where(and(eq(posts.id, post.id), eq(posts.workspaceId, post.workspaceId)));
-  } catch (error) {
+  // Sending it and recording the outcome is the same for every publish path.
+  const outcome = await publishClaimedPost({
+    post,
+    channels,
+    workspaceId: post.workspaceId,
+    autoPublish: true,
+  });
+  if (outcome.thrown) {
     logger.error(
-      { err: error, postId: post.id },
+      { err: outcome.thrown, postId: post.id },
       "Scheduled post publish failed",
     );
-    const message =
-      error instanceof Error ? error.message : "SCHEDULED_PUBLISH_FAILED";
-    await markPostPublishFailed({
-      postId: post.id,
-      workspaceId: post.workspaceId,
-      message,
-      publishResults: latestResults,
-    });
   }
 }
 
@@ -162,7 +110,7 @@ export async function processScheduledPostsQueue(): Promise<{
   // Serial on purpose: Meta rate limits are per-page and a burst of parallel
   // graph calls buys nothing at this scale.
   for (const post of claimed) {
-    await publishClaimedPost(post);
+    await publishDuePost(post);
   }
 
   const notified = new Set<string>();

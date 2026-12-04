@@ -97,7 +97,6 @@ import {
 } from "./product-facts.ts";
 import { PRODUCT_EXTRACTION_PROMPT_VERSION } from "./product-extraction-prompt-version.ts";
 import type { AiImage } from "./ai-image-validation.ts";
-import { isCurrencyDerivedFromCountry } from "./product-currency-resolution.ts";
 import { isPriceReadyForDraft } from "./product-price-parsing.ts";
 import {
   computeExtractionConfidence,
@@ -1603,12 +1602,8 @@ export async function processProductExtractionJob(
   // as far as the word «ريال» goes — which rial came from a setting. It stays
   // reviewable for the same reason a vision candidate does, so it never becomes
   // an automatic draft with a price the merchant has not seen.
-  const currencyDerivedFromCountry = extraction.candidates.some((candidate) =>
-    isCurrencyDerivedFromCountry({
-      evidence: candidate.evidence.currency ?? null,
-      code: candidate.data.currency,
-      country: extractionContext.workspaceCountry ?? null,
-    }),
+  const currencyDerivedFromCountry = extraction.candidates.some(
+    (candidate) => candidate.currencyDerivedFromCountry,
   );
   const requiresManualReview = visionUsed ||
     currencyDerivedFromCountry ||
@@ -1950,6 +1945,19 @@ export async function processProductExtractionJob(
             unverified: unverifiedFactCount(candidate.facts),
           },
           media_state: mediaState,
+          // How many photos the group carried, reached storage, and were read —
+          // so the card can say «قُرئت 4 من 4 صور» instead of leaving the
+          // merchant to guess whether a missing size was on a photo nobody opened.
+          vision_images: {
+            sent: visionImages.sent,
+            stored: visionImages.stored,
+            used: visionImages.used,
+            folded: foldedStoredImages,
+            pending: visionImages.pending,
+          },
+          // Which rial came from the country rather than from the message. The
+          // review card asks the merchant to confirm it before one-tap approval.
+          currencyDerivedFromCountry: candidate.currencyDerivedFromCountry,
           group_key: groupKey,
           // Candidate sources identify evidence for this one product, not every
           // message read in the AI request. Preserve the input snapshot separately

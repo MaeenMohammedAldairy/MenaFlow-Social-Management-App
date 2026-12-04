@@ -33,12 +33,27 @@ import {
 import { getSubscriptionOverview } from "../lib/subscriptions";
 import { normalizedProductName } from "../lib/product-utils.ts";
 import {
+  formatProductPrice,
+  PRODUCT_CURRENCY_LABELS,
+} from "../lib/product-price-format.ts";
+import {
   acceptedExtractionProductFields,
   reviewedProductPriceMetadata,
   missingProductFieldMessages,
   missingProductFields,
 } from "../lib/product-draft-policy";
 import { parseProductInput } from "../lib/product-validation";
+import {
+  createdProductIds,
+  requestedVariantLabels,
+  storedProductVariants,
+  variantProductName,
+} from "../lib/product-draft-variants.ts";
+import {
+  canBulkApproveProductSuggestion,
+  canQuickApproveProductSuggestion,
+  productReviewReasons,
+} from "../lib/product-extraction-review.ts";
 import {
   buildProductExtractionPagination,
   parseProductExtractionListQuery,
@@ -449,12 +464,42 @@ router.get(
     res.json({
       suggestions: suggestions.map((suggestion) => {
         const suggestionSources = sourcesBySuggestionId.get(suggestion.id) ?? [];
-        const extracted = (suggestion.extractedData ?? {}) as {
+        const storedExtracted = (suggestion.extractedData ?? {}) as {
           name?: string | null;
           description?: string | null;
           price?: string | null;
           currency?: string | null;
           availability?: string | null;
+          priceStatus?: string | null;
+          priceOptions?: unknown;
+          variants?: unknown;
+          currencyDerivedFromCountry?: boolean | null;
+          generated_sku?: boolean | null;
+        };
+        const sourceMediaIds = suggestionSources.flatMap((source) =>
+          source.mediaPreviews.map((preview) => preview.id),
+        );
+        // The price as the merchant reads it, written by the same formatter the
+        // catalog and the published text use — including each size's price.
+        const extracted = {
+          ...storedExtracted,
+          priceLabel: formatProductPrice(
+            storedExtracted.price,
+            storedExtracted.currency,
+          ),
+          ...(Array.isArray(storedExtracted.variants)
+            ? {
+                variants: storedProductVariants(storedExtracted.variants).map(
+                  (variant) => ({
+                    ...variant,
+                    priceLabel: formatProductPrice(
+                      variant.price,
+                      storedExtracted.currency,
+                    ),
+                  }),
+                ),
+              }
+            : {}),
         };
         const missingFields = missingProductFields({
           name: extracted.name ?? null,
@@ -462,16 +507,31 @@ router.get(
           price: extracted.price ?? null,
           currency: extracted.currency ?? null,
           availability: extracted.availability ?? null,
-          mediaUrls: suggestionSources.flatMap(
-            (source) => source.mediaPreviews.map((preview) => preview.id),
-          ),
+          mediaUrls: sourceMediaIds,
         });
+        const sourceMediaPreviewsComplete = !suggestionSources.some((source) =>
+          unpreviewableSourceMessageIds.has(source.id),
+        );
+        // Why this row is waiting, and whether one tap may create the draft.
+        // The server decides both so the card and the server cannot disagree.
+        const reviewInput = {
+          classification: suggestion.classification,
+          status: suggestion.status,
+          extractedData: extracted,
+          senderRole: suggestion.senderRole,
+          mediaState: suggestion.mediaState,
+          sourceMediaPreviewsComplete,
+          sourceMediaCount: sourceMediaIds.length,
+        };
         return {
           ...suggestion,
           sources: suggestionSources,
-          sourceMediaPreviewsComplete: !suggestionSources.some((source) => unpreviewableSourceMessageIds.has(source.id)),
+          sourceMediaPreviewsComplete,
           missingFields,
           missingFieldMessages: missingProductFieldMessages(missingFields),
+          reviewReasons: productReviewReasons(reviewInput),
+          canQuickApprove: canQuickApproveProductSuggestion(reviewInput),
+          canBulkApprove: canBulkApproveProductSuggestion(reviewInput),
           // What the group's photos did, in words: `partial` and `lost` are
           // different problems with different fixes, and the card has to show it.
           mediaStateMessage: suggestion.mediaState
@@ -491,6 +551,13 @@ router.get(
         .from(workspaces)
         .where(eq(workspaces.id, workspaceId))
         .limit(1))[0]?.country ?? null,
+      // The currencies a price can be written in, named by the same table the
+      // server formats prices with — so the card's question and the price the
+      // merchant ends up with cannot disagree.
+      currencies: Object.entries(PRODUCT_CURRENCY_LABELS).map(([code, label]) => ({
+        code,
+        label,
+      })),
       pendingJobs,
       suggestionCounts,
       pagination,
@@ -584,6 +651,14 @@ router.post(
     // Only new clients opt in. Check uploads before locking the suggestion, so
     // storage latency does not hold a database row lock.
     const useProvidedMedia = req.body?.useProvidedMedia === true;
+    // Which sizes to create, when the advertisement lists several. Checked
+    // before the row lock: a malformed list is the client's mistake, not a
+    // reason to hold a transaction open.
+    const requestedVariants = requestedVariantLabels(req.body?.variants);
+    if (requestedVariants === null) {
+      res.status(400).json({ error: "قائمة الأحجام غير صالحة." });
+      return;
+    }
     const rawMedia = req.body?.product?.mediaUrls;
     const invalidMediaList = useProvidedMedia &&
       (!Array.isArray(rawMedia) || rawMedia.length > 20 || rawMedia.some((id: unknown) => typeof id !== "string"));
@@ -607,18 +682,28 @@ router.post(
         .limit(1);
       if (!suggestion) return { status: "missing" as const };
       if (suggestion.status === "draft_created" && suggestion.productId) {
-        const [product] = await transaction
+        // One product per size: a suggestion that created several drafts links
+        // the first in `productId` and lists them all in its extracted data.
+        const ids = [
+          ...new Set([
+            suggestion.productId,
+            ...createdProductIds(suggestion.extractedData),
+          ]),
+        ];
+        const rows = await transaction
           .select()
           .from(products)
           .where(
             and(
-              eq(products.id, suggestion.productId),
               eq(products.workspaceId, workspaceId),
+              inArray(products.id, ids),
             ),
-          )
-          .limit(1);
-        return product
-          ? { status: "created" as const, product }
+          );
+        const created = ids
+          .map((id) => rows.find((row) => row.id === id))
+          .filter((row): row is (typeof rows)[number] => row !== undefined);
+        return created.length
+          ? { status: "created" as const, products: created }
           : { status: "missing" as const };
       }
       if (suggestion.status === "superseded") return { status: "superseded" as const };
@@ -659,7 +744,22 @@ router.post(
         features: ProductFact[];
         specifications: ProductFact[];
         accessories: ProductFact[];
+        variants: unknown;
       }>;
+      // One product per size. The sizes the advertisement lists are stored on
+      // the suggestion; the request names which of them to create.
+      const storedVariants = storedProductVariants(candidate.variants);
+      const sizes = requestedVariants.map((label) =>
+        storedVariants.find((variant) => variant.label === label),
+      );
+      if (sizes.some((variant) => !variant)) {
+        return { status: "unknown_variant" as const };
+      }
+      if (storedVariants.length > 1 && sizes.length === 0 && !hasManualProduct) {
+        // No single product to accept: the server asks which size instead of
+        // picking one of the prices for the merchant.
+        return { status: "variant_required" as const, variants: storedVariants };
+      }
       // Keep the extracted number while validating: a price without currency
       // needs merchant correction because the product table requires both.
       const acceptedPrice = acceptedExtractionProductFields({
@@ -668,93 +768,134 @@ router.post(
         rawPriceText: candidate.rawPriceText,
         priceStatus: candidate.priceStatus,
       });
-      const input = parseProductInput(
-        hasManualProduct
-          ? {
-              ...manualProduct,
-              status: "draft",
-            }
-          : {
-              sku: candidate.sku,
-              name: candidate.name,
-              aliases: candidate.aliases ?? [],
-              description: candidate.description ?? "",
-              price: acceptedPrice.price,
-              currency: acceptedPrice.currency,
-              availability: candidate.availability ?? "unknown",
-              status: "draft",
-              mediaUrls: [],
+      const baseInput = hasManualProduct
+        ? {
+            ...manualProduct,
+            status: "draft",
+          }
+        : {
+            sku: candidate.sku,
+            name: candidate.name,
+            aliases: candidate.aliases ?? [],
+            description: candidate.description ?? "",
+            price: acceptedPrice.price,
+            currency: acceptedPrice.currency,
+            availability: candidate.availability ?? "unknown",
+            status: "draft",
+            mediaUrls: [],
+          };
+      // A chosen size carries its own price — the one the message states for it
+      // — and the size is written into the name.
+      const requested = sizes.length
+        ? sizes.map((variant) => ({
+            input: {
+              ...baseInput,
+              name: variantProductName(baseInput.name, variant!.label),
+              price: variant!.price,
             },
-      );
-      if (!input) {
-        const requestedPrice = hasManualProduct ? manualProduct?.price : acceptedPrice.price;
-        const requestedCurrency = hasManualProduct ? manualProduct?.currency : acceptedPrice.currency;
-        if (requestedPrice != null && String(requestedPrice).trim() && !String(requestedCurrency ?? "").trim()) {
-          return { status: "currency_required" as const };
+            variant: variant!,
+          }))
+        : [{ input: baseInput, variant: null }];
+      const parsed: {
+        input: NonNullable<ReturnType<typeof parseProductInput>>;
+        variant: (typeof storedVariants)[number] | null;
+      }[] = [];
+      for (const entry of requested) {
+        const input = parseProductInput(entry.input);
+        if (!input) {
+          const requestedPrice = entry.input.price;
+          const requestedCurrency = entry.input.currency;
+          if (requestedPrice != null && String(requestedPrice).trim() && !String(requestedCurrency ?? "").trim()) {
+            return { status: "currency_required" as const };
+          }
+          return { status: "incomplete" as const };
         }
-        return { status: "incomplete" as const };
+        parsed.push({ input, variant: entry.variant });
       }
-      const { inventoryReason, ...productInput } = input;
       const sourceMedia = await resolveWhatsAppSourceMediaIds({
         workspaceId,
         suggestionId,
         transaction,
-        ...(useProvidedMedia ? { candidateMediaIds: productInput.mediaUrls } : {}),
+        ...(useProvidedMedia ? { candidateMediaIds: parsed[0].input.mediaUrls } : {}),
       });
       const selectedMedia = useProvidedMedia
-        ? selectedReviewMedia(productInput.mediaUrls, sourceMedia, existingUploads)
+        ? selectedReviewMedia(parsed[0].input.mediaUrls, sourceMedia, existingUploads)
         : sourceMedia;
       if (!selectedMedia) return { status: "invalid_media" as const };
-      const priceMetadata = reviewedProductPriceMetadata(acceptedPrice, productInput);
-      const [product] = await transaction
-        .insert(products)
-        .values({
-          id: randomUUID(),
-          ownerId,
-          workspaceId,
-          ...productInput,
-          normalizedName: normalizedProductName(productInput.name),
-          sourceTrust:
-            suggestion.senderRole === "merchant" ? "merchant" : "customer",
-          lastExtractionSuggestionId: suggestionId,
-          updatedReason: overrideReason ? "duplicate_override" : "extraction",
-          availability:
-            input.inventoryTracked && (input.stockOnHand ?? 0) <= 0
-              ? "out_of_stock"
-              : input.inventoryTracked
-                ? "in_stock"
-                : input.availability,
-          mediaUrls: selectedMedia,
-          // The reading's structured parts come along with the name and the
-          // price: a merchant accepting a card should land the same product the
-          // automatic path would have written, not a thinner one. Facts keep
-          // their quotes, so the editor can show where each line came from.
-          features: candidate.features ?? [],
-          specifications: candidate.specifications ?? [],
-          accessories: candidate.accessories ?? [],
-          ...priceMetadata,
-          verifiedAt: null,
-          updatedAt: new Date(),
-        })
-        .returning();
-      if (!product) throw new Error("PRODUCT_EXTRACTION_DRAFT_CREATE_FAILED");
-      if (product.stockOnHand > 0) {
-        await transaction.insert(menaInventoryMovements).values({
-          id: randomUUID(),
-          workspaceId,
-          productId: product.id,
-          actorId: ownerId,
-          type: "opening_balance",
-          stockDelta: product.stockOnHand,
-          reason: inventoryReason || "رصيد افتتاحي",
-          createdAt: new Date(),
-        });
+      const createdProducts = [];
+      for (const entry of parsed) {
+        const { inventoryReason, ...productInput } = entry.input;
+        const priceMetadata = reviewedProductPriceMetadata(
+          entry.variant
+            ? acceptedExtractionProductFields({
+                price: entry.variant.price,
+                currency: productInput.currency,
+                rawPriceText: entry.variant.rawPriceText,
+                // A size whose quote holds its price is as grounded as a price
+                // can be; one without a quote keeps the number, unconfirmed.
+                priceStatus: entry.variant.quote ? "confirmed" : "unquoted",
+              })
+            : acceptedPrice,
+          productInput,
+        );
+        const [product] = await transaction
+          .insert(products)
+          .values({
+            id: randomUUID(),
+            ownerId,
+            workspaceId,
+            ...productInput,
+            normalizedName: normalizedProductName(productInput.name),
+            sourceTrust:
+              suggestion.senderRole === "merchant" ? "merchant" : "customer",
+            lastExtractionSuggestionId: suggestionId,
+            updatedReason: overrideReason ? "duplicate_override" : "extraction",
+            availability:
+              entry.input.inventoryTracked && (entry.input.stockOnHand ?? 0) <= 0
+                ? "out_of_stock"
+                : entry.input.inventoryTracked
+                  ? "in_stock"
+                  : entry.input.availability,
+            mediaUrls: selectedMedia,
+            // The reading's structured parts come along with the name and the
+            // price: a merchant accepting a card should land the same product the
+            // automatic path would have written, not a thinner one. Facts keep
+            // their quotes, so the editor can show where each line came from.
+            features: candidate.features ?? [],
+            specifications: candidate.specifications ?? [],
+            accessories: candidate.accessories ?? [],
+            ...priceMetadata,
+            verifiedAt: null,
+            updatedAt: new Date(),
+          })
+          .returning();
+        if (!product) throw new Error("PRODUCT_EXTRACTION_DRAFT_CREATE_FAILED");
+        if (product.stockOnHand > 0) {
+          await transaction.insert(menaInventoryMovements).values({
+            id: randomUUID(),
+            workspaceId,
+            productId: product.id,
+            actorId: ownerId,
+            type: "opening_balance",
+            stockDelta: product.stockOnHand,
+            reason: inventoryReason || "رصيد افتتاحي",
+            createdAt: new Date(),
+          });
+        }
+        createdProducts.push(product);
       }
+      const createdIds = createdProducts.map((product) => product.id);
       await transaction
         .update(productExtractionSuggestions)
         .set({
           status: "draft_created",
-          productId: product.id,
+          productId: createdIds[0],
+          // Every size created from this suggestion, so a later request returns
+          // all of them and the card can say how many were made.
+          extractedData: {
+            ...(suggestion.extractedData ?? {}),
+            createdProductIds: createdIds,
+          },
           overrideReason: overrideReason || null,
           updatedAt: new Date(),
         })
@@ -764,7 +905,7 @@ router.post(
             eq(productExtractionSuggestions.workspaceId, workspaceId),
           ),
         );
-      return { status: "created" as const, product };
+      return { status: "created" as const, products: createdProducts };
     });
     if (result.status === "missing") {
       res.status(404).json({ error: "لم يتم العثور على اقتراح المنتج." });
@@ -788,6 +929,18 @@ router.post(
       res.status(422).json({ error: "اختر عملة للسعر، أو احذف السعر إذا أردت حفظ المسودة بدونه." });
       return;
     }
+    if (result.status === "unknown_variant") {
+      res.status(422).json({ error: "أحد الأحجام المختارة غير موجود في هذا الاقتراح." });
+      return;
+    }
+    if (result.status === "variant_required") {
+      res.status(409).json({
+        code: "VARIANT_REQUIRED",
+        error: "هذا الإعلان يعرض أكثر من حجم ولكل حجم سعره — اختر الحجم المراد إنشاء مسودته.",
+        variants: result.variants.map(({ label, price }) => ({ label, price })),
+      });
+      return;
+    }
     if (result.status === "incomplete") {
       res.status(422).json({
         error: "لا يمكن إنشاء مسودة قبل استخراج اسم منتج صالح على الأقل.",
@@ -800,13 +953,16 @@ router.post(
       });
       return;
     }
-    res.status(201).json({
-      product: await catalogProductResponse(
-        result.product,
-        workspaceId,
-        [],
-        mediaRequestOrigin(req),
+    // `product` is the first size, for clients that show one; `products` is
+    // every size created by this request.
+    const createdProducts = await Promise.all(
+      result.products.map((product) =>
+        catalogProductResponse(product, workspaceId, [], mediaRequestOrigin(req)),
       ),
+    );
+    res.status(201).json({
+      product: createdProducts[0],
+      products: createdProducts,
       postIds: [],
     });
   },

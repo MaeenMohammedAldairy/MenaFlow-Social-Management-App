@@ -9,7 +9,7 @@ import {
   catalogCardCompletion,
   type CatalogCompletionField,
 } from "@/lib/catalog-card";
-import { formatArabicCurrency, formatArabicNumber } from "@/lib/formatting";
+import { formatArabicNumber } from "@/lib/formatting";
 import type {
   CatalogProduct,
   ProductPublicationSnapshot,
@@ -36,7 +36,8 @@ export const ProductCard = React.memo(function ProductCard({
   const [detailsOpen, setDetailsOpen] = useState(false);
   const completion = catalogCardCompletion(product.missingFields);
   const actionLabel = completion.firstField ? "إكمال البيانات" : "تعديل المنتج";
-  const formattedPrice = formatArabicCurrency(product.price, product.currency);
+  // The server's price string: one format for the card, the share text and the post.
+  const formattedPrice = product.priceLabel;
 
   const statusLabel =
     product.status === "active"

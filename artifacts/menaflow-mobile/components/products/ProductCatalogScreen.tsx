@@ -8,6 +8,7 @@ import {
   ProductExtractionCard,
   ProductRefreshNotice,
   ProductReviewSummaryCard,
+  type ExtractionQuickAnswers,
 } from "@/components/products/ProductExtractionReviewParts";
 import { ProductExtractionQueueStrip } from "@/components/products/ProductExtractionQueueStrip";
 import {
@@ -40,7 +41,6 @@ import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from "r
 import { reviewSourcePreviews } from "@/lib/product-review-editor-media";
 import {
   bulkApprovableProductSuggestions,
-  canQuickApproveProductSuggestion,
   extractionRequiresEditor,
 } from "@/lib/product-review-editor-price";
 import { randomUUID } from "expo-crypto";
@@ -94,7 +94,6 @@ import { useColors } from "@/hooks/useColors";
 import { ProductCsvImportModal } from "@/components/products/ProductCsvImportModal";
 import { ProductPublishModal } from "@/components/products/ProductPublishModal";
 import {
-  formatArabicCurrency,
   formatArabicDate,
   formatArabicDateTime,
   formatArabicNumber,
@@ -161,12 +160,19 @@ const senderRoleLabels: Record<
   unknown: "غير معروف",
 };
 
-function activeCatalogDraftFromSuggestion(
+/**
+ * The draft a one-tap approval creates from a suggestion.
+ *
+ * It is a draft. The server refuses any other status on this endpoint, and
+ * publication needs an active, verified product — the payload used to ask for
+ * `active` anyway, and the card then told the merchant his product was in the
+ * active catalog while it sat in drafts.
+ */
+function catalogDraftFromSuggestion(
   suggestion: ProductExtractionSuggestion,
 ): ProductDraft {
   return {
     ...draftFromExtraction(suggestion),
-    status: "active",
     mediaUrls: reviewSourcePreviews(suggestion.sources).map(
       (preview) => preview.id,
     ),
@@ -597,62 +603,40 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
   const quickApproveExtraction = useMutation({
     mutationFn: async ({
       suggestion,
+      answers,
     }: {
       suggestion: ProductExtractionSuggestion;
-      publishAfter: boolean;
+      /** What the merchant answered on the card, if the card asked anything. */
+      answers?: ExtractionQuickAnswers;
     }) =>
       createExtractionProductDraft(
         suggestion.id,
-        activeCatalogDraftFromSuggestion(suggestion),
+        {
+          ...catalogDraftFromSuggestion(suggestion),
+          ...(answers?.currency ? { currency: answers.currency } : {}),
+          ...(answers?.availability ? { availability: answers.availability } : {}),
+        },
+        undefined,
+        answers?.variants,
       ),
-    onSuccess: async (product, { publishAfter }) => {
+    onSuccess: async (product, { answers }) => {
       await refresh();
       setError("");
-      if (publishAfter) {
-        const blocker = productPublicationDisabledReason(product);
-        if (!blocker) {
-          const refreshedCatalog =
-            queryClient.getQueryData<CatalogProduct[]>(catalogKey) ?? [];
-          queryClient.setQueryData<CatalogProduct[]>(
-            ["product-catalog", userId ?? "local", "active"],
-            [
-              product,
-              ...refreshedCatalog.filter((item) => item.id !== product.id),
-            ],
-            { updatedAt: 0 },
-          );
-          setActiveTab("active");
-          setSelectedProductIds(new Set([product.id]));
-          setProductSelectionMode(true);
-          setPublishModalVisible(true);
-          showAppNotice({
-            title: "تم اعتماد المنتج",
-            message: `تم اعتماد «${product.name}» — اختر القنوات لنشره الآن.`,
-            tone: "success",
-          });
-        } else {
-          openEditor({
-            id: product.id,
-            value: draftFromProduct(product),
-            mediaPreviews: product.mediaPreviews,
-          });
-          showAppNotice({
-            title: "تم حفظ المنتج في الكتالوج",
-            message: blocker,
-            tone: "info",
-          });
-        }
-      } else {
-        showAppNotice({
-          title: "تم اعتماد المنتج في الكتالوج",
-          message: `أُضيف «${product.name}» مباشرة إلى منتجاتك المفعّلة.`,
-          tone: "success",
-        });
-      }
+      // A draft, said plainly: it is in the catalog, and it is not published
+      // and not active until the merchant reviews and activates it.
+      const created = answers?.variants?.length ?? 1;
+      showAppNotice({
+        title: created > 1 ? "تم حفظ المسودات" : "تم حفظ المسودة",
+        message:
+          created > 1
+            ? `أُنشئت ${formatArabicNumber(created)} مسودات — مسودة لكل حجم. راجعها وفعّلها من تبويب المسودات قبل النشر.`
+            : `أُنشئت مسودة «${product.name}». راجعها وفعّلها من تبويب المسودات قبل النشر.`,
+        tone: "success",
+      });
     },
     onError: (cause) =>
       setError(
-        formatUserErrorMessage(cause, "تعذّر اعتماد المنتج الآن. حاول مرة أخرى."),
+        formatUserErrorMessage(cause, "تعذّر حفظ المسودة الآن. حاول مرة أخرى."),
       ),
   });
   const allProducts = catalog.data ?? [];
@@ -731,6 +715,9 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
   );
   const extractionQueue = extractionPages[0]?.pendingJobs;
   const extractionWorkspaceCountry = extractionPages[0]?.workspaceCountry;
+  // The currencies the server can write a price in, for the card's question.
+  const extractionCurrencies =
+    extractionPages[0]?.currencies ?? targetedExtraction.data?.currencies ?? [];
   const needsWorkspaceCountryForCurrency =
     extractionPages.length > 0 &&
     extractionWorkspaceCountry === null &&
@@ -1070,7 +1057,7 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
     if (bulkApprovingReady || ready.length === 0) return;
     Alert.alert(
       "اعتماد الاقتراحات الجاهزة؟",
-      `سيُضاف ${formatArabicNumber(ready.length)} اقتراحات إلى الكتالوج كمنتجات مفعّلة. لن يُنشر أي منتج على القنوات.`,
+      `ستُحفظ ${formatArabicNumber(ready.length)} اقتراحات في الكتالوج كمسودات. لن يُنشر أي منتج على القنوات.`,
       [
         { text: "إلغاء", style: "cancel" },
         {
@@ -1089,7 +1076,7 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
                   try {
                     await createExtractionProductDraft(
                       suggestion.id,
-                      activeCatalogDraftFromSuggestion(suggestion),
+                      catalogDraftFromSuggestion(suggestion),
                     );
                     approved += 1;
                   } catch {
@@ -1104,8 +1091,8 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
                 await refresh().catch(() => {});
                 if (failed === 0) {
                   showAppNotice({
-                    title: "تم اعتماد الاقتراحات الجاهزة",
-                    message: `أُضيف ${formatArabicNumber(approved)} إلى الكتالوج كمنتجات مفعّلة، دون نشرها على القنوات.`,
+                    title: "تم حفظ المسودات",
+                    message: `أُضيفت ${formatArabicNumber(approved)} مسودات إلى الكتالوج، دون نشرها على القنوات.`,
                     tone: "success",
                   });
                 } else {
@@ -1393,11 +1380,12 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
           : undefined
       }
       onQuickApprove={
-        canQuickApproveProductSuggestion(suggestion)
-          ? (publishAfter) =>
-              quickApproveExtraction.mutate({ suggestion, publishAfter })
+        suggestion.classification === "product" &&
+        suggestion.status === "review"
+          ? (answers) => quickApproveExtraction.mutate({ suggestion, answers })
           : undefined
       }
+      currencies={extractionCurrencies}
       onCreateDraft={() =>
         extractionRequiresEditor(suggestion)
           ? openExtractionEditor(suggestion, null, true)

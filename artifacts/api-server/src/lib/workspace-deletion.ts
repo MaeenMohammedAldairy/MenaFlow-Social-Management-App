@@ -23,6 +23,7 @@ import {
   menaWhatsAppGroupJids,
   menaWhatsAppGroupSelections,
   menaWhatsAppGroups,
+  menaWhatsAppImageFingerprints,
   menaWhatsAppMessageMedia,
   menaWhatsAppMessages,
   menaWhatsAppOptOuts,
@@ -203,6 +204,8 @@ async function deleteWorkspaceRows(
       menaPostActivityEvents,
       posts,
           menaContentSettings,
+      // What a model read off a photo: erased with the photo it describes.
+      menaWhatsAppImageFingerprints,
       menaWhatsAppMessageMedia,
       productExtractionSources,
       productExtractionSuggestions,

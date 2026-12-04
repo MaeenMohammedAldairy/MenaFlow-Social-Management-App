@@ -109,6 +109,39 @@ export function missingMetaIntegrationPermissions(
   );
 }
 
+/**
+ * The base scopes a publish call actually uses, per channel.
+ *
+ * This is a subset of `META_BASE_OAUTH_SCOPES` on purpose. `read_insights` and
+ * `instagram_manage_insights` are for reports, and a merchant who revoked them
+ * can still publish; refusing would turn an analytics choice into a publishing
+ * outage. What is listed here is what `meta-publishing.ts` calls:
+ *
+ * - Facebook: `pages_manage_posts` to create the post, `pages_read_engagement`
+ *   to read its permalink and to search the page feed when an earlier attempt
+ *   has to be verified.
+ * - Instagram: `instagram_content_publish` to create and publish the container,
+ *   `instagram_basic` to poll its status and read the permalink.
+ */
+export const META_PUBLISH_SCOPES: Record<MetaIntegration, readonly string[]> = {
+  facebook: ["pages_manage_posts", "pages_read_engagement"],
+  instagram: ["instagram_basic", "instagram_content_publish"],
+};
+
+/**
+ * Which of `META_PUBLISH_SCOPES[integration]` the connection has not been
+ * granted. Empty means the channel can be published to.
+ */
+export function missingMetaPublishPermissions(
+  integration: MetaIntegration,
+  grantedPermissions: readonly string[],
+): string[] {
+  const granted = new Set(grantedPermissions);
+  return META_PUBLISH_SCOPES[integration].filter(
+    (permission) => !granted.has(permission),
+  );
+}
+
 export function metaAuthorizationStatus(
   connection: {
     authorizationVerifiedAt: Date | null;

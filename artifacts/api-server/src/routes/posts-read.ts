@@ -6,6 +6,7 @@ import { requireOwnerId } from "../lib/owner-access";
 import { requireWorkspace, requestWorkspaceId } from "../lib/workspace-context";
 
 import { subscribeToPostChanges } from "../lib/post-events";
+import { retainPostChangePoller } from "../lib/post-change-poller";
 import { logger } from "../lib/logger";
 import {
   normalizePostReportSummary,
@@ -278,10 +279,15 @@ router.get("/posts/events", requireWorkspace, (req, res) => {
   const unsubscribeWorkspace = subscribeToPostChanges(workspaceId, () => {
     res.write("event: posts_changed\ndata: {}\n\n");
   });
+  // `notifyPostsChanged` only reaches streams held by this process. A publish
+  // that a worker — or another API instance — finished never gets here, so the
+  // stream also watches the table while somebody is listening.
+  const releasePoller = retainPostChangePoller();
   res.on("close", () => {
     clearInterval(heartbeat);
     unsubscribeOwner();
     unsubscribeWorkspace();
+    releasePoller();
   });
 });
 

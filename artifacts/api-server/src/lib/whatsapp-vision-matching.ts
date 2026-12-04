@@ -1,0 +1,363 @@
+/**
+ * whatsapp-vision-matching.ts
+ *
+ * Which ad a photo belongs to, decided by what the photo says.
+ *
+ * Pure: no database, no model, no clock. The caller supplies the product texts
+ * of a group and one fingerprint per photo, and gets back one decision per
+ * photo — link it, ask the merchant, or leave it alone.
+ *
+ * The rule is deliberately small, because a wrong link costs more than a
+ * missing one:
+ *
+ * - A brand or model code printed on the photo and written in the ad is
+ *   identity: nothing else can outweigh it.
+ * - Words printed on the photo (or its short visual category) that the ad also
+ *   uses are evidence, capped at three so a long transcription cannot outvote a
+ *   brand.
+ * - A word two different ads share is not evidence — it describes the batch,
+ *   not the product — unless it is Latin or numeric, which is a code.
+ * - Time only breaks ties: a photo posted right after its ad is slightly more
+ *   likely to belong to it, never enough to link on its own.
+ * - A link is written only with a margin of two points over the runner-up.
+ */
+
+import { lightStemArabic } from "./arabic-text.ts";
+import {
+  BUNDLE_FUNCTION_WORDS,
+  BUNDLE_GENERIC_TOKENS,
+  canonicalProductWords,
+} from "./whatsapp-association-suggestions.ts";
+import { isConfirmedWhatsAppMediaGroupSource } from "./whatsapp-album-relations.ts";
+import { connectedWhatsAppMessageIds } from "./whatsapp-content-association-logic.ts";
+import type { WhatsAppImageFingerprint } from "./whatsapp-image-fingerprint.ts";
+
+export type VisionMatchText = {
+  id: string;
+  text: string;
+  /** Original WhatsApp timestamp in milliseconds. */
+  timestampMs: number;
+};
+
+export type VisionMatchImage = {
+  id: string;
+  timestampMs: number;
+  fingerprint: WhatsAppImageFingerprint;
+};
+
+export type VisionMatchDecision = {
+  imageId: string;
+  /** The ad the photo was matched to, or null when nothing matched. */
+  textId: string | null;
+  /** The closest ad even when the photo is left alone: for the log, not a link. */
+  closestTextId: string | null;
+  decision: "auto" | "review" | "orphan";
+  score: number;
+  runnerUpTextId: string | null;
+  runnerUpScore: number;
+  identity: number;
+  lexical: number;
+  time: number;
+  matchedWords: string[];
+  /** Why a decision is not the plain one: `brand_not_in_text`, `not_product`. */
+  note: string | null;
+};
+
+/** A brand or model code found in both the photo and the ad. */
+export const VISION_MATCH_IDENTITY_SCORE = 3;
+/** Printed words the ad shares; three is the ceiling, however many match. */
+export const VISION_MATCH_MAX_LEXICAL_SCORE = 3;
+/** The photo follows its ad within the window. */
+export const VISION_MATCH_TIME_AFTER_SCORE = 0.5;
+/** The photo precedes its ad within the window (album first, text later). */
+export const VISION_MATCH_TIME_BEFORE_SCORE = 0.25;
+export const VISION_MATCH_TIME_WINDOW_MS = 5 * 60_000;
+/** How far the best ad must be ahead of the second before a link is written. */
+export const VISION_MATCH_MIN_MARGIN = 2;
+/** Below this a photo is not offered to anyone, not even for review. */
+export const VISION_MATCH_MIN_SCORE = 1;
+
+type Word = { raw: string; stem: string };
+
+function words(text: string): Word[] {
+  return canonicalProductWords(text)
+    .filter((raw) => !BUNDLE_FUNCTION_WORDS.has(raw))
+    .map((raw) => ({ raw, stem: lightStemArabic(raw) }));
+}
+
+function isGeneric(word: Word): boolean {
+  return BUNDLE_GENERIC_TOKENS.has(word.raw) ||
+    BUNDLE_GENERIC_TOKENS.has(word.stem) ||
+    /^\p{N}+$/u.test(word.stem);
+}
+
+/** Latin letters or digits: a brand, a model, a code — never batch vocabulary. */
+const IDENTITY_TOKEN_PATTERN = /[A-Za-z0-9]/;
+
+function normalizedSequence(text: string): string {
+  return canonicalProductWords(text).join(" ");
+}
+
+/** Whether the ad writes the brand or code the photo shows, as whole words. */
+function containsPhrase(haystack: string, needle: string | null): boolean {
+  if (!needle) return false;
+  const phrase = normalizedSequence(needle);
+  return phrase.length > 2 && normalizedSequence(haystack).includes(phrase);
+}
+
+function latinWords(text: string): string[] {
+  return text.toLocaleLowerCase().match(/[a-z]{2,}/g) ?? [];
+}
+
+/**
+ * The ad names a brand the photo does not show, and the photo shows a brand
+ * the ad does not name. That is not a contradiction by itself — a merchant
+ * writes «جهاز مساج» and the box says «Alex First» — but the link has to carry
+ * the difference so the merchant sees it.
+ */
+function hasBrandMismatch(image: VisionMatchImage, text: VisionMatchText): boolean {
+  const { brand, visibleText } = image.fingerprint;
+  if (!brand || containsPhrase(text.text, brand)) return false;
+  const shown = visibleText.toLocaleLowerCase();
+  return latinWords(text.text).some((word) => !shown.includes(word));
+}
+
+export function matchWhatsAppImagesToTexts(
+  texts: readonly VisionMatchText[],
+  images: readonly VisionMatchImage[],
+): VisionMatchDecision[] {
+  const candidates = texts.filter((text) => text.text.trim());
+  // How many different ads use each word. Two is enough to make a word a
+  // property of the batch («حرارة», «كهرباء», «حجم») rather than of a product.
+  const documentFrequency = new Map<string, number>();
+  for (const text of candidates) {
+    const seen = new Set(
+      words(text.text).filter((word) => !isGeneric(word)).map((word) => word.stem),
+    );
+    for (const stem of seen) {
+      documentFrequency.set(stem, (documentFrequency.get(stem) ?? 0) + 1);
+    }
+  }
+  const isDistinctive = (word: Word): boolean =>
+    !isGeneric(word) &&
+    (IDENTITY_TOKEN_PATTERN.test(word.stem) ||
+      (documentFrequency.get(word.stem) ?? 0) < 2);
+  const textTokens = new Map(
+    candidates.map((text) => [
+      text.id,
+      new Set(words(text.text).filter(isDistinctive).map((word) => word.stem)),
+    ]),
+  );
+
+  return images.map((image) => {
+    const { fingerprint } = image;
+    if (!fingerprint.isProduct) {
+      return {
+        imageId: image.id,
+        textId: null,
+        closestTextId: null,
+        decision: "orphan" as const,
+        score: 0,
+        runnerUpTextId: null,
+        runnerUpScore: 0,
+        identity: 0,
+        lexical: 0,
+        time: 0,
+        matchedWords: [],
+        note: "not_product",
+      };
+    }
+    const imageWords = new Map<string, Word>();
+    for (const word of [...words(fingerprint.visibleText), ...words(fingerprint.category)]) {
+      if (isDistinctive(word) && !imageWords.has(word.stem)) imageWords.set(word.stem, word);
+    }
+    const ranked = candidates.map((text) => {
+      const identity =
+        (containsPhrase(text.text, fingerprint.brand) ? VISION_MATCH_IDENTITY_SCORE : 0) +
+        (containsPhrase(text.text, fingerprint.model) ? VISION_MATCH_IDENTITY_SCORE : 0);
+      const matchedWords = [...imageWords.values()]
+        .filter((word) => textTokens.get(text.id)?.has(word.stem))
+        .map((word) => word.raw);
+      const lexical = Math.min(VISION_MATCH_MAX_LEXICAL_SCORE, matchedWords.length);
+      const gapMs = image.timestampMs - text.timestampMs;
+      const time = gapMs >= 0 && gapMs <= VISION_MATCH_TIME_WINDOW_MS
+        ? VISION_MATCH_TIME_AFTER_SCORE
+        : gapMs < 0 && gapMs >= -VISION_MATCH_TIME_WINDOW_MS
+          ? VISION_MATCH_TIME_BEFORE_SCORE
+          : 0;
+      return {
+        text,
+        identity,
+        lexical,
+        time,
+        total: identity + lexical + time,
+        matchedWords,
+      };
+    }).sort((left, right) =>
+      right.total - left.total ||
+      left.text.id.localeCompare(right.text.id));
+    const best = ranked[0];
+    const second = ranked[1];
+    if (!best || best.total < VISION_MATCH_MIN_SCORE) {
+      return {
+        imageId: image.id,
+        textId: null,
+        closestTextId: best?.text.id ?? null,
+        decision: "orphan" as const,
+        score: best?.total ?? 0,
+        runnerUpTextId: second?.text.id ?? null,
+        runnerUpScore: second?.total ?? 0,
+        identity: best?.identity ?? 0,
+        lexical: best?.lexical ?? 0,
+        time: best?.time ?? 0,
+        matchedWords: best?.matchedWords ?? [],
+        note: null,
+      };
+    }
+    const margin = best.total - (second?.total ?? 0);
+    const strong = (best.identity >= 1 || best.lexical >= 2) &&
+      margin >= VISION_MATCH_MIN_MARGIN;
+    const brandMismatch = hasBrandMismatch(image, best.text);
+    return {
+      imageId: image.id,
+      textId: best.text.id,
+      closestTextId: best.text.id,
+      decision: strong ? "auto" as const : "review" as const,
+      score: best.total,
+      runnerUpTextId: second?.text.id ?? null,
+      runnerUpScore: second?.total ?? 0,
+      identity: best.identity,
+      lexical: best.lexical,
+      time: best.time,
+      matchedWords: best.matchedWords,
+      note: brandMismatch ? "brand_not_in_text" : null,
+    };
+  });
+}
+
+const DECISION_RANK: Record<VisionMatchDecision["decision"], number> = {
+  auto: 3,
+  review: 2,
+  orphan: 1,
+};
+
+function betterDecision(
+  left: VisionMatchDecision,
+  right: VisionMatchDecision,
+): VisionMatchDecision {
+  return DECISION_RANK[right.decision] > DECISION_RANK[left.decision] ||
+    (DECISION_RANK[right.decision] === DECISION_RANK[left.decision] &&
+      right.score > left.score)
+    ? right
+    : left;
+}
+
+export type VisionMatchMessageRef = {
+  id: string;
+  mediaGroupId: string | null;
+  mediaGroupSource: string | null;
+};
+
+/** One photo group — a loose photo or a confirmed album — and its best decision. */
+export type VisionMatchGroup = {
+  /** `album:<id>` for a confirmed album, `message:<id>` for a loose photo. */
+  key: string;
+  /** The member the link is written to. */
+  imageId: string;
+  /** Every message of the album, including photos that were not compared. */
+  memberIds: string[];
+  decision: VisionMatchDecision;
+};
+
+function confirmedAlbumOf(message: VisionMatchMessageRef): string | null {
+  return message.mediaGroupId &&
+    isConfirmedWhatsAppMediaGroupSource(message.mediaGroupSource)
+    ? message.mediaGroupId
+    : null;
+}
+
+/**
+ * One decision per photo group. An album is one unit: its photos say the same
+ * thing about the same product, so the album is linked once, through its
+ * best-supported member, and the other members come with it.
+ */
+export function groupVisionMatchDecisions(
+  decisions: readonly VisionMatchDecision[],
+  messages: readonly VisionMatchMessageRef[],
+): VisionMatchGroup[] {
+  const byId = new Map(messages.map((message) => [message.id, message]));
+  const byGroup = new Map<string, VisionMatchGroup>();
+  for (const decision of decisions) {
+    const message = byId.get(decision.imageId);
+    if (!message) continue;
+    const album = confirmedAlbumOf(message);
+    const key = album ? `album:${album}` : `message:${message.id}`;
+    const current = byGroup.get(key);
+    const best = current ? betterDecision(current.decision, decision) : decision;
+    byGroup.set(key, {
+      key,
+      imageId: best === decision ? decision.imageId : (current?.imageId ?? decision.imageId),
+      memberIds: current?.memberIds ?? [message.id],
+      decision: best,
+    });
+  }
+  // Album members that were not compared (a pending photo, or one past the
+  // per-group reading cap) still belong to the album the link is written to.
+  for (const group of byGroup.values()) {
+    const album = group.key.startsWith("album:") ? group.key.slice("album:".length) : null;
+    if (!album) continue;
+    for (const message of messages) {
+      if (confirmedAlbumOf(message) === album && !group.memberIds.includes(message.id)) {
+        group.memberIds.push(message.id);
+      }
+    }
+  }
+  return [...byGroup.values()];
+}
+
+export type VisionLinkEdge = {
+  leftMessageId: string;
+  rightMessageId: string;
+  decision: "accepted" | "rejected";
+};
+
+export type VisionLinkGuardInput = {
+  textId: string;
+  textRemoteMessageId: string;
+  imageId: string;
+  imageReplyToRemoteId: string | null;
+  /** Every message of the photo group the link would attach. */
+  memberIds: readonly string[];
+  /** The group's existing decisions. */
+  edges: readonly VisionLinkEdge[];
+  /** Ids of the text-only messages of the window. */
+  textIds: ReadonlySet<string>;
+};
+
+export type VisionLinkBlockReason = "reply" | "already_linked" | "competing_text";
+
+/**
+ * Why a sure match is still not written, or null when it may be.
+ *
+ * Content is evidence, not authority. It never overrides an explicit reply,
+ * never re-links what is already linked, and never merges two ads because a
+ * photo already belongs to one of them — that merge is the failure this whole
+ * pass exists to stop.
+ */
+export function visionLinkBlockReason(
+  input: VisionLinkGuardInput,
+): VisionLinkBlockReason | null {
+  // An explicit reply is the sender's own statement about which message the
+  // photo answers.
+  if (input.imageReplyToRemoteId &&
+    input.imageReplyToRemoteId !== input.textRemoteMessageId) {
+    return "reply";
+  }
+  const textComponent = new Set(connectedWhatsAppMessageIds(input.textId, input.edges));
+  if (input.memberIds.some((id) => textComponent.has(id))) return "already_linked";
+  const imageComponent = connectedWhatsAppMessageIds(input.imageId, input.edges);
+  if (imageComponent.some((id) => id !== input.textId && input.textIds.has(id))) {
+    return "competing_text";
+  }
+  return null;
+}

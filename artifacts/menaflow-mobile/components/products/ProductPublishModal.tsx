@@ -20,26 +20,6 @@ import type {
 } from "@/lib/product-catalog-api";
 import { formatUserErrorMessage } from "@/lib/user-error-message";
 
-export function productPublicationPreview(product: CatalogProduct): string {
-  const availability = {
-    unknown: "",
-    in_stock: "متوفر",
-    out_of_stock: "غير متوفر",
-    preorder: "متاح للطلب المسبق",
-  }[product.availability];
-  return [
-    product.name.trim(),
-    product.description.trim(),
-    product.price !== null
-      ? [product.price, product.currency].filter(Boolean).join(" ")
-      : "",
-    availability,
-  ]
-    .filter(Boolean)
-    .filter((line, index, lines) => lines.indexOf(line) === index)
-    .join("\n");
-}
-
 function ProductPublicationHistory({
   history,
   accounts = [],
@@ -234,10 +214,12 @@ export const ProductPublishModal = React.memo(function ProductPublishModal({
                     >
                       {product.name}
                     </Text>
+                    {/* The server's text, verbatim: this is what the post will
+                        carry, so there is nothing here for the app to compose. */}
                     <Text
                       style={[styles.helper, { color: colors.mutedForeground }]}
                     >
-                      {productPublicationPreview(product)}
+                      {product.publicationText}
                     </Text>
                     {product.mediaPreviews.length ? (
                       <View style={styles.productMediaList}>

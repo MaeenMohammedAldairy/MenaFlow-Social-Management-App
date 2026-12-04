@@ -699,13 +699,40 @@ export const GetWhatsAppProductExtractionsResponse = zod.object({
   "computed_confidence": zod.number().optional(),
   "self_confidence": zod.number().optional(),
   "generated_sku": zod.boolean().optional(),
-  "sender_role": zod.string().optional()
+  "sender_role": zod.string().optional(),
+  "originalName": zod.string().nullish().describe('The literal title, kept whenever `name` is a different, shorter display name.'),
+  "originalDescription": zod.string().nullish().describe('The literal advertisement text, kept whenever `description` is a cleaned version of it.'),
+  "variants": zod.array(zod.object({
+  "label": zod.string().describe('The size as the merchant wrote it, e.g. `6 فتحات`.'),
+  "price": zod.string().describe('The price the message states for this size, as a decimal string.'),
+  "rawPriceText": zod.string().nullish().describe('The merchant\'s own words for the number.'),
+  "quote": zod.string().nullish().describe('The merchant\'s sentence for this size and price, when it could be quoted.'),
+  "priceLabel": zod.string().nullish().describe('The size\'s price as a merchant reads it, e.g. `9,000 ريال يمني`, written by the server. Null when the currency is still unknown.')
+})).optional(),
+  "currencyDerivedFromCountry": zod.boolean().optional(),
+  "priceLabel": zod.string().nullish().describe('The extracted price as a merchant reads it, e.g. `9,000 ريال يمني`, written by the server. Null when there is no price; a price without a currency is still shown as a number.'),
+  "vision_images": zod.object({
+  "sent": zod.number().int().optional(),
+  "stored": zod.number().int().optional(),
+  "used": zod.number().int().optional(),
+  "folded": zod.number().int().optional(),
+  "pending": zod.number().int().optional()
+}).optional().describe('What happened to the group\'s photos, as counts: `sent` arrived with the messages, `stored` reached storage, `used` were read by the model, `folded` were represented by a sampled sibling, `pending` are still downloading.'),
+  "createdProductIds": zod.array(zod.string().uuid()).optional().describe('Every product created from this suggestion, in creation order. `productId` is the first of them; one size is one product.')
 }).passthrough().describe('The extracted values, plus the extraction\'s own bookkeeping written in snake_case alongside them. Those extras are not a stable API — read the camelCase fields, and treat the rest as diagnostic.'),
   "evidence": zod.record(zod.string(), zod.string().nullable()),
   "confidence": zod.record(zod.string(), zod.number()),
   "fieldReview": zod.record(zod.string(), zod.boolean()),
   "missingFields": zod.array(zod.enum(['name', 'description', 'price', 'currency', 'availability', 'media']).describe('A product field the merchant may still need to fill. `price`, `currency`, `availability`, `media` and `name` block publication; `description` is advisory.')).optional(),
   "missingFieldMessages": zod.array(zod.string()).optional(),
+  "reviewReasons": zod.array(zod.object({
+  "code": zod.enum(['possible_duplicate', 'missing_name', 'missing_price', 'price_unquoted', 'price_ambiguous', 'choose_variant', 'missing_currency', 'currency_from_country', 'missing_availability', 'media_unreadable', 'media_partial', 'media_pending', 'media_lost', 'missing_description', 'customer_sender', 'generated_sku']),
+  "message": zod.string().describe('The sentence to show, written by the server.'),
+  "field": zod.string().nullable().describe('Which answer the reason asks for, or null when there is nothing to fill.'),
+  "blocking": zod.boolean().describe('True while a draft cannot be created with one tap until this is answered.')
+}).describe('One reason a suggestion is waiting for the merchant, in their language.')).optional().describe('Every reason this suggestion is waiting for the merchant, most urgent first, computed by the server. A client shows these sentences instead of writing its own summary.'),
+  "canQuickApprove": zod.boolean().optional().describe('Whether one tap may create the draft. False while any blocking reason is unanswered, and always false for a row that is not in review.'),
+  "canBulkApprove": zod.boolean().optional().describe('Whether the bulk action may take this row: quick-approvable, with at least one source photo or video to attach, and no size to choose.'),
   "aiModel": zod.string().describe('Model that produced the suggestion. A `+vision` suffix means the values were read from the message images rather than from its text, and the suggestion always needs a human review.'),
   "status": zod.enum(['review', 'draft_created', 'possible_duplicate', 'dismissed', 'superseded', 'update_proposed', 'accepted_update', 'rejected_update']),
   "productId": zod.string().uuid().nullish(),
@@ -768,7 +795,11 @@ export const GetWhatsAppProductExtractionsResponse = zod.object({
   "offset": zod.number().int(),
   "nextOffset": zod.number().int().nullable().describe('Null when this page already held the last row')
 }),
-  "workspaceCountry": zod.string().nullable().describe('Workspace country as an ISO 3166-1 alpha-2 code, or null when none is configured; used to explain country-derived currency suggestions.')
+  "workspaceCountry": zod.string().nullable().describe('Workspace country as an ISO 3166-1 alpha-2 code, or null when none is configured; used to explain country-derived currency suggestions.'),
+  "currencies": zod.array(zod.object({
+  "code": zod.string().describe('ISO 4217 code.'),
+  "label": zod.string().describe('The currency\'s name in Arabic, as the server writes it after a price.')
+})).describe('The currencies a product price can be written in, with the Arabic name the server uses for each. A review card asks the merchant to pick one of these when the message named no currency or the workspace\'s country only guessed it.')
 })
 
 
@@ -805,7 +836,7 @@ export const ExtractWhatsAppProductMessagesResponse = zod.object({
 
 
 /**
- * Without a body the extracted data is used as-is. A `product` body creates a draft from merchant-supplied values, which is also the way to resolve a possible duplicate or to keep a message the model classified as not-a-product.
+ * Without a body the extracted data is used as-is. A `product` body creates a draft from merchant-supplied values, which is also the way to resolve a possible duplicate or to keep a message the model classified as not-a-product. An advertisement that lists sizes with their own prices is several products: `variants` names the sizes to create and one draft is written per size. Every draft is a draft — the server never activates or verifies a product from this endpoint.
  * @summary Turn a suggestion into a product draft
  */
 export const createProductExtractionDraftPathSuggestionIdRegExp = new RegExp('^[0-9a-fA-F-]{36}$');
@@ -814,6 +845,10 @@ export const createProductExtractionDraftPathSuggestionIdRegExp = new RegExp('^[
 export const CreateProductExtractionDraftParams = zod.object({
   "suggestionId": zod.coerce.string().regex(createProductExtractionDraftPathSuggestionIdRegExp).describe('Identifier of the extraction suggestion')
 })
+
+export const createProductExtractionDraftBodyVariantsMax = 20;
+
+
 
 export const CreateProductExtractionDraftBody = zod.object({
   "product": zod.union([zod.object({
@@ -832,10 +867,13 @@ export const CreateProductExtractionDraftBody = zod.object({
   "inventoryReason": zod.string().optional()
 }),zod.null()]).optional().describe('Omit it to accept the extracted values as-is; send it when the merchant corrected them in the editor first.'),
   "useProvidedMedia": zod.boolean().optional().describe('Opt in to using product.mediaUrls as the exact ordered media selection. Each entry must be a stored source of this suggestion or an existing uploaded product media object in the workspace. If omitted or false, source media is attached automatically for backward compatibility.'),
-  "overrideReason": zod.string().optional().describe('Required when the suggestion is `possible_duplicate` and a `product` is sent: it is the merchant\'s stated reason for creating a product that looks like one he already has. Without it the server refuses rather than silently adding a duplicate.')
+  "overrideReason": zod.string().optional().describe('Required when the suggestion is `possible_duplicate` and a `product` is sent: it is the merchant\'s stated reason for creating a product that looks like one he already has. Without it the server refuses rather than silently adding a duplicate.'),
+  "variants": zod.array(zod.string()).max(createProductExtractionDraftBodyVariantsMax).optional().describe('The sizes to create, by label, when the advertisement lists several with their own prices. One product is created per label, in one transaction: each takes the price the message states for it and gets the size written into its name. Without this list a suggestion that has several sizes is refused with `409 VARIANT_REQUIRED` and the sizes to choose from, unless a `product` is sent. A `product` sent alongside this list supplies the other fields; its price is replaced by each size\'s own.')
 })
 
 export const createProductExtractionDraftResponseProductMediaUrlsMax = 20;
+
+export const createProductExtractionDraftResponseProductsItemMediaUrlsMax = 20;
 
 
 
@@ -877,6 +915,8 @@ export const CreateProductExtractionDraftResponse = zod.object({
   "publicationBlockerMessages": zod.array(zod.string()),
   "publicationBlocked": zod.boolean(),
   "advisoryFields": zod.array(zod.enum(['name', 'description', 'price', 'currency', 'availability', 'media']).describe('A product field the merchant may still need to fill. `price`, `currency`, `availability`, `media` and `name` block publication; `description` is advisory.')).describe('Worth completing, but not enforced'),
+  "priceLabel": zod.string().nullable().describe('The price as a merchant reads it, e.g. `9,000 ريال يمني`. Written by the server so every screen formats the same price the same way. Null when there is no price; a price without a currency is still shown as a number.'),
+  "publicationText": zod.string().describe('The exact text a post of this product will carry, composed by the server: the name, the description, the price and the availability, each said once. The publish dialog and the share action show this instead of composing their own copy.'),
   "publicationHistory": zod.array(zod.object({
   "channel": zod.enum(['facebook', 'instagram']),
   "accountId": zod.string(),
@@ -884,7 +924,54 @@ export const CreateProductExtractionDraftResponse = zod.object({
   "createdAt": zod.string().datetime({"offset":true}),
   "completedAt": zod.string().datetime({"offset":true}).nullable()
 }).describe('One channel+account the product was actually published to')).optional().describe('Newest completed publication per channel+account, only for jobs that actually reached "published". Returned by the catalog list; omitted by single-product reads.')
-}).describe('A product plus everything derived from it: media previews, the fields it is missing, and whether those omissions block publication.')
+}).describe('A product plus everything derived from it: media previews, the fields it is missing, and whether those omissions block publication.'),
+  "products": zod.array(zod.object({
+  "id": zod.string(),
+  "ownerId": zod.string().describe('The user who created the product; the workspace is the tenant'),
+  "workspaceId": zod.string(),
+  "sku": zod.string().nullable(),
+  "name": zod.string(),
+  "normalizedName": zod.string().nullable().describe('Match key used to spot duplicates'),
+  "sourceTrust": zod.enum(['merchant', 'customer', 'unknown']).describe('Who supplied the data, so the UI can flag customer-sourced prices'),
+  "lastExtractionSuggestionId": zod.string().nullable(),
+  "updatedBy": zod.string().nullable(),
+  "updatedReason": zod.string().nullable(),
+  "aliases": zod.array(zod.string()),
+  "description": zod.string(),
+  "price": zod.string().nullable().describe('Decimal as a string, to keep exact money arithmetic on the client'),
+  "currency": zod.string().nullable(),
+  "availability": zod.enum(['unknown', 'in_stock', 'out_of_stock', 'preorder']),
+  "inventoryTracked": zod.boolean(),
+  "stockOnHand": zod.number().int(),
+  "stockReserved": zod.number().int(),
+  "lowStockThreshold": zod.number().int(),
+  "status": zod.enum(['draft', 'active', 'archived']),
+  "mediaUrls": zod.array(zod.string()).max(createProductExtractionDraftResponseProductsItemMediaUrlsMax).describe('Deduplicated and capped, not the raw column'),
+  "verifiedAt": zod.string().datetime({"offset":true}).nullable(),
+  "createdAt": zod.string().datetime({"offset":true}),
+  "updatedAt": zod.string().datetime({"offset":true}),
+  "mediaPreviews": zod.array(zod.object({
+  "id": zod.string(),
+  "url": zod.string(),
+  "mediaType": zod.string()
+})),
+  "postIds": zod.array(zod.string()).describe('Posts this product is linked to'),
+  "missingFields": zod.array(zod.enum(['name', 'description', 'price', 'currency', 'availability', 'media']).describe('A product field the merchant may still need to fill. `price`, `currency`, `availability`, `media` and `name` block publication; `description` is advisory.')).describe('Every empty field, so the catalog can badge an incomplete product'),
+  "missingFieldMessages": zod.array(zod.string()).describe('Arabic labels for the empty fields, ready to show'),
+  "publicationBlockers": zod.array(zod.enum(['name', 'description', 'price', 'currency', 'availability', 'media']).describe('A product field the merchant may still need to fill. `price`, `currency`, `availability`, `media` and `name` block publication; `description` is advisory.')).describe('Missing fields that stop publication'),
+  "publicationBlockerMessages": zod.array(zod.string()),
+  "publicationBlocked": zod.boolean(),
+  "advisoryFields": zod.array(zod.enum(['name', 'description', 'price', 'currency', 'availability', 'media']).describe('A product field the merchant may still need to fill. `price`, `currency`, `availability`, `media` and `name` block publication; `description` is advisory.')).describe('Worth completing, but not enforced'),
+  "priceLabel": zod.string().nullable().describe('The price as a merchant reads it, e.g. `9,000 ريال يمني`. Written by the server so every screen formats the same price the same way. Null when there is no price; a price without a currency is still shown as a number.'),
+  "publicationText": zod.string().describe('The exact text a post of this product will carry, composed by the server: the name, the description, the price and the availability, each said once. The publish dialog and the share action show this instead of composing their own copy.'),
+  "publicationHistory": zod.array(zod.object({
+  "channel": zod.enum(['facebook', 'instagram']),
+  "accountId": zod.string(),
+  "permalink": zod.string().nullable(),
+  "createdAt": zod.string().datetime({"offset":true}),
+  "completedAt": zod.string().datetime({"offset":true}).nullable()
+}).describe('One channel+account the product was actually published to')).optional().describe('Newest completed publication per channel+account, only for jobs that actually reached "published". Returned by the catalog list; omitted by single-product reads.')
+}).describe('A product plus everything derived from it: media previews, the fields it is missing, and whether those omissions block publication.')).describe('Every product this request created, in creation order. `product` is the first of them, so a client that creates one size can read either.')
 })
 
 
@@ -1304,7 +1391,7 @@ export const GetKnownPostIdsResponse = zod.object({
 
 
 /**
- * Owner-only. Only the properties present are changed. Content edits (title, body, channels, mediaUrls, metadata) are refused with 409 while the post is being published. Moving a post to "approved" runs the readiness check, and "scheduled" (or a non-null scheduledAt) requires a future instant.
+ * Owner-only. Only the properties present are changed. Content edits (title, body, channels, mediaUrls, metadata) are refused with 409 while the post is being published. Moving a post to "approved" runs the readiness check and returns as soon as the approval is recorded — auto-publish, where the workspace enables it, is done by a background worker. "scheduled" (or a non-null scheduledAt) requires a future instant.
  * @summary Update a post
  */
 export const UpdatePostParams = zod.object({
@@ -1355,6 +1442,7 @@ export const UpdatePostResponse = zod.object({
 
 
 /**
+ * Owner-only. Refused with 409 while the post is being published: the publish engine records each channel result and its activity events against the post, and deleting it mid-publish would lose that record while the post may already be live on the channel.
  * @summary Delete a post
  */
 export const DeletePostParams = zod.object({
@@ -1832,6 +1920,8 @@ export const ListCatalogProductsResponse = zod.object({
   "publicationBlockerMessages": zod.array(zod.string()),
   "publicationBlocked": zod.boolean(),
   "advisoryFields": zod.array(zod.enum(['name', 'description', 'price', 'currency', 'availability', 'media']).describe('A product field the merchant may still need to fill. `price`, `currency`, `availability`, `media` and `name` block publication; `description` is advisory.')).describe('Worth completing, but not enforced'),
+  "priceLabel": zod.string().nullable().describe('The price as a merchant reads it, e.g. `9,000 ريال يمني`. Written by the server so every screen formats the same price the same way. Null when there is no price; a price without a currency is still shown as a number.'),
+  "publicationText": zod.string().describe('The exact text a post of this product will carry, composed by the server: the name, the description, the price and the availability, each said once. The publish dialog and the share action show this instead of composing their own copy.'),
   "publicationHistory": zod.array(zod.object({
   "channel": zod.enum(['facebook', 'instagram']),
   "accountId": zod.string(),
@@ -1923,6 +2013,8 @@ export const CreateCatalogProductResponse = zod.object({
   "publicationBlockerMessages": zod.array(zod.string()),
   "publicationBlocked": zod.boolean(),
   "advisoryFields": zod.array(zod.enum(['name', 'description', 'price', 'currency', 'availability', 'media']).describe('A product field the merchant may still need to fill. `price`, `currency`, `availability`, `media` and `name` block publication; `description` is advisory.')).describe('Worth completing, but not enforced'),
+  "priceLabel": zod.string().nullable().describe('The price as a merchant reads it, e.g. `9,000 ريال يمني`. Written by the server so every screen formats the same price the same way. Null when there is no price; a price without a currency is still shown as a number.'),
+  "publicationText": zod.string().describe('The exact text a post of this product will carry, composed by the server: the name, the description, the price and the availability, each said once. The publish dialog and the share action show this instead of composing their own copy.'),
   "publicationHistory": zod.array(zod.object({
   "channel": zod.enum(['facebook', 'instagram']),
   "accountId": zod.string(),
@@ -1980,7 +2072,17 @@ export const ExtractScannedPostProductResponse = zod.object({
   "description": zod.string().nullable(),
   "price": zod.string().nullable(),
   "currency": zod.string().nullable(),
-  "availability": zod.union([zod.literal('in_stock'),zod.literal('out_of_stock'),zod.literal('preorder'),zod.literal(null)]).nullable()
+  "availability": zod.union([zod.literal('in_stock'),zod.literal('out_of_stock'),zod.literal('preorder'),zod.literal(null)]).nullable(),
+  "originalName": zod.string().nullish().describe('The literal title the merchant wrote, kept whenever `name` is a different, shorter display name built only from words of that title.'),
+  "originalDescription": zod.string().nullish().describe('The literal advertisement text, kept whenever `description` is a cleaned version of it: the sentences the merchant wrote, without the price lines, phone numbers and opening flourishes.'),
+  "variants": zod.array(zod.object({
+  "label": zod.string().describe('The size as the merchant wrote it, e.g. `6 فتحات`.'),
+  "price": zod.string().describe('The price the message states for this size, as a decimal string.'),
+  "rawPriceText": zod.string().nullish().describe('The merchant\'s own words for the number.'),
+  "quote": zod.string().nullish().describe('The merchant\'s sentence for this size and price, when it could be quoted.'),
+  "priceLabel": zod.string().nullish().describe('The size\'s price as a merchant reads it, e.g. `9,000 ريال يمني`, written by the server. Null when the currency is still unknown.')
+})).optional().describe('Present only when the advertisement lists several sizes with their own prices. Each size is a product of its own, so `price` is null and `priceStatus` is `ambiguous`; a client asks which size to create.'),
+  "currencyDerivedFromCountry": zod.boolean().optional().describe('True when the currency word alone did not identify the currency and the workspace\'s country settled it (`ريال` in a Yemeni store is YER). The merchant is asked to confirm it before one-tap approval.')
 }).describe('What the extractor read out of a message or post, before anyone edits it.'),zod.null()]).describe('Null when the post held no product.')
 })
 
@@ -2035,6 +2137,8 @@ export const ImportPostAsProductResponse = zod.object({
   "publicationBlockerMessages": zod.array(zod.string()),
   "publicationBlocked": zod.boolean(),
   "advisoryFields": zod.array(zod.enum(['name', 'description', 'price', 'currency', 'availability', 'media']).describe('A product field the merchant may still need to fill. `price`, `currency`, `availability`, `media` and `name` block publication; `description` is advisory.')).describe('Worth completing, but not enforced'),
+  "priceLabel": zod.string().nullable().describe('The price as a merchant reads it, e.g. `9,000 ريال يمني`. Written by the server so every screen formats the same price the same way. Null when there is no price; a price without a currency is still shown as a number.'),
+  "publicationText": zod.string().describe('The exact text a post of this product will carry, composed by the server: the name, the description, the price and the availability, each said once. The publish dialog and the share action show this instead of composing their own copy.'),
   "publicationHistory": zod.array(zod.object({
   "channel": zod.enum(['facebook', 'instagram']),
   "accountId": zod.string(),
@@ -2156,6 +2260,8 @@ export const UpdateCatalogProductResponse = zod.object({
   "publicationBlockerMessages": zod.array(zod.string()),
   "publicationBlocked": zod.boolean(),
   "advisoryFields": zod.array(zod.enum(['name', 'description', 'price', 'currency', 'availability', 'media']).describe('A product field the merchant may still need to fill. `price`, `currency`, `availability`, `media` and `name` block publication; `description` is advisory.')).describe('Worth completing, but not enforced'),
+  "priceLabel": zod.string().nullable().describe('The price as a merchant reads it, e.g. `9,000 ريال يمني`. Written by the server so every screen formats the same price the same way. Null when there is no price; a price without a currency is still shown as a number.'),
+  "publicationText": zod.string().describe('The exact text a post of this product will carry, composed by the server: the name, the description, the price and the availability, each said once. The publish dialog and the share action show this instead of composing their own copy.'),
   "publicationHistory": zod.array(zod.object({
   "channel": zod.enum(['facebook', 'instagram']),
   "accountId": zod.string(),
@@ -3183,17 +3289,12 @@ export const SubscribeToPostEventsResponse = zod.unknown()
 export const GetAutoPublishSettingsResponse = zod.object({
   "enabled": zod.boolean().describe('False for a workspace that has never saved the setting.'),
   "channels": zod.array(zod.enum(['facebook', 'instagram', 'whatsapp'])),
-  "enabledAt": zod.string().datetime({"offset":true}).nullable(),
-  "initialPublish": zod.object({
-  "processed": zod.number().int(),
-  "published": zod.number().int(),
-  "failed": zod.number().int()
-}).optional().describe('Present only on the save that turned the setting on: what happened to the posts already waiting in `approved`.')
+  "enabledAt": zod.string().datetime({"offset":true}).nullable()
 })
 
 
 /**
- * Turning it on publishes the posts already sitting in `approved` as well, and reports how that went in `initialPublish` — otherwise the merchant would enable the setting and watch nothing happen.
+ * Turning it on also publishes the posts already sitting in `approved`, otherwise the merchant would enable the setting and watch nothing happen. That publishing runs in a background worker, not in this request: the response is the setting as saved, and the outcome reaches the app on the post-change stream.
  * @summary Turn automatic publishing on or off, and choose the channels
  */
 export const UpdateAutoPublishSettingsBody = zod.object({
@@ -3204,17 +3305,12 @@ export const UpdateAutoPublishSettingsBody = zod.object({
 export const UpdateAutoPublishSettingsResponse = zod.object({
   "enabled": zod.boolean().describe('False for a workspace that has never saved the setting.'),
   "channels": zod.array(zod.enum(['facebook', 'instagram', 'whatsapp'])),
-  "enabledAt": zod.string().datetime({"offset":true}).nullable(),
-  "initialPublish": zod.object({
-  "processed": zod.number().int(),
-  "published": zod.number().int(),
-  "failed": zod.number().int()
-}).optional().describe('Present only on the save that turned the setting on: what happened to the posts already waiting in `approved`.')
+  "enabledAt": zod.string().datetime({"offset":true}).nullable()
 })
 
 
 /**
- * Claims the post, publishes to each channel in turn and records every outcome as it lands, so a failure part-way leaves a post with one channel live and the result saying which. The response is `400` when any channel failed, but still carries `results` and `post` — read them, do not show a generic error over a half-successful publish.
+ * Claims the post, publishes to each channel in turn and records every outcome as it lands, so a failure part-way leaves a post with one channel live and the result saying which. The attempt finishing is `200` even when a channel failed: `success` is true only when every channel the post carries is published, and `results` says what each one did — read them, do not show a generic error over a half-successful publish. `400` is for a request that never got that far, or an attempt that broke before a channel answered.
  * @summary Publish a post to Facebook and Instagram
  */
 export const PublishPostParams = zod.object({
