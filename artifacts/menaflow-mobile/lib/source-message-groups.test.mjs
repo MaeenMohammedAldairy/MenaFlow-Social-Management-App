@@ -820,6 +820,7 @@ test("translates every WhatsApp association reason emitted by the server", () =>
     ["WHATSAPP_PRODUCT_NAME_REQUIRES_REVIEW", "تشابه اسم المنتج"],
     ["WHATSAPP_REPLY_REFERENCE_REQUIRES_REVIEW", "المرشحة"],
     ["SAME_GROUP_SENDER_AND_TIME_ONLY_REQUIRES_REVIEW", "لا يكفي"],
+    ["WHATSAPP_VISION_MATCH_REQUIRES_REVIEW", "غير حاسم"],
   ];
 
   for (const [reason, phrase] of reasonsAndPhrases) {

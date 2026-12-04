@@ -11,10 +11,16 @@ import {
   WHATSAPP_IMAGE_FINGERPRINT_PROMPT_VERSION,
 } from "./whatsapp-image-fingerprint.ts";
 import {
+  buildVisionMatchInputs,
   groupVisionMatchDecisions,
   matchWhatsAppImagesToTexts,
   visionLinkBlockReason,
+  visionReviewSuggestions,
 } from "./whatsapp-vision-matching.ts";
+import {
+  selectAutoAcceptableProductBundleSuggestions,
+  WHATSAPP_BUNDLE_REASON,
+} from "./whatsapp-association-suggestions.ts";
 
 // ---------------------------------------------------------------------------
 // The merchant's own batch: five ads and eight photos, grouped by hand. The
@@ -480,4 +486,220 @@ test("a sure match is still not written over a reply, an existing link, or anoth
     ...base,
     edges: [{ leftMessageId: "other", rightMessageId: "p1", decision: "rejected" }],
   }), null, "a rejection is not a link");
+});
+
+const suggestionMessage = (overrides = {}) => ({
+  id: overrides.id ?? "message-1",
+  remoteMessageId: overrides.remoteMessageId ?? `remote-${overrides.id ?? "message-1"}`,
+  senderId: overrides.senderId ?? "seller-1",
+  textBody: overrides.textBody ?? null,
+  caption: overrides.caption ?? null,
+  mediaAvailable: overrides.mediaAvailable ?? false,
+  mediaGroupId: overrides.mediaGroupId ?? null,
+  mediaGroupSource: overrides.mediaGroupSource ?? null,
+  messageTimestamp: new Date(at(overrides.seconds ?? 0)).toISOString(),
+  createdAt: new Date(at(overrides.seconds ?? 0)).toISOString(),
+  replyToRemoteId: overrides.replyToRemoteId ?? null,
+  mediaCount: overrides.mediaCount ?? 0,
+  storedMediaCount: overrides.storedMediaCount,
+  workspaceId: "ws-1",
+  instanceName: "inst-1",
+  groupId: "group-1",
+  groupJid: "jid@g.us",
+});
+
+test("vision review groups become merchant suggestions, auto and orphan do not", () => {
+  const text = suggestionMessage({ id: "ad", textBody: "خلاط كهربائي منزلي بسعة 2 لتر", seconds: 0 });
+  const image = suggestionMessage({ id: "p", seconds: 20, storedMediaCount: 1, mediaCount: 1 });
+  const messages = [text, image];
+  const fingerprintRows = [{
+    messageId: "p",
+    fingerprint: {
+      brand: null, model: null, visibleText: "كهربائي", category: "جهاز",
+      colors: [], isLogoOnly: false, isProduct: true,
+    },
+  }];
+  const { texts, images } = buildVisionMatchInputs(messages, fingerprintRows);
+  assert.equal(texts.length, 1);
+  assert.equal(images.length, 1);
+  const groups = groupVisionMatchDecisions(matchWhatsAppImagesToTexts(texts, images), messages);
+  assert.equal(groups[0].decision.decision, "review");
+  const suggestions = visionReviewSuggestions({
+    groups,
+    messagesById: new Map(messages.map((message) => [message.id, message])),
+  });
+  assert.equal(suggestions.length, 1);
+  assert.equal(suggestions[0].sourceMessageId, "ad");
+  assert.equal(suggestions[0].candidateMessageId, "p");
+  assert.equal(suggestions[0].candidateGroupKey, "message:p");
+  assert.equal(suggestions[0].candidateMediaGroupId, null);
+  assert.equal(suggestions[0].candidateMediaCount, 1);
+  assert.equal(suggestions[0].reason, WHATSAPP_BUNDLE_REASON.visionMatch);
+  assert.equal(suggestions[0].reason, "WHATSAPP_VISION_MATCH_REQUIRES_REVIEW");
+});
+
+test("a vision review keeps a confirmed album together as one candidate", () => {
+  const text = suggestionMessage({ id: "ad", textBody: "خلاط كهربائي منزلي بسعة 2 لتر", seconds: 0 });
+  const firstPhoto = suggestionMessage({
+    id: "p1", seconds: 20, storedMediaCount: 1, mediaCount: 1,
+    mediaGroupId: "album-1", mediaGroupSource: "provider_album_container",
+  });
+  const secondPhoto = suggestionMessage({
+    id: "p2", seconds: 21, storedMediaCount: 1, mediaCount: 1,
+    mediaGroupId: "album-1", mediaGroupSource: "provider_album_container",
+  });
+  const suggestions = visionReviewSuggestions({
+    groups: [{
+      key: "album:album-1",
+      imageId: "p1",
+      memberIds: ["p1", "p2"],
+      decision: {
+        imageId: "p1", textId: "ad", closestTextId: "ad", decision: "review",
+        score: 1, runnerUpTextId: null, runnerUpScore: 0,
+        identity: 0, lexical: 1, time: 0, matchedWords: ["كهربائي"], note: null,
+      },
+    }],
+    messagesById: new Map([[text.id, text], [firstPhoto.id, firstPhoto], [secondPhoto.id, secondPhoto]]),
+  });
+  assert.equal(suggestions.length, 1);
+  assert.equal(suggestions[0].candidateMessageId, "p1");
+  assert.equal(suggestions[0].candidateGroupKey, "album:album-1");
+  assert.equal(suggestions[0].candidateMediaGroupId, "album-1");
+  assert.equal(suggestions[0].candidateMediaCount, 2);
+});
+
+test("vision auto and orphan groups do not become merchant review suggestions", () => {
+  const text = suggestionMessage({ id: "ad", textBody: "خلاط كهربائي", seconds: 0 });
+  const image = suggestionMessage({ id: "p", seconds: 20, storedMediaCount: 1, mediaCount: 1 });
+  const messagesById = new Map([[text.id, text], [image.id, image]]);
+  const baseGroup = {
+    key: "message:p",
+    imageId: "p",
+    memberIds: ["p"],
+    decision: {
+      imageId: "p", textId: "ad", closestTextId: "ad", decision: "review",
+      score: 1, runnerUpTextId: null, runnerUpScore: 0,
+      identity: 0, lexical: 1, time: 0, matchedWords: ["كهربائي"], note: null,
+    },
+  };
+  assert.deepEqual(visionReviewSuggestions({
+    groups: [{ ...baseGroup, decision: { ...baseGroup.decision, decision: "auto" } }],
+    messagesById,
+  }), []);
+  assert.deepEqual(visionReviewSuggestions({
+    groups: [{ ...baseGroup, decision: { ...baseGroup.decision, textId: null, decision: "orphan" } }],
+    messagesById,
+  }), []);
+});
+
+test("vision review suggestions are never auto-acceptable", () => {
+  const suggestions = new Map([["ad", [{
+    sourceMessageId: "ad",
+    candidateMessageId: "p",
+    candidateGroupKey: "message:p",
+    candidateMediaGroupId: null,
+    sourceText: "خلاط كهربائي",
+    candidateText: null,
+    candidateMediaCount: 1,
+    reason: WHATSAPP_BUNDLE_REASON.visionMatch,
+  }]]]);
+  assert.deepEqual(selectAutoAcceptableProductBundleSuggestions(suggestions), []);
+});
+
+test("already-linked vision suggestions are hidden, but competing-text suggestions stay reviewable", () => {
+  const text = suggestionMessage({ id: "ad", textBody: "خلاط كهربائي منزلي بسعة 2 لتر", seconds: 0 });
+  const other = suggestionMessage({ id: "other", textBody: "شاحن سيارة سريع", seconds: 5 });
+  const image = suggestionMessage({ id: "p", seconds: 20, storedMediaCount: 1, mediaCount: 1 });
+  const messages = [text, other, image];
+  const group = {
+    key: "message:p",
+    imageId: "p",
+    memberIds: ["p"],
+    decision: {
+      imageId: "p", textId: "ad", closestTextId: "ad", decision: "review",
+      score: 1, runnerUpTextId: "other", runnerUpScore: 0.5,
+      identity: 0, lexical: 1, time: 0, matchedWords: ["كهربائي"], note: null,
+    },
+  };
+  const messagesById = new Map(messages.map((message) => [message.id, message]));
+  assert.deepEqual(visionReviewSuggestions({
+    groups: [group],
+    messagesById,
+    edges: [{ leftMessageId: "ad", rightMessageId: "p", decision: "accepted" }],
+  }), []);
+  const competingTextSuggestion = visionReviewSuggestions({
+    groups: [group],
+    messagesById,
+    edges: [{ leftMessageId: "other", rightMessageId: "p", decision: "accepted" }],
+  });
+  assert.equal(competingTextSuggestion.length, 1);
+  assert.equal(competingTextSuggestion[0].sourceMessageId, "ad");
+});
+
+test("a vision review suggestion is hidden when the photo replies to another text", () => {
+  const text = suggestionMessage({ id: "ad", textBody: "خلاط كهربائي منزلي بسعة 2 لتر", seconds: 0 });
+  const other = suggestionMessage({ id: "other", textBody: "شاحن سيارة سريع", seconds: 5 });
+  const image = suggestionMessage({
+    id: "p", seconds: 20, storedMediaCount: 1, mediaCount: 1,
+    replyToRemoteId: "remote-other",
+  });
+  const messages = [text, other, image];
+  const groups = [{
+    key: "message:p",
+    imageId: "p",
+    memberIds: ["p"],
+    decision: {
+      imageId: "p", textId: "ad", closestTextId: "ad", decision: "review",
+      score: 1, runnerUpTextId: null, runnerUpScore: 0,
+      identity: 0, lexical: 1, time: 0, matchedWords: ["كهربائي"], note: null,
+    },
+  }];
+  const suggestions = visionReviewSuggestions({
+    groups,
+    messagesById: new Map(messages.map((message) => [message.id, message])),
+  });
+  assert.deepEqual(suggestions, []);
+});
+
+test("vision review does not downgrade an explicit reply to its matched text", () => {
+  const text = suggestionMessage({ id: "ad", textBody: "خلاط كهربائي منزلي بسعة 2 لتر", seconds: 0 });
+  const image = suggestionMessage({
+    id: "p", seconds: 20, storedMediaCount: 1, mediaCount: 1,
+    replyToRemoteId: "remote-ad",
+  });
+  const suggestions = visionReviewSuggestions({
+    groups: [{
+      key: "message:p",
+      imageId: "p",
+      memberIds: ["p"],
+      decision: {
+        imageId: "p", textId: "ad", closestTextId: "ad", decision: "review",
+        score: 1, runnerUpTextId: null, runnerUpScore: 0,
+        identity: 0, lexical: 1, time: 0, matchedWords: ["كهربائي"], note: null,
+      },
+    }],
+    messagesById: new Map([[text.id, text], [image.id, image]]),
+  });
+  assert.deepEqual(suggestions, []);
+});
+
+test("a vision review suggestion needs stored candidate media", () => {
+  const text = suggestionMessage({ id: "ad", textBody: "خلاط كهربائي منزلي بسعة 2 لتر", seconds: 0 });
+  const image = suggestionMessage({ id: "p", seconds: 20, storedMediaCount: 0, mediaCount: 0 });
+  const messages = [text, image];
+  const groups = [{
+    key: "message:p",
+    imageId: "p",
+    memberIds: ["p"],
+    decision: {
+      imageId: "p", textId: "ad", closestTextId: "ad", decision: "review",
+      score: 1, runnerUpTextId: null, runnerUpScore: 0,
+      identity: 0, lexical: 1, time: 0, matchedWords: ["كهربائي"], note: null,
+    },
+  }];
+  const suggestions = visionReviewSuggestions({
+    groups,
+    messagesById: new Map(messages.map((message) => [message.id, message])),
+  });
+  assert.deepEqual(suggestions, []);
 });

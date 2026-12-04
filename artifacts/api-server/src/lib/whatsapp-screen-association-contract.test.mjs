@@ -12,7 +12,8 @@
  *   - continuation text after an anchor is suggested, not dumped standalone;
  *   - the weak proximity pair remains a review-only fallback (never
  *     auto-acceptable, matching the screen's previous contract);
- *   - ambiguous name/media pairs are flagged for review, never silently linked.
+ *   - ambiguous name/media pairs are flagged for review, never silently linked;
+ *   - a stored vision `review` match is surfaced, but never auto-accepted.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -22,6 +23,7 @@ import {
   WHATSAPP_PRODUCT_BUNDLE_WINDOW_MS,
   WHATSAPP_BUNDLE_REASON,
 } from "./whatsapp-association-suggestions.ts";
+import { visionReviewSuggestions } from "./whatsapp-vision-matching.ts";
 
 const t0 = Date.parse("2026-10-27T00:00:00.000Z");
 const iso = (offsetMs) => new Date(t0 + offsetMs).toISOString();
@@ -113,4 +115,38 @@ test("the only auto-acceptable reason among suggestions is an unambiguous explic
   assert.ok(pairs.has("offer→reply"), "the explicit reply must stay auto-acceptable");
   assert.ok([...pairs].every((pair) => pair.startsWith("offer→reply")),
     "nothing but the unambiguous explicit reply may be auto-accepted");
+});
+
+test("a vision match is surfaced as a review card and is never auto-accepted", () => {
+  const offer = message({ id: "offer", textBody: "خلاط كهربائي بسعة لترين", messageTimestamp: iso(0) });
+  const photo = message({ id: "photo", mediaAvailable: true, mediaCount: 1, messageTimestamp: iso(20_000) });
+  const suggestions = visionReviewSuggestions({
+    groups: [{
+      key: "message:photo",
+      imageId: "photo",
+      memberIds: ["photo"],
+      decision: {
+        imageId: "photo",
+        textId: "offer",
+        closestTextId: "offer",
+        decision: "review",
+        score: 1,
+        runnerUpTextId: null,
+        runnerUpScore: 0,
+        identity: 0,
+        lexical: 1,
+        time: 0,
+        matchedWords: ["كهربائي"],
+        note: null,
+      },
+    }],
+    messagesById: new Map([[offer.id, offer], [photo.id, photo]]),
+  });
+  assert.equal(suggestions.length, 1);
+  assert.equal(suggestions[0].reason, WHATSAPP_BUNDLE_REASON.visionMatch);
+  assert.equal(suggestions[0].candidateGroupKey, "message:photo");
+  assert.deepEqual(
+    selectAutoAcceptableProductBundleSuggestions(new Map([[offer.id, suggestions]])),
+    [],
+  );
 });

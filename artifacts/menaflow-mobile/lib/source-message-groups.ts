@@ -341,6 +341,8 @@ export function describeAssociationReasonAr(reason?: string | null): string {
       return "هذا الرد يشير إلى الرسالة المرشحة، لكن يلزم تأكيد ارتباطهما بالمنتج نفسه.";
     case "SAME_GROUP_SENDER_AND_TIME_ONLY_REQUIRES_REVIEW":
       return "أرسل المرسل الرسالتين خلال وقت متقارب، لكن هذا وحده لا يكفي لربطهما.";
+    case "WHATSAPP_VISION_MATCH_REQUIRES_REVIEW":
+      return "الصورة تشبه هذا الإعلان من محتواها، لكن الدليل غير حاسم — أكّد الارتباط أو ارفضه.";
     default:
       return "قد ترتبط هذه الرسالة بالوسائط أو النص المجاور ضمن عرض واحد.";
   }
