@@ -878,15 +878,6 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
       account.authorizationStatus === "ready" &&
       selectedTargetKeys.has(`${account.channel}:${account.accountId}`),
   );
-  const repeatedPublicationCount = selectedProducts.filter((product) =>
-    (product.publicationHistory ?? []).some((publication) =>
-      selectedTargets.some(
-        (target) =>
-          target.channel === publication.channel &&
-          target.accountId === publication.accountId,
-      ),
-    ),
-  ).length;
   const instagramMediaMissing =
     selectedTargets.some(({ channel }) => channel === "instagram") &&
     selectedProducts.some((product) => product.mediaUrls.length === 0);
@@ -3672,6 +3663,7 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
       </Modal>
       <ProductPublishModal
         visible={publishModalVisible}
+        userId={userId}
         isPending={publishProducts.isPending}
         // A generation or a reset still in flight would leave the queue reading
         // one text while the dialog shows another, so publishing waits for both
@@ -3680,10 +3672,12 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
           generatePostTextFor.isPending || resetPostText.isPending
         }
         selectedProducts={selectedProducts}
-        selectedTargetsCount={selectedTargets.length}
         connectedAccounts={connectedAccounts}
         accountsLoading={publishableAccounts.isPending}
         accountsError={publishableAccounts.isError ? publishableAccounts.error : null}
+        onRetryAccounts={() => {
+          void publishableAccounts.refetch();
+        }}
         publishError={publishError || null}
         draftPostTexts={draftPostTexts}
         generatingPostTextId={generatingPostTextId}
@@ -3705,8 +3699,6 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
           resetPostText.mutate(productId);
         }}
         selectedTargetKeys={selectedTargetKeys}
-        instagramMediaMissing={instagramMediaMissing}
-        repeatedPublicationCount={repeatedPublicationCount}
         renderThumbnail={(media, label) => (
           <ProductMediaThumbnail uri={media.url} label={label} />
         )}

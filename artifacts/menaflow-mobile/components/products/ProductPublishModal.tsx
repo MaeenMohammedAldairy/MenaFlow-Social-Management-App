@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { router } from "expo-router";
 import {
   KeyboardAvoidingView,
@@ -11,93 +11,74 @@ import {
   TextInput,
   View,
 } from "react-native";
+import {
+  getGetSubscriptionQueryKey,
+  useGetSubscription,
+} from "@workspace/api-client-react";
 import { showAppNotice } from "@/components/AppFeedback";
 import { CairoText as Text } from "@/components/CairoTypography";
 import { LucideIcon as Icon } from "@/components/LucideIcon";
 import { ActionButton } from "@/components/Ui";
 import { useColors } from "@/hooks/useColors";
-import { INSTAGRAM_CAPTION_LIMIT } from "@/lib/catalog-card";
-import { formatArabicDateTime, formatArabicNumber } from "@/lib/formatting";
+import {
+  INSTAGRAM_CAPTION_LIMIT,
+  previousPublications,
+  publicationQuota,
+  reviewProductIssue,
+} from "@/lib/catalog-card";
+import {
+  arabicCountPhrase,
+  formatArabicDateTime,
+  formatArabicNumber,
+} from "@/lib/formatting";
 import type {
   CatalogProduct,
   PublishableAccount,
 } from "@/lib/product-catalog-api";
 import { formatUserErrorMessage } from "@/lib/user-error-message";
 
-function ProductPublicationHistory({
-  history,
-  accounts = [],
-}: {
-  history: CatalogProduct["publicationHistory"];
-  accounts?: PublishableAccount[];
-}) {
-  const colors = useColors();
-  if (!history?.length) return null;
+/**
+ * One confirmation screen, three questions: what will be published, where, and
+ * what happens after the tap.
+ *
+ * Everything that answered none of them was removed rather than restyled: the
+ * duplicated operation counts (three places for one number), the collapsible
+ * review header, the linked-posts line, the four-row publication history, and
+ * the second «إلغاء» next to a close button that already exists.
+ *
+ * What was added is the same test: the price and the availability are shown as
+ * facts beside the text instead of only inside its prose, the destinations are
+ * chips rather than full rows, the remaining post quota is stated before the tap
+ * instead of after a 409, and a repeat is named by channel and day rather than
+ * counted.
+ */
 
-  return (
-    <View style={styles.historyBlock}>
-      <Text style={[styles.description, { color: colors.warning }]}>
-        سجل النشر السابق · إعادة النشر تنشئ منشورًا جديدًا
-      </Text>
-      {history.slice(0, 4).map((publication, index) => {
-        const accountName = accounts.find(
-          (account) =>
-            account.channel === publication.channel &&
-            account.accountId === publication.accountId,
-        )?.accountName;
-        return (
-          <View
-            key={`${publication.channel}:${publication.accountId}:${publication.createdAt}:${index}`}
-            style={styles.historyRow}
-          >
-            <Text
-              style={[styles.description, { color: colors.mutedForeground }]}
-            >
-              {publication.channel === "facebook" ? "فيسبوك" : "إنستغرام"}
-              {accountName ? ` · ${accountName}` : ""} ·{" "}
-              {formatArabicDateTime(
-                publication.completedAt ?? publication.createdAt,
-              ) ?? "وقت غير محدد"}
-            </Text>
-            {publication.permalink ? (
-              <Pressable
-                accessibilityRole="link"
-                accessibilityLabel={`فتح منشور ${publication.channel === "facebook" ? "فيسبوك" : "إنستغرام"} السابق`}
-                hitSlop={10}
-                onPress={(event) => {
-                  event.stopPropagation();
-                  const permalink = publication.permalink;
-                  if (!permalink) return;
-                  void Linking.openURL(permalink).catch(() =>
-                    showAppNotice({
-                      title: "تعذر فتح المنشور",
-                      message: "تحقق من اتصال الإنترنت.",
-                      tone: "error",
-                    }),
-                  );
-                }}
-              >
-                <Text style={[styles.link, { color: colors.primary }]}>
-                  فتح المنشور
-                </Text>
-              </Pressable>
-            ) : null}
-          </View>
-        );
-      })}
-    </View>
-  );
+const AVAILABILITY_LABELS: Record<string, string> = {
+  in_stock: "متوفر",
+  out_of_stock: "غير متوفر",
+  preorder: "طلب مسبق",
+};
+
+function channelLabel(channel: string): string {
+  return channel === "facebook" ? "فيسبوك" : "إنستغرام";
+}
+
+function accountKey(account: { channel: string; accountId: string }): string {
+  return `${account.channel}:${account.accountId}`;
 }
 
 export const ProductPublishModal = React.memo(function ProductPublishModal({
   visible,
+  userId,
   isPending,
   textActionsPending,
   selectedProducts,
-  selectedTargetsCount,
   connectedAccounts,
   accountsLoading,
   accountsError,
+  onRetryAccounts,
+  selectedTargetKeys,
+  onToggleTarget,
   publishError,
   draftPostTexts,
   generatingPostTextId,
@@ -105,23 +86,23 @@ export const ProductPublishModal = React.memo(function ProductPublishModal({
   onChangePostText,
   onGeneratePostText,
   onResetPostText,
-  selectedTargetKeys,
-  instagramMediaMissing,
-  repeatedPublicationCount,
   renderThumbnail,
-  onToggleTarget,
   onStartPublication,
   onClose,
 }: {
   visible: boolean;
+  /** Shared with the plan screens, so the quota below is one cached request. */
+  userId: string | null;
   isPending: boolean;
   /** A text generation or reset is running; publishing must wait for it. */
   textActionsPending: boolean;
   selectedProducts: CatalogProduct[];
-  selectedTargetsCount: number;
   connectedAccounts: PublishableAccount[];
   accountsLoading: boolean;
   accountsError: unknown;
+  onRetryAccounts: () => void;
+  selectedTargetKeys: Set<string>;
+  onToggleTarget: (key: string) => void;
   publishError: string | null;
   /** Edits the merchant made in this dialog, by product id. */
   draftPostTexts: Record<string, string>;
@@ -130,28 +111,98 @@ export const ProductPublishModal = React.memo(function ProductPublishModal({
   onChangePostText: (productId: string, text: string) => void;
   onGeneratePostText: (product: CatalogProduct) => void;
   onResetPostText: (productId: string) => void;
-  selectedTargetKeys: Set<string>;
-  instagramMediaMissing: boolean;
-  repeatedPublicationCount: number;
-  renderThumbnail: (media: { id: string; url: string }, label: string) => React.ReactNode;
-  onToggleTarget: (key: string) => void;
+  renderThumbnail: (
+    media: { id: string; url: string },
+    label: string,
+  ) => React.ReactNode;
   onStartPublication: () => void;
   onClose: () => void;
 }) {
   const colors = useColors();
-  // Reviewing the text is the reason this dialog exists, so a single product
-  // opens with the editor in sight. A batch stays collapsed: nine editors at
-  // once is a wall, and the merchant is choosing destinations there.
-  const [previewExpanded, setPreviewExpanded] = useState(
-    selectedProducts.length === 1,
-  );
-  // Both text actions throw away something the merchant may have written: the
-  // draft in the box, or the text already stored on the product. The question is
-  // asked inline rather than in an alert, so it sits under the box it is about
-  // and needs no second modal on top of this one.
+
+  // Which product's editor is open. A single product is always open — reviewing
+  // it is the reason the dialog exists; a batch opens its first row only.
+  const [expandedProductId, setExpandedProductId] = useState<string | null>(null);
+  const firstProductId = selectedProducts[0]?.id ?? null;
+
+  /**
+   * Both text actions throw away something the merchant may have written: the
+   * draft in the box, or the text already stored on the product. The question is
+   * asked inline, under the box it is about, so it needs no second modal on top
+   * of this one.
+   */
   const [pendingTextAction, setPendingTextAction] = useState<
     { productId: string; kind: "generate" | "reset" } | null
   >(null);
+
+  useEffect(() => {
+    if (!visible) return;
+    setExpandedProductId(firstProductId);
+    setPendingTextAction(null);
+  }, [visible, firstProductId]);
+
+  const targets = useMemo(
+    () =>
+      connectedAccounts.filter(
+        (account) =>
+          account.authorizationStatus === "ready" &&
+          selectedTargetKeys.has(accountKey(account)),
+      ),
+    [connectedAccounts, selectedTargetKeys],
+  );
+  const readyAccountCount = connectedAccounts.filter(
+    (account) => account.authorizationStatus === "ready",
+  ).length;
+  const requestedPosts = selectedProducts.length * targets.length;
+  const instagramSelected = targets.some(
+    (account) => account.channel === "instagram",
+  );
+  const mediaMissing =
+    instagramSelected &&
+    selectedProducts.some((product) => product.mediaUrls.length === 0);
+
+  const subscriptionQuery = useGetSubscription({
+    query: {
+      queryKey: [...getGetSubscriptionQueryKey(), userId ?? "local"],
+      enabled: visible,
+      retry: false,
+    },
+  });
+  const quota = publicationQuota(subscriptionQuery.data, requestedPosts);
+  // Blocking on a number read before the quota reset would refuse a merchant
+  // whose plan just renewed. The line is shown whatever its age; only a reading
+  // from this session is allowed to disable the button.
+  const quotaFresh =
+    subscriptionQuery.dataUpdatedAt > 0 &&
+    Date.now() - subscriptionQuery.dataUpdatedAt < 60_000;
+  const quotaBlocks = Boolean(quota?.exceeds) && quotaFresh;
+
+  // One sentence for «what will happen»: either why the tap cannot go, or the
+  // size of what it starts. Never both, never neither.
+  const blocker =
+    selectedProducts.length === 0
+      ? "لم يعد هناك منتج محدد."
+      : targets.length === 0
+        ? "اختر حساباً واحداً على الأقل."
+        : mediaMissing
+          ? "إنستغرام يحتاج صورة أو فيديو لكل منتج محدد."
+          : quotaBlocks && quota
+            ? `الحصة لا تكفي: المتبقي ${formatArabicNumber(quota.remaining)} من ${formatArabicNumber(quota.limit)}، والمطلوب ${formatArabicNumber(quota.requested)}. قلّل المنتجات أو الحسابات، أو ارتقِ بالخطة.`
+            : null;
+  // `arabicCountPhrase` answers «واحد» for zero, which would read as a promise
+  // to publish something when nothing is selected.
+  const summary = requestedPosts === 0 ? "لا شيء سيُنشر بعد." : `${arabicCountPhrase(requestedPosts, {
+    one: "منشور واحد",
+    two: "منشوران",
+    few: "منشورات",
+    many: "منشوراً",
+  })} على ${arabicCountPhrase(targets.length, {
+    one: "حساب واحد",
+    two: "حسابين",
+    few: "حسابات",
+    many: "حساباً",
+  })}`;
+
   const confirmTextAction = () => {
     const pending = pendingTextAction;
     if (!pending) return;
@@ -166,12 +217,13 @@ export const ProductPublishModal = React.memo(function ProductPublishModal({
     onResetPostText(pending.productId);
   };
 
-  useEffect(() => {
-    if (visible) {
-      setPreviewExpanded(selectedProducts.length === 1);
-      setPendingTextAction(null);
-    }
-  }, [visible, selectedProducts.length]);
+  const busyLabel = generatingPostTextId
+    ? "جارٍ توليد نص المنشور..."
+    : isPending
+      ? "جارٍ النشر..."
+      : textActionsPending
+        ? "جارٍ تحديث نص المنشور..."
+        : "نشر الآن";
 
   return (
     <Modal
@@ -182,196 +234,276 @@ export const ProductPublishModal = React.memo(function ProductPublishModal({
         if (!isPending) onClose();
       }}
     >
-      <View style={[styles.modalOverlay, { backgroundColor: colors.overlay }]}>
+      <View style={[styles.overlay, { backgroundColor: colors.overlay }]}>
         {/* The post text is edited in a multi-line box near the bottom: without
             this the keyboard covers the line being typed. */}
         <KeyboardAvoidingView
           behavior={Platform.OS === "ios" ? "padding" : "height"}
-          style={styles.dialogAvoider}
+          style={styles.avoider}
         >
-        <View
-          style={[
-            styles.dialog,
-            { backgroundColor: colors.card, borderColor: colors.border },
-          ]}
-        >
-          <View style={styles.modalHeader}>
-            <Text style={[styles.modalTitle, { color: colors.foreground }]}>
-              مراجعة وجدولة النشر
-            </Text>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="إغلاق مراجعة النشر"
-              hitSlop={8}
-              style={styles.modalCloseButton}
-              onPress={() => {
-                if (!isPending) onClose();
-              }}
-            >
-              <Icon name="x" size={20} color={colors.foreground} />
-            </Pressable>
-          </View>
-          <ScrollView
-            contentContainerStyle={styles.form}
-            // Without this the first tap after typing only closes the keyboard,
-            // so «إعادة توليد النص» read as a dead link.
-            keyboardShouldPersistTaps="handled"
-            keyboardDismissMode="on-drag"
+          <View
+            style={[
+              styles.dialog,
+              { backgroundColor: colors.card, borderColor: colors.border },
+            ]}
           >
-            <Text style={[styles.helper, { color: colors.mutedForeground }]}>
-              ستنشأ عملية مستقلة لكل منتج وحساب. المنتجات المحددة:{" "}
-              {formatArabicNumber(selectedProducts.length)} · إجمالي العمليات:{" "}
-              {formatArabicNumber(selectedProducts.length * selectedTargetsCount)}.
-            </Text>
-            <View
-              style={[
-                styles.publicationReview,
-                {
-                  borderColor: colors.border,
-                  backgroundColor: colors.background,
-                },
-              ]}
-            >
+            <View style={styles.header}>
+              <View style={styles.headerCopy}>
+                <Text style={[styles.title, { color: colors.foreground }]}>
+                  مراجعة النشر
+                </Text>
+                <Text style={[styles.subtitle, { color: colors.mutedForeground }]}>
+                  سيبدأ النشر بعد ثوانٍ. النص المعروض هو ما سيُنشر.
+                </Text>
+              </View>
               <Pressable
                 accessibilityRole="button"
-                accessibilityState={{ expanded: previewExpanded }}
-                onPress={() => setPreviewExpanded((expanded) => !expanded)}
-                style={styles.previewToggle}
+                accessibilityLabel="إغلاق مراجعة النشر"
+                hitSlop={8}
+                style={styles.closeButton}
+                onPress={() => {
+                  if (!isPending) onClose();
+                }}
               >
-                <View style={styles.previewHeadingCopy}>
-                  <Text
-                    style={[styles.accountName, { color: colors.foreground }]}
-                  >
-                    معاينة محتوى المنشورات
-                  </Text>
-                  {/* Not rendered at all when expanded: an empty Text still
-                      takes a line, and it pushed the toggle off its own line. */}
-                  {previewExpanded ? null : (
-                    <Text
-                      numberOfLines={2}
-                      style={[styles.helper, { color: colors.mutedForeground }]}
-                    >
-                      {selectedProducts
-                        .slice(0, 3)
-                        .map((product) => product.name)
-                        .join("، ")}
-                      {selectedProducts.length > 3
-                        ? ` · و${formatArabicNumber(selectedProducts.length - 3)} أخرى`
-                        : ""}
-                    </Text>
-                  )}
-                </View>
-                <Icon
-                  name={previewExpanded ? "chevron-up" : "chevron-down"}
-                  size={16}
-                  color={colors.primary}
-                />
+                <Icon name="x" size={20} color={colors.foreground} />
               </Pressable>
-              {previewExpanded ? (
-                selectedProducts.map((product) => (
+            </View>
+
+            <ScrollView
+              contentContainerStyle={styles.form}
+              // Without this the first tap after typing only closes the
+              // keyboard, so «إعادة توليد النص» read as a dead link.
+              keyboardShouldPersistTaps="handled"
+              keyboardDismissMode="on-drag"
+            >
+              {selectedProducts.map((product, index) => {
+                const text = draftPostTexts[product.id] ?? product.publicationText;
+                const expanded =
+                  selectedProducts.length === 1 ||
+                  expandedProductId === product.id;
+                const generating = generatingPostTextId === product.id;
+                const edited = text !== product.publicationText;
+                const tooLong = text.length > INSTAGRAM_CAPTION_LIMIT;
+                const issue = reviewProductIssue(product, {
+                  instagramSelected,
+                  text,
+                });
+                const issueLabel =
+                  issue === "needs_media"
+                    ? "يحتاج صورة لإنستغرام"
+                    : issue === "text_too_long"
+                      ? "النص أطول من حد إنستغرام"
+                      : "جاهز";
+                const previous = previousPublications(product, targets);
+                const availability =
+                  AVAILABILITY_LABELS[product.availability] ?? null;
+
+                return (
                   <View
                     key={product.id}
                     style={[
-                      styles.reviewProduct,
-                      { borderTopColor: colors.border },
+                      styles.productBlock,
+                      { borderColor: colors.border },
+                      expanded ? { backgroundColor: colors.background } : null,
                     ]}
                   >
-                    {/* Always, even for one product: expanding the review used
-                        to hide the only place the product's name appeared. */}
-                    <Text
-                      style={[styles.accountName, { color: colors.foreground }]}
-                    >
-                      {product.name}
-                    </Text>
-                    {/* Editable: whatever stands here is what gets published, so
-                        the merchant reviews the actual words and not a summary
-                        of them. Generation happens on the server and comes back
-                        already saved; local edits are saved before publishing. */}
-                    {(() => {
-                      const text =
-                        draftPostTexts[product.id] ?? product.publicationText;
-                      const generating = generatingPostTextId === product.id;
-                      const tooLong = text.length > INSTAGRAM_CAPTION_LIMIT;
-                      const edited = text !== product.publicationText;
-                      return (
-                        <>
-                          <TextInput
-                            multiline
-                            value={text}
-                            onChangeText={(value) =>
-                              onChangePostText(product.id, value)
-                            }
-                            editable={!isPending && !generating}
-                            textAlign="right"
-                            accessibilityLabel={`نص منشور ${product.name}`}
+                    {selectedProducts.length > 1 ? (
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityState={{ expanded }}
+                        accessibilityLabel={`${product.name} · ${issueLabel}`}
+                        style={styles.productRow}
+                        onPress={() =>
+                          setExpandedProductId((current) =>
+                            current === product.id ? null : product.id,
+                          )
+                        }
+                      >
+                        <View style={styles.productRowCopy}>
+                          <Text
+                            numberOfLines={1}
                             style={[
-                              styles.postTextInput,
+                              styles.productName,
+                              { color: colors.foreground },
+                            ]}
+                          >
+                            {product.name}
+                          </Text>
+                          <Text
+                            style={[
+                              styles.helper,
                               {
-                                color: colors.foreground,
-                                borderColor: colors.border,
-                                backgroundColor: colors.background,
+                                color:
+                                  issue === "ready"
+                                    ? colors.mutedForeground
+                                    : colors.destructive,
                               },
                             ]}
-                          />
-                          <View style={styles.postTextToolbar}>
+                          >
+                            {issueLabel}
+                          </Text>
+                        </View>
+                        <Icon
+                          name={expanded ? "chevron-up" : "chevron-down"}
+                          size={16}
+                          color={colors.primary}
+                        />
+                      </Pressable>
+                    ) : (
+                      <Text
+                        style={[
+                          styles.productName,
+                          { color: colors.foreground },
+                        ]}
+                      >
+                        {product.name}
+                      </Text>
+                    )}
+
+                    {expanded ? (
+                      <>
+                        {/* The facts the post must not contradict, beside the
+                            prose instead of buried in it. */}
+                        <Text
+                          style={[styles.facts, { color: colors.foreground }]}
+                        >
+                          {product.priceLabel ?? "بلا سعر"}
+                          {availability ? ` · ${availability}` : ""}
+                        </Text>
+
+                        <Text
+                          style={[
+                            styles.helper,
+                            { color: colors.mutedForeground },
+                          ]}
+                        >
+                          نص المنشور
+                        </Text>
+                        <TextInput
+                          multiline
+                          value={text}
+                          onChangeText={(value) =>
+                            onChangePostText(product.id, value)
+                          }
+                          editable={!isPending && !generating}
+                          textAlign="right"
+                          accessibilityLabel={`نص منشور ${product.name}`}
+                          style={[
+                            styles.postTextInput,
+                            {
+                              color: colors.foreground,
+                              borderColor: colors.border,
+                              backgroundColor: colors.card,
+                            },
+                          ]}
+                        />
+                        <View style={styles.postTextToolbar}>
+                          <Text
+                            style={[
+                              styles.helper,
+                              {
+                                color: tooLong
+                                  ? colors.destructive
+                                  : colors.mutedForeground,
+                              },
+                            ]}
+                          >
+                            {formatArabicNumber(text.length)} /{" "}
+                            {formatArabicNumber(INSTAGRAM_CAPTION_LIMIT)}
+                          </Text>
+                          <Pressable
+                            accessibilityRole="button"
+                            disabled={isPending || textActionsPending}
+                            onPress={() => {
+                              if (edited && text.trim() !== "") {
+                                setPendingTextAction({
+                                  productId: product.id,
+                                  kind: "generate",
+                                });
+                                return;
+                              }
+                              onGeneratePostText(product);
+                            }}
+                            hitSlop={8}
+                          >
                             <Text
                               style={[
-                                styles.helper,
+                                styles.link,
                                 {
-                                  color: tooLong
-                                    ? colors.destructive
-                                    : colors.mutedForeground,
+                                  color:
+                                    isPending || textActionsPending
+                                      ? colors.mutedForeground
+                                      : colors.primary,
                                 },
                               ]}
                             >
-                              {formatArabicNumber(text.length)} /{" "}
-                              {formatArabicNumber(INSTAGRAM_CAPTION_LIMIT)}
+                              {generating
+                                ? "جارٍ توليد النص…"
+                                : product.postTextSource === "ai" ||
+                                    edited
+                                  ? "إعادة توليد النص"
+                                  : "توليد نص تسويقي"}
                             </Text>
+                          </Pressable>
+                          {edited || product.postText ? (
                             <Pressable
                               accessibilityRole="button"
                               disabled={isPending || textActionsPending}
-                              onPress={() => {
-                                if (edited && text.trim() !== "") {
-                                  setPendingTextAction({
-                                    productId: product.id,
-                                    kind: "generate",
-                                  });
-                                  return;
-                                }
-                                onGeneratePostText(product);
-                              }}
+                              onPress={() =>
+                                setPendingTextAction({
+                                  productId: product.id,
+                                  kind: "reset",
+                                })
+                              }
                               hitSlop={8}
                             >
                               <Text
                                 style={[
                                   styles.link,
-                                  {
-                                    color:
-                                      isPending || generating
-                                        ? colors.mutedForeground
-                                        : colors.primary,
-                                  },
+                                  { color: colors.mutedForeground },
                                 ]}
                               >
-                                {generating
-                                  ? "جارٍ توليد النص…"
-                                  : product.postTextSource === "ai" ||
-                                      edited
-                                    ? "إعادة توليد النص"
-                                    : "توليد نص تسويقي"}
+                                استعادة التلقائي
                               </Text>
                             </Pressable>
-                            {edited || product.postText ? (
+                          ) : null}
+                        </View>
+                        {pendingTextAction?.productId === product.id ? (
+                          <View
+                            style={[
+                              styles.textConfirm,
+                              { borderColor: colors.border },
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.helper,
+                                { color: colors.foreground },
+                              ]}
+                            >
+                              {pendingTextAction.kind === "generate"
+                                ? "سيحل النص المولَّد محل ما كتبته في الصندوق الآن."
+                                : "سيُحذف النص المحفوظ لهذا المنتج ويعود النص المركّب من بياناته."}
+                            </Text>
+                            <View style={styles.textConfirmActions}>
                               <Pressable
                                 accessibilityRole="button"
-                                disabled={isPending || textActionsPending}
-                                onPress={() =>
-                                  setPendingTextAction({
-                                    productId: product.id,
-                                    kind: "reset",
-                                  })
-                                }
                                 hitSlop={8}
+                                onPress={confirmTextAction}
+                              >
+                                <Text
+                                  style={[
+                                    styles.link,
+                                    { color: colors.destructive },
+                                  ]}
+                                >
+                                  تأكيد الاستبدال
+                                </Text>
+                              </Pressable>
+                              <Pressable
+                                accessibilityRole="button"
+                                hitSlop={8}
+                                onPress={() => setPendingTextAction(null)}
                               >
                                 <Text
                                   style={[
@@ -379,320 +511,313 @@ export const ProductPublishModal = React.memo(function ProductPublishModal({
                                     { color: colors.mutedForeground },
                                   ]}
                                 >
-                                  استعادة التلقائي
+                                  إلغاء
+                                </Text>
+                              </Pressable>
+                            </View>
+                          </View>
+                        ) : null}
+                        {postTextError?.productId === product.id ? (
+                          <Text
+                            accessibilityRole="alert"
+                            style={[
+                              styles.helper,
+                              { color: colors.destructive },
+                            ]}
+                          >
+                            {postTextError.message}
+                          </Text>
+                        ) : null}
+                        {product.mediaPreviews.length ? (
+                          <View style={styles.mediaList}>
+                            {product.mediaPreviews.slice(0, 4).map((media, position) =>
+                              media.mediaType === "image" ? (
+                                <React.Fragment key={media.id}>
+                                  {renderThumbnail(
+                                    media,
+                                    `معاينة صورة ${formatArabicNumber(position + 1)} من ${formatArabicNumber(Math.min(product.mediaPreviews.length, 4))} — ${product.name}`,
+                                  )}
+                                </React.Fragment>
+                              ) : (
+                                <View
+                                  key={media.id}
+                                  style={[
+                                    styles.videoPlaceholder,
+                                    { backgroundColor: colors.accent },
+                                  ]}
+                                >
+                                  <Icon
+                                    name="play"
+                                    size={22}
+                                    color={colors.primary}
+                                  />
+                                </View>
+                              ),
+                            )}
+                          </View>
+                        ) : null}
+
+                        {previous.latest ? (
+                          <View style={styles.repeatRow}>
+                            <Icon
+                              name="alert-triangle"
+                              size={15}
+                              color={colors.warning}
+                            />
+                            <Text
+                              style={[
+                                styles.helper,
+                                styles.repeatCopy,
+                                { color: colors.warning },
+                              ]}
+                            >
+                              سبق النشر على {channelLabel(previous.latest.channel)}
+                              {previous.count === 2
+                                ? " وحساب آخر"
+                                : previous.count > 2
+                                  ? ` و${formatArabicNumber(previous.count - 1)} غيرها`
+                                  : ""}{" "}
+                              ·{" "}
+                              {formatArabicDateTime(previous.latest.at) ??
+                                "بتاريخ غير محدد"}
+                              . المتابعة تنشئ منشوراً جديداً ولا تعدّل السابق.
+                            </Text>
+                            {previous.latest.permalink ? (
+                              <Pressable
+                                accessibilityRole="link"
+                                accessibilityLabel="فتح المنشور السابق"
+                                hitSlop={10}
+                                onPress={(event) => {
+                                  event.stopPropagation();
+                                  const permalink = previous.latest?.permalink;
+                                  if (!permalink) return;
+                                  void Linking.openURL(permalink).catch(() =>
+                                    showAppNotice({
+                                      title: "تعذر فتح المنشور",
+                                      message: "تحقق من اتصال الإنترنت.",
+                                      tone: "error",
+                                    }),
+                                  );
+                                }}
+                              >
+                                <Text
+                                  style={[
+                                    styles.link,
+                                    { color: colors.primary },
+                                  ]}
+                                >
+                                  فتح السابق
                                 </Text>
                               </Pressable>
                             ) : null}
                           </View>
-                          {pendingTextAction?.productId === product.id ? (
-                            <View
-                              style={[
-                                styles.textConfirm,
-                                {
-                                  borderColor: colors.border,
-                                  backgroundColor: colors.card,
-                                },
-                              ]}
-                            >
-                              <Text
-                                style={[
-                                  styles.helper,
-                                  { color: colors.foreground },
-                                ]}
-                              >
-                                {pendingTextAction.kind === "generate"
-                                  ? "سيحل النص المولَّد محل ما كتبته في الصندوق الآن."
-                                  : "سيُحذف النص المحفوظ لهذا المنتج ويعود النص المركّب من بياناته."}
-                              </Text>
-                              <View style={styles.textConfirmActions}>
-                                <Pressable
-                                  accessibilityRole="button"
-                                  hitSlop={8}
-                                  onPress={confirmTextAction}
-                                >
-                                  <Text
-                                    style={[
-                                      styles.link,
-                                      { color: colors.destructive },
-                                    ]}
-                                  >
-                                    تأكيد الاستبدال
-                                  </Text>
-                                </Pressable>
-                                <Pressable
-                                  accessibilityRole="button"
-                                  hitSlop={8}
-                                  onPress={() => setPendingTextAction(null)}
-                                >
-                                  <Text
-                                    style={[
-                                      styles.link,
-                                      { color: colors.mutedForeground },
-                                    ]}
-                                  >
-                                    إلغاء
-                                  </Text>
-                                </Pressable>
-                              </View>
-                            </View>
-                          ) : null}
-                          {postTextError?.productId === product.id ? (
-                            <Text
-                              accessibilityRole="alert"
-                              style={[
-                                styles.helper,
-                                { color: colors.destructive },
-                              ]}
-                            >
-                              {postTextError.message}
-                            </Text>
-                          ) : null}
-                        </>
-                      );
-                    })()}
-                    {previewExpanded && product.id === selectedProducts[0]?.id ? (
-                      <Text
-                        style={[styles.helper, { color: colors.mutedForeground }]}
-                      >
-                        النبرة: تسويقية من دون مبالغة · كل توليد يستهلك وحدة واحدة من حصة
-                        الذكاء الاصطناعي.
-                      </Text>
+                        ) : null}
+
+                        {index === 0 ? (
+                          <Text
+                            style={[
+                              styles.helper,
+                              { color: colors.mutedForeground },
+                            ]}
+                          >
+                            النبرة: تسويقية · كل توليد يستهلك وحدة واحدة من حصة
+                            الذكاء الاصطناعي.
+                          </Text>
+                        ) : null}
+                      </>
                     ) : null}
-                    {product.mediaPreviews.length ? (
-                      <View style={styles.productMediaList}>
-                        {product.mediaPreviews.slice(0, 4).map((media, index) =>
-                          media.mediaType === "image" ? (
-                            <React.Fragment key={media.id}>
-                              {renderThumbnail(
-                                media,
-                                // Numbered: four identical labels told a screen
-                                // reader four times «معاينة صورة» and nothing
-                                // about which picture was which.
-                                `معاينة صورة ${formatArabicNumber(index + 1)} من ${formatArabicNumber(Math.min(product.mediaPreviews.length, 4))} — ${product.name}`,
-                              )}
-                            </React.Fragment>
-                          ) : (
-                            <View
-                              key={media.id}
-                              style={[
-                                styles.videoPlaceholder,
-                                { backgroundColor: colors.accent },
-                              ]}
-                            >
-                              <Icon name="play" size={22} color={colors.primary} />
-                            </View>
-                          ),
-                        )}
-                      </View>
-                    ) : null}
-                    {product.postIds.length ? (
-                      <Text style={[styles.helper, { color: colors.warning }]}>
-                        مرتبط بـ {formatArabicNumber(product.postIds.length)} منشور
-                        سابق.
-                      </Text>
-                    ) : null}
-                    <ProductPublicationHistory
-                      history={product.publicationHistory}
-                      accounts={connectedAccounts}
-                    />
                   </View>
-                ))
-              ) : (
-                <Text style={[styles.helper, { color: colors.mutedForeground }]}>
-                  افتح المعاينة لمراجعة النص والصور قبل الجدولة.
+                );
+              })}
+
+              <View style={styles.sectionHeader}>
+                <Text style={[styles.sectionTitle, { color: colors.foreground }]}>
+                  يُنشر على
                 </Text>
-              )}
-            </View>
-            <View style={styles.targetSectionHeader}>
-              <Text style={[styles.accountName, { color: colors.foreground }]}>
-                اختر حسابات النشر
-              </Text>
-              <Text style={[styles.helper, { color: colors.mutedForeground }]}>
-                المحدد: {formatArabicNumber(selectedTargetsCount)} من{" "}
-                {formatArabicNumber(connectedAccounts.length)}
-              </Text>
-            </View>
-            {!accountsLoading &&
-            !accountsError &&
-            connectedAccounts.length > 0 &&
-            selectedTargetsCount === 0 ? (
-              // The button below is disabled at zero, so without this line the
-              // screen reads «0 حساب» with no explanation of what to do.
-              <Text style={[styles.helper, { color: colors.warning }]}>
-                اختر حسابًا واحدًا على الأقل قبل المتابعة.
-              </Text>
-            ) : null}
-            {accountsError ? (
-              <Text
-                accessibilityRole="alert"
-                style={[styles.helper, { color: colors.destructive }]}
-              >
-                {formatUserErrorMessage(
-                  accountsError,
-                  "تعذر تحميل الحسابات المتصلة.",
-                )}
-              </Text>
-            ) : null}
-            {accountsLoading ? (
-              <Text style={[styles.helper, { color: colors.mutedForeground }]}>
-                جارٍ تحميل الحسابات المتصلة...
-              </Text>
-            ) : connectedAccounts.length ? (
-              connectedAccounts.map((account) => {
-                const key = `${account.channel}:${account.accountId}`;
-                const ready = account.authorizationStatus === "ready";
-                const checked = selectedTargetKeys.has(key);
-                return (
-                  <Pressable
-                    key={key}
-                    accessibilityRole="checkbox"
-                    accessibilityLabel={`${account.channel === "facebook" ? "فيسبوك" : "إنستغرام"}: ${account.accountName}`}
-                    accessibilityState={{ checked, disabled: !ready }}
-                    disabled={!ready || isPending}
-                    onPress={() => onToggleTarget(key)}
-                    style={[
-                      styles.accountOption,
-                      {
-                        borderColor: checked ? colors.primary : colors.border,
-                        opacity: ready ? 1 : 0.6,
-                      },
-                    ]}
+                <Text
+                  style={[styles.helper, { color: colors.mutedForeground }]}
+                >
+                  {formatArabicNumber(targets.length)} من{" "}
+                  {formatArabicNumber(readyAccountCount)}
+                </Text>
+              </View>
+
+              {/* One of the four, never two at once: an error and «لا توجد
+                  حسابات» said together read as two different problems. */}
+              {accountsError ? (
+                <View style={styles.accountError}>
+                  <Text
+                    accessibilityRole="alert"
+                    style={[styles.helper, { color: colors.destructive }]}
                   >
-                    <View
+                    {formatUserErrorMessage(
+                      accountsError,
+                      "تعذر تحميل الحسابات المتصلة.",
+                    )}
+                  </Text>
+                  <Pressable
+                    accessibilityRole="button"
+                    hitSlop={8}
+                    disabled={accountsLoading}
+                    onPress={onRetryAccounts}
+                  >
+                    <Text
                       style={[
-                        styles.checkbox,
+                        styles.link,
                         {
-                          borderColor: checked ? colors.primary : colors.border,
-                          backgroundColor: checked
-                            ? colors.primary
-                            : "transparent",
+                          color: accountsLoading
+                            ? colors.mutedForeground
+                            : colors.primary,
                         },
                       ]}
                     >
-                      {checked ? (
-                        <Icon
-                          name="check"
-                          size={13}
-                          color={colors.primaryForeground}
-                        />
-                      ) : null}
-                    </View>
-                    <View style={styles.accountDetails}>
-                      <Text
-                        style={[
-                          styles.accountName,
-                          { color: colors.foreground },
-                        ]}
-                      >
-                        {account.channel === "facebook" ? "فيسبوك" : "إنستغرام"}{" "}
-                        · {account.accountName}
-                      </Text>
-                      <Text
-                        style={[
-                          styles.helper,
-                          { color: ready ? colors.primary : colors.warning },
-                        ]}
-                      >
-                        {ready
-                          ? "متصل وجاهز للنشر"
-                          : "يحتاج إلى إعادة التحقق من الاتصال أو الصلاحيات"}
-                      </Text>
-                    </View>
-                    <Icon
-                      name={
-                        account.channel === "facebook"
-                          ? "facebook"
-                          : "instagram"
-                      }
-                      size={20}
-                      color={colors.primary}
-                    />
+                      إعادة المحاولة
+                    </Text>
                   </Pressable>
-                );
-              })
-            ) : (
-              <View style={{ gap: 10 }}>
-                <Text style={[styles.helper, { color: colors.warning }]}>
-                  لا توجد حسابات جاهزة. اربط فيسبوك أو إنستغرام أولًا.
+                </View>
+              ) : accountsLoading ? (
+                <Text
+                  style={[styles.helper, { color: colors.mutedForeground }]}
+                >
+                  جارٍ تحميل الحسابات المتصلة...
                 </Text>
-                <ActionButton
-                  label="ربط حسابات النشر"
-                  icon="link-2"
-                  compact
-                  onPress={() => {
-                    onClose();
-                    router.push("/(tabs)/more/accounts");
-                  }}
-                />
-              </View>
-            )}
-            {instagramMediaMissing ? (
+              ) : connectedAccounts.length ? (
+                <View style={styles.chips}>
+                  {connectedAccounts.map((account) => {
+                    const key = accountKey(account);
+                    const ready = account.authorizationStatus === "ready";
+                    const checked = selectedTargetKeys.has(key);
+                    return (
+                      <Pressable
+                        key={key}
+                        accessibilityRole="checkbox"
+                        accessibilityLabel={`${channelLabel(account.channel)}: ${account.accountName}${ready ? "" : " · يحتاج إعادة ربط"}`}
+                        accessibilityState={{ checked, disabled: !ready }}
+                        disabled={!ready || isPending}
+                        onPress={() => onToggleTarget(key)}
+                        style={[
+                          styles.chip,
+                          {
+                            borderColor: checked
+                              ? colors.primary
+                              : colors.border,
+                            backgroundColor: checked
+                              ? colors.accent
+                              : "transparent",
+                            opacity: ready ? 1 : 0.6,
+                          },
+                        ]}
+                      >
+                        <Icon
+                          name={
+                            checked
+                              ? "check-circle"
+                              : account.channel === "facebook"
+                                ? "facebook"
+                                : "instagram"
+                          }
+                          size={15}
+                          color={checked ? colors.primary : colors.mutedForeground}
+                        />
+                        <Text
+                          numberOfLines={1}
+                          style={[
+                            styles.chipLabel,
+                            {
+                              color: checked
+                                ? colors.foreground
+                                : colors.mutedForeground,
+                            },
+                          ]}
+                        >
+                          {channelLabel(account.channel)} · {account.accountName}
+                        </Text>
+                        {!ready ? (
+                          <Icon
+                            name="alert-triangle"
+                            size={13}
+                            color={colors.warning}
+                          />
+                        ) : null}
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              ) : (
+                <View style={styles.emptyAccounts}>
+                  <Text
+                    style={[styles.helper, { color: colors.warning }]}
+                  >
+                    لا توجد حسابات متصلة. اربط فيسبوك أو إنستغرام أولًا.
+                  </Text>
+                  <ActionButton
+                    label="ربط حسابات النشر"
+                    icon="link-2"
+                    compact
+                    onPress={() => {
+                      onClose();
+                      router.push("/(tabs)/more/accounts");
+                    }}
+                  />
+                </View>
+              )}
+
+              {quota && !quotaBlocks ? (
+                <Text
+                  style={[
+                    styles.helper,
+                    {
+                      color: quota.exceeds
+                        ? colors.warning
+                        : colors.mutedForeground,
+                    },
+                  ]}
+                >
+                  المتبقي في خطتك: {formatArabicNumber(quota.remaining)} من{" "}
+                  {formatArabicNumber(quota.limit)}
+                  {quota.exceeds
+                    ? " — قد لا تكفي هذه العملية، ويتحقق الخادم منها عند النشر."
+                    : "."}
+                </Text>
+              ) : null}
+            </ScrollView>
+
+            {/* The primary action stays under the thumb: with nine products
+                reviewed, a button at the end of a long scroll is a button the
+                merchant has to go looking for. */}
+            <View style={[styles.footer, { borderTopColor: colors.border }]}>
+              {publishError ? (
+                <Text
+                  accessibilityRole="alert"
+                  style={[styles.helper, { color: colors.destructive }]}
+                >
+                  {publishError}
+                </Text>
+              ) : null}
               <Text
-                accessibilityRole="alert"
-                style={[styles.helper, { color: colors.destructive }]}
+                accessibilityRole={blocker ? "alert" : undefined}
+                style={[
+                  styles.helper,
+                  blocker
+                    ? { color: colors.destructive }
+                    : { color: colors.mutedForeground },
+                ]}
               >
-                لا يمكن النشر على إنستغرام: أضف صورة أو فيديو لكل منتج محدد، أو
-                أزل إنستغرام من الحسابات المختارة.
+                {blocker ?? summary}
               </Text>
-            ) : null}
-            {repeatedPublicationCount > 0 ? (
-              <Text
-                accessibilityRole="alert"
-                style={[styles.helper, { color: colors.warning }]}
-              >
-                سبق نشر {formatArabicNumber(repeatedPublicationCount)} من
-                المنتجات المحددة على الحساب نفسه. المتابعة ستنشئ منشورًا جديدًا
-                ولن تعدّل المنشور السابق.
-              </Text>
-            ) : null}
-          </ScrollView>
-          {/* The primary action stays under the thumb: with nine products
-              reviewed, a button at the end of a long scroll is a button the
-              merchant has to go looking for. */}
-          <View style={[styles.footer, { borderTopColor: colors.border }]}>
-            {publishError ? (
-              <Text
-                accessibilityRole="alert"
-                style={[styles.helper, { color: colors.destructive }]}
-              >
-                {publishError}
-              </Text>
-            ) : null}
-            <ActionButton
-              label={
-                generatingPostTextId
-                  ? // The button is held while a draft is being written; saying
-                    // «جارٍ جدولة النشر» there would name the wrong work.
-                    "جارٍ توليد نص المنشور..."
-                  : isPending
-                    ? "جارٍ جدولة عمليات النشر..."
-                    : textActionsPending
-                      ? // A reset is too quick to announce, but a disabled
-                        // button with the normal label reads as broken.
-                        "جارٍ تحديث نص المنشور..."
-                      : repeatedPublicationCount > 0
-                        ? `تأكيد إنشاء منشورات جديدة · ${formatArabicNumber(selectedProducts.length)} منتج`
-                        : `جدولة ${formatArabicNumber(selectedProducts.length)} منتجًا على ${formatArabicNumber(selectedTargetsCount)} حساب`
-              }
-              icon={isPending ? "refresh-cw" : "send"}
-              disabled={
-                isPending ||
-                textActionsPending ||
-                selectedTargetsCount === 0 ||
-                selectedProducts.length === 0 ||
-                instagramMediaMissing
-              }
-              onPress={onStartPublication}
-            />
-            <ActionButton
-              label="إلغاء"
-              icon="x"
-              secondary
-              disabled={isPending}
-              onPress={onClose}
-            />
+              <ActionButton
+                label={busyLabel}
+                icon={isPending ? "refresh-cw" : "send"}
+                disabled={
+                  isPending ||
+                  textActionsPending ||
+                  blocker !== null ||
+                  selectedProducts.length === 0
+                }
+                onPress={onStartPublication}
+              />
+            </View>
           </View>
-        </View>
         </KeyboardAvoidingView>
       </View>
     </Modal>
@@ -700,19 +825,14 @@ export const ProductPublishModal = React.memo(function ProductPublishModal({
 });
 
 const styles = StyleSheet.create({
-  modalOverlay: {
+  overlay: {
     flex: 1,
     justifyContent: "center",
     padding: 16,
   },
-  dialogAvoider: {
+  avoider: {
     flex: 1,
     justifyContent: "center",
-  },
-  footer: {
-    gap: 10,
-    paddingTop: 12,
-    borderTopWidth: StyleSheet.hairlineWidth,
   },
   dialog: {
     maxHeight: "90%",
@@ -721,25 +841,34 @@ const styles = StyleSheet.create({
     padding: 16,
     gap: 12,
   },
-  modalHeader: {
+  header: {
     flexDirection: "row",
-    alignItems: "center",
+    alignItems: "flex-start",
     justifyContent: "space-between",
     gap: 12,
   },
-  modalTitle: {
+  headerCopy: {
+    flex: 1,
+    gap: 2,
+  },
+  title: {
     fontSize: 17,
     fontWeight: "800",
     textAlign: "right",
   },
-  modalCloseButton: {
+  subtitle: {
+    fontSize: 12.5,
+    lineHeight: 18,
+    textAlign: "right",
+  },
+  closeButton: {
     width: 44,
     height: 44,
     alignItems: "center",
     justifyContent: "center",
   },
   form: {
-    gap: 12,
+    gap: 14,
     paddingBottom: 16,
   },
   helper: {
@@ -747,30 +876,38 @@ const styles = StyleSheet.create({
     lineHeight: 20,
     textAlign: "right",
   },
-  description: {
-    fontSize: 13,
-    lineHeight: 19,
-    textAlign: "right",
-  },
   link: {
     fontSize: 13,
     fontWeight: "700",
     textAlign: "right",
   },
-  publicationReview: {
+  productBlock: {
     borderWidth: 1,
     borderRadius: 14,
     padding: 12,
-    gap: 10,
+    gap: 8,
   },
-  previewToggle: {
-    minHeight: 48,
+  productRow: {
+    minHeight: 44,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
     gap: 10,
   },
-  previewHeadingCopy: { flex: 1, minWidth: 0, gap: 2 },
+  productRowCopy: {
+    flex: 1,
+    gap: 2,
+  },
+  productName: {
+    fontSize: 14.5,
+    fontWeight: "800",
+    textAlign: "right",
+  },
+  facts: {
+    fontSize: 13.5,
+    fontWeight: "700",
+    textAlign: "right",
+  },
   postTextInput: {
     minHeight: 96,
     borderWidth: 1,
@@ -799,19 +936,7 @@ const styles = StyleSheet.create({
     justifyContent: "flex-end",
     gap: 18,
   },
-  targetSectionHeader: {
-    minHeight: 44,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: 10,
-  },
-  reviewProduct: {
-    borderTopWidth: StyleSheet.hairlineWidth,
-    paddingTop: 10,
-    gap: 8,
-  },
-  productMediaList: {
+  mediaList: {
     flexDirection: "row",
     flexWrap: "wrap",
     gap: 8,
@@ -823,38 +948,57 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  accountOption: {
+  repeatRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 10,
-    borderWidth: 1,
-    borderRadius: 13,
-    padding: 12,
+    gap: 8,
   },
-  checkbox: {
-    width: 22,
-    height: 22,
-    borderRadius: 7,
-    borderWidth: 1.5,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  accountDetails: {
+  repeatCopy: {
     flex: 1,
-    gap: 2,
   },
-  accountName: {
+  sectionHeader: {
+    minHeight: 32,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+  },
+  sectionTitle: {
     fontSize: 14.5,
     fontWeight: "800",
     textAlign: "right",
   },
-  historyBlock: {
-    gap: 4,
+  chips: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
   },
-  historyRow: {
+  chip: {
+    minHeight: 44,
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "space-between",
     gap: 8,
+    borderWidth: 1,
+    borderRadius: 22,
+    paddingHorizontal: 14,
+    maxWidth: "100%",
+  },
+  chipLabel: {
+    fontSize: 13,
+    fontWeight: "700",
+    textAlign: "right",
+    flexShrink: 1,
+  },
+  accountError: {
+    gap: 6,
+    alignItems: "flex-start",
+  },
+  emptyAccounts: {
+    gap: 10,
+  },
+  footer: {
+    gap: 10,
+    paddingTop: 12,
+    borderTopWidth: StyleSheet.hairlineWidth,
   },
 });
