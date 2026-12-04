@@ -135,11 +135,13 @@ function PublishProgress({
           },
         ]}
       >
-        {progress?.state === "complete"
-          ? `اكتمل النشر · ${formatArabicNumber(progress.successful)} من ${formatArabicNumber(progress.total)}`
-          : progress?.state === "incomplete"
-            ? `نُشر ${formatArabicNumber(progress.successful)} من ${formatArabicNumber(progress.total)} · يحتاج متابعة ${formatArabicNumber(progress.unattended)}`
-            : `جارٍ النشر · اكتمل ${formatArabicNumber(progress?.settled ?? 0)} من ${formatArabicNumber(progress?.total ?? 0)}`}
+        {progress?.state === "empty"
+          ? "لم تُسجَّل أي عملية لهذه الدفعة."
+          : progress?.state === "complete"
+            ? `اكتمل النشر · ${formatArabicNumber(progress.successful)} من ${formatArabicNumber(progress.total)}`
+            : progress?.state === "incomplete"
+              ? `نُشر ${formatArabicNumber(progress.successful)} من ${formatArabicNumber(progress.total)} · يحتاج متابعة ${formatArabicNumber(progress.unattended)}`
+              : `جارٍ النشر · اكتمل ${formatArabicNumber(progress?.settled ?? 0)} من ${formatArabicNumber(progress?.total ?? 0)}`}
       </Text>
       {snapshot.jobs.map((job) => {
         const settledElsewhere =
