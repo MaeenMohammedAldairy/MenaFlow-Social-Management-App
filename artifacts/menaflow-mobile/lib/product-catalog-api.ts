@@ -49,6 +49,7 @@ import {
   type InventoryMovement,
   type ProductCandidate,
   type ProductChangeDecisionResponse,
+  type ProductPostTextResult,
   type ProductChangeDiff,
   type ProductChangeProposal,
   type SocialAccountStatus,
@@ -227,10 +228,17 @@ export async function generateProductPostText(input: {
 }
 
 /** Store the merchant's own text, or `null` to go back to the composed one. */
+/**
+ * The server narrows `source` to `ai | manual | null`, but the published contract
+ * says `string | null` — and the contract is what the generated client types. The
+ * wrapper used to re-narrow it by hand, which typecheck rejected (a `string` is
+ * not a member of that union). It returns the contract type now; a caller that
+ * needs the union must narrow it, which is the honest place to do so.
+ */
 export async function setProductPostText(
   productId: string,
   text: string | null,
-): Promise<{ text: string; source: "ai" | "manual" | null; updatedAt?: string }> {
+): Promise<ProductPostTextResult> {
   return generatedSetProductPostText(productId, { text });
 }
 

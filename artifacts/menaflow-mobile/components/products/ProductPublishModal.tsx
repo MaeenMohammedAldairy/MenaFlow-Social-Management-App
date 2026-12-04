@@ -739,7 +739,7 @@ export const ProductPublishModal = React.memo(function ProductPublishModal({
                         {previous.latest ? (
                           <View style={styles.repeatRow}>
                             <Icon
-                              name="alert-triangle"
+                              name="alert-circle"
                               size={15}
                               color={colors.warning}
                             />
@@ -903,7 +903,7 @@ export const ProductPublishModal = React.memo(function ProductPublishModal({
                         </Text>
                         {!ready ? (
                           <Icon
-                            name="alert-triangle"
+                            name="alert-circle"
                             size={13}
                             color={colors.warning}
                           />
