@@ -8,7 +8,7 @@ import {
   text,
   timestamp,
 } from "drizzle-orm/pg-core";
-import { workspaces } from "./workspaces";
+import { workspaces } from "./workspaces.ts";
 
 /**
  * Every inbound webhook decision the server made, kept for a few days.

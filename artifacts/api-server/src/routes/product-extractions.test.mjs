@@ -3,8 +3,8 @@ import test from "node:test";
 import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { drizzle } from "drizzle-orm/node-postgres";
-import { getTableConfig } from "drizzle-orm/pg-core";
 import { workspaceMediaKey, productMediaStoragePath } from "../lib/product-utils.ts";
+import { applyMigrationsToSchema, pgConnectionOptions, pgTestOptions } from "../lib/test-support/pg-test-harness.mjs";
 import { build } from "esbuild";
 import express from "express";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -95,11 +95,11 @@ async function withRoutes(run, options = {}) {
     await writeFile(output, built.outputFiles[0].contents);
     const app = express(); app.use(express.json()); app.use("/api", (await import(pathToFileURL(output).href)).default);
     app.use((error, _req, res, _next) => { fixture.errors.push(error); res.status(500).json({ error: "internal error" }); });
-    server = app.listen(0, "127.0.0.1"); await new Promise((resolve) => server.once("listening", resolve));
+    server = app.listen(0, "127.0.0.1"); await new Promise((resolve) => {server.once("listening", resolve)});
     const url = `http://127.0.0.1:${server.address().port}/api`;
     await run(url);
   } finally {
-    if (server) await new Promise((resolve) => server.close(resolve));
+    if (server) await new Promise((resolve) => {server.close(resolve)});
     delete globalThis.__productRouteFixture;
     await rm(dir, { recursive: true, force: true });
   }
@@ -311,42 +311,48 @@ test("an advertisement with sizes creates one draft per chosen size", async () =
   });
 });
 
-const socket = process.env.MENAFLOW_TEST_PG_SOCKET;
-test("approval HTTP with PostgreSQL uses scoped sources, stored uploads and price constraints", { skip: !socket, timeout: 30000 }, async () => {
-  assert.ok(socket.startsWith("/"), "only local Unix sockets are allowed");
+test("approval HTTP with PostgreSQL uses scoped sources, stored uploads and price constraints", pgTestOptions({ timeout: 30000 }), async () => {
   const schemaName = `approval_test_${randomUUID().replaceAll("-", "")}`;
-  const admin = new pg.Client({ host: socket, database: "postgres" });
+  const admin = new pg.Client(pgConnectionOptions());
   await admin.connect();
-  await admin.query(`CREATE SCHEMA "${schemaName}"`);
-  const pool = new pg.Pool({ host: socket, database: "postgres", options: `-c search_path=${schemaName}` });
+  const pool = new pg.Pool(pgConnectionOptions({ options: `-c search_path=${schemaName}` }));
   const temp = await mkdtemp(path.join(here, ".approval-pg-test-"));
   const oldUrl = process.env.SUPABASE_URL, oldKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
   delete process.env.SUPABASE_URL; delete process.env.SUPABASE_SERVICE_ROLE_KEY;
   try {
+    // Replay the real supabase/migrations/ chain rather than a hand-built subset,
+    // so every NOT NULL, foreign key, CHECK and trigger is enforced.
+    await applyMigrationsToSchema(admin, schemaName);
     const bundle = await build({ entryPoints: [path.resolve("lib/db/src/schema/index.ts")], bundle: true, packages: "external", platform: "node", format: "esm", write: false, logLevel: "silent" });
     const schemaFile = path.join(temp, "schema.mjs"); await writeFile(schemaFile, bundle.outputFiles[0].contents);
     const schema = await import(pathToFileURL(schemaFile).href);
-    for (const name of ["productExtractionSuggestions", "productExtractionSources", "menaWhatsAppMessages", "menaWhatsAppMessageMedia", "products"]) {
-      const config = getTableConfig(schema[name]);
-      const columns = config.columns.map((column) => `"${column.name}" ${column.getSQLType()}`);
-      // This fixture deliberately adds the production price/currency constraint,
-      // but it is not a complete reproduction of all production migrations.
-      if (name === "products") columns.push('CHECK (price IS NULL OR currency IS NOT NULL)');
-      await pool.query(`CREATE TABLE "${config.name}" (${columns.join(", ")})`);
-    }
-    await pool.query(`INSERT INTO mena_whatsapp_messages (id, workspace_id, instance_name, group_id, group_jid, message_timestamp, created_at) VALUES
-      ('m1','ws','i','g','g@g.us',now(),now()), ('m2','other','i','g','g@g.us',now(),now());
-      INSERT INTO mena_whatsapp_message_media (id, workspace_id, instance_name, group_id, group_jid, message_id, media_index, download_status, created_at) VALUES
-      ('source-a','ws','i','g','g@g.us','m1',0,'stored',now()), ('source-b','ws','i','g','g@g.us','m1',1,'stored',now()),
-      ('foreign','other','i','g','g@g.us','m2',0,'stored',now()), ('pending','ws','i','g','g@g.us','m1',2,'pending',now());
-      INSERT INTO mena_product_extraction_suggestions (id, workspace_id, status, classification, extracted_data, sender_role) VALUES
-      ('s1','ws','review','product','{"name":"Watch","price":"10","currency":"YER","priceStatus":"confirmed","rawPriceText":"10 YER"}','merchant'),
-      ('s2','ws','review','product','{"name":"Watch","price":"10","currency":"YER"}','merchant'),
-      ('s3','ws','review','product','{"name":"Watch","price":"2500","currency":null}','merchant'),
-      ('s4','ws','review','product','{"name":"Watch","price":"10","currency":"YER"}','merchant'),
-      ('s5','ws','review','product','{"name":"Watch","price":"10","currency":"YER"}','merchant');
+    await pool.query(`
+      INSERT INTO mena_workspaces (id, name, created_by) VALUES ('ws', 'Test WS', 'owner'), ('other', 'Other WS', 'other-owner');
+      INSERT INTO mena_whatsapp_connections (owner_id, workspace_id, instance_name) VALUES ('owner', 'ws', 'i'), ('other-owner', 'other', 'i');
+      INSERT INTO mena_whatsapp_groups (id, workspace_id, owner_id, instance_name, name) VALUES ('g-ws', 'ws', 'owner', 'i', 'Group'), ('g-other', 'other', 'other-owner', 'i', 'Other Group');
+      INSERT INTO mena_whatsapp_messages (id, owner_id, workspace_id, instance_name, group_id, group_jid, remote_message_id, message_type, message_timestamp, created_at) VALUES
+        ('m1','owner','ws','i','g-ws','g@g.us','r1','image',now(),now()),
+        ('m2','other-owner','other','i','g-other','g@g.us','r2','image',now(),now());
+      INSERT INTO mena_whatsapp_message_media (id, owner_id, workspace_id, instance_name, group_id, group_jid, message_id, media_index, media_type, storage_key, storage_path, download_status, created_at) VALUES
+        ('source-a','owner','ws','i','g-ws','g@g.us','m1',0,'image','k/source-a','p/source-a','stored',now()),
+        ('source-b','owner','ws','i','g-ws','g@g.us','m1',1,'image','k/source-b','p/source-b','stored',now()),
+        ('foreign','other-owner','other','i','g-other','g@g.us','m2',0,'image','k/foreign','p/foreign','stored',now()),
+        ('pending','owner','ws','i','g-ws','g@g.us','m1',2,'image','k/pending','p/pending','pending',now());
+      INSERT INTO mena_product_extraction_suggestions (id, owner_id, workspace_id, source_key, group_key, ai_model, status, classification, extracted_data, sender_role) VALUES
+        ('s1','owner','ws','sk1','gk1','test-model','review','product','{"name":"Watch","price":"10","currency":"YER","priceStatus":"confirmed","rawPriceText":"10 YER"}','merchant'),
+        ('s2','owner','ws','sk2','gk2','test-model','review','product','{"name":"Watch","price":"10","currency":"YER"}','merchant'),
+        ('s3','owner','ws','sk3','gk3','test-model','review','product','{"name":"Watch","price":"2500","currency":null}','merchant'),
+        ('s4','owner','ws','sk4','gk4','test-model','review','product','{"name":"Watch","price":"10","currency":"YER"}','merchant'),
+        ('s5','owner','ws','sk5','gk5','test-model','review','product','{"name":"Watch","price":"10","currency":"YER"}','merchant'),
+        ('s1-other','other-owner','other','sk-other','gk-other','test-model','review','product','{"name":"Other","price":"10","currency":"YER"}','merchant');
       INSERT INTO mena_product_extraction_sources (workspace_id, suggestion_id, message_id) VALUES
-      ('ws','s1','m1'),('ws','s2','m1'),('ws','s3','m1'),('ws','s4','m1'),('ws','s5','m1'),('other','s1','m2');`);
+      ('ws','s1','m1'),('ws','s2','m1'),('ws','s3','m1'),('ws','s4','m1'),('ws','s5','m1'),('other','s1-other','m2');`
+    ).catch(async (error) => {
+      if (/mena_product_extraction_sources/.test(error.message) && /foreign key/.test(error.message)) {
+        throw error;
+      }
+      throw error;
+    });
     const uploaded = `product-media-image-${workspaceMediaKey("ws")}-${randomUUID()}-jpg`;
     const file = path.join(temp, productMediaStoragePath(uploaded));
     await mkdir(path.dirname(file), { recursive: true }); await writeFile(file, "stored test object");

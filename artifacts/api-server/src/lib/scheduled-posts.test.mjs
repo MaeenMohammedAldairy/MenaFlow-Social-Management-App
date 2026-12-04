@@ -308,7 +308,7 @@ test("a post that lost its media between scheduling and its time goes back to re
   assert.deepEqual(summary, { processed: 3 });
   assert.deepEqual(engineCalls, []);
   assert.equal(row("no-media").status, "review");
-  assert.equal(row("no-media").error, "أضف وسيطاً واحداً على الأقل قبل اعتماده أو نشره.");
+  assert.equal(row("no-media").error, "إنستغرام يتطلب صورة أو فيديو واحداً على الأقل قبل اعتماده أو نشره.");
   assert.equal(row("no-text").status, "review");
   assert.equal(row("no-text").error, "أضف نصاً للمنشور قبل اعتماده أو نشره.");
   assert.equal(row("foreign-media").status, "review");

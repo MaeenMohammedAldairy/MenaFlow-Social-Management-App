@@ -42,10 +42,10 @@ MenaFlow نظام من أربعة أجزاء تتحدث مع خادم واحد،
 | `lib/api-spec` | `@workspace/api-spec` | `openapi.yaml` — العقد المصدر، وأمر Orval للتوليد. |
 | `lib/api-zod` | `@workspace/api-zod` | مخططات Zod مولّدة (تحقق الطلبات/الاستجابات). |
 | `lib/api-client-react` | `@workspace/api-client-react` | عميل مولّد + React Query hooks + `custom-fetch.ts` (عنوان الخادم، التوكن، `x-workspace-id`). |
-| `lib/db` | `@workspace/db` | مخطط Drizzle (`src/schema/*.ts`) + اتصال `pg` + `schema-snapshot/` (مولّغ لبوابة CI فقط). |
-| `scripts/` (الجذر) | — | سكربتات تشغيل JS (ترحيلات بيانات، تقارير، نفق إنستغرام محلي). |
-| `scripts` | `@workspace/scripts` | أدوات TS صغيرة + اختباراتها. |
-| `supabase/migrations/` | — | **51 ملف SQL — المصدر الوحيد لتعريف قاعدة البيانات.** |
+| `lib/db` | `@workspace/db` | مخطط Drizzle (`src/schema/*.ts`، ESM أصيل بامتدادات `.ts`) + اتصال `pg` + حارس مضيف القاعدة (`connection-url.ts`) + `schema-snapshot/` (مولّدة لبوابة CI فقط). |
+| `lib/legal` | `@workspace/legal` | نصوص الخصوصية والشروط وحذف البيانات المشتركة لصفحات `/legal*`. |
+| `scripts/` (الجذر) | — (ليست حزمة؛ أُزيل هيكل `@workspace/scripts/hello` الفارغ) | سكربتات تشغيل Node (`dev.mjs`، نسخ احتياطي، ترحيلات بيانات، تقارير، نفق إنستغرام) + حراسات النشر والحصص والترحيلات. |
+| `supabase/migrations/` | — | **56 ملف SQL — المصدر الوحيد لتعريف قاعدة البيانات.** |
 | `docs/`, `.agents/memory/` | — | وثائق وقواعد للوكلاء. |
 
 **اتجاه التبعيات:** `mobile → api-client-react → api-zod`، `api-server → api-zod + db`، `api-spec → (يولّد) api-zod + api-client-react`. التطبيق لا يستورد `lib/db` إطلاقاً.
@@ -56,7 +56,7 @@ MenaFlow نظام من أربعة أجزاء تتحدث مع خادم واحد،
 
 ### 3.1 الإقلاع (`artifacts/api-server/src/index.ts`)
 1. يقرأ `PORT` (يُرمي خطأ إن غاب) ويستمع على `0.0.0.0`.
-2. عند الاستماع يُشغّل **كل العمال الخلفية داخل العملية نفسها**: `startAppWorkerLoops("all", { excludeInlineMediaDownload: true })`.
+2. عند الاستماع يستدعي `startQueuesOnceLocked()`: لا تبدأ العمال إلا بعد الاستحواذ على **قفل PostgreSQL الاستشاري** (`queue-driver-lock.ts`). النسخة التي لا تفوز بالقفل تخدم HTTP فقط دون أن تستهلك الطوابير مرتين. عند الفوز يُشغّل `startAppWorkerLoops("all", { excludeInlineMediaDownload: true })`.
 3. إذا `WHATSAPP_MEDIA_DOWNLOAD_INLINE_WORKER_ENABLED=true` يشغّل حلقة إضافية لتنزيل الوسائط كل 3 ثوانٍ.
 4. عند `SIGTERM/SIGINT`: يوقف العمال، يغلق الخادم، يغلق اتصال القاعدة.
 
@@ -238,27 +238,38 @@ PostgreSQL على Supabase فقط (`lib/db` يرفض أي مضيف غير `*.sup
 `draft` → `review` (بانتظار المراجعة) → `approved` (معتمد، بانتظار النشر/الجدولة) → `scheduled` (له `scheduledAt` مستقبلي) → `publishing` → `published` أو `failed`.
 العميل يستطيع ضبط `draft/review/scheduled` فقط (`normalizeClientSettableStatus` في `posts-domain.ts`)؛ `approved` عبر مسار الاعتماد، و`published/publishing` **لا يمكن تزويرهما من العميل إطلاقاً**.
 
-### 9.2 الإنشاء والتعديل
-`POST /api/posts` (مخطط `CreatePostBody` من `api-zod`): القنوات `facebook`/`instagram` فقط (أي `whatsapp` → 400)؛ `scheduled` بلا موعد مستقبلي → 422 برسالة واضحة (لا تهدئة صامتة إلى مسودة). فحص الحصة (`postsCreated` مقابل الخطة) قبل الحفظ. `PUT /api/posts/:id` للتعديل. `GET /api/posts` (قائمة/صفحة/`known-ids`/`events`/`report-summary`).
+### 9.2 الإنشاء والتعديل (`routes/posts-write.ts` + `lib/post-write-policy.ts`)
+`POST /api/posts` (مخطط `CreatePostBody` من `api-zod`): القنوات `facebook`/`instagram` فقط (أي `whatsapp` → 400)؛ `scheduled` بلا موعد مستقبلي → 422 برسالة واضحة (لا تهدئة صامتة إلى مسودة). فحص الحصة (`postsCreated` مقابل الخطة) قبل الحفظ. **`PATCH /api/posts/:id`** للتعديل (وليس PUT). `GET /api/posts` (قائمة/صفحة/`known-ids`/`events`/`report-summary`).
+- **قائمة سماح لـ`metadata`:** `pickClientPostMetadata` لا تقبل من العميل إلا `aiGenerated`, `aiProvider`, `aiModel`, `aiGeneratedAt`, `instagramBody`؛ وتُدمج عبر `mergePostMetadata` مع تنظيف المفاتيح المحذوفة. تعديل `body` يمسح `instagramBody` القديم حتى لا يُنشر نص إنستغرام مخصّص قديم.
+- **قفل المحتوى بعد النشر:** منشور بحالة `publishing` يُرفض تعديل محتواه بـ`409 POST_CONTENT_LOCKED`؛ ومنشور نُشر على قناة واحدة على الأقل (`hasPublishedChannel`) يُرفض تعديل نصه/وسائطه/قنواته بـ`409 PUBLISHED_CONTENT_IMMUTABLE` (التعديلات غير المحتوية كالتسمية/الجدولة تبقى متاحة حيث يسمح المسار). تغيير المحتوى يقتضي منشوراً جديداً.
 
-### 9.3 الجاهزية قبل النشر (`post-readiness.ts`)
-نفس القواعد التي ترفضها Meta لاحقاً، تُقال قبلها: إنستغرام يتطلب صورة (وإلا 422)، JPEG مطلوب لإنستغرام (`INSTAGRAM_IMAGE_JPEG_REQUIRED`)، حد النص 2200 (`INSTAGRAM_CAPTION_LIMIT`). `postReadinessIssueForRow` تُستخدم في المسار وفي التطبيق.
+### 9.3 الجاهزية قبل النشر (`lib/post-readiness.ts`)
+نفس القواعد التي ترفضها Meta لاحقاً، تُقال قبلها:
+- النص مطلوب (`POST_TEXT_REQUIRED`).
+- **إنستغرام يتطلب صورة أو فيديو فقط عندما يكون إنستغرام ضمن القنوات المستهدفة** (`INSTAGRAM_MEDIA_REQUIRED`)؛ **منشور نصي بلا وسائط صالح على فيسبوك وحده**.
+- JPEG مطلوب لصور إنستغرام (`INSTAGRAM_IMAGE_JPEG_REQUIRED`)، وألبوم إنستغرام 2–10 عناصر (`INSTAGRAM_CAROUSEL_REQUIRES_2_TO_10_ITEMS`).
+- حد نص إنستغرام **2200 حرف بلا قص صامت**: الجاهزية ترفض بـ`POST_TEXT_TOO_LONG_FOR_INSTAGRAM`، ومحرك النشر يرفض بـ`INSTAGRAM_CAPTION_TOO_LONG`.
+- `postReadinessIssueForRow` تُستخدم في الاعتماد والجدولة والنشر اليدوي والتلقائي — وفي النشر التلقائي تُفحص ضد **القنوات الفعلية المحجوزة** (تقاطع قنوات المنشور مع إعداد النشر التلقائي)، فمنشور FB+IG نصي يُنشر تلقائياً على فيسبوك إذا كان إنستغرام غير مفعّل في الإعداد.
 
 ### 9.4 الاعتماد والنشر التلقائي
-الاعتماد (`approved`) ينشر فوراً فقط إذا كانت `mena_content_settings.autoPublishEnabled=true` للقنوات المحددة؛ وإلا يبقى «معتمد — بانتظار النشر» (التسمية صادقة منذ PR #120). التطبيق يملك «اعتمد وتابع» و«اعتمد الجاهزة (N)» (تسلسلي، يتوقف عند أول فشل) — في `ContentScreen` مع منطق `isPostReadyToApprove` في `lib/content-utils.ts`.
+الاعتماد (`approved`) ينشر فوراً فقط إذا كانت `mena_content_settings.autoPublishEnabled=true` للقنوات المحددة؛ وإلا يبقى «معتمد — بانتظار النشر». التطبيق يملك «اعتمد وتابع» و«اعتمد الجاهزة (N)» (تسلسلي، يتوقف عند أول فشل، ويُظهر سبب الفشل ولا يخفيه) — في `ContentScreen` مع منطق `isPostReadyToApprove` في `lib/content-utils.ts`.
 
-### 9.5 النشر الفعلي (`lib/meta-publishing.ts`)
-`POST /api/posts/:id/publish` مع `channels` (القناة المنشورة سابقاً تُرفض بـ409 `alreadyPublished`؛ التطبيق يفتح الحوار على القنوات الفاشلة فقط). ثم `publishPostToMeta`:
-- **فيسبوك:** يرفع الصور (حتى 10، JPEG/PNG — `selectFacebookPhotoMedia`) ثم ينشر على الصفحة (ألبوم أو صورة واحدة أو نص/رابط)، ويقرأ الـpermalink.
-- **إنستغرام:** ينشئ «حاوية» نشر، ينتظر جاهزيتها (`waitForInstagramContainer`)، ثم ينشر. الوسائط يجب أن تكون **قابلة للجلب علناً** بواسطة Meta → روابط موقّعة من `MENA_PUBLIC_MEDIA_BASE_URL` (`/social/products/public-media/:id` و`/social/whatsapp/public-media/:id`)؛ محلياً يحتاج نفقاً (`pnpm dev:instagram` عبر cloudflared).
+### 9.5 النشر الفعلي (`lib/meta-publishing.ts` + `routes/posts-publishing.ts`)
+`POST /api/posts/:id/publish` مع `channels`:
+- **يشترط حالة `approved` أو `scheduled` أو `failed`** (`canManuallyPublishStatus`): محاولة نشر `draft` أو `review` مباشرة تُرفض بـ`409 POST_NOT_APPROVED` قبل الحجز، والتطبيق يعتمدها أولاً ثم ينشرها. القناة المنشورة سابقاً تُرفض بـ409؛ والتطبيق يفتح الحوار على القنوات الفاشلة فقط.
+- ثم `publishPostToMeta`:
+  - **فيسبوك:** يرفع الصور (حتى 10، JPEG/PNG — `selectFacebookPhotoMedia`) ثم ينشر على الصفحة (ألبوم أو صورة واحدة أو فيديو MP4 واحد أو **نص بلا وسائط**)، ويقرأ الـpermalink.
+  - **إنستغرام:** ينشئ «حاوية» نشر، ينتظر جاهزيتها (`waitForInstagramContainer`)، ثم ينشر. الوسائط يجب أن تكون **قابلة للجلب علناً** بواسطة Meta → روابط موقّعة من `MENA_PUBLIC_MEDIA_BASE_URL` (`/social/products/public-media/:id` و`/social/whatsapp/public-media/:id`)؛ محلياً يحتاج نفقاً (`pnpm dev:instagram` عبر cloudflared).
 - كل قناة تكتب `publishResults[channel] = {status, postId, permalink}` وحدثاً في `mena_post_activity_events`. التوكن يُفكّ تشفيره عند الطلب ويُعاد تشفيره عند الاستخدام (`meta-token-crypto.ts`: AES-256-GCM، `IV:tag:ciphertext`، مفتاح من `ENCRYPTION_KEY`، ودوران عبر `ENCRYPTION_KEY_PREVIOUS`).
 - الفشل في أي قناة → `markPostPublishFailed` (نقطة واحدة في `posts-domain.ts`) تكتب الحالة **و** تضع إشعار «فشل نشر منشور» (§12). `POST /api/posts/:id/verify-facebook` للتحقق اللاحق من حالة النشر.
 
 ### 9.6 الجدولة (`lib/scheduled-posts.ts`)
 عامل كل 15 ثانية: يحجز المنشورات `scheduled` التي حان وقتها (`SKIP LOCKED`، دفعة 10)، يقلبها إلى `publishing`، ثم ينشرها بنفس `publishPostToMeta` — «لا يخترع وجهات».
 
-### 9.7 نشر منتج مباشرة
-`POST /api/social/products/publish` (منتجات × أهداف {channel, accountId}) → مصفوفة في `mena_product_publication_jobs` → عامل `product-publication` (3 ثوانٍ) يؤلّف نص المنشور (`composeProductPostBody`)، ينشئ `posts`، وينشر بنفس المسار؛ `permalink` يُحفظ، و`/publish-jobs/retry` لإعادة المحاولة.
+### 9.7 مراجعة المنتج (`verifiedAt`) ونشر منتج مباشرة
+- **`verifiedAt` تعني مراجعة بشرية صريحة** (`lib/product-validation.ts` → `resolveVerifiedAt`): `POST`/`PUT /social/products` لا تختم `verifiedAt` إلا إذا كانت الحالة `active` **و** (`verify: true` صراحةً مع بقاء الحقائق، أو حفظ منتج `active` مُتحقَّق منه مسبقاً دون تغيير أي حقل حقيقة: الاسم/السعر/العملة/التوفر/الوصف/الوسائط). أي تغيير في الحقائق يصفّر `verifiedAt`. `POST /social/products/import-post` ينشئ دائماً `draft` بلا ختم. وللاعتماد الصريح مسار **`POST /api/social/products/:id/verify`** (`verifyCatalogProduct`).
+- `POST /api/social/products/publish` (منتجات × أهداف `{channel, accountId}`) يفحص الحصة مسبقاً (`409 POSTS_QUOTA_INSUFFICIENT`) ويرفض الأزواج الجارية (`409 PRODUCT_PUBLICATION_IN_FLIGHT`)، ثم يُدرج في `mena_product_publication_jobs` → عامل `product-publication` يؤلّف النص (`composeProductPostBody`)، ينشئ صف `mena_posts` لكل هدف (فيسبوك + إنستغرام = صفّان = وحدتا حصة حالياً)، وينشر بنفس المسار؛ `permalink` يُحفظ.
+- **التراجع التلقائي (backoff):** أخطاء Meta العابرة (429/5xx، رموز 1/2/4/17/32/613، أو `INSTAGRAM_MEDIA_PROCESSING_TIMEOUT` — وأبداً `unknown` غير المؤكد) تُعاد إلى `queued` بتأخير `30s × 2^(attempt-1)` حتى 3 محاولات (`isTransientMetaApiError` / `isProductPublicationRetryable`). أخطاء `action_required` (انتهاء توكن، نقص صلاحية، حد 2200…) يمكن إعادة محاولتها يدوياً عبر `/publish-jobs/retry` بعد الإصلاح، باستثناء `PUBLISH_RESULT_UNCERTAIN` و`SUBSCRIPTION_LIMIT_REACHED:posts` حمايةً من التكرار.
 
 ---
 
@@ -326,7 +337,7 @@ PostgreSQL على Supabase فقط (`lib/db` يرفض أي مضيف غير `*.sup
 
 ## 14. الاشتراكات والخطط والحصص
 
-`lib/plan-catalog.ts` هو المرجع الوحيد: `free` (10 منشورات، 10 AI، قناتان) · `starter` «بداية» 9$ (100/100/3) · `growth` «نمو» 29$ (500/500/3). `mena_workspace_subscriptions` يحمل الحالة والتجربة والفترة؛ `mena_workspace_subscription_usage` يعدّ الاستهلاك لكل `periodKey`؛ `entitlements.ts`/`subscription-denial.ts` تحسم الرفض برسالة مفهومة. `GET /api/subscription` و`/api/plans` (عام). **لا يوجد مزوّد دفع موصول** (العمودان `paymentProvider`/`providerSubscriptionId` موجودان فارغين)، ولا تفعيل يدوي من لوحة المالك حتى الآن.
+`lib/plan-catalog.ts` هو المرجع المشترك مع ثوابت المُحفِّز في SQL (يراقب تطابقهما `scripts/plan-limit-guard.test.mjs`): `free` (10 منشورات، 10 AI، قناتان) · `starter` «الأساسية» 9$ (100/100/3) · `growth` «النمو» 29$ (500/500/3). `mena_workspace_subscriptions` يحمل الحالة والتجربة والفترة؛ `mena_workspace_subscription_usage` يعدّ الاستهلاك لكل `periodKey` بقاعدة واحدة في TypeScript وفي مُحفِّز PostgreSQL (`20261204120000_align_post_subscription_usage_period.sql`) وفي تجميع `/api/owner`: اشتراك `active` غير منتهٍ بحدَّي فترة → `billing:YYYY-MM-DD` (بداية الفترة UTC)، وتجربة `trialing` غير منتهية (7 أيام على خطة النمو عند إنشاء مساحة العمل) → حدود النمو تحت مفتاح شهر UTC `YYYY-MM`، وما عدا ذلك (مجاني/متأخر/ملغى/منتهٍ/بلا حدود) → حدود الخطة الفعلية أو المجاني تحت `YYYY-MM`. استيرادات Meta (`meta_import`) لا تستهلك حصة المنشورات. `entitlements.ts`/`subscription-denial.ts` تحسم الرفض برسالة مفهومة. `GET /api/subscription` و`/api/plans` (عام). **لا يوجد مزوّد دفع موصول** (العمودان `paymentProvider`/`providerSubscriptionId` موجودان فارغين)، ولا تفعيل يدوي من لوحة المالك حتى الآن.
 
 ---
 
@@ -351,7 +362,7 @@ Expo Router (`app/`)، React Native، React Query، خط Cairo، `expo-image`، 
 ---
 
 ## 16. لوحة المالك (`/owner`)
-Vite SPA من أربع صفحات: **Overview** (توزيع الخطط، حالة الاشتراكات، القنوات المتصلة، الوارد 24 ساعة، الطلبات، الردود الآلية 24 ساعة) · **Workers** (صحة العمال من اللقطات) · **AutoReplies** · **Workspaces** (قائمة + تفاصيل: الاشتراك، الاستخدام، الأعضاء، واتساب، Meta). الصفحة HTML عامة بلا فهرسة، وكل رقم خلفها يتطلب إما `MENA_OWNER_CONSOLE_TOKEN` (مفتاح ثابت ≥24 حرفاً) أو جلسة Clerk لمستخدم في `MENA_OWNER_USER_IDS`. **للقراءة فقط** — لا تفعيل اشتراكات ولا إجراءات.
+Vite SPA من أربع صفحات: **Overview** (توزيع الخطط، حالة الاشتراكات، القنوات المتصلة، الوارد 24 ساعة، الطلبات، الردود الآلية 24 ساعة) · **Workers** (صحة العمال من اللقطات) · **AutoReplies** · **Workspaces** (قائمة + تفاصيل: الاشتراك، الاستخدام، الأعضاء، واتساب، Meta). الصفحة HTML عامة بلا فهرسة، وكل رقم خلفها يتطلب إما `MENA_OWNER_CONSOLE_TOKEN` (مفتاح ثابت ≥24 حرفاً، مع مهرّب `LIKE` في البحث ومتعقّب محاولات دخول محدود السعة TTL/LRU في `owner-console.ts`) أو جلسة Clerk لمستخدم في `MENA_OWNER_USER_IDS`. لافتة التنبيهات (`AlertBanner`) تُمرَّر لها توكن الجلسة نفسه. **للقراءة فقط** — لا تفعيل اشتراكات ولا إجراءات.
 
 ---
 
@@ -364,11 +375,11 @@ Vite SPA من أربع صفحات: **Overview** (توزيع الخطط، حال�
 
 **سكربتات جذرية:** `migrate-whatsapp-albums.js` · `migrate-workspaces.mjs` · `whatsapp-group-identity-migration.mjs` · `report-whatsapp-album-post-candidates.js` · `preview-whatsapp-media-recovery.js` · `export-product-review-fixtures.mjs` · `dev-instagram-tunnel.mjs` · `post-merge.sh` — **ترحيلات بيانات** لا مخطط. وفي `api-server/scripts/`: نقل الوسائط إلى Supabase.
 
-**CI (`.github/workflows/ci.yml`):** تثبيت مقفل → `lint` → **بوابة انحراف المخطط** (إعادة توليد لقطة Drizzle وأي فرق = فشل) → **بوابة انحراف العقد** (إعادة توليد Orval وأي فرق = فشل) → `pnpm test` → `typecheck` → بناء الخادم → `expo export` للويب. إضافة إلى CodeQL وDependabot.
+**CI (`.github/workflows/ci.yml`):** خدمة `postgres:16-alpine` → تثبيت مقفل → `lint` (يشمل الخادم والسكربتات والجوال ولوحة المالك مع `react-hooks`) → **بوابة انحراف المخطط** (إعادة توليد لقطة Drizzle وأي فرق = فشل) → **بوابة انحراف العقد** (إعادة توليد Orval وأي فرق = فشل) → تطبيق كل الترحيلات على قاعدة صفرية (`scripts/verify-migrations.mjs`) → `pnpm test` مع `MENAFLOW_REQUIRE_PG=true` وبوابة `verify-pg-tap.mjs` تمنع تخطّي اختبارات PostgreSQL وتثبت تشغيل ملفاتها الـ11 → `typecheck` → بناء الخادم → `expo export` للويب. إضافة إلى CodeQL وDependabot.
 
 **أهم متغيرات `.env`** (القالب `.env.example`):
 - قاعدة: `DATABASE_URL` (Supabase فقط)، `SUPABASE_URL/SERVICE_ROLE_KEY/STORAGE_BUCKET`.
-- خادم: `PORT`, `NODE_ENV`, `MENA_TRUST_PROXY`, `MENA_CORS_ORIGINS`.
+- خادم: `PORT`, `NODE_ENV`, `MENA_TRUST_PROXY`, `MENA_CORS_ORIGINS`, `MENA_CLERK_PROXY_HOSTS` (نطاقات إضافية مسموحة لوكيل Clerk، مغلق افتراضياً 503/403)، `MENA_WORKER_TICK_SECRET` / `CRON_SECRET` (مسار `GET`/`POST /api/internal/worker-tick`).
 - مصادقة: `MENA_AUTH_DISABLED` (تطوير فقط)، `MENA_OWNER_EMAIL`، `CLERK_*`.
 - تشفير: `ENCRYPTION_KEY` (≥32)، `ENCRYPTION_KEY_PREVIOUS` (دوران).
 - Meta: `FACEBOOK_APP_ID/SECRET`, `META_GRAPH_VERSION=v26.0`, `MENA_FACEBOOK_REDIRECT_URI`, `MENA_FACEBOOK_WEB_ORIGINS`, `MENA_META_WEBHOOK_VERIFY_TOKEN`.

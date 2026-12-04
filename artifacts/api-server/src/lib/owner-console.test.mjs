@@ -3,6 +3,8 @@ import test from "node:test";
 import {
   bearerToken,
   clampOwnerLimit,
+  createAuthAttemptTracker,
+  escapeLikePattern,
   matchesOwnerConsoleToken,
   ownerConsoleMode,
   ownerConsoleTokens,
@@ -149,4 +151,38 @@ test("reporting windows fall back to 24 hours and clamp the rest", () => {
 test("the usage period key matches the subscription usage table", () => {
   assert.equal(ownerUsagePeriodKey(new Date("2026-01-09T10:00:00Z")), "2026-01");
   assert.equal(ownerUsagePeriodKey(new Date("2026-12-31T23:00:00Z")), "2026-12");
+});
+
+test("auth failures expire after the window instead of accumulating forever", () => {
+  let now = 1_000_000;
+  const tracker = createAuthAttemptTracker({ now: () => now, maxFailures: 3, windowMs: 1_000, blockMs: 5_000 });
+  tracker.recordFailure("ip-1");
+  tracker.recordFailure("ip-1");
+  now += 1_001;
+  assert.equal(tracker.isBlocked("ip-1"), false);
+  assert.equal(tracker.size, 0, "expired sub-threshold entry must be removed");
+  assert.equal(tracker.recordFailure("ip-1"), false, "count restarts after the window");
+  assert.equal(tracker.recordFailure("ip-1"), false);
+  assert.equal(tracker.recordFailure("ip-1"), true, "third failure inside window blocks");
+  assert.equal(tracker.isBlocked("ip-1"), true);
+  now += 5_001;
+  assert.equal(tracker.isBlocked("ip-1"), false, "block expires");
+  assert.equal(tracker.size, 0);
+});
+
+test("auth tracker stays bounded under many distinct source IPs", () => {
+  let now = 0;
+  const tracker = createAuthAttemptTracker({ now: () => now, maxKeys: 5, windowMs: 10_000 });
+  for (let i = 0; i < 50; i += 1) tracker.recordFailure(`ip-${i}`);
+  assert.equal(tracker.size, 5);
+  now += 20_000;
+  tracker.recordFailure("fresh");
+  assert.equal(tracker.size, 1, "expired entries are pruned before evicting live ones");
+  tracker.clear("fresh");
+  assert.equal(tracker.size, 0);
+});
+
+test("workspace search escapes LIKE wildcards and backslashes", () => {
+  assert.equal(escapeLikePattern("100%"), "100\\%");
+  assert.equal(escapeLikePattern("a_b\\c"), "a\\_b\\\\c");
 });

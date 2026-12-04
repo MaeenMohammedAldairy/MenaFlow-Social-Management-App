@@ -19,7 +19,7 @@ import {
 const app = express();
 app.use("/api", legal);
 const server = app.listen(0, "127.0.0.1");
-await new Promise((resolve) => server.once("listening", resolve));
+await new Promise((resolve) => {server.once("listening", resolve)});
 const { port } = server.address();
 const get = async (path) => {
   const res = await fetch(`http://127.0.0.1:${port}${path}`);

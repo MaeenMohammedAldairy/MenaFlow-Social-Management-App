@@ -7,23 +7,24 @@ import {
   productPublicationJobs,
   products,
 } from "@workspace/db";
-import { missingMetaIntegrationPermissions } from "../lib/meta-oauth";
+import { missingMetaIntegrationPermissions } from "../lib/meta-oauth.ts";
 import {
   buildProductPublicationMatrix,
   describeInFlightPublications,
   inFlightPublicationPairs,
+  isProductPublicationRetryable,
   type ProductPublicationTarget,
-} from "../lib/product-publishing-logic";
+} from "../lib/product-publishing-logic.ts";
 import {
   missingProductFieldMessages,
   productPublicationBlockers,
-} from "../lib/product-draft-policy";
-import { requireWorkspace, requestWorkspaceId, requestWorkspaceUserId } from "../lib/workspace-context";
-import { requireOwnerId } from "../lib/owner-access";
+} from "../lib/product-draft-policy.ts";
+import { requireWorkspace, requestWorkspaceId, requestWorkspaceUserId } from "../lib/workspace-context.ts";
+import { requireOwnerId } from "../lib/owner-access.ts";
 import { requireProductWriter } from "../lib/product-intake-service.ts";
-import { processProductPublicationQueue } from "../lib/product-publishing";
+import { processProductPublicationQueue } from "../lib/product-publishing.ts";
 import { productPostText, validateProductPostText } from "../lib/product-post-text.ts";
-import { getSubscriptionOverview } from "../lib/subscriptions";
+import { getSubscriptionOverview } from "../lib/subscriptions.ts";
 import { logger } from "../lib/logger.ts";
 
 const router = Router();
@@ -385,6 +386,32 @@ router.post(
     return;
   }
   const workspaceId = requestWorkspaceId(req);
+  const candidates = await db
+    .select({
+      id: productPublicationJobs.id,
+      status: productPublicationJobs.status,
+      lastError: productPublicationJobs.lastError,
+    })
+    .from(productPublicationJobs)
+    .where(and(
+      eq(productPublicationJobs.workspaceId, workspaceId),
+      inArray(productPublicationJobs.id, jobIds),
+    ));
+  const retryableIds = candidates
+    .filter((job) => isProductPublicationRetryable(job))
+    .map((job) => job.id);
+  if (retryableIds.length === 0) {
+    const blockedByUncertain = candidates.some(
+      (job) => job.lastError === "PUBLISH_RESULT_UNCERTAIN",
+    );
+    res.status(409).json({
+      error: blockedByUncertain
+        ? "نتيجة المحاولة السابقة غير مؤكدة؛ راجع الحساب على Meta قبل إعادة النشر حتى لا يتكرر المنشور."
+        : "لا توجد عمليات قابلة لإعادة المحاولة ضمن التحديد.",
+      code: blockedByUncertain ? "PRODUCT_PUBLICATION_OUTCOME_UNCERTAIN" : "PRODUCT_PUBLICATION_NOT_RETRYABLE",
+    });
+    return;
+  }
   const retried = await db
     .update(productPublicationJobs)
     .set({
@@ -398,13 +425,13 @@ router.post(
     })
     .where(and(
       eq(productPublicationJobs.workspaceId, workspaceId),
-      eq(productPublicationJobs.status, "failed"),
-      inArray(productPublicationJobs.id, jobIds),
+      inArray(productPublicationJobs.status, ["failed", "action_required"]),
+      inArray(productPublicationJobs.id, retryableIds),
     ))
     .returning();
   if (retried.length === 0) {
     res.status(409).json({
-      error: "لا توجد عمليات فاشلة قابلة لإعادة المحاولة ضمن التحديد.",
+      error: "تغيرت حالة العمليات قبل إعادة المحاولة؛ حدّث القائمة وحاول مجدداً.",
     });
     return;
   }

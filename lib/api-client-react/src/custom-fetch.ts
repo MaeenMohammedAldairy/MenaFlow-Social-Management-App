@@ -46,6 +46,7 @@ const DEFAULT_JSON_ACCEPT = "application/json, application/problem+json";
 // ---------------------------------------------------------------------------
 
 let _baseUrl: string | null = null;
+const _trustedOrigins = new Set<string>();
 let _authTokenGetter: AuthTokenGetter | null = null;
 let _workspaceIdGetter: (() => string | null | Promise<string | null>) | null = null;
 
@@ -58,6 +59,65 @@ let _workspaceIdGetter: (() => string | null | Promise<string | null>) | null = 
  */
 export function setBaseUrl(url: string | null): void {
   _baseUrl = url ? url.replace(/\/+$/, "") : null;
+}
+
+/**
+ * Additional API origins allowed to receive `Authorization` and `x-workspace-id`
+ * (beyond `setBaseUrl` and the browser's own origin). Pass `null` to clear.
+ */
+export function setTrustedApiOrigins(origins: readonly string[] | null): void {
+  _trustedOrigins.clear();
+  for (const origin of origins ?? []) {
+    try {
+      const parsed = new URL(origin);
+      if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+        _trustedOrigins.add(parsed.origin);
+      }
+    } catch {
+      // Ignore malformed entries; fail closed rather than trusting a prefix.
+    }
+  }
+}
+
+function currentLocationOrigin(): string | null {
+  const location = (globalThis as { location?: { origin?: string } }).location;
+  return typeof location?.origin === "string" ? location.origin : null;
+}
+
+/**
+ * Credentials belong only to our API origin(s) — never to an arbitrary absolute
+ * or protocol-relative URL (`https://…` / `//…`) passed by caller data.
+ */
+export function isTrustedApiRequestUrl(
+  input: RequestInfo | URL,
+  context: {
+    baseUrl?: string | null;
+    locationOrigin?: string | null;
+    trustedOrigins?: ReadonlySet<string>;
+  } = {},
+): boolean {
+  const baseUrl = context.baseUrl !== undefined ? context.baseUrl : _baseUrl;
+  const locationOrigin =
+    context.locationOrigin !== undefined ? context.locationOrigin : currentLocationOrigin();
+  const trustedOrigins = context.trustedOrigins ?? _trustedOrigins;
+  const raw = resolveUrl(input).trim();
+
+  // Root-relative path (`/api/...`), never protocol-relative (`//host/...`).
+  if (raw.startsWith("/") && !raw.startsWith("//") && !raw.startsWith("/\\")) {
+    return true;
+  }
+  const base = baseUrl || locationOrigin;
+  if (!base) return false;
+  try {
+    const target = new URL(raw, base);
+    if (target.protocol !== "https:" && target.protocol !== "http:") return false;
+    const allowed = new Set<string>(trustedOrigins);
+    if (baseUrl) allowed.add(new URL(baseUrl).origin);
+    if (locationOrigin && locationOrigin !== "null") allowed.add(new URL(locationOrigin).origin);
+    return allowed.has(target.origin);
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -188,13 +248,19 @@ async function sendApiRequest(
 ): Promise<Response> {
   input = applyBaseUrl(input);
   const headers = mergeHeaders(isRequest(input) ? input.headers : undefined, init.headers);
-  if (_authTokenGetter && !headers.has("authorization")) {
-    const token = await _authTokenGetter();
-    if (token) headers.set("authorization", `Bearer ${token}`);
-  }
-  if (_workspaceIdGetter && !headers.has("x-workspace-id")) {
-    const workspaceId = await _workspaceIdGetter();
-    if (workspaceId) headers.set("x-workspace-id", workspaceId);
+  if (isTrustedApiRequestUrl(input)) {
+    if (_authTokenGetter && !headers.has("authorization")) {
+      const token = await _authTokenGetter();
+      if (token) headers.set("authorization", `Bearer ${token}`);
+    }
+    if (_workspaceIdGetter && !headers.has("x-workspace-id")) {
+      const workspaceId = await _workspaceIdGetter();
+      if (workspaceId) headers.set("x-workspace-id", workspaceId);
+    }
+  } else {
+    // Never forward caller-supplied credentials to an untrusted origin either.
+    headers.delete("authorization");
+    headers.delete("x-workspace-id");
   }
   const signal = init.signal ?? (isRequest(input) ? input.signal : undefined);
   if (signal?.aborted) {

@@ -52,7 +52,7 @@ const snapshot = (ownerId, workspaceId, total, latest) => ({
 });
 
 /** Let every already-scheduled microtask and immediate run. */
-const flush = () => new Promise((resolve) => setImmediate(resolve));
+const flush = () => new Promise((resolve) => {setImmediate(resolve)});
 
 test("the first read is a baseline and reports nothing", () => {
   assert.deepEqual(diffPostChangeSnapshots(null, [snapshot("o1", "w1", 3, "t1")]), []);

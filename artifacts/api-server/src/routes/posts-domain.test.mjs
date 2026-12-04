@@ -162,13 +162,14 @@ test("a post approved for Instagram only is not published to Facebook", async ()
 
 test("a post that is not ready goes back to review and is counted as failed", async () => {
   seed(
-    approvedPost({ id: "no-media", mediaUrls: [] }),
+    approvedPost({ id: "no-media", channels: ["facebook", "instagram"], mediaUrls: [] }),
     approvedPost({ id: "no-text", body: " ", title: " " }),
     approvedPost({ id: "foreign-media", mediaUrls: [foreignProductMediaId()] }),
   );
 
   const summary = await publishApprovedPosts("owner-1", "workspace-1", [
     "facebook",
+    "instagram",
   ]);
 
   assert.deepEqual(summary, { processed: 3, published: 0, failed: 3 });
@@ -178,7 +179,7 @@ test("a post that is not ready goes back to review and is counted as failed", as
   // worker writes and the manual route answers with — not the internal code.
   assert.equal(
     row("no-media").error,
-    "أضف وسيطاً واحداً على الأقل قبل اعتماده أو نشره.",
+    "إنستغرام يتطلب صورة أو فيديو واحداً على الأقل قبل اعتماده أو نشره.",
   );
   assert.equal(row("no-text").error, "أضف نصاً للمنشور قبل اعتماده أو نشره.");
   assert.equal(
@@ -402,4 +403,11 @@ test("an empty queue announces nothing", async () => {
   } finally {
     unsubscribe();
   }
+});
+
+test("a Facebook-only text post without media auto-publishes on Facebook", async () => {
+  seed(approvedPost({ id: "fb-text", channels: ["facebook"], mediaUrls: [] }));
+  const summary = await publishApprovedPosts("owner-1", "workspace-1", ["facebook"]);
+  assert.deepEqual(summary, { processed: 1, published: 1, failed: 0 });
+  assert.equal(row("fb-text").status, "published");
 });

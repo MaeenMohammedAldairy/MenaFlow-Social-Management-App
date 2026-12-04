@@ -64,7 +64,7 @@ async function withApi(operation) {
   try {
     return await operation(`http://127.0.0.1:${address.port}`);
   } finally {
-    await new Promise((resolve) => server.close(resolve));
+    await new Promise((resolve) => {server.close(resolve)});
   }
 }
 

@@ -173,6 +173,42 @@ export function publishReasonLabel(reason: unknown): string | null {
   if (reason === "POST_TEXT_REQUIRED") {
     return "أضف نصاً للمنشور قبل اعتماده أو نشره.";
   }
+  if (reason === "POST_TEXT_TOO_LONG_FOR_INSTAGRAM" || reason === "INSTAGRAM_CAPTION_TOO_LONG") {
+    return "نص المنشور يتجاوز حد إنستغرام (2200 حرف). اختصر النص أو أزل إنستغرام من القنوات المختارة.";
+  }
+  if (reason === "POST_NOT_APPROVED") {
+    return "اعتمد المنشور أولاً قبل نشره.";
+  }
+  if (reason === "PUBLISHED_CONTENT_IMMUTABLE") {
+    return "لا يمكن تعديل محتوى منشور سبق نشره؛ أنشئ منشوراً جديداً بالنص المعدّل.";
+  }
+  if (reason === "POST_CONTENT_LOCKED") {
+    return "المنشور قيد النشر أو سبق نشره؛ لا يمكن تعديل محتواه أو قنواته الآن.";
+  }
+  if (reason === "SUBSCRIPTION_LIMIT_REACHED:posts") {
+    return "وصلت إلى حد المنشورات الشهري في خطتك. انتظر بداية دورة الفوترة القادمة أو قم بترقية الخطة.";
+  }
+  if (reason.startsWith("SUBSCRIPTION_LIMIT_REACHED:")) {
+    return "وصلت إلى الحد الشهري المتاح في خطتك. انتظر تجديد الدورة أو قم بترقية الخطة.";
+  }
+  if (reason === "META_ACCOUNT_NOT_CONNECTED") {
+    return "اربط حساب فيسبوك أو إنستغرام من صفحة الحسابات قبل النشر.";
+  }
+  if (reason === "META_ACCESS_TOKEN_EXPIRED") {
+    return "انتهت صلاحية ربط حساب Meta. أعد ربط الحساب من صفحة الحسابات ثم أعد المحاولة.";
+  }
+  if (reason === "META_PERMISSIONS_UNVERIFIED") {
+    return "لم يتم التحقق من صلاحيات حساب Meta بعد. أعد ربط الحساب ووافق على أذونات النشر.";
+  }
+  if (reason.startsWith("META_PUBLISH_PERMISSION_MISSING:")) {
+    return "حساب Meta يفتقد إذن النشر المطلوب. أعد ربط الحساب ووافق على جميع أذونات النشر المطلوبة للصفحة أو إنستغرام.";
+  }
+  if (
+    reason === "PUBLISH_RESULT_UNCERTAIN" ||
+    reason === "PRODUCT_PUBLICATION_OUTCOME_UNCERTAIN"
+  ) {
+    return "تعذّر تأكيد ما إذا كان المنشور قد نُشر على المنصة. تحقّق من الحساب قبل إعادة المحاولة حتى لا يتكرر المنشور.";
+  }
   if (reason === "POST_MEDIA_REQUIRED") {
     return "أضف وسيطاً واحداً على الأقل قبل اعتماده أو نشره.";
   }

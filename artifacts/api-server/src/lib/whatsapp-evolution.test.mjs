@@ -478,7 +478,7 @@ test("propagates caller cancellation without converting it to an Evolution error
       { signal: controller.signal },
       120_000,
     );
-    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => {setImmediate(resolve)});
     controller.abort();
     await assert.rejects(
       request,

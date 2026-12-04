@@ -21,6 +21,9 @@
  * a password made of URL-safe characters avoids the question entirely.
  */
 export function parseDatabaseUrl(value: string): URL {
+  if (!value || !value.trim()) {
+    throw new Error("DATABASE_URL must be set. Did you forget to provision a database?");
+  }
   try {
     return new URL(value);
   } catch {
@@ -31,6 +34,38 @@ export function parseDatabaseUrl(value: string): URL {
         "use a URL-safe password. Also check the value was not pasted twice. " +
         "The invalid value is deliberately not included in this message because " +
         "it contains the database password.",
+    );
+  }
+}
+
+export function isSupabaseHost(hostname: string): boolean {
+  return (
+    /(^|\.)supabase\.co$/i.test(hostname) ||
+    /(^|\.)pooler\.supabase\.com$/i.test(hostname)
+  );
+}
+
+/**
+ * Enforces the managed-Supabase database policy outside tests and explicit local
+ * development (`MENA_ALLOW_LOCAL_DB=true`). Local databases can never be opted
+ * into in production, where media objects live in Supabase Storage.
+ */
+export function assertAllowedDatabaseUrl(
+  url: URL,
+  env: NodeJS.ProcessEnv = process.env,
+): void {
+  if (env.NODE_ENV === "production" && env.MENA_ALLOW_LOCAL_DB === "true") {
+    throw new Error("MENA_ALLOW_LOCAL_DB must not be enabled in production.");
+  }
+  if (
+    env.NODE_ENV !== "production" &&
+    (env.NODE_ENV === "test" || env.MENA_ALLOW_LOCAL_DB === "true")
+  ) {
+    return;
+  }
+  if (!isSupabaseHost(url.hostname)) {
+    throw new Error(
+      "DATABASE_URL must point to Supabase; set MENA_ALLOW_LOCAL_DB=true only for a local development database.",
     );
   }
 }

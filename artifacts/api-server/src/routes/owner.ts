@@ -36,10 +36,12 @@ import { computeOwnerAlerts } from "../lib/owner-alerts";
 import { metaAutoReplyPausedCodes } from "../lib/meta-auto-reply";
 import {
   clampOwnerLimit,
+  createAuthAttemptTracker,
+  escapeLikePattern,
   ownerUsagePeriodKey,
   parseOwnerWindow,
   resolveOwnerConsoleAccess,
-} from "../lib/owner-console";
+} from "../lib/owner-console.ts";
 import { isLocalAuthDisabled } from "../lib/owner-access";
 import { logger } from "../lib/logger";
 
@@ -55,38 +57,16 @@ const router: IRouter = Router();
 
 const failedStatuses = ["failed", "unknown"] as const;
 
-type AuthAttempt = { count: number; blockedUntil: number };
-const authAttempts = new Map<string, AuthAttempt>();
-const maxAuthFailures = 10;
-const authFailureWindowMs = 5 * 60_000;
-const authBlockMs = 10 * 60_000;
+const authAttempts = createAuthAttemptTracker();
 
 function authAttemptKey(req: Request): string {
   return req.ip ?? "unknown";
 }
 
-function isBlocked(key: string): boolean {
-  const attempt = authAttempts.get(key);
-  if (!attempt) return false;
-  if (attempt.blockedUntil > Date.now()) return true;
-  if (attempt.blockedUntil !== 0) authAttempts.delete(key);
-  return false;
-}
-
-function recordAuthFailure(key: string) {
-  const attempt = authAttempts.get(key) ?? { count: 0, blockedUntil: 0 };
-  attempt.count += 1;
-  if (attempt.count >= maxAuthFailures) {
-    attempt.count = 0;
-    attempt.blockedUntil = Date.now() + authBlockMs;
-  }
-  authAttempts.set(key, attempt);
-}
-
 /** Gate for every console request; also mounted on the session probe. */
 router.use((req, res, next) => {
   const key = authAttemptKey(req);
-  if (isBlocked(key)) {
+  if (authAttempts.isBlocked(key)) {
     res.status(429).json({ error: "محاولات دخول كثيرة. انتظر عشر دقائق." });
     return;
   }
@@ -100,14 +80,14 @@ router.use((req, res, next) => {
     return;
   }
   if (!access.allowed) {
-    recordAuthFailure(key);
+    authAttempts.recordFailure(key);
     res
       .status(401)
       .set("WWW-Authenticate", 'Bearer realm="owner-console"')
       .json({ error: "تحتاج صلاحية مالك المشروع." });
     return;
   }
-  authAttempts.delete(key);
+  authAttempts.clear(key);
   res.locals["ownerMode"] = access.mode;
   next();
 });
@@ -213,7 +193,23 @@ router.get("/overview", async (_req, res) => {
         postsCreated: sql<number>`coalesce(sum(${workspaceSubscriptionUsage.postsCreated}), 0)::int`,
       })
       .from(workspaceSubscriptionUsage)
-      .where(eq(workspaceSubscriptionUsage.periodKey, periodKey)),
+      .innerJoin(
+        workspaceSubscriptions,
+        eq(workspaceSubscriptionUsage.workspaceId, workspaceSubscriptions.workspaceId),
+      )
+      // Paid workspaces with an open billing period count into `billing:YYYY-MM-DD`;
+      // everyone else counts into the current UTC calendar month (same rule as
+      // `resolveEntitlements` and `mena_enforce_post_subscription_limit`).
+      .where(sql`${workspaceSubscriptionUsage.periodKey} = (
+        case
+          when ${workspaceSubscriptions.status} = 'active'
+            and (${workspaceSubscriptions.currentPeriodEnd} is null or ${workspaceSubscriptions.currentPeriodEnd} > ${now})
+            and ${workspaceSubscriptions.currentPeriodStart} is not null
+            and ${workspaceSubscriptions.currentPeriodEnd} is not null
+          then 'billing:' || to_char(${workspaceSubscriptions.currentPeriodStart} at time zone 'UTC', 'YYYY-MM-DD')
+          else ${periodKey}
+        end
+      )`),
     db
       .select({
         total: count(),
@@ -559,7 +555,9 @@ router.get("/workspaces", async (req, res) => {
       createdBy: workspaces.createdBy,
     })
     .from(workspaces)
-    .where(search ? ilike(workspaces.name, `%${search}%`) : undefined)
+    .where(
+      search ? ilike(workspaces.name, `%${escapeLikePattern(search)}%`) : undefined,
+    )
     .orderBy(desc(workspaces.createdAt))
     .limit(limit + 1);
   const hasMore = rows.length > limit;

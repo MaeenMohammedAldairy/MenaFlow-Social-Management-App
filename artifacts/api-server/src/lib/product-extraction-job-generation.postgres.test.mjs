@@ -3,14 +3,13 @@ import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import pg from "pg";
+import { pgConnectionOptions, pgTestOptions } from "./test-support/pg-test-harness.mjs";
 
-const socket = process.env.MENAFLOW_TEST_PG_SOCKET;
 
-test("generation migration preserves existing extraction jobs and initializes new ones", { skip: !socket }, async () => {
-  assert.ok(socket.startsWith("/"), "MENAFLOW_TEST_PG_SOCKET must be an absolute local socket directory");
+test("generation migration preserves existing extraction jobs and initializes new ones", pgTestOptions(), async () => {
   const schema = `menaflow_migration_${randomUUID().replaceAll("-", "")}`;
   const quoted = `"${schema}"`;
-  const client = new pg.Client({ host: socket, database: "postgres" });
+  const client = new pg.Client(pgConnectionOptions());
   await client.connect();
   try {
     await client.query(`CREATE SCHEMA ${quoted}`);

@@ -466,15 +466,24 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
     refetchInterval: (query) =>
       query.state.data?.summary.inProgress ? 2000 : false,
   });
+  const publicationSettled = Boolean(
+    publicationRequestKey &&
+      publication.data &&
+      publication.data.summary.inProgress === 0,
+  );
+  const catalogInvalidatedAtRef = useRef<number | null>(null);
   useEffect(() => {
-    if (!publicationRequestKey || !publication.data) return;
-    if (publication.data.summary.inProgress > 0) return;
+    if (!publicationSettled) return;
+    // Invalidate once per settled poll snapshot so identical background
+    // refetches do not trigger an invalidate -> refetch loop.
+    if (catalogInvalidatedAtRef.current === publication.dataUpdatedAt) return;
+    catalogInvalidatedAtRef.current = publication.dataUpdatedAt;
     void queryClient.invalidateQueries({
       queryKey: ["product-catalog", userId ?? "local"],
     });
   }, [
-    publication.data?.summary.inProgress,
-    publicationRequestKey,
+    publicationSettled,
+    publication.dataUpdatedAt,
     queryClient,
     userId,
   ]);
@@ -531,13 +540,14 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
   const completionField = editor?.id === completionTarget?.productId ? completionTarget?.field : undefined;
   const editorScrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const scrolledCompletionRef = useRef<CatalogCompletionField | null>(null);
+  const editorOpen = editor !== null;
   useEffect(() => {
     setEditorStep(completionField === "media" ? 1 : 0);
     setOptionalProductFieldsOpen(completionField === "description");
     setEditorSourceContextOpen(false);
     scrolledCompletionRef.current = null;
-    if (!editor) setCompletionTarget(null);
-  }, [editor?.id, editor?.extractionSuggestionId, completionField]);
+    if (!editorOpen) setCompletionTarget(null);
+  }, [editorOpen, editor?.id, editor?.extractionSuggestionId, completionField]);
   const completionAnchor = (field: CatalogCompletionField) => completionField === field ? (
     <View collapsable={false} onLayout={(event) => {
       if (scrolledCompletionRef.current === field) return;
@@ -714,7 +724,7 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
         formatUserErrorMessage(cause, "تعذّر حفظ المسودة الآن. حاول مرة أخرى."),
       ),
   });
-  const allProducts = catalog.data ?? [];
+  const allProducts = useMemo(() => catalog.data ?? [], [catalog.data]);
   const productsForTab = useMemo(
     () =>
       activeTab === "drafts"
@@ -785,7 +795,7 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
       ),
     [visibleProducts],
   );
-  const extractionPages = extractions.data?.pages ?? [];
+  const extractionPages = useMemo(() => extractions.data?.pages ?? [], [extractions.data?.pages]);
   const extractionSuggestions = useMemo(
     () => extractionPages.flatMap((page) => page.suggestions),
     [extractionPages],

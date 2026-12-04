@@ -14,5 +14,5 @@
 
 قيود:
 - `.agents/memory/menaflow-workspace-scope.md` و`menaflow-schema-source-of-truth.md`
-  ما زالا يشيران إلى `docs/audit/menaflow-recommendations-2026-11-22.md`؛ المسار
+  ما زالا يشيران إلى `docs/archive/menaflow-recommendations-2026-11-22.md`؛ المسار
   الجديد هو `docs/archive/menaflow-recommendations-2026-11-22.md`.

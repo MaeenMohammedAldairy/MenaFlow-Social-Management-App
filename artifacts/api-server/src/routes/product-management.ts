@@ -9,23 +9,25 @@ import {
   productPosts,
   products,
 } from "@workspace/db";
-import { metaString } from "../lib/meta-inbox-utils";
+import { metaString } from "../lib/meta-inbox-utils.ts";
 
-import { requireOwnerId } from "../lib/owner-access";
-import { classifyAiRouteError } from "../lib/ai-route-error";
+import { requireOwnerId } from "../lib/owner-access.ts";
+import { classifyAiRouteError } from "../lib/ai-route-error.ts";
 import { normalizedProductName } from "../lib/product-utils.ts";
 import { reviewedProductPriceMetadata } from "../lib/product-draft-policy.ts";
 import {
   extractWhatsAppProductCandidates,
   type ProductExtractionCandidate,
-} from "../lib/product-extraction";
-import { storeMetaPostImage } from "../lib/meta-post-media";
+} from "../lib/product-extraction.ts";
+import { storeMetaPostImage } from "../lib/meta-post-media.ts";
 
 import {
   parseProductInput,
+  productFactsChanged,
   publishedPostProductDraft,
-} from "../lib/product-validation";
-import { requireWorkspace, requestWorkspaceId } from "../lib/workspace-context";
+  resolveVerifiedAt,
+} from "../lib/product-validation.ts";
+import { requireWorkspace, requestWorkspaceId } from "../lib/workspace-context.ts";
 import {
   buildChangeDiff,
   matchProductCandidate,
@@ -35,14 +37,14 @@ import {
   recordProductChanges,
   requireProductWriter,
 } from "../lib/product-intake-service.ts";
-import { notifyPostsChanged } from "../lib/post-events";
+import { notifyPostsChanged } from "../lib/post-events.ts";
 
 const router = Router();
 import {
   mediaUrls,
   mediaRequestOrigin,
   catalogProductResponse,
-} from "./product-route-helpers";
+} from "./product-route-helpers.ts";
 import { logger } from "../lib/logger.ts";
 
 type ImportedMetaPost = {
@@ -246,7 +248,7 @@ router.post(
     res.status(400).json({ error: "بيانات المنشور المستورد غير صالحة." });
     return;
   }
-  const { inventoryReason, ...productInput } = input;
+  const { inventoryReason, verify, ...productInput } = input;
   if (
     importedMetaPost?.imageUrl &&
     !productInput.mediaUrls.includes(importedMetaPost.imageUrl) &&
@@ -320,7 +322,12 @@ router.post(
             : input.inventoryTracked
               ? "in_stock"
               : input.availability,
-        verifiedAt: input.status === "active" ? now : null,
+        verifiedAt: resolveVerifiedAt({
+          nextStatus: input.status,
+          factsChanged: true,
+          explicitVerify: verify === true,
+          now,
+        }),
         normalizedName: normalizedProductName(normalizedProductInput.name),
         updatedBy: ownerId,
         updatedReason: "manual_create",
@@ -472,7 +479,7 @@ router.put(
     res.status(400).json({ error: "تحقق من بيانات المنتج المدخلة." });
     return;
   }
-  const { inventoryReason, ...productInput } = input;
+  const { inventoryReason, verify, ...productInput } = input;
   if (input.sku) {
     const [existing] = await db
       .select({ id: products.id })
@@ -511,22 +518,34 @@ router.put(
       return { error: "RESERVED_STOCK" as const };
     }
     const now = new Date();
+    const nextAvailability = nextTracking
+      ? nextStock > current.stockReserved
+        ? "in_stock"
+        : "out_of_stock"
+      : input.availability;
+    const factsChanged = productFactsChanged(current, {
+      ...productInput,
+      availability: nextAvailability,
+    });
     const [updated] = await transaction
       .update(products)
       .set({
         ...productInput,
         ...reviewedProductPriceMetadata(current, productInput),
-        availability: nextTracking
-          ? nextStock > current.stockReserved
-            ? "in_stock"
-            : "out_of_stock"
-          : input.availability,
+        availability: nextAvailability,
         stockOnHand: nextStock,
         inventoryTracked: nextTracking,
-        verifiedAt: input.status === "active" ? now : null,
+        verifiedAt: resolveVerifiedAt({
+          nextStatus: input.status,
+          factsChanged,
+          explicitVerify: verify === true,
+          now,
+          currentStatus: current.status,
+          currentVerifiedAt: current.verifiedAt,
+        }),
+        updatedReason: verify === true && factsChanged ? "manual_verify" : "manual_edit",
         normalizedName: normalizedProductName(productInput.name ?? current.name),
         updatedBy: ownerId,
-        updatedReason: "manual_edit",
         updatedAt: now,
       })
       .where(
@@ -609,6 +628,80 @@ router.put(
     postIds: linkedPosts.map(({ postId }) => postId),
   });
 });
+
+router.post(
+  "/social/products/:id/verify",
+  requireWorkspace,
+  requireProductWriter,
+  async (req, res) => {
+    const ownerId = requireOwnerId(req, res);
+    if (!ownerId) return;
+    const workspaceId = requestWorkspaceId(req);
+    const productId = metaString(req.params.id);
+    if (!productId) {
+      res.status(400).json({ error: "معرّف المنتج غير صالح." });
+      return;
+    }
+    const [current] = await db
+      .select()
+      .from(products)
+      .where(and(eq(products.id, productId), eq(products.workspaceId, workspaceId)))
+      .limit(1);
+    if (!current) {
+      res.status(404).json({ error: "لم يتم العثور على المنتج." });
+      return;
+    }
+    if (!current.name.trim() || (current.price !== null && !current.currency)) {
+      res.status(422).json({
+        error: "أكمل اسم المنتج والسعر مع العملة قبل اعتماده.",
+        code: "PRODUCT_FACTS_INCOMPLETE",
+      });
+      return;
+    }
+    const now = new Date();
+    const [verified] = await db
+      .update(products)
+      .set({
+        status: "active",
+        verifiedAt: now,
+        updatedBy: ownerId,
+        updatedReason: "explicit_verify",
+        updatedAt: now,
+      })
+      .where(and(eq(products.id, productId), eq(products.workspaceId, workspaceId)))
+      .returning();
+    if (!verified) {
+      res.status(404).json({ error: "لم يتم العثور على المنتج." });
+      return;
+    }
+    await recordProductChanges([
+      {
+        workspaceId,
+        productId: verified.id,
+        field: "verifiedAt",
+        before: current.verifiedAt?.toISOString() ?? null,
+        after: now.toISOString(),
+        actorId: ownerId,
+      },
+    ]);
+    const linkedPosts = await db
+      .select({ postId: productPosts.postId })
+      .from(productPosts)
+      .where(and(
+        eq(productPosts.workspaceId, workspaceId),
+        eq(productPosts.productId, verified.id),
+      ));
+    res.json({
+      product: await catalogProductResponse(
+        verified,
+        workspaceId,
+        linkedPosts.map(({ postId }) => postId),
+        mediaRequestOrigin(req),
+      ),
+      postIds: linkedPosts.map(({ postId }) => postId),
+    });
+  },
+);
 
 router.post(
   "/social/products/import-post/:postId",
@@ -771,7 +864,10 @@ router.post(
           ownerId,
           workspaceId,
           ...draft,
-          verifiedAt: draft.status === "active" ? new Date() : null,
+          // AI-extracted fields from a published post still need human review
+          // before auto-replies, orders, or publishing may treat them as facts.
+          status: "draft",
+          verifiedAt: null,
           updatedAt: new Date(),
         })
         .returning();

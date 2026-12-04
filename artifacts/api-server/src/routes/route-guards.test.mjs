@@ -209,7 +209,16 @@ function collectRegistrations() {
       if (!entry.endsWith(".ts") || entry.includes(".test.")) continue;
       const source = readFileSync(full, "utf8");
       if (!/\bRouter\s*\(|\bexpress\s*\(/.test(source)) continue;
-      found.push(...scanSource(path.relative(SRC_DIR, full), source));
+      const relative = path.relative(SRC_DIR, full);
+      const withoutComments = source
+        .replace(/\/\*[\s\S]*?\*\//g, "")
+        .replace(/\/\/.*$/gm, "");
+      if (/\b(?:router|app)\s*\.\s*route\s*\(/.test(withoutComments)) {
+        throw new Error(
+          `${relative} uses .route(...) chaining, which this guard scanner cannot read; register router.get/post/... explicitly.`,
+        );
+      }
+      found.push(...scanSource(relative, source));
     }
   };
   walk(SRC_DIR);
@@ -258,6 +267,10 @@ const EXEMPT = new Map([
   [
     "routes/worker-tick.ts POST /internal/worker-tick",
     "bearer secret MENA_WORKER_TICK_SECRET (or CRON_SECRET), fail-closed when unset: lib/worker-tick-policy.ts",
+  ],
+  [
+    "routes/worker-tick.ts GET /internal/worker-tick",
+    "bearer secret MENA_WORKER_TICK_SECRET (or CRON_SECRET), fail-closed when unset: lib/worker-tick-policy.ts (GET for Vercel Cron)",
   ],
 
   // OAuth redirect: authenticated by the stored state, not by a session.
@@ -334,6 +347,7 @@ const SANCTIONED_WRITERS = new Set([
   "routes/meta-webhook.ts POST /social/meta/webhook",
   "routes/whatsapp-sync.ts POST /social/whatsapp/webhook",
   "routes/worker-tick.ts POST /internal/worker-tick",
+  "routes/worker-tick.ts GET /internal/worker-tick",
   "routes/push-notifications.ts POST /notifications/push-token",
   "routes/push-notifications.ts DELETE /notifications/push-token",
 ]);
@@ -511,3 +525,4 @@ test("tenant-data routes are the norm, and the exceptions are a short list", () 
     "مسار يلمس جداول المستأجر بلا حماية وبلا استثناء موثّق",
   );
 });
+

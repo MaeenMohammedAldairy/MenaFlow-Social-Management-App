@@ -3,7 +3,8 @@
   "version": "0.0.0",
   "license": "MIT",
   "scripts": {
-    "preinstall": "node -e \"const { unlinkSync } = require('node:fs'); const userAgent = process.env.npm_config_user_agent || ''; if (!userAgent.startsWith('pnpm/')) { console.error('Use pnpm instead'); process.exit(1); } for (const file of ['package-lock.json', 'yarn.lock']) { try { unlinkSync(file); } catch (error) { if (error.code !== 'ENOENT') throw error; } }\"",
+    "preinstall": "node -e \"const userAgent = process.env.npm_config_user_agent || ''; if (!userAgent.startsWith('pnpm/')) { console.error('Use pnpm (corepack prepare pnpm@12.8.1 --activate) instead of npm/yarn; no files were changed.'); process.exit(1); }\"",
+    "dev": "node scripts/dev.mjs",
     "build": "pnpm run typecheck && pnpm -r --if-present run build",
     "lint": "eslint .",
     "test": "node --experimental-strip-types --experimental-test-module-mocks --test",
@@ -18,15 +19,16 @@
     "db:migrate:workspaces": "node scripts/migrate-workspaces.mjs",
     "dev:instagram": "node scripts/dev-instagram-tunnel.mjs",
     "typecheck:libs": "tsc --build",
-    "typecheck": "pnpm run typecheck:libs && pnpm -r --filter \"./artifacts/**\" --filter \"./scripts\" --if-present run typecheck"
+    "typecheck": "pnpm run typecheck:libs && pnpm -r --filter \"./artifacts/**\" --if-present run typecheck"
   },
   "private": true,
   "devDependencies": {
-    "@esbuild/win32-x64": "^0.28.2",
     "eslint": "^10.15.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
     "globals": "^17.14.0",
     "prettier": "^3.10.1",
     "typescript": "~5.9.3",
     "typescript-eslint": "^8.74.0"
-  }
+  },
+  "packageManager": "pnpm@12.8.1"
 }

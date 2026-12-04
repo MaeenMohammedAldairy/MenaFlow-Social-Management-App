@@ -147,3 +147,98 @@ export function clampOwnerLimit(
 export function ownerUsagePeriodKey(now: Date = new Date()): string {
   return calendarPeriodKey(now);
 }
+
+/**
+ * Escapes PostgreSQL `LIKE`/`ILIKE` wildcards using its default backslash escape,
+ * so searching `%` or `_` matches those literal characters instead of everything.
+ */
+export function escapeLikePattern(value: string): string {
+  return value.replace(/[\\%_]/g, (char) => `\\${char}`);
+}
+
+export const OWNER_AUTH_MAX_FAILURES = 10;
+export const OWNER_AUTH_WINDOW_MS = 5 * 60_000;
+export const OWNER_AUTH_BLOCK_MS = 10 * 60_000;
+export const OWNER_AUTH_MAX_TRACKED_KEYS = 5_000;
+
+type AuthAttempt = { firstFailureAt: number; count: number; blockedUntil: number };
+
+/**
+ * Sliding-window brute-force gate for the owner console.
+ *
+ * Previously failures below the block threshold were never expired (`windowMs`
+ * was unused): one typo per week eventually locked the operator out, and every
+ * unique source IP stayed in an unbounded `Map` for the life of the process.
+ */
+export function createAuthAttemptTracker(options: {
+  now?: () => number;
+  maxFailures?: number;
+  windowMs?: number;
+  blockMs?: number;
+  maxKeys?: number;
+} = {}) {
+  const now = options.now ?? Date.now;
+  const maxFailures = options.maxFailures ?? OWNER_AUTH_MAX_FAILURES;
+  const windowMs = options.windowMs ?? OWNER_AUTH_WINDOW_MS;
+  const blockMs = options.blockMs ?? OWNER_AUTH_BLOCK_MS;
+  const maxKeys = options.maxKeys ?? OWNER_AUTH_MAX_TRACKED_KEYS;
+  const attempts = new Map<string, AuthAttempt>();
+
+  function prune(timestamp: number): void {
+    for (const [key, entry] of attempts) {
+      const expiredBlock = entry.blockedUntil !== 0 && entry.blockedUntil <= timestamp;
+      const expiredWindow =
+        entry.blockedUntil === 0 && timestamp - entry.firstFailureAt >= windowMs;
+      if (expiredBlock || expiredWindow) attempts.delete(key);
+    }
+  }
+
+  return {
+    get size(): number {
+      return attempts.size;
+    },
+    isBlocked(key: string): boolean {
+      const entry = attempts.get(key);
+      if (!entry) return false;
+      const timestamp = now();
+      if (entry.blockedUntil > timestamp) return true;
+      if (
+        entry.blockedUntil !== 0 ||
+        timestamp - entry.firstFailureAt >= windowMs
+      ) {
+        attempts.delete(key);
+      }
+      return false;
+    },
+    /** Records a failure and returns true when this failure triggered a block. */
+    recordFailure(key: string): boolean {
+      const timestamp = now();
+      if (attempts.size >= maxKeys && !attempts.has(key)) {
+        prune(timestamp);
+        // Map iterates in insertion order; evict the oldest tracked key if every
+        // entry is still inside its window so memory stays strictly bounded.
+        while (attempts.size >= maxKeys) {
+          const oldest = attempts.keys().next().value as string | undefined;
+          if (oldest === undefined) break;
+          attempts.delete(oldest);
+        }
+      }
+      const previous = attempts.get(key);
+      const entry: AuthAttempt =
+        previous &&
+        previous.blockedUntil === 0 &&
+        timestamp - previous.firstFailureAt < windowMs
+          ? { ...previous, count: previous.count + 1 }
+          : { firstFailureAt: timestamp, count: 1, blockedUntil: 0 };
+      if (entry.count >= maxFailures) {
+        entry.count = 0;
+        entry.blockedUntil = timestamp + blockMs;
+      }
+      attempts.set(key, entry);
+      return entry.blockedUntil > timestamp;
+    },
+    clear(key: string): void {
+      attempts.delete(key);
+    },
+  };
+}

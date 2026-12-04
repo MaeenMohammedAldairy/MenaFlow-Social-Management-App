@@ -1,14 +1,17 @@
 import { defineConfig } from "drizzle-kit";
-import path from "path";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 
+const configDir = path.dirname(fileURLToPath(import.meta.url));
 for (const f of [
-  path.resolve(__dirname, "../../.env"),
-  path.resolve(__dirname, "../../../.env"),
-  path.resolve(__dirname, ".env"),
+  path.resolve(configDir, "../../.env"),
+  path.resolve(configDir, ".env"),
 ]) {
   try {
     process.loadEnvFile(f);
-  } catch (_) {}
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
 }
 
 // `drizzle-kit generate` only reads src/schema/* and writes SQL — it never

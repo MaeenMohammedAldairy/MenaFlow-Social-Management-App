@@ -1,7 +1,7 @@
 # خطة التحسين والتطوير لمسار واتساب — MenaFlow
 
 **التاريخ:** 2026-11-25 · **الفرع:** `arena/da6815f3-menaflow-social-management-app`  
-**مرجع التشخيص:** `docs/audit/menaflow-whatsapp-path-audit-2026-11-25.md`  
+**مرجع التشخيص:** `docs/archive/menaflow-whatsapp-path-audit-2026-11-25.md`  
 **الطبيعة:** مقترح تنفيذي **للعرض والموافقة فقط** — لم يُعدَّل كود ولم تُنفَّذ ترحيلات.
 
 ---

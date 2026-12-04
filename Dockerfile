@@ -5,12 +5,14 @@
 # The owner console is built into the same bundle by the API's own build step, so
 # there is one artifact and one process to run.
 #
-# The runtime stage carries the bundle and nothing else that needs a toolchain:
-# no pnpm, no source tree, no dev dependencies. `pg_dump`/`pg_restore` are NOT in
-# this image on purpose — restoring a database from inside the application
-# container is how an application container becomes a database client with the
-# production credentials. Run `scripts/db-backup.mjs` from an operator machine or
-# a scheduled job with its own image; see docs/PRODUCTION_DEPLOYMENT.md.
+# The runtime stage carries the bundle plus pruned production node_modules for
+# externalized native packages (`sharp` is external in build.mjs and imported at
+# startup), and nothing that needs a toolchain: no pnpm, no source tree, no dev
+# dependencies. `pg_dump`/`pg_restore` are NOT in this image on purpose — restoring
+# a database from inside the application container is how an application container
+# becomes a database client with the production credentials. Run
+# `scripts/db-backup.mjs` from an operator machine or a scheduled job with its own
+# image; see docs/PRODUCTION_DEPLOYMENT.md.
 
 ARG NODE_IMAGE=node:24-bookworm-slim
 
@@ -46,6 +48,12 @@ COPY . .
 RUN pnpm run typecheck
 RUN pnpm --filter @workspace/api-server run build
 
+# Prune production-only node_modules without a toolchain. esbuild externalizes
+# native modules (`sharp`), so copying `dist` alone fails at boot with
+# ERR_MODULE_NOT_FOUND before the listener opens. `scripts/runtime-bundle.test.mjs`
+# boots this exact layout in an isolated directory on every `pnpm test`.
+RUN pnpm --filter @workspace/api-server deploy --prod /prod/api
+
 # ---------------------------------------------------------------------------
 # 2. Runtime
 # ---------------------------------------------------------------------------
@@ -68,6 +76,7 @@ WORKDIR /app
 # which is `artifacts/owner-console/dist` in the build stage. Reproduce exactly
 # that shape under /app rather than inventing a new env var.
 COPY --from=build --chown=menaflow:menaflow /app/artifacts/api-server/dist /app/artifacts/api-server/dist
+COPY --from=build --chown=menaflow:menaflow /prod/api/node_modules /app/artifacts/api-server/node_modules
 COPY --from=build --chown=menaflow:menaflow /app/artifacts/owner-console/dist /app/artifacts/owner-console/dist
 
 # Local media fallback is development-only; the directory exists so that a
@@ -85,7 +94,7 @@ EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
   CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||8080)+'/api/readyz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 
-# `node`, not pnpm: the bundle is self-contained, and a package manager in the
-# entrypoint turns a missing binary into a container that restarts forever with a
-# shell error instead of a server log.
+# `node`, not pnpm: all JS is bundled and native externals are pre-installed, and
+# a package manager in the entrypoint turns a missing binary into a container that
+# restarts forever with a shell error instead of a server log.
 CMD ["node", "--enable-source-maps", "/app/artifacts/api-server/dist/index.mjs"]

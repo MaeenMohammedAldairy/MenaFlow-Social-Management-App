@@ -16,6 +16,10 @@ export function assertProductionConfiguration(): void {
     throw new Error("MENA_AUTH_DISABLED must not be enabled in production.");
   }
 
+  if (process.env.MENA_ALLOW_LOCAL_DB === "true") {
+    throw new Error("MENA_ALLOW_LOCAL_DB must not be enabled in production.");
+  }
+
   const clerkSecretKey = process.env.CLERK_SECRET_KEY?.trim();
   const clerkPublishableKey = (
     process.env.CLERK_PUBLISHABLE_KEY ??

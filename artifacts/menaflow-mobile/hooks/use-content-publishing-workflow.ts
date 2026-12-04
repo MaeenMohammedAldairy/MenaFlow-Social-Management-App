@@ -19,11 +19,13 @@ export function useContentPublishingWorkflow({
   updatePostStatus,
   refreshPosts,
   publishPost,
+  posts = [],
 }: {
   autoPublish: boolean;
   autoPublishChannels: Channel[];
   updatePostStatus: (id: string, status: PostStatus) => Promise<void>;
   refreshPosts: () => Promise<void>;
+  posts?: ReadonlyArray<Pick<Post, "id" | "status">>;
   publishPost: (
     id: string,
     channels?: Channel[],
@@ -187,6 +189,13 @@ export function useContentPublishingWorkflow({
     setRetryChannels([]);
     setRetryConfirmationVisible(false);
     try {
+      // The server only publishes approved/scheduled/failed posts. Tapping
+      // "اعتماد ونشر" on a draft or review post runs the approval readiness
+      // check first; if it fails, updatePostStatus throws and nothing is sent.
+      const currentStatus = posts.find((post) => post.id === postId)?.status;
+      if (currentStatus === "draft" || currentStatus === "review") {
+        await updatePostStatus(postId, "approved");
+      }
       const result = await publishPost(postId, channels, retryUncertain);
       const uncertainChannels = Object.entries(result.results)
         .filter(([, value]) => value.status === "unknown")

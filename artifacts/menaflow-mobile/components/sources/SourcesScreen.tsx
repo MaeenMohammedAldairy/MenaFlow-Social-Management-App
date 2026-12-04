@@ -1091,7 +1091,10 @@ function SourcesContent({
   const syncInProgress = syncingWhatsApp || syncRunningOnServer;
   // Show ALL selected groups — including newly added `idle` groups — so the
   // merchant sees them immediately and can sync any group individually.
-  const allSyncGroups = syncStatusQuery.data?.groups ?? [];
+  const allSyncGroups = useMemo(
+    () => syncStatusQuery.data?.groups ?? [],
+    [syncStatusQuery.data?.groups],
+  );
   const hasSyncGroups = allSyncGroups.length > 0;
   const activeGroupIsSyncing = Boolean(
     activeGroupJid &&
@@ -1601,6 +1604,14 @@ function SourcesContent({
     }
   };
 
+  // Effects below intentionally key on filter/sync/focus transitions rather than
+  // the loader's identity; keep a ref to the latest closure so they never read
+  // stale workspace/session state without re-running on every render.
+  const loadGroupMessagesRef = useRef(loadGroupMessages);
+  useEffect(() => {
+    loadGroupMessagesRef.current = loadGroupMessages;
+  });
+
   // Re-fetch from page 1 whenever search / filter / sender changes while modal is open
   const groupMessagesQueryInitRef = useRef(false);
   useEffect(() => {
@@ -1612,7 +1623,7 @@ function SourcesContent({
       groupMessagesQueryInitRef.current = true;
       return;
     }
-    void loadGroupMessages(activeGroupJid, 1, {
+    void loadGroupMessagesRef.current(activeGroupJid, 1, {
       replaceCached: true,
       q: debouncedGroupSearch,
       filter: groupMessagesFilter,
@@ -1638,7 +1649,7 @@ function SourcesContent({
     if (!groupMessagesOpen || !activeGroupJid) return;
 
     const silentReload = () =>
-      void loadGroupMessages(activeGroupJid, 1, {
+      void loadGroupMessagesRef.current(activeGroupJid, 1, {
         silent: true,
         q: debouncedGroupSearch,
         filter: groupMessagesFilter,
@@ -1683,7 +1694,7 @@ function SourcesContent({
       const finishedGroup = allSyncGroups.find(
         (group) => group.groupJid === activeGroupJid,
       );
-      void loadGroupMessages(activeGroupJid, 1, {
+      void loadGroupMessagesRef.current(activeGroupJid, 1, {
         replaceCached: true,
         silent: true,
         q: debouncedGroupSearch,
@@ -1796,7 +1807,7 @@ function SourcesContent({
       if (groupJid) {
         void invalidateGroupMessagesCache(groupJid);
         if (session === groupMessagesSessionRef.current) {
-          void loadGroupMessages(groupJid, 1, {
+          void loadGroupMessagesRef.current(groupJid, 1, {
             silent: true,
             replaceCached: true,
           });
@@ -1846,7 +1857,7 @@ function SourcesContent({
       if (groupJid) {
         void invalidateGroupMessagesCache(groupJid);
         if (session === groupMessagesSessionRef.current) {
-          void loadGroupMessages(groupJid, 1, {
+          void loadGroupMessagesRef.current(groupJid, 1, {
             silent: true,
             replaceCached: true,
           });
@@ -1875,7 +1886,7 @@ function SourcesContent({
         if (groupJid) {
           void invalidateGroupMessagesCache(groupJid);
           if (session === groupMessagesSessionRef.current) {
-            void loadGroupMessages(groupJid, 1, {
+            void loadGroupMessagesRef.current(groupJid, 1, {
               silent: true,
               replaceCached: true,
             });
@@ -1964,7 +1975,7 @@ function SourcesContent({
         }),
       );
       if (groupJid) {
-        await loadGroupMessages(groupJid, 1, {
+        await loadGroupMessagesRef.current(groupJid, 1, {
           replaceCached: true,
           silent: true,
         });
@@ -2010,7 +2021,7 @@ function SourcesContent({
       if (groupJid) void invalidateGroupMessagesCache(groupJid);
       if (session !== groupMessagesSessionRef.current) return;
       if (groupJid) {
-        await loadGroupMessages(groupJid, 1, {
+        await loadGroupMessagesRef.current(groupJid, 1, {
           replaceCached: true,
           silent: true,
         });
@@ -2056,12 +2067,17 @@ function SourcesContent({
     setActiveGroupName(groupName);
     setGroupMessagesPage(1);
     setGroupMessagesOpen(true);
-    await loadGroupMessages(groupJid, 1, {
+    await loadGroupMessagesRef.current(groupJid, 1, {
       q: "",
       filter: initialFilter,
       sender: "all",
     });
   };
+
+  const openGroupMessagesRef = useRef(openGroupMessages);
+  useEffect(() => {
+    openGroupMessagesRef.current = openGroupMessages;
+  });
 
   const openedReviewRequest = useRef<string | null>(null);
   useEffect(() => {
@@ -2070,8 +2086,8 @@ function SourcesContent({
         openedReviewRequest.current === reviewRequestId) return;
     openedReviewRequest.current = reviewRequestId;
     const groupName = allSyncGroups.find((group) => group.groupJid === reviewGroupJid)?.groupName;
-    void openGroupMessages(reviewGroupJid, groupName || "مجموعة واتساب", reviewGroupFilter === "issues" ? "issues" : "all");
-  }, [scopeReady, isPublishingAccounts, reviewGroupJid, reviewGroupFilter, reviewRequestId, allSyncGroups, openGroupMessages]);
+    void openGroupMessagesRef.current(reviewGroupJid, groupName || "مجموعة واتساب", reviewGroupFilter === "issues" ? "issues" : "all");
+  }, [scopeReady, isPublishingAccounts, reviewGroupJid, reviewGroupFilter, reviewRequestId, allSyncGroups]);
 
   // ─── Status helpers ──────────────────────────────────────────────────────────
   // The rules themselves — what "connected" means for each platform, and the words
@@ -2159,6 +2175,11 @@ function SourcesContent({
     return "ربط الحساب";
   };
 
+  const connectActionsRef = useRef({ connectMeta, connectWhatsApp, handlePress, isConnected });
+  useEffect(() => {
+    connectActionsRef.current = { connectMeta, connectWhatsApp, handlePress, isConnected };
+  });
+
   useEffect(() => {
     if (
       typeof requestedConnect !== "string" ||
@@ -2172,18 +2193,19 @@ function SourcesContent({
     }
     autoConnectHandledRef.current = `${requestedConnect}:${requestedReconnect ?? ""}`;
     const platform = requestedConnect;
+    const actions = connectActionsRef.current;
     if (requestedReconnect === "true") {
-      if (platform === "whatsapp") connectWhatsApp();
-      else void connectMeta(platform);
+      if (platform === "whatsapp") actions.connectWhatsApp();
+      else void actions.connectMeta(platform);
       return;
     }
-    if (isConnected(platform)) {
+    if (actions.isConnected(platform)) {
       router.replace({
         pathname: "/account/[platform]",
         params: { platform, ...(includeWhatsApp ? { returnTo: "onboarding" } : {}) },
       });
     } else {
-      handlePress(platform);
+      actions.handlePress(platform);
     }
   }, [
     requestedConnect,
@@ -2191,6 +2213,7 @@ function SourcesContent({
     connectionsQuery.isLoading,
     busySources,
     connections,
+    includeWhatsApp,
   ]);
 
   return (

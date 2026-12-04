@@ -11,9 +11,10 @@
 #     Postgres was the obvious design and it cannot connect — the guard is there
 #     on purpose, so this file respects it instead of shipping a service that
 #     starts and then exits on its first query.
-#   - a second `api` replica. Every worker is a `setInterval` inside the API; a
-#     second replica would consume the same rows. `queue-driver-lock.ts` makes
-#     that safe anyway (the loser serves HTTP without queues), but one is enough.
+#   - a second `api` replica. Every worker is a `setInterval` inside the API;
+#     `queue-driver-lock.ts` takes a PostgreSQL advisory lock so only one replica
+#     runs queue loops (any extra replica serves HTTP without queues), and one
+#     replica is enough for this topology.
 #   - backups. `scripts/db-backup.mjs` runs from an operator machine or a
 #     scheduled job, not from the application container.
 #

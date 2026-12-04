@@ -1020,7 +1020,9 @@ const PostCard = memo(function PostCard({
                         },
                       ]}
                     >
-                      نشر يدوي
+                      {post.status === "draft" || post.status === "review"
+                        ? "اعتماد ونشر"
+                        : "نشر يدوي"}
                     </Text>
                   </Pressable>
                 ) : null}

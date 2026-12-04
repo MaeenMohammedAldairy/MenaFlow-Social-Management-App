@@ -315,12 +315,14 @@ temporary signed URL. Existing local files continue to work during rollout.
 To migrate existing local WhatsApp media, first take a restorable backup of
 the API media directory and database, then run a dry run:
 
-```powershell
-pnpm --filter @workspace/api-server exec node ./scripts/migrate-whatsapp-media-to-supabase.mjs --dry-run
+```sh
+# Dry-run is the default; nothing is uploaded or updated without --apply.
+pnpm --filter @workspace/api-server exec node ./scripts/migrate-whatsapp-media-to-supabase.mjs
 ```
 
 After confirming the eligible record count and configuring the server secrets,
-run the same command without `--dry-run`. The script uploads each object and
+run the same command **with `--apply`** (removing `--dry-run` alone would still
+be a dry run): `... migrate-whatsapp-media-to-supabase.mjs --apply`. The script uploads each object and
 updates its database record only after the upload succeeds. It never deletes
 the local source files; remove those only after verifying media access and
 publishing behavior. The thumbnail worker creates small WebP previews

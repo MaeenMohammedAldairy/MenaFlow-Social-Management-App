@@ -46,15 +46,9 @@ const itemIcons: Record<SideNavItemKey, LucideIconName> = {
 };
 
 function useOrdersAttentionCount(enabled: boolean): number {
-  if (isLocalAuthDisabled) {
-    return useOrdersAttentionCountForUser(null, enabled);
-  }
-  return useAuthenticatedOrdersAttentionCount(enabled);
-}
-
-function useAuthenticatedOrdersAttentionCount(enabled: boolean): number {
   const { userId } = useAuth();
-  return useOrdersAttentionCountForUser(userId ?? null, enabled);
+  const effectiveUserId = isLocalAuthDisabled ? null : (userId ?? null);
+  return useOrdersAttentionCountForUser(effectiveUserId, enabled);
 }
 
 function useOrdersAttentionCountForUser(

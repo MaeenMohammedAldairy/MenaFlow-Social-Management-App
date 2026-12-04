@@ -129,12 +129,19 @@ export function ContentPostDialogs({
     body: string;
     mediaUrls: string[];
   } | null>(null);
+  // Snapshot when the dialog opens (keyed on editingPostId), NOT on every
+  // keystroke — otherwise dirty-checking would always see zero changes.
+  const latestEditDraftRef = useRef({ editingBody, editingMediaUrls });
   useEffect(() => {
+    latestEditDraftRef.current = { editingBody, editingMediaUrls };
+  });
+  useEffect(() => {
+    const latest = latestEditDraftRef.current;
     editingBaseline.current = editingPostId
       ? {
           postId: editingPostId,
-          body: editingBody,
-          mediaUrls: editingMediaUrls,
+          body: latest.editingBody,
+          mediaUrls: latest.editingMediaUrls,
         }
       : null;
   }, [editingPostId]);

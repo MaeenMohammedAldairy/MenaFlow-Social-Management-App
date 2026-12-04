@@ -2,26 +2,18 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { stat } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import { assertAllowedDatabaseUrl, parseDatabaseUrl } from "../lib/db/src/connection-url.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-for (const file of [
-  path.resolve(__dirname, "../.env"),
-  path.resolve(__dirname, "../../.env"),
-  path.resolve(__dirname, "../.env2"),
-]) {
-  try {
-    process.loadEnvFile(file);
-  } catch (error) {
-    if (error.code !== "ENOENT") throw error;
-  }
+try {
+  process.loadEnvFile(path.resolve(__dirname, "../.env"));
+} catch (error) {
+  if (error.code !== "ENOENT") throw error;
 }
 
-if (!process.env.DATABASE_URL) {
-  throw new Error(
-    "DATABASE_URL is required to preview WhatsApp media recovery.",
-  );
-}
+const databaseUrl = parseDatabaseUrl(process.env.DATABASE_URL ?? "");
+assertAllowedDatabaseUrl(databaseUrl);
 
 const { Client } = createRequire(
   path.resolve(__dirname, "../lib/db/package.json"),
@@ -44,7 +36,7 @@ function asArray(value) {
 }
 
 async function main() {
-  const client = new Client({ connectionString: process.env.DATABASE_URL });
+  const client = new Client({ connectionString: databaseUrl.toString() });
   await client.connect();
   try {
     const columns = await client.query(`

@@ -46,7 +46,7 @@ const specPath = join(root, "lib", "api-spec", "openapi.yaml");
  * follows the operations out. The gap itself is pinned by MAX_UNDOCUMENTED,
  * which is the number that must never grow.
  */
-const MINIMUM_COVERED = 98;
+const MINIMUM_COVERED = 99;
 
 /**
  * Merchant-facing operations allowed outside the contract. Shrink it; do not

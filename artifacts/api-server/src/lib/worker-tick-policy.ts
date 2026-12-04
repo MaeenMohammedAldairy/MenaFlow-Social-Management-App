@@ -40,9 +40,8 @@ import { createHash, timingSafeEqual } from "node:crypto";
 export const MIN_WORKER_TICK_SECRET_LENGTH = 24;
 
 /**
- * What a pass may take before it defers the remaining queues. A fifth of a
- * second under Vercel's 25s default function limit, so a tick answers with what
- * it did instead of being killed mid-pass.
+ * Wall-clock ceiling for one scheduler-triggered pass: a tick defers the queues
+ * it did not reach and answers with what it did instead of being killed mid-pass.
  */
 export const DEFAULT_WORKER_TICK_BUDGET_MS = 25_000;
 

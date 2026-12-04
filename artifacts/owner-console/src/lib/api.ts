@@ -31,6 +31,9 @@ export class ApiError extends Error {
 }
 
 export async function apiGet<T>(path: string, token: string): Promise<T> {
+  if (!path.startsWith("/") || path.startsWith("//")) {
+    throw new Error(`Invalid owner-console API path: ${path}`);
+  }
   const response = await fetch(`${apiBase}${path}`, {
     headers: token ? { authorization: `Bearer ${token}` } : undefined,
     credentials: "same-origin",

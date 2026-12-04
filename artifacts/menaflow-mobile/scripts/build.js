@@ -22,6 +22,16 @@ function findWorkspaceRoot(startDir) {
 }
 
 const workspaceRoot = findWorkspaceRoot(projectRoot);
+for (const envFile of [
+  path.resolve(workspaceRoot, '.env'),
+  path.resolve(projectRoot, '.env'),
+]) {
+  try {
+    process.loadEnvFile(envFile);
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+}
 const basePath = (process.env.BASE_PATH || '/').replace(/\/+$/, '');
 
 function exitWithError(message) {
@@ -161,7 +171,7 @@ async function startMetro(expoPublicDomain) {
   }
 
   for (let i = 0; i < 60; i++) {
-    await new Promise((resolve) => setTimeout(resolve, 1000));
+    await new Promise((resolve) => {setTimeout(resolve, 1000)});
 
     const healthy = await checkMetroHealth();
     if (healthy) {

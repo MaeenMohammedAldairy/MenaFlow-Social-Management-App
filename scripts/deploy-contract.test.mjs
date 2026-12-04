@@ -28,17 +28,21 @@ function sourceFiles(directory) {
   const walk = (current) => {
     for (const name of readdirSync(current)) {
       const path = join(current, name);
+      if (name === "node_modules" || name === "dist") continue;
       if (statSync(path).isDirectory()) walk(path);
-      else if (/\.(ts|mjs)$/.test(name)) found.push(join(directory, path.slice(root.length)));
+      else if (/\.(ts|tsx|mjs|js)$/.test(name) && !name.endsWith(".test.mjs")) {
+        found.push(join(directory, path.slice(root.length)));
+      }
     }
   };
   walk(root);
   return found;
 }
 
-test("the image builds with the same pnpm CI uses", () => {
+test("the image, corepack and CI all build with the same pnpm", () => {
   const dockerfile = read("Dockerfile");
   const ci = read(".github/workflows/ci.yml");
+  const pkg = JSON.parse(read("package.json"));
   const ciPnpm = /version:\s*([0-9.]+)/.exec(ci)?.[1];
   const imagePnpm = /corepack prepare pnpm@([0-9.]+)/.exec(dockerfile)?.[1];
   assert.ok(ciPnpm, "CI does not pin a pnpm version");
@@ -47,6 +51,34 @@ test("the image builds with the same pnpm CI uses", () => {
     ciPnpm,
     `Dockerfile pins pnpm ${imagePnpm} but CI pins ${ciPnpm}; a mismatch rewrites pnpm-lock.yaml inside the image`,
   );
+  assert.equal(pkg.packageManager, `pnpm@${ciPnpm}`, "corepack packageManager must match CI");
+});
+
+test("workspace install policy never strips platform native binaries", () => {
+  const workspace = read("pnpm-workspace.yaml");
+  assert.doesNotMatch(
+    workspace,
+    /(?:esbuild|rollup|lightningcss|oxide)>[^\n]+:\s*["']?-["']?\s*$/gm,
+    "overriding platform native packages to '-' breaks macOS/Windows installs",
+  );
+  const pkg = JSON.parse(read("package.json"));
+  for (const dep of Object.keys(pkg.devDependencies ?? {})) {
+    assert.doesNotMatch(dep, /^@(esbuild|rollup)\/.+-/, "host-specific native binary must not be forced at root");
+  }
+});
+
+test("no runtime or operational script reads undocumented .env2 files", () => {
+  const files = [
+    ...sourceFiles("artifacts/api-server"),
+    ...sourceFiles("artifacts/menaflow-mobile/scripts"),
+    ...sourceFiles("scripts"),
+    "artifacts/api-server/package.json",
+    "lib/db/src/index.ts",
+    "lib/db/drizzle.config.ts",
+  ];
+  for (const file of files) {
+    assert.ok(!read(file).includes(".env2"), `${file} still reads undocumented .env2`);
+  }
 });
 
 test("the image runs what the repository builds, from the path the code resolves", () => {
@@ -56,6 +88,16 @@ test("the image runs what the repository builds, from the path the code resolves
   // app.ts resolves the owner console as ../../owner-console/dist from dist/index.mjs.
   assert.match(dockerfile, /artifacts\/owner-console\/dist/);
   assert.match(dockerfile, /dist\/index\.mjs/);
+  assert.match(
+    dockerfile,
+    /deploy --prod \/prod\/api/,
+    "externalized native deps (sharp) must be pruned for runtime",
+  );
+  assert.match(
+    dockerfile,
+    /\/prod\/api\/node_modules \/app\/artifacts\/api-server\/node_modules/,
+    "runtime must include pruned node_modules or sharp fails at boot",
+  );
   assert.match(dockerfile, /USER menaflow/, "the runtime must not be root");
 });
 
@@ -117,9 +159,8 @@ test("every file the contract test reads is actually committed", () => {
   }
 });
 
-test("Vercel web config lives at the repository root and rewrites Clerk SSO callbacks", () => {
+test("Vercel web config lives at the repository root and never routes crons into the SPA shell", () => {
   const vercel = JSON.parse(read("vercel.json"));
-  assert.equal("crons" in vercel, false, "queue scheduling runs inside api-server, not Vercel crons");
   assert.ok(
     Array.isArray(vercel.rewrites) &&
       vercel.rewrites.some(
@@ -127,12 +168,27 @@ test("Vercel web config lives at the repository root and rewrites Clerk SSO call
       ),
     "root vercel.json must rewrite /sso-callback to / so Clerk OAuth callbacks do not 404",
   );
+  // Root vercel.json deploys only the static Expo web app; a cron for /api/* is
+  // valid ONLY if /api/* is proxied to the external API before the SPA fallback.
+  if (Array.isArray(vercel.crons) && vercel.crons.length > 0) {
+    const apiRewriteIndex = vercel.rewrites.findIndex(
+      (rule) => rule.source.startsWith("/api/") && /^https:\/\//.test(rule.destination),
+    );
+    const spaFallbackIndex = vercel.rewrites.findIndex((rule) => rule.destination === "/" && rule.source.includes(".*"));
+    assert.ok(
+      apiRewriteIndex >= 0 && (spaFallbackIndex < 0 || apiRewriteIndex < spaFallbackIndex),
+      "Vercel crons targeting /api/internal/worker-tick require an /api/* HTTPS rewrite ahead of the SPA fallback",
+    );
+  }
 });
 
-test("the database module still refuses hosts that have no storage story", () => {
-  const db = read("lib/db/src/index.ts");
-  assert.match(db, /supabase\\.co/);
-  assert.match(db, /pooler\\.supabase\\.com/);
+test("the database module still refuses non-Supabase hosts outside tests and explicit local dev", () => {
+  const connectionUrl = read("lib/db/src/connection-url.ts");
+  const index = read("lib/db/src/index.ts");
+  assert.match(connectionUrl, /supabase\\.co/);
+  assert.match(connectionUrl, /pooler\\.supabase\\.com/);
+  assert.match(connectionUrl, /MENA_ALLOW_LOCAL_DB must not be enabled in production/);
+  assert.match(index, /assertAllowedDatabaseUrl\(databaseUrl\)/);
 });
 
 test("the backup script refuses every way a backup can look successful while empty", () => {

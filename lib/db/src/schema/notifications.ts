@@ -10,7 +10,7 @@ import {
   timestamp,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
-import { workspaces } from "./workspaces";
+import { workspaces } from "./workspaces.ts";
 
 // ---------------------------------------------------------------------------
 // Push notification delivery for the merchant app.

@@ -6,20 +6,19 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mock, test } from "node:test";
 import pg from "pg";
+import { pgConnectionOptions, pgTestOptions } from "./test-support/pg-test-harness.mjs";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { pgTable, text, integer, timestamp, boolean, jsonb } from "drizzle-orm/pg-core";
 
-const socket = process.env.MENAFLOW_TEST_PG_SOCKET;
 
-test("reopen cannot reset a job concurrently claimed by another PostgreSQL session", { skip: !socket, timeout: 15_000 }, async () => {
+test("reopen cannot reset a job concurrently claimed by another PostgreSQL session", pgTestOptions({ timeout: 15_000}), async () => {
   // Refuse a hostname/connection URL: this test must not be pointed at production.
-  assert.ok(socket.startsWith("/"), "MENAFLOW_TEST_PG_SOCKET must be an absolute local socket directory");
   const schema = `menaflow_test_${randomUUID().replaceAll("-", "")}`;
-  const admin = new pg.Client({ host: socket, database: "postgres" });
+  const admin = new pg.Client(pgConnectionOptions());
   await admin.connect();
   const quoted = `"${schema}"`;
   await admin.query(`CREATE SCHEMA ${quoted}`);
-  const pool = new pg.Pool({ host: socket, database: "postgres", application_name: schema, options: `-c search_path=${schema}` });
+  const pool = new pg.Pool(pgConnectionOptions({ application_name: schema, options: `-c search_path=${schema}` }));
   const jobs = pgTable("mena_whatsapp_product_extraction_jobs", {
     id: text("id").primaryKey(), ownerId: text("owner_id"), workspaceId: text("workspace_id"),
     messageId: text("message_id"), status: text("status"), stage: text("stage"), attempts: integer("attempts"),
@@ -78,7 +77,7 @@ test("reopen cannot reset a job concurrently claimed by another PostgreSQL sessi
     for (let i = 0; i < 100; i++) {
       const result = await admin.query("SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE application_name = $1 AND wait_event_type = 'Lock' AND query LIKE '%mena_whatsapp_product_extraction_jobs%') AS waiting", [schema]);
       if (result.rows[0].waiting) { waiting = true; break; }
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      await new Promise((resolve) => {setTimeout(resolve, 20)});
     }
     assert.ok(waiting, "reopen did not reach the locked update");
     await claim.query("COMMIT");
@@ -97,7 +96,7 @@ test("reopen cannot reset a job concurrently claimed by another PostgreSQL sessi
     for (let i = 0; i < 100; i++) {
       const result = await admin.query("SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE application_name = $1 AND wait_event_type = 'Lock' AND query LIKE '%mena_whatsapp_product_extraction_jobs%') AS waiting", [schema]);
       if (result.rows[0].waiting) { repeatWaiting = true; break; }
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      await new Promise((resolve) => {setTimeout(resolve, 20)});
     }
     assert.ok(repeatWaiting);
     await claim.query("COMMIT");
@@ -130,7 +129,7 @@ test("reopen cannot reset a job concurrently claimed by another PostgreSQL sessi
     for (let i = 0; i < 100; i++) {
       const result = await admin.query("SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE application_name = $1 AND wait_event_type = 'Lock' AND query LIKE '%mena_whatsapp_product_extraction_jobs%') AS waiting", [schema]);
       if (result.rows[0].waiting) { staleWaiting = true; break; }
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      await new Promise((resolve) => {setTimeout(resolve, 20)});
     }
     assert.ok(staleWaiting, "stale worker did not reach the locked update");
     await claim.query("COMMIT");

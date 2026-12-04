@@ -266,7 +266,8 @@ test("provides each provider's structured-output options and the same serialized
   assert.equal(geminiUserContent, openAiUserContent);
 });
 
-test("builds Gemini generateContent responseFormat.text request bodies", () => {
+test("builds Gemini generateContent responseMimeType and responseSchema request bodies", async () => {
+  const { toGeminiResponseSchema } = await import("./ai-provider.ts");
   const options =
     buildMetaAutoReplyUnderstandingProviderOptions(understandingTurns());
   options.geminiContents = [{ parts: [{ text: "نص المحادثة" }] }];
@@ -274,16 +275,13 @@ test("builds Gemini generateContent responseFormat.text request bodies", () => {
   const generationConfig = body.generationConfig;
 
   assert.equal(options.geminiResponseFormat.text.mimeType, "application/json");
-  assert.equal(generationConfig.responseSchema, undefined);
-  assert.deepEqual(body.contents[0].parts[0], { text: "نص المحادثة" });
-  assert.equal(
-    generationConfig.responseFormat.text.mimeType,
-    "APPLICATION_JSON",
-  );
+  assert.equal(generationConfig.responseFormat, undefined);
+  assert.equal(generationConfig.responseMimeType, "application/json");
   assert.deepEqual(
-    generationConfig.responseFormat.text.schema,
-    metaAutoReplyUnderstandingGeminiResponseSchema,
+    generationConfig.responseSchema,
+    toGeminiResponseSchema(metaAutoReplyUnderstandingGeminiResponseSchema),
   );
+  assert.deepEqual(body.contents[0].parts[0], { text: "نص المحادثة" });
   assert.throws(
     () =>
       buildGeminiRequestBody({
@@ -295,17 +293,14 @@ test("builds Gemini generateContent responseFormat.text request bodies", () => {
   const plainTextBody = buildGeminiRequestBody({
     geminiResponseFormat: { text: { mimeType: "text/plain" } },
   });
-  assert.equal(
-    plainTextBody.generationConfig.responseFormat.text.mimeType,
-    "TEXT_PLAIN",
-  );
+  assert.equal(plainTextBody.generationConfig.responseMimeType, "text/plain");
+  assert.equal(plainTextBody.generationConfig.responseSchema, undefined);
 
   const mimeTypeOnlyBody = buildGeminiRequestBody({
     geminiResponseFormat: { text: { mimeType: "application/json" } },
   });
-  assert.deepEqual(mimeTypeOnlyBody.generationConfig.responseFormat, {
-    text: { mimeType: "APPLICATION_JSON" },
-  });
+  assert.equal(mimeTypeOnlyBody.generationConfig.responseMimeType, "application/json");
+  assert.equal(mimeTypeOnlyBody.generationConfig.responseSchema, undefined);
   assert.throws(
     () =>
       buildGeminiRequestBody({

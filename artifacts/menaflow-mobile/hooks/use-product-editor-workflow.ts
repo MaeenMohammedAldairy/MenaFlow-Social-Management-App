@@ -153,15 +153,25 @@ export function useProductEditorWorkflow({
   };
   const save = useMutation({
     mutationFn: (state: EditorState) =>
+      // Choosing "معتمد للرد الآلي" in the editor's review step is the explicit
+      // human verification action; bulk/CSV imports do not pass `verify`.
       state.id
-        ? updateCatalogProduct({ id: state.id, product: state.value })
+        ? updateCatalogProduct({
+            id: state.id,
+            product: state.value,
+            verify: state.value.status === "active",
+          })
         : state.extractionSuggestionId
           ? createExtractionProductDraft(
               state.extractionSuggestionId,
               state.value,
               state.overrideReason,
             )
-          : createCatalogProduct(state.value, state.importedMetaPost),
+          : createCatalogProduct(
+              state.value,
+              state.importedMetaPost,
+              { verify: state.value.status === "active" },
+            ),
     onError: (cause) =>
       setError(cause instanceof Error ? cause.message : "تعذر حفظ المنتج."),
   });

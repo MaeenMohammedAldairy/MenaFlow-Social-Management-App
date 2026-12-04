@@ -3,14 +3,13 @@ import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { mock, test } from "node:test";
 import pg from "pg";
+import { pgConnectionOptions, pgTestOptions } from "./test-support/pg-test-harness.mjs";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { menaWhatsAppWebhookInbox } from "../../../../lib/db/src/schema/whatsapp-webhook-inbox.ts";
 
-const socket = process.env.MENAFLOW_TEST_PG_SOCKET;
-test("durable inbox deduplicates, reclaims a crashed worker's lease, and clears the ciphertext on success", { skip: !socket, timeout: 15_000 }, async (t) => {
-  assert.ok(socket.startsWith("/"), "only local Unix sockets are allowed");
+test("durable inbox deduplicates, reclaims a crashed worker's lease, and clears the ciphertext on success", pgTestOptions({ timeout: 15_000}), async (t) => {
   const schema = `webhook_inbox_${randomUUID().replaceAll("-", "")}`;
-  const pool = new pg.Pool({ host: socket, database: "postgres", options: `-c search_path=${schema}` });
+  const pool = new pg.Pool(pgConnectionOptions({ options: `-c search_path=${schema}` }));
   const previousKey = process.env.ENCRYPTION_KEY;
   process.env.ENCRYPTION_KEY = "test-only-encryption-key-for-inbox";
   t.after(async () => {

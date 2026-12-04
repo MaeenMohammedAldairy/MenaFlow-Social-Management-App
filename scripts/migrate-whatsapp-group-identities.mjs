@@ -1,5 +1,6 @@
 import { createRequire } from "node:module";
 import { planWhatsAppGroupIdentityBackfill } from "./whatsapp-group-identity-migration.mjs";
+import { assertAllowedDatabaseUrl, parseDatabaseUrl } from "../lib/db/src/connection-url.ts";
 
 const requireApiServerDependency = createRequire(
   new URL("../artifacts/api-server/package.json", import.meta.url),
@@ -30,7 +31,9 @@ if (
   );
 }
 
-const client = new Client({ connectionString: process.env.DATABASE_URL });
+const databaseUrl = parseDatabaseUrl(process.env.DATABASE_URL ?? "");
+assertAllowedDatabaseUrl(databaseUrl);
+const client = new Client({ connectionString: databaseUrl.toString() });
 
 function tableRecordQuery(table) {
   return `

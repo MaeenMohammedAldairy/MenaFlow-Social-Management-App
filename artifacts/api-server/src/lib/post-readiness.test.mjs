@@ -88,3 +88,67 @@ test("allows an authorized product media ID on a manual post", () => {
     availableMediaIds: new Set([mediaId]),
   }), null);
 });
+test("Instagram captions over 2200 chars fail readiness instead of being silently truncated", () => {
+  const longBody = "أ".repeat(2201);
+  assert.equal(
+    postReadinessIssue({
+      title: "",
+      body: longBody,
+      sourceType: "manual",
+      channels: ["instagram"],
+      mediaUrls: ["m1"],
+      availableMediaIds: new Set(["m1"]),
+    }),
+    "POST_TEXT_TOO_LONG_FOR_INSTAGRAM",
+  );
+  // A short body with an over-limit instagramBody override must also fail.
+  assert.equal(
+    postReadinessIssue({
+      title: "",
+      body: "قصير",
+      instagramBody: longBody,
+      sourceType: "manual",
+      channels: ["instagram", "facebook"],
+      mediaUrls: ["m1"],
+      availableMediaIds: new Set(["m1"]),
+    }),
+    "POST_TEXT_TOO_LONG_FOR_INSTAGRAM",
+  );
+});
+
+test("Facebook-only posts allow text without media and captions past 2200", () => {
+  assert.equal(
+    postReadinessIssue({
+      title: "",
+      body: "عرض اليوم فقط",
+      sourceType: "manual",
+      channels: ["facebook"],
+      mediaUrls: [],
+      availableMediaIds: new Set(),
+    }),
+    null,
+  );
+  assert.equal(
+    postReadinessIssue({
+      title: "",
+      body: "ب".repeat(2300),
+      sourceType: "manual",
+      channels: ["facebook"],
+      mediaUrls: [],
+      availableMediaIds: new Set(),
+    }),
+    null,
+  );
+  // Adding Instagram to channels makes media mandatory again.
+  assert.equal(
+    postReadinessIssue({
+      title: "",
+      body: "عرض اليوم فقط",
+      sourceType: "manual",
+      channels: ["facebook", "instagram"],
+      mediaUrls: [],
+      availableMediaIds: new Set(),
+    }),
+    "POST_MEDIA_REQUIRED",
+  );
+});

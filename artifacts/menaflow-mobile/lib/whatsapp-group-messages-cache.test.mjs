@@ -249,7 +249,7 @@ test("React Query shares one in-flight fetch for an identical page key", async (
   try {
     const first = client.fetchQuery({ queryKey, queryFn, staleTime: 0 });
     const second = client.fetchQuery({ queryKey, queryFn, staleTime: 0 });
-    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => {setImmediate(resolve)});
     assert.equal(calls, 1);
 
     resolveRequest(response);

@@ -1,6 +1,6 @@
 import { check, index, integer, pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
-import { workspaces } from "./workspaces";
+import { workspaces } from "./workspaces.ts";
 
 export type SubscriptionPlanId = "free" | "starter" | "growth";
 export type WorkspaceSubscriptionStatus =

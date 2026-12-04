@@ -1,2 +1,2 @@
-export * from "./generated/api";
-export * from "./social-account-eligibility";
+export * from "./generated/api.ts";
+export * from "./social-account-eligibility.ts";

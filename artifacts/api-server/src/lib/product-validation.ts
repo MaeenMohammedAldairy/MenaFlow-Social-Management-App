@@ -18,6 +18,8 @@ export type ProductInput = {
   stockOnHand?: number;
   lowStockThreshold?: number;
   inventoryReason?: string;
+  /** Explicit human verification of publish/auto-reply facts. */
+  verify?: boolean;
 };
 
 export type PublishedPostExtraction = {
@@ -168,4 +170,59 @@ export function parseProductInput(value: unknown): ProductInput | null {
       ? { inventoryReason: inventoryReason.trim() }
       : {}),
   };
+}
+
+/** Fields quoted to customers by auto-replies/orders and published to Meta. */
+export const VERIFIED_PRODUCT_FACT_FIELDS = [
+  "name",
+  "aliases",
+  "description",
+  "price",
+  "currency",
+  "availability",
+  "mediaUrls",
+] as const;
+
+type ProductFactRow = Partial<Record<(typeof VERIFIED_PRODUCT_FACT_FIELDS)[number], unknown>>;
+
+function normalizeFact(key: (typeof VERIFIED_PRODUCT_FACT_FIELDS)[number], value: unknown): unknown {
+  if (Array.isArray(value)) return [...value];
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    // Numeric strings from decimal columns may arrive as "15.00" while form input sends "15".
+    if (key === "price" && trimmed !== "" && Number.isFinite(Number(trimmed))) {
+      return String(Number(trimmed));
+    }
+    return trimmed === "" && (key === "price" || key === "currency") ? null : trimmed;
+  }
+  return value ?? null;
+}
+
+export function productFactsChanged(before: ProductFactRow, after: ProductFactRow): boolean {
+  return VERIFIED_PRODUCT_FACT_FIELDS.some(
+    (key) =>
+      JSON.stringify(normalizeFact(key, before[key])) !==
+      JSON.stringify(normalizeFact(key, after[key])),
+  );
+}
+
+/**
+ * `verifiedAt` means a human reviewed the product facts. Saving with
+ * `status: "active"` alone is not verification: the request must either leave
+ * an already-verified product's facts untouched, or explicitly ask to verify.
+ */
+export function resolveVerifiedAt(input: {
+  nextStatus: string;
+  factsChanged: boolean;
+  explicitVerify: boolean;
+  now: Date;
+  currentStatus?: string;
+  currentVerifiedAt?: Date | null;
+}): Date | null {
+  if (input.nextStatus !== "active") return null;
+  if (input.explicitVerify) return input.now;
+  if (!input.factsChanged && input.currentStatus === "active") {
+    return input.currentVerifiedAt ?? null;
+  }
+  return null;
 }

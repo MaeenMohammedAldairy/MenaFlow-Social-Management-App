@@ -492,15 +492,9 @@ status: normalizeClientSettableStatus(data.status, "draft"),
 
 - `hooks/use-content-publishing-workflow.ts:134-148`: كان `silent` يخفي رسالة الفشل أيضاً، و`onApprove` يرجع `false` بلا أي أثر مرئي، فالاعتماد الجماعي يتوقف عند أول فشل والزر يبدو بلا وظيفة. صار `silent` يخفي رسالة *النجاح* فقط، والفشل يعرض «تعذر اعتماد «عنوان المنشور»» مع سبب الخادم.
 
-### ما بقي مفتوحاً (يحتاج قرارك، ولم يُمسّ)
+### ما بقي مفتوحاً عند كتابة §8 — **تحديث لاحق في نفس اليوم (انظر §19)**
 
-| البند | لماذا لم يُنفَّذ |
-| --- | --- |
-| P5 cron | قرار نشر + تعارض POST/GET الموضّح أعلاه |
-| P3 وحدة الحصة + صف واحد للقناتين + استثناء الاستيراد | ترحيل وقياس تغيّر معنى الاشتراك؛ يحتاج جواب السؤال 1 |
-| P6 دلالة `verifiedAt` | `routes/product-management.ts:322,525,773` تختم عند أي حفظ بحالة `active` — تصحيحها يعني قرارًا في تدفق مراجعة المنتجات (السؤال 4) |
-| P7 قفل المنشور المنشور | سياسة تحرير (السؤال 3) |
-| P9/P10/P11/P12/P13/P15–P20 | خارج أولويات هذه الدورة؛ التفاصيل في §3 |
+> نُفِّذت لاحقاً في نفس اليوم بنود P5 (GET/POST)، P6، P7 (قفل المحتوى)، P9، P10، P12، P13، P15 (الوثائق المتعلقة بالنشر)، P19، وجزء استثناء `meta_import`/توحيد فترة الحصة من P3/P18. التفاصيل والملفات والاختبارات في **§19**؛ وما بقي قرار منتج أو نشر مسجّل هناك صراحة.
 
 ### التحقق
 
@@ -774,3 +768,47 @@ status: normalizeClientSettableStatus(data.status, "draft"),
 **والتوفر المجهول** لا يُكتب في سطر الحقائق («بلا سعر · غير محدد» جملة لا يفعل بها التاجر شيئاً)؛ الشارة والتذييل يقولانه لأنهما يمنعان النشر فعلاً.
 
 الحزمة: 1335 اختباراً (1292 ناجحاً، 42 فشلاً بيئياً، 1 متجاوز)؛ أحد عشر اختباراً في `catalog-card.test.mjs` وثلاثة في `product-comparison.test.mjs`.
+
+---
+
+## 19. دفعة الإغلاق الشاملة — 16 بند مراجعة (2026-12-04، فرع `arena/ca0eea5c`)
+
+هذه الدفعة عالجت ملاحظات المراجعة الست عشرة على المستودع كاملاً (نشر، حصص، أمن، أدوات بناء، فحص، ووثائق)، وأغلقت البنود المؤجلة من §8 التي لا تحتاج تغيير معنى تجاري:
+
+| بند التقرير | الحالة | ما تغيّر فعلاً |
+| --- | --- | --- |
+| P5 — تعارض GET/POST في cron | **مُغلق** | `routes/worker-tick.ts` يقبل `GET` (Vercel Cron) و`POST` مع `Cache-Control: no-store`؛ مسجّلان صراحةً ليقرأهما ماسح `route-guards.test.mjs` (الذي صار يمنع `router.route(...)`)، وموثّق `GET` في `openapi.yaml` (`runWorkerTickGet`). إضافة `vercel.json` الفعلية تبقى قرار نشر. |
+| P6 — دلالة `verifiedAt` | **مُغلق** | `lib/product-validation.ts` (`resolveVerifiedAt`, `productFactsChanged`): لا ختم إلا بحالة `active` مع `verify: true` صريح أو حفظ بلا تغيير حقائق لمنتج مُتحقَّق منه مسبقاً؛ `/import-post` يُنشئ `draft` غير مُتحقَّق دائماً؛ مسار جديد `POST /api/social/products/:id/verify` في العقد والتطبيق. |
+| P7 — تعديل المنشور المنشور | **مُغلق (قفل المحتوى)** | `lib/post-write-policy.ts`: `409 POST_CONTENT_LOCKED` أثناء `publishing`، و`409 PUBLISHED_CONTENT_IMMUTABLE` عند تعديل النص/الوسائط/القنوات بعد نشر أي قناة. لا يُعدَّل منشور حيّ على Meta؛ يُنشأ منشور جديد. |
+| P9 — `action_required` بلا إعادة محاولة | **مُغلق** | `isProductPublicationRetryable` تسمح بإعادة المحاولة اليدوية بعد إصلاح السبب (توكن منتهٍ، صلاحية ناقصة، حد 2200…)، وتمنعها فقط في `PUBLISH_RESULT_UNCERTAIN` و`SUBSCRIPTION_LIMIT_REACHED:posts`. |
+| P10 — لا تراجع تلقائي (backoff) | **مُغلق** | `isTransientMetaApiError` (429/5xx ورموز 1/2/4/17/32/613 و`INSTAGRAM_MEDIA_PROCESSING_TIMEOUT`، ولا تشمل `unknown` إطلاقاً) + حقل `transient` داخلي يُنزع قبل الحفظ؛ إعادة جدولة `30s × 2^(n-1)` حتى 3 محاولات. |
+| P12 — قص نص إنستغرام بصمت | **مُغلق** | لا قص عند >2200 حرف: رفض مبكر `POST_TEXT_TOO_LONG_FOR_INSTAGRAM` في الجاهزية و`INSTAGRAM_CAPTION_TOO_LONG` في المحرك، مع ترجمة عربية في `content-utils.ts`. |
+| P13 — `metadata` من العميل + نشر المسودة | **مُغلق** | قائمة سماح `pickClientPostMetadata` و`mergePostMetadata` (ومسح `instagramBody` عند تعديل `body`)؛ `/publish` يشترط `approved/scheduled/failed` (`409 POST_NOT_APPROVED`)، والتطبيق يعتمد `draft/review` أولاً. |
+| P15 — وثائق تخالف الكود | **مُغلق لمسار النشر** | صُحّحت `HOW_IT_WORKS.md` §9/§14/§18، `PROJECT_STRUCTURE.md`، `PRODUCTION_DEPLOYMENT.md`، `SUPABASE_DATABASE_SETUP.md` (`--apply` لا حذف `--dry-run`)، وأُضيف `README.md` جذري و`pnpm dev`. |
+| P19 — منشور نصي على فيسبوك مستحيل | **مُغلق** | الجاهزية تشترط الوسائط فقط عند استهداف إنستغرام؛ النشر التلقائي يفحص الجاهزية على القنوات المحجوزة فعلاً؛ اختبار مسار واختبار نشر تلقائي لمنشور FB نصي. |
+| P3 — وحدة الحصة واستثناء الاستيراد | **جزئي + توحيد الفترة** | استيرادات `meta_import` مستثناة من مُحفِّز الحصة؛ وتوحيد `periodKey` بين SQL و`entitlements.ts` و`/api/owner` (`billing:YYYY-MM-DD` للاشتراك النشط المحدود، `YYYY-MM` للتجربة والمجاني والمنتهي) في `20261204120000_align_post_subscription_usage_period.sql`. **بقي قرار المنتج:** هل FB+IG صفّان (وحدتا حصة، كما هو اليوم) أم صف واحد متعدد القنوات. |
+| P2 — منع التكرار بعد الاكتمال | **قرار منتج** | الحظر الحالي يمنع التزامن (`queued/processing` → `409 PRODUCT_PUBLICATION_IN_FLIGHT`). منع إعادة نشر منتج سبق نشره على الحساب نفسه نهائياً يحتاج قراراً تجارياً (إعادة تخزين/تصحيح سعر). |
+| P8 / P11 / P16 / P17 / P18 / P20 | **مفتوحة (أولوية لاحقة)** | P8 توحيد بوابتي اتصال الحساب بين المسارين؛ P11 فحص أبعاد/صيغة إنستغرام قبل الطابور؛ P16 سياسة تحويل الحالة الصامتة؛ P17 إشعار `quota_exhausted` عند رفض مُحفِّز SQL؛ P18 توليد ثوابت SQL من `plan-catalog.ts` بدل مزامنتهما باختبار الحارس؛ P20 بقايا التخزين والنصوص. |
+
+### إصلاحات البنية والأمن والجودة المرافقة (بنود المراجعة 1–16)
+
+1. **حزمة التشغيل و`sharp`:** `Dockerfile` يستخدم `pnpm --filter @workspace/api-server deploy --prod` بدل نسخ `dist` وحدها؛ `scripts/runtime-bundle.test.mjs` يقلع الخادم خارج المستودع ويحمّل `sharp` الأصلية (مع دعم ثنائي pnpm 12 الأصلي).
+2. **الحصص وCI الحقيقي:** `lib/test-support/pg-test-harness.mjs` + `scripts/verify-migrations.mjs` (قاعدة مؤقتة من `template0`) + خدمة `postgres:16-alpine` في CI مع `MENAFLOW_REQUIRE_PG=true` وبوابة `scripts/verify-pg-tap.mjs` التي تمنع تخطّي اختبارات PG وتثبت تشغيل ملفاتها الـ11 كلها؛ `scripts/plan-limit-guard.test.mjs` يطابق حدود SQL مع `plan-catalog.ts`. `drizzle generate` بلا أي انحراف.
+3. **ثنائيات pnpm:** أُزيلت تجاوزات `"-"` التي كانت تمنع حزم المنصات الأصلية.
+4. **أمن العميل والوكيل (#12):** `custom-fetch.ts` لا يرسل `authorization`/`x-workspace-id` إلا إلى `/...` نسبي أو `baseUrl` أو `location.origin` أو أصول موثوقة صراحةً عبر `setTrustedApiOrigins`. `clerkProxyMiddleware.ts` يقرأ آخر قفزة `x-forwarded-host` ويقبل فقط نطاقات `MENA_CORS_ORIGINS` (HTTPS) + `MENA_PUBLIC_MEDIA_BASE_URL` + `MENA_CLERK_PROXY_HOSTS` (503 عند فراغ القائمة، 403 لنطاق غير مسموح).
+5. **لوحة المالك (#11 + خلل أثناء الاختبار):** متعقّب محاولات الدخول محدود السعة (TTL/LRU) ومهرّب `LIKE`؛ وأثناء كتابة اختبارات المكوّنات اكتُشف أن `AlertBanner` كان يستدعي `/alerts` بتوكن فارغ (401 كل 30 ثانية + تفعيل حاجب المحاولات!) فأُصلح بتمرير توكن الجلسة.
+6. **`@workspace/db` والعمليات (#13/#14):** ESM أصيل بامتدادات `.ts`، وحارس مضيف القاعدة في `connection-url.ts` (Supabase في الإنتاج، loopback في التطوير)، وتحصين سكربتات التشغيل ومنع قراءة `.env2`.
+7. **طلبات الذكاء الاصطناعي (#7):** Gemini يستخدم `responseMimeType` + `responseSchema` (وليس `responseFormat.text`)؛ OpenAI يستخدم `max_completion_tokens` وقواعد `temperature` الصحيحة.
+8. **الفحص والاختبارات (#15):** `eslint.config.mjs` يغطي السكربتات والجوال ولوحة المالك بقواعد صحّة أساسية + `react-hooks/rules-of-hooks` + `exhaustive-deps` + سقف 3800 سطر كود للشاشات. أُصلح خلل استدعاء Hooks الشرطي في `SideNavigationMenu.tsx`، واستيراد `networkInterfaces` المفقود في `scripts/dev.js`، ومرجع `includeWhatsApp` القديم في تأثير الربط التلقائي. أُضيفت 19 اختباراً للوحة المالك (بما فيها تصيير مكوّنات React حقيقي عبر jsdom + esbuild) و5 اختبارات لـ`content-utils.ts`.
+9. **تنظيف الهيكل (#16):** حُذف `@workspace/scripts` الوهمي (`hello.ts`)، وأُضيف `scripts/dev.mjs` (`pnpm dev`) و`README.md`، وصُحّحت روابط `docs/archive/`.
+
+### التحقق النهائي
+
+- `pnpm lint`: نظيف على كامل المستودع.
+- `pnpm typecheck` (المكتبات + `api-server` + `menaflow-mobile` + `owner-console`): 0 أخطاء.
+- `drizzle generate`: «No schema changes, nothing to migrate».
+- `pnpm test` في بيئة بلا خادم PostgreSQL محلي: **1751 اختباراً — 1739 ناجحاً، 0 فاشل، 12 متخطّى** (11 اختباراً مربوطاً بـPG + تثبيتات `reviewed extraction fixtures` غير المُصدَّرة بعد).
+- `pnpm test` مع `MENAFLOW_REQUIRE_PG=true` على خادم PostgreSQL 17.12 فعلي (UTF-8): **1751 اختباراً — 1750 ناجحاً، 0 فاشل، 1 متخطّى** (تثبيتات المراجعة غير المرتبطة بـPG فقط). كشف التشغيل الفعلي وأُصلح: (أ) `pg-test-harness.mjs` كان يستبدل `public.` دون `"public".` المقتبسة في `REFERENCES "public"."mena_whatsapp_connections"`؛ (ب) نقص `download_status`/`failure_reason` وتغليف الصادرات الشقيقة في mock تلقائي الربط؛ (ج) طوابع زمنية `now()` في اختبارات العامل تتعارض مع بوابة هدوء الألبوم (15 ثانية) ونافذة اقتراح الرد (10 ثوانٍ)؛ (د) بذور مفاتيح أجنبية و`id` الاشتراك في اختبارات الموافقة والحصة التي كانت تُتخطّى سابقاً.
+- `node scripts/verify-migrations.mjs`: **56 هجرة** حرفياً على قاعدة مؤقتة (`TEMPLATE template0`) تُنشأ وتُحذف تلقائياً حتى لا تلوّث قاعدة الاختبارات في CI.
+- بوابة CI (`scripts/pg-tap-reporter.mjs` + `scripts/verify-pg-tap.mjs`): تتحقق من `0 fail / 0 cancelled`، وتمنع أي `# SKIP` خاصاً بـPG، وتثبت تنفيذ ملفات PG الـ11 كلها (مع السماح بتخطّي تثبيتات المراجعة غير المرتبطة بـPG).
+- `pnpm build`: ناجح بالكامل (typecheck + خادم esbuild + لوحة مالك Vite + `expo export --platform web` غير هدّام إلى `dist/`).

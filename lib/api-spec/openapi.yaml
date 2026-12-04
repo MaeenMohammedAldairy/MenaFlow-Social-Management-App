@@ -2253,6 +2253,43 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiError"
+  /social/products/{id}/verify:
+    post:
+      operationId: verifyCatalogProduct
+      tags: [products]
+      security:
+        - bearerAuth: []
+      summary: Mark a product's facts as reviewed and active
+      description: >-
+        Explicitly verifies the product's current facts so auto-replies, order
+        intake, and Meta publishing may treat them as merchant-reviewed.
+      parameters:
+        - $ref: "#/components/parameters/ProductId"
+      responses:
+        "200":
+          description: The verified product
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProductWriteResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: No such product in this workspace
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "422":
+          description: Product name or price/currency pair is incomplete
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
   /social/products/import-post/{postId}:
     post:
       operationId: importPostAsProduct
@@ -2441,7 +2478,8 @@ paths:
         A full replace, not a patch: omitted optional fields go back to their
         defaults, which is why `ProductInput` marks the merchant's fields
         required. Stock is checked against reservations before anything is
-        written, and a stock change is recorded as an inventory movement.
+        written, and a stock change is recorded as an inventory movement. Editing
+        verified fact fields clears `verifiedAt` unless `verify: true` is sent.
       parameters:
         - $ref: "#/components/parameters/ProductId"
       requestBody:
@@ -3932,6 +3970,60 @@ paths:
 
         This route is the door a scheduler knocks on — Vercel Cron, a container
         entrypoint with `MENA_WORKER_RUN_ONCE=true`, a GitHub Action. It runs each
+        enabled worker once and reports what happened; it reads no workspace's
+        records and returns none, so the secret can be handed to a scheduler
+        without handing over the data.
+
+        Authenticated by `Authorization: Bearer <MENA_WORKER_TICK_SECRET>` (or
+        `CRON_SECRET` when no dedicated name is configured), which is why it
+        carries no `bearerAuth` security: a cron sends no session. With no secret
+        configured the route answers 503 `TICK_DISABLED` rather than running —
+        a deployment that has not decided is a deployment that is closed. `busy`
+        lists workers still running from an earlier pass (never doubled), and
+        `deferred` lists the ones the time budget did not reach.
+      parameters:
+        - in: query
+          name: workers
+          required: false
+          description: >-
+            Comma-separated worker names to restrict the pass to, so one queue can
+            be driven alone. Unknown names simply run nothing.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The pass finished; individual worker failures are in `failed`
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkerTickResponse"
+        "401":
+          description: No token, or a token that is not one of the configured secrets
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkerTickError"
+        "503":
+          description: The tick is not enabled on this deployment (`TICK_DISABLED`)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkerTickError"
+    get:
+      operationId: runWorkerTickGet
+      tags: [health]
+      summary: Run one pass over the background queues, now
+      description: >-
+        Every queue in this product (WhatsApp media downloads, product
+        extraction, publication, auto-replies, push) is normally driven by a
+        timer inside the API process. On a serverless deployment that timer only
+        advances while an instance stays warm, so work that is *due* waits for a
+        customer: measured on 2026-11-27, four media rows sat past
+        `next_attempt_at` and thirteen extraction jobs past `next_run_at`.
+
+        GET twin of `POST /internal/worker-tick`: Vercel Cron always sends GET
+        with `Authorization: Bearer <CRON_SECRET>`. Identical auth, parameters,
+        budget, and `Cache-Control: no-store` semantics. It runs each
         enabled worker once and reports what happened; it reads no workspace's
         records and returns none, so the secret can be handed to a scheduler
         without handing over the data.
@@ -7836,6 +7928,14 @@ components:
           type: number
         inventoryReason:
           type: string
+        verify:
+          type: boolean
+          default: false
+          description: >-
+            Explicit confirmation that a human reviewed the product facts.
+            Saving with `status: active` alone does not verify: when fact fields
+            (name, aliases, description, price, currency, availability, mediaUrls)
+            change without `verify: true`, `verifiedAt` is cleared.
       required: [name, aliases, description, availability, status, mediaUrls]
     ProductDraftResponse:
       type: object

@@ -14,8 +14,10 @@ import type { AlertsResponse } from "../lib/types";
  *
  * Renders nothing when the deployment is healthy, so a green console stays quiet.
  */
-export function AlertBanner() {
-  const { data } = useApi<AlertsResponse>("/alerts", "", 30_000);
+export function AlertBanner({ token }: { token: string }) {
+  // Must send the operator bearer token: an empty token gets 401 on every
+  // 30s poll (hiding critical alerts) and trips the server auth rate limiter.
+  const { data } = useApi<AlertsResponse>("/alerts", token, 30_000);
   const [expanded, setExpanded] = useState(false);
 
   if (!data || data.alerts.length === 0) return null;

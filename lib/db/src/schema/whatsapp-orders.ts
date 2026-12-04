@@ -9,9 +9,9 @@ import {
   timestamp,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
-import { products } from "./products";
-import { menaWhatsAppConnections } from "./social";
-import { workspaces } from "./workspaces";
+import { products } from "./products.ts";
+import { menaWhatsAppConnections } from "./social.ts";
+import { workspaces } from "./workspaces.ts";
 
 export const menaWhatsAppOrderIntakes = pgTable(
   "mena_whatsapp_order_intakes",

@@ -25,7 +25,7 @@
 
 import { and, eq } from "drizzle-orm";
 import { db, posts } from "@workspace/db";
-import { notifyPublishFailure } from "./push-notifications";
+import { notifyPublishFailure } from "./push-notifications.ts";
 
 export async function notifyPostPublishFailure(input: {
   postId: string;

@@ -163,13 +163,14 @@ export function WhatsAppGroupMessagesModal({
     setLightboxImageFailed(false);
   }, [lightbox?.index, lightbox?.items]);
 
+  const inlineNoticeId = inlineNotice ? inlineNotice.id : null;
   useEffect(() => {
-    if (!visible || !inlineNotice || !onDismissNotice) return;
+    if (!visible || inlineNoticeId === null || !onDismissNotice) return;
     const timer = setTimeout(() => {
       onDismissNotice();
     }, 5200);
     return () => clearTimeout(timer);
-  }, [visible, inlineNotice?.id, onDismissNotice]);
+  }, [visible, inlineNoticeId, onDismissNotice]);
 
   // Reset transient overlays when closing or switching groups
   useEffect(() => {
