@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from "react";
 import { router } from "expo-router";
 import {
+  KeyboardAvoidingView,
   Linking,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -90,6 +92,7 @@ function ProductPublicationHistory({
 export const ProductPublishModal = React.memo(function ProductPublishModal({
   visible,
   isPending,
+  textActionsPending,
   selectedProducts,
   selectedTargetsCount,
   connectedAccounts,
@@ -112,6 +115,8 @@ export const ProductPublishModal = React.memo(function ProductPublishModal({
 }: {
   visible: boolean;
   isPending: boolean;
+  /** A text generation or reset is running; publishing must wait for it. */
+  textActionsPending: boolean;
   selectedProducts: CatalogProduct[];
   selectedTargetsCount: number;
   connectedAccounts: PublishableAccount[];
@@ -134,10 +139,39 @@ export const ProductPublishModal = React.memo(function ProductPublishModal({
   onClose: () => void;
 }) {
   const colors = useColors();
-  const [previewExpanded, setPreviewExpanded] = useState(false);
+  // Reviewing the text is the reason this dialog exists, so a single product
+  // opens with the editor in sight. A batch stays collapsed: nine editors at
+  // once is a wall, and the merchant is choosing destinations there.
+  const [previewExpanded, setPreviewExpanded] = useState(
+    selectedProducts.length === 1,
+  );
+  // Both text actions throw away something the merchant may have written: the
+  // draft in the box, or the text already stored on the product. The question is
+  // asked inline rather than in an alert, so it sits under the box it is about
+  // and needs no second modal on top of this one.
+  const [pendingTextAction, setPendingTextAction] = useState<
+    { productId: string; kind: "generate" | "reset" } | null
+  >(null);
+  const confirmTextAction = () => {
+    const pending = pendingTextAction;
+    if (!pending) return;
+    setPendingTextAction(null);
+    if (pending.kind === "generate") {
+      const product = selectedProducts.find(
+        (candidate) => candidate.id === pending.productId,
+      );
+      if (product) onGeneratePostText(product);
+      return;
+    }
+    onResetPostText(pending.productId);
+  };
+
   useEffect(() => {
-    if (visible) setPreviewExpanded(false);
-  }, [visible]);
+    if (visible) {
+      setPreviewExpanded(selectedProducts.length === 1);
+      setPendingTextAction(null);
+    }
+  }, [visible, selectedProducts.length]);
 
   return (
     <Modal
@@ -149,6 +183,12 @@ export const ProductPublishModal = React.memo(function ProductPublishModal({
       }}
     >
       <View style={[styles.modalOverlay, { backgroundColor: colors.overlay }]}>
+        {/* The post text is edited in a multi-line box near the bottom: without
+            this the keyboard covers the line being typed. */}
+        <KeyboardAvoidingView
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
+          style={styles.dialogAvoider}
+        >
         <View
           style={[
             styles.dialog,
@@ -171,7 +211,13 @@ export const ProductPublishModal = React.memo(function ProductPublishModal({
               <Icon name="x" size={20} color={colors.foreground} />
             </Pressable>
           </View>
-          <ScrollView contentContainerStyle={styles.form}>
+          <ScrollView
+            contentContainerStyle={styles.form}
+            // Without this the first tap after typing only closes the keyboard,
+            // so «إعادة توليد النص» read as a dead link.
+            keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
+          >
             <Text style={[styles.helper, { color: colors.mutedForeground }]}>
               ستنشأ عملية مستقلة لكل منتج وحساب. المنتجات المحددة:{" "}
               {formatArabicNumber(selectedProducts.length)} · إجمالي العمليات:{" "}
@@ -198,22 +244,22 @@ export const ProductPublishModal = React.memo(function ProductPublishModal({
                   >
                     معاينة محتوى المنشورات
                   </Text>
-                  <Text
-                    numberOfLines={2}
-                    style={[styles.helper, { color: colors.mutedForeground }]}
-                  >
-                    {previewExpanded ? null : (
-                      <>
-                        {selectedProducts
-                          .slice(0, 3)
-                          .map((product) => product.name)
-                          .join("، ")}
-                        {selectedProducts.length > 3
-                          ? ` · و${formatArabicNumber(selectedProducts.length - 3)} أخرى`
-                          : ""}
-                      </>
-                    )}
-                  </Text>
+                  {/* Not rendered at all when expanded: an empty Text still
+                      takes a line, and it pushed the toggle off its own line. */}
+                  {previewExpanded ? null : (
+                    <Text
+                      numberOfLines={2}
+                      style={[styles.helper, { color: colors.mutedForeground }]}
+                    >
+                      {selectedProducts
+                        .slice(0, 3)
+                        .map((product) => product.name)
+                        .join("، ")}
+                      {selectedProducts.length > 3
+                        ? ` · و${formatArabicNumber(selectedProducts.length - 3)} أخرى`
+                        : ""}
+                    </Text>
+                  )}
                 </View>
                 <Icon
                   name={previewExpanded ? "chevron-up" : "chevron-down"}
@@ -230,13 +276,13 @@ export const ProductPublishModal = React.memo(function ProductPublishModal({
                       { borderTopColor: colors.border },
                     ]}
                   >
-                    {selectedProducts.length > 1 ? (
-                      <Text
-                        style={[styles.accountName, { color: colors.foreground }]}
-                      >
-                        {product.name}
-                      </Text>
-                    ) : null}
+                    {/* Always, even for one product: expanding the review used
+                        to hide the only place the product's name appeared. */}
+                    <Text
+                      style={[styles.accountName, { color: colors.foreground }]}
+                    >
+                      {product.name}
+                    </Text>
                     {/* Editable: whatever stands here is what gets published, so
                         the merchant reviews the actual words and not a summary
                         of them. Generation happens on the server and comes back
@@ -283,8 +329,17 @@ export const ProductPublishModal = React.memo(function ProductPublishModal({
                             </Text>
                             <Pressable
                               accessibilityRole="button"
-                              disabled={isPending || generating}
-                              onPress={() => onGeneratePostText(product)}
+                              disabled={isPending || textActionsPending}
+                              onPress={() => {
+                                if (edited && text.trim() !== "") {
+                                  setPendingTextAction({
+                                    productId: product.id,
+                                    kind: "generate",
+                                  });
+                                  return;
+                                }
+                                onGeneratePostText(product);
+                              }}
                               hitSlop={8}
                             >
                               <Text
@@ -309,8 +364,13 @@ export const ProductPublishModal = React.memo(function ProductPublishModal({
                             {edited || product.postText ? (
                               <Pressable
                                 accessibilityRole="button"
-                                disabled={isPending}
-                                onPress={() => onResetPostText(product.id)}
+                                disabled={isPending || textActionsPending}
+                                onPress={() =>
+                                  setPendingTextAction({
+                                    productId: product.id,
+                                    kind: "reset",
+                                  })
+                                }
                                 hitSlop={8}
                               >
                                 <Text
@@ -324,6 +384,58 @@ export const ProductPublishModal = React.memo(function ProductPublishModal({
                               </Pressable>
                             ) : null}
                           </View>
+                          {pendingTextAction?.productId === product.id ? (
+                            <View
+                              style={[
+                                styles.textConfirm,
+                                {
+                                  borderColor: colors.border,
+                                  backgroundColor: colors.card,
+                                },
+                              ]}
+                            >
+                              <Text
+                                style={[
+                                  styles.helper,
+                                  { color: colors.foreground },
+                                ]}
+                              >
+                                {pendingTextAction.kind === "generate"
+                                  ? "سيحل النص المولَّد محل ما كتبته في الصندوق الآن."
+                                  : "سيُحذف النص المحفوظ لهذا المنتج ويعود النص المركّب من بياناته."}
+                              </Text>
+                              <View style={styles.textConfirmActions}>
+                                <Pressable
+                                  accessibilityRole="button"
+                                  hitSlop={8}
+                                  onPress={confirmTextAction}
+                                >
+                                  <Text
+                                    style={[
+                                      styles.link,
+                                      { color: colors.destructive },
+                                    ]}
+                                  >
+                                    تأكيد الاستبدال
+                                  </Text>
+                                </Pressable>
+                                <Pressable
+                                  accessibilityRole="button"
+                                  hitSlop={8}
+                                  onPress={() => setPendingTextAction(null)}
+                                >
+                                  <Text
+                                    style={[
+                                      styles.link,
+                                      { color: colors.mutedForeground },
+                                    ]}
+                                  >
+                                    إلغاء
+                                  </Text>
+                                </Pressable>
+                              </View>
+                            </View>
+                          ) : null}
                           {postTextError?.productId === product.id ? (
                             <Text
                               accessibilityRole="alert"
@@ -396,7 +508,8 @@ export const ProductPublishModal = React.memo(function ProductPublishModal({
                 اختر حسابات النشر
               </Text>
               <Text style={[styles.helper, { color: colors.mutedForeground }]}>
-                المحدد: {formatArabicNumber(selectedTargetsCount)}
+                المحدد: {formatArabicNumber(selectedTargetsCount)} من{" "}
+                {formatArabicNumber(connectedAccounts.length)}
               </Text>
             </View>
             {!accountsLoading &&
@@ -532,6 +645,11 @@ export const ProductPublishModal = React.memo(function ProductPublishModal({
                 ولن تعدّل المنشور السابق.
               </Text>
             ) : null}
+          </ScrollView>
+          {/* The primary action stays under the thumb: with nine products
+              reviewed, a button at the end of a long scroll is a button the
+              merchant has to go looking for. */}
+          <View style={[styles.footer, { borderTopColor: colors.border }]}>
             {publishError ? (
               <Text
                 accessibilityRole="alert"
@@ -548,13 +666,18 @@ export const ProductPublishModal = React.memo(function ProductPublishModal({
                     "جارٍ توليد نص المنشور..."
                   : isPending
                     ? "جارٍ جدولة عمليات النشر..."
-                    : repeatedPublicationCount > 0
-                      ? `تأكيد إنشاء منشورات جديدة · ${formatArabicNumber(selectedProducts.length)} منتج`
-                      : `جدولة ${formatArabicNumber(selectedProducts.length)} منتجًا على ${formatArabicNumber(selectedTargetsCount)} حساب`
+                    : textActionsPending
+                      ? // A reset is too quick to announce, but a disabled
+                        // button with the normal label reads as broken.
+                        "جارٍ تحديث نص المنشور..."
+                      : repeatedPublicationCount > 0
+                        ? `تأكيد إنشاء منشورات جديدة · ${formatArabicNumber(selectedProducts.length)} منتج`
+                        : `جدولة ${formatArabicNumber(selectedProducts.length)} منتجًا على ${formatArabicNumber(selectedTargetsCount)} حساب`
               }
               icon={isPending ? "refresh-cw" : "send"}
               disabled={
                 isPending ||
+                textActionsPending ||
                 selectedTargetsCount === 0 ||
                 selectedProducts.length === 0 ||
                 instagramMediaMissing
@@ -568,8 +691,9 @@ export const ProductPublishModal = React.memo(function ProductPublishModal({
               disabled={isPending}
               onPress={onClose}
             />
-          </ScrollView>
+          </View>
         </View>
+        </KeyboardAvoidingView>
       </View>
     </Modal>
   );
@@ -580,6 +704,15 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: "center",
     padding: 16,
+  },
+  dialogAvoider: {
+    flex: 1,
+    justifyContent: "center",
+  },
+  footer: {
+    gap: 10,
+    paddingTop: 12,
+    borderTopWidth: StyleSheet.hairlineWidth,
   },
   dialog: {
     maxHeight: "90%",
@@ -654,6 +787,17 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     gap: 12,
     flexWrap: "wrap",
+  },
+  textConfirm: {
+    borderWidth: 1,
+    borderRadius: 12,
+    padding: 10,
+    gap: 8,
+  },
+  textConfirmActions: {
+    flexDirection: "row",
+    justifyContent: "flex-end",
+    gap: 18,
   },
   targetSectionHeader: {
     minHeight: 44,

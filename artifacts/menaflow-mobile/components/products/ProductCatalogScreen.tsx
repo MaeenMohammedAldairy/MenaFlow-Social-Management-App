@@ -569,7 +569,7 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
   });
   const publishProducts = useMutation({
     mutationFn: publishCatalogProducts,
-    onSuccess: async (result) => {
+    onSuccess: async (result, variables) => {
       setPublicationRequestKey(result.requestKey);
       setPendingRequestKey(null);
       setPublishError("");
@@ -581,6 +581,14 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
       setError("");
       await queryClient.invalidateQueries({
         queryKey: ["product-publication-jobs", userId ?? "local"],
+      });
+      // Closing the dialog was the only signal a schedule succeeded; the jobs
+      // appear further down the screen, and a merchant who missed them had no
+      // way to tell «تمّ» from «لم أضغط».
+      showAppNotice({
+        title: "أُضيفت عمليات النشر إلى الطابور",
+        message: `${formatArabicNumber(variables.productIds.length)} منتج على ${formatArabicNumber(variables.targets.length)} حساب. تابع النتيجة في بطاقة المنتج.`,
+        tone: "success",
       });
     },
     onError: (cause) => {
@@ -3664,13 +3672,12 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
       </Modal>
       <ProductPublishModal
         visible={publishModalVisible}
-        isPending={
-          publishProducts.isPending ||
-          // A generation or a reset still in flight would leave the queue
-          // reading one text while the dialog shows another: publishing waits
-          // for both to settle.
-          generatePostTextFor.isPending ||
-          resetPostText.isPending
+        isPending={publishProducts.isPending}
+        // A generation or a reset still in flight would leave the queue reading
+        // one text while the dialog shows another, so publishing waits for both
+        // — but the dialog stays closable while they run.
+        textActionsPending={
+          generatePostTextFor.isPending || resetPostText.isPending
         }
         selectedProducts={selectedProducts}
         selectedTargetsCount={selectedTargets.length}
