@@ -116,14 +116,130 @@ export function validateModelName(
 }
 
 function normalizeGeminiResponseMimeType(mimeType: string): string {
-  switch (mimeType) {
+  switch (mimeType.trim().toLowerCase()) {
     case "application/json":
-      return "APPLICATION_JSON";
+      return "application/json";
     case "text/plain":
-      return "TEXT_PLAIN";
+      return "text/plain";
     default:
       throw new Error("GEMINI_RESPONSE_MIME_TYPE_UNSUPPORTED");
   }
+}
+
+const GEMINI_TYPE_NAMES: Record<string, string> = {
+  object: "OBJECT",
+  array: "ARRAY",
+  string: "STRING",
+  number: "NUMBER",
+  integer: "INTEGER",
+  boolean: "BOOLEAN",
+};
+
+/**
+ * Converts standard JSON Schema (as shared with OpenAI `json_schema`) into the
+ * OpenAPI 3.0 subset Gemini `generationConfig.responseSchema` accepts:
+ * uppercase type names, `nullable: true` instead of `anyOf: [T, {type:"null"}]`,
+ * and no `additionalProperties` / `$schema`. Map-valued properties (an object
+ * schema with no fixed `properties`, e.g. `evidence_spans`) are omitted because
+ * Gemini cannot express arbitrary-key maps; callers treat those as optional.
+ * Returns `undefined` when the node itself must be omitted.
+ */
+export function toGeminiResponseSchema(
+  schema: Record<string, unknown>,
+): Record<string, unknown> | undefined {
+  const union = (schema.anyOf ?? schema.oneOf) as unknown;
+  if (Array.isArray(union)) {
+    const nonNull = union.filter(
+      (branch) =>
+        branch &&
+        typeof branch === "object" &&
+        (branch as Record<string, unknown>).type !== "null",
+    );
+    const hasNull = nonNull.length < union.length;
+    if (hasNull && nonNull.length === 1 && nonNull[0] && typeof nonNull[0] === "object") {
+      const converted = toGeminiResponseSchema({
+        ...(nonNull[0] as Record<string, unknown>),
+        ...(typeof schema.description === "string" ? { description: schema.description } : {}),
+      });
+      return converted ? { ...converted, nullable: true } : undefined;
+    }
+    throw new Error("GEMINI_RESPONSE_SCHEMA_UNSUPPORTED_UNION");
+  }
+
+  const rawType = schema.type;
+  let nullable = schema.nullable === true;
+  let typeValue: unknown = rawType;
+  if (Array.isArray(typeValue)) {
+    const nonNull = typeValue.filter((entry) => entry !== "null");
+    nullable = nullable || nonNull.length < typeValue.length;
+    typeValue = nonNull[0];
+  }
+
+  let geminiType: string | undefined;
+  if (typeof typeValue === "string") {
+    geminiType =
+      GEMINI_TYPE_NAMES[typeValue.toLowerCase()] ??
+      (Object.values(GEMINI_TYPE_NAMES).includes(typeValue.toUpperCase())
+        ? typeValue.toUpperCase()
+        : undefined);
+    if (!geminiType) throw new Error("GEMINI_RESPONSE_SCHEMA_UNSUPPORTED_TYPE");
+  }
+
+  const out: Record<string, unknown> = {};
+  if (geminiType) out.type = geminiType;
+  if (nullable) out.nullable = true;
+  for (const key of ["description", "format"] as const) {
+    if (typeof schema[key] === "string") out[key] = schema[key];
+  }
+  if (Array.isArray(schema.enum)) out.enum = schema.enum;
+  for (const key of ["minItems", "maxItems"] as const) {
+    if (typeof schema[key] === "number") out[key] = schema[key];
+  }
+
+  if (geminiType === "OBJECT" || (!geminiType && schema.properties)) {
+    const properties = schema.properties as Record<string, Record<string, unknown>> | undefined;
+    if (!properties || typeof properties !== "object") {
+      // Arbitrary-key map: Gemini responseSchema cannot represent it.
+      return undefined;
+    }
+    const convertedProps: Record<string, unknown> = {};
+    for (const [name, child] of Object.entries(properties)) {
+      if (!child || typeof child !== "object") continue;
+      const converted = toGeminiResponseSchema(child);
+      if (converted) convertedProps[name] = converted;
+    }
+    if (Object.keys(convertedProps).length === 0) return undefined;
+    out.properties = convertedProps;
+    const required = Array.isArray(schema.required)
+      ? schema.required.filter(
+          (name): name is string => typeof name === "string" && name in convertedProps,
+        )
+      : [];
+    if (required.length > 0) out.required = required;
+    out.propertyOrdering = Object.keys(convertedProps);
+  }
+
+  if (geminiType === "ARRAY") {
+    if (!schema.items || typeof schema.items !== "object" || Array.isArray(schema.items)) {
+      throw new Error("GEMINI_RESPONSE_SCHEMA_ITEMS_REQUIRED");
+    }
+    const items = toGeminiResponseSchema(schema.items as Record<string, unknown>);
+    if (!items) throw new Error("GEMINI_RESPONSE_SCHEMA_UNSUPPORTED_ITEMS");
+    out.items = items;
+  }
+
+  return out;
+}
+
+export function openAiUsesMaxCompletionTokens(model: string): boolean {
+  return /^(?:gpt-5|o\d)/i.test(model);
+}
+
+export function openAiRestrictsTemperature(model: string): boolean {
+  if (/^o\d/i.test(model)) return true;
+  // gpt-5 / gpt-5-mini / gpt-5-nano reasoning variants only accept default
+  // temperature (1); `-chat` variants accept custom temperature.
+  return /^gpt-5/i.test(model) && !/-chat(?:-|$)/i.test(model);
 }
 
 function isMediaUrl(value: string): boolean {
@@ -210,23 +326,21 @@ export function buildGeminiRequestBody(
     textOnlyGeminiContents(options.geminiContents),
     validateAiImages(options.images),
   );
-  const responseFormat = options.geminiResponseFormat
-    ? {
-        ...options.geminiResponseFormat,
-        text: {
-          ...options.geminiResponseFormat.text,
-          mimeType: normalizeGeminiResponseMimeType(
-            options.geminiResponseFormat.text.mimeType,
-          ),
-        },
-      }
+  const responseMimeType = options.geminiResponseFormat
+    ? normalizeGeminiResponseMimeType(options.geminiResponseFormat.text.mimeType)
     : undefined;
+  const responseSchema =
+    options.geminiResponseFormat?.text.schema &&
+    responseMimeType === "application/json"
+      ? toGeminiResponseSchema(options.geminiResponseFormat.text.schema)
+      : undefined;
   const body: Record<string, unknown> = {
     contents: geminiContents,
     generationConfig: {
       temperature: options.temperature ?? 0.5,
       maxOutputTokens: options.maxTokens ?? 700,
-      ...(responseFormat ? { responseFormat } : {}),
+      ...(responseMimeType ? { responseMimeType } : {}),
+      ...(responseSchema ? { responseSchema } : {}),
     },
   };
   if (options.geminiSystemInstruction) {
@@ -275,11 +389,16 @@ export function buildOpenAiRequestBody(
     textOnlyOpenAiMessages(options.openAiMessages),
     images,
   );
+  const tokenParam = openAiUsesMaxCompletionTokens(model)
+    ? "max_completion_tokens"
+    : "max_tokens";
   const body: Record<string, unknown> = {
     model,
     messages,
-    temperature: options.temperature ?? 0.5,
-    max_tokens: options.maxTokens ?? 700,
+    ...(openAiRestrictsTemperature(model)
+      ? {}
+      : { temperature: options.temperature ?? 0.5 }),
+    [tokenParam]: options.maxTokens ?? 700,
   };
   if (options.openAiResponseFormat) {
     body.response_format = options.openAiResponseFormat;

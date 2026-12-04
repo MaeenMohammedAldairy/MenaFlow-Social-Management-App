@@ -165,6 +165,7 @@ export function normalizeWhatsAppDirectSenderName(value: unknown): string | null
   if (typeof value !== "string") return null;
   const trimmed = value.trim();
   if (!trimmed || trimmed.length > maximumDirectSenderNameLength) return null;
+  // eslint-disable-next-line no-control-regex -- intentionally rejects C0/DEL control characters in WhatsApp sender names
   if (/[\u0000-\u001f\u007f]/.test(trimmed)) return null;
   if (/^\d{7,20}(?::\d+)?@(?:s\.whatsapp\.net|lid)$/.test(trimmed)) return null;
   if (/^\d{7,20}$/.test(trimmed)) return null;

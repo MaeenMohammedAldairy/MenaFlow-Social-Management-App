@@ -74,10 +74,10 @@ async function withRoute(run) {
     app.use(express.json());
     app.use("/api", route);
     server = app.listen(0, "127.0.0.1");
-    await new Promise((resolve) => server.once("listening", resolve));
+    await new Promise((resolve) => {server.once("listening", resolve)});
     await run(`http://127.0.0.1:${server.address().port}/api/social/whatsapp/content-associations`);
   } finally {
-    if (server) await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    if (server) await new Promise((resolve, reject) => {server.close((error) => error ? reject(error) : resolve())});
     delete globalThis.__associationRouteTest;
     await rm(dir, { recursive: true, force: true });
   }

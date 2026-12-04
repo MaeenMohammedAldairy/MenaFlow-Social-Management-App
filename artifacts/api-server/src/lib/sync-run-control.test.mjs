@@ -78,7 +78,7 @@ test("mapWithConcurrency never exceeds the limit and keeps input order", async (
   const results = await mapWithConcurrency(items, 3, async (item) => {
     inFlight += 1;
     peak = Math.max(peak, inFlight);
-    await new Promise((resolve) => setTimeout(resolve, (9 - item) * 2));
+    await new Promise((resolve) => {setTimeout(resolve, (9 - item) * 2)});
     inFlight -= 1;
     return item * 2;
   });
@@ -100,7 +100,7 @@ test("mapWithConcurrency clamps nonsensical limits to serial work", async () => 
   await mapWithConcurrency([1, 2, 3], 0, async () => {
     inFlight += 1;
     peak = Math.max(peak, inFlight);
-    await new Promise((resolve) => setTimeout(resolve, 1));
+    await new Promise((resolve) => {setTimeout(resolve, 1)});
     inFlight -= 1;
   });
   assert.equal(peak, 1);
@@ -126,7 +126,7 @@ test("the first failure stops new work and rejects with that error", async () =>
     mapWithConcurrency([1, 2, 3, 4, 5, 6], 1, async (item) => {
       started.push(item);
       if (item === 2) throw new Error("SYNC_TASK_FAILED");
-      await new Promise((resolve) => setTimeout(resolve, 1));
+      await new Promise((resolve) => {setTimeout(resolve, 1)});
     }),
     /SYNC_TASK_FAILED/,
   );
@@ -138,10 +138,10 @@ test("tasks already running are awaited rather than abandoned", async () => {
   await assert.rejects(
     mapWithConcurrency([1, 2, 3], 2, async (item) => {
       if (item === 1) {
-        await new Promise((resolve) => setTimeout(resolve, 5));
+        await new Promise((resolve) => {setTimeout(resolve, 5)});
         throw new Error("FIRST_FAILED");
       }
-      await new Promise((resolve) => setTimeout(resolve, 1));
+      await new Promise((resolve) => {setTimeout(resolve, 1)});
       finished.push(item);
     }),
     /FIRST_FAILED/,

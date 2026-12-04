@@ -10,7 +10,7 @@ import {
   timestamp,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
-import { workspaces } from "./workspaces";
+import { workspaces } from "./workspaces.ts";
 
 export const menaMetaInboxItems = pgTable(
   "mena_meta_inbox_items",

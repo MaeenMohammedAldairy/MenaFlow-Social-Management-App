@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
+import { assertAllowedDatabaseUrl, parseDatabaseUrl } from "../../../lib/db/src/connection-url.ts";
 
 const { Pool } = pg;
 const apiRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -12,7 +13,6 @@ const batchSize = 25;
 
 for (const envPath of [
   path.resolve(repositoryRoot, ".env"),
-  path.resolve(repositoryRoot, ".env2"),
   path.resolve(apiRoot, ".env"),
 ]) {
   try {
@@ -28,9 +28,10 @@ const databaseUrl = process.env.DATABASE_URL;
 const supabaseUrl = process.env.SUPABASE_URL;
 const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 const bucket = process.env.SUPABASE_STORAGE_BUCKET || "whatsapp-media";
-const dryRun = process.argv.includes("--dry-run");
+const dryRun = !process.argv.includes("--apply");
 
-if (!databaseUrl) throw new Error("DATABASE_URL is required.");
+const parsedDatabaseUrl = parseDatabaseUrl(databaseUrl ?? "");
+assertAllowedDatabaseUrl(parsedDatabaseUrl);
 if (!dryRun && (!supabaseUrl || !serviceRoleKey)) {
   throw new Error("SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required.");
 }
@@ -114,11 +115,11 @@ async function upload(objectPath, buffer, contentType) {
       }
       if (attempt === 4) throw error;
     }
-    await new Promise((resolve) => setTimeout(resolve, 1_000 * 2 ** (attempt - 1)));
+    await new Promise((resolve) => { setTimeout(resolve, 1_000 * 2 ** (attempt - 1)); });
   }
 }
 
-const pool = new Pool({ connectionString: databaseUrl });
+const pool = new Pool({ connectionString: parsedDatabaseUrl.toString() });
 
 try {
   if (dryRun) {

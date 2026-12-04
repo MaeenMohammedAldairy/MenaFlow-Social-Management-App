@@ -184,3 +184,77 @@ test("per-call model overrides win over the environment defaults", () => {
     else process.env.GEMINI_MODEL = previousGeminiModel;
   }
 });
+
+test("Gemini structured output uses responseMimeType and a valid Gemini responseSchema", async () => {
+  const { toGeminiResponseSchema } = await import("./ai-provider.ts");
+  const body = buildGeminiRequestBody({
+    geminiContents: [{ parts: [{ text: "استخرج" }] }],
+    geminiResponseFormat: {
+      text: {
+        mimeType: "application/json",
+        schema: {
+          type: "object",
+          additionalProperties: false,
+          properties: {
+            name: { anyOf: [{ type: "string" }, { type: "null" }] },
+            tags: { type: "array", items: { type: "string" } },
+            count: { type: ["integer", "null"] },
+            spans: { type: "object", additionalProperties: { type: "string" } },
+          },
+          required: ["name", "tags", "spans"],
+        },
+      },
+    },
+    temperature: 0,
+    maxTokens: 500,
+  });
+  assert.deepEqual(body.generationConfig, {
+    temperature: 0,
+    maxOutputTokens: 500,
+    responseMimeType: "application/json",
+    responseSchema: {
+      type: "OBJECT",
+      properties: {
+        name: { type: "STRING", nullable: true },
+        tags: { type: "ARRAY", items: { type: "STRING" } },
+        count: { type: "INTEGER", nullable: true },
+      },
+      required: ["name", "tags"],
+      propertyOrdering: ["name", "tags", "count"],
+    },
+  });
+  assert.doesNotMatch(JSON.stringify(body), /responseFormat|APPLICATION_JSON|additionalProperties|anyOf/);
+  assert.throws(
+    () => toGeminiResponseSchema({ anyOf: [{ type: "string" }, { type: "number" }] }),
+    /GEMINI_RESPONSE_SCHEMA_UNSUPPORTED_UNION/,
+  );
+});
+
+test("OpenAI reasoning and gpt-5 models omit temperature and use max_completion_tokens", () => {
+  for (const model of ["gpt-5", "gpt-5-mini", "gpt-5.2", "o3-mini", "o4-mini", "o1"]) {
+    const body = buildOpenAiRequestBody({
+      openAiModel: model,
+      openAiMessages: [{ role: "user", content: "مرحبا" }],
+      temperature: 0.2,
+      maxTokens: 900,
+    });
+    assert.equal(body.model, model);
+    assert.equal(body.max_completion_tokens, 900, model);
+    assert.equal("max_tokens" in body, false, model);
+    assert.equal("temperature" in body, false, model);
+  }
+  for (const model of ["gpt-4o-mini", "gpt-4.1-mini", "gpt-5-chat-latest"]) {
+    const body = buildOpenAiRequestBody({
+      openAiModel: model,
+      openAiMessages: [{ role: "user", content: "مرحبا" }],
+      temperature: 0.3,
+      maxTokens: 700,
+    });
+    if (model === "gpt-5-chat-latest") {
+      assert.equal(body.max_completion_tokens, 700);
+    } else {
+      assert.equal(body.max_tokens, 700);
+    }
+    assert.equal(body.temperature, 0.3, model);
+  }
+});

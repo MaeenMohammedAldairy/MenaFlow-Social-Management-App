@@ -104,7 +104,15 @@ export function resolveEntitlements(
   }
 
   if (state.status === "active") {
-    if (state.currentPeriodStart) {
+    const periodOpen =
+      !state.currentPeriodEnd || state.currentPeriodEnd > now;
+    // A billing-period bucket exists only when both bounds are set and the
+    // period has not ended. Without the end-date check, an `active` row whose
+    // renewal never arrived kept paid limits forever against a frozen
+    // `billing:<old-start>` row. Must stay branch-for-branch identical to
+    // `mena_enforce_post_subscription_limit()` in supabase/migrations/ (checked
+    // by scripts/plan-limit-guard.test.mjs and subscription-trigger.postgres.test.mjs).
+    if (periodOpen && state.currentPeriodStart && state.currentPeriodEnd) {
       return {
         plan: planOrFree(state.planId),
         status: state.status,
@@ -115,19 +123,22 @@ export function resolveEntitlements(
         periodEnd: state.currentPeriodEnd,
       };
     }
-    const bounds = calendarPeriodBounds(now);
-    return {
-      plan: planOrFree(state.planId),
-      status: state.status,
-      source: "plan",
-      trialEndsAt: state.trialEndsAt,
-      periodKey: calendarPeriodKey(now),
-      periodStart: bounds.start,
-      periodEnd: bounds.end,
-    };
+    if (periodOpen) {
+      const bounds = calendarPeriodBounds(now);
+      return {
+        plan: planOrFree(state.planId),
+        status: state.status,
+        source: "plan",
+        trialEndsAt: state.trialEndsAt,
+        periodKey: calendarPeriodKey(now),
+        periodStart: bounds.start,
+        periodEnd: bounds.end,
+      };
+    }
   }
 
-  // Expired trial, past due, canceled or unknown: free limits on the calendar month.
+  // Expired trial, expired billing period, past due, canceled or unknown:
+  // free limits on the current UTC calendar month.
   const bounds = calendarPeriodBounds(now);
   return {
     plan: planOrFree(FREE_PLAN_ID),

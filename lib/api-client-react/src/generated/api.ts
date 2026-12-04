@@ -117,6 +117,7 @@ import type {
   PushTokenRegisteredResponse,
   PushTokenRemovedResponse,
   ReadinessResponse,
+  RunWorkerTickGetParams,
   RunWorkerTickParams,
   ScannedPostExtraction,
   ScannedPostExtractionInput,
@@ -4604,6 +4605,82 @@ export const useExtractScannedPostProduct = <TError = ErrorType<ApiError>,
       return useMutation(getExtractScannedPostProductMutationOptions(options));
     }
 
+export const getVerifyCatalogProductUrl = (id: string,) => {
+
+
+
+
+  return `/api/social/products/${id}/verify`
+}
+
+/**
+ * Explicitly verifies the product's current facts so auto-replies, order intake, and Meta publishing may treat them as merchant-reviewed.
+ * @summary Mark a product's facts as reviewed and active
+ */
+export const verifyCatalogProduct = async (id: string, options?: Parameters<typeof customFetch>[1]): Promise<ProductWriteResponse> => {
+
+  return customFetch<ProductWriteResponse>(getVerifyCatalogProductUrl(id),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getVerifyCatalogProductMutationKey = () => ['verifyCatalogProduct'] as const;
+
+export const getVerifyCatalogProductMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof verifyCatalogProduct>>, TError,VerifyCatalogProductMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof verifyCatalogProduct>>, TError,VerifyCatalogProductMutationVariables, TContext> => {
+
+const mutationKey = getVerifyCatalogProductMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof verifyCatalogProduct>>, VerifyCatalogProductMutationVariables> = (props) => {
+          const {id} = props ?? {};
+
+          return  verifyCatalogProduct(id,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type VerifyCatalogProductMutationResult = NonNullable<Awaited<ReturnType<typeof verifyCatalogProduct>>>
+
+    export type VerifyCatalogProductMutationError = ErrorType<ApiError>
+    export type VerifyCatalogProductMutationVariables = {id: string}
+
+    /**
+ * Explicitly verifies the product's current facts so auto-replies, order intake, and Meta publishing may treat them as merchant-reviewed.
+ * @summary Mark a product's facts as reviewed and active
+ */
+export const useVerifyCatalogProduct = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof verifyCatalogProduct>>, TError,VerifyCatalogProductMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof verifyCatalogProduct>>,
+        TError,
+        VerifyCatalogProductMutationVariables,
+        TContext
+      > => {
+      return useMutation(getVerifyCatalogProductMutationOptions(options));
+    }
+
 export const getImportPostAsProductUrl = (postId: string,) => {
 
 
@@ -4863,7 +4940,7 @@ export const getUpdateCatalogProductUrl = (id: string,) => {
 }
 
 /**
- * A full replace, not a patch: omitted optional fields go back to their defaults, which is why `ProductInput` marks the merchant's fields required. Stock is checked against reservations before anything is written, and a stock change is recorded as an inventory movement.
+ * A full replace, not a patch: omitted optional fields go back to their defaults, which is why `ProductInput` marks the merchant's fields required. Stock is checked against reservations before anything is written, and a stock change is recorded as an inventory movement. Editing verified fact fields clears `verifiedAt` unless `verify: true` is sent.
  * @summary Replace a product's editable fields
  */
 export const updateCatalogProduct = async (id: string,
@@ -4917,7 +4994,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type UpdateCatalogProductMutationVariables = {id: string;data: BodyType<ProductInput>}
 
     /**
- * A full replace, not a patch: omitted optional fields go back to their defaults, which is why `ProductInput` marks the merchant's fields required. Stock is checked against reservations before anything is written, and a stock change is recorded as an inventory movement.
+ * A full replace, not a patch: omitted optional fields go back to their defaults, which is why `ProductInput` marks the merchant's fields required. Stock is checked against reservations before anything is written, and a stock change is recorded as an inventory movement. Editing verified fact fields clears `verifiedAt` unless `verify: true` is sent.
  * @summary Replace a product's editable fields
  */
 export const useUpdateCatalogProduct = <TError = ErrorType<ApiError>,
@@ -7544,6 +7621,95 @@ export const useRunWorkerTick = <TError = ErrorType<WorkerTickError>,
       > => {
       return useMutation(getRunWorkerTickMutationOptions(options));
     }
+
+export const getRunWorkerTickGetUrl = (params?: RunWorkerTickGetParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/internal/worker-tick?${stringifiedParams}` : `/api/internal/worker-tick`
+}
+
+/**
+ * Every queue in this product (WhatsApp media downloads, product extraction, publication, auto-replies, push) is normally driven by a timer inside the API process. On a serverless deployment that timer only advances while an instance stays warm, so work that is *due* waits for a customer: measured on 2026-11-27, four media rows sat past `next_attempt_at` and thirteen extraction jobs past `next_run_at`.
+ * GET twin of `POST /internal/worker-tick`: Vercel Cron always sends GET with `Authorization: Bearer <CRON_SECRET>`. Identical auth, parameters, budget, and `Cache-Control: no-store` semantics. It runs each enabled worker once and reports what happened; it reads no workspace's records and returns none, so the secret can be handed to a scheduler without handing over the data.
+ * Authenticated by `Authorization: Bearer <MENA_WORKER_TICK_SECRET>` (or `CRON_SECRET` when no dedicated name is configured), which is why it carries no `bearerAuth` security: a cron sends no session. With no secret configured the route answers 503 `TICK_DISABLED` rather than running — a deployment that has not decided is a deployment that is closed. `busy` lists workers still running from an earlier pass (never doubled), and `deferred` lists the ones the time budget did not reach.
+ * @summary Run one pass over the background queues, now
+ */
+export const runWorkerTickGet = async (params?: RunWorkerTickGetParams, options?: Parameters<typeof customFetch>[1]): Promise<WorkerTickResponse> => {
+
+  return customFetch<WorkerTickResponse>(getRunWorkerTickGetUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getRunWorkerTickGetQueryKey = (params?: RunWorkerTickGetParams,) => {
+    return [
+    `/api/internal/worker-tick`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getRunWorkerTickGetQueryOptions = <TData = Awaited<ReturnType<typeof runWorkerTickGet>>, TError = ErrorType<WorkerTickError>>(params?: RunWorkerTickGetParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof runWorkerTickGet>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getRunWorkerTickGetQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof runWorkerTickGet>>> = ({ signal }) => runWorkerTickGet(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof runWorkerTickGet>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type RunWorkerTickGetQueryResult = NonNullable<Awaited<ReturnType<typeof runWorkerTickGet>>>
+export type RunWorkerTickGetQueryError = ErrorType<WorkerTickError>
+
+
+/**
+ * Every queue in this product (WhatsApp media downloads, product extraction, publication, auto-replies, push) is normally driven by a timer inside the API process. On a serverless deployment that timer only advances while an instance stays warm, so work that is *due* waits for a customer: measured on 2026-11-27, four media rows sat past `next_attempt_at` and thirteen extraction jobs past `next_run_at`.
+ * GET twin of `POST /internal/worker-tick`: Vercel Cron always sends GET with `Authorization: Bearer <CRON_SECRET>`. Identical auth, parameters, budget, and `Cache-Control: no-store` semantics. It runs each enabled worker once and reports what happened; it reads no workspace's records and returns none, so the secret can be handed to a scheduler without handing over the data.
+ * Authenticated by `Authorization: Bearer <MENA_WORKER_TICK_SECRET>` (or `CRON_SECRET` when no dedicated name is configured), which is why it carries no `bearerAuth` security: a cron sends no session. With no secret configured the route answers 503 `TICK_DISABLED` rather than running — a deployment that has not decided is a deployment that is closed. `busy` lists workers still running from an earlier pass (never doubled), and `deferred` lists the ones the time budget did not reach.
+ * @summary Run one pass over the background queues, now
+ */
+export function useRunWorkerTickGet<TData = Awaited<ReturnType<typeof runWorkerTickGet>>, TError = ErrorType<WorkerTickError>>(
+ params?: RunWorkerTickGetParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof runWorkerTickGet>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getRunWorkerTickGetQueryOptions(params,options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
 
 export const getSubscribeToPostEventsUrl = () => {
 

@@ -232,3 +232,61 @@ test("parseProductInput normalizes Arabic-Indic digits and grouping commas in pr
   assert.equal(parsed.currency, "YER");
   assert.equal(parseProductInput({ ...validProduct, price: "١٢٫٣٤٥" }), null);
 });
+
+test("verifiedAt requires explicit verification when product facts change", async () => {
+  const { productFactsChanged, resolveVerifiedAt } = await import("./product-validation.ts");
+  const now = new Date("2026-12-04T12:00:00.000Z");
+  const earlier = new Date("2026-12-01T12:00:00.000Z");
+  const base = {
+    name: "ساعة",
+    aliases: [],
+    description: "ساعة يد",
+    price: "15.00",
+    currency: "YER",
+    availability: "in_stock",
+    mediaUrls: ["m1"],
+  };
+  // Stock/SKU-only edits do not change verified facts.
+  assert.equal(productFactsChanged(base, { ...base, price: "15" }), false);
+  assert.equal(productFactsChanged(base, { ...base, price: "20" }), true);
+  assert.equal(productFactsChanged(base, { ...base, mediaUrls: ["m2"] }), true);
+  assert.equal(productFactsChanged(base, { ...base, description: "وصف جديد" }), true);
+
+  // Saving as active without verify clears verification on a fact edit.
+  assert.equal(
+    resolveVerifiedAt({
+      nextStatus: "active",
+      factsChanged: true,
+      explicitVerify: false,
+      now,
+      currentStatus: "active",
+      currentVerifiedAt: earlier,
+    }),
+    null,
+  );
+  // Creating with status=active without verify stays unverified.
+  assert.equal(
+    resolveVerifiedAt({ nextStatus: "active", factsChanged: true, explicitVerify: false, now }),
+    null,
+  );
+  // Explicit verify stamps now; untouched facts on an active product keep their stamp.
+  assert.equal(
+    resolveVerifiedAt({ nextStatus: "active", factsChanged: true, explicitVerify: true, now }),
+    now,
+  );
+  assert.equal(
+    resolveVerifiedAt({
+      nextStatus: "active",
+      factsChanged: false,
+      explicitVerify: false,
+      now,
+      currentStatus: "active",
+      currentVerifiedAt: earlier,
+    }),
+    earlier,
+  );
+  assert.equal(
+    resolveVerifiedAt({ nextStatus: "draft", factsChanged: false, explicitVerify: true, now }),
+    null,
+  );
+});

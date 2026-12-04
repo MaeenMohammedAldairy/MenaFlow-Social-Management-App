@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mock, test } from "node:test";
 import pg from "pg";
+import { pgConnectionOptions, pgTestOptions } from "./test-support/pg-test-harness.mjs";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { getTableConfig } from "drizzle-orm/pg-core";
 import { build } from "esbuild";
@@ -12,14 +13,12 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-const socket = process.env.MENAFLOW_TEST_PG_SOCKET;
-test("two workers read a bundle once and a failed rerun preserves the previous suggestion", { skip: !socket, timeout: 20000 }, async () => {
-  assert.ok(socket.startsWith("/"), "only local Unix sockets are allowed");
+test("two workers read a bundle once and a failed rerun preserves the previous suggestion", pgTestOptions({ timeout: 20000}), async () => {
   const schemaName = `worker_test_${randomUUID().replaceAll("-", "")}`;
-  const admin = new pg.Client({ host: socket, database: "postgres" });
+  const admin = new pg.Client(pgConnectionOptions());
   await admin.connect();
   await admin.query(`CREATE SCHEMA "${schemaName}"`);
-  const pool = new pg.Pool({ host: socket, database: "postgres", application_name: schemaName, options: `-c search_path=${schemaName}` });
+  const pool = new pg.Pool(pgConnectionOptions({ application_name: schemaName, options: `-c search_path=${schemaName}` }));
   const tableNames = ["menaWhatsAppGroupSelections", "menaWhatsAppGroups", "menaWhatsAppMessageMedia", "menaWhatsAppMessages", "menaWhatsAppContentAssociations", "menaProductExtractionEvents", "menaProductMatchCandidates", "productExtractionSources", "productExtractionSuggestions", "products", "whatsappProductExtractionJobs", "workspaces"];
   const mocks = [];
   const temp = await mkdtemp(path.join(path.dirname(fileURLToPath(import.meta.url)), ".worker-pg-test-"));
@@ -223,7 +222,7 @@ test("two workers read a bundle once and a failed rerun preserves the previous s
         for (let i = 0; i < 100; i++) {
           const activity = await admin.query("SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE application_name=$1 AND wait_event_type='Lock' AND query LIKE '%mena_product_extraction_suggestions%' AND query LIKE '%for update%') AS waiting", [schemaName]);
           if (activity.rows[0].waiting) { blocked = true; break; }
-          await new Promise((resolve) => setTimeout(resolve, 20));
+          await new Promise((resolve) => {setTimeout(resolve, 20)});
         }
         assert.ok(blocked, `worker did not wait for ${decision} row lock`);
         await merchant.query('COMMIT');

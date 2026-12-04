@@ -11,7 +11,10 @@ import { publishPostToMeta } from "./meta-publishing.ts";
 import { notifyPostsChanged } from "./post-events.ts";
 import {
   isProductPublicationActionRequired,
+  isProductPublicationTransient,
   isVerifiedActiveProduct,
+  PRODUCT_PUBLICATION_MAX_AUTO_ATTEMPTS,
+  productPublicationBackoffMs,
 } from "./product-publishing-logic.ts";
 import { productPostText, validateProductPostText } from "./product-post-text.ts";
 import { productPublicationBlockers } from "./product-draft-policy.ts";
@@ -20,7 +23,7 @@ import {
   reconcileInterruptedPublish,
 } from "./post-publish-recovery.ts";
 import { logger } from "./logger.ts";
-import { notifyPublishFailure } from "./push-notifications";
+import { notifyPublishFailure } from "./push-notifications.ts";
 
 type PublicationJob = typeof productPublicationJobs.$inferSelect;
 
@@ -169,6 +172,14 @@ async function preparePost(job: PublicationJob) {
         publishResults: {},
         updatedAt: new Date(),
       });
+    } else {
+      await transaction
+        .update(posts)
+        .set({ status: "publishing", error: null, updatedAt: new Date() })
+        .where(and(
+          eq(posts.id, postId),
+          eq(posts.workspaceId, job.workspaceId),
+        ));
     }
     const [updatedJob] = await transaction
       .update(productPublicationJobs)
@@ -226,6 +237,24 @@ async function processPublicationJob(job: PublicationJob): Promise<void> {
     latestResults = { ...latestResults, ...results };
     const result = results[job.channel];
     if (!result) throw new Error("META_PUBLISH_RESULT_MISSING");
+    if (
+      isProductPublicationTransient(result) &&
+      job.attempts < PRODUCT_PUBLICATION_MAX_AUTO_ATTEMPTS
+    ) {
+      const reason = result.reason ?? "META_TRANSIENT_FAILURE";
+      await db
+        .update(posts)
+        .set({ status: "approved", error: reason, updatedAt: new Date() })
+        .where(and(eq(posts.id, post.id), eq(posts.workspaceId, job.workspaceId)));
+      await updateJob(job, {
+        status: "queued",
+        lastError: reason,
+        nextRunAt: new Date(Date.now() + productPublicationBackoffMs(job.attempts)),
+        completedAt: null,
+      });
+      notifyPostsChanged(job.ownerId);
+      return;
+    }
     const status = result.status === "published"
       ? "published"
       : result.status === "unknown" || isProductPublicationActionRequired(result.reason ?? "")

@@ -204,7 +204,50 @@ export function composeProductPostBody(product: {
 }
 
 export function isProductPublicationActionRequired(reason: string): boolean {
-  return /^(?:INSTAGRAM_(?:MEDIA_REQUIRED|CAROUSEL_REQUIRES_2_TO_10_ITEMS|MEDIA_TYPE_UNSUPPORTED|IMAGE_JPEG_REQUIRED|VIDEO_MP4_REQUIRED)|FACEBOOK_NO_SUPPORTED_MEDIA|WHATSAPP_POST_MEDIA_UNAVAILABLE|PRODUCT_(?:NOT_AVAILABLE|FIELDS_INCOMPLETE|POST_SOURCE_UNAVAILABLE|MEDIA_UNAVAILABLE|EXTERNAL_MEDIA_NOT_SUPPORTED|POST_TEXT_(?:REQUIRED|TOO_LONG|PRICE_MISMATCH|AVAILABILITY_MISMATCH))|META_ACCOUNT_NOT_CONNECTED|PUBLISH_RESULT_UNCERTAIN)$/.test(
-    reason,
+  return (
+    /^META_PUBLISH_PERMISSION_MISSING:/.test(reason) ||
+    /^(?:INSTAGRAM_(?:MEDIA_REQUIRED|CAROUSEL_REQUIRES_2_TO_10_ITEMS|MEDIA_TYPE_UNSUPPORTED|IMAGE_JPEG_REQUIRED|VIDEO_MP4_REQUIRED|CAPTION_TOO_LONG|ACCOUNT_NOT_CONNECTED)|FACEBOOK_NO_SUPPORTED_MEDIA|WHATSAPP_POST_MEDIA_UNAVAILABLE|PRODUCT_(?:NOT_AVAILABLE|FIELDS_INCOMPLETE|POST_SOURCE_UNAVAILABLE|MEDIA_UNAVAILABLE|EXTERNAL_MEDIA_NOT_SUPPORTED|POST_TEXT_(?:REQUIRED|TOO_LONG|PRICE_MISMATCH|AVAILABILITY_MISMATCH))|META_(?:ACCOUNT_NOT_CONNECTED|ACCESS_TOKEN_EXPIRED|PERMISSIONS_UNVERIFIED)|SUBSCRIPTION_LIMIT_REACHED:posts|PUBLISH_RESULT_UNCERTAIN)$/.test(
+      reason,
+    )
+  );
+}
+
+export const PRODUCT_PUBLICATION_MAX_AUTO_ATTEMPTS = 3;
+
+/**
+ * Transient failures that failed *before* an uncertain publish may have gone
+ * live. Never auto-retry `unknown` results: a post whose send timed out may
+ * already be on Meta, so only `verifyFacebookPost` / human review may release it.
+ */
+export function isProductPublicationTransient(result: {
+  status: string;
+  reason?: string | null;
+  transient?: boolean;
+}): boolean {
+  if (result.status !== "failed") return false;
+  return (
+    result.transient === true ||
+    result.reason === "INSTAGRAM_MEDIA_PROCESSING_TIMEOUT"
+  );
+}
+
+export function productPublicationBackoffMs(attempts: number): number {
+  const exponent = Math.min(Math.max(attempts - 1, 0), 5);
+  return 30_000 * 2 ** exponent;
+}
+
+/**
+ * `action_required` may be retried after the merchant fixes the cause (reconnects
+ * Meta, grants scopes, edits fields) — except when the previous send's outcome is
+ * uncertain, where a blind retry can publish a duplicate.
+ */
+export function isProductPublicationRetryable(job: {
+  status: string;
+  lastError?: string | null;
+}): boolean {
+  if (job.status !== "failed" && job.status !== "action_required") return false;
+  return (
+    job.lastError !== "PUBLISH_RESULT_UNCERTAIN" &&
+    job.lastError !== "SUBSCRIPTION_LIMIT_REACHED:posts"
   );
 }

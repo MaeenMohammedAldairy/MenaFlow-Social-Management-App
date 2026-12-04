@@ -177,11 +177,11 @@ async function withRoute(rows, run) {
     const app = express();
     app.use("/api", route);
     server = app.listen(0, "127.0.0.1");
-    await new Promise((resolve) => server.once("listening", resolve));
+    await new Promise((resolve) => {server.once("listening", resolve)});
     const { port } = server.address();
     await run(`http://127.0.0.1:${port}/api/social/whatsapp/groups/group%40g.us/messages?limit=1`, fixture.db);
   } finally {
-    if (server) await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    if (server) await new Promise((resolve, reject) => {server.close((error) => error ? reject(error) : resolve())});
     delete globalThis.__whatsappRouteTest;
     await rm(dir, { recursive: true, force: true });
   }

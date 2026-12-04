@@ -1,5 +1,5 @@
 import { boolean, index, integer, jsonb, pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
-import { workspaces } from "./workspaces";
+import { workspaces } from "./workspaces.ts";
 
 export const posts = pgTable("mena_posts", {
   id: text("id").primaryKey(),

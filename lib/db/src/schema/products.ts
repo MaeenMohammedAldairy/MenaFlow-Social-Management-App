@@ -12,9 +12,9 @@ import {
   uniqueIndex,
   integer,
 } from "drizzle-orm/pg-core";
-import { posts } from "./posts";
-import { menaWhatsAppMessages } from "./social";
-import { workspaces } from "./workspaces";
+import { posts } from "./posts.ts";
+import { menaWhatsAppMessages } from "./social.ts";
+import { workspaces } from "./workspaces.ts";
 
 /**
  * One structured fact about a product — a feature, a specification or an

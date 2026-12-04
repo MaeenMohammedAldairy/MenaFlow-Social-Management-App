@@ -1,4 +1,9 @@
+/**
+ * Legacy one-off workspace-tenant backfill (superseded by supabase/migrations/).
+ * Kept only for pre-2026-10-20 databases; new DDL belongs in supabase/migrations/.
+ */
 import pg from "pg";
+import { assertAllowedDatabaseUrl, parseDatabaseUrl } from "../lib/db/src/connection-url.ts";
 
 const { Client } = pg;
 const tenantTables = [
@@ -162,7 +167,9 @@ async function reportOrphans(client) {
 
 async function main() {
   requireArguments();
-  const client = new Client({ connectionString: process.env.DATABASE_URL });
+  const databaseUrl = parseDatabaseUrl(process.env.DATABASE_URL);
+  assertAllowedDatabaseUrl(databaseUrl);
+  const client = new Client({ connectionString: databaseUrl.toString() });
   await client.connect();
   try {
     if (process.argv[2] === "--report") {

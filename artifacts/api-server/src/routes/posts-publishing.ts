@@ -1,4 +1,4 @@
-import { and, eq, notInArray } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import {
   db,
   menaMetaConnections,
@@ -8,31 +8,36 @@ import {
 import { UpdatePostParams } from "@workspace/api-zod";
 
 import { Router, type IRouter } from "express";
-import { requireOwnerId } from "../lib/owner-access";
-import { requireWorkspace, requestWorkspaceId } from "../lib/workspace-context";
+import { requireOwnerId } from "../lib/owner-access.ts";
+import { requireWorkspace, requestWorkspaceId } from "../lib/workspace-context.ts";
 import { recordOrEmpty as safeRecord } from "../lib/value-utils.ts";
-import { verifyFacebookPublishStatus } from "../lib/meta-publishing";
+import { verifyFacebookPublishStatus } from "../lib/meta-publishing.ts";
 
-import { parsePublishRequestBody } from "../lib/publish-retry";
-import { postReadinessMessage } from "../lib/post-readiness";
+import { parsePublishRequestBody } from "../lib/publish-retry.ts";
+import { postReadinessMessage } from "../lib/post-readiness.ts";
 
-import { notifyPostsChanged } from "../lib/post-events";
+import { notifyPostsChanged } from "../lib/post-events.ts";
 import {
   markPostPublishFailed,
   publishClaimedPost,
   summarizePublishResults,
-} from "../lib/post-publish";
+} from "../lib/post-publish.ts";
 import {
   normalizeChannels,
   publishableChannels,
-} from "../lib/post-channels";
-import { STALE_PUBLISHING_AFTER_MS } from "../lib/post-publish-recovery";
-import { logger } from "../lib/logger";
+} from "../lib/post-channels.ts";
+import { STALE_PUBLISHING_AFTER_MS } from "../lib/post-publish-recovery.ts";
+import { logger } from "../lib/logger.ts";
 
-import { makePostActivityEvent } from "../lib/post-activity";
+import { makePostActivityEvent } from "../lib/post-activity.ts";
 
 const router: IRouter = Router();
-import { postReadinessIssueForRow, responseForRow } from "./posts-domain";
+import { postReadinessIssueForRow, responseForRow } from "./posts-domain.ts";
+import {
+  canManuallyPublishStatus,
+  MANUAL_PUBLISH_STATUSES,
+} from "../lib/post-write-policy.ts";
+import { instagramCaptionForPost } from "../lib/post-readiness.ts";
 
 router.post(
   "/posts/:id/verify-facebook",
@@ -241,6 +246,16 @@ router.post("/posts/:id/publish", requireWorkspace, async (req, res) => {
       return;
     }
 
+    if (!canManuallyPublishStatus(row.status)) {
+      if (row.status === "draft" || row.status === "review") {
+        res.status(409).json({
+          error: "اعتمد المنشور قبل نشره حتى يمر بفحص الجاهزية والمراجعة.",
+          code: "POST_NOT_APPROVED",
+        });
+        return;
+      }
+    }
+
     const selectedChannels = normalizeChannels(
       publishRequest.channels ?? row.channels,
     );
@@ -288,7 +303,17 @@ router.post("/posts/:id/publish", requireWorkspace, async (req, res) => {
     }
     const readinessIssue = await postReadinessIssueForRow(workspaceId, row);
     if (readinessIssue) {
-      res.status(422).json({ error: postReadinessMessage(readinessIssue) });
+      const metadata = safeRecord(row.metadata);
+      res.status(422).json({
+        error: postReadinessMessage(readinessIssue, {
+          instagramCaptionLength: instagramCaptionForPost({
+            title: row.title,
+            body: row.body,
+            sourceType: row.sourceType,
+            instagramBody: typeof metadata.instagramBody === "string" ? metadata.instagramBody : undefined,
+          }).length,
+        }),
+      });
       return;
     }
     if (row.status === "publishing" || row.status === "published") {
@@ -318,7 +343,7 @@ router.post("/posts/:id/publish", requireWorkspace, async (req, res) => {
         and(
           eq(posts.id, row.id),
           eq(posts.workspaceId, workspaceId),
-          notInArray(posts.status, ["publishing", "published"]),
+          inArray(posts.status, [...MANUAL_PUBLISH_STATUSES]),
         ),
       )
       .returning();

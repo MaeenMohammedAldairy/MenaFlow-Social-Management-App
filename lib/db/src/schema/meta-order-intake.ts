@@ -8,7 +8,7 @@ import {
   timestamp,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
-import { workspaces } from "./workspaces";
+import { workspaces } from "./workspaces.ts";
 
 export const menaMetaOrderIntakes = pgTable(
   "mena_meta_order_intakes",

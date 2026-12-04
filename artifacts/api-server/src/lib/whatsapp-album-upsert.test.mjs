@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
+import { pgTestOptions, resolvePgTestTarget } from "./test-support/pg-test-harness.mjs";
 import { sql } from "drizzle-orm";
 import { integer, pgTable, PgDialect, text } from "drizzle-orm/pg-core";
 import { whatsappAlbumUpsertValues } from "./whatsapp-album-upsert.ts";
@@ -43,10 +44,10 @@ test("album update statements compile as parameterized PostgreSQL", () => {
 
 // Opt in with an isolated PostgreSQL database or a local PGlite module path.
 // Only a connection-local temporary table is created; no application data is touched.
-const databaseUrl = process.env.WHATSAPP_TEST_DATABASE_URL;
-const pglitePath = process.env.WHATSAPP_TEST_PGLITE_PATH;
+const target = resolvePgTestTarget();
+const pglitePath = target?.pglitePath;
 test("PostgreSQL preserves confirmed album identity on conflicting deliveries", {
-  skip: !databaseUrl && !pglitePath ? "set WHATSAPP_TEST_DATABASE_URL to run PostgreSQL integration tests" : false,
+  skip: pgTestOptions().skip,
 }, async () => {
   let client;
   let close;
@@ -56,7 +57,8 @@ test("PostgreSQL preserves confirmed album identity on conflicting deliveries", 
     close = () => client.close();
   } else {
     const { Client } = await import("pg");
-    client = new Client({ connectionString: databaseUrl });
+    const { pglitePath: _unused, ...serverOptions } = target;
+    client = new Client(serverOptions);
     await client.connect();
     close = () => client.end();
   }

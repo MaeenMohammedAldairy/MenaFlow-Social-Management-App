@@ -15,11 +15,11 @@ async function withPlansServer(run) {
   const server = app.listen(0, "127.0.0.1");
 
   try {
-    await new Promise((resolve) => server.once("listening", resolve));
+    await new Promise((resolve) => {server.once("listening", resolve)});
     const { port } = server.address();
     await run(`http://127.0.0.1:${port}/api/plans`);
   } finally {
-    await new Promise((resolve) => server.close(resolve));
+    await new Promise((resolve) => {server.close(resolve)});
   }
 }
 

@@ -3,17 +3,16 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mock, test } from "node:test";
 import pg from "pg";
+import { pgConnectionOptions, pgTestOptions } from "./test-support/pg-test-harness.mjs";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { pgTable, text, boolean, timestamp } from "drizzle-orm/pg-core";
 
-const socket = process.env.MENAFLOW_TEST_PG_SOCKET;
-test("association scan pages selected communities' children with workspace and instance isolation", { skip: !socket }, async () => {
-  assert.ok(socket.startsWith("/"));
+test("association scan pages selected communities' children with workspace and instance isolation", pgTestOptions(), async () => {
   const name = `menaflow_test_${randomUUID().replaceAll("-", "")}`;
-  const admin = new pg.Client({ host: socket, database: "postgres" });
+  const admin = new pg.Client(pgConnectionOptions());
   await admin.connect();
   await admin.query(`CREATE SCHEMA "${name}"`);
-  const pool = new pg.Pool({ host: socket, database: "postgres", options: `-c search_path=${name}` });
+  const pool = new pg.Pool(pgConnectionOptions({ options: `-c search_path=${name}` }));
   const groups = pgTable("groups", { id: text("id"), workspaceId: text("workspace_id"), instanceName: text("instance_name"), parentGroupId: text("parent_group_id") });
   const selections = pgTable("selections", { id: text("id"), workspaceId: text("workspace_id"), instanceName: text("instance_name"), groupId: text("group_id"), selected: boolean("selected") });
   const messages = pgTable("messages", {

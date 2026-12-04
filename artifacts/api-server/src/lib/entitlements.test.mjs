@@ -168,3 +168,29 @@ test("the catalog is the single definition the rest of the system consumes", () 
     assert.ok(plan.limits.aiGenerations > 0, plan.id);
   }
 });
+
+test("an active subscription whose billing period has ended falls back to free on the current month", () => {
+  const entitlements = resolveEntitlements(
+    state({
+      planId: "growth",
+      status: "active",
+      currentPeriodStart: new Date("2026-09-20T00:00:00.000Z"),
+      currentPeriodEnd: new Date("2026-10-20T00:00:00.000Z"),
+    }),
+    now,
+  );
+  assert.equal(entitlements.source, "free");
+  assert.equal(entitlements.plan.id, FREE_PLAN_ID);
+  assert.equal(entitlements.periodKey, "2026-11");
+});
+
+test("an active subscription with only one period bound uses the current calendar month", () => {
+  for (const bounds of [
+    { currentPeriodStart: new Date("2026-11-20T00:00:00.000Z"), currentPeriodEnd: null },
+    { currentPeriodStart: null, currentPeriodEnd: new Date("2026-12-20T00:00:00.000Z") },
+  ]) {
+    const entitlements = resolveEntitlements(state(bounds), now);
+    assert.equal(entitlements.source, "plan");
+    assert.equal(entitlements.periodKey, "2026-11");
+  }
+});

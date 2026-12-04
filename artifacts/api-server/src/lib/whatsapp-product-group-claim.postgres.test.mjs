@@ -3,17 +3,16 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mock, test } from "node:test";
 import pg from "pg";
+import { pgConnectionOptions, pgTestOptions } from "./test-support/pg-test-harness.mjs";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { pgTable, text, integer, timestamp } from "drizzle-orm/pg-core";
 
-const socket = process.env.MENAFLOW_TEST_PG_SOCKET;
-test("only one overlapping bundle claim may enter extraction", { skip: !socket, timeout: 15000 }, async () => {
-  assert.ok(socket.startsWith("/"));
+test("only one overlapping bundle claim may enter extraction", pgTestOptions({ timeout: 15000}), async () => {
   const schema = `group_claim_${randomUUID().replaceAll("-", "")}`;
-  const admin = new pg.Client({ host: socket, database: "postgres" });
+  const admin = new pg.Client(pgConnectionOptions());
   await admin.connect();
   await admin.query(`CREATE SCHEMA "${schema}"`);
-  const pool = new pg.Pool({ host: socket, database: "postgres", options: `-c search_path=${schema}` });
+  const pool = new pg.Pool(pgConnectionOptions({ options: `-c search_path=${schema}` }));
   const messages = pgTable("mena_whatsapp_messages", { id: text("id"), workspaceId: text("workspace_id") });
   const jobs = pgTable("mena_whatsapp_product_extraction_jobs", {
     id: text("id"), workspaceId: text("workspace_id"), messageId: text("message_id"), status: text("status"), stage: text("stage"),

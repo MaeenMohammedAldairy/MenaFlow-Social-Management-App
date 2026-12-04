@@ -359,7 +359,7 @@ export function StudioProvider({
     return () => {
       active = false;
     };
-  }, [storageKey]);
+  }, [storageKey, storageNamespace]);
 
   /**
    * Live post changes, on the platforms that can hold a streamed response open.

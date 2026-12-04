@@ -3,7 +3,7 @@ import test from "node:test";
 import { startBackgroundWorkerLoop } from "./background-worker-loop.ts";
 
 function delay(milliseconds) {
-  return new Promise((resolve) => setTimeout(resolve, milliseconds));
+  return new Promise((resolve) => { setTimeout(resolve, milliseconds); });
 }
 
 test("runs distinct queues independently and reuses a loop by name", async () => {

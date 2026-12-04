@@ -332,7 +332,7 @@ function AuthenticatedAppNavigator() {
     void queryClient.invalidateQueries({
       queryKey: ["workspace-list", userId],
     });
-  }, [onboarding.data, queryClient, userId]);
+  }, [onboarding.data, userId]);
 
   useEffect(() => {
     let active = true;
@@ -414,7 +414,7 @@ function AuthenticatedAppNavigator() {
     } else if (activeWorkspaceId) {
       void queryClient.invalidateQueries();
     }
-  }, [activeWorkspaceId, queryClient]);
+  }, [activeWorkspaceId]);
 
   const selectWorkspace = async (workspaceId: string): Promise<void> => {
     if (

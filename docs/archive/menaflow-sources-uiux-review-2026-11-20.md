@@ -2,7 +2,7 @@
 
 **التاريخ:** 2026-11-20
 **النطاق:** شاشة المصادر وكل مكوّناتها (اتصالات، مزامنة واتساب، استيراد CSV)، مع مراعاة وضعي «مصادر البيانات» و«حسابات النشر».
-**المراجع المقروءة:** `components/sources/SourcesScreen.tsx` (1965 سطرًا)، `SourcesConnectionsPanel.tsx`، `WhatsAppSyncStatusPanel.tsx`، `CsvProductImportCard.tsx`، `WhatsAppSetupModal.tsx`، `WhatsAppGroupPickerModal.tsx`، `DisconnectConfirmModal.tsx`، `components/Ui.tsx`، `docs/audit/menaflow-ux-workflows-review-2026-11-13.md`.
+**المراجع المقروءة:** `components/sources/SourcesScreen.tsx` (1965 سطرًا)، `SourcesConnectionsPanel.tsx`، `WhatsAppSyncStatusPanel.tsx`، `CsvProductImportCard.tsx`، `WhatsAppSetupModal.tsx`، `WhatsAppGroupPickerModal.tsx`، `DisconnectConfirmModal.tsx`، `components/Ui.tsx`، `docs/archive/menaflow-ux-workflows-review-2026-11-13.md`.
 
 ## الخلاصة التنفيذية
 

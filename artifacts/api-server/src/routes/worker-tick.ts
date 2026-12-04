@@ -1,14 +1,14 @@
-import { Router, type IRouter } from "express";
-import { logger } from "../lib/logger";
-import { runAppWorkersOnce } from "../lib/app-workers";
+import { Router, type IRouter, type Request, type Response } from "express";
+import { logger } from "../lib/logger.ts";
+import { runAppWorkersOnce } from "../lib/app-workers.ts";
 import {
   decideWorkerTickAccess,
   parseWorkerTickWorkers,
   workerTickBudgetMs,
-} from "../lib/worker-tick-policy";
+} from "../lib/worker-tick-policy.ts";
 
 /**
- * `POST /api/internal/worker-tick` — run one pass over the background queues.
+ * `GET` / `POST /api/internal/worker-tick` — run one pass over the background queues.
  *
  * Every queue in this product (media downloads, product extraction, publication,
  * auto-replies, push) is normally driven by a `setInterval` inside the API
@@ -17,6 +17,11 @@ import {
  * 2026-11-27 that was four media rows past `next_attempt_at` and thirteen
  * extraction jobs past `next_run_at`. A scheduler needs a door to knock on, and
  * this is that door: the same worker list, one pass, then an answer.
+ *
+ * Both GET and POST run the exact same authenticated pass: Vercel Cron and most
+ * hosted cron services only send GET, while `curl`/GitHub Actions typically send
+ * POST. Authentication is identical (`Authorization: Bearer <secret>`), so
+ * accepting GET does not widen who may invoke it.
  *
  * The access rules are in `worker-tick-policy.ts` and are checked before anything
  * else — including before any queue is touched — because with no secret
@@ -30,14 +35,15 @@ import {
  */
 const router: IRouter = Router();
 
-router.post("/internal/worker-tick", async (req, res) => {
+async function handleWorkerTick(req: Request, res: Response): Promise<void> {
+  res.setHeader("Cache-Control", "no-store");
   const access = decideWorkerTickAccess({
     authorization: req.header("authorization") ?? null,
   });
   if (!access.allowed) {
     logger.warn(
-      { code: access.code, path: req.path },
-      "WhatsApp worker tick refused",
+      { code: access.code, method: req.method, path: req.path },
+      "Background worker tick refused",
     );
     res
       .status(access.status)
@@ -66,6 +72,15 @@ router.post("/internal/worker-tick", async (req, res) => {
       .status(500)
       .json({ error: "تعذّر تنفيذ دورة العمال.", code: "WORKER_TICK_FAILED" });
   }
+}
+
+// Written as explicit registrations (not `router.route(...)`) so
+// `route-guards.test.mjs` scans both methods and checks their auth exemption.
+router.get("/internal/worker-tick", async (req, res) => {
+  await handleWorkerTick(req, res);
+});
+router.post("/internal/worker-tick", async (req, res) => {
+  await handleWorkerTick(req, res);
 });
 
 export default router;

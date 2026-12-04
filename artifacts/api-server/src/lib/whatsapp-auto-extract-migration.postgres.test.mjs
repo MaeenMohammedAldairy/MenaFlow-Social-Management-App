@@ -3,12 +3,11 @@ import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import pg from "pg";
+import { pgConnectionOptions, pgTestOptions } from "./test-support/pg-test-harness.mjs";
 
-const socket = process.env.MENAFLOW_TEST_PG_SOCKET;
-test("auto-extract migration defaults existing and new selections to manual", { skip: !socket }, async () => {
-  assert.ok(socket.startsWith("/"), "only a local Unix socket is allowed");
+test("auto-extract migration defaults existing and new selections to manual", pgTestOptions(), async () => {
   const namespace = `auto_extract_${randomUUID().replaceAll("-", "")}`;
-  const client = new pg.Client({ host: socket, database: "postgres" });
+  const client = new pg.Client(pgConnectionOptions());
   await client.connect();
   try {
     await client.query(`CREATE SCHEMA "${namespace}"`);

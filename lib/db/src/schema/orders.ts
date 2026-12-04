@@ -11,8 +11,8 @@ import {
   timestamp,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
-import { products } from "./products";
-import { workspaces } from "./workspaces";
+import { products } from "./products.ts";
+import { workspaces } from "./workspaces.ts";
 
 export const orderStatuses = [
   "draft",

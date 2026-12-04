@@ -6,19 +6,19 @@ import {
   pushNotificationTokens,
   workspaceMembers,
 } from "@workspace/db";
-import { logger } from "./logger";
+import { logger } from "./logger.ts";
 import {
   buildNotificationContent,
   type NotificationDraft,
   type NotificationEventType,
   type SubscriptionMeterName,
-} from "./notification-content";
+} from "./notification-content.ts";
 import {
   chunkPushMessages,
   sendPushBatch,
   toPushMessage,
   type SendPushResult,
-} from "./expo-push-client";
+} from "./expo-push-client.ts";
 
 /**
  * Push notification delivery: token registry plus the outbox worker.

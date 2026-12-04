@@ -11,7 +11,7 @@ import {
   uniqueIndex,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
-import { workspaces } from "./workspaces";
+import { workspaces } from "./workspaces.ts";
 
 export type WhatsAppGroupKind =
   "community" | "announcement" | "group" | "unknown";

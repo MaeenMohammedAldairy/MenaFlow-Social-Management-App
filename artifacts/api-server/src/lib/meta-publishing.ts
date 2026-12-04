@@ -29,6 +29,7 @@ import { selectFacebookPhotoMedia } from "./meta-publishing-media.ts";
 import { readMediaObject, resolveWhatsAppMediaStorageRoot } from "./whatsapp-media-storage.ts";
 import { productMediaInfo } from "./product-utils.ts";
 import { isVerifiedActiveProduct } from "./product-publishing-logic.ts";
+import { INSTAGRAM_CAPTION_LIMIT } from "./product-post-text.ts";
 
 const GRAPH_VERSION = getMetaGraphVersion();
 const INSTAGRAM_REQUEST_TIMEOUT_MS = 120_000;
@@ -40,6 +41,8 @@ type ChannelResult = {
   url?: string | null;
   reason?: string;
   attemptedAt?: string;
+  /** In-memory only: Graph 429/5xx/rate-limit failure safe to retry with backoff. Stripped before persisting. */
+  transient?: boolean;
 };
 
 /**
@@ -74,6 +77,23 @@ class MetaApiError extends Error {
     super(message);
     this.details = details;
   }
+}
+
+export function isTransientMetaApiError(details: {
+  status: number;
+  code?: number;
+}): boolean {
+  // Meta codes 1/2 = temporary unknown/service issue; 4/17/32/613 = rate limits.
+  return (
+    details.status === 429 ||
+    details.status >= 500 ||
+    details.code === 1 ||
+    details.code === 2 ||
+    details.code === 4 ||
+    details.code === 17 ||
+    details.code === 32 ||
+    details.code === 613
+  );
 }
 
 class MetaNetworkError extends Error {
@@ -188,7 +208,7 @@ async function graphRequest(
                 : "post_lookup";
         throw new MetaNetworkError(stage, error);
       }
-      await new Promise((resolve) => setTimeout(resolve, 500 * (attempt + 1)));
+      await new Promise((resolve) => {setTimeout(resolve, 500 * (attempt + 1))});
     }
   }
   if (!response) throw new Error("META_GRAPH_RESPONSE_MISSING");
@@ -569,6 +589,12 @@ async function publishInstagram(
   if (media.some((item) => item.mediaType === "video" && item.mimeType?.toLowerCase() !== "video/mp4")) {
     return { status: "failed", reason: "INSTAGRAM_VIDEO_MP4_REQUIRED" };
   }
+  const caption = (post.body || post.title).trim();
+  if (caption.length > INSTAGRAM_CAPTION_LIMIT) {
+    // Never truncate silently: the app preview would show a full caption while
+    // followers read one cut mid-sentence.
+    return { status: "failed", reason: "INSTAGRAM_CAPTION_TOO_LONG" };
+  }
   const mediaUrls = media.map((item) => {
     const url = new URL(signedWhatsAppMediaUrl(
       item.id,
@@ -618,7 +644,7 @@ async function publishInstagram(
         {
           media_type: "CAROUSEL",
           children: childIds.join(","),
-          caption: (post.body || post.title).trim().slice(0, 2200),
+          caption,
         },
         "POST",
         INSTAGRAM_REQUEST_TIMEOUT_MS,
@@ -628,7 +654,7 @@ async function publishInstagram(
         `${instagramUserId}/media`,
         accessToken,
         {
-          caption: (post.body || post.title).trim().slice(0, 2200),
+          caption,
           ...(primaryMedia.mediaType === "image"
             ? { image_url: mediaUrls[0] }
             : {
@@ -680,7 +706,7 @@ async function waitForInstagramContainer(containerId: string, accessToken: strin
       return false;
     }
     await new Promise((resolve) =>
-      setTimeout(resolve, Math.min(3000, Math.max(0, deadline - Date.now()))),
+      {setTimeout(resolve, Math.min(3000, Math.max(0, deadline - Date.now())))},
     );
   }
   return false;
@@ -839,11 +865,12 @@ export async function publishPostToMeta(
         : connection.instagramUserId
           ? await publishInstagram(connection.instagramUserId, accessToken, channelPost, media)
           : { status: "failed", reason: "INSTAGRAM_ACCOUNT_NOT_CONNECTED" } as const;
-      const completed = result.status === "unknown" && !result.attemptedAt
+      const completed: ChannelResult = result.status === "unknown" && !result.attemptedAt
         ? { ...result, attemptedAt }
         : result;
       output[channel] = completed;
-      await recordResult(channel, completed);
+      const { transient: _transient, ...persistedCompleted } = completed;
+      await recordResult(channel, persistedCompleted);
     } catch (error) {
       if (error instanceof MetaNetworkError) {
         logger.error({
@@ -863,9 +890,13 @@ export async function publishPostToMeta(
             ? error.message
             : "META_REQUEST_FAILED",
         attemptedAt,
+        ...(error instanceof MetaApiError && isTransientMetaApiError(error.details)
+          ? { transient: true }
+          : {}),
       };
       output[channel] = result;
-      await recordResult(channel, result);
+      const { transient: _transient, ...persistedResult } = result;
+      await recordResult(channel, persistedResult);
     }
   }
   return output;

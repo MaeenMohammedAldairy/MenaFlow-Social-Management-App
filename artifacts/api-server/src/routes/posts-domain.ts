@@ -135,29 +135,6 @@ export async function publishApprovedPosts(
         )
         .limit(1);
       if (!post) continue;
-      const readinessIssue = await postReadinessIssueForRow(workspaceId, post);
-      if (readinessIssue) {
-        // The reason the merchant reads, the same text the scheduled worker
-        // writes and the manual route answers with.
-        await db
-          .update(posts)
-          .set({
-            status: "review",
-            error: postReadinessMessage(readinessIssue),
-            updatedAt: new Date(),
-          })
-          .where(
-            and(
-              eq(posts.id, candidate.id),
-              eq(posts.workspaceId, workspaceId),
-              eq(posts.status, "approved"),
-            ),
-          );
-        summary.processed += 1;
-        summary.failed += 1;
-        progressed = true;
-        continue;
-      }
       // The setting says which channels may be published automatically; the
       // post says which ones it was written for. The setting is a permission,
       // not a destination: intersecting them is what keeps a post approved for
@@ -172,6 +149,35 @@ export async function publishApprovedPosts(
           .set({
             status: "review",
             error: AUTO_PUBLISH_CHANNEL_MISMATCH,
+            updatedAt: new Date(),
+          })
+          .where(
+            and(
+              eq(posts.id, candidate.id),
+              eq(posts.workspaceId, workspaceId),
+              eq(posts.status, "approved"),
+            ),
+          );
+        summary.processed += 1;
+        summary.failed += 1;
+        progressed = true;
+        continue;
+      }
+      // Readiness is judged against the channels actually being published:
+      // a text-only post approved for FB+IG can auto-publish to FB alone when
+      // only Facebook is enabled, while targeting Instagram still needs media.
+      const readinessIssue = await postReadinessIssueForRow(workspaceId, {
+        ...post,
+        channels: targets,
+      });
+      if (readinessIssue) {
+        // The reason the merchant reads, the same text the scheduled worker
+        // writes and the manual route answers with.
+        await db
+          .update(posts)
+          .set({
+            status: "review",
+            error: postReadinessMessage(readinessIssue),
             updatedAt: new Date(),
           })
           .where(
@@ -364,6 +370,11 @@ export async function postReadinessIssueForRow(
     title: post.title,
     body: post.body,
     sourceType: post.sourceType,
+    channels: publishableChannels(post.channels),
+    instagramBody:
+      typeof metadata.instagramBody === "string"
+        ? metadata.instagramBody
+        : undefined,
     mediaUrls,
     availableMediaIds,
     sourceMediaComplete:

@@ -20,6 +20,8 @@ export {
   readJsonResponse,
   resolveRequestTimeoutMs,
   setBaseUrl,
+  setTrustedApiOrigins,
+  isTrustedApiRequestUrl,
   setAuthTokenGetter,
   setWorkspaceIdGetter,
 } from "./custom-fetch";

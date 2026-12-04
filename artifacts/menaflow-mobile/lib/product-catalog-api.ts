@@ -457,9 +457,11 @@ export async function getProductChangeProposals(
 export async function createCatalogProduct(
   product: ProductInput,
   importedMetaPost?: ImportedMetaPost,
+  options?: { verify?: boolean },
 ): Promise<CatalogProduct> {
   const created = await generatedCreateCatalogProduct({
     ...product,
+    ...(options?.verify ? { verify: true } : {}),
     ...(importedMetaPost
       ? { importedMetaPost: toGeneratedImportedMetaPost(importedMetaPost) }
       : {}),
@@ -470,8 +472,14 @@ export async function createCatalogProduct(
 export async function updateCatalogProduct(input: {
   id: string;
   product: ProductInput;
+  verify?: boolean;
 }): Promise<CatalogProduct> {
-  return (await generatedUpdateCatalogProduct(input.id, input.product)).product;
+  return (
+    await generatedUpdateCatalogProduct(input.id, {
+      ...input.product,
+      ...(input.verify ? { verify: true } : {}),
+    })
+  ).product;
 }
 
 export async function importProductCandidate(

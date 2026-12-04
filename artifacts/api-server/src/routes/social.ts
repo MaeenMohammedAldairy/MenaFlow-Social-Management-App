@@ -473,7 +473,7 @@ router.post("/social/whatsapp/connect", requireWorkspace, async (req, res) => {
       attempt += 1
     ) {
       if (attempt > 0) {
-        await new Promise((resolve) => setTimeout(resolve, 1_000));
+        await new Promise((resolve) => {setTimeout(resolve, 1_000)});
       }
       pairingResponse = await evolutionRequest(pairingPath);
       pairingCode = pairingCodeFrom(pairingResponse);

@@ -1,23 +1,14 @@
 const path = require("node:path");
 const { spawn } = require("node:child_process");
-const { readFileSync } = require("node:fs");
 const { networkInterfaces } = require("node:os");
-
 const projectRoot = path.resolve(__dirname, "..");
 const workspaceRoot = path.resolve(projectRoot, "..", "..");
-const candidateEnvFiles = [
+for (const envFile of [
   path.resolve(workspaceRoot, ".env"),
-  path.resolve(workspaceRoot, "..", ".env"),
-  path.resolve(workspaceRoot, "..", ".env2"),
-];
-for (const envFile of candidateEnvFiles) {
+  path.resolve(projectRoot, ".env"),
+]) {
   try {
-    for (const line of readFileSync(envFile, "utf8").split(/\r?\n/)) {
-      const match = line.match(/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/);
-      if (match && process.env[match[1]] === undefined) {
-        process.env[match[1]] = match[2].replace(/^(['"])(.*)\1$/, "$2");
-      }
-    }
+    process.loadEnvFile(envFile);
   } catch (error) {
     if (error.code !== "ENOENT") throw error;
   }

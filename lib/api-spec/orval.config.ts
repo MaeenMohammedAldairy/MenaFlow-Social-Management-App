@@ -1,7 +1,8 @@
 import { defineConfig, InputTransformerFn } from "orval";
-import path from "path";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 
-const root = path.resolve(__dirname, "..", "..");
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const apiClientReactSrc = path.resolve(root, "lib", "api-client-react", "src");
 const apiZodSrc = path.resolve(root, "lib", "api-zod", "src");
 
@@ -28,6 +29,9 @@ export default defineConfig({
       mode: "split",
       baseUrl: "/api",
       clean: true,
+      // Hand-written barrel files (src/index.ts) use explicit .ts imports for
+      // native Node ESM tests; never let Orval append extensionless exports.
+      indexFiles: false,
       prettier: true,
       override: {
         fetch: {
@@ -61,6 +65,9 @@ export default defineConfig({
       // a validator; the client-side types live in @workspace/api-client-react.
       mode: "split",
       clean: true,
+      // Hand-written barrel files (src/index.ts) use explicit .ts imports for
+      // native Node ESM tests; never let Orval append extensionless exports.
+      indexFiles: false,
       prettier: true,
       override: {
         zod: {

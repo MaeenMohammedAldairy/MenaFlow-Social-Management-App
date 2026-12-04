@@ -16,7 +16,13 @@ import { requireOwnerId } from "../lib/owner-access.ts";
 import { requireWorkspace, requestWorkspaceId } from "../lib/workspace-context.ts";
 import { recordOrEmpty as safeRecord } from "../lib/value-utils.ts";
 
-import { postReadinessMessage } from "../lib/post-readiness.ts";
+import { instagramCaptionForPost, postReadinessMessage } from "../lib/post-readiness.ts";
+import {
+  hasPublishedChannel,
+  isPostContentEditRequested,
+  mergePostMetadata,
+  pickClientPostMetadata,
+} from "../lib/post-write-policy.ts";
 import { parseScheduledAt } from "../lib/scheduling.ts";
 
 import { notifyPostsChanged } from "../lib/post-events.ts";
@@ -112,7 +118,7 @@ router.post("/posts", requireWorkspace, async (req, res) => {
       sourceMessageDate: null,
       sourceText: null,
       mediaUrls,
-      metadata: safeRecord((payload as Record<string, unknown>).metadata),
+      metadata: pickClientPostMetadata((payload as Record<string, unknown>).metadata),
       autoPublish: Boolean((payload as Record<string, unknown>).autoPublish),
       autoPublishChannels: normalizeChannels(
         (payload as Record<string, unknown>).autoPublishChannels,
@@ -216,22 +222,29 @@ router.patch("/posts/:id", requireWorkspace, async (req, res) => {
       res.status(404).json({ error: "المنشور غير موجود." });
       return;
     }
+    const contentEditRequested = isPostContentEditRequested(rawBody);
     // While a post is being sent, nothing that can change what Meta receives
     // may be written. `metadata` is in that list because the engine reads
     // `metadata.instagramBody` as the Instagram caption at the moment it
     // processes that channel, so a metadata write mid-publish can change the
     // post that goes out.
-    if (
-      current.status === "publishing" &&
-      (updates.title !== undefined ||
-        updates.body !== undefined ||
-        updates.channels !== undefined ||
-        Array.isArray(rawBody.mediaUrls) ||
-        rawBody.metadata !== undefined)
-    ) {
+    if (current.status === "publishing" && contentEditRequested) {
       res
         .status(409)
-        .json({ error: "لا يمكن تعديل محتوى المنشور أثناء إرساله." });
+        .json({ error: "لا يمكن تعديل محتوى المنشور أثناء إرساله.", code: "POST_CONTENT_LOCKED" });
+      return;
+    }
+    // Once any channel is live on Meta, editing the stored content would make
+    // MenaFlow's record disagree with what followers see — and on a partial
+    // publish (FB live, IG failed) a retry would send different text to IG.
+    if (
+      contentEditRequested &&
+      hasPublishedChannel(current.status, current.publishResults)
+    ) {
+      res.status(409).json({
+        error: "سبق نشر هذا المنشور على قناة واحدة على الأقل؛ لا يمكن تعديل نصه أو قنواته أو وسائطه. أنشئ منشوراً جديداً إذا أردت نشر نسخة معدّلة.",
+        code: "PUBLISHED_CONTENT_IMMUTABLE",
+      });
       return;
     }
     const updateValues: Record<string, unknown> = {
@@ -258,9 +271,29 @@ router.patch("/posts/:id", requireWorkspace, async (req, res) => {
           mediaUrls: Array.isArray(rawBody.mediaUrls)
             ? normalizePostMediaUrls(rawBody.mediaUrls)
             : current.mediaUrls,
+          metadata: mergePostMetadata({
+            currentMetadata: safeRecord(current.metadata),
+            rawClientMetadata: rawBody.metadata,
+            bodyChanged: updates.body !== undefined,
+          }),
         });
         if (readinessIssue) {
-          res.status(422).json({ error: postReadinessMessage(readinessIssue) });
+          res.status(422).json({
+            error: postReadinessMessage(readinessIssue, {
+              instagramCaptionLength: instagramCaptionForPost({
+                title: updates.title ?? current.title,
+                body: updates.body ?? current.body,
+                sourceType: current.sourceType,
+                instagramBody: safeRecord(
+                  mergePostMetadata({
+                    currentMetadata: safeRecord(current.metadata),
+                    rawClientMetadata: rawBody.metadata,
+                    bodyChanged: updates.body !== undefined,
+                  }),
+                ).instagramBody as string | undefined,
+              }).length,
+            }),
+          });
           return;
         }
       }
@@ -346,20 +379,12 @@ router.patch("/posts/:id", requireWorkspace, async (req, res) => {
         };
       }
     }
-    if (rawBody.metadata !== undefined) {
-      updateValues.metadata = {
-        ...safeRecord(updateValues.metadata ?? currentMetadata),
-        ...safeRecord(rawBody.metadata),
-      };
-    } else if (
-      updates.body !== undefined &&
-      current.sourceType === "whatsapp" &&
-      typeof currentMetadata.instagramBody === "string"
-    ) {
-      updateValues.metadata = {
-        ...currentMetadata,
-        instagramBody: updates.body,
-      };
+    if (rawBody.metadata !== undefined || updates.body !== undefined) {
+      updateValues.metadata = mergePostMetadata({
+        currentMetadata: safeRecord(updateValues.metadata ?? currentMetadata),
+        rawClientMetadata: rawBody.metadata,
+        bodyChanged: updates.body !== undefined,
+      });
     }
     if (rawBody.autoPublish !== undefined)
       updateValues.autoPublish = Boolean(rawBody.autoPublish);

@@ -5,7 +5,6 @@ import { fileURLToPath } from "node:url";
 const workspaceRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 for (const envFile of [
   path.join(workspaceRoot, ".env"),
-  path.join(workspaceRoot, ".env2"),
   path.join(workspaceRoot, "artifacts", "api-server", ".env"),
 ]) {
   try {

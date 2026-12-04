@@ -166,7 +166,7 @@ async function waitForCondition(predicate, timeoutMs = 1_000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (predicate()) return;
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await new Promise((resolve) => {setTimeout(resolve, 10)});
   }
   throw new Error("Timed out waiting for condition");
 }
@@ -193,7 +193,7 @@ test("rolling deploy failover: second instance acquires lock and starts queues o
   });
 
   // While the old deploy still holds the lock, the new deploy serves HTTP only.
-  await new Promise((resolve) => setTimeout(resolve, 40));
+  await new Promise((resolve) => {setTimeout(resolve, 40)});
   assert.equal(controller.isRunning(), false);
   assert.equal(acquiredCount, 0);
 

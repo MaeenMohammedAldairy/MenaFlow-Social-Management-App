@@ -175,7 +175,7 @@ test("advisory lock lets only one cycle run at a time", async () => {
   };
   const run = async () => {
     runs += 1;
-    await new Promise((resolve) => setTimeout(resolve, 5));
+    await new Promise((resolve) => {setTimeout(resolve, 5)});
     return runs;
   };
   const [first, second] = await Promise.all([

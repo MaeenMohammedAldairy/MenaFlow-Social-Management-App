@@ -3,17 +3,16 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mock, test } from "node:test";
 import pg from "pg";
+import { pgConnectionOptions, pgTestOptions } from "./test-support/pg-test-harness.mjs";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { pgTable, text, boolean, integer, timestamp } from "drizzle-orm/pg-core";
 
-const socket = process.env.MENAFLOW_TEST_PG_SOCKET;
-test("concurrent selection saves serialize and a legacy save preserves the committed setting", { skip: !socket, timeout: 15000 }, async () => {
-  assert.ok(socket.startsWith("/"));
+test("concurrent selection saves serialize and a legacy save preserves the committed setting", pgTestOptions({ timeout: 15000}), async () => {
   const schema = `selection_test_${randomUUID().replaceAll("-", "")}`;
-  const admin = new pg.Client({ host: socket, database: "postgres" });
+  const admin = new pg.Client(pgConnectionOptions());
   await admin.connect();
   await admin.query(`CREATE SCHEMA "${schema}"`);
-  const pool = new pg.Pool({ host: socket, database: "postgres", application_name: schema, options: `-c search_path=${schema}` });
+  const pool = new pg.Pool(pgConnectionOptions({ application_name: schema, options: `-c search_path=${schema}` }));
   const selections = pgTable("mena_whatsapp_group_selections", {
     id: text("id"), ownerId: text("owner_id"), workspaceId: text("workspace_id"), instanceName: text("instance_name"),
     groupId: text("group_id"), groupJid: text("group_jid"), groupName: text("group_name"), selected: boolean("selected"),
@@ -40,7 +39,7 @@ test("concurrent selection saves serialize and a legacy save preserves the commi
       for (let i = 0; i < 100; i++) {
         const result = await admin.query("SELECT count(*)::int AS n FROM pg_stat_activity WHERE application_name = $1 AND wait_event_type = 'Lock' AND query LIKE '%pg_advisory_xact_lock%'", [schema]);
         if (result.rows[0].n >= count) return;
-        await new Promise((resolve) => setTimeout(resolve, 20));
+        await new Promise((resolve) => {setTimeout(resolve, 20)});
       }
       assert.fail(`expected ${count} blocked save(s)`);
     }

@@ -3,53 +3,106 @@
 // which runs `node -e` with CommonJS `require`.
 
 import globals from "globals";
+import reactHooks from "eslint-plugin-react-hooks";
 import tseslint from "typescript-eslint";
 
 /**
- * This config enables only the guards that encode lessons this repository
- * already paid for. It deliberately does NOT extend eslint:recommended or
- * tseslint.configs.recommended: doing so added ~275 findings unrelated to any
- * known defect here (unused variables, prefer-const, empty catch blocks in the
- * intentional `try { process.loadEnvFile(f) } catch {}` idiom), which would
- * bury the rules below and turn `pnpm lint` into a chore instead of a gate.
- * Enable general style enforcement later, as its own change, if wanted.
+ * This config enables correctness rules and the guards that encode lessons
+ * this repository already paid for:
+ * - Core ESLint correctness rules (`no-undef`, `no-unreachable`,
+ *   `valid-typeof`, duplicate keys/args, unsafe optional chaining, ...) on all
+ *   plain JS/MJS files, including `scripts/` and mobile/owner-console scripts.
+ *   `no-undef` stays OFF on TypeScript files per typescript-eslint guidance:
+ *   `tsc --noEmit` already catches undefined names and types without the false
+ *   positives `no-undef` has on TS ambient types.
+ * - Targeted `@typescript-eslint` correctness rules (not the full stylistic
+ *   `recommended` set, which buries real bugs under `no-explicit-any` and
+ *   `no-unused-vars` findings on generated/interop types).
+ * - `eslint-plugin-react-hooks` (`rules-of-hooks` + `exhaustive-deps`) on both
+ *   `artifacts/menaflow-mobile` and `artifacts/owner-console`, which were
+ *   previously excluded from lint entirely.
+ * - Server runtime guards: `no-console` (pino only) and `no-restricted-imports`
+ *   so every AI call goes through the metered wrapper (finding S-05 in
+ *   docs/archive/plans-subscriptions-review-2026-11-22.md).
  *
- * Lint scope is the server runtime and the shared libraries, where a mistake
- * reaches production data or a customer. Not linted, and why:
- * - `artifacts/menaflow-mobile` and `artifacts/owner-console` are browser and
- *   React Native code. `console` is their normal diagnostic channel (pino does
- *   not run there), and linting them properly needs react and react-hooks
- *   rules — a separate, larger change.
+ * Not linted, and why:
  * - `lib/api-zod/src/generated` and `lib/api-client-react/src/generated` are
  *   produced by Orval from `lib/api-spec/openapi.yaml`; hand-editing them is
- *   already forbidden, so linting them would only report generated style.
- * - `scripts/` and `artifacts/api-server/scripts/` are operational CLI tools
- *   where printing to stdout is the point.
- * - `artifacts/api-server/build.mjs` runs before the server exists, so it
- *   cannot log through the server's pino instance.
- * - `*.test.mjs` files are plain JavaScript run by `node --test`, outside the
- *   pino pipeline.
+ *   already forbidden.
+ * - Build outputs (`dist`, `static-build`, `.expo`) and `node_modules`.
  */
 
-/**
- * The only modules allowed to import the AI provider's call function.
- *
- * `ai-provider.ts` defines `callAiProvider`. `metered-ai-provider.ts` is the
- * single sanctioned caller: it wraps the provider so the workspace's monthly AI
- * quota is charged. Every other module must call `callMeteredAiProvider`, or
- * quota is consumed without being metered.
- *
- * This was a real defect — finding S-05 in
- * docs/audit/plans-subscriptions-review-2026-11-22.md: WhatsApp marketing
- * generation called the provider directly, giving the most expensive AI
- * operation an effectively unlimited quota. It is fixed (every caller now goes
- * through the metered wrapper), and this rule keeps it fixed, because nothing
- * else in the build or test suite would notice a regression.
- *
- * Type-only imports stay allowed: modules legitimately need `AiProviderOptions`
- * and `AiProviderResult` to type their own parameters, and importing a type
- * cannot bypass the meter.
- */
+const CORE_CORRECTNESS_RULES = {
+  "constructor-super": "error",
+  "for-direction": "error",
+  "getter-return": "error",
+  "no-async-promise-executor": "error",
+  "no-class-assign": "error",
+  "no-compare-neg-zero": "error",
+  "no-const-assign": "error",
+  "no-constant-binary-expression": "error",
+  "no-constant-condition": ["error", { checkLoops: false }],
+  "no-control-regex": "error",
+  "no-debugger": "error",
+  "no-dupe-args": "error",
+  "no-dupe-class-members": "error",
+  "no-dupe-else-if": "error",
+  "no-dupe-keys": "error",
+  "no-duplicate-case": "error",
+  "no-empty-character-class": "error",
+  "no-ex-assign": "error",
+  "no-fallthrough": "error",
+  "no-func-assign": "error",
+  "no-import-assign": "error",
+  "no-invalid-regexp": "error",
+  "no-irregular-whitespace": "error",
+  "no-loss-of-precision": "error",
+  "no-new-native-nonconstructor": "error",
+  "no-obj-calls": "error",
+  "no-promise-executor-return": "error",
+  "no-prototype-builtins": "error",
+  "no-self-assign": "error",
+  "no-setter-return": "error",
+  "no-shadow-restricted-names": "error",
+  "no-sparse-arrays": "error",
+  "no-this-before-super": "error",
+  "no-undef": "error",
+  "no-unexpected-multiline": "error",
+  "no-unreachable": "error",
+  "no-unsafe-finally": "error",
+  "no-unsafe-negation": "error",
+  "no-unsafe-optional-chaining": "error",
+  "no-unused-labels": "error",
+  "no-unused-private-class-members": "error",
+  "no-useless-backreference": "error",
+  "no-useless-catch": "error",
+  "no-with": "error",
+  "require-yield": "error",
+  "use-isnan": "error",
+  "valid-typeof": ["error", { requireStringLiterals: true }],
+};
+
+const TS_CORRECTNESS_RULES = {
+  // `tsc --noEmit` owns undefined-name checking for TypeScript sources.
+  "no-undef": "off",
+  // Core rules that misread TS syntax are replaced by their TS-aware versions.
+  "no-dupe-class-members": "off",
+  "@typescript-eslint/no-dupe-class-members": "error",
+  "@typescript-eslint/no-array-constructor": "error",
+  "@typescript-eslint/no-duplicate-enum-values": "error",
+  "@typescript-eslint/no-empty-object-type": "error",
+  "@typescript-eslint/no-extra-non-null-assertion": "error",
+  "@typescript-eslint/no-misused-new": "error",
+  "@typescript-eslint/no-non-null-asserted-nullish-coalescing": "error",
+  "@typescript-eslint/no-non-null-asserted-optional-chain": "error",
+  "@typescript-eslint/no-this-alias": "error",
+  "@typescript-eslint/no-unnecessary-type-constraint": "error",
+  "@typescript-eslint/no-unsafe-declaration-merging": "error",
+  "@typescript-eslint/no-unsafe-function-type": "error",
+  "@typescript-eslint/no-wrapper-object-types": "error",
+  "@typescript-eslint/prefer-namespace-keyword": "error",
+};
+
 const AI_PROVIDER_ALLOWED = [
   "artifacts/api-server/src/lib/ai-provider.ts",
   "artifacts/api-server/src/lib/metered-ai-provider.ts",
@@ -58,10 +111,8 @@ const AI_PROVIDER_ALLOWED = [
 const restrictedAiProviderMessage =
   "Import callMeteredAiProvider from metered-ai-provider.ts instead, so workspace AI quota is charged. Type-only imports are fine.";
 
-// Both spellings, with and without the .ts extension. This repository mixes
-// them freely (303 relative imports are extensionless, 91 are not), so banning
-// only one would leave the rule trivially bypassable by an import that still
-// resolves to the same module.
+// Both spellings, with and without the .ts extension, so an extensionless
+// import cannot bypass the metering guard.
 const noDirectAiProvider = {
   paths: [
     "./ai-provider.ts",
@@ -75,6 +126,19 @@ const noDirectAiProvider = {
   })),
 };
 
+const FRONTEND_FILES = [
+  "artifacts/menaflow-mobile/**/*.{ts,tsx}",
+  "artifacts/owner-console/**/*.{ts,tsx}",
+];
+
+const SCRIPT_FILES = [
+  "scripts/**/*.{js,mjs,cjs}",
+  "artifacts/api-server/scripts/**/*.{js,mjs,cjs}",
+  "artifacts/menaflow-mobile/scripts/**/*.{js,mjs,cjs}",
+  "artifacts/menaflow-mobile/server/**/*.{js,mjs,cjs}",
+  "artifacts/api-server/build.mjs",
+];
+
 export default tseslint.config(
   {
     ignores: [
@@ -82,34 +146,38 @@ export default tseslint.config(
       "**/dist/**",
       "**/static-build/**",
       "**/.expo/**",
+      "**/coverage/**",
       "lib/api-zod/src/generated/**",
       "lib/api-client-react/src/generated/**",
-      "artifacts/menaflow-mobile/**",
-      "artifacts/owner-console/**",
-      "scripts/**",
-      "artifacts/api-server/scripts/**",
-      "artifacts/api-server/build.mjs",
     ],
   },
 
-  // Supplies the TypeScript parser for .ts files. `configs.base` is a single
-  // config object, not an array, so it must not be spread. No stylistic or
-  // type-aware rules are enabled, so this stays fast and reports only what is
-  // configured below.
+  // Supplies the TypeScript parser for .ts/.tsx files. `configs.base` is a
+  // single config object, not an array, so it must not be spread.
   tseslint.configs.base,
 
   {
-    files: ["**/*.ts", "**/*.tsx"],
+    files: ["**/*.{js,mjs,cjs,ts,tsx}"],
     languageOptions: {
       globals: { ...globals.node },
     },
+    rules: CORE_CORRECTNESS_RULES,
+  },
+
+  {
+    files: ["**/*.ts", "**/*.tsx"],
+    plugins: {
+      "@typescript-eslint": tseslint.plugin,
+    },
+    rules: TS_CORRECTNESS_RULES,
+  },
+
+  {
+    // API server runtime: pino (configured with pino-http in src/app.ts) owns
+    // diagnostics, and all AI calls must be metered against workspace quota.
+    files: ["artifacts/api-server/src/**/*.ts", "lib/**/*.ts"],
+    ignores: FRONTEND_FILES,
     rules: {
-      // The API server configures pino with pino-http (src/app.ts), so runtime
-      // diagnostics belong on the logger. console output is unstructured — no
-      // level, timestamp, request id, or workspace id — which makes production
-      // logs unsearchable and unalertable. Before this rule, 29 server files
-      // logged through console and only 15 imported the pino logger, so the
-      // unstructured path was the majority.
       "no-console": "error",
       "no-restricted-imports": ["error", noDirectAiProvider],
     },
@@ -124,12 +192,46 @@ export default tseslint.config(
   },
 
   {
-    // Tests and one-off scripts run under `node --test` or as CLI tools, outside
-    // the server's pino pipeline. They still need Node globals declared so
-    // process, Buffer, and fetch are not reported as undefined.
-    files: ["**/*.mjs"],
+    // React surfaces (Expo mobile app + web owner console): browser/RN globals
+    // instead of Node's, console allowed as the diagnostic channel, and the
+    // Rules of Hooks + exhaustive-deps enforced.
+    files: FRONTEND_FILES,
     languageOptions: {
-      globals: { ...globals.node },
+      globals: {
+        ...globals.browser,
+        __DEV__: "readonly",
+      },
+    },
+    plugins: {
+      "react-hooks": reactHooks,
+    },
+    rules: {
+      "no-console": "off",
+      "react-hooks/rules-of-hooks": "error",
+      "react-hooks/exhaustive-deps": "error",
+      // Ratchet: ProductCatalogScreen (~3.3k code lines) and SourcesScreen
+      // (~2.5k) are already oversized; new features must extract components or
+      // hooks rather than grow a screen past this ceiling.
+      "max-lines": [
+        "error",
+        { max: 3800, skipBlankLines: true, skipComments: true },
+      ],
+    },
+  },
+
+  {
+    // jsdom-backed component/hook tests install browser globals on globalThis.
+    files: ["artifacts/owner-console/**/*.test.mjs"],
+    languageOptions: {
+      globals: { ...globals.node, ...globals.browser },
+    },
+  },
+
+  {
+    // Operational CLIs and dev servers print to stdout on purpose.
+    files: SCRIPT_FILES,
+    rules: {
+      "no-console": "off",
     },
   },
 );

@@ -64,7 +64,7 @@ curl -fsS -X POST "$API_URL/api/internal/worker-tick" \
 
 Three ways to drive it, in order of how much they change the deployment:
 
-1. **Vercel Cron.** Declare the path in `vercel.json` (`"crons": [{ "path": "/api/internal/worker-tick", "schedule": "* * * * *" }]`) and set `CRON_SECRET`. Note the plan limit: Hobby allows one schedule per day, so a minute-level cadence needs Pro.
+1. **Vercel Cron.** Declare the path in `vercel.json` (`"crons": [{ "path": "/api/internal/worker-tick", "schedule": "* * * * *" }]`) and set `CRON_SECRET`. The route accepts **both `GET` and `POST`** (`routes/worker-tick.ts`): Vercel Cron always sends `GET` with `Authorization: Bearer <CRON_SECRET>`, while external schedulers typically send `POST` (as in the `curl` example above). Both methods return `Cache-Control: no-store` and are fail-closed when neither secret is configured. Note the plan limit: Hobby allows one schedule per day, so a minute-level cadence needs Pro.
 2. **A scheduled command** — GitHub Action, `systemd` timer, a container `command` — running `pnpm --filter @workspace/api-server run start:worker` with `MENA_WORKER_RUN_ONCE=true`. It takes one pass, logs `ran`/`failed`/`busy`/`deferred`, exits `1` if any worker failed, and exits. Set `MENA_WORKER_TICK_BUDGET_MS=0` to always take every queue. `MENA_WORKER_NAME` narrows it to one family, exactly as in loop mode.
 3. **A long-lived worker service** running `start:worker` (no `MENA_WORKER_RUN_ONCE`), which is the original layout: timers, no HTTP surface. Keep it to one replica for `meta-webhook-subscriptions` as above, and do not run it alongside the API process.
 
@@ -139,7 +139,9 @@ Production startup rejects disabled Clerk auth, missing Clerk keys, short encryp
 
 ### Subscription plans
 
-Apply `supabase/migrations/20261104001000_workspace_subscriptions.sql` before deploying the plan and quota screens. Existing workspaces are assigned the free plan; newly created workspaces receive a seven-day Growth trial, then fall back to Free. Monthly post limits are enforced in PostgreSQL for all post creation paths, and AI-generation limits are enforced by the API. The current USD catalog is Free (10 posts, 10 AI generations, 2 channels), Starter ($9; 100 posts, 100 AI generations, 3 channels), and Growth ($29; 500 posts, 500 AI generations, 3 channels).
+Apply **all** migrations in `supabase/migrations/` in order (including `20261104001000_workspace_subscriptions.sql` and `20261204120000_align_post_subscription_usage_period.sql`) before deploying the plan and quota screens; `node scripts/verify-migrations.mjs` applies them to a scratch PostgreSQL database in CI. Monthly post limits are enforced in PostgreSQL for post-creation paths (`source <> 'meta_import'`, so Meta imports do not consume the publishing quota), and AI-generation limits are enforced by the API. The current USD catalog is Free (10 posts, 10 AI generations, 2 channels), Starter ($9; 100 posts, 100 AI generations, 3 channels), and Growth ($29; 500 posts, 500 AI generations, 3 channels). Newly created workspaces receive a seven-day Growth trial (`workspace-context.ts`), then fall back to Free when `trial_ends_at` passes; an existing workspace missing its subscription row self-heals onto Free (`entitlement-store.ts`).
+
+The PostgreSQL trigger, `lib/entitlements.ts`, and `/api/owner` usage aggregates share one period rule: an active, unexpired subscription with both `current_period_start` and `current_period_end` counts against `billing:YYYY-MM-DD` (its UTC period start); an unexpired `trialing` workspace gets Growth limits under the UTC calendar month `YYYY-MM`; and any other state — Free, `past_due`, `canceled`, expired, or missing bounds — counts against `YYYY-MM` as well. Do not hand-edit plan limits in SQL alone: `lib/plan-catalog.ts` and the trigger constants are checked together by `scripts/plan-limit-guard.test.mjs`.
 
 Payment collection and plan changes are intentionally disabled until a payment provider is selected and configured. Do not present paid plans as purchasable until checkout, payment webhooks, cancellation, and renewal handling have been integrated and verified.
 
@@ -253,6 +255,10 @@ Only the marketing route is public. Do not publish dashboard routes in a sitemap
 
 ## Key rotation and existing Meta connections
 
+### Clerk `__clerk` proxy host allowlist
+
+In production, `clerkProxyMiddleware` reads the **last** `x-forwarded-host` hop (falling back to `Host`) before calling Clerk, and refuses to proxy unless that host is allowlisted: hosts are derived from every HTTPS origin in `MENA_CORS_ORIGINS`, from `MENA_PUBLIC_MEDIA_BASE_URL`, and from bare hostnames in `MENA_CLERK_PROXY_HOSTS` (comma-separated, no `https://` or path — e.g. `app.menaflow.com,menaflow.com`). If the combined allowlist is empty the endpoint answers `503 CLERK_PROXY_ALLOWED_HOSTS_MISSING`; an unlisted host gets `403 CLERK_PROXY_HOST_NOT_ALLOWED`. Without this check, a forged `Host` header would make the server forward `Clerk-Secret-Key` alongside an attacker-controlled `Clerk-Proxy-Url`. Set `MENA_CLERK_PROXY_HOSTS` whenever the web app is served from a domain not already listed in `MENA_CORS_ORIGINS`.
+
 Keep the currently configured `ENCRYPTION_KEY` unchanged until the target database and stored tokens have been reviewed. If the previous encryption key is safely available, set it as `ENCRYPTION_KEY_PREVIOUS` in the deployment secret manager while the new key is `ENCRYPTION_KEY`; normal account-detail and publishing requests will re-encrypt decryptable tokens with the current key. Verify all connections are usable and rotated before removing the previous key. If the old key is unavailable or a stored value is not a supported ciphertext, the affected account needs to be reconnected. Never put either key in source control or logs.
 
 ## Deployment definition (Docker Compose)
@@ -267,7 +273,7 @@ docker compose logs -f api            # the first line that names a missing vari
 
 What the file guarantees, and why each decision is written down:
 
-- **One API process.** Every worker is a `setInterval` inside the API. A second replica would consume the same rows; the compose file therefore declares exactly one `api` service, and `scripts/deploy-contract.test.mjs` fails if a replica is added without a deliberate decision.
+- **One API process owns the queues.** In-process workers start only after the process acquires the PostgreSQL advisory lock in `artifacts/api-server/src/lib/queue-driver-lock.ts`; an extra replica still serves HTTP but does not run queue loops. The compose file declares one `api` service because one is enough, and `scripts/deploy-contract.test.mjs` fails if a replica is added without a deliberate decision. External cron (`GET`/`POST /api/internal/worker-tick`) or `start:worker` remain available when HTTP and workers are split across services.
 - **The database is bound to `127.0.0.1`.** Published on all interfaces it is reachable from the internet and is the smallest possible proof that this file was written by accident.
 - **Data lives in named volumes** (`menaflow_postgres_data`, `menaflow_evolution_instances`), not bind mounts: a bind mount inherits host permissions and is the usual way a Postgres container "loses" its data between restarts.
 - **Evolution is pinned** (`EVOLUTION_IMAGE`). `latest` turns a restart into a silent upgrade of the component that talks to WhatsApp.
@@ -278,7 +284,7 @@ The API still refuses to start when production configuration is missing — that
 
 ## Backups and restore
 
-A backup that has never been restored is a belief. This repository has one migration that drops a table (`20261130120000`) and a workspace-deletion path that erases 49 tables in one transaction; either makes an untested restore an operational risk, not a chore.
+A backup that has never been restored is a belief. This repository has one migration that drops a table (`20261130120000`) and a workspace-deletion path that erases every workspace-scoped table in one transaction (coverage enforced by `scripts/workspace-deletion-coverage.test.mjs`); either makes an untested restore an operational risk, not a chore.
 
 ### Taking a backup
 

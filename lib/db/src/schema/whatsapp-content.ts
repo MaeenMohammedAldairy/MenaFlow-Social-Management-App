@@ -7,8 +7,8 @@ import {
   timestamp,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
-import { menaWhatsAppGroups, menaWhatsAppMessages } from "./social";
-import { workspaces } from "./workspaces";
+import { menaWhatsAppGroups, menaWhatsAppMessages } from "./social.ts";
+import { workspaces } from "./workspaces.ts";
 import { sql } from "drizzle-orm";
 
 export const menaWhatsAppContentAssociations = pgTable(

@@ -143,6 +143,7 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
     updatePostStatus,
     refreshPosts,
     publishPost,
+    posts,
   });
   const {
     publishDialogPostId,

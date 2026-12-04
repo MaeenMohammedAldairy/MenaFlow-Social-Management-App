@@ -170,7 +170,7 @@ export function App() {
         ))}
       </nav>
 
-      <AlertBanner />
+      <AlertBanner token={token} />
 
       <main className="flex-1 pb-8">
         {tab === "overview" ? <Overview token={token} /> : null}

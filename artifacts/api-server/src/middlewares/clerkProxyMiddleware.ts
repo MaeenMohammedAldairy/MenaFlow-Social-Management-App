@@ -11,13 +11,56 @@ import { createProxyMiddleware } from "http-proxy-middleware";
 const CLERK_FAPI = "https://frontend-api.clerk.dev";
 export const CLERK_PROXY_PATH = "/api/__clerk";
 
+function normalizeHost(value: string | undefined): string | undefined {
+  const host = value?.trim().toLowerCase().replace(/:443$/, "").replace(/\.$/, "");
+  if (!host || !/^[a-z0-9._-]+(?::\d{1,5})?$/.test(host)) return undefined;
+  return host;
+}
+
+/**
+ * Uses the last `x-forwarded-host` hop (written by the edge proxy, whereas the
+ * first hop can be prepended by the client) and falls back to `Host`.
+ */
 export function getClerkProxyHost(req: {
   headers: IncomingHttpHeaders;
 }): string | undefined {
   const forwarded = req.headers["x-forwarded-host"];
-  const raw = Array.isArray(forwarded) ? forwarded[0] : forwarded;
-  const firstHop = raw?.split(",")[0]?.trim();
-  return firstHop || req.headers.host?.trim() || undefined;
+  const raw = Array.isArray(forwarded) ? forwarded[forwarded.length - 1] : forwarded;
+  const hops = raw?.split(",").map((hop) => hop.trim()).filter(Boolean);
+  const edgeHost = hops?.[hops.length - 1];
+  return normalizeHost(edgeHost) || normalizeHost(req.headers.host);
+}
+
+function hostFromUrl(value: string | undefined): string | undefined {
+  if (!value?.trim()) return undefined;
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" ? normalizeHost(url.host) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Hosts Clerk may be told this proxy serves. Without an allowlist, a forged
+ * `Host` / `x-forwarded-host` makes us send `Clerk-Proxy-Url` pointing at an
+ * attacker domain alongside `Clerk-Secret-Key`.
+ */
+export function allowedClerkProxyHosts(
+  env: NodeJS.ProcessEnv = process.env,
+): Set<string> {
+  const hosts = new Set<string>();
+  for (const origin of (env.MENA_CORS_ORIGINS ?? "").split(",")) {
+    const host = hostFromUrl(origin);
+    if (host) hosts.add(host);
+  }
+  const mediaHost = hostFromUrl(env.MENA_PUBLIC_MEDIA_BASE_URL);
+  if (mediaHost) hosts.add(mediaHost);
+  for (const explicit of (env.MENA_CLERK_PROXY_HOSTS ?? "").split(",")) {
+    const host = normalizeHost(explicit);
+    if (host) hosts.add(host);
+  }
+  return hosts;
 }
 
 export function clerkProxyMiddleware(): RequestHandler {
@@ -30,7 +73,13 @@ export function clerkProxyMiddleware(): RequestHandler {
     return (_req, _res, next) => next();
   }
 
-  return createProxyMiddleware({
+  const allowedHosts = allowedClerkProxyHosts();
+  if (allowedHosts.size === 0) {
+    return (_req, res, _next) => {
+      res.status(503).json({ error: "CLERK_PROXY_ALLOWED_HOSTS_MISSING" });
+    };
+  }
+  const proxy = createProxyMiddleware({
     target: CLERK_FAPI,
     changeOrigin: true,
     selfHandleResponse: true,
@@ -38,7 +87,7 @@ export function clerkProxyMiddleware(): RequestHandler {
       path.replace(new RegExp(`^${CLERK_PROXY_PATH}`), ""),
     on: {
       proxyReq: (proxyReq, req) => {
-        const protocol = req.headers["x-forwarded-proto"] || "https";
+        const protocol = "https";
         const host = getClerkProxyHost(req) || "";
         proxyReq.setHeader(
           "Clerk-Proxy-Url",
@@ -93,4 +142,13 @@ export function clerkProxyMiddleware(): RequestHandler {
       },
     },
   }) as RequestHandler;
+
+  return (req, res, next) => {
+    const host = getClerkProxyHost(req);
+    if (!host || !allowedHosts.has(host)) {
+      res.status(403).json({ error: "CLERK_PROXY_HOST_NOT_ALLOWED" });
+      return;
+    }
+    proxy(req, res, next);
+  };
 }

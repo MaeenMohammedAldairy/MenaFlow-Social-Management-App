@@ -2193,6 +2193,8 @@ export interface ProductInput {
   stockOnHand?: number;
   lowStockThreshold?: number;
   inventoryReason?: string;
+  /** Explicit confirmation that a human reviewed the product facts. Saving with `status: active` alone does not verify: when fact fields (name, aliases, description, price, currency, availability, mediaUrls) change without `verify: true`, `verifiedAt` is cleared. */
+  verify?: boolean;
 }
 
 export type CreateCatalogProductInput = ProductInput & ({
@@ -3996,6 +3998,11 @@ export type ListWhatsAppDirectMessagesParams = {
 };
 
 export type RunWorkerTickParams = {
+  /** Comma-separated worker names to restrict the pass to, so one queue can be driven alone. Unknown names simply run nothing. */
+  workers?: string;
+};
+
+export type RunWorkerTickGetParams = {
   /** Comma-separated worker names to restrict the pass to, so one queue can be driven alone. Unknown names simply run nothing. */
   workers?: string;
 };

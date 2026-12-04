@@ -846,6 +846,7 @@ export const CreateProductExtractionDraftParams = zod.object({
   "suggestionId": zod.coerce.string().regex(createProductExtractionDraftPathSuggestionIdRegExp).describe('Identifier of the extraction suggestion')
 })
 
+export const createProductExtractionDraftBodyProductOneVerifyDefault = false;
 export const createProductExtractionDraftBodyVariantsMax = 20;
 
 
@@ -864,7 +865,8 @@ export const CreateProductExtractionDraftBody = zod.object({
   "inventoryTracked": zod.boolean().optional(),
   "stockOnHand": zod.number().optional(),
   "lowStockThreshold": zod.number().optional(),
-  "inventoryReason": zod.string().optional()
+  "inventoryReason": zod.string().optional(),
+  "verify": zod.boolean().default(createProductExtractionDraftBodyProductOneVerifyDefault).describe('Explicit confirmation that a human reviewed the product facts. Saving with `status: active` alone does not verify: when fact fields (name, aliases, description, price, currency, availability, mediaUrls) change without `verify: true`, `verifiedAt` is cleared.')
 }),zod.null()]).optional().describe('Omit it to accept the extracted values as-is; send it when the merchant corrected them in the editor first.'),
   "useProvidedMedia": zod.boolean().optional().describe('Opt in to using product.mediaUrls as the exact ordered media selection. Each entry must be a stored source of this suggestion or an existing uploaded product media object in the workspace. If omitted or false, source media is attached automatically for backward compatibility.'),
   "overrideReason": zod.string().optional().describe('Required when the suggestion is `possible_duplicate` and a `product` is sent: it is the merchant\'s stated reason for creating a product that looks like one he already has. Without it the server refuses rather than silently adding a duplicate.'),
@@ -1987,6 +1989,7 @@ export const ListCatalogProductsResponse = zod.object({
  * Creates the product, records an opening-balance movement if it starts with stock, and optionally links a Meta post that is already live. Sending `importedMetaPost` for a post that was published through MenaFlow reuses that post instead of creating a second one.
  * @summary Add a product to the catalog
  */
+export const createCatalogProductBodyOneVerifyDefault = false;
 export const createCatalogProductBodyTwoImportedMetaPostOneIdMax = 500;
 
 export const createCatalogProductBodyTwoImportedMetaPostOneTextMax = 6000;
@@ -2008,7 +2011,8 @@ export const CreateCatalogProductBody = zod.object({
   "inventoryTracked": zod.boolean().optional(),
   "stockOnHand": zod.number().optional(),
   "lowStockThreshold": zod.number().optional(),
-  "inventoryReason": zod.string().optional()
+  "inventoryReason": zod.string().optional(),
+  "verify": zod.boolean().default(createCatalogProductBodyOneVerifyDefault).describe('Explicit confirmation that a human reviewed the product facts. Saving with `status: active` alone does not verify: when fact fields (name, aliases, description, price, currency, availability, mediaUrls) change without `verify: true`, `verifiedAt` is cleared.')
 }).and(zod.object({
   "importedMetaPost": zod.union([zod.object({
   "platform": zod.enum(['facebook', 'instagram']),
@@ -2141,6 +2145,73 @@ export const ExtractScannedPostProductResponse = zod.object({
 
 
 /**
+ * Explicitly verifies the product's current facts so auto-replies, order intake, and Meta publishing may treat them as merchant-reviewed.
+ * @summary Mark a product's facts as reviewed and active
+ */
+export const VerifyCatalogProductParams = zod.object({
+  "id": zod.coerce.string().describe('Identifier of the product')
+})
+
+export const verifyCatalogProductResponseProductMediaUrlsMax = 20;
+
+
+
+export const VerifyCatalogProductResponse = zod.object({
+  "product": zod.object({
+  "id": zod.string(),
+  "ownerId": zod.string().describe('The user who created the product; the workspace is the tenant'),
+  "workspaceId": zod.string(),
+  "sku": zod.string().nullable(),
+  "name": zod.string(),
+  "normalizedName": zod.string().nullable().describe('Match key used to spot duplicates'),
+  "sourceTrust": zod.enum(['merchant', 'customer', 'unknown']).describe('Who supplied the data, so the UI can flag customer-sourced prices'),
+  "lastExtractionSuggestionId": zod.string().nullable(),
+  "updatedBy": zod.string().nullable(),
+  "updatedReason": zod.string().nullable(),
+  "aliases": zod.array(zod.string()),
+  "description": zod.string(),
+  "price": zod.string().nullable().describe('Decimal as a string, to keep exact money arithmetic on the client'),
+  "currency": zod.string().nullable(),
+  "availability": zod.enum(['unknown', 'in_stock', 'out_of_stock', 'preorder']),
+  "inventoryTracked": zod.boolean(),
+  "stockOnHand": zod.number().int(),
+  "stockReserved": zod.number().int(),
+  "lowStockThreshold": zod.number().int(),
+  "status": zod.enum(['draft', 'active', 'archived']),
+  "mediaUrls": zod.array(zod.string()).max(verifyCatalogProductResponseProductMediaUrlsMax).describe('Deduplicated and capped, not the raw column'),
+  "verifiedAt": zod.string().datetime({"offset":true}).nullable(),
+  "createdAt": zod.string().datetime({"offset":true}),
+  "updatedAt": zod.string().datetime({"offset":true}),
+  "mediaPreviews": zod.array(zod.object({
+  "id": zod.string(),
+  "url": zod.string(),
+  "mediaType": zod.string()
+})),
+  "postIds": zod.array(zod.string()).describe('Posts this product is linked to'),
+  "missingFields": zod.array(zod.enum(['name', 'description', 'price', 'currency', 'availability', 'media']).describe('A product field the merchant may still need to fill. `price`, `currency`, `availability`, `media` and `name` block publication; `description` is advisory.')).describe('Every empty field, so the catalog can badge an incomplete product'),
+  "missingFieldMessages": zod.array(zod.string()).describe('Arabic labels for the empty fields, ready to show'),
+  "publicationBlockers": zod.array(zod.enum(['name', 'description', 'price', 'currency', 'availability', 'media']).describe('A product field the merchant may still need to fill. `price`, `currency`, `availability`, `media` and `name` block publication; `description` is advisory.')).describe('Missing fields that stop publication'),
+  "publicationBlockerMessages": zod.array(zod.string()),
+  "publicationBlocked": zod.boolean(),
+  "advisoryFields": zod.array(zod.enum(['name', 'description', 'price', 'currency', 'availability', 'media']).describe('A product field the merchant may still need to fill. `price`, `currency`, `availability`, `media` and `name` block publication; `description` is advisory.')).describe('Worth completing, but not enforced'),
+  "priceLabel": zod.string().nullable().describe('The price as a merchant reads it, e.g. `9,000 ريال يمني`. Written by the server so every screen formats the same price the same way. Null when there is no price; a price without a currency is still shown as a number.'),
+  "postText": zod.string().nullish().describe('The text the merchant wrote or accepted for this product\'s posts, or null when the server composes one. `publicationText` already resolves it, so a screen reads that and never branches.'),
+  "postTextSource": zod.string().nullish().describe('Who wrote the stored text: `ai` for a generated draft the merchant kept, `manual` for his own words, null for the composed text.'),
+  "postTextUpdatedAt": zod.string().datetime({"offset":true}).nullish(),
+  "publicationText": zod.string().describe('The exact text a post of this product will carry, composed by the server: the name, the description, the price and the availability, each said once. The publish dialog and the share action show this instead of composing their own copy.'),
+  "publicationHistory": zod.array(zod.object({
+  "channel": zod.enum(['facebook', 'instagram']),
+  "accountId": zod.string(),
+  "permalink": zod.string().nullable(),
+  "createdAt": zod.string().datetime({"offset":true}),
+  "completedAt": zod.string().datetime({"offset":true}).nullable()
+}).describe('One channel+account the product was actually published to')).optional().describe('Newest completed publication per channel+account, only for jobs that actually reached "published". Returned by the catalog list; omitted by single-product reads.')
+}).describe('A product plus everything derived from it: media previews, the fields it is missing, and whether those omissions block publication.'),
+  "postIds": zod.array(zod.string())
+}).describe('The product as the server stored it, with the posts it is linked to.')
+
+
+/**
  * Creates a product from a post that is already live and links the two, so the catalog can show where the listing came from. Extraction failing degrades to an empty draft rather than failing the import: the merchant can still fill the fields in by hand.
  * @summary Turn a published post into a catalog product
  */
@@ -2251,12 +2322,14 @@ export const GetProductPublicMediaResponse = zod.unknown()
 
 
 /**
- * A full replace, not a patch: omitted optional fields go back to their defaults, which is why `ProductInput` marks the merchant's fields required. Stock is checked against reservations before anything is written, and a stock change is recorded as an inventory movement.
+ * A full replace, not a patch: omitted optional fields go back to their defaults, which is why `ProductInput` marks the merchant's fields required. Stock is checked against reservations before anything is written, and a stock change is recorded as an inventory movement. Editing verified fact fields clears `verifiedAt` unless `verify: true` is sent.
  * @summary Replace a product's editable fields
  */
 export const UpdateCatalogProductParams = zod.object({
   "id": zod.coerce.string().describe('Identifier of the product')
 })
+
+export const updateCatalogProductBodyVerifyDefault = false;
 
 export const UpdateCatalogProductBody = zod.object({
   "sku": zod.string().nullish(),
@@ -2271,7 +2344,8 @@ export const UpdateCatalogProductBody = zod.object({
   "inventoryTracked": zod.boolean().optional(),
   "stockOnHand": zod.number().optional(),
   "lowStockThreshold": zod.number().optional(),
-  "inventoryReason": zod.string().optional()
+  "inventoryReason": zod.string().optional(),
+  "verify": zod.boolean().default(updateCatalogProductBodyVerifyDefault).describe('Explicit confirmation that a human reviewed the product facts. Saving with `status: active` alone does not verify: when fact fields (name, aliases, description, price, currency, availability, mediaUrls) change without `verify: true`, `verifiedAt` is cleared.')
 })
 
 export const updateCatalogProductResponseProductMediaUrlsMax = 20;
@@ -3352,6 +3426,31 @@ export const RunWorkerTickQueryParams = zod.object({
 })
 
 export const RunWorkerTickResponse = zod.object({
+  "ran": zod.array(zod.string()).describe('Workers this pass ran to completion, in registration order.'),
+  "disabled": zod.array(zod.string()).describe('Workers switched off by configuration — not failures.'),
+  "busy": zod.array(zod.string()).describe('Workers still running from an earlier pass, so this one did not double up.'),
+  "deferred": zod.array(zod.string()).describe('Workers the time budget did not reach; the next tick takes them.'),
+  "failed": zod.array(zod.object({
+  "name": zod.string(),
+  "error": zod.string()
+})).describe('One entry per worker that threw. The pass kept going.'),
+  "processed": zod.number().int().describe('Counted passes: `ran` plus `failed`, so an empty tick reads differently from a full one.'),
+  "durationMs": zod.number().int(),
+  "budgetMs": zod.number().int().describe('The limit in force; `0` means the pass ran unrestricted.')
+})
+
+
+/**
+ * Every queue in this product (WhatsApp media downloads, product extraction, publication, auto-replies, push) is normally driven by a timer inside the API process. On a serverless deployment that timer only advances while an instance stays warm, so work that is *due* waits for a customer: measured on 2026-11-27, four media rows sat past `next_attempt_at` and thirteen extraction jobs past `next_run_at`.
+ * GET twin of `POST /internal/worker-tick`: Vercel Cron always sends GET with `Authorization: Bearer <CRON_SECRET>`. Identical auth, parameters, budget, and `Cache-Control: no-store` semantics. It runs each enabled worker once and reports what happened; it reads no workspace's records and returns none, so the secret can be handed to a scheduler without handing over the data.
+ * Authenticated by `Authorization: Bearer <MENA_WORKER_TICK_SECRET>` (or `CRON_SECRET` when no dedicated name is configured), which is why it carries no `bearerAuth` security: a cron sends no session. With no secret configured the route answers 503 `TICK_DISABLED` rather than running — a deployment that has not decided is a deployment that is closed. `busy` lists workers still running from an earlier pass (never doubled), and `deferred` lists the ones the time budget did not reach.
+ * @summary Run one pass over the background queues, now
+ */
+export const RunWorkerTickGetQueryParams = zod.object({
+  "workers": zod.string().optional().describe('Comma-separated worker names to restrict the pass to, so one queue can be driven alone. Unknown names simply run nothing.')
+})
+
+export const RunWorkerTickGetResponse = zod.object({
   "ran": zod.array(zod.string()).describe('Workers this pass ran to completion, in registration order.'),
   "disabled": zod.array(zod.string()).describe('Workers switched off by configuration — not failures.'),
   "busy": zod.array(zod.string()).describe('Workers still running from an earlier pass, so this one did not double up.'),

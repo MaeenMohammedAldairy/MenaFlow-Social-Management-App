@@ -36,7 +36,7 @@ test("worker snapshots expose a heartbeat a readiness check can read", async () 
     60_000,
     false,
   );
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await new Promise((resolve) => { setTimeout(resolve, 20); });
   const [snapshot] = backgroundWorkerSnapshots();
   assert.equal(snapshot.name, "heartbeat-test");
   assert.equal(snapshot.intervalMs, 60_000);

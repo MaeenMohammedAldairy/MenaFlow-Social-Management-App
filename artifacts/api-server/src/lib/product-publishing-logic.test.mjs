@@ -241,3 +241,42 @@ test("the in-flight refusal names the products and channels to wait for", () => 
     "«منتج» على إنستغرام",
   );
 });
+
+test("expired tokens, missing publish scopes and over-limit IG captions require merchant action", async () => {
+  const {
+    isProductPublicationActionRequired,
+    isProductPublicationRetryable,
+    isProductPublicationTransient,
+    productPublicationBackoffMs,
+  } = await import("./product-publishing-logic.ts");
+  assert.equal(isProductPublicationActionRequired("META_ACCESS_TOKEN_EXPIRED"), true);
+  assert.equal(isProductPublicationActionRequired("META_PUBLISH_PERMISSION_MISSING:pages_manage_posts"), true);
+  assert.equal(isProductPublicationActionRequired("INSTAGRAM_CAPTION_TOO_LONG"), true);
+  assert.equal(isProductPublicationActionRequired("INSTAGRAM_ACCOUNT_NOT_CONNECTED"), true);
+  assert.equal(isProductPublicationActionRequired("SUBSCRIPTION_LIMIT_REACHED:posts"), true);
+  assert.equal(isProductPublicationActionRequired("META_HTTP_500"), false);
+
+  // action_required can be retried once fixed, except uncertain outcomes / quota exhaustion.
+  assert.equal(
+    isProductPublicationRetryable({ status: "action_required", lastError: "META_ACCESS_TOKEN_EXPIRED" }),
+    true,
+  );
+  assert.equal(
+    isProductPublicationRetryable({ status: "action_required", lastError: "PUBLISH_RESULT_UNCERTAIN" }),
+    false,
+  );
+  assert.equal(
+    isProductPublicationRetryable({ status: "failed", lastError: "SUBSCRIPTION_LIMIT_REACHED:posts" }),
+    false,
+  );
+  assert.equal(isProductPublicationRetryable({ status: "published", lastError: null }), false);
+
+  // Never auto-retry `unknown` (may already be live on Meta).
+  assert.equal(isProductPublicationTransient({ status: "unknown", reason: "META_GRAPH_NETWORK_FAILED:media_publish" }), false);
+  assert.equal(isProductPublicationTransient({ status: "failed", transient: true }), true);
+  assert.equal(isProductPublicationTransient({ status: "failed", reason: "INSTAGRAM_MEDIA_PROCESSING_TIMEOUT" }), true);
+  assert.equal(isProductPublicationTransient({ status: "failed", reason: "META_ACCESS_TOKEN_EXPIRED" }), false);
+  assert.equal(productPublicationBackoffMs(1), 30_000);
+  assert.equal(productPublicationBackoffMs(2), 60_000);
+  assert.equal(productPublicationBackoffMs(3), 120_000);
+});

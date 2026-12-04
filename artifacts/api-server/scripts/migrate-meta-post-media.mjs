@@ -1,6 +1,7 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
+import { assertAllowedDatabaseUrl, parseDatabaseUrl } from "../../../lib/db/src/connection-url.ts";
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const apiRoot = path.resolve(scriptDir, "..");
@@ -8,7 +9,6 @@ const repositoryRoot = path.resolve(apiRoot, "..", "..");
 
 for (const envPath of [
   path.resolve(repositoryRoot, ".env"),
-  path.resolve(repositoryRoot, ".env2"),
   path.resolve(apiRoot, ".env"),
 ]) {
   try {
@@ -25,10 +25,11 @@ for (const envPath of [
   }
 }
 
-if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is required.");
+const databaseUrl = parseDatabaseUrl(process.env.DATABASE_URL ?? "");
+assertAllowedDatabaseUrl(databaseUrl);
 const { Pool } = pg;
 const pool = new Pool({
-  connectionString: process.env.DATABASE_URL,
+  connectionString: databaseUrl.toString(),
   max: 2,
   connectionTimeoutMillis: 10_000,
   statement_timeout: 30_000,
