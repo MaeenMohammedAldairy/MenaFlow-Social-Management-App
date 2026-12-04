@@ -161,6 +161,10 @@ export const products = pgTable(
       sql`${table.postTextSource} IS NULL OR ${table.postTextSource} IN ('ai', 'manual')`,
     ),
     check(
+      "mena_products_post_text_pair_check",
+      sql`(${table.postText} IS NULL) = (${table.postTextSource} IS NULL)`,
+    ),
+    check(
       "mena_products_status_check",
       sql`${table.status} IN ('draft', 'active', 'archived')`,
     ),
