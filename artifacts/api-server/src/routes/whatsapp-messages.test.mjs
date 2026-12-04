@@ -92,7 +92,7 @@ class Query {
 const fakeTables = Object.fromEntries(tables.map((name) => [name, new Proxy({ __name: name }, {
   get: (target, key) => key === "__name" ? target.__name : column(key),
 })]));
-const fixture = { operators, tables: fakeTables, errors: [] };
+const fixture = { operators, tables: fakeTables, errors: [], visionSuggestions: [] };
 function dbFor(rows) {
   const db = { rows, reads: [], writes: 0 };
   db.select = (projection) => new Query(db, projection);
@@ -112,6 +112,7 @@ const mockSources = {
   "whatsapp-media-storage": `export const resolveWhatsAppMediaStorageRoot=()=>"/tmp"; export const assertMediaObjectPath=()=>{}; export const createMediaJpeg=()=>{}; export const hasMediaObject=()=>{}; export const readMediaObject=()=>{}; export const streamMediaObject=()=>{};`,
   "whatsapp-direct-media-serving": `export const findStoredDirectAttachmentForServing=()=>null;`,
   "whatsapp-product-group-reopen": `export const GROUP_REOPEN_MEMBER_LIMIT=50; export const reopenWhatsAppProductExtractionGroup=()=>{throw new Error("GET must not reopen jobs")};`,
+  "whatsapp-vision-review-suggestions": `export const loadWhatsAppVisionReviewSuggestions=async()=>globalThis.__whatsappRouteTest.visionSuggestions;`,
   "logger": `export const logger={error:(context,message)=>globalThis.__whatsappRouteTest.errors.push([context.error?.stack ?? context,message]),warn:()=>{},info:()=>{}};`,
 };
 
@@ -152,6 +153,7 @@ function rowsForScenario() {
 async function withRoute(rows, run) {
   fixture.db = dbFor(rows);
   fixture.errors = [];
+  fixture.visionSuggestions = [];
   globalThis.__whatsappRouteTest = fixture;
   const dir = await mkdtemp(path.join(here, ".whatsapp-route-test-"));
   const outfile = path.join(dir, "route.mjs");
@@ -200,6 +202,37 @@ test("group GET expands an accepted album bundle across pages without writes or 
     assert.deepEqual(body.messages[0].contentBundleMedia.map((item) => item.id).sort(), ["media-a", "media-b"]);
     assert.equal(db.writes, 0);
     assert.equal(db.reads.filter((table) => table === "menaWhatsAppContentAssociations").length, 1);
+  });
+});
+
+test("group GET merges vision review suggestions onto the visible album card", async () => {
+  const rows = rowsForScenario();
+  rows.menaWhatsAppContentAssociations = [];
+  rows.posts = [];
+
+  await withRoute(rows, async (url) => {
+    fixture.visionSuggestions = [{
+      sourceMessageId: "caption",
+      candidateMessageId: "photo-a",
+      candidateGroupKey: "album:album-a",
+      candidateMediaGroupId: "album-a",
+      sourceText: "وصف المنتج",
+      candidateText: null,
+      candidateMediaCount: 2,
+      reason: "WHATSAPP_VISION_MATCH_REQUIRES_REVIEW",
+    }];
+    const response = await fetch(url, { headers: { "x-workspace": "workspace-a" } });
+    assert.equal(response.status, 200, JSON.stringify(fixture.errors));
+    const body = await response.json();
+    assert.equal(body.messages[0].id, "photo-b");
+    const suggestion = body.messages[0].associationSuggestions.find((item) =>
+      item.reason === "WHATSAPP_VISION_MATCH_REQUIRES_REVIEW",
+    );
+    assert.ok(suggestion);
+    assert.equal(suggestion.sourceMessageId, "caption");
+    assert.equal(suggestion.candidateMessageId, "photo-a");
+    assert.equal(suggestion.candidateMediaCount, 2);
+    assert.equal(suggestion.decision, null);
   });
 });
 

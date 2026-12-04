@@ -43,7 +43,7 @@ import {
   type WhatsAppSuggestionMessage,
 } from "../lib/whatsapp-association-suggestions";
 import { summarizeWhatsAppAssociationMediaRows } from "../lib/whatsapp-association-media-summary.ts";
-import { loadWhatsAppVisionReviewSuggestions } from "../lib/whatsapp-association-context.ts";
+import { loadWhatsAppVisionReviewSuggestions } from "../lib/whatsapp-vision-review-suggestions.ts";
 import {
   getWhatsAppPageAssociations,
   whatsappAssociationPairKey,
