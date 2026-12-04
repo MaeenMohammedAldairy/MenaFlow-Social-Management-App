@@ -110,6 +110,7 @@ export async function applyMigrationsToSchema(client, schemaName) {
       const scoped = sql
         .replaceAll("storage.buckets", `"${schemaName}".storage_buckets`)
         .replace(/\bREVOKE\s+ALL\s+[\s\S]*?FROM\s+(?:anon\s*,\s*authenticated|authenticated\s*,\s*anon)\s*;/gi, "")
+        .replaceAll('"public".', `"${schemaName}".`)
         .replaceAll("public.", `"${schemaName}".`);
       try {
         await client.query(scoped);

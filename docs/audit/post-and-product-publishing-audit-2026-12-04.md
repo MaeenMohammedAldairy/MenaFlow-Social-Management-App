@@ -793,7 +793,7 @@ status: normalizeClientSettableStatus(data.status, "draft"),
 ### إصلاحات البنية والأمن والجودة المرافقة (بنود المراجعة 1–16)
 
 1. **حزمة التشغيل و`sharp`:** `Dockerfile` يستخدم `pnpm --filter @workspace/api-server deploy --prod` بدل نسخ `dist` وحدها؛ `scripts/runtime-bundle.test.mjs` يقلع الخادم خارج المستودع ويحمّل `sharp` الأصلية (مع دعم ثنائي pnpm 12 الأصلي).
-2. **الحصص وCI الحقيقي:** `lib/test-support/pg-test-harness.mjs` + `scripts/verify-migrations.mjs` + خدمة `postgres:16-alpine` في CI مع `MENAFLOW_REQUIRE_PG=true` وبوابة تمنع أي `skipped > 0`؛ `scripts/plan-limit-guard.test.mjs` يطابق حدود SQL مع `plan-catalog.ts`. `drizzle generate` بلا أي انحراف.
+2. **الحصص وCI الحقيقي:** `lib/test-support/pg-test-harness.mjs` + `scripts/verify-migrations.mjs` (قاعدة مؤقتة من `template0`) + خدمة `postgres:16-alpine` في CI مع `MENAFLOW_REQUIRE_PG=true` وبوابة `scripts/verify-pg-tap.mjs` التي تمنع تخطّي اختبارات PG وتثبت تشغيل ملفاتها الـ11 كلها؛ `scripts/plan-limit-guard.test.mjs` يطابق حدود SQL مع `plan-catalog.ts`. `drizzle generate` بلا أي انحراف.
 3. **ثنائيات pnpm:** أُزيلت تجاوزات `"-"` التي كانت تمنع حزم المنصات الأصلية.
 4. **أمن العميل والوكيل (#12):** `custom-fetch.ts` لا يرسل `authorization`/`x-workspace-id` إلا إلى `/...` نسبي أو `baseUrl` أو `location.origin` أو أصول موثوقة صراحةً عبر `setTrustedApiOrigins`. `clerkProxyMiddleware.ts` يقرأ آخر قفزة `x-forwarded-host` ويقبل فقط نطاقات `MENA_CORS_ORIGINS` (HTTPS) + `MENA_PUBLIC_MEDIA_BASE_URL` + `MENA_CLERK_PROXY_HOSTS` (503 عند فراغ القائمة، 403 لنطاق غير مسموح).
 5. **لوحة المالك (#11 + خلل أثناء الاختبار):** متعقّب محاولات الدخول محدود السعة (TTL/LRU) ومهرّب `LIKE`؛ وأثناء كتابة اختبارات المكوّنات اكتُشف أن `AlertBanner` كان يستدعي `/alerts` بتوكن فارغ (401 كل 30 ثانية + تفعيل حاجب المحاولات!) فأُصلح بتمرير توكن الجلسة.
@@ -807,5 +807,8 @@ status: normalizeClientSettableStatus(data.status, "draft"),
 - `pnpm lint`: نظيف على كامل المستودع.
 - `pnpm typecheck` (المكتبات + `api-server` + `menaflow-mobile` + `owner-console`): 0 أخطاء.
 - `drizzle generate`: «No schema changes, nothing to migrate».
-- `pnpm test` في بيئة بلا خادم PostgreSQL محلي: **1751 اختباراً — 1739 ناجحاً، 0 فاشل، 12 متخطّى** (كلها اختبارات PG، تُفرض `0 skipped` في CI على `postgres:16-alpine` مع `MENAFLOW_REQUIRE_PG=true`).
+- `pnpm test` في بيئة بلا خادم PostgreSQL محلي: **1751 اختباراً — 1739 ناجحاً، 0 فاشل، 12 متخطّى** (11 اختباراً مربوطاً بـPG + تثبيتات `reviewed extraction fixtures` غير المُصدَّرة بعد).
+- `pnpm test` مع `MENAFLOW_REQUIRE_PG=true` على خادم PostgreSQL 17.12 فعلي (UTF-8): **1751 اختباراً — 1750 ناجحاً، 0 فاشل، 1 متخطّى** (تثبيتات المراجعة غير المرتبطة بـPG فقط). كشف التشغيل الفعلي وأُصلح: (أ) `pg-test-harness.mjs` كان يستبدل `public.` دون `"public".` المقتبسة في `REFERENCES "public"."mena_whatsapp_connections"`؛ (ب) نقص `download_status`/`failure_reason` وتغليف الصادرات الشقيقة في mock تلقائي الربط؛ (ج) طوابع زمنية `now()` في اختبارات العامل تتعارض مع بوابة هدوء الألبوم (15 ثانية) ونافذة اقتراح الرد (10 ثوانٍ)؛ (د) بذور مفاتيح أجنبية و`id` الاشتراك في اختبارات الموافقة والحصة التي كانت تُتخطّى سابقاً.
+- `node scripts/verify-migrations.mjs`: **56 هجرة** حرفياً على قاعدة مؤقتة (`TEMPLATE template0`) تُنشأ وتُحذف تلقائياً حتى لا تلوّث قاعدة الاختبارات في CI.
+- بوابة CI (`scripts/pg-tap-reporter.mjs` + `scripts/verify-pg-tap.mjs`): تتحقق من `0 fail / 0 cancelled`، وتمنع أي `# SKIP` خاصاً بـPG، وتثبت تنفيذ ملفات PG الـ11 كلها (مع السماح بتخطّي تثبيتات المراجعة غير المرتبطة بـPG).
 - `pnpm build`: ناجح بالكامل (typecheck + خادم esbuild + لوحة مالك Vite + `expo export --platform web` غير هدّام إلى `dist/`).

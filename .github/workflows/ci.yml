@@ -63,8 +63,8 @@ jobs:
             echo "Run 'pnpm --filter @workspace/api-spec codegen' and commit lib/api-zod and lib/api-client-react."
             exit 1
           fi
-      # Apply the real supabase/migrations/ chain verbatim against fresh Postgres
-      # before running tests, then require every integration test to run (0 skips).
+      # Apply the real supabase/migrations/ chain verbatim against a disposable
+      # scratch database, then require every PG integration suite to run & pass.
       - name: Verify migrations apply on fresh PostgreSQL
         env:
           MENAFLOW_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/menaflow_test
@@ -74,15 +74,16 @@ jobs:
           NODE_ENV: test
           MENAFLOW_REQUIRE_PG: "true"
           MENAFLOW_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/menaflow_test
+          MENAFLOW_TEST_FILES_LOG: /tmp/menaflow-test-files.log
         run: |
-          pnpm exec node --experimental-strip-types --experimental-test-module-mocks --test --test-reporter=tap > /tmp/menaflow-tests.tap
-          cat /tmp/menaflow-tests.tap | tail -n 20
-          skipped=$(sed -n 's/^# skipped \([0-9]\+\)$/\1/p' /tmp/menaflow-tests.tap | tail -n 1)
-          if [ "${skipped:-unknown}" != "0" ]; then
-            echo "::error::Expected 0 skipped tests with MENAFLOW_REQUIRE_PG=true, got ${skipped:-unknown}."
-            grep -E '^not ok .*# SKIP' /tmp/menaflow-tests.tap || true
+          : > "$MENAFLOW_TEST_FILES_LOG"
+          if ! pnpm exec node --experimental-strip-types --experimental-test-module-mocks --test --test-reporter=./scripts/pg-tap-reporter.mjs > /tmp/menaflow-tests.tap; then
+            grep -B 2 -A 25 '^not ok ' /tmp/menaflow-tests.tap || true
+            tail -n 15 /tmp/menaflow-tests.tap
             exit 1
           fi
+          tail -n 15 /tmp/menaflow-tests.tap
+          node scripts/verify-pg-tap.mjs /tmp/menaflow-tests.tap
       - run: pnpm run typecheck
       - run: pnpm --filter @workspace/api-server run build
       # CI built only the API server, so a mobile bundle that fails to compile was

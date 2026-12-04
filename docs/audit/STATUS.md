@@ -4,7 +4,7 @@
 في 2026-11-30 وسجل تاريخي فقط — تُقرأ عند الحاجة للتفاصيل، لكن هذه الصفحة هي
 المرجع المعتمد للحالة.
 
-**آخر تحقق:** 2026-12-04 (فحص ساكن + lint موسّع + 1751 اختباراً محلياً + بناء كامل + توليد Drizzle/Orval بلا انحراف؛ اختبارات PostgreSQL الفعلية مربوطة ببوابة CI على `postgres:16-alpine` مع منع أي تخطٍّ).
+**آخر تحقق:** 2026-12-04 (فحص ساكن + lint موسّع + 1751 اختباراً بلا PG **وعلى PostgreSQL 17 فعلي UTF-8** + بناء كامل + 56 هجرة على قاعدة صفرية + توليد Drizzle/Orval بلا انحراف؛ وبوابة CI تفرض تشغيل ملفات PG الـ11 كلها بلا تخطّي PG على `postgres:16-alpine`).
 
 **آخر تنفيذ (فرع `arena/ca0eea5c-menaflow-social-management-app`):** دفعة إغلاق 16 بند مراجعة تشمل نشر المنشورات والمنتجات (P5/P6/P7/P9/P10/P12/P13/P15/P19 في §19 من تدقيق النشر)، توحيد فترة الحصة بين SQL وTypeScript و`/api/owner`، حزمة Docker مع `sharp` الأصلية، تقييد تسريب توكن API ووكيل Clerk (`MENA_CLERK_PROXY_HOSTS`)، حارس مضيف `@workspace/db` بـESM أصيل، طلبات Gemini/OpenAI الصحيحة، توسيع ESLint ليشمل الجوال ولوحة المالك (`react-hooks`) مع إصلاح Hooks شرطية ولافتة تنبيهات المالك، وإضافة `README.md` و`pnpm dev` وإزالة هيكل `@workspace/scripts` الوهمي.
 
@@ -14,7 +14,9 @@
 |---|---|
 | فحص الأنواع الكامل (`pnpm run typecheck`) | 0 أخطاء (`lib/*` + `api-server` + `menaflow-mobile` + `owner-console`) |
 | `pnpm lint` | نظيف (يشمل السكربتات والجوال ولوحة المالك + `react-hooks/rules-of-hooks` + `exhaustive-deps`) |
-| `pnpm test` (محلياً بلا خادم PG) | **1739 ناجح / 0 فاشل / 12 متخطّى** (المتخطّى اختبارات PG فقط، تُفرض `0 skipped` في CI) |
+| `pnpm test` (بلا خادم PG) | **1739 ناجح / 0 فاشل / 12 متخطّى** (11 اختبار PG + 1 تثبيتات مراجعة غير مُصدَّرة) |
+| `pnpm test` بـ`MENAFLOW_REQUIRE_PG=true` (PostgreSQL 17.12 UTF-8 فعلي) | **1750 ناجح / 0 فاشل / 1 متخطّى** (المتخطّى الوحيد `reviewed extraction fixtures` غير المرتبط بـPG؛ `verify-pg-tap.mjs` يتحقق من تشغيل ملفات PG الـ11 ومنع تخطّي PG) |
+| `node scripts/verify-migrations.mjs` | **56 هجرة** طُبّقت حرفياً على قاعدة مؤقتة من `template0` (51 جدولاً في `public`) ثم حُذفت تلقائياً |
 | انحراف المخطط (`drizzle generate`) | بلا تغيير («No schema changes, nothing to migrate») |
 | انحراف العقد (`orval codegen`) | مطابق ومتكرر بلا فرق (`indexFiles: false` يحمي ملفات `index.ts` اليدوية) |
 | البناء الكامل (`pnpm build`) | ناجح: خادم esbuild + لوحة مالك Vite + تصدير Expo ويب غير هدّام إلى `dist/` |

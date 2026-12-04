@@ -328,20 +328,23 @@ test("approval HTTP with PostgreSQL uses scoped sources, stored uploads and pric
     const schema = await import(pathToFileURL(schemaFile).href);
     await pool.query(`
       INSERT INTO mena_workspaces (id, name, created_by) VALUES ('ws', 'Test WS', 'owner'), ('other', 'Other WS', 'other-owner');
+      INSERT INTO mena_whatsapp_connections (owner_id, workspace_id, instance_name) VALUES ('owner', 'ws', 'i'), ('other-owner', 'other', 'i');
+      INSERT INTO mena_whatsapp_groups (id, workspace_id, owner_id, instance_name, name) VALUES ('g-ws', 'ws', 'owner', 'i', 'Group'), ('g-other', 'other', 'other-owner', 'i', 'Other Group');
       INSERT INTO mena_whatsapp_messages (id, owner_id, workspace_id, instance_name, group_id, group_jid, remote_message_id, message_type, message_timestamp, created_at) VALUES
-        ('m1','owner','ws','i','g','g@g.us','r1','image',now(),now()),
-        ('m2','other-owner','other','i','g','g@g.us','r2','image',now(),now());
+        ('m1','owner','ws','i','g-ws','g@g.us','r1','image',now(),now()),
+        ('m2','other-owner','other','i','g-other','g@g.us','r2','image',now(),now());
       INSERT INTO mena_whatsapp_message_media (id, owner_id, workspace_id, instance_name, group_id, group_jid, message_id, media_index, media_type, storage_key, storage_path, download_status, created_at) VALUES
-        ('source-a','owner','ws','i','g','g@g.us','m1',0,'image','k/source-a','p/source-a','stored',now()),
-        ('source-b','owner','ws','i','g','g@g.us','m1',1,'image','k/source-b','p/source-b','stored',now()),
-        ('foreign','other-owner','other','i','g','g@g.us','m2',0,'image','k/foreign','p/foreign','stored',now()),
-        ('pending','owner','ws','i','g','g@g.us','m1',2,'image','k/pending','p/pending','pending',now());
+        ('source-a','owner','ws','i','g-ws','g@g.us','m1',0,'image','k/source-a','p/source-a','stored',now()),
+        ('source-b','owner','ws','i','g-ws','g@g.us','m1',1,'image','k/source-b','p/source-b','stored',now()),
+        ('foreign','other-owner','other','i','g-other','g@g.us','m2',0,'image','k/foreign','p/foreign','stored',now()),
+        ('pending','owner','ws','i','g-ws','g@g.us','m1',2,'image','k/pending','p/pending','pending',now());
       INSERT INTO mena_product_extraction_suggestions (id, owner_id, workspace_id, source_key, group_key, ai_model, status, classification, extracted_data, sender_role) VALUES
         ('s1','owner','ws','sk1','gk1','test-model','review','product','{"name":"Watch","price":"10","currency":"YER","priceStatus":"confirmed","rawPriceText":"10 YER"}','merchant'),
         ('s2','owner','ws','sk2','gk2','test-model','review','product','{"name":"Watch","price":"10","currency":"YER"}','merchant'),
         ('s3','owner','ws','sk3','gk3','test-model','review','product','{"name":"Watch","price":"2500","currency":null}','merchant'),
         ('s4','owner','ws','sk4','gk4','test-model','review','product','{"name":"Watch","price":"10","currency":"YER"}','merchant'),
-        ('s5','owner','ws','sk5','gk5','test-model','review','product','{"name":"Watch","price":"10","currency":"YER"}','merchant');
+        ('s5','owner','ws','sk5','gk5','test-model','review','product','{"name":"Watch","price":"10","currency":"YER"}','merchant'),
+        ('s1-other','other-owner','other','sk-other','gk-other','test-model','review','product','{"name":"Other","price":"10","currency":"YER"}','merchant');
       INSERT INTO mena_product_extraction_sources (workspace_id, suggestion_id, message_id) VALUES
       ('ws','s1','m1'),('ws','s2','m1'),('ws','s3','m1'),('ws','s4','m1'),('ws','s5','m1'),('other','s1-other','m2');`
     ).catch(async (error) => {

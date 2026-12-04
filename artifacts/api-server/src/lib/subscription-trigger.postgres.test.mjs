@@ -70,9 +70,9 @@ test(
         );
         await pool.query(
           `INSERT INTO mena_workspace_subscriptions
-             (workspace_id, plan_id, status, trial_ends_at, current_period_start, current_period_end)
-           VALUES ($1, $2, $3, $4, $5, $6)`,
-          [state.id, state.planId, state.status, state.trialEndsAt, state.currentPeriodStart, state.currentPeriodEnd],
+             (id, workspace_id, plan_id, status, trial_ends_at, current_period_start, current_period_end)
+           VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+          [`subscription:${state.id}`, state.id, state.planId, state.status, state.trialEndsAt, state.currentPeriodStart, state.currentPeriodEnd],
         );
         const expected = resolveEntitlements(state, now);
         const limit = expected.plan.limits.postsCreated;

@@ -61,13 +61,13 @@ pnpm build      # typecheck ثم بناء الخادم + لوحة المالك +
 
 اختبارات `*.postgres.test.mjs` ومُحفِّز الحصص وألبومات واتساب تتصل بقاعدة فعلية عبر `lib/test-support/pg-test-harness.mjs`:
 
-- محلياً: تستخدم `MENAFLOW_TEST_DATABASE_URL` أو `TEST_DATABASE_URL` أو `DATABASE_URL` الموجّه إلى `localhost`/`127.0.0.1`، وتُتخطّى بوضوح إن لم توجد قاعدة متاحة.
-- لمنع التخطي الصامت محلياً: `MENAFLOW_REQUIRE_PG=true pnpm test` (يفشل بدل التخطي).
-- للتحقق من أن كل ترحيلات `supabase/migrations/` تنطبق بالترتيب على قاعدة فارغة:
+- محلياً: تقرأ `MENAFLOW_TEST_DATABASE_URL` (أو `WHATSAPP_TEST_DATABASE_URL`) الموجّهة إلى خادم PostgreSQL محلي مثل `postgresql://postgres:postgres@127.0.0.1:5432/menaflow_test`، أو `MENAFLOW_TEST_PG_SOCKET=/run/postgresql` لمقبس Unix محلي؛ وتُتخطّى اختبارات PG بوضوح إن لم يُضبط أيٌّ منها. (`DATABASE_URL` الإنتاجية لا تُستخدم للاختبارات عمداً.)
+- لمنع التخطي الصامت محلياً: `MENAFLOW_REQUIRE_PG=true pnpm test` (يفشل عند غياب قاعدة PG بدل التخطي).
+- للتحقق من أن كل ترحيلات `supabase/migrations/` تنطبق حرفياً بالترتيب على قاعدة صفرية، ينشئ السكربت قاعدة مؤقتة `menaflow_migrations_<pid>` من `template0` ثم يحذفها عند الانتهاء (لا يلمس قاعدة الاختبار نفسها):
   ```sh
-  MENAFLOW_TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/postgres node scripts/verify-migrations.mjs
+  MENAFLOW_TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/menaflow_test node scripts/verify-migrations.mjs
   ```
-- في CI (`postgres:16-alpine`) يُفرض `MENAFLOW_REQUIRE_PG=true` ويفشل الـworkflow إذا كان عدد الاختبارات المتخطّاة أكبر من صفر.
+- في CI (`postgres:16-alpine`) يُفرض `MENAFLOW_REQUIRE_PG=true`، ويفحص `scripts/verify-pg-tap.mjs` مخرجات TAP وسجل الملفات المنفّذة: يفشل الـworkflow إن فشل أي اختبار، أو تُخطّي أي اختبار PG، أو لم يعمل أيٌّ من ملفات PG الـ11 (مع السماح بتخطّي تثبيتات المراجعة غير المرتبطة بـPG).
 
 ### توليد العقود والمخططات (لا تُعدَّل المخرجات يدوياً)
 
