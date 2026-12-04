@@ -10,11 +10,15 @@ import {
 import { publishPostToMeta } from "./meta-publishing.ts";
 import { notifyPostsChanged } from "./post-events.ts";
 import {
-  composeProductPostBody,
   isProductPublicationActionRequired,
   isVerifiedActiveProduct,
 } from "./product-publishing-logic.ts";
+import { productPostText, validateProductPostText } from "./product-post-text.ts";
 import { productPublicationBlockers } from "./product-draft-policy.ts";
+import {
+  STALE_PUBLISHING_AFTER_MS,
+  reconcileInterruptedPublish,
+} from "./post-publish-recovery.ts";
 import { logger } from "./logger.ts";
 import { notifyPublishFailure } from "./push-notifications";
 
@@ -123,9 +127,20 @@ async function preparePost(job: PublicationJob) {
     await markActionRequired(job, "INSTAGRAM_MEDIA_REQUIRED");
     return null;
   }
-  const body = composeProductPostBody(product);
+  const body = productPostText(product);
   if (!body.trim()) {
     await markActionRequired(job, "PRODUCT_POST_CONTENT_REQUIRED");
+    return null;
+  }
+  // The publish route checks this before queueing; this is the last line of
+  // defence for a job queued before the product's text changed.
+  const textVerdict = validateProductPostText({
+    text: body,
+    product,
+    channels: [job.channel],
+  });
+  if (!textVerdict.ok) {
+    await markActionRequired(job, textVerdict.code);
     return null;
   }
 
@@ -265,7 +280,12 @@ export async function processProductPublicationQueue(): Promise<void> {
   if (publicationQueueRunning) return;
   publicationQueueRunning = true;
   try {
-    const staleBefore = new Date(Date.now() - 10 * 60_000);
+    // The threshold is the publish engine's own worst case, not a guess: an
+    // Instagram carousel can spend ~46 minutes inside Graph calls before it
+    // writes its first result (`post-publish-recovery.ts` explains the sum). A
+    // shorter threshold declared a live publish abandoned, alerted the merchant
+    // that the result was uncertain, and left the window open for a duplicate.
+    const staleBefore = new Date(Date.now() - STALE_PUBLISHING_AFTER_MS);
     const stale = await db
       .update(productPublicationJobs)
       .set({
@@ -281,14 +301,42 @@ export async function processProductPublicationQueue(): Promise<void> {
       .returning();
     for (const job of stale) {
       if (job.postId) {
-        await db
-          .update(posts)
-          .set({ status: "failed", error: "PUBLISH_RESULT_UNCERTAIN", updatedAt: new Date() })
-          .where(and(eq(posts.id, job.postId), eq(posts.workspaceId, job.workspaceId)));
+        // Reconcile the same way the post worker does: a channel that was
+        // marked `publishing` may or may not have reached Meta, so it becomes
+        // `unknown` (which blocks a blind retry) instead of `failed` (which
+        // reads as "never sent"). A channel that was never reached is a plain
+        // failure.
+        const [post] = await db
+          .select()
+          .from(posts)
+          .where(and(
+            eq(posts.id, job.postId),
+            eq(posts.workspaceId, job.workspaceId),
+          ))
+          .limit(1);
+        if (post?.status === "publishing") {
+          const outcome = reconcileInterruptedPublish(
+            post.channels,
+            post.publishResults,
+          );
+          await db
+            .update(posts)
+            .set({
+              status: outcome.fullyPublished ? "published" : "failed",
+              publishResults: outcome.publishResults,
+              error: outcome.error,
+              updatedAt: new Date(),
+            })
+            .where(and(
+              eq(posts.id, post.id),
+              eq(posts.workspaceId, job.workspaceId),
+              eq(posts.status, "publishing"),
+            ));
+        }
       }
       // This bulk recovery updates jobs directly instead of through updateJob,
-      // so it alerts separately. A job stuck for ten minutes is precisely the
-      // one the merchant has stopped watching the screen for.
+      // so it alerts separately. A job left processing past the engine's own
+      // ceiling is precisely the one the merchant stopped watching for.
       await notifyPublishFailure({
         workspaceId: job.workspaceId,
         subjectName: (await resolveProductName(job)) ?? "منتج",

@@ -1,4 +1,8 @@
-import { catalogCardCompletion, type CatalogCompletionField } from "@/lib/catalog-card";
+import {
+  catalogCardCompletion,
+  parseLastPublication,
+  type CatalogCompletionField,
+} from "@/lib/catalog-card";
 import { styles } from "@/components/products/product-catalog-styles";
 import {
   ChangeProposalList,
@@ -53,6 +57,7 @@ import {
   ScrollView,
   View,
 } from "react-native";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { AppAlert as Alert, showAppNotice } from "@/components/AppFeedback";
 import { Image } from "expo-image";
 import { useAuth } from "@clerk/expo";
@@ -94,6 +99,7 @@ import { useColors } from "@/hooks/useColors";
 import { ProductCsvImportModal } from "@/components/products/ProductCsvImportModal";
 import { ProductPublishModal } from "@/components/products/ProductPublishModal";
 import {
+  arabicCountPhrase,
   formatArabicDate,
   formatArabicDateTime,
   formatArabicNumber,
@@ -115,8 +121,10 @@ import {
   getWhatsAppProductExtractions,
   publishableAccountsFrom,
   getProductPublicationJobs,
+  generateProductPostText,
   publishCatalogProducts,
   retryProductPublicationJobs,
+  setProductPostText,
   importProductCandidate,
   reviewProductExtraction,
   proposeProductUpdate,
@@ -221,6 +229,22 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
   );
   const [productSelectionMode, setProductSelectionMode] = useState(false);
   const [publishModalVisible, setPublishModalVisible] = useState(false);
+  // Kept apart from `error`: that one renders on the catalog body, which the
+  // dialog covers. A refusal (in-flight duplicate, quota) landed there and the
+  // merchant saw a button that stopped and then did nothing.
+  const [publishError, setPublishError] = useState("");
+  // Text edits made inside the dialog, by product id. Absent means «whatever the
+  // server already has»; only products present here can be dirty.
+  const [draftPostTexts, setDraftPostTexts] = useState<Record<string, string>>(
+    {},
+  );
+  const [generatingPostTextId, setGeneratingPostTextId] = useState<
+    string | null
+  >(null);
+  const [postTextError, setPostTextError] = useState<{
+    productId: string;
+    message: string;
+  } | null>(null);
   const [csvImportVisible, setCsvImportVisible] = useState(false);
   const [selectedTargetKeys, setSelectedTargetKeys] = useState<Set<string>>(
     new Set(),
@@ -231,6 +255,13 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
   const [pendingRequestKey, setPendingRequestKey] = useState<string | null>(
     null,
   );
+  // The dialog has two faces: review, then the queue it started. The phase is
+  // explicit state rather than «a snapshot exists», because the snapshot of the
+  // previous batch outlives it and would reopen the dialog on the wrong face.
+  const [publicationPhase, setPublicationPhase] = useState<
+    "review" | "progress"
+  >("review");
+  const [publishedInDialog, setPublishedInDialog] = useState(false);
   const [error, setError] = useState("");
   const [analysisSummary, setAnalysisSummary] = useState("");
   const [reviewToolsOpen, setReviewToolsOpen] = useState(false);
@@ -447,6 +478,30 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
     queryClient,
     userId,
   ]);
+  // The batch that was in flight when the app closed is not lost: the request
+  // key is remembered locally, so the status panel comes back on the next launch
+  // instead of vanishing with the process. A key older than a day is dropped.
+  const lastPublicationStorageKey = `menaflow.last-publication:${userId ?? "local"}`;
+  useEffect(() => {
+    let cancelled = false;
+    void AsyncStorage.getItem(lastPublicationStorageKey)
+      .then((raw) => {
+        if (cancelled || !raw) return;
+        const remembered = parseLastPublication(raw, Date.now());
+        if (!remembered) {
+          void AsyncStorage.removeItem(lastPublicationStorageKey).catch(
+            () => undefined,
+          );
+          return;
+        }
+        // A batch published in this session wins over the remembered one.
+        setPublicationRequestKey((current) => current ?? remembered.requestKey);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [lastPublicationStorageKey]);
   const refresh = async () => {
     await Promise.all([
       queryClient.invalidateQueries({
@@ -551,23 +606,41 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
   });
   const publishProducts = useMutation({
     mutationFn: publishCatalogProducts,
-    onSuccess: async (result) => {
+    onSuccess: async (result, variables) => {
       setPublicationRequestKey(result.requestKey);
       setPendingRequestKey(null);
-      setSelectedProductIds(new Set());
+      setPublishError("");
+      setDraftPostTexts({});
+      setPostTextError(null);
       setProductSelectionMode(false);
-      setPublishModalVisible(false);
       setError("");
+      // The dialog stays open and shows the queue it just filled: closing on the
+      // 202 left the merchant with a toast and a status panel somewhere below.
+      // The selection is kept until he closes, so a stray tap cannot re-publish
+      // the same products, and cleared when he does.
+      setPublicationPhase("progress");
+      setPublishedInDialog(true);
+      void AsyncStorage.setItem(
+        `menaflow.last-publication:${userId ?? "local"}`,
+        JSON.stringify({
+          requestKey: result.requestKey,
+          at: new Date().toISOString(),
+        }),
+      ).catch(() => undefined);
       await queryClient.invalidateQueries({
         queryKey: ["product-publication-jobs", userId ?? "local"],
       });
     },
     onError: (cause) => {
-      setError(formatUserErrorMessage(cause, "تعذر جدولة عمليات النشر."));
+      setPublishError(formatUserErrorMessage(cause, "تعذر بدء النشر."));
     },
   });
   const retryPublication = useMutation({
     mutationFn: retryProductPublicationJobs,
+    // The same failure can be triggered from the dialog and from the panel, and
+    // the dialog covers the panel: a message only the panel shows is a message
+    // the merchant never reads.
+    onMutate: () => setPublishError(""),
     onSuccess: async () => {
       if (publicationRequestKey) {
         await queryClient.invalidateQueries({
@@ -580,7 +653,9 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
       }
     },
     onError: (cause) => {
-      setError(formatUserErrorMessage(cause, "تعذرت إعادة محاولة النشر."));
+      const message = formatUserErrorMessage(cause, "تعذرت إعادة محاولة النشر.");
+      setError(message);
+      setPublishError(message);
     },
   });
   const createExtractionDraft = useMutation({
@@ -696,6 +771,12 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
       selectedProducts.filter((product) => !visibleProductIds.has(product.id))
         .length,
     [selectedProducts, visibleProductIds],
+  );
+  // Products the queue would refuse for missing data: worth saying on the bar,
+  // before the merchant opens a review that can only end in a refusal.
+  const blockedSelectedCount = useMemo(
+    () => selectedProducts.filter((product) => product.publicationBlocked).length,
+    [selectedProducts],
   );
   const selectableVisibleProducts = useMemo(
     () =>
@@ -849,18 +930,6 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
       account.authorizationStatus === "ready" &&
       selectedTargetKeys.has(`${account.channel}:${account.accountId}`),
   );
-  const repeatedPublicationCount = selectedProducts.filter((product) =>
-    (product.publicationHistory ?? []).some((publication) =>
-      selectedTargets.some(
-        (target) =>
-          target.channel === publication.channel &&
-          target.accountId === publication.accountId,
-      ),
-    ),
-  ).length;
-  const instagramMediaMissing =
-    selectedTargets.some(({ channel }) => channel === "instagram") &&
-    selectedProducts.some((product) => product.mediaUrls.length === 0);
   const toggleProductSelection = (productId: string) => {
     if (
       !selectedProductIds.has(productId) &&
@@ -904,14 +973,78 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
       return next;
     });
   };
-  const startProductPublication = () => {
+  const generatePostTextFor = useMutation({
+    mutationFn: generateProductPostText,
+    onMutate: (input) => {
+      setGeneratingPostTextId(input.productId);
+      setPostTextError(null);
+    },
+    onSuccess: async (result, input) => {
+      setDraftPostTexts((current) => ({
+        ...current,
+        [input.productId]: result.text,
+      }));
+      // The server already stored it; refresh so `publicationText` stops
+      // differing from the draft and the next publish does not re-save it.
+      await queryClient.invalidateQueries({ queryKey: ["product-catalog"] });
+    },
+    onError: (cause, input) => {
+      setPostTextError({
+        productId: input.productId,
+        message: formatUserErrorMessage(cause, "تعذّر توليد النص الآن."),
+      });
+    },
+    onSettled: () => setGeneratingPostTextId(null),
+  });
+  const resetPostText = useMutation({
+    mutationFn: (productId: string) => setProductPostText(productId, null),
+    onSuccess: async (result, productId) => {
+      setDraftPostTexts((current) => {
+        const next = { ...current };
+        delete next[productId];
+        return next;
+      });
+      setPostTextError(null);
+      await queryClient.invalidateQueries({ queryKey: ["product-catalog"] });
+    },
+    onError: (cause) => {
+      setPublishError(
+        formatUserErrorMessage(cause, "تعذّرت استعادة النص التلقائي."),
+      );
+    },
+  });
+  const startProductPublication = async () => {
     if (selectedTargets.length === 0 || selectedProducts.length === 0) return;
-    if (
-      selectedTargets.some(({ channel }) => channel === "instagram") &&
-      selectedProducts.some((product) => product.mediaUrls.length === 0)
-    ) {
+    setPublishError("");
+    if (selectedProducts.some((product) => product.publicationBlocked)) {
+      // The dialog names the product and what it lacks; this guard only exists so
+      // the button can never be silently dead if the two ever disagree.
+      setPublishError("منتج محدد تنقصه بيانات مطلوبة للنشر. أكملها ثم أعد المحاولة.");
       return;
     }
+    // Save every edited text before queueing: the queue reads the product row,
+    // so an unsaved edit would publish yesterday's wording while the screen
+    // showed the new one.
+    const edited = selectedProducts
+      .map((product) => ({ product, text: draftPostTexts[product.id] }))
+      .filter(
+        (entry): entry is { product: (typeof selectedProducts)[number]; text: string } =>
+          typeof entry.text === "string" &&
+          entry.text.trim() !== entry.product.publicationText.trim(),
+      );
+    if (edited.length > 0) {
+      try {
+        for (const entry of edited) {
+          await setProductPostText(entry.product.id, entry.text.trim());
+        }
+      } catch (cause) {
+        setPublishError(
+          formatUserErrorMessage(cause, "تعذّر حفظ نص المنشور."),
+        );
+        return;
+      }
+    }
+
     const requestKey = pendingRequestKey ?? randomUUID();
     setPendingRequestKey(requestKey);
     publishProducts.mutate({
@@ -2877,22 +3010,40 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
             <Text
               style={[styles.publishBarCount, { color: colors.foreground }]}
             >
-              {formatArabicNumber(selectedProducts.length)} منتجات محددة
+              {arabicCountPhrase(selectedProducts.length, {
+                one: "منتج واحد محدد",
+                two: "منتجان محددان",
+                few: "منتجات محددة",
+                many: "منتجاً محدداً",
+              })}
             </Text>
             <Text
               style={[styles.publishBarHint, { color: colors.mutedForeground }]}
             >
               {hiddenSelectedCount > 0
                 ? `منها ${formatArabicNumber(hiddenSelectedCount)} خارج نتائج البحث الحالية`
-                : "راجع الحسابات والمحتوى قبل الجدولة"}
+                : blockedSelectedCount > 0
+                  ? `${arabicCountPhrase(blockedSelectedCount, {
+                      one: "منتج واحد",
+                      two: "منتجان",
+                      few: "منتجات",
+                      many: "منتجاً",
+                    })} بلا بيانات مطلوبة للنشر`
+                  : "راجع المحتوى والحسابات قبل النشر"}
             </Text>
           </View>
           <ActionButton
             label="مراجعة النشر"
             icon="send"
             onPress={() => {
-              setSelectedTargetKeys(new Set());
+              // The chosen accounts survive closing the review: wiping them made
+              // a merchant who backed out to fix one product re-pick them all.
+              // A successful publish clears them.
+              setPublicationPhase("review");
+              setPublishedInDialog(false);
               setPendingRequestKey(randomUUID());
+              setDraftPostTexts({});
+              setPostTextError(null);
               setPublishModalVisible(true);
             }}
           />
@@ -3577,15 +3728,55 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
       </Modal>
       <ProductPublishModal
         visible={publishModalVisible}
+        userId={userId}
         isPending={publishProducts.isPending}
+        phase={publicationPhase}
+        progress={publication.data ?? null}
+        progressLoading={publication.isPending || publication.isRefetching}
+        progressError={
+          publication.isError
+            ? formatUserErrorMessage(
+                publication.error,
+                "تعذر تحميل حالة النشر.",
+              )
+            : null
+        }
+        retryPending={retryPublication.isPending}
+        onRetryFailed={(jobIds) => retryPublication.mutate(jobIds)}
+        // A generation or a reset still in flight would leave the queue reading
+        // one text while the dialog shows another, so publishing waits for both
+        // — but the dialog stays closable while they run.
+        textActionsPending={
+          generatePostTextFor.isPending || resetPostText.isPending
+        }
         selectedProducts={selectedProducts}
-        selectedTargetsCount={selectedTargets.length}
         connectedAccounts={connectedAccounts}
         accountsLoading={publishableAccounts.isPending}
         accountsError={publishableAccounts.isError ? publishableAccounts.error : null}
+        onRetryAccounts={() => {
+          void publishableAccounts.refetch();
+        }}
+        publishError={publishError || null}
+        draftPostTexts={draftPostTexts}
+        generatingPostTextId={generatingPostTextId}
+        postTextError={postTextError}
+        onChangePostText={(productId, text) => {
+          setDraftPostTexts((current) => ({ ...current, [productId]: text }));
+          if (postTextError?.productId === productId) setPostTextError(null);
+        }}
+        onGeneratePostText={(product) => {
+          if (generatingPostTextId) return;
+          generatePostTextFor.mutate({
+            productId: product.id,
+            channels: selectedTargets.map((target) => target.channel),
+            tone: "promotional",
+          });
+        }}
+        onResetPostText={(productId) => {
+          if (generatingPostTextId) return;
+          resetPostText.mutate(productId);
+        }}
         selectedTargetKeys={selectedTargetKeys}
-        instagramMediaMissing={instagramMediaMissing}
-        repeatedPublicationCount={repeatedPublicationCount}
         renderThumbnail={(media, label) => (
           <ProductMediaThumbnail uri={media.url} label={label} />
         )}
@@ -3598,7 +3789,20 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
           })
         }
         onStartPublication={startProductPublication}
-        onClose={() => setPublishModalVisible(false)}
+        onClose={() => {
+          setPublishModalVisible(false);
+          setPublicationPhase("review");
+          // Only a batch that actually reached the queue consumes the selection:
+          // backing out of the review must leave it intact for the next open.
+          if (publishedInDialog) {
+            setSelectedProductIds(new Set());
+            setSelectedTargetKeys(new Set());
+          }
+          setPublishedInDialog(false);
+          setPublishError("");
+          setDraftPostTexts({});
+          setPostTextError(null);
+        }}
       />
       <CountryPickerModal
         visible={countryPickerOpen}

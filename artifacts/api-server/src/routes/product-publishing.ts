@@ -8,7 +8,12 @@ import {
   products,
 } from "@workspace/db";
 import { missingMetaIntegrationPermissions } from "../lib/meta-oauth";
-import { buildProductPublicationMatrix, type ProductPublicationTarget } from "../lib/product-publishing-logic";
+import {
+  buildProductPublicationMatrix,
+  describeInFlightPublications,
+  inFlightPublicationPairs,
+  type ProductPublicationTarget,
+} from "../lib/product-publishing-logic";
 import {
   missingProductFieldMessages,
   productPublicationBlockers,
@@ -17,6 +22,8 @@ import { requireWorkspace, requestWorkspaceId, requestWorkspaceUserId } from "..
 import { requireOwnerId } from "../lib/owner-access";
 import { requireProductWriter } from "../lib/product-intake-service.ts";
 import { processProductPublicationQueue } from "../lib/product-publishing";
+import { productPostText, validateProductPostText } from "../lib/product-post-text.ts";
+import { getSubscriptionOverview } from "../lib/subscriptions";
 import { logger } from "../lib/logger.ts";
 
 const router = Router();
@@ -215,7 +222,80 @@ router.post(
     return;
   }
 
+  // Two failures this check exists for: Instagram silently truncated a caption
+  // past 2200 characters, and a draft written before a price change went out
+  // advertising the old number. Both are refused here, before a job exists.
+  const requestedChannels = targets.map((target) => target.channel);
+  for (const product of publishableProducts) {
+    const verdict = validateProductPostText({
+      text: productPostText(product),
+      product,
+      channels: requestedChannels,
+    });
+    if (!verdict.ok) {
+      res.status(409).json({
+        error: `«${product.name}»: ${verdict.message}`,
+        code: verdict.code,
+        productId: product.id,
+      });
+      return;
+    }
+  }
+
   const matrix = buildProductPublicationMatrix(productIds, targets);
+  // The request key only survives as long as the app does. Without this check a
+  // restart, a second phone, or a second tap after the spinner vanished queued
+  // the same product on the same page again, and Meta received two posts.
+  const running = await db
+    .select({
+      productId: productPublicationJobs.productId,
+      channel: productPublicationJobs.channel,
+      accountId: productPublicationJobs.accountId,
+      status: productPublicationJobs.status,
+    })
+    .from(productPublicationJobs)
+    .where(and(
+      eq(productPublicationJobs.workspaceId, workspaceId),
+      inArray(productPublicationJobs.productId, productIds),
+      inArray(productPublicationJobs.status, ["queued", "processing"]),
+    ));
+  const inFlight = inFlightPublicationPairs(matrix, running);
+  if (inFlight.length > 0) {
+    // Which product, on which channel: the refusal is all-or-nothing, so a
+    // merchant with nine products needs to know which one to wait for. The
+    // sentence names them instead of saying «this product» about nine.
+    const productNames = new Map(
+      publishableProducts.map((product) => [product.id, product.name] as const),
+    );
+    res.status(409).json({
+      error: `${describeInFlightPublications(inFlight, productNames)} قيد النشر بالفعل. انتظر انتهاء المحاولة الجارية بدلًا من تكرارها، أو راجع سجل النشر لمعرفة النتيجة.`,
+      code: "PRODUCT_PUBLICATION_IN_FLIGHT",
+      inFlight,
+    });
+    return;
+  }
+
+  // One job creates one post, so the queue asks the database for one unit of the
+  // `posts` quota per job. Without this check the merchant watched nine of ten
+  // publications fail on a limit he could have been told about before the tap:
+  // the trigger refuses the row, the job records it as a publish failure, and the
+  // reason never reaches a screen he reads.
+  const overview = await getSubscriptionOverview(workspaceId);
+  const planLimit =
+    overview.plans.find((plan) => plan.id === overview.planId)?.limits
+      .postsCreated ?? 0;
+  const remaining = Math.max(0, planLimit - overview.usage.postsCreated);
+  if (matrix.length > remaining) {
+    res.status(409).json({
+      error: `لا تكفي حصة المنشورات: المتبقي في خطتك هذا الشهر ${remaining} من ${planLimit}، وطلبك ينشر ${matrix.length}. قلّل عدد المنتجات أو القنوات، أو ارتقِ بالخطة.`,
+      code: "POSTS_QUOTA_INSUFFICIENT",
+      remaining,
+      limit: planLimit,
+      requested: matrix.length,
+    });
+    return;
+  }
+
   const now = new Date();
   await db
     .insert(productPublicationJobs)

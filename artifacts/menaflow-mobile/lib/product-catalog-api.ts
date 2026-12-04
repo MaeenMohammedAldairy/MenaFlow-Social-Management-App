@@ -23,6 +23,7 @@ import {
   decideProductChangeProposal as generatedDecideProductChangeProposal,
   dismissProductExtractionSuggestion,
   extractScannedPostProduct as generatedExtractScannedPostProduct,
+  generateProductPostText as generatedGenerateProductPostText,
   extractWhatsAppProductMessages,
   getProductExtractionMetrics as generatedGetProductExtractionMetrics,
   getProductPublicationJobs as generatedGetProductPublicationJobs,
@@ -39,6 +40,7 @@ import {
   restoreProductExtractionSuggestion,
   retryProductPublicationJobs as generatedRetryProductPublicationJobs,
   reviewProductExtractionSuggestion,
+  setProductPostText as generatedSetProductPostText,
   updateCatalogProduct as generatedUpdateCatalogProduct,
   uploadProductMedia as generatedUploadProductMedia,
   type CatalogProduct as GeneratedCatalogProduct,
@@ -47,6 +49,7 @@ import {
   type InventoryMovement,
   type ProductCandidate,
   type ProductChangeDecisionResponse,
+  type ProductPostTextResult,
   type ProductChangeDiff,
   type ProductChangeProposal,
   type SocialAccountStatus,
@@ -147,6 +150,11 @@ export type ProductInput = Omit<
   | "verifiedAt"
   | "postIds"
   | "mediaPreviews"
+  // The post text has its own two endpoints: the editor must never be able to
+  // wipe it by saving a product that does not carry it.
+  | "postText"
+  | "postTextSource"
+  | "postTextUpdatedAt"
   | "inventoryTracked"
   | "stockOnHand"
   | "stockReserved"
@@ -201,6 +209,37 @@ export async function publishCatalogProducts(input: {
   }>;
 }): Promise<ProductPublicationSnapshot> {
   return generatedPublishCatalogProducts(input);
+}
+
+/**
+ * Draft a post text for one product. The server writes the prompt, puts the
+ * price and availability back if the model dropped them, and stores the result
+ * on the product — so this call both generates and saves.
+ */
+export async function generateProductPostText(input: {
+  productId: string;
+  channels: Array<PublishableAccount["channel"]>;
+  tone?: "professional" | "friendly" | "promotional" | "concise";
+}): Promise<{ text: string; source: "ai"; provider?: string; model?: string; generatedAt?: string }> {
+  return generatedGenerateProductPostText(input.productId, {
+    channels: input.channels,
+    ...(input.tone ? { tone: input.tone } : {}),
+  });
+}
+
+/** Store the merchant's own text, or `null` to go back to the composed one. */
+/**
+ * The server narrows `source` to `ai | manual | null`, but the published contract
+ * says `string | null` — and the contract is what the generated client types. The
+ * wrapper used to re-narrow it by hand, which typecheck rejected (a `string` is
+ * not a member of that union). It returns the contract type now; a caller that
+ * needs the union must narrow it, which is the honest place to do so.
+ */
+export async function setProductPostText(
+  productId: string,
+  text: string | null,
+): Promise<ProductPostTextResult> {
+  return generatedSetProductPostText(productId, { text });
 }
 
 export async function getProductPublicationJobs(

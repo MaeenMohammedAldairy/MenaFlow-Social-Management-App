@@ -141,6 +141,13 @@
       "when": 1796345839275,
       "tag": "0019_familiar_lionheart",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1796412963619,
+      "tag": "0020_flippant_reaper",
+      "breakpoints": true
     }
   ]
 }

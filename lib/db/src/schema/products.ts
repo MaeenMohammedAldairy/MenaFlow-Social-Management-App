@@ -107,6 +107,22 @@ export const products = pgTable(
       .notNull()
       .default("draft"),
     mediaUrls: jsonb("media_urls").$type<string[]>().notNull().default([]),
+    /**
+     * The merchant's approved post text, or null for "compose it from the
+     * product". Kept on the product — not on the publication job — so the same
+     * text is what the preview shows, what the share sheet sends and what the
+     * queue publishes. It is absent from `parseProductInput` on purpose: a
+     * normal product save must never be able to erase it.
+     */
+    postText: text("post_text"),
+    postTextSource: text("post_text_source").$type<"ai" | "manual">(),
+    postTextMeta: jsonb("post_text_meta").$type<{
+      model?: string;
+      provider?: string;
+      generatedAt?: string;
+      promptVersion?: string;
+    }>(),
+    postTextUpdatedAt: timestamp("post_text_updated_at", { withTimezone: true }),
     verifiedAt: timestamp("verified_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
@@ -139,6 +155,14 @@ export const products = pgTable(
     check(
       "mena_products_source_trust_check",
       sql`${table.sourceTrust} IN ('merchant', 'customer', 'unknown')`,
+    ),
+    check(
+      "mena_products_post_text_check",
+      sql`${table.postTextSource} IS NULL OR ${table.postTextSource} IN ('ai', 'manual')`,
+    ),
+    check(
+      "mena_products_post_text_pair_check",
+      sql`(${table.postText} IS NULL) = (${table.postTextSource} IS NULL)`,
     ),
     check(
       "mena_products_status_check",

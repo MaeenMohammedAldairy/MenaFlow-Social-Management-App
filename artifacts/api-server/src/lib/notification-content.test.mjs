@@ -330,6 +330,12 @@ test("publication reasons are translated and unknown ones do not leak a code", (
     "إنستغرام يتطلب صورة أو فيديو",
   );
   assert.equal(publishFailureLabel("META_ACCOUNT_NOT_CONNECTED"), "حساب التواصل غير متصل");
+  // The four post-text refusals say which fact was wrong, not just «failed».
+  assert.equal(publishFailureLabel("PRODUCT_POST_TEXT_TOO_LONG"), "نص المنشور أطول من حد إنستغرام");
+  assert.equal(
+    publishFailureLabel("PRODUCT_POST_TEXT_AVAILABILITY_MISMATCH"),
+    "نص المنشور يخالف توفر المنتج",
+  );
   assert.equal(publishFailureLabel("PUBLISH_RESULT_UNCERTAIN"), "نتيجة النشر غير مؤكدة، تحقّق من الحساب");
 
   // A verbatim Meta API error must not reach a merchant's lock screen.

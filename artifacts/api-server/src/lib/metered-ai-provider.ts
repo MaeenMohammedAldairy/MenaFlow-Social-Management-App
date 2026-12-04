@@ -52,9 +52,16 @@ export class SubscriptionAiQuotaError extends Error {
   }
 }
 
+/**
+ * What the caller does with an answer before it is worth a unit: it returns
+ * normally when the answer is usable, or throws when it is not.
+ */
+export type AiProviderGuard = (result: AiProviderResult) => void;
+
 export async function callMeteredAiProvider(
   workspaceId: string,
   options: AiProviderCallOptions,
+  guard?: AiProviderGuard,
 ): Promise<AiProviderResult> {
   const { consumeSubscriptionUsage, releaseSubscriptionUsage } = await import(
     "./subscriptions.ts"
@@ -65,7 +72,14 @@ export async function callMeteredAiProvider(
   }
 
   try {
-    return await callAiProvider(options);
+    const result = await callAiProvider(options);
+    // The unit buys a usable answer, not a round-trip. A caller whose answer is
+    // refused — a draft naming the wrong price, a post too long for Instagram,
+    // JSON that will not parse — raises from here, and the refund happens in the
+    // same period the charge was taken from. Guarding outside this function
+    // cannot do that: the period key is only known here.
+    guard?.(result);
+    return result;
   } catch (error) {
     await releaseSubscriptionUsage(
       workspaceId,

@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   buildProductPublicationMatrix,
+  describeInFlightPublications,
+  inFlightPublicationPairs,
   composeProductPostBody,
   isProductPublicationActionRequired,
   isVerifiedActiveProduct,
@@ -120,8 +122,122 @@ test("marks known content/account blockers for user action", () => {
   assert.equal(isProductPublicationActionRequired("META_HTTP_429"), false);
 });
 
+test("a post text the merchant must fix is an action, not a retry", () => {
+  // The queue marks these action_required: retrying the same text produces the
+  // same refusal, and a retry that burns attempts hides the real message.
+  assert.equal(isProductPublicationActionRequired("PRODUCT_POST_TEXT_TOO_LONG"), true);
+  assert.equal(isProductPublicationActionRequired("PRODUCT_POST_TEXT_PRICE_MISMATCH"), true);
+  assert.equal(isProductPublicationActionRequired("PRODUCT_POST_TEXT_REQUIRED"), true);
+  assert.equal(
+    isProductPublicationActionRequired("PRODUCT_POST_TEXT_AVAILABILITY_MISMATCH"),
+    true,
+  );
+  assert.equal(isProductPublicationActionRequired("PRODUCT_POST_TEXT_TOO_LONG_X"), false);
+  assert.equal(isProductPublicationActionRequired("META_HTTP_500"), false);
+});
+
 test("incomplete product fields are a merchant action, not a retry", () => {
   assert.equal(isProductPublicationActionRequired("PRODUCT_FIELDS_INCOMPLETE"), true);
   assert.equal(isProductPublicationActionRequired("PRODUCT_POST_CONTENT_REQUIRED"), false);
   assert.equal(isProductPublicationActionRequired("PRODUCT_FIELDS_INCOMPLETE_X"), false);
+});
+
+test("an in-flight pair is recognised without trusting the caller's request key", () => {
+  const matrix = buildProductPublicationMatrix(
+    ["product-1", "product-2"],
+    [
+      { channel: "facebook", accountId: "page-1" },
+      { channel: "instagram", accountId: "instagram-1" },
+    ],
+  );
+
+  assert.deepEqual(
+    inFlightPublicationPairs(matrix, [
+      { productId: "product-1", channel: "facebook", accountId: "page-1", status: "queued" },
+      { productId: "product-2", channel: "facebook", accountId: "page-1", status: "processing" },
+      // Same product, a different page: that is different work.
+      { productId: "product-2", channel: "facebook", accountId: "page-2", status: "processing" },
+      // Already finished: a new post is a new request, not a duplicate.
+      { productId: "product-1", channel: "instagram", accountId: "instagram-1", status: "published" },
+      { productId: "product-1", channel: "instagram", accountId: "instagram-1", status: "failed" },
+      { productId: "product-1", channel: "instagram", accountId: "instagram-1", status: "action_required" },
+    ]),
+    [
+      { productId: "product-1", channel: "facebook", accountId: "page-1" },
+      { productId: "product-2", channel: "facebook", accountId: "page-1" },
+    ],
+  );
+});
+
+test("nothing is in flight when the queue holds no live job", () => {
+  const matrix = buildProductPublicationMatrix(
+    ["product-1"],
+    [{ channel: "instagram", accountId: "instagram-1" }],
+  );
+
+  assert.deepEqual(inFlightPublicationPairs(matrix, []), []);
+  assert.deepEqual(
+    inFlightPublicationPairs(matrix, [
+      { productId: "product-1", channel: "instagram", accountId: "instagram-1", status: "published" },
+    ]),
+    [],
+  );
+});
+
+test("a name that is only a prefix of a longer word does not swallow the title", () => {
+  // «رف» opening «رفوف الحمّام» shares letters, not words. Dropping the title
+  // line there would publish a post with no product name at all.
+  assert.equal(
+    composeProductPostBody({
+      name: "رف",
+      description: "رفوف الحمّام ثلاثة طوابق",
+      price: null,
+      currency: null,
+      availability: "in_stock",
+    }),
+    "رف\nرفوف الحمّام ثلاثة طوابق\nمتوفر",
+  );
+  assert.equal(
+    composeProductPostBody({
+      name: "رف",
+      description: "رف الحمّام ثلاثة طوابق",
+      price: null,
+      currency: null,
+      availability: "unknown",
+    }),
+    "رف الحمّام ثلاثة طوابق",
+  );
+});
+
+test("the in-flight refusal names the products and channels to wait for", () => {
+  const names = new Map([
+    ["product-1", "رف الحمّام"],
+    ["product-2", "منظم الأدراج"],
+  ]);
+  // One product on two channels is one clause; the order channels are first seen
+  // in decides the order they are listed.
+  assert.equal(
+    describeInFlightPublications(
+      [
+        { productId: "product-1", channel: "instagram" },
+        { productId: "product-1", channel: "facebook" },
+        { productId: "product-2", channel: "facebook" },
+      ],
+      names,
+    ),
+    "«رف الحمّام» على إنستغرام وفيسبوك، و«منظم الأدراج» على فيسبوك",
+  );
+  // A repeated pair never repeats a word.
+  assert.equal(
+    describeInFlightPublications(
+      [{ productId: "product-1", channel: "facebook" }, { productId: "product-1", channel: "facebook" }],
+      names,
+    ),
+    "«رف الحمّام» على فيسبوك",
+  );
+  // A product the caller did not name still reads as a sentence.
+  assert.equal(
+    describeInFlightPublications([{ productId: "gone", channel: "instagram" }], names),
+    "«منتج» على إنستغرام",
+  );
 });

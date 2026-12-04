@@ -108,6 +108,29 @@ const errorDefinitions: Record<string, ErrorDefinition> = {
     messageKey: "ai.provider_error",
   },
 
+  // The product's post text is missing, too long for the channel, or names a
+  // price the product no longer has: the merchant fixes it, no retry will.
+  PRODUCT_POST_TEXT_REQUIRED: {
+    class: "user_action",
+    httpStatus: 409,
+    messageKey: "product.post_text_required",
+  },
+  PRODUCT_POST_TEXT_TOO_LONG: {
+    class: "user_action",
+    httpStatus: 409,
+    messageKey: "product.post_text_too_long",
+  },
+  PRODUCT_POST_TEXT_PRICE_MISMATCH: {
+    class: "user_action",
+    httpStatus: 409,
+    messageKey: "product.post_text_price_mismatch",
+  },
+  PRODUCT_POST_TEXT_AVAILABILITY_MISMATCH: {
+    class: "user_action",
+    httpStatus: 409,
+    messageKey: "product.post_text_availability_mismatch",
+  },
+
   // A request may have reached the outside world; never retried automatically.
   META_SEND_RESULT_UNKNOWN: {
     class: "unknown_outcome",

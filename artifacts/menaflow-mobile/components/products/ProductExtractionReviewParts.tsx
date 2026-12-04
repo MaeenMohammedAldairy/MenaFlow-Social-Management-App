@@ -32,6 +32,7 @@ import {
 } from "@/hooks/use-product-editor-workflow";
 import {
   extractedProductDifferences,
+  productAvailabilityLabel,
   productComparisonLabel,
   productComparisonValue,
 } from "@/lib/product-comparison";
@@ -57,9 +58,9 @@ export type ExtractionQuickAnswers = {
 const AVAILABILITY_CHOICES: ReadonlyArray<
   readonly [ExtractionQuickAnswers["availability"], string]
 > = [
-  ["in_stock", "متوفر"],
-  ["out_of_stock", "غير متوفر"],
-  ["preorder", "طلب مسبق"],
+  ["in_stock", productAvailabilityLabel("in_stock")],
+  ["out_of_stock", productAvailabilityLabel("out_of_stock")],
+  ["preorder", productAvailabilityLabel("preorder")],
 ];
 
 /** One Arabic label for a status wherever it appears in the review flow. */
@@ -234,14 +235,8 @@ export function editorDraftDiff(
 
 function formatProposalFieldValue(field: keyof ProductDraft, value: unknown): string {
   if (field === "availability") {
-    return (
-      {
-        unknown: "غير محدد",
-        in_stock: "متوفر",
-        out_of_stock: "غير متوفر",
-        preorder: "طلب مسبق",
-      }[String(value)] ?? formatProposalValue(value)
-    );
+    const label = productAvailabilityLabel(value, "");
+    return label || formatProposalValue(value);
   }
   if (field === "status") {
     return (

@@ -10,7 +10,7 @@ import {
 
 import { productMediaInfo } from "../lib/product-utils.ts";
 import { formatProductPrice } from "../lib/product-price-format.ts";
-import { composeProductPostBody } from "../lib/product-publishing-logic.ts";
+import { productPostText } from "../lib/product-post-text.ts";
 import {
   missingProductFieldMessages,
   missingProductFields,
@@ -166,12 +166,6 @@ export async function catalogProductResponse(
      * publish dialog and the share action show this instead of composing their
      * own, so what the merchant previews is what gets published.
      */
-    publicationText: composeProductPostBody({
-      name: product.name,
-      description: product.description,
-      price: product.price,
-      currency: product.currency,
-      availability: product.availability,
-    }),
+    publicationText: productPostText(product),
   };
 }

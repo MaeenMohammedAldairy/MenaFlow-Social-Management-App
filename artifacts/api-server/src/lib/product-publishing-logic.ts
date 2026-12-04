@@ -45,6 +45,81 @@ export function buildProductPublicationMatrix(
   );
 }
 
+/**
+ * What one publication job occupies: this product, on this channel, on this
+ * account.
+ *
+ * `requestKey` dedupes a retried *request* — one phone tapping twice. It cannot
+ * dedupe the *work*, because it lives in the app's memory: a restart, a second
+ * device, or a merchant who tapped «نشر» again produce a new key for the same
+ * product, and the queue happily published it twice. This key is derived from
+ * the job itself, so the server can see the collision without trusting the
+ * caller.
+ */
+export function publicationPairKey(item: {
+  productId: string;
+  channel: string;
+  accountId: string;
+}): string {
+  return [item.productId, item.channel, item.accountId].join("\u0000");
+}
+
+/**
+ * The requested pairs that already have a job in flight. An empty answer means
+ * nothing is running and the whole request can be queued.
+ */
+export function inFlightPublicationPairs(
+  matrix: ReadonlyArray<{
+    productId: string;
+    channel: string;
+    accountId: string;
+  }>,
+  jobs: ReadonlyArray<{
+    productId: string;
+    channel: string;
+    accountId: string;
+    status: string;
+  }>,
+): Array<{ productId: string; channel: string; accountId: string }> {
+  const inFlight = new Set(
+    jobs
+      .filter((job) => job.status === "queued" || job.status === "processing")
+      .map(publicationPairKey),
+  );
+  return matrix
+    .filter((item) => inFlight.has(publicationPairKey(item)))
+    .map(({ productId, channel, accountId }) => ({
+      productId,
+      channel,
+      accountId,
+    }));
+}
+
+/**
+ * Which products, and on which channels, are already being published.
+ *
+ * The route refuses the whole request when any pair is in flight, so the answer
+ * has to say what to wait for: «هذا المنتج قيد النشر» about a batch of nine tells
+ * the merchant nothing. One product on two channels is one clause, not two.
+ */
+export function describeInFlightPublications(
+  pairs: ReadonlyArray<{ productId: string; channel: string }>,
+  productNames: ReadonlyMap<string, string>,
+): string {
+  const byProduct = new Map<string, Set<string>>();
+  for (const pair of pairs) {
+    const channels = byProduct.get(pair.productId) ?? new Set<string>();
+    channels.add(pair.channel === "instagram" ? "إنستغرام" : "فيسبوك");
+    byProduct.set(pair.productId, channels);
+  }
+  return [...byProduct.entries()]
+    .map(([productId, channels]) => {
+      const name = productNames.get(productId) ?? "منتج";
+      return `«${name}» على ${[...channels].join(" و")}`;
+    })
+    .join("، و");
+}
+
 function foldedWithoutSpacing(value: string): string {
   return foldArabicLetters(
     stripArabicDiacritics(
@@ -56,7 +131,16 @@ function foldedWithoutSpacing(value: string): string {
 /** True when the description's first line already opens with the product name. */
 function opensWithName(line: string, name: string): boolean {
   const right = foldedWithoutSpacing(name);
-  return Boolean(right) && foldedWithoutSpacing(line).startsWith(right);
+  if (!right || !foldedWithoutSpacing(line).startsWith(right)) return false;
+  // The name is a word: «رف» opening «رفوف الحمّام» shares letters, not the
+  // title, and dropping the title there would publish a post with no name. The
+  // boundary is checked on the raw line because folding removes the spaces that
+  // separate a name from the sentence that continues it.
+  const rawName = name.trim();
+  const rawLine = line.trimStart();
+  if (!rawName || !rawLine.startsWith(rawName)) return true;
+  const rest = rawLine.slice(rawName.length);
+  return rest === "" || !/[\p{L}\p{N}]/u.test(rest[0]!);
 }
 
 /**
@@ -120,7 +204,7 @@ export function composeProductPostBody(product: {
 }
 
 export function isProductPublicationActionRequired(reason: string): boolean {
-  return /^(?:INSTAGRAM_(?:MEDIA_REQUIRED|CAROUSEL_REQUIRES_2_TO_10_ITEMS|MEDIA_TYPE_UNSUPPORTED|IMAGE_JPEG_REQUIRED|VIDEO_MP4_REQUIRED)|FACEBOOK_NO_SUPPORTED_MEDIA|WHATSAPP_POST_MEDIA_UNAVAILABLE|PRODUCT_(?:NOT_AVAILABLE|FIELDS_INCOMPLETE|POST_SOURCE_UNAVAILABLE|MEDIA_UNAVAILABLE|EXTERNAL_MEDIA_NOT_SUPPORTED)|META_ACCOUNT_NOT_CONNECTED|PUBLISH_RESULT_UNCERTAIN)$/.test(
+  return /^(?:INSTAGRAM_(?:MEDIA_REQUIRED|CAROUSEL_REQUIRES_2_TO_10_ITEMS|MEDIA_TYPE_UNSUPPORTED|IMAGE_JPEG_REQUIRED|VIDEO_MP4_REQUIRED)|FACEBOOK_NO_SUPPORTED_MEDIA|WHATSAPP_POST_MEDIA_UNAVAILABLE|PRODUCT_(?:NOT_AVAILABLE|FIELDS_INCOMPLETE|POST_SOURCE_UNAVAILABLE|MEDIA_UNAVAILABLE|EXTERNAL_MEDIA_NOT_SUPPORTED|POST_TEXT_(?:REQUIRED|TOO_LONG|PRICE_MISMATCH|AVAILABILITY_MISMATCH))|META_ACCOUNT_NOT_CONNECTED|PUBLISH_RESULT_UNCERTAIN)$/.test(
     reason,
   );
 }

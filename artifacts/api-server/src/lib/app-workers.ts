@@ -125,6 +125,19 @@ const workers: WorkerDefinition[] = [
     errorMessage: "Stale post publish recovery poll failed",
   },
   {
+    // Publication sits with the other publish queues, not with the retention
+    // jobs. `runWorkerPass` defers every worker a pass runs out of budget
+    // before reaching, so a queue a merchant is waiting on must not be behind
+    // hourly cleanup — a full page of approved posts used to defer this one for
+    // whole passes at a time.
+    name: "product-publication",
+    intervalMs: 3_000,
+    enabled: () => process.env.PRODUCT_PUBLICATION_WORKER_ENABLED !== "false",
+    run: processProductPublicationQueue,
+    disabledMessage: "Product publication worker disabled",
+    errorMessage: "Product publication queue poll failed",
+  },
+  {
     // Requests past the 30-day grace period are erased (§3.4). Hourly polling
     // is plenty for a grace measured in weeks, and keeps a merchant's data
     // recoverable by support for the whole grace window.
@@ -247,14 +260,6 @@ const workers: WorkerDefinition[] = [
     run: autoQueueWhatsAppProductExtractions,
     disabledMessage: "WhatsApp product auto-queue worker disabled",
     errorMessage: "WhatsApp product auto-queue pass failed",
-  },
-  {
-    name: "product-publication",
-    intervalMs: 3_000,
-    enabled: () => process.env.PRODUCT_PUBLICATION_WORKER_ENABLED !== "false",
-    run: processProductPublicationQueue,
-    disabledMessage: "Product publication worker disabled",
-    errorMessage: "Product publication queue poll failed",
   },
   {
     name: "media-download",
