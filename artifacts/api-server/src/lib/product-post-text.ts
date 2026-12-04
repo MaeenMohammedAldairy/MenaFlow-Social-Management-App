@@ -44,9 +44,13 @@ const AVAILABILITY_LABELS: Record<string, string> = {
  * promise that the product is in stock.
  */
 function statesAvailability(text: string, availability: string): boolean {
-  if (availability === "in_stock") return /(?<!غير\s)متوفر/.test(text);
-  if (availability === "out_of_stock") return /غير\s+متوفر/.test(text);
-  if (availability === "preorder") return /(طلب|الطلب)\s+مسبق/.test(text);
+  // Whitespace is normalised first because the lookbehind below is fixed-width:
+  // «غير  متوفر» with two spaces (or a line break) slipped past it and read as a
+  // promise that the product is in stock.
+  const normalised = text.replace(/\s+/g, " ");
+  if (availability === "in_stock") return /(?<!غير )متوفر/.test(normalised);
+  if (availability === "out_of_stock") return /غير متوفر/.test(normalised);
+  if (availability === "preorder") return /(طلب|الطلب) مسبق/.test(normalised);
   return false;
 }
 
@@ -58,6 +62,17 @@ function statesAvailability(text: string, availability: string): boolean {
 export function productPostText(product: ProductPostTextFields): string {
   const approved = product.postText?.trim();
   return approved ? approved : composeProductPostBody(product);
+}
+
+/**
+ * Every availability the text actually states. A post that promises «متوفر»
+ * for a product that sold out contradicts the row it came from, and patching a
+ * second label next to it would publish both promises at once.
+ */
+function statedAvailabilities(text: string): string[] {
+  return Object.keys(AVAILABILITY_LABELS).filter((availability) =>
+    statesAvailability(text, availability),
+  );
 }
 
 function statesCurrentPrice(text: string, price: string | null): boolean {
@@ -100,7 +115,8 @@ export function finalizeProductPostText(
 export type ProductPostTextProblem =
   | "PRODUCT_POST_TEXT_REQUIRED"
   | "PRODUCT_POST_TEXT_TOO_LONG"
-  | "PRODUCT_POST_TEXT_PRICE_MISMATCH";
+  | "PRODUCT_POST_TEXT_PRICE_MISMATCH"
+  | "PRODUCT_POST_TEXT_AVAILABILITY_MISMATCH";
 
 export type ProductPostTextVerdict =
   | { ok: true; text: string }
@@ -144,6 +160,23 @@ export function validateProductPostText(input: {
       code: "PRODUCT_POST_TEXT_PRICE_MISMATCH",
       message: `النص يذكر سعراً لا يطابق سعر المنتج (${priceLabel}). صحّح السعر أو أعد توليد النص.`,
     };
+  }
+
+  // Availability is a fact like the price, and the criterion is the same: it is
+  // verified as written before the text is stored and before it is published. A
+  // draft that says the opposite of the row is refused rather than published
+  // with two contradictory claims in it.
+  if (AVAILABILITY_LABELS[input.product.availability]) {
+    const contradicted = statedAvailabilities(text).filter(
+      (availability) => availability !== input.product.availability,
+    );
+    if (contradicted.length > 0) {
+      return {
+        ok: false,
+        code: "PRODUCT_POST_TEXT_AVAILABILITY_MISMATCH",
+        message: `النص يذكر توفراً لا يطابق حالة المنتج «${AVAILABILITY_LABELS[input.product.availability]}». صحّح النص أو أعد توليده.`,
+      };
+    }
   }
 
   return { ok: true, text };

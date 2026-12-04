@@ -128,3 +128,72 @@ test("a text advertising another price is refused before it is published", () =>
     true,
   );
 });
+
+test("a text that contradicts the product's availability is refused", () => {
+  // The draft says the shelf is gone while the row says it is in stock. Patching
+  // «متوفر» next to «غير متوفر» would publish both claims at once, so the text
+  // is refused and the merchant regenerates it.
+  const soldOutClaim = validateProductPostText({
+    text: "غير متوفر حالياً، اطلبه لاحقاً",
+    product: shelf,
+    channels: ["facebook"],
+  });
+  assert.equal(soldOutClaim.ok, false);
+  assert.equal(soldOutClaim.code, "PRODUCT_POST_TEXT_AVAILABILITY_MISMATCH");
+
+  // And the reverse: promising stock for a product that ran out.
+  const stockPromise = validateProductPostText({
+    text: "متوفر الآن، اطلبه اليوم",
+    product: { ...shelf, availability: "out_of_stock" },
+    channels: ["facebook"],
+  });
+  assert.equal(stockPromise.ok, false);
+  assert.equal(stockPromise.code, "PRODUCT_POST_TEXT_AVAILABILITY_MISMATCH");
+});
+
+test("the right availability, or none at all, passes", () => {
+  const out = { ...shelf, availability: "out_of_stock" };
+  assert.equal(
+    validateProductPostText({ text: "غير متوفر حالياً", product: out, channels: ["facebook"] }).ok,
+    true,
+  );
+  assert.equal(
+    validateProductPostText({
+      text: "متاح للطلب المسبق",
+      product: { ...shelf, availability: "preorder" },
+      channels: ["facebook"],
+    }).ok,
+    true,
+  );
+  // Silence about availability is not a contradiction: a teaser post may say
+  // nothing about stock, and the composer adds the line when it publishes one.
+  assert.equal(
+    validateProductPostText({ text: "رف أنيق لحمّامك", product: out, channels: ["facebook"] }).ok,
+    true,
+  );
+  // An unknown availability contradicts nothing.
+  assert.equal(
+    validateProductPostText({
+      text: "غير متوفر حالياً",
+      product: { ...shelf, availability: "unknown" },
+      channels: ["facebook"],
+    }).ok,
+    true,
+  );
+});
+
+test("spacing does not decide whether a text contradicts the stock state", () => {
+  const out = { ...shelf, availability: "out_of_stock" };
+  for (const text of ["غير متوفر", "غير  متوفر", "غير\nمتوفر"]) {
+    assert.equal(
+      validateProductPostText({ text, product: out, channels: ["facebook"] }).ok,
+      true,
+      text,
+    );
+    assert.equal(
+      validateProductPostText({ text, product: shelf, channels: ["facebook"] }).code,
+      "PRODUCT_POST_TEXT_AVAILABILITY_MISMATCH",
+      text,
+    );
+  }
+});

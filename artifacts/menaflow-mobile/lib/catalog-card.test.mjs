@@ -14,4 +14,3 @@ test("incomplete drafts expose their first field and at most two short labels", 
 test("complete products have no completion target and unknown fields are ignored", () => {
   assert.deepEqual(catalogCardCompletion(["unknown", "constructor"]), { firstField: null, labels: [], remaining: 0 });
 });
-

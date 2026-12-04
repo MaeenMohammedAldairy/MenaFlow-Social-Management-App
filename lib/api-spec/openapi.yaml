@@ -1310,7 +1310,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
         "409":
-          description: The text is too long or contradicts the product's price
+          description: >-
+            The text is too long for Instagram, or states a price or an
+            availability the product does not have.
           content:
             application/json:
               schema:
@@ -7936,7 +7938,6 @@ components:
           type: string
           format: date-time
     PublishCatalogProductsInput:
-
       type: object
       properties:
         requestKey:

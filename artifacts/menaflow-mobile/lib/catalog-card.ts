@@ -22,4 +22,3 @@ export function catalogCardCompletion(fields: readonly string[] = []) {
     remaining: Math.max(0, known.length - 2),
   };
 }
-

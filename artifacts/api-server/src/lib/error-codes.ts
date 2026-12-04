@@ -125,6 +125,11 @@ const errorDefinitions: Record<string, ErrorDefinition> = {
     httpStatus: 409,
     messageKey: "product.post_text_price_mismatch",
   },
+  PRODUCT_POST_TEXT_AVAILABILITY_MISMATCH: {
+    class: "user_action",
+    httpStatus: 409,
+    messageKey: "product.post_text_availability_mismatch",
+  },
 
   // A request may have reached the outside world; never retried automatically.
   META_SEND_RESULT_UNKNOWN: {

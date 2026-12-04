@@ -127,6 +127,10 @@ test("a post text the merchant must fix is an action, not a retry", () => {
   assert.equal(isProductPublicationActionRequired("PRODUCT_POST_TEXT_TOO_LONG"), true);
   assert.equal(isProductPublicationActionRequired("PRODUCT_POST_TEXT_PRICE_MISMATCH"), true);
   assert.equal(isProductPublicationActionRequired("PRODUCT_POST_TEXT_REQUIRED"), true);
+  assert.equal(
+    isProductPublicationActionRequired("PRODUCT_POST_TEXT_AVAILABILITY_MISMATCH"),
+    true,
+  );
   assert.equal(isProductPublicationActionRequired("PRODUCT_POST_TEXT_TOO_LONG_X"), false);
   assert.equal(isProductPublicationActionRequired("META_HTTP_500"), false);
 });
