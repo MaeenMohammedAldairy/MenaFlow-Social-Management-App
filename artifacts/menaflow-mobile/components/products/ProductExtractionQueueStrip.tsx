@@ -127,7 +127,7 @@ export function ProductExtractionQueueStrip({
             </Text>
           ))
         : null}
-      {expanded && needsSourceAction ? (
+      {needsSourceAction ? (
         <ActionButton
           label="متابعة الرسائل في مصادر البيانات"
           icon="arrow-right"

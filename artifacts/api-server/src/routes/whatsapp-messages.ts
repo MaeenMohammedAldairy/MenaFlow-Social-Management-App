@@ -735,6 +735,8 @@ router.get(
               groupId: menaWhatsAppMessages.groupId,
               mediaGroupId: menaWhatsAppMessages.mediaGroupId,
               mediaGroupSource: menaWhatsAppMessages.mediaGroupSource,
+              textBody: menaWhatsAppMessages.textBody,
+              caption: menaWhatsAppMessages.caption,
             })
             .from(menaWhatsAppMessages)
             .where(and(
@@ -747,9 +749,13 @@ router.get(
       const albumIdsByBundleId = new Map<string, Set<string>>();
       const rawBundleAlbumIds = new Set<string>();
       const bundleIdsByMediaMessageId = new Map<string, Set<string>>();
+      const bundleIdsWithText = new Set<string>();
       for (const member of bundleMembers) {
         const bundle = bundlesByMessage.get(member.id);
         if (!bundle) continue;
+        if (member.textBody?.trim() || member.caption?.trim()) {
+          bundleIdsWithText.add(bundle.id);
+        }
         const memberBundleIds =
           bundleIdsByMediaMessageId.get(member.id) ?? new Set<string>();
         memberBundleIds.add(bundle.id);
@@ -1296,9 +1302,86 @@ router.get(
             rightMessageId: row.rightMessageId,
             decision: row.decision,
           }));
+        const existingGroupMessageIds = new Set(
+          groupMessages.map((message) => message.id),
+        );
+        const groupTimestamps = groupMessages
+          .map((message) =>
+            Date.parse(message.messageTimestamp ?? message.createdAt),
+          )
+          .filter((value) => Number.isFinite(value));
+        const visionWindowStart = groupTimestamps.length > 0
+          ? new Date(Math.min(...groupTimestamps) - 24 * 60 * 60_000)
+          : null;
+        const visionWindowEnd = groupTimestamps.length > 0
+          ? new Date(Math.max(...groupTimestamps) + 24 * 60 * 60_000)
+          : null;
+        const hasGroupImages = groupMessages.some(
+          (message) => (message.storedMediaCount ?? 0) > 0,
+        );
+        const extraVisionTextRows =
+          hasGroupImages && visionWindowStart && visionWindowEnd
+            ? await db
+                .select({
+                  id: menaWhatsAppMessages.id,
+                  workspaceId: menaWhatsAppMessages.workspaceId,
+                  instanceName: menaWhatsAppMessages.instanceName,
+                  groupId: menaWhatsAppMessages.groupId,
+                  groupJid: menaWhatsAppMessages.groupJid,
+                  remoteMessageId: menaWhatsAppMessages.remoteMessageId,
+                  senderId: menaWhatsAppMessages.senderId,
+                  textBody: menaWhatsAppMessages.textBody,
+                  caption: menaWhatsAppMessages.caption,
+                  mediaAvailable: menaWhatsAppMessages.mediaAvailable,
+                  mediaGroupId: menaWhatsAppMessages.mediaGroupId,
+                  mediaGroupSource: menaWhatsAppMessages.mediaGroupSource,
+                  messageTimestamp: menaWhatsAppMessages.messageTimestamp,
+                  createdAt: menaWhatsAppMessages.createdAt,
+                  replyToRemoteId: menaWhatsAppMessages.replyToRemoteId,
+                })
+                .from(menaWhatsAppMessages)
+                .where(and(
+                  eq(menaWhatsAppMessages.workspaceId, workspaceId),
+                  eq(menaWhatsAppMessages.instanceName, connection.instanceName),
+                  eq(menaWhatsAppMessages.groupId, suggestionGroupId),
+                  eq(menaWhatsAppMessages.messageStatus, "received"),
+                  eq(menaWhatsAppMessages.mediaAvailable, false),
+                  gte(effectiveTimestamp, visionWindowStart),
+                  lte(effectiveTimestamp, visionWindowEnd),
+                ))
+                .orderBy(desc(effectiveTimestamp), desc(menaWhatsAppMessages.id))
+                .limit(240)
+            : [];
+        const extraVisionTexts: WhatsAppSuggestionMessage[] = extraVisionTextRows
+          .filter((row) =>
+            !existingGroupMessageIds.has(row.id) &&
+            Boolean(row.textBody?.trim() || row.caption?.trim()),
+          )
+          .map((row) => ({
+            id: row.id,
+            remoteMessageId: row.remoteMessageId,
+            senderId: row.senderId,
+            textBody: row.textBody,
+            caption: row.caption,
+            mediaAvailable: row.mediaAvailable,
+            mediaGroupId: row.mediaGroupId,
+            mediaGroupSource: row.mediaGroupSource,
+            messageTimestamp: row.messageTimestamp?.toISOString() ?? null,
+            createdAt: row.createdAt.toISOString(),
+            replyToRemoteId: row.replyToRemoteId,
+            mediaCount: 0,
+            storedMediaCount: 0,
+            pendingMediaCount: 0,
+            failedMediaCount: 0,
+            expiredMediaCount: 0,
+            workspaceId: row.workspaceId,
+            instanceName: row.instanceName,
+            groupId: row.groupId,
+            groupJid: row.groupJid,
+          }));
         const visionSuggestions = await loadWhatsAppVisionReviewSuggestions(
           { workspaceId, instanceName: connection.instanceName, groupId: suggestionGroupId },
-          groupMessages,
+          [...groupMessages, ...extraVisionTexts],
           groupEdges,
         );
         for (const visionSuggestion of visionSuggestions) {
@@ -1337,6 +1420,22 @@ router.get(
                 isConfirmedWhatsAppMediaGroupSource(message.mediaGroupSource),
               )
             : undefined;
+          const resolvedCandidateBundle = candidateBundle ??
+            (currentCandidateAlbumMessage
+              ? bundlesByMessage.get(currentCandidateAlbumMessage.id)
+              : undefined);
+          const isExplicitReplySuggestion =
+            suggestion.reason === WHATSAPP_BUNDLE_REASON.reply;
+          if (
+            !isExplicitReplySuggestion &&
+            resolvedCandidateBundle &&
+            resolvedCandidateBundle.id !== sourceBundle?.id &&
+            bundleIdsWithText.has(resolvedCandidateBundle.id)
+          ) {
+            // Candidate media already belongs to an accepted bundle that has its
+            // own product text; do not suggest merging a second offer onto it.
+            continue;
+          }
           const message = messagesById.get(messageId) ??
             messagesById.get(suggestion.candidateMessageId) ??
             currentCandidateAlbumMessage;

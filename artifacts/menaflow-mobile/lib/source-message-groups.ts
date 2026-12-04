@@ -540,6 +540,7 @@ export function groupWhatsAppMessages(
         acceptedContentAssociations.set(pair, association);
       }
     }
+    const seenDisplaySuggestionKeys = new Set<string>();
     const displayedSuggestions = [...suggestions.values()].flatMap((suggestion) => {
       const sourceIsDisplayed = groupMessageIds.has(suggestion.sourceMessageId);
       const candidateIsDisplayed = groupMessageIds.has(suggestion.candidateMessageId) ||
@@ -556,6 +557,13 @@ export function groupWhatsAppMessages(
       // of repeating the current card's own text or media as its "candidate".
       const previewSide: "source" | "candidate" =
         candidateIsDisplayed && !sourceIsDisplayed ? "source" : "candidate";
+      // When multiple photos inside the same card are matched to the same
+      // external source offer, render that external proposal once per card.
+      const dedupKey = previewSide === "source"
+        ? `source:${suggestion.sourceMessageId}`
+        : `candidate:${suggestion.candidateGroupKey}`;
+      if (seenDisplaySuggestionKeys.has(dedupKey)) return [];
+      seenDisplaySuggestionKeys.add(dedupKey);
       const candidateMedia =
         mediaByCandidateGroup.get(suggestion.candidateGroupKey) ?? [];
       return [{

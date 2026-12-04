@@ -2228,7 +2228,10 @@ export async function autoQueueWhatsAppProductExtractions(): Promise<number> {
     for (const workspaceId of plan.visit) {
       try {
         const result = await runWhatsAppAutoQueueWorkspace(workspaceId, {
-          link: autoAcceptWhatsAppAssociationsForWorkspace,
+          link: async (id) =>
+            autoAcceptWhatsAppAssociationsForWorkspace(id, {
+              skipVisionModelCalls: await hasActiveExtractionQuotaPause(id),
+            }),
           isQuotaPaused: hasActiveExtractionQuotaPause,
           queue: (id) => queueUnprocessedWhatsAppProductMessages(id, undefined, "automatic"),
         });

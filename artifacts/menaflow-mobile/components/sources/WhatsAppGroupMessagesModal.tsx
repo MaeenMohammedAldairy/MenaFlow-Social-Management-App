@@ -659,6 +659,8 @@ export function WhatsAppGroupMessagesModal({
             selectionMode,
             convertingMessageIds,
             associationDecisionPending,
+            loadingMore,
+            hasNextPage: Boolean(messagesData?.hasNextPage),
           }}
           keyExtractor={(messageGroup) => messageGroup.key}
           style={styles.scroll}
@@ -909,6 +911,9 @@ export function WhatsAppGroupMessagesModal({
                 associationDecisionPending={associationDecisionPending}
                 onAssociationDecision={onAssociationDecision}
                 onUndoAssociation={onUndoAssociation}
+                canLoadMorePreviews={Boolean(messagesData?.hasNextPage)}
+                loadingMorePreviews={loadingMore}
+                onLoadMorePreviews={onLoadMore}
               />
             );
           }}

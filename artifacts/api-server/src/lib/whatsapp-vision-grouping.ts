@@ -33,11 +33,12 @@
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import {
   db,
   menaWhatsAppImageFingerprints,
   menaWhatsAppMessageMedia,
+  menaWhatsAppMessages,
 } from "@workspace/db";
 
 import type { AiProviderOptions } from "./ai-provider.ts";
@@ -481,9 +482,15 @@ export async function runWhatsAppVisionGroupingForGroup(input: {
       }
     }
 
+    const hasPendingMedia = (message: WhatsAppSuggestionMessage) =>
+      (message.pendingMediaCount ?? 0) > 0 ||
+      (message.storedMediaCount !== undefined &&
+        message.mediaAvailable &&
+        message.storedMediaCount === 0 &&
+        (message.failedMediaCount ?? 0) === 0);
     const messageById = new Map(input.messages.map((message) => [message.id, message]));
     const texts: VisionMatchText[] = input.messages
-      .filter((message) => !hasStoredMedia(message) && messageText(message))
+      .filter((message) => !hasStoredMedia(message) && !hasPendingMedia(message) && messageText(message))
       .map((message) => ({
         id: message.id,
         text: messageText(message),
@@ -501,9 +508,87 @@ export async function runWhatsAppVisionGroupingForGroup(input: {
     });
     if (images.length === 0) return result;
 
+    let allDecisions = matchWhatsAppImagesToTexts(texts, images);
+    const orphanImageIds = new Set(
+      allDecisions
+        .filter((decision) => decision.decision === "orphan")
+        .map((decision) => decision.imageId),
+    );
+    if (orphanImageIds.size > 0) {
+      // Second-chance lookup for orphan images whose product ad sits outside
+      // the 60-message recency window (no extra AI model calls).
+      const olderRows = await db
+        .select()
+        .from(menaWhatsAppMessages)
+        .where(and(
+          eq(menaWhatsAppMessages.workspaceId, input.workspaceId),
+          eq(menaWhatsAppMessages.instanceName, input.instanceName),
+          eq(menaWhatsAppMessages.groupId, input.groupId),
+          eq(menaWhatsAppMessages.messageStatus, "received"),
+          eq(menaWhatsAppMessages.mediaAvailable, false),
+        ))
+        .orderBy(
+          desc(sql<Date>`coalesce(${menaWhatsAppMessages.messageTimestamp}, ${menaWhatsAppMessages.createdAt})`),
+          desc(menaWhatsAppMessages.createdAt),
+          desc(menaWhatsAppMessages.id),
+        )
+        .limit(240);
+      const olderTextMessages: WhatsAppSuggestionMessage[] = [];
+      for (const row of olderRows) {
+        if (messageById.has(row.id)) continue;
+        const text = row.textBody?.trim() || row.caption?.trim() || "";
+        if (!text) continue;
+        const msg: WhatsAppSuggestionMessage = {
+          id: row.id,
+          remoteMessageId: row.remoteMessageId,
+          senderId: row.senderId,
+          textBody: row.textBody,
+          caption: row.caption,
+          mediaAvailable: row.mediaAvailable,
+          mediaGroupId: row.mediaGroupId,
+          mediaGroupSource: row.mediaGroupSource,
+          messageTimestamp: row.messageTimestamp?.toISOString() ?? null,
+          createdAt: row.createdAt.toISOString(),
+          replyToRemoteId: row.replyToRemoteId,
+          mediaCount: 0,
+          storedMediaCount: 0,
+          pendingMediaCount: 0,
+          failedMediaCount: 0,
+          expiredMediaCount: 0,
+          workspaceId: row.workspaceId,
+          instanceName: row.instanceName,
+          groupId: row.groupId,
+          groupJid: row.groupJid ?? null,
+        };
+        olderTextMessages.push(msg);
+        messageById.set(msg.id, msg);
+      }
+      if (olderTextMessages.length > 0) {
+        const extendedTexts: VisionMatchText[] = [
+          ...texts,
+          ...olderTextMessages
+            .map((message) => ({
+              id: message.id,
+              text: messageText(message),
+              timestampMs: messageTimeMs(message),
+            }))
+            .filter((text) => Number.isFinite(text.timestampMs)),
+        ];
+        const orphanImages = images.filter((image) => orphanImageIds.has(image.id));
+        const retried = new Map(
+          matchWhatsAppImagesToTexts(extendedTexts, orphanImages).map((decision) => [
+            decision.imageId,
+            decision,
+          ]),
+        );
+        allDecisions = allDecisions.map((decision) => retried.get(decision.imageId) ?? decision);
+        texts.splice(0, texts.length, ...extendedTexts);
+      }
+    }
+
     const groups = groupVisionMatchDecisions(
-      matchWhatsAppImagesToTexts(texts, images),
-      input.messages,
+      allDecisions,
+      [...messageById.values()],
     );
     for (const group of groups) {
       result[group.decision.decision] += 1;
@@ -523,6 +608,34 @@ export async function runWhatsAppVisionGroupingForGroup(input: {
           return { leftMessageId, rightMessageId, decision };
         });
         const textIds = new Set(texts.map((text) => text.id));
+        const unknownAcceptedEdgeIds = [...new Set(
+          edges.flatMap((edge) =>
+            edge.decision === "accepted"
+              ? [edge.leftMessageId, edge.rightMessageId]
+              : [],
+          ),
+        )].filter((id) => !messageById.has(id) && !textIds.has(id));
+        if (unknownAcceptedEdgeIds.length > 0) {
+          const edgePeerRows = await db
+            .select({
+              id: menaWhatsAppMessages.id,
+              textBody: menaWhatsAppMessages.textBody,
+              caption: menaWhatsAppMessages.caption,
+              mediaAvailable: menaWhatsAppMessages.mediaAvailable,
+            })
+            .from(menaWhatsAppMessages)
+            .where(and(
+              eq(menaWhatsAppMessages.workspaceId, input.workspaceId),
+              eq(menaWhatsAppMessages.instanceName, input.instanceName),
+              eq(menaWhatsAppMessages.groupId, input.groupId),
+              inArray(menaWhatsAppMessages.id, unknownAcceptedEdgeIds),
+            ));
+          for (const peer of edgePeerRows) {
+            if (!peer.mediaAvailable || Boolean(peer.textBody?.trim() || peer.caption?.trim())) {
+              textIds.add(peer.id);
+            }
+          }
+        }
         for (const group of groups) {
           const textId = group.decision.textId;
           if (group.decision.decision !== "auto" || !textId) continue;

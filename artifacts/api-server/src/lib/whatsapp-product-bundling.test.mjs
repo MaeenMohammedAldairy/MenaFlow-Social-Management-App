@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  findWhatsAppAssociationSuggestions,
   findWhatsAppProductBundleSuggestions,
   selectAutoAcceptableProductBundleSuggestions,
   WHATSAPP_BUNDLE_REASON,
@@ -735,6 +736,85 @@ test("a function word shared by two different products does not join their texts
   const messages = [
     message({ id: "first", offset: 0, textBody: "خلاط كهربائي يساعد في المطبخ" }),
     message({ id: "second", offset: 60_000, textBody: "مكنسة كهربائية تساعد في التنظيف" }),
+  ];
+  assert.deepEqual(suggestionPairs(messages), []);
+});
+
+test("album-first-then-text auto-links unambiguously and ignores trivial emoji captions", () => {
+  const messages = [
+    message({
+      id: "alb-1",
+      offset: 0,
+      caption: "✨",
+      mediaAvailable: true,
+      mediaCount: 1,
+      mediaGroupId: "album-first",
+      mediaGroupSource: "protocol_association",
+    }),
+    message({
+      id: "alb-2",
+      offset: 1_000,
+      mediaAvailable: true,
+      mediaCount: 1,
+      mediaGroupId: "album-first",
+      mediaGroupSource: "protocol_association",
+    }),
+    message({
+      id: "ad-after",
+      offset: 30_000,
+      textBody: "جهاز بخار كهربائي لتنظيف المنزل السعر 19000 ريال",
+    }),
+  ];
+  const edges = acceptedEdges(messages);
+  assert.equal(edges.length, 1);
+  assert.equal(edges[0].sourceMessageId, "ad-after");
+  assert.equal(edges[0].candidateMessageId, "alb-1");
+  assert.equal(edges[0].reason, WHATSAPP_BUNDLE_REASON.unambiguousProductAlbum);
+});
+
+test("longer Arabic greeting phrases do not open a product anchor run", () => {
+  const messages = [
+    message({ id: "greet", offset: 0, textBody: "السلام عليكم ورحمة الله وبركاته يا شباب" }),
+    message({ id: "photo", offset: 15_000, mediaAvailable: true, mediaCount: 1 }),
+  ];
+  assert.deepEqual(suggestionPairs(messages), []);
+});
+
+test("a captioned pending attachment does not act as a text-only anchor", () => {
+  const messages = [
+    message({
+      id: "pending-ad",
+      offset: 0,
+      caption: "طقم أواني تيفال 12 قطعة بسعر 25000 ريال",
+      mediaAvailable: true,
+      mediaCount: 1,
+      storedMediaCount: 0,
+      pendingMediaCount: 1,
+    }),
+    message({
+      id: "other-photo",
+      offset: 10_000,
+      mediaAvailable: true,
+      mediaCount: 1,
+      storedMediaCount: 1,
+    }),
+  ];
+  const reviewOnly = findWhatsAppAssociationSuggestions(messages);
+  assert.equal(reviewOnly.size, 0);
+});
+
+test("generic English spec words like PRO and shared price digits do not equate unrelated products", () => {
+  const messages = [
+    message({
+      id: "massager",
+      offset: 0,
+      textBody: "جهاز مساج Relax & Spin Tone Pro Cellulite Massager بسعر 17000 ريال",
+    }),
+    message({
+      id: "curler",
+      offset: 20_000,
+      textBody: "عرض العناية بالجمال ماكينة SONAX PRO بسعر 17000 ريال",
+    }),
   ];
   assert.deepEqual(suggestionPairs(messages), []);
 });

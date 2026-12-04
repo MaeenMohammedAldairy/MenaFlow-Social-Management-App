@@ -426,12 +426,31 @@ export async function autoAcceptWhatsAppSuggestions(input: {
       suggestion.sourceMessageId,
       edges,
     );
-    const candidateComponent = connectedWhatsAppMessageIds(
-      suggestion.candidateMessageId,
-      edges,
-    );
+    const candidateAlbumMembers =
+      candidateMessage?.mediaGroupId &&
+      isConfirmedWhatsAppMediaGroupSource(candidateMessage.mediaGroupSource)
+        ? input.messages
+            .filter((item) =>
+              item.mediaGroupId === candidateMessage.mediaGroupId &&
+              isConfirmedWhatsAppMediaGroupSource(item.mediaGroupSource),
+            )
+            .map((item) => item.id)
+        : [suggestion.candidateMessageId];
+    const candidateComponentSet = new Set<string>();
+    for (const memberId of candidateAlbumMembers) {
+      for (const connectedId of connectedWhatsAppMessageIds(memberId, edges)) {
+        candidateComponentSet.add(connectedId);
+      }
+    }
+    const candidateComponent = [...candidateComponentSet];
     const sourceSet = new Set(sourceComponent);
     if (candidateComponent.some((id) => sourceSet.has(id))) continue;
+    // Never auto-accept an unambiguous album link onto an album/photo that is
+    // already attached to an existing accepted bundle (could be a different ad).
+    if (suggestion.reason === "WHATSAPP_UNAMBIGUOUS_PRODUCT_ALBUM") {
+      const albumMemberSet = new Set(candidateAlbumMembers);
+      if (candidateComponent.some((id) => !albumMemberSet.has(id))) continue;
+    }
     // A merchant's earlier "reject" is a decision, not an absent suggestion.
     if ([...sourceSet].some((id) =>
       candidateComponent.some((candidateId) =>

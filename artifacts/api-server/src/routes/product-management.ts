@@ -127,6 +127,7 @@ function parseImportedMetaPost(
 router.post(
   "/social/products/extract-scanned-post",
   requireWorkspace,
+  requireProductWriter,
   async (req, res) => {
     if (!requireOwnerId(req, res)) return;
     const text = metaString(req.body?.text)?.trim() ?? "";

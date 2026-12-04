@@ -69,6 +69,16 @@ function hasMessageMedia(message: WhatsAppSuggestionMessage): boolean {
   return message.mediaAvailable || message.mediaCount > 0;
 }
 
+function hasPendingMedia(message: WhatsAppSuggestionMessage): boolean {
+  if ((message.pendingMediaCount ?? 0) > 0) return true;
+  if (message.storedMediaCount !== undefined) {
+    return message.mediaAvailable &&
+      message.storedMediaCount === 0 &&
+      (message.failedMediaCount ?? 0) === 0;
+  }
+  return false;
+}
+
 function messageText(message: WhatsAppSuggestionMessage): string | null {
   const body = message.textBody?.trim();
   if (body) return body;
@@ -123,6 +133,7 @@ export function findWhatsAppAssociationSuggestions(
     const sourceText = messageText(textMessage);
     if (
       hasMessageMedia(textMessage) ||
+      hasPendingMedia(textMessage) ||
       !textMessage.senderId ||
       !sourceText
     ) {
@@ -234,18 +245,31 @@ const GREETING_PHRASES = new Set([
   "اهلا", "اهلين", "اهلا وسهلا", "اهلا بكم", "مرحبا", "مرحبا بكم",
   "يا هلا", "يا مرحبا", "هلا", "هلا بك", "هلا والله", "حياك الله", "حياكم الله",
   "صباح", "صباح الخير", "صباح النور", "مساء", "مساء الخير", "مساء النور",
+  "جمعه مباركه", "كل عام وانتم بخير", "تقبل الله", "عيدكم مبارك",
   "كيف الحال", "كيفك", "كيف حالك", "كيف امورك", "شكرا", "شكرا لك",
-  "يعطيك العافيه", "الله يعافيك",
+  "يعطيك العافيه", "يعطيكم العافيه", "الله يعافيك", "جزاك الله خير", "جزاكم الله خير",
+  "بالتوفيق", "موفقين", "تم", "ابشر", "ان شاء الله",
   "hi", "hi there", "hello", "hello there", "hey", "hey there",
   "good morning", "good afternoon", "good evening", "how are you",
   "thanks", "thank you", "ok", "okay",
 ]);
 
+const GREETING_PREFIX_RE = /^(?:السلام عليكم|وعليكم السلام|صباح الخير|صباح النور|صباحكم|مساء الخير|مساء النور|مساكم|اهلا وسهلا|مرحبا بكم|حياكم الله|يعطيك العافيه|يعطيكم العافيه|جمعه مباركه|كل عام وانتم بخير|جزاكم الله|الله يرزقكم)(?:\s|$)/;
+
 function isGreetingLike(text: string | null): boolean {
   const value = text?.trim() ?? "";
   if (!value || /\p{N}/u.test(value)) return false;
-  const phrase = normalizedBundleWords(value).join(" ");
+  const words = normalizedBundleWords(value);
+  if (words.length === 0) return false;
+  const phrase = words.join(" ");
   if (GREETING_PHRASES.has(phrase)) return true;
+  if (
+    value.length <= 60 &&
+    GREETING_PREFIX_RE.test(phrase) &&
+    !/سعر|ريال|دولار|درهم|عرض|منتج|توصيل|ضمان/.test(phrase)
+  ) {
+    return true;
+  }
   // Keep short generic chat (e.g. «متوفر؟» or «السعر؟») out of product
   // anchors, without treating a short model/product name as a greeting.
   return value.length < 16 && distinctiveProductTokens(value).size === 0;
@@ -323,7 +347,13 @@ export const BUNDLE_GENERIC_TOKENS = new Set([
   "افضل", "اروع", "اجمل", "روعه", "تحفه", "حكايه", "خيال", "مفاجاه",
   "تنزيلات", "عاجل", "لحق", "لحقوا", "احجز", "حجز", "مميز", "مميزه",
   "رائع", "رائعه", "فخم", "فخمه", "انيق", "انيقه", "ترند",
+  "شباب", "الجميع", "متابعينا", "زبائننا", "عملائنا", "اخوان", "احبه",
   "price", "color", "photo", "image", "available", "new", "product",
+  "pro", "max", "mini", "plus", "ultra", "super", "smart", "auto",
+  "led", "usb", "vip", "original", "best", "top", "hot", "sale", "free",
+  "set", "pack", "box", "size", "one", "pcs", "body", "hair", "skin",
+  "face", "care", "beauty", "home", "kitchen", "clean", "power",
+  "portable", "digital", "wireless", "bluetooth", "rechargeable",
 ]);
 
 function normalizeArabicDigits(text: string): string {
@@ -408,8 +438,8 @@ export const BUNDLE_FUNCTION_WORDS = new Set([
   "فيديو", "فيديوهات", "يوم", "ايام", "حاجه", "شي", "شيء", "وقت", "مره", "مرات", "اكيد",
 ]);
 
-/** A brand, model or code: Latin letters or digits inside a canonical token. */
-const IDENTITY_TOKEN_PATTERN = /[A-Za-z0-9]/;
+/** A brand or model code: must contain Latin letters (never pure prices/digits). */
+const BRAND_OR_MODEL_TOKEN_PATTERN = /[A-Za-z]/;
 
 /**
  * How alike two product texts must be, by distinctive-token overlap, before the
@@ -438,10 +468,12 @@ function tokenOverlap(left: ReadonlySet<string>, right: ReadonlySet<string>): nu
   return shared / (left.size + right.size - shared);
 }
 
-/** A message that describes a product, as opposed to a price/colour continuation. */
+/** A message that describes a product, as opposed to a price/colour continuation or emoji-only caption. */
 function isProductTextMessage(message: WhatsAppSuggestionMessage): boolean {
   const text = messageText(message);
-  return Boolean(text) && !isContinuationText(text);
+  if (!text || isContinuationText(text)) return false;
+  return normalizedBundleWords(text).length > 0 &&
+    hasSubstantiveAlbumCaption(message.textBody, message.caption);
 }
 
 /**
@@ -454,7 +486,9 @@ function describesSameProduct(
   run: ProductBundleRun,
 ): boolean {
   const sharedIdentity = [...identityTokens].some((token) =>
-    run.anchorIdentityTokens.has(token) && IDENTITY_TOKEN_PATTERN.test(token),
+    run.anchorIdentityTokens.has(token) &&
+    BRAND_OR_MODEL_TOKEN_PATTERN.test(token) &&
+    token.length >= 3,
   );
   return sharedIdentity ||
     tokenOverlap(identityTokens, run.anchorIdentityTokens) >= SAME_PRODUCT_TEXT_SIMILARITY;
@@ -501,7 +535,7 @@ function productModelSignatures(text: string | null): Set<string> {
   return signatures;
 }
 
-function hasConflictingProductModels(leftText: string | null, rightText: string | null): boolean {
+export function hasConflictingProductModels(leftText: string | null, rightText: string | null): boolean {
   const leftModels = productModelSignatures(leftText);
   const rightModels = productModelSignatures(rightText);
   return leftModels.size > 0 &&
@@ -521,7 +555,15 @@ function isGenericPromoOrHypeText(text: string | null): boolean {
   if (!value || /\p{N}/u.test(value)) return false;
   if (isContinuationText(value)) return false;
   if (distinctiveProductTokens(value).size > 0) return false;
-  return bundleTokens(value).size > 0 && value.length <= 40;
+  return bundleTokens(value).size > 0 && value.length <= 65;
+}
+
+function hasSubstantiveAlbumCaption(textBody: string | null, caption: string | null): boolean {
+  const combined = [textBody?.trim(), caption?.trim()].filter(Boolean).join(" ").trim();
+  if (!combined) return false;
+  if (distinctiveProductTokens(combined).size > 0) return true;
+  if (/\p{N}{2,}/u.test(combined)) return true;
+  return /سعر|ريال|دولار|درهم|دينار|جنيه|ليرة|ليره|SAR|YER|USD|AED/iu.test(combined);
 }
 
 function isContinuationText(text: string | null): boolean {
@@ -657,6 +699,16 @@ export function findWhatsAppProductBundleSuggestions(
    * `false` so the pair stays a manual review suggestion instead of risking a
    * silent cross-product merge.
    */
+  /**
+   * Six-guard check for strong-signal automatic linking between a clear
+   * single-product text offer and a single unlabelled confirmed album (either
+   * text-first within +5m or album-first within -2m).
+   *
+   * Any ambiguity (another product text, another album or loose media, a
+   * message in between, a different sender, or a gap outside the guard)
+   * returns `false` so the pair stays a manual review suggestion instead of
+   * risking a silent cross-product merge.
+   */
   const isUnambiguousProductAlbumLink = (
     anchor: WhatsAppSuggestionMessage,
     albumFirstMember: WhatsAppSuggestionMessage,
@@ -664,8 +716,7 @@ export function findWhatsAppProductBundleSuggestions(
   ): boolean => {
     if (!anchor.senderId || anchor.senderId !== albumFirstMember.senderId) return false;
     if (!sameBundleScope(anchor, albumFirstMember)) return false;
-    if (hasMessageMedia(anchor)) return false;
-    if (activeRun.memberIds.size !== 1 || activeRun.unlabelledMediaCount > 0) return false;
+    if (hasMessageMedia(anchor) || hasPendingMedia(anchor)) return false;
     const anchorText = messageText(anchor);
     if (!isClearSingleProductTextAnchor(anchorText)) return false;
 
@@ -681,42 +732,56 @@ export function findWhatsAppProductBundleSuggestions(
       isConfirmedCandidateAlbum(item) &&
       item.mediaGroupId === albumId,
     );
-    // Every member of the album must be unlabelled; a captioned album already
-    // describes itself and must not be silently merged into an earlier text.
-    if (albumMembers.some((item) => Boolean(item.textBody?.trim() || item.caption?.trim()))) {
+    const albumMemberIds = new Set(albumMembers.map((item) => item.id));
+    const textFirstRun = activeRun.memberIds.size === 1 &&
+      activeRun.memberIds.has(anchor.id) &&
+      activeRun.unlabelledMediaCount === 0;
+    const albumFirstRun = activeRun.memberIds.size > 0 &&
+      [...activeRun.memberIds].every((id) => albumMemberIds.has(id));
+    if (!textFirstRun && !albumFirstRun) return false;
+
+    // Every member of the album must lack substantive text/caption; a captioned
+    // product album already describes itself and must not be silently merged.
+    if (albumMembers.some((item) => hasSubstantiveAlbumCaption(item.textBody, item.caption))) {
       return false;
     }
 
     const anchorTime = messageTime(anchor);
     const albumTime = messageTime(albumFirstMember);
     const gapMs = albumTime - anchorTime;
-    if (!Number.isFinite(gapMs) || gapMs < 0 || gapMs > WHATSAPP_STRONG_ALBUM_AUTO_LINK_WINDOW_MS) {
+    // Allow text -> album up to 5 minutes, or album -> text up to 2 minutes.
+    if (
+      !Number.isFinite(gapMs) ||
+      gapMs < -2 * 60_000 ||
+      gapMs > WHATSAPP_STRONG_ALBUM_AUTO_LINK_WINDOW_MS
+    ) {
       return false;
     }
 
     const anchorIdx = ordered.indexOf(anchor);
     const albumIdx = ordered.indexOf(albumFirstMember);
-    if (anchorIdx < 0 || albumIdx <= anchorIdx) return false;
+    if (anchorIdx < 0 || albumIdx < 0 || anchorIdx === albumIdx) return false;
 
     // Guard: no other non-empty message (product text, continuation, or media)
     // sits between the product text and the album in the same group.
-    for (let index = anchorIdx + 1; index < albumIdx; index++) {
+    const minIdx = Math.min(anchorIdx, albumIdx);
+    const maxIdx = Math.max(anchorIdx, albumIdx);
+    for (let index = minIdx + 1; index < maxIdx; index++) {
       const between = ordered[index];
       if (!sameBundleScope(between, anchor)) continue;
       if (isConfirmedCandidateAlbum(between) && between.mediaGroupId === albumId) continue;
       const betweenText = messageText(between);
-      const betweenHasMedia = hasMessageMedia(between);
-      if (betweenHasMedia || Boolean(betweenText?.trim())) return false;
+      if (hasMessageMedia(between) || hasPendingMedia(between) || Boolean(betweenText?.trim())) return false;
     }
 
     // Guard: in the surrounding ±5 minute window for the same group & sender,
     // there must be ONLY this one product text anchor and ONLY this one album
     // (no competing product text, no second album, no loose unlabelled photo).
-    const windowStart = anchorTime - WHATSAPP_STRONG_ALBUM_AUTO_LINK_WINDOW_MS;
-    const windowEnd = albumTime + WHATSAPP_STRONG_ALBUM_AUTO_LINK_WINDOW_MS;
+    const windowStart = Math.min(anchorTime, albumTime) - WHATSAPP_STRONG_ALBUM_AUTO_LINK_WINDOW_MS;
+    const windowEnd = Math.max(anchorTime, albumTime) + WHATSAPP_STRONG_ALBUM_AUTO_LINK_WINDOW_MS;
     const surroundingAlbums = new Set<string>([albumId]);
     for (const candidate of ordered) {
-      if (candidate.id === anchor.id) continue;
+      if (candidate.id === anchor.id || albumMemberIds.has(candidate.id)) continue;
       if (!sameBundleScope(candidate, anchor)) continue;
       if (candidate.senderId !== anchor.senderId) continue;
       const candidateTime = messageTime(candidate);
@@ -729,9 +794,8 @@ export function findWhatsAppProductBundleSuggestions(
         continue;
       }
       const candidateText = messageText(candidate);
-      const candidateHasMedia = hasMessageMedia(candidate);
       if (distinctiveProductTokens(candidateText).size > 0) return false;
-      if (candidateHasMedia) return false;
+      if (hasMessageMedia(candidate) || hasPendingMedia(candidate)) return false;
     }
 
     return true;
@@ -889,13 +953,24 @@ export function findWhatsAppProductBundleSuggestions(
         const claimedUnlabelledMediaRun = matchedRun.anchorTokens.size === 0;
         const involvesMedia = hasMedia || Boolean(anchor && hasMessageMedia(anchor));
         if (claimedUnlabelledMediaRun && anchor && !hasMedia) {
-          // Out-of-order arrival (photo first, product text second): anchor the
-          // suggestion on the product text and lock the run's tokens so later
+          // Out-of-order arrival (photo/album first, product text second): anchor
+          // the suggestion on the product text and lock the run's tokens so later
           // distinct products cannot be swallowed into this photo's run.
+          const strongAlbumLink = isUnambiguousProductAlbumLink(
+            message,
+            anchor,
+            matchedRun,
+          );
           for (const token of tokens) matchedRun.anchorTokens.add(token);
           for (const token of identityTokens) matchedRun.anchorIdentityTokens.add(token);
           matchedRun.anchorId = message.id;
-          addSuggestion(message, anchor, WHATSAPP_BUNDLE_REASON.mediaAfterProduct);
+          addSuggestion(
+            message,
+            anchor,
+            strongAlbumLink
+              ? WHATSAPP_BUNDLE_REASON.unambiguousProductAlbum
+              : WHATSAPP_BUNDLE_REASON.mediaAfterProduct,
+          );
           matchedRun.memberIds.add(message.id);
           runByMessage.set(message.id, matchedRun);
           matchedRun.lastTime = Math.max(matchedRun.lastTime, time);
