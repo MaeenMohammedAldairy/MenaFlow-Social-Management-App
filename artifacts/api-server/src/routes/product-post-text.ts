@@ -16,6 +16,7 @@ import {
   INSTAGRAM_CAPTION_LIMIT,
   productPostText,
   validateProductPostText,
+  type ProductPostTextProblem,
 } from "../lib/product-post-text.ts";
 import {
   callMeteredAiProvider,
@@ -45,6 +46,22 @@ import { logger } from "../lib/logger.ts";
  * below, and `parseProductInput` does not know the column at all.
  */
 const router = Router();
+
+/**
+ * Raised inside the metered call when the model's answer is not usable. Because
+ * it is thrown before the metered helper returns, the unit it consumed is
+ * refunded there; the caller only has to answer the merchant.
+ */
+class ProductPostTextRejected extends Error {
+  readonly problem: ProductPostTextProblem;
+
+  constructor(verdict: { code: ProductPostTextProblem; message: string }) {
+    // `message` carries the merchant-facing sentence; the code goes in `problem`.
+    super(verdict.message);
+    this.name = "ProductPostTextRejected";
+    this.problem = verdict.code;
+  }
+}
 
 const TONE_LABELS: Record<string, string> = {
   professional: "احترافية وواضحة",
@@ -178,28 +195,42 @@ router.post(
       .limit(1);
 
     try {
-      const generated = await callMeteredAiProvider(workspaceId, {
-        preferredProvider: body.provider === "gemini" ? "gemini" : undefined,
-        ...textAiProviderOptions({
-          system: "أنت كاتب إعلانات لمتجر عربي. التزم بالحقائق المذكورة ولا تضف حقائق جديدة.",
-          user: buildPrompt({
-            product,
-            businessName: workspace?.name ?? null,
-            tone,
-            channel,
-          }),
-        }),
-        temperature: 0.7,
-        maxTokens: 700,
-        timeoutMs: 30_000,
-      });
-
       // Facts the model is not trusted with are put back here, then checked: a
       // draft advertising another price never reaches the product row.
-      const text = finalizeProductPostText(
-        sanitizeAiGeneratedPostDraft(generated.content),
-        product,
+      const draftFrom = (content: string) =>
+        finalizeProductPostText(sanitizeAiGeneratedPostDraft(content), product);
+
+      const generated = await callMeteredAiProvider(
+        workspaceId,
+        {
+          preferredProvider: body.provider === "gemini" ? "gemini" : undefined,
+          ...textAiProviderOptions({
+            system: "أنت كاتب إعلانات لمتجر عربي. التزم بالحقائق المذكورة ولا تضف حقائق جديدة.",
+            user: buildPrompt({
+              product,
+              businessName: workspace?.name ?? null,
+              tone,
+              channel,
+            }),
+          }),
+          temperature: 0.7,
+          maxTokens: 700,
+          timeoutMs: 30_000,
+        },
+        // A draft we refuse is not a draft the merchant paid for. Throwing here
+        // refunds the unit; the same pure pair runs again below, on the same
+        // content, to produce the text that gets stored.
+        (result) => {
+          const assessed = validateProductPostText({
+            text: draftFrom(result.content),
+            product,
+            channels,
+          });
+          if (!assessed.ok) throw new ProductPostTextRejected(assessed);
+        },
       );
+
+      const text = draftFrom(generated.content);
       const verdict = validateProductPostText({ text, product, channels });
       if (!verdict.ok) {
         res.status(errorStatus(verdict.code)).json(
@@ -234,6 +265,14 @@ router.post(
         generatedAt: generatedAt.toISOString(),
       });
     } catch (error) {
+      if (error instanceof ProductPostTextRejected) {
+        // The unit was refunded inside the metered call; all that is left is to
+        // tell the merchant which fact the draft contradicted.
+        res.status(errorStatus(error.problem)).json(
+          errorPayload(error.problem, error.message),
+        );
+        return;
+      }
       if (error instanceof SubscriptionAiQuotaError) {
         const denial = subscriptionDenial("aiGenerations", {
           used: error.used,
