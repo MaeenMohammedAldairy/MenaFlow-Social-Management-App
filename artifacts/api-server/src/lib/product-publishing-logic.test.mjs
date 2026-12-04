@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   buildProductPublicationMatrix,
+  describeInFlightPublications,
   inFlightPublicationPairs,
   composeProductPostBody,
   isProductPublicationActionRequired,
@@ -205,5 +206,38 @@ test("a name that is only a prefix of a longer word does not swallow the title",
       availability: "unknown",
     }),
     "رف الحمّام ثلاثة طوابق",
+  );
+});
+
+test("the in-flight refusal names the products and channels to wait for", () => {
+  const names = new Map([
+    ["product-1", "رف الحمّام"],
+    ["product-2", "منظم الأدراج"],
+  ]);
+  // One product on two channels is one clause; the order channels are first seen
+  // in decides the order they are listed.
+  assert.equal(
+    describeInFlightPublications(
+      [
+        { productId: "product-1", channel: "instagram" },
+        { productId: "product-1", channel: "facebook" },
+        { productId: "product-2", channel: "facebook" },
+      ],
+      names,
+    ),
+    "«رف الحمّام» على إنستغرام وفيسبوك، و«منظم الأدراج» على فيسبوك",
+  );
+  // A repeated pair never repeats a word.
+  assert.equal(
+    describeInFlightPublications(
+      [{ productId: "product-1", channel: "facebook" }, { productId: "product-1", channel: "facebook" }],
+      names,
+    ),
+    "«رف الحمّام» على فيسبوك",
+  );
+  // A product the caller did not name still reads as a sentence.
+  assert.equal(
+    describeInFlightPublications([{ productId: "gone", channel: "instagram" }], names),
+    "«منتج» على إنستغرام",
   );
 });

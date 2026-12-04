@@ -342,7 +342,8 @@ export const ProductPublishModal = React.memo(function ProductPublishModal({
                       <Text
                         style={[styles.helper, { color: colors.mutedForeground }]}
                       >
-                        كل توليد يستهلك وحدة واحدة من حصة الذكاء الاصطناعي.
+                        النبرة: تسويقية من دون مبالغة · كل توليد يستهلك وحدة واحدة من حصة
+                        الذكاء الاصطناعي.
                       </Text>
                     ) : null}
                     {product.mediaPreviews.length ? (
@@ -541,11 +542,15 @@ export const ProductPublishModal = React.memo(function ProductPublishModal({
             ) : null}
             <ActionButton
               label={
-                isPending
-                  ? "جارٍ جدولة عمليات النشر..."
-                  : repeatedPublicationCount > 0
-                    ? `تأكيد إنشاء منشورات جديدة · ${formatArabicNumber(selectedProducts.length)} منتج`
-                    : `جدولة ${formatArabicNumber(selectedProducts.length)} منتجًا على ${formatArabicNumber(selectedTargetsCount)} حساب`
+                generatingPostTextId
+                  ? // The button is held while a draft is being written; saying
+                    // «جارٍ جدولة النشر» there would name the wrong work.
+                    "جارٍ توليد نص المنشور..."
+                  : isPending
+                    ? "جارٍ جدولة عمليات النشر..."
+                    : repeatedPublicationCount > 0
+                      ? `تأكيد إنشاء منشورات جديدة · ${formatArabicNumber(selectedProducts.length)} منتج`
+                      : `جدولة ${formatArabicNumber(selectedProducts.length)} منتجًا على ${formatArabicNumber(selectedTargetsCount)} حساب`
               }
               icon={isPending ? "refresh-cw" : "send"}
               disabled={

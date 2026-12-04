@@ -3664,7 +3664,14 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
       </Modal>
       <ProductPublishModal
         visible={publishModalVisible}
-        isPending={publishProducts.isPending}
+        isPending={
+          publishProducts.isPending ||
+          // A generation or a reset still in flight would leave the queue
+          // reading one text while the dialog shows another: publishing waits
+          // for both to settle.
+          generatePostTextFor.isPending ||
+          resetPostText.isPending
+        }
         selectedProducts={selectedProducts}
         selectedTargetsCount={selectedTargets.length}
         connectedAccounts={connectedAccounts}

@@ -95,6 +95,31 @@ export function inFlightPublicationPairs(
     }));
 }
 
+/**
+ * Which products, and on which channels, are already being published.
+ *
+ * The route refuses the whole request when any pair is in flight, so the answer
+ * has to say what to wait for: «هذا المنتج قيد النشر» about a batch of nine tells
+ * the merchant nothing. One product on two channels is one clause, not two.
+ */
+export function describeInFlightPublications(
+  pairs: ReadonlyArray<{ productId: string; channel: string }>,
+  productNames: ReadonlyMap<string, string>,
+): string {
+  const byProduct = new Map<string, Set<string>>();
+  for (const pair of pairs) {
+    const channels = byProduct.get(pair.productId) ?? new Set<string>();
+    channels.add(pair.channel === "instagram" ? "إنستغرام" : "فيسبوك");
+    byProduct.set(pair.productId, channels);
+  }
+  return [...byProduct.entries()]
+    .map(([productId, channels]) => {
+      const name = productNames.get(productId) ?? "منتج";
+      return `«${name}» على ${[...channels].join(" و")}`;
+    })
+    .join("، و");
+}
+
 function foldedWithoutSpacing(value: string): string {
   return foldArabicLetters(
     stripArabicDiacritics(

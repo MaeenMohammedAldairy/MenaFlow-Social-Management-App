@@ -7,6 +7,7 @@ import { ProductMediaThumbnail } from "@/components/products/ProductCatalogTabs"
 import { useColors } from "@/hooks/useColors";
 import {
   catalogCardCompletion,
+  publicationJobErrorLabel,
   type CatalogCompletionField,
 } from "@/lib/catalog-card";
 import { formatArabicNumber } from "@/lib/formatting";
@@ -415,7 +416,7 @@ export function ProductPublicationStatus({
                   selectable
                   style={[styles.helper, { color: colors.destructive }]}
                 >
-                  {job.error}
+                  {publicationJobErrorLabel(job.error) ?? job.error}
                 </Text>
               ) : null}
             </View>

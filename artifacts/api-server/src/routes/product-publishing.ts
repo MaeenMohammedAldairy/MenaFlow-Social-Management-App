@@ -10,6 +10,7 @@ import {
 import { missingMetaIntegrationPermissions } from "../lib/meta-oauth";
 import {
   buildProductPublicationMatrix,
+  describeInFlightPublications,
   inFlightPublicationPairs,
   type ProductPublicationTarget,
 } from "../lib/product-publishing-logic";
@@ -260,9 +261,14 @@ router.post(
     ));
   const inFlight = inFlightPublicationPairs(matrix, running);
   if (inFlight.length > 0) {
+    // Which product, on which channel: the refusal is all-or-nothing, so a
+    // merchant with nine products needs to know which one to wait for. The
+    // sentence names them instead of saying «this product» about nine.
+    const productNames = new Map(
+      publishableProducts.map((product) => [product.id, product.name] as const),
+    );
     res.status(409).json({
-      error:
-        "هذا المنتج قيد النشر بالفعل على القناة المختارة. انتظر انتهاء المحاولة الحالية بدلًا من تكرارها، أو راجع سجل النشر لمعرفة النتيجة.",
+      error: `${describeInFlightPublications(inFlight, productNames)} قيد النشر بالفعل. انتظر انتهاء المحاولة الجارية بدلًا من تكرارها، أو راجع سجل النشر لمعرفة النتيجة.`,
       code: "PRODUCT_PUBLICATION_IN_FLIGHT",
       inFlight,
     });
