@@ -1,7 +1,7 @@
 import { verifyFacebookPost } from "@workspace/api-client-react";
 import { useState } from "react";
 import { showAppNotice } from "@/components/AppFeedback";
-import { publishReasonLabel } from "@/lib/content-utils";
+import { displayPostTitle, publishReasonLabel } from "@/lib/content-utils";
 import type { Channel, Post, PostStatus } from "@/context/StudioContext";
 
 export type MetaChannel = Extract<Channel, "facebook" | "instagram">;
@@ -132,16 +132,17 @@ export function useContentPublishingWorkflow({
       }
       return true;
     } catch (error) {
-      if (!options?.silent) {
-        showAppNotice({
-          title: "تعذر اعتماد المنشور",
-          message:
-            error instanceof Error
-              ? error.message
-              : "تحقق من النص والوسائط ثم أعد المحاولة.",
-          tone: "error",
-        });
-      }
+      // `silent` suppresses success toasts only. A failure is the one message
+      // the merchant must get: batch approval stops on it, so staying quiet
+      // left the button with no effect and no explanation.
+      showAppNotice({
+        title: `تعذر اعتماد «${displayPostTitle(post)}»`,
+        message:
+          error instanceof Error && error.message
+            ? error.message
+            : "تحقق من النص والوسائط ثم أعد المحاولة.",
+        tone: "error",
+      });
       return false;
     }
   };

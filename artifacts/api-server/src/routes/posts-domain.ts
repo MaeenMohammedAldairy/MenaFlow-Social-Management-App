@@ -10,6 +10,7 @@ import {
 import { recordOrEmpty as safeRecord } from "../lib/value-utils.ts";
 import { subscriptionDenial } from "../lib/subscription-denial.ts";
 import { publishClaimedPost } from "../lib/post-publish.ts";
+import { publishableChannels } from "../lib/post-channels.ts";
 import {
   signedProductMediaUrl,
   signedWhatsAppMediaUrl,
@@ -73,6 +74,27 @@ export function normalizePostMediaUrls(value: unknown): string[] {
   });
 }
 
+/**
+ * How long one call may keep publishing approved posts.
+ *
+ * The worker runs every five seconds and shares a single pass with the other
+ * queues. Without this bound, one workspace with a full page of approved posts
+ * held the pass for one Meta round-trip per post — minutes — and every worker
+ * registered after it was reported `deferred` on every tick. What does not fit
+ * stays `approved` and is picked up by the next tick, which is five seconds
+ * away. A single publish that is already in flight is not interrupted: its
+ * result is written and the loop then stops.
+ */
+const APPROVED_POSTS_PASS_BUDGET_MS = 15_000;
+
+/**
+ * What a post reads when the merchant approved it for one channel and the
+ * workspace's auto-publish setting names another. Publishing it anyway would
+ * create a post on a channel nobody chose.
+ */
+const AUTO_PUBLISH_CHANNEL_MISMATCH =
+  "قنوات المنشور لا تتضمن أي قناة من قنوات النشر التلقائي؛ راجع القنوات أو انشره يدويًا.";
+
 export async function publishApprovedPosts(
   ownerId: string,
   workspaceId: string,
@@ -83,8 +105,9 @@ export async function publishApprovedPosts(
     published: 0,
     failed: 0,
   };
+  const deadline = Date.now() + APPROVED_POSTS_PASS_BUDGET_MS;
 
-  while (true) {
+  while (Date.now() < deadline) {
     const candidates = await db
       .select({ id: posts.id })
       .from(posts)
@@ -94,8 +117,12 @@ export async function publishApprovedPosts(
       .orderBy(asc(posts.createdAt), asc(posts.id))
       .limit(25);
     if (candidates.length === 0) break;
+    // False when this batch changed nothing that the queue selects on; the next
+    // query would return the same rows, so there is no point taking it.
+    let progressed = false;
 
     for (const candidate of candidates) {
+      if (Date.now() >= deadline) break;
       const [post] = await db
         .select()
         .from(posts)
@@ -128,15 +155,44 @@ export async function publishApprovedPosts(
           );
         summary.processed += 1;
         summary.failed += 1;
+        progressed = true;
+        continue;
+      }
+      // The setting says which channels may be published automatically; the
+      // post says which ones it was written for. The setting is a permission,
+      // not a destination: intersecting them is what keeps a post approved for
+      // Instagram from being published to Facebook as well.
+      const postChannels = publishableChannels(post.channels);
+      const targets = postChannels.filter((channel) =>
+        channels.includes(channel),
+      );
+      if (targets.length === 0) {
+        await db
+          .update(posts)
+          .set({
+            status: "review",
+            error: AUTO_PUBLISH_CHANNEL_MISMATCH,
+            updatedAt: new Date(),
+          })
+          .where(
+            and(
+              eq(posts.id, candidate.id),
+              eq(posts.workspaceId, workspaceId),
+              eq(posts.status, "approved"),
+            ),
+          );
+        summary.processed += 1;
+        summary.failed += 1;
+        progressed = true;
         continue;
       }
       const [claimed] = await db
         .update(posts)
         .set({
           status: "publishing",
-          channels,
+          channels: targets,
           autoPublish: true,
-          autoPublishChannels: channels,
+          autoPublishChannels: targets,
           error: null,
           updatedAt: new Date(),
         })
@@ -148,6 +204,9 @@ export async function publishApprovedPosts(
           ),
         )
         .returning();
+      // Another instance claimed it between the read and the update; that is a
+      // change to the queue even though this pass did no work.
+      progressed = true;
       if (!claimed) continue;
 
       summary.processed += 1;
@@ -155,13 +214,15 @@ export async function publishApprovedPosts(
       // path; an engine error comes back as `thrown`, already on the row.
       const outcome = await publishClaimedPost({
         post: claimed,
-        channels,
+        channels: targets,
         workspaceId,
         autoPublish: true,
       });
       if (outcome.status === "published") summary.published += 1;
       else summary.failed += 1;
     }
+
+    if (!progressed) break;
   }
 
   if (summary.processed > 0) {

@@ -453,7 +453,9 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
     setBulkProgress({ done: 0, total: targets.length });
     let done = 0;
     for (const post of targets) {
-      // Silent: ten toasts would stack up and hide each other.
+      // Silent: ten success toasts would stack up and hide each other. A
+      // failure still speaks — it stops the run, and a stop with no message
+      // reads as a button that does nothing.
       const approved = await onApprove(post, { silent: true });
       if (!approved) break;
       done += 1;

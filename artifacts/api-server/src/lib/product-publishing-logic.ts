@@ -45,6 +45,56 @@ export function buildProductPublicationMatrix(
   );
 }
 
+/**
+ * What one publication job occupies: this product, on this channel, on this
+ * account.
+ *
+ * `requestKey` dedupes a retried *request* — one phone tapping twice. It cannot
+ * dedupe the *work*, because it lives in the app's memory: a restart, a second
+ * device, or a merchant who tapped «نشر» again produce a new key for the same
+ * product, and the queue happily published it twice. This key is derived from
+ * the job itself, so the server can see the collision without trusting the
+ * caller.
+ */
+export function publicationPairKey(item: {
+  productId: string;
+  channel: string;
+  accountId: string;
+}): string {
+  return [item.productId, item.channel, item.accountId].join("\u0000");
+}
+
+/**
+ * The requested pairs that already have a job in flight. An empty answer means
+ * nothing is running and the whole request can be queued.
+ */
+export function inFlightPublicationPairs(
+  matrix: ReadonlyArray<{
+    productId: string;
+    channel: string;
+    accountId: string;
+  }>,
+  jobs: ReadonlyArray<{
+    productId: string;
+    channel: string;
+    accountId: string;
+    status: string;
+  }>,
+): Array<{ productId: string; channel: string; accountId: string }> {
+  const inFlight = new Set(
+    jobs
+      .filter((job) => job.status === "queued" || job.status === "processing")
+      .map(publicationPairKey),
+  );
+  return matrix
+    .filter((item) => inFlight.has(publicationPairKey(item)))
+    .map(({ productId, channel, accountId }) => ({
+      productId,
+      channel,
+      accountId,
+    }));
+}
+
 function foldedWithoutSpacing(value: string): string {
   return foldArabicLetters(
     stripArabicDiacritics(

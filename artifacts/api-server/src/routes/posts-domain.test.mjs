@@ -122,25 +122,42 @@ test("only approved posts of the workspace are published", async () => {
   assert.equal(row("theirs").status, "approved");
 });
 
-test("the claim writes the settings' channels onto the post and marks it automatic", async () => {
+test("the claim narrows the post to the channels it was written for", async () => {
   seed(approvedPost({ id: "mine", channels: ["facebook", "whatsapp"] }));
 
-  await publishApprovedPosts("owner-1", "workspace-1", ["instagram"]);
+  await publishApprovedPosts("owner-1", "workspace-1", [
+    "facebook",
+    "instagram",
+  ]);
 
   const post = row("mine");
-  assert.deepEqual(post.channels, ["instagram"]);
+  // The setting permits Instagram too, but the post never asked for it.
+  assert.deepEqual(post.channels, ["facebook"]);
   assert.equal(post.autoPublish, true);
-  assert.deepEqual(post.autoPublishChannels, ["instagram"]);
+  assert.deepEqual(post.autoPublishChannels, ["facebook"]);
   assert.equal(post.error, null);
   assert.deepEqual(engineCalls, [
     {
       postId: "mine",
-      channels: ["instagram"],
+      channels: ["facebook"],
       workspaceId: "workspace-1",
       retryUncertain: false,
       autoPublish: true,
     },
   ]);
+});
+
+test("a post approved for Instagram only is not published to Facebook", async () => {
+  seed(approvedPost({ id: "mine", channels: ["instagram"] }));
+
+  const summary = await publishApprovedPosts("owner-1", "workspace-1", [
+    "facebook",
+    "instagram",
+  ]);
+
+  assert.deepEqual(summary, { processed: 1, published: 1, failed: 0 });
+  assert.deepEqual(row("mine").channels, ["instagram"]);
+  assert.deepEqual(engineCalls.map((call) => call.channels), [["instagram"]]);
 });
 
 test("a post that is not ready goes back to review and is counted as failed", async () => {
@@ -172,21 +189,42 @@ test("a post that is not ready goes back to review and is counted as failed", as
   assert.deepEqual(alerts, []);
 });
 
-test("a post that is ready but unreadable stays approved and is not claimed", async () => {
-  // A row whose `channels` is not an array is still `approved`; the queue must
-  // not crash on it, and the claim must not depend on it.
+test("a post with no channel the setting permits goes back to review", async () => {
+  // A row whose `channels` is not an array, or names only channels Meta cannot
+  // publish to, is still `approved`. It must not be claimed for a channel the
+  // merchant never picked, and the queue must not crash on it.
   seed(approvedPost({ id: "mine", channels: null }));
 
   const summary = await publishApprovedPosts("owner-1", "workspace-1", [
     "facebook",
   ]);
 
-  assert.deepEqual(summary, { processed: 1, published: 1, failed: 0 });
-  assert.deepEqual(row("mine").channels, ["facebook"]);
+  assert.deepEqual(summary, { processed: 1, published: 0, failed: 1 });
+  assert.deepEqual(engineCalls, []);
+  assert.equal(row("mine").status, "review");
+  // The reason is the text the merchant reads, not an internal code.
+  assert.equal(
+    row("mine").error,
+    "قنوات المنشور لا تتضمن أي قناة من قنوات النشر التلقائي؛ راجع القنوات أو انشره يدويًا.",
+  );
+  // Nothing was sent, so there is no publish failure to alert about.
+  assert.deepEqual(alerts, []);
+});
+
+test("a post whose channels Meta cannot publish to is not claimed", async () => {
+  seed(approvedPost({ id: "mine", channels: ["whatsapp"] }));
+
+  const summary = await publishApprovedPosts("owner-1", "workspace-1", [
+    "facebook",
+  ]);
+
+  assert.deepEqual(summary, { processed: 1, published: 0, failed: 1 });
+  assert.deepEqual(engineCalls, []);
+  assert.equal(row("mine").status, "review");
 });
 
 test("every channel published: the post is published and no alert is sent", async () => {
-  seed(approvedPost({ id: "mine" }));
+  seed(approvedPost({ id: "mine", channels: ["facebook", "instagram"] }));
 
   const summary = await publishApprovedPosts("owner-1", "workspace-1", [
     "facebook",
@@ -204,7 +242,7 @@ test("every channel published: the post is published and no alert is sent", asyn
 });
 
 test("a channel that fails without throwing fails the post and alerts the workspace", async () => {
-  seed(approvedPost({ id: "mine" }));
+  seed(approvedPost({ id: "mine", channels: ["facebook", "instagram"] }));
   plan = async ({ channels, onResult }) => {
     const results = {
       facebook: { status: "published", postId: "fb-1" },

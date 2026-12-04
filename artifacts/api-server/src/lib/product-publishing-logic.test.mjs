@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   buildProductPublicationMatrix,
+  inFlightPublicationPairs,
   composeProductPostBody,
   isProductPublicationActionRequired,
   isVerifiedActiveProduct,
@@ -124,4 +125,46 @@ test("incomplete product fields are a merchant action, not a retry", () => {
   assert.equal(isProductPublicationActionRequired("PRODUCT_FIELDS_INCOMPLETE"), true);
   assert.equal(isProductPublicationActionRequired("PRODUCT_POST_CONTENT_REQUIRED"), false);
   assert.equal(isProductPublicationActionRequired("PRODUCT_FIELDS_INCOMPLETE_X"), false);
+});
+
+test("an in-flight pair is recognised without trusting the caller's request key", () => {
+  const matrix = buildProductPublicationMatrix(
+    ["product-1", "product-2"],
+    [
+      { channel: "facebook", accountId: "page-1" },
+      { channel: "instagram", accountId: "instagram-1" },
+    ],
+  );
+
+  assert.deepEqual(
+    inFlightPublicationPairs(matrix, [
+      { productId: "product-1", channel: "facebook", accountId: "page-1", status: "queued" },
+      { productId: "product-2", channel: "facebook", accountId: "page-1", status: "processing" },
+      // Same product, a different page: that is different work.
+      { productId: "product-2", channel: "facebook", accountId: "page-2", status: "processing" },
+      // Already finished: a new post is a new request, not a duplicate.
+      { productId: "product-1", channel: "instagram", accountId: "instagram-1", status: "published" },
+      { productId: "product-1", channel: "instagram", accountId: "instagram-1", status: "failed" },
+      { productId: "product-1", channel: "instagram", accountId: "instagram-1", status: "action_required" },
+    ]),
+    [
+      { productId: "product-1", channel: "facebook", accountId: "page-1" },
+      { productId: "product-2", channel: "facebook", accountId: "page-1" },
+    ],
+  );
+});
+
+test("nothing is in flight when the queue holds no live job", () => {
+  const matrix = buildProductPublicationMatrix(
+    ["product-1"],
+    [{ channel: "instagram", accountId: "instagram-1" }],
+  );
+
+  assert.deepEqual(inFlightPublicationPairs(matrix, []), []);
+  assert.deepEqual(
+    inFlightPublicationPairs(matrix, [
+      { productId: "product-1", channel: "instagram", accountId: "instagram-1", status: "published" },
+    ]),
+    [],
+  );
 });
