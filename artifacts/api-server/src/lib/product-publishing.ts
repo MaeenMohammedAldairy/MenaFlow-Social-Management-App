@@ -10,10 +10,10 @@ import {
 import { publishPostToMeta } from "./meta-publishing.ts";
 import { notifyPostsChanged } from "./post-events.ts";
 import {
-  composeProductPostBody,
   isProductPublicationActionRequired,
   isVerifiedActiveProduct,
 } from "./product-publishing-logic.ts";
+import { productPostText } from "./product-post-text.ts";
 import { productPublicationBlockers } from "./product-draft-policy.ts";
 import {
   STALE_PUBLISHING_AFTER_MS,
@@ -127,7 +127,7 @@ async function preparePost(job: PublicationJob) {
     await markActionRequired(job, "INSTAGRAM_MEDIA_REQUIRED");
     return null;
   }
-  const body = composeProductPostBody(product);
+  const body = productPostText(product);
   if (!body.trim()) {
     await markActionRequired(job, "PRODUCT_POST_CONTENT_REQUIRED");
     return null;

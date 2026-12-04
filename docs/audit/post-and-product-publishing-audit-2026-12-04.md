@@ -537,3 +537,24 @@ status: normalizeClientSettableStatus(data.status, "draft"),
 
 `node --test` من الجذر: 1305 اختباراً، 1262 ناجحاً، 42 فاشلاً كلها لغياب حزم (`pino, pg, sharp, express, esbuild, zod, libphonenumber-js, @tanstack/react-query, @clerk/express`). اختبارات جديدة: `lib/catalog-card.test.mjs` (4) و`product-publishing-logic.test.mjs` (10). ملفات TSX تحقّقت من تحليلها بـ`tsc --noResolve` (لا أخطاء نحوية)؛ لا `typecheck` كامل بلا `node_modules`.
 
+---
+
+## 10. بدء تنفيذ «نص المنتج» — المرحلة 1 (2026-12-04)
+
+المرحلة الأولى فقط: نموذج البيانات والدوال النقية، **بلا أي تغيير في السلوك المرئي**. المنتج بلا نص معتمد يتصرف اليوم كما أمس حرفياً.
+
+| ما نُفِّذ | الملف |
+| --- | --- |
+| عمودان/عمودان مساندان للنص المعتمد + قيدا سلامة (مصدر النص، ووجود النص مع مصدره) | `supabase/migrations/20261204010000_product_post_text.sql` |
+| انعكاس المخطط في Drizzle مع تعليق يشرح لماذا النص على المنتج لا على وظيفة النشر | `lib/db/src/schema/products.ts` |
+| `productPostText` (المعتمد وإلا التركيب)، `finalizeProductPostText` (إعادة السعر والتوفر بعد التوليد)، `validateProductPostText` (فارغ/طويل/سعر مخالف)، و`INSTAGRAM_CAPTION_LIMIT` | `lib/product-post-text.ts` |
+| استهلاك النص من مُخرَج واحد في المعاينة والطابور | `routes/product-route-helpers.ts:169`، `lib/product-publishing.ts:131` |
+| 8 اختبارات، منها **تثبيت النص الحرفي** لتركيب المنتج الحالي حتى لا ينزاح | `lib/product-post-text.test.mjs` |
+
+قرارت صريحة داخل هذه المرحلة:
+- `post_text` **ليس** ضمن `parseProductInput`، فحفظ المنتج العادي لا يستطيع محوه — وهذا سبب اختيار مسار مخصص للنص بدل توسيع `PUT`.
+- فحص السعر لا يمنع نصاً بلا سعر (قد يكون تشويقياً)، لكنه يمنع نصاً يذكر سعراً **آخر**.
+- فحص الطول يُطبَّق فقط عندما تكون إنستغرام هدفاً؛ فيسبوك يقبل أكثر بكثير.
+
+**التالي (المرحلة 2):** مسارا `POST /social/products/:id/post-text/generate` و`PUT /social/products/:id/post-text`، وفحوص ما قبل الإدراج في مسار النشر، ثم توليد العميل (orval) وربط الواجهة.
+
