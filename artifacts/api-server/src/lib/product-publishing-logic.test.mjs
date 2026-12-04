@@ -168,3 +168,28 @@ test("nothing is in flight when the queue holds no live job", () => {
     [],
   );
 });
+
+test("a name that is only a prefix of a longer word does not swallow the title", () => {
+  // «رف» opening «رفوف الحمّام» shares letters, not words. Dropping the title
+  // line there would publish a post with no product name at all.
+  assert.equal(
+    composeProductPostBody({
+      name: "رف",
+      description: "رفوف الحمّام ثلاثة طوابق",
+      price: null,
+      currency: null,
+      availability: "in_stock",
+    }),
+    "رف\nرفوف الحمّام ثلاثة طوابق\nمتوفر",
+  );
+  assert.equal(
+    composeProductPostBody({
+      name: "رف",
+      description: "رف الحمّام ثلاثة طوابق",
+      price: null,
+      currency: null,
+      availability: "unknown",
+    }),
+    "رف الحمّام ثلاثة طوابق",
+  );
+});

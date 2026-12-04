@@ -106,7 +106,16 @@ function foldedWithoutSpacing(value: string): string {
 /** True when the description's first line already opens with the product name. */
 function opensWithName(line: string, name: string): boolean {
   const right = foldedWithoutSpacing(name);
-  return Boolean(right) && foldedWithoutSpacing(line).startsWith(right);
+  if (!right || !foldedWithoutSpacing(line).startsWith(right)) return false;
+  // The name is a word: «رف» opening «رفوف الحمّام» shares letters, not the
+  // title, and dropping the title there would publish a post with no name. The
+  // boundary is checked on the raw line because folding removes the spaces that
+  // separate a name from the sentence that continues it.
+  const rawName = name.trim();
+  const rawLine = line.trimStart();
+  if (!rawName || !rawLine.startsWith(rawName)) return true;
+  const rest = rawLine.slice(rawName.length);
+  return rest === "" || !/[\p{L}\p{N}]/u.test(rest[0]!);
 }
 
 /**

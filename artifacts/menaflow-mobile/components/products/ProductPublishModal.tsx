@@ -13,6 +13,7 @@ import { CairoText as Text } from "@/components/CairoTypography";
 import { LucideIcon as Icon } from "@/components/LucideIcon";
 import { ActionButton } from "@/components/Ui";
 import { useColors } from "@/hooks/useColors";
+import { publicationPreviewBody } from "@/lib/catalog-card";
 import { formatArabicDateTime, formatArabicNumber } from "@/lib/formatting";
 import type {
   CatalogProduct,
@@ -93,6 +94,7 @@ export const ProductPublishModal = React.memo(function ProductPublishModal({
   connectedAccounts,
   accountsLoading,
   accountsError,
+  publishError,
   selectedTargetKeys,
   instagramMediaMissing,
   repeatedPublicationCount,
@@ -108,6 +110,7 @@ export const ProductPublishModal = React.memo(function ProductPublishModal({
   connectedAccounts: PublishableAccount[];
   accountsLoading: boolean;
   accountsError: unknown;
+  publishError: string | null;
   selectedTargetKeys: Set<string>;
   instagramMediaMissing: boolean;
   repeatedPublicationCount: number;
@@ -185,13 +188,17 @@ export const ProductPublishModal = React.memo(function ProductPublishModal({
                     numberOfLines={2}
                     style={[styles.helper, { color: colors.mutedForeground }]}
                   >
-                    {selectedProducts
-                      .slice(0, 3)
-                      .map((product) => product.name)
-                      .join("، ")}
-                    {selectedProducts.length > 3
-                      ? ` · و${formatArabicNumber(selectedProducts.length - 3)} أخرى`
-                      : ""}
+                    {previewExpanded ? null : (
+                      <>
+                        {selectedProducts
+                          .slice(0, 3)
+                          .map((product) => product.name)
+                          .join("، ")}
+                        {selectedProducts.length > 3
+                          ? ` · و${formatArabicNumber(selectedProducts.length - 3)} أخرى`
+                          : ""}
+                      </>
+                    )}
                   </Text>
                 </View>
                 <Icon
@@ -219,14 +226,20 @@ export const ProductPublishModal = React.memo(function ProductPublishModal({
                     <Text
                       style={[styles.helper, { color: colors.mutedForeground }]}
                     >
-                      {product.publicationText}
+                      {publicationPreviewBody(product)}
                     </Text>
                     {product.mediaPreviews.length ? (
                       <View style={styles.productMediaList}>
-                        {product.mediaPreviews.slice(0, 4).map((media) =>
+                        {product.mediaPreviews.slice(0, 4).map((media, index) =>
                           media.mediaType === "image" ? (
                             <React.Fragment key={media.id}>
-                              {renderThumbnail(media, `معاينة صورة ${product.name}`)}
+                              {renderThumbnail(
+                                media,
+                                // Numbered: four identical labels told a screen
+                                // reader four times «معاينة صورة» and nothing
+                                // about which picture was which.
+                                `معاينة صورة ${formatArabicNumber(index + 1)} من ${formatArabicNumber(Math.min(product.mediaPreviews.length, 4))} — ${product.name}`,
+                              )}
                             </React.Fragment>
                           ) : (
                             <View
@@ -268,6 +281,16 @@ export const ProductPublishModal = React.memo(function ProductPublishModal({
                 المحدد: {formatArabicNumber(selectedTargetsCount)}
               </Text>
             </View>
+            {!accountsLoading &&
+            !accountsError &&
+            connectedAccounts.length > 0 &&
+            selectedTargetsCount === 0 ? (
+              // The button below is disabled at zero, so without this line the
+              // screen reads «0 حساب» with no explanation of what to do.
+              <Text style={[styles.helper, { color: colors.warning }]}>
+                اختر حسابًا واحدًا على الأقل قبل المتابعة.
+              </Text>
+            ) : null}
             {accountsError ? (
               <Text
                 accessibilityRole="alert"
@@ -389,6 +412,14 @@ export const ProductPublishModal = React.memo(function ProductPublishModal({
                 سبق نشر {formatArabicNumber(repeatedPublicationCount)} من
                 المنتجات المحددة على الحساب نفسه. المتابعة ستنشئ منشورًا جديدًا
                 ولن تعدّل المنشور السابق.
+              </Text>
+            ) : null}
+            {publishError ? (
+              <Text
+                accessibilityRole="alert"
+                style={[styles.helper, { color: colors.destructive }]}
+              >
+                {publishError}
               </Text>
             ) : null}
             <ActionButton

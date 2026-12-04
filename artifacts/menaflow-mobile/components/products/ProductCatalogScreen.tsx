@@ -221,6 +221,10 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
   );
   const [productSelectionMode, setProductSelectionMode] = useState(false);
   const [publishModalVisible, setPublishModalVisible] = useState(false);
+  // Kept apart from `error`: that one renders on the catalog body, which the
+  // dialog covers. A refusal (in-flight duplicate, quota) landed there and the
+  // merchant saw a button that stopped and then did nothing.
+  const [publishError, setPublishError] = useState("");
   const [csvImportVisible, setCsvImportVisible] = useState(false);
   const [selectedTargetKeys, setSelectedTargetKeys] = useState<Set<string>>(
     new Set(),
@@ -554,6 +558,7 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
     onSuccess: async (result) => {
       setPublicationRequestKey(result.requestKey);
       setPendingRequestKey(null);
+      setPublishError("");
       setSelectedProductIds(new Set());
       setProductSelectionMode(false);
       setPublishModalVisible(false);
@@ -563,7 +568,7 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
       });
     },
     onError: (cause) => {
-      setError(formatUserErrorMessage(cause, "تعذر جدولة عمليات النشر."));
+      setPublishError(formatUserErrorMessage(cause, "تعذر جدولة عمليات النشر."));
     },
   });
   const retryPublication = useMutation({
@@ -906,6 +911,7 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
   };
   const startProductPublication = () => {
     if (selectedTargets.length === 0 || selectedProducts.length === 0) return;
+    setPublishError("");
     if (
       selectedTargets.some(({ channel }) => channel === "instagram") &&
       selectedProducts.some((product) => product.mediaUrls.length === 0)
@@ -3583,6 +3589,7 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
         connectedAccounts={connectedAccounts}
         accountsLoading={publishableAccounts.isPending}
         accountsError={publishableAccounts.isError ? publishableAccounts.error : null}
+        publishError={publishError || null}
         selectedTargetKeys={selectedTargetKeys}
         instagramMediaMissing={instagramMediaMissing}
         repeatedPublicationCount={repeatedPublicationCount}
@@ -3598,7 +3605,10 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
           })
         }
         onStartPublication={startProductPublication}
-        onClose={() => setPublishModalVisible(false)}
+        onClose={() => {
+          setPublishModalVisible(false);
+          setPublishError("");
+        }}
       />
       <CountryPickerModal
         visible={countryPickerOpen}
