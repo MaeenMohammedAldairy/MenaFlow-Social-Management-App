@@ -27,6 +27,9 @@ import {
   BUNDLE_FUNCTION_WORDS,
   BUNDLE_GENERIC_TOKENS,
   canonicalProductWords,
+  WHATSAPP_BUNDLE_REASON,
+  type WhatsAppAssociationSuggestion,
+  type WhatsAppSuggestionMessage,
 } from "./whatsapp-association-suggestions.ts";
 import { isConfirmedWhatsAppMediaGroupSource } from "./whatsapp-album-relations.ts";
 import { connectedWhatsAppMessageIds } from "./whatsapp-content-association-logic.ts";
@@ -360,4 +363,128 @@ export function visionLinkBlockReason(
     return "competing_text";
   }
   return null;
+}
+
+export type VisionFingerprintRow = {
+  messageId: string;
+  fingerprint: WhatsAppImageFingerprint;
+};
+
+function visionMessageTimeMs(message: WhatsAppSuggestionMessage): number {
+  const original = message.messageTimestamp
+    ? Date.parse(message.messageTimestamp)
+    : Number.NaN;
+  if (Number.isFinite(original)) return original;
+  const created = Date.parse(message.createdAt);
+  return Number.isFinite(created) ? created : Number.NaN;
+}
+
+function visionHasStoredMedia(message: WhatsAppSuggestionMessage): boolean {
+  return message.storedMediaCount !== undefined
+    ? message.storedMediaCount > 0
+    : message.mediaAvailable || message.mediaCount > 0;
+}
+
+function visionMessageText(message: WhatsAppSuggestionMessage): string {
+  return message.textBody?.trim() || message.caption?.trim() || "";
+}
+
+function visionEffectiveMediaCount(message: WhatsAppSuggestionMessage): number {
+  if (message.storedMediaCount !== undefined) {
+    return Math.max(0, message.storedMediaCount);
+  }
+  return message.mediaCount > 0 ? message.mediaCount : (message.mediaAvailable ? 1 : 0);
+}
+
+/**
+ * Read-path inputs for the vision matcher, built from stored fingerprints.
+ *
+ * The worker builds inputs from the media rows it just read; the review
+ * screen builds the available image inputs from fingerprints already stored.
+ * Both feed the same pure matcher, so the read path reuses the worker's
+ * matching policy without making a model call in the request.
+ */
+export function buildVisionMatchInputs(
+  messages: readonly WhatsAppSuggestionMessage[],
+  fingerprintRows: readonly VisionFingerprintRow[],
+): { texts: VisionMatchText[]; images: VisionMatchImage[] } {
+  const texts: VisionMatchText[] = messages
+    .filter((message) => !visionHasStoredMedia(message) && visionMessageText(message))
+    .map((message) => ({
+      id: message.id,
+      text: visionMessageText(message),
+      timestampMs: visionMessageTimeMs(message),
+    }))
+    .filter((text) => Number.isFinite(text.timestampMs));
+  const messagesById = new Map(messages.map((message) => [message.id, message]));
+  const images: VisionMatchImage[] = fingerprintRows.flatMap((row) => {
+    const message = messagesById.get(row.messageId);
+    if (!message) return [];
+    const timestampMs = visionMessageTimeMs(message);
+    return Number.isFinite(timestampMs)
+      ? [{ id: row.messageId, timestampMs, fingerprint: row.fingerprint }]
+      : [];
+  });
+  return { texts, images };
+}
+
+/**
+ * Review-screen suggestions from vision `review` groups.
+ *
+ * Only `review` groups become suggestions: `auto` groups stay in the worker's
+ * guarded auto-link path, and `orphan` groups are offered to nobody. A
+ * `competing_text` block does not hide a review suggestion — a small margin
+ * over a runner-up is exactly why the merchant is asked. An explicit reply
+ * (to this text or another), or an already-linked pair, is handled by the
+ * existing association rules and does not need a vision review card.
+ */
+export function visionReviewSuggestions(input: {
+  groups: readonly VisionMatchGroup[];
+  messagesById: ReadonlyMap<string, WhatsAppSuggestionMessage>;
+  edges?: readonly VisionLinkEdge[];
+}): WhatsAppAssociationSuggestion[] {
+  const suggestions: WhatsAppAssociationSuggestion[] = [];
+  const textIds = new Set(
+    [...input.messagesById.values()]
+      .filter((message) => !visionHasStoredMedia(message) && visionMessageText(message))
+      .map((message) => message.id),
+  );
+  for (const group of input.groups) {
+    if (group.decision.decision !== "review" || !group.decision.textId) continue;
+    const textMessage = input.messagesById.get(group.decision.textId);
+    const imageMessage = input.messagesById.get(group.imageId);
+    if (!textMessage || !imageMessage || textMessage.id === imageMessage.id) continue;
+    // Keep a direct reply's stronger, explicit reason from the existing bundle
+    // engine; vision must not downgrade it to a non-auto review card.
+    if (imageMessage.replyToRemoteId === textMessage.remoteMessageId) continue;
+    const candidateMediaCount = group.memberIds.reduce((total, memberId) => {
+      const member = input.messagesById.get(memberId);
+      return total + (member ? visionEffectiveMediaCount(member) : 0);
+    }, 0);
+    if (candidateMediaCount <= 0) continue;
+    const blocked = visionLinkBlockReason({
+      textId: textMessage.id,
+      textRemoteMessageId: textMessage.remoteMessageId,
+      imageId: imageMessage.id,
+      imageReplyToRemoteId: imageMessage.replyToRemoteId,
+      memberIds: group.memberIds,
+      edges: input.edges ?? [],
+      textIds,
+    });
+    if (blocked === "reply" || blocked === "already_linked") continue;
+    const candidateMediaGroupId = group.key.startsWith("album:")
+      ? group.key.slice("album:".length)
+      : null;
+    suggestions.push({
+      sourceMessageId: textMessage.id,
+      candidateMessageId: imageMessage.id,
+      candidateGroupKey: group.key,
+      candidateMediaGroupId,
+      sourceText: visionMessageText(textMessage) || null,
+      candidateText: visionMessageText(imageMessage) || null,
+      candidateMediaCount,
+      reason: WHATSAPP_BUNDLE_REASON.visionMatch,
+    });
+  }
+  return suggestions;
 }

@@ -4666,6 +4666,7 @@ components:
             - WHATSAPP_PRODUCT_NAME_REQUIRES_REVIEW
             - WHATSAPP_REPLY_REFERENCE_REQUIRES_REVIEW
             - SAME_GROUP_SENDER_AND_TIME_ONLY_REQUIRES_REVIEW
+            - WHATSAPP_VISION_MATCH_REQUIRES_REVIEW
         decision:
           type: string
           enum: [accepted, rejected]

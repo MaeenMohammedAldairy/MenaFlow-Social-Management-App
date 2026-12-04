@@ -282,6 +282,7 @@ export const WHATSAPP_BUNDLE_REASON = {
   mediaAfterProduct: "WHATSAPP_MEDIA_FOLLOWS_PRODUCT_ANCHOR",
   ambiguousMedia: "WHATSAPP_MEDIA_SEQUENCE_REQUIRES_REVIEW",
   ambiguousName: "WHATSAPP_PRODUCT_NAME_REQUIRES_REVIEW",
+  visionMatch: "WHATSAPP_VISION_MATCH_REQUIRES_REVIEW",
 } as const;
 
 const AUTO_ACCEPTABLE_BUNDLE_REASONS = new Set<string>([
@@ -291,6 +292,10 @@ const AUTO_ACCEPTABLE_BUNDLE_REASONS = new Set<string>([
   // Only explicit replies and unambiguous single-product text → single-album
   // pairs (verified by all six strong-signal guards) are auto-accepted.
 ]);
+
+export function isAutoAcceptableProductBundleReason(reason: string): boolean {
+  return AUTO_ACCEPTABLE_BUNDLE_REASONS.has(reason);
+}
 
 // Category, colour, price, currency, spec, and boilerplate words cannot
 // identify a product. Only the distinctive remainder of a message can open or
@@ -1048,7 +1053,7 @@ export function selectAutoAcceptableProductBundleSuggestions(
   const candidateCounts = new Map<string, number>();
   for (const [sourceId, suggestions] of suggestionsByMessage) {
     const strong = suggestions.filter((item) =>
-      AUTO_ACCEPTABLE_BUNDLE_REASONS.has(item.reason),
+      isAutoAcceptableProductBundleReason(item.reason),
     );
     // Weak pairs stay in the review queue even when the run found a different
     // link for the same message.

@@ -37,11 +37,13 @@ import {
 } from "../lib/whatsapp-media-storage";
 import {
   findWhatsAppProductBundleSuggestions,
+  isAutoAcceptableProductBundleReason,
   WHATSAPP_BUNDLE_REASON,
   WHATSAPP_PRODUCT_BUNDLE_WINDOW_MS,
   type WhatsAppSuggestionMessage,
 } from "../lib/whatsapp-association-suggestions";
 import { summarizeWhatsAppAssociationMediaRows } from "../lib/whatsapp-association-media-summary.ts";
+import { loadWhatsAppVisionReviewSuggestions } from "../lib/whatsapp-vision-review-suggestions.ts";
 import {
   getWhatsAppPageAssociations,
   whatsappAssociationPairKey,
@@ -1177,7 +1179,7 @@ router.get(
         string,
         Array<(typeof messages)[number]["associationSuggestions"][number]>
       >();
-      for (const groupMessages of suggestionMessagesByGroup.values()) {
+      for (const [suggestionGroupId, groupMessages] of suggestionMessagesByGroup.entries()) {
         for (const [messageId, suggestions] of
           findWhatsAppProductBundleSuggestions(groupMessages)) {
           const current = suggestionsByMessage.get(messageId) ?? [];
@@ -1186,6 +1188,35 @@ router.get(
             decision: null,
           })));
           suggestionsByMessage.set(messageId, current);
+        }
+        // Vision `review` matches are recomputed from stored fingerprints
+        // (read-only, no model call) and override a weaker suggestion for the
+        // same candidate. Preserve established auto-acceptable evidence: a
+        // review score must never downgrade an explicit reply or a guarded
+        // single-product album match.
+        const groupEdges = (associations.associationRowsByGroup.get(suggestionGroupId) ?? [])
+          .map((row) => ({
+            leftMessageId: row.leftMessageId,
+            rightMessageId: row.rightMessageId,
+            decision: row.decision,
+          }));
+        const visionSuggestions = await loadWhatsAppVisionReviewSuggestions(
+          { workspaceId, instanceName: connection.instanceName, groupId: suggestionGroupId },
+          groupMessages,
+          groupEdges,
+        );
+        for (const visionSuggestion of visionSuggestions) {
+          const current = suggestionsByMessage.get(visionSuggestion.sourceMessageId) ?? [];
+          const existing = current.find((suggestion) =>
+            suggestion.candidateGroupKey === visionSuggestion.candidateGroupKey,
+          );
+          if (existing && isAutoAcceptableProductBundleReason(existing.reason)) continue;
+          suggestionsByMessage.set(visionSuggestion.sourceMessageId, [
+            ...current.filter((suggestion) =>
+              suggestion.candidateGroupKey !== visionSuggestion.candidateGroupKey,
+            ),
+            { ...visionSuggestion, decision: null },
+          ]);
         }
       }
       const messagesById = new Map(messages.map((message) => [message.id, message]));
