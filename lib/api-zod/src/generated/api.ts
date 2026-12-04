@@ -1020,7 +1020,7 @@ export const ReviewProductExtractionSuggestionResponse = zod.object({
 
 
 /**
- * Writes the product's post text with the workspace AI provider and stores it on the product, so the catalog preview, the share sheet and the publish queue read the same words. The server puts the price and the availability back when the model omits them, and refuses a draft that names another price or exceeds the channel's caption limit. Costs one `aiGenerations` unit; a failed call is refunded.
+ * Writes the product's post text with the workspace AI provider and stores it on the product, so the catalog preview, the share sheet and the publish queue read the same words. The server puts the price and the availability back when the model omits them, and refuses a draft that names another price or exceeds the channel's caption limit. Costs one `aiGenerations` unit; a call that fails, or whose draft the server refuses, is refunded.
  * @summary Draft a marketing post text for one product
  */
 export const GenerateProductPostTextParams = zod.object({
