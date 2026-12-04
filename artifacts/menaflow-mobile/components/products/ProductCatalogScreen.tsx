@@ -1821,11 +1821,16 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
                 </Pressable>
               ) : null}
             </View>
+            {(reviewToolsOpen ||
+              extractionQueue.waitingAssociation > 0 ||
+              extractionQueue.failed > 0 ||
+              extractionQueue.quotaPaused > 0) ? (
+              <ProductExtractionQueueStrip
+                counts={extractionQueue}
+                onOpenSources={() => router.push("/(tabs)/more/sources")}
+              />
+            ) : null}
             {reviewToolsOpen ? <View style={styles.section}>
-            <ProductExtractionQueueStrip
-              counts={extractionQueue}
-              onOpenSources={() => router.push("/(tabs)/more/sources")}
-            />
             <ActionButton
               label="إضافة رسائل للمراجعة"
               icon="message-circle"

@@ -354,3 +354,38 @@ test("the pass can still be switched off with a flag", async () => {
     delete process.env.WHATSAPP_VISION_GROUPING_ENABLED;
   }
 });
+
+test("visionBudget is shared across all groups in one workspace pass and respects skipVisionModelCalls", async () => {
+  const workspaceId = "workspace-vision-budget";
+  for (const groupId of ["g-b1", "g-b2"]) {
+    rows.groups.push({ id: groupId, workspaceId, instanceName: "instance", parentGroupId: null });
+    rows.selections.push({ id: `sel-${groupId}`, workspaceId, instanceName: "instance", groupId, selected: true });
+    for (let index = 0; index < 2; index++) {
+      rows.messages.push({
+        id: `${groupId}-m-${index}`, workspaceId, instanceName: "instance", groupId,
+        messageStatus: "received", messageTimestamp: new Date(), createdAt: new Date(),
+      });
+    }
+  }
+  const seenRemaining = [];
+  visionCalls.length = 0;
+  // Simulate the first group consuming the entire 4-call budget.
+  const originalPush = visionCalls.push.bind(visionCalls);
+  visionCalls.push = (...items) => {
+    for (const item of items) {
+      seenRemaining.push(item.budget.remainingCalls);
+      item.budget.remainingCalls = 0;
+    }
+    return originalPush(...items);
+  };
+  try {
+    await autoAcceptWhatsAppAssociationsForWorkspace(workspaceId);
+    assert.deepEqual(seenRemaining, [4, 0], "second group must NOT reset the exhausted workspace vision budget");
+
+    seenRemaining.length = 0;
+    await autoAcceptWhatsAppAssociationsForWorkspace(workspaceId, { skipVisionModelCalls: true });
+    assert.deepEqual(seenRemaining, [0, 0], "skipVisionModelCalls starts the workspace pass with zero model calls");
+  } finally {
+    delete visionCalls.push;
+  }
+});

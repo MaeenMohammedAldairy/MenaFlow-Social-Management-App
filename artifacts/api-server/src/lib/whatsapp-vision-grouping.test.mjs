@@ -763,3 +763,123 @@ test("a vision review suggestion needs stored candidate media", () => {
   });
   assert.deepEqual(suggestions, []);
 });
+
+test("token boundaries prevent substring brand false matches, model conflicts block auto-link, and pending media cannot act as text-only ads", () => {
+  const prolineAd = suggestionMessage({
+    id: "proline-ad",
+    textBody: "مكنسة Proline الكهربائية المنزلية بسعر 15000 ريال",
+    seconds: 0,
+  });
+  const proPhoto = suggestionMessage({
+    id: "pro-photo",
+    storedMediaCount: 1,
+    mediaCount: 1,
+    seconds: 10,
+  });
+  const { texts: t1, images: i1 } = buildVisionMatchInputs(
+    [prolineAd, proPhoto],
+    [{
+      messageId: proPhoto.id,
+      fingerprint: {
+        brand: "Pro",
+        model: "100",
+        visibleText: "Pro 100",
+        category: "سماعة",
+        colors: [],
+        isLogoOnly: false,
+        isProduct: true,
+      },
+    }],
+  );
+  const d1 = matchWhatsAppImagesToTexts(t1, i1)[0];
+  assert.equal(d1.identity, 0, "\"Pro\" must not substring-match inside \"Proline\"");
+
+  // Explicit model conflict must never auto-link even with shared lexical/brand overlap.
+  const s25Ad = suggestionMessage({
+    id: "s25-ad",
+    textBody: "جوال Samsung Galaxy S25 شاشة اموليد 256 جيجا",
+    seconds: 0,
+  });
+  const a25Photo = suggestionMessage({
+    id: "a25-photo",
+    storedMediaCount: 1,
+    mediaCount: 1,
+    seconds: 10,
+  });
+  const { texts: t2, images: i2 } = buildVisionMatchInputs(
+    [s25Ad, a25Photo],
+    [{
+      messageId: a25Photo.id,
+      fingerprint: {
+        brand: "Samsung",
+        model: "A25",
+        visibleText: "Samsung Galaxy A25 شاشة اموليد",
+        category: "جوال",
+        colors: [],
+        isLogoOnly: false,
+        isProduct: true,
+      },
+    }],
+  );
+  const d2 = matchWhatsAppImagesToTexts(t2, i2)[0];
+  assert.equal(d2.decision, "review");
+  assert.equal(d2.note, "model_conflict");
+
+  // A captioned photo whose download is still pending must not become a text-only candidate.
+  const pendingPhotoWithCaption = suggestionMessage({
+    id: "pending-caption",
+    caption: "سماعة لاسلكية Sony WH1000",
+    mediaAvailable: true,
+    mediaCount: 1,
+    storedMediaCount: 0,
+    pendingMediaCount: 1,
+    seconds: 0,
+  });
+  const { texts: t3 } = buildVisionMatchInputs([pendingPhotoWithCaption], []);
+  assert.equal(t3.length, 0);
+});
+
+test("vision auto-linking refuses >2h gaps and blocks when any album sibling is already linked to a competing text", () => {
+  const ad = suggestionMessage({
+    id: "late-ad",
+    textBody: "جهاز مساج للجسم Relax Tone Spin Body Massager",
+    seconds: 3 * 60 * 60,
+  });
+  const earlyPhoto = suggestionMessage({
+    id: "early-photo",
+    storedMediaCount: 1,
+    mediaCount: 1,
+    seconds: 0,
+  });
+  const { texts, images } = buildVisionMatchInputs(
+    [ad, earlyPhoto],
+    [{
+      messageId: earlyPhoto.id,
+      fingerprint: {
+        brand: "Relax Tone",
+        model: null,
+        visibleText: "Relax Tone Spin Body Massager جهاز مساج للجسم",
+        category: "جهاز مساج للجسم",
+        colors: [],
+        isLogoOnly: false,
+        isProduct: true,
+      },
+    }],
+  );
+  const decision = matchWhatsAppImagesToTexts(texts, images)[0];
+  assert.equal(decision.decision, "review", "a 3-hour gap must require manual review rather than auto-linking");
+
+  // Sibling p1 in the album is already linked to "other"; matching via p2 must still block as competing_text.
+  assert.equal(
+    visionLinkBlockReason({
+      textId: "ad",
+      textRemoteMessageId: "r-ad",
+      imageId: "p2",
+      imageReplyToRemoteId: null,
+      memberIds: ["p1", "p2"],
+      edges: [{ leftMessageId: "other", rightMessageId: "p1", decision: "accepted" }],
+      textIds: new Set(["ad", "other"]),
+    }),
+    "competing_text",
+  );
+});

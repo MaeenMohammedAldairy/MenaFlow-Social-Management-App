@@ -30,6 +30,7 @@ import {
   BUNDLE_FUNCTION_WORDS,
   BUNDLE_GENERIC_TOKENS,
   canonicalProductWords,
+  hasConflictingProductModels,
   WHATSAPP_BUNDLE_REASON,
   type WhatsAppAssociationSuggestion,
   type WhatsAppSuggestionMessage,
@@ -78,6 +79,9 @@ export const VISION_MATCH_TIME_AFTER_SCORE = 0.5;
 /** The photo precedes its ad within the window (album first, text later). */
 export const VISION_MATCH_TIME_BEFORE_SCORE = 0.25;
 export const VISION_MATCH_TIME_WINDOW_MS = 5 * 60_000;
+/** Never auto-link a photo posted >2h after or >30m before an ad; keep as review. */
+export const VISION_AUTO_LINK_MAX_AFTER_MS = 2 * 60 * 60_000;
+export const VISION_AUTO_LINK_MAX_BEFORE_MS = 30 * 60_000;
 /** How far the best ad must be ahead of the second before a link is written. */
 export const VISION_MATCH_MIN_MARGIN = 2;
 /** Below this a photo is not offered to anyone, not even for review. */
@@ -100,15 +104,25 @@ function isGeneric(word: Word): boolean {
 /** Latin letters or digits: a brand, a model, a code — never batch vocabulary. */
 const IDENTITY_TOKEN_PATTERN = /[A-Za-z0-9]/;
 
-function normalizedSequence(text: string): string {
-  return canonicalProductWords(text).join(" ");
-}
-
 /** Whether the ad writes the brand or code the photo shows, as whole words. */
 function containsPhrase(haystack: string, needle: string | null): boolean {
   if (!needle) return false;
-  const phrase = normalizedSequence(needle);
-  return phrase.length > 2 && normalizedSequence(haystack).includes(phrase);
+  const needleWords = canonicalProductWords(needle);
+  if (needleWords.length === 0) return false;
+  if (needleWords.join(" ").length <= 2) return false;
+  const haystackWords = canonicalProductWords(haystack);
+  if (haystackWords.length < needleWords.length) return false;
+  for (let i = 0; i <= haystackWords.length - needleWords.length; i += 1) {
+    let matched = true;
+    for (let j = 0; j < needleWords.length; j += 1) {
+      if (haystackWords[i + j] !== needleWords[j]) {
+        matched = false;
+        break;
+      }
+    }
+    if (matched) return true;
+  }
+  return false;
 }
 
 function latinWords(text: string): string[] {
@@ -124,8 +138,8 @@ function latinWords(text: string): string[] {
 function hasBrandMismatch(image: VisionMatchImage, text: VisionMatchText): boolean {
   const { brand, visibleText } = image.fingerprint;
   if (!brand || containsPhrase(text.text, brand)) return false;
-  const shown = visibleText.toLocaleLowerCase();
-  return latinWords(text.text).some((word) => !shown.includes(word));
+  const shownWords = new Set(latinWords(visibleText));
+  return latinWords(text.text).some((word) => !shownWords.has(word));
 }
 
 export function matchWhatsAppImagesToTexts(
@@ -230,9 +244,25 @@ export function matchWhatsAppImagesToTexts(
       };
     }
     const margin = best.total - (second?.total ?? 0);
-    const strong = (best.identity >= 1 || (best.lexical >= 2 && best.categoryMatch)) &&
-      margin >= VISION_MATCH_MIN_MARGIN;
     const brandMismatch = hasBrandMismatch(image, best.text);
+    const modelConflict = hasConflictingProductModels(
+      [fingerprint.brand, fingerprint.model, fingerprint.visibleText]
+        .filter(Boolean)
+        .join(" "),
+      best.text.text,
+    );
+    const weakLexicalWithBrandMismatch =
+      brandMismatch && best.identity === 0 && best.lexical < VISION_MATCH_MAX_LEXICAL_SCORE;
+    const bestGapMs = image.timestampMs - best.text.timestampMs;
+    const withinAutoTimeWindow =
+      Number.isFinite(bestGapMs) &&
+      bestGapMs >= -VISION_AUTO_LINK_MAX_BEFORE_MS &&
+      bestGapMs <= VISION_AUTO_LINK_MAX_AFTER_MS;
+    const strong = (best.identity >= 1 || (best.lexical >= 2 && best.categoryMatch)) &&
+      margin >= VISION_MATCH_MIN_MARGIN &&
+      withinAutoTimeWindow &&
+      !modelConflict &&
+      !weakLexicalWithBrandMismatch;
     return {
       imageId: image.id,
       textId: best.text.id,
@@ -245,7 +275,11 @@ export function matchWhatsAppImagesToTexts(
       lexical: best.lexical,
       time: best.time,
       matchedWords: best.matchedWords,
-      note: brandMismatch ? "brand_not_in_text" : null,
+      note: modelConflict
+        ? "model_conflict"
+        : brandMismatch
+          ? "brand_not_in_text"
+          : null,
     };
   });
 }
@@ -370,8 +404,18 @@ export function visionLinkBlockReason(
   }
   const textComponent = new Set(connectedWhatsAppMessageIds(input.textId, input.edges));
   if (input.memberIds.some((id) => textComponent.has(id))) return "already_linked";
-  const imageComponent = connectedWhatsAppMessageIds(input.imageId, input.edges);
-  if (imageComponent.some((id) => id !== input.textId && input.textIds.has(id))) {
+  const groupMemberIds = new Set([input.imageId, ...input.memberIds]);
+  const imageComponent = new Set<string>();
+  for (const memberId of groupMemberIds) {
+    for (const connectedId of connectedWhatsAppMessageIds(memberId, input.edges)) {
+      imageComponent.add(connectedId);
+    }
+  }
+  if (
+    [...imageComponent].some(
+      (id) => id !== input.textId && !groupMemberIds.has(id) && input.textIds.has(id),
+    )
+  ) {
     return "competing_text";
   }
   return null;
@@ -395,6 +439,16 @@ function visionHasStoredMedia(message: WhatsAppSuggestionMessage): boolean {
   return message.storedMediaCount !== undefined
     ? message.storedMediaCount > 0
     : message.mediaAvailable || message.mediaCount > 0;
+}
+
+function visionHasPendingMedia(message: WhatsAppSuggestionMessage): boolean {
+  if ((message.pendingMediaCount ?? 0) > 0) return true;
+  if (message.storedMediaCount !== undefined) {
+    return message.mediaAvailable &&
+      message.storedMediaCount === 0 &&
+      (message.failedMediaCount ?? 0) === 0;
+  }
+  return false;
 }
 
 function visionMessageText(message: WhatsAppSuggestionMessage): string {
@@ -421,7 +475,11 @@ export function buildVisionMatchInputs(
   fingerprintRows: readonly VisionFingerprintRow[],
 ): { texts: VisionMatchText[]; images: VisionMatchImage[] } {
   const texts: VisionMatchText[] = messages
-    .filter((message) => !visionHasStoredMedia(message) && visionMessageText(message))
+    .filter((message) =>
+      !visionHasStoredMedia(message) &&
+      !visionHasPendingMedia(message) &&
+      visionMessageText(message),
+    )
     .map((message) => ({
       id: message.id,
       text: visionMessageText(message),
@@ -458,7 +516,11 @@ export function visionReviewSuggestions(input: {
   const suggestions: WhatsAppAssociationSuggestion[] = [];
   const textIds = new Set(
     [...input.messagesById.values()]
-      .filter((message) => !visionHasStoredMedia(message) && visionMessageText(message))
+      .filter((message) =>
+        !visionHasStoredMedia(message) &&
+        !visionHasPendingMedia(message) &&
+        visionMessageText(message),
+      )
       .map((message) => message.id),
   );
   for (const group of input.groups) {

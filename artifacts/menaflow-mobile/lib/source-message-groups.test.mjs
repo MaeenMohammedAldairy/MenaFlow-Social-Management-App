@@ -927,3 +927,41 @@ test("blocks a singleton empty protocol album but keeps an album with off-page s
   assert.equal(canConvertWhatsAppMessageGroup(albumWithSibling), true);
 });
 
+test("deduplicates repeated external source suggestions when multiple photos inside one card match the same off-page offer", () => {
+  const grouped = groupWhatsAppMessages([
+    message({
+      id: "photo-1",
+      contentBundleId: "bundle-multi",
+      mediaAvailable: true,
+      media: [{ id: "m1", mediaType: "image", downloadStatus: "stored" }],
+      associationSuggestions: [{
+        sourceMessageId: "external-offer",
+        candidateMessageId: "photo-1",
+        candidateGroupKey: "message:photo-1",
+        sourceText: "شربات السلكون مع حزام ربطه",
+        candidateText: null,
+        candidateMediaCount: 1,
+      }],
+    }),
+    message({
+      id: "photo-2",
+      contentBundleId: "bundle-multi",
+      mediaAvailable: true,
+      media: [{ id: "m2", mediaType: "image", downloadStatus: "stored" }],
+      associationSuggestions: [{
+        sourceMessageId: "external-offer",
+        candidateMessageId: "photo-2",
+        candidateGroupKey: "message:photo-2",
+        sourceText: "شربات السلكون مع حزام ربطه",
+        candidateText: null,
+        candidateMediaCount: 1,
+      }],
+    }),
+  ]);
+
+  assert.equal(grouped.length, 1);
+  assert.equal(grouped[0].associationSuggestions.length, 1);
+  assert.equal(grouped[0].associationSuggestions[0].sourceMessageId, "external-offer");
+  assert.equal(grouped[0].associationSuggestions[0].previewSide, "source");
+});
+

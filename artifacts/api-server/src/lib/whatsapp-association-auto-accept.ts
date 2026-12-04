@@ -74,6 +74,7 @@ export type WhatsAppAssociationAutoAcceptResult = {
  */
 export async function autoAcceptWhatsAppAssociationsForWorkspace(
   workspaceId: string,
+  options?: { skipVisionModelCalls?: boolean },
 ): Promise<WhatsAppAssociationAutoAcceptResult> {
   const cursor = groupCursors.get(workspaceId);
   // Page actual groups, not selections: a selected community may include an
@@ -124,6 +125,7 @@ export async function autoAcceptWhatsAppAssociationsForWorkspace(
   // is for the whole workspace pass, not for one group.
   const visionMode = visionGroupingMode();
   const visionBudget = { remainingCalls: 0 };
+  let visionBudgetInitialized = Boolean(options?.skipVisionModelCalls);
   for (const selection of selections) {
     const groupId = selection.groupId;
     if (!groupId) continue;
@@ -177,8 +179,9 @@ export async function autoAcceptWhatsAppAssociationsForWorkspace(
             runWhatsAppVisionGroupingForGroup,
             WHATSAPP_VISION_GROUPING_MAX_CALLS_PER_PASS,
           } = await import("./whatsapp-vision-grouping.ts");
-          if (visionBudget.remainingCalls <= 0) {
+          if (!visionBudgetInitialized) {
             visionBudget.remainingCalls = WHATSAPP_VISION_GROUPING_MAX_CALLS_PER_PASS;
+            visionBudgetInitialized = true;
           }
           await runWhatsAppVisionGroupingForGroup({
             workspaceId,

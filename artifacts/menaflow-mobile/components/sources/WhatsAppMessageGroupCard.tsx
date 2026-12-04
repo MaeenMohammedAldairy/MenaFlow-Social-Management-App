@@ -59,6 +59,9 @@ type Props = {
     decision: "accepted" | "rejected",
   ) => void;
   onUndoAssociation: (firstMessageId: string, secondMessageId: string) => void;
+  canLoadMorePreviews?: boolean;
+  loadingMorePreviews?: boolean;
+  onLoadMorePreviews?: () => void;
 };
 
 function describeAssociationEndpoint(
@@ -90,9 +93,21 @@ export function WhatsAppMessageGroupCard({
   associationDecisionPending,
   onAssociationDecision,
   onUndoAssociation,
+  canLoadMorePreviews = false,
+  loadingMorePreviews = false,
+  onLoadMorePreviews,
 }: Props) {
   const colors = useColors();
   const [textExpanded, setTextExpanded] = useState(false);
+  const [savedAssociationsExpanded, setSavedAssociationsExpanded] = useState(false);
+  const [suggestionsExpanded, setSuggestionsExpanded] = useState(false);
+  const showSavedAssociationItems =
+    group.acceptedContentAssociations.length <= 1 || savedAssociationsExpanded;
+  const visibleSuggestions = suggestionsExpanded
+    ? group.associationSuggestions
+    : group.associationSuggestions.slice(0, 2);
+  const hiddenSuggestionCount =
+    group.associationSuggestions.length - visibleSuggestions.length;
   const [inquiryExpanded, setInquiryExpanded] = useState(false);
   const [brokenImageIds, setBrokenImageIds] = useState<Record<string, boolean>>(
     {},
@@ -820,7 +835,7 @@ export function WhatsAppMessageGroupCard({
             </Text>
           </View>
 
-          {group.associationSuggestions.map((suggestion) => {
+          {visibleSuggestions.map((suggestion) => {
             const actionKey = `${suggestion.sourceMessageId}:${suggestion.candidateMessageId}`;
             const pending = associationDecisionPending === actionKey;
             const previewMediaStatus = suggestion.previewMedia.reduce(
@@ -974,14 +989,42 @@ export function WhatsAppMessageGroupCard({
                 {suggestion.previewSide === "candidate" &&
                 suggestion.previewMedia.length === 0 &&
                 suggestion.candidateMediaCount > 0 ? (
-                  <Text
-                    style={[
-                      styles.associationDesc,
-                      { color: colors.mutedForeground },
-                    ]}
-                  >
-                    يتوفر {formatArabicNumber(suggestion.candidateMediaCount)} وسيط مخزّن، لكن معاينته خارج الصفحة الحالية.
-                  </Text>
+                  <View style={{ gap: 6 }}>
+                    <Text
+                      style={[
+                        styles.associationDesc,
+                        { color: colors.mutedForeground },
+                      ]}
+                    >
+                      يتوفر {formatArabicNumber(suggestion.candidateMediaCount)} وسيط مخزّن، لكن معاينته خارج الصفحة الحالية.
+                    </Text>
+                    {canLoadMorePreviews && onLoadMorePreviews ? (
+                      <Pressable
+                        accessibilityRole="button"
+                        disabled={loadingMorePreviews}
+                        onPress={onLoadMorePreviews}
+                        style={({ pressed }) => [
+                          styles.assocSecondaryBtn,
+                          {
+                            alignSelf: "flex-end",
+                            borderColor: colors.border,
+                            opacity: loadingMorePreviews ? 0.55 : pressed ? 0.85 : 1,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.assocSecondaryLabel,
+                            { color: colors.primary },
+                          ]}
+                        >
+                          {loadingMorePreviews
+                            ? "جارٍ تحميل المعاينة…"
+                            : "تحميل الصفحة التالية لعرض المعاينة"}
+                        </Text>
+                      </Pressable>
+                    ) : null}
+                  </View>
                 ) : null}
 
                 <View style={styles.associationActions}>
@@ -1059,6 +1102,31 @@ export function WhatsAppMessageGroupCard({
               </View>
             );
           })}
+          {group.associationSuggestions.length > 2 ? (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setSuggestionsExpanded((current) => !current)}
+              style={({ pressed }) => [
+                styles.assocSecondaryBtn,
+                {
+                  alignSelf: "flex-end",
+                  borderColor: colors.border,
+                  opacity: pressed ? 0.85 : 1,
+                },
+              ]}
+            >
+              <Text
+                style={[
+                  styles.assocSecondaryLabel,
+                  { color: colors.primary },
+                ]}
+              >
+                {suggestionsExpanded
+                  ? "إخفاء الاقتراحات الإضافية"
+                  : `عرض ${formatArabicNumber(hiddenSuggestionCount)} اقتراحات ربط إضافية`}
+              </Text>
+            </Pressable>
+          ) : null}
         </View>
       ) : null}
 
@@ -1069,13 +1137,30 @@ export function WhatsAppMessageGroupCard({
             { backgroundColor: colors.secondary, borderColor: colors.border },
           ]}
         >
-          <View style={styles.associationHeader}>
-            <Icon name="link-2" size={15} color={colors.primary} />
-            <Text style={[styles.associationTitle, { color: colors.foreground }]}>
-              روابط محفوظة في هذه المجموعة
-            </Text>
-          </View>
-          {group.acceptedContentAssociations.map((association) => {
+          <Pressable
+            accessibilityRole="button"
+            disabled={group.acceptedContentAssociations.length <= 1}
+            onPress={() =>
+              setSavedAssociationsExpanded((current) => !current)
+            }
+            style={[
+              styles.associationHeader,
+              { justifyContent: "space-between" },
+            ]}
+          >
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+              <Icon name="link-2" size={15} color={colors.primary} />
+              <Text style={[styles.associationTitle, { color: colors.foreground }]}>
+                روابط محفوظة في هذه المجموعة ({formatArabicNumber(group.acceptedContentAssociations.length)})
+              </Text>
+            </View>
+            {group.acceptedContentAssociations.length > 1 ? (
+              <Text style={[styles.assocSecondaryLabel, { color: colors.primary }]}>
+                {showSavedAssociationItems ? "إخفاء" : "عرض"}
+              </Text>
+            ) : null}
+          </Pressable>
+          {showSavedAssociationItems ? group.acceptedContentAssociations.map((association) => {
             const actionKey = `undo:${association.firstMessageId}:${association.secondMessageId}`;
             const pending = associationDecisionPending === actionKey;
             const firstPreview = describeAssociationEndpoint(
@@ -1143,7 +1228,7 @@ export function WhatsAppMessageGroupCard({
                 </Pressable>
               </View>
             );
-          })}
+          }) : null}
         </View>
       ) : null}
 
