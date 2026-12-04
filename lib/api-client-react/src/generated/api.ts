@@ -37,6 +37,8 @@ import type {
   ExtractWhatsAppProductsInput,
   ExtractWhatsAppProductsResponse,
   FacebookPostVerification,
+  GenerateProductPostTextInput,
+  GeneratedProductPostText,
   GetKnownPostIds200,
   GetPostReportSummaryParams,
   GetPostsPage200,
@@ -100,6 +102,7 @@ import type {
   ProductExtractionReviewResponse,
   ProductInput,
   ProductMediaUploadResponse,
+  ProductPostTextResult,
   ProductPublicationConflict,
   ProductPublicationRetryInput,
   ProductPublicationRetryResponse,
@@ -117,6 +120,7 @@ import type {
   RunWorkerTickParams,
   ScannedPostExtraction,
   ScannedPostExtractionInput,
+  SetProductPostTextInput,
   SocialAccountDetails,
   SocialConnectionsResponse,
   SubscriptionOverview,
@@ -2620,6 +2624,160 @@ export const useReviewProductExtractionSuggestion = <TError = ErrorType<ApiError
         TContext
       > => {
       return useMutation(getReviewProductExtractionSuggestionMutationOptions(options));
+    }
+
+export const getGenerateProductPostTextUrl = (id: string,) => {
+
+
+
+
+  return `/api/social/products/${id}/post-text/generate`
+}
+
+/**
+ * Writes the product's post text with the workspace AI provider and stores it on the product, so the catalog preview, the share sheet and the publish queue read the same words. The server puts the price and the availability back when the model omits them, and refuses a draft that names another price or exceeds the channel's caption limit. Costs one `aiGenerations` unit; a failed call is refunded.
+ * @summary Draft a marketing post text for one product
+ */
+export const generateProductPostText = async (id: string,
+    generateProductPostTextInput?: GenerateProductPostTextInput, options?: Parameters<typeof customFetch>[1]): Promise<GeneratedProductPostText> => {
+
+  return customFetch<GeneratedProductPostText>(getGenerateProductPostTextUrl(id),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(generateProductPostTextInput)
+  }
+);}
+
+
+
+
+
+export const getGenerateProductPostTextMutationKey = () => ['generateProductPostText'] as const;
+
+export const getGenerateProductPostTextMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof generateProductPostText>>, TError,GenerateProductPostTextMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof generateProductPostText>>, TError,GenerateProductPostTextMutationVariables, TContext> => {
+
+const mutationKey = getGenerateProductPostTextMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof generateProductPostText>>, GenerateProductPostTextMutationVariables> = (props) => {
+          const {id,data} = props ?? {};
+
+          return  generateProductPostText(id,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type GenerateProductPostTextMutationResult = NonNullable<Awaited<ReturnType<typeof generateProductPostText>>>
+    export type GenerateProductPostTextMutationBody = BodyType<GenerateProductPostTextInput> | undefined
+    export type GenerateProductPostTextMutationError = ErrorType<ApiError>
+    export type GenerateProductPostTextMutationVariables = {id: string;data?: BodyType<GenerateProductPostTextInput>}
+
+    /**
+ * Writes the product's post text with the workspace AI provider and stores it on the product, so the catalog preview, the share sheet and the publish queue read the same words. The server puts the price and the availability back when the model omits them, and refuses a draft that names another price or exceeds the channel's caption limit. Costs one `aiGenerations` unit; a failed call is refunded.
+ * @summary Draft a marketing post text for one product
+ */
+export const useGenerateProductPostText = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof generateProductPostText>>, TError,GenerateProductPostTextMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof generateProductPostText>>,
+        TError,
+        GenerateProductPostTextMutationVariables,
+        TContext
+      > => {
+      return useMutation(getGenerateProductPostTextMutationOptions(options));
+    }
+
+export const getSetProductPostTextUrl = (id: string,) => {
+
+
+
+
+  return `/api/social/products/${id}/post-text`
+}
+
+/**
+ * The merchant's own wording, published exactly as written — no line is appended on his behalf. An empty or null `text` clears the column, and the response then carries the text the server composes.
+ * @summary Store or clear a product's post text
+ */
+export const setProductPostText = async (id: string,
+    setProductPostTextInput: SetProductPostTextInput, options?: Parameters<typeof customFetch>[1]): Promise<ProductPostTextResult> => {
+
+  return customFetch<ProductPostTextResult>(getSetProductPostTextUrl(id),
+  {
+    ...options,
+    method: 'PUT',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(setProductPostTextInput)
+  }
+);}
+
+
+
+
+
+export const getSetProductPostTextMutationKey = () => ['setProductPostText'] as const;
+
+export const getSetProductPostTextMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setProductPostText>>, TError,SetProductPostTextMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof setProductPostText>>, TError,SetProductPostTextMutationVariables, TContext> => {
+
+const mutationKey = getSetProductPostTextMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof setProductPostText>>, SetProductPostTextMutationVariables> = (props) => {
+          const {id,data} = props ?? {};
+
+          return  setProductPostText(id,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type SetProductPostTextMutationResult = NonNullable<Awaited<ReturnType<typeof setProductPostText>>>
+    export type SetProductPostTextMutationBody = BodyType<SetProductPostTextInput>
+    export type SetProductPostTextMutationError = ErrorType<ApiError>
+    export type SetProductPostTextMutationVariables = {id: string;data: BodyType<SetProductPostTextInput>}
+
+    /**
+ * The merchant's own wording, published exactly as written — no line is appended on his behalf. An empty or null `text` clears the column, and the response then carries the text the server composes.
+ * @summary Store or clear a product's post text
+ */
+export const useSetProductPostText = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setProductPostText>>, TError,SetProductPostTextMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof setProductPostText>>,
+        TError,
+        SetProductPostTextMutationVariables,
+        TContext
+      > => {
+      return useMutation(getSetProductPostTextMutationOptions(options));
     }
 
 export const getPublishCatalogProductsUrl = () => {

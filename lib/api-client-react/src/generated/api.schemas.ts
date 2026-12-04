@@ -785,6 +785,18 @@ export interface CatalogProduct {
      * @nullable
      */
   priceLabel: string | null;
+  /**
+     * The text the merchant wrote or accepted for this product's posts, or null when the server composes one. `publicationText` already resolves it, so a screen reads that and never branches.
+     * @nullable
+     */
+  postText?: string | null;
+  /**
+     * Who wrote the stored text: `ai` for a generated draft the merchant kept, `manual` for his own words, null for the composed text.
+     * @nullable
+     */
+  postTextSource?: string | null;
+  /** @nullable */
+  postTextUpdatedAt?: string | null;
   /** The exact text a post of this product will carry, composed by the server: the name, the description, the price and the availability, each said once. The publish dialog and the share action show this instead of composing their own copy. */
   publicationText: string;
   /** Newest completed publication per channel+account, only for jobs that actually reached "published". Returned by the catalog list; omitted by single-product reads. */
@@ -3069,6 +3081,67 @@ export interface ProductExtractionReviewResponse {
   reviewed: boolean;
   field: string;
   correct: boolean;
+}
+
+/**
+ * Defaults to `promotional` — persuasive without exaggeration.
+ */
+export type GenerateProductPostTextInputTone = typeof GenerateProductPostTextInputTone[keyof typeof GenerateProductPostTextInputTone];
+
+
+export const GenerateProductPostTextInputTone = {
+  professional: 'professional',
+  friendly: 'friendly',
+  promotional: 'promotional',
+  concise: 'concise',
+} as const;
+
+export type GenerateProductPostTextInputChannelsItem = typeof GenerateProductPostTextInputChannelsItem[keyof typeof GenerateProductPostTextInputChannelsItem];
+
+
+export const GenerateProductPostTextInputChannelsItem = {
+  facebook: 'facebook',
+  instagram: 'instagram',
+} as const;
+
+export interface GenerateProductPostTextInput {
+  /** Defaults to `promotional` — persuasive without exaggeration. */
+  tone?: GenerateProductPostTextInputTone;
+  /** The destinations this text must fit. Omitted means «assume Instagram», because a caption Instagram would truncate is a surprise better had before the post than after it. */
+  channels?: GenerateProductPostTextInputChannelsItem[];
+}
+
+export type GeneratedProductPostTextSource = typeof GeneratedProductPostTextSource[keyof typeof GeneratedProductPostTextSource];
+
+
+export const GeneratedProductPostTextSource = {
+  ai: 'ai',
+} as const;
+
+export interface GeneratedProductPostText {
+  text: string;
+  source: GeneratedProductPostTextSource;
+  provider?: string;
+  model?: string;
+  generatedAt?: string;
+}
+
+export interface SetProductPostTextInput {
+  /**
+     * The text to store, or null/empty to go back to the composed one.
+     * @nullable
+     */
+  text: string | null;
+}
+
+export interface ProductPostTextResult {
+  text: string;
+  /**
+     * `ai`, `manual`, or null when the server composes the text.
+     * @nullable
+     */
+  source?: string | null;
+  updatedAt?: string;
 }
 
 export type PublishCatalogProductsInputTargetsItemChannel = typeof PublishCatalogProductsInputTargetsItemChannel[keyof typeof PublishCatalogProductsInputTargetsItemChannel];

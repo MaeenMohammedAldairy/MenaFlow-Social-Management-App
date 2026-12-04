@@ -916,6 +916,9 @@ export const CreateProductExtractionDraftResponse = zod.object({
   "publicationBlocked": zod.boolean(),
   "advisoryFields": zod.array(zod.enum(['name', 'description', 'price', 'currency', 'availability', 'media']).describe('A product field the merchant may still need to fill. `price`, `currency`, `availability`, `media` and `name` block publication; `description` is advisory.')).describe('Worth completing, but not enforced'),
   "priceLabel": zod.string().nullable().describe('The price as a merchant reads it, e.g. `9,000 ريال يمني`. Written by the server so every screen formats the same price the same way. Null when there is no price; a price without a currency is still shown as a number.'),
+  "postText": zod.string().nullish().describe('The text the merchant wrote or accepted for this product\'s posts, or null when the server composes one. `publicationText` already resolves it, so a screen reads that and never branches.'),
+  "postTextSource": zod.string().nullish().describe('Who wrote the stored text: `ai` for a generated draft the merchant kept, `manual` for his own words, null for the composed text.'),
+  "postTextUpdatedAt": zod.string().datetime({"offset":true}).nullish(),
   "publicationText": zod.string().describe('The exact text a post of this product will carry, composed by the server: the name, the description, the price and the availability, each said once. The publish dialog and the share action show this instead of composing their own copy.'),
   "publicationHistory": zod.array(zod.object({
   "channel": zod.enum(['facebook', 'instagram']),
@@ -963,6 +966,9 @@ export const CreateProductExtractionDraftResponse = zod.object({
   "publicationBlocked": zod.boolean(),
   "advisoryFields": zod.array(zod.enum(['name', 'description', 'price', 'currency', 'availability', 'media']).describe('A product field the merchant may still need to fill. `price`, `currency`, `availability`, `media` and `name` block publication; `description` is advisory.')).describe('Worth completing, but not enforced'),
   "priceLabel": zod.string().nullable().describe('The price as a merchant reads it, e.g. `9,000 ريال يمني`. Written by the server so every screen formats the same price the same way. Null when there is no price; a price without a currency is still shown as a number.'),
+  "postText": zod.string().nullish().describe('The text the merchant wrote or accepted for this product\'s posts, or null when the server composes one. `publicationText` already resolves it, so a screen reads that and never branches.'),
+  "postTextSource": zod.string().nullish().describe('Who wrote the stored text: `ai` for a generated draft the merchant kept, `manual` for his own words, null for the composed text.'),
+  "postTextUpdatedAt": zod.string().datetime({"offset":true}).nullish(),
   "publicationText": zod.string().describe('The exact text a post of this product will carry, composed by the server: the name, the description, the price and the availability, each said once. The publish dialog and the share action show this instead of composing their own copy.'),
   "publicationHistory": zod.array(zod.object({
   "channel": zod.enum(['facebook', 'instagram']),
@@ -1010,6 +1016,47 @@ export const ReviewProductExtractionSuggestionResponse = zod.object({
   "reviewed": zod.boolean(),
   "field": zod.string(),
   "correct": zod.boolean()
+})
+
+
+/**
+ * Writes the product's post text with the workspace AI provider and stores it on the product, so the catalog preview, the share sheet and the publish queue read the same words. The server puts the price and the availability back when the model omits them, and refuses a draft that names another price or exceeds the channel's caption limit. Costs one `aiGenerations` unit; a failed call is refunded.
+ * @summary Draft a marketing post text for one product
+ */
+export const GenerateProductPostTextParams = zod.object({
+  "id": zod.coerce.string().describe('Identifier of the product')
+})
+
+export const GenerateProductPostTextBody = zod.object({
+  "tone": zod.enum(['professional', 'friendly', 'promotional', 'concise']).optional().describe('Defaults to `promotional` — persuasive without exaggeration.'),
+  "channels": zod.array(zod.enum(['facebook', 'instagram'])).optional().describe('The destinations this text must fit. Omitted means «assume Instagram», because a caption Instagram would truncate is a surprise better had before the post than after it.')
+})
+
+export const GenerateProductPostTextResponse = zod.object({
+  "text": zod.string(),
+  "source": zod.enum(['ai']),
+  "provider": zod.string().optional(),
+  "model": zod.string().optional(),
+  "generatedAt": zod.string().datetime({"offset":true}).optional()
+})
+
+
+/**
+ * The merchant's own wording, published exactly as written — no line is appended on his behalf. An empty or null `text` clears the column, and the response then carries the text the server composes.
+ * @summary Store or clear a product's post text
+ */
+export const SetProductPostTextParams = zod.object({
+  "id": zod.coerce.string().describe('Identifier of the product')
+})
+
+export const SetProductPostTextBody = zod.object({
+  "text": zod.string().nullable().describe('The text to store, or null/empty to go back to the composed one.')
+})
+
+export const SetProductPostTextResponse = zod.object({
+  "text": zod.string(),
+  "source": zod.string().nullish().describe('`ai`, `manual`, or null when the server composes the text.'),
+  "updatedAt": zod.string().datetime({"offset":true}).optional()
 })
 
 
@@ -1921,6 +1968,9 @@ export const ListCatalogProductsResponse = zod.object({
   "publicationBlocked": zod.boolean(),
   "advisoryFields": zod.array(zod.enum(['name', 'description', 'price', 'currency', 'availability', 'media']).describe('A product field the merchant may still need to fill. `price`, `currency`, `availability`, `media` and `name` block publication; `description` is advisory.')).describe('Worth completing, but not enforced'),
   "priceLabel": zod.string().nullable().describe('The price as a merchant reads it, e.g. `9,000 ريال يمني`. Written by the server so every screen formats the same price the same way. Null when there is no price; a price without a currency is still shown as a number.'),
+  "postText": zod.string().nullish().describe('The text the merchant wrote or accepted for this product\'s posts, or null when the server composes one. `publicationText` already resolves it, so a screen reads that and never branches.'),
+  "postTextSource": zod.string().nullish().describe('Who wrote the stored text: `ai` for a generated draft the merchant kept, `manual` for his own words, null for the composed text.'),
+  "postTextUpdatedAt": zod.string().datetime({"offset":true}).nullish(),
   "publicationText": zod.string().describe('The exact text a post of this product will carry, composed by the server: the name, the description, the price and the availability, each said once. The publish dialog and the share action show this instead of composing their own copy.'),
   "publicationHistory": zod.array(zod.object({
   "channel": zod.enum(['facebook', 'instagram']),
@@ -2014,6 +2064,9 @@ export const CreateCatalogProductResponse = zod.object({
   "publicationBlocked": zod.boolean(),
   "advisoryFields": zod.array(zod.enum(['name', 'description', 'price', 'currency', 'availability', 'media']).describe('A product field the merchant may still need to fill. `price`, `currency`, `availability`, `media` and `name` block publication; `description` is advisory.')).describe('Worth completing, but not enforced'),
   "priceLabel": zod.string().nullable().describe('The price as a merchant reads it, e.g. `9,000 ريال يمني`. Written by the server so every screen formats the same price the same way. Null when there is no price; a price without a currency is still shown as a number.'),
+  "postText": zod.string().nullish().describe('The text the merchant wrote or accepted for this product\'s posts, or null when the server composes one. `publicationText` already resolves it, so a screen reads that and never branches.'),
+  "postTextSource": zod.string().nullish().describe('Who wrote the stored text: `ai` for a generated draft the merchant kept, `manual` for his own words, null for the composed text.'),
+  "postTextUpdatedAt": zod.string().datetime({"offset":true}).nullish(),
   "publicationText": zod.string().describe('The exact text a post of this product will carry, composed by the server: the name, the description, the price and the availability, each said once. The publish dialog and the share action show this instead of composing their own copy.'),
   "publicationHistory": zod.array(zod.object({
   "channel": zod.enum(['facebook', 'instagram']),
@@ -2138,6 +2191,9 @@ export const ImportPostAsProductResponse = zod.object({
   "publicationBlocked": zod.boolean(),
   "advisoryFields": zod.array(zod.enum(['name', 'description', 'price', 'currency', 'availability', 'media']).describe('A product field the merchant may still need to fill. `price`, `currency`, `availability`, `media` and `name` block publication; `description` is advisory.')).describe('Worth completing, but not enforced'),
   "priceLabel": zod.string().nullable().describe('The price as a merchant reads it, e.g. `9,000 ريال يمني`. Written by the server so every screen formats the same price the same way. Null when there is no price; a price without a currency is still shown as a number.'),
+  "postText": zod.string().nullish().describe('The text the merchant wrote or accepted for this product\'s posts, or null when the server composes one. `publicationText` already resolves it, so a screen reads that and never branches.'),
+  "postTextSource": zod.string().nullish().describe('Who wrote the stored text: `ai` for a generated draft the merchant kept, `manual` for his own words, null for the composed text.'),
+  "postTextUpdatedAt": zod.string().datetime({"offset":true}).nullish(),
   "publicationText": zod.string().describe('The exact text a post of this product will carry, composed by the server: the name, the description, the price and the availability, each said once. The publish dialog and the share action show this instead of composing their own copy.'),
   "publicationHistory": zod.array(zod.object({
   "channel": zod.enum(['facebook', 'instagram']),
@@ -2261,6 +2317,9 @@ export const UpdateCatalogProductResponse = zod.object({
   "publicationBlocked": zod.boolean(),
   "advisoryFields": zod.array(zod.enum(['name', 'description', 'price', 'currency', 'availability', 'media']).describe('A product field the merchant may still need to fill. `price`, `currency`, `availability`, `media` and `name` block publication; `description` is advisory.')).describe('Worth completing, but not enforced'),
   "priceLabel": zod.string().nullable().describe('The price as a merchant reads it, e.g. `9,000 ريال يمني`. Written by the server so every screen formats the same price the same way. Null when there is no price; a price without a currency is still shown as a number.'),
+  "postText": zod.string().nullish().describe('The text the merchant wrote or accepted for this product\'s posts, or null when the server composes one. `publicationText` already resolves it, so a screen reads that and never branches.'),
+  "postTextSource": zod.string().nullish().describe('Who wrote the stored text: `ai` for a generated draft the merchant kept, `manual` for his own words, null for the composed text.'),
+  "postTextUpdatedAt": zod.string().datetime({"offset":true}).nullish(),
   "publicationText": zod.string().describe('The exact text a post of this product will carry, composed by the server: the name, the description, the price and the availability, each said once. The publish dialog and the share action show this instead of composing their own copy.'),
   "publicationHistory": zod.array(zod.object({
   "channel": zod.enum(['facebook', 'instagram']),

@@ -121,6 +121,16 @@ test("marks known content/account blockers for user action", () => {
   assert.equal(isProductPublicationActionRequired("META_HTTP_429"), false);
 });
 
+test("a post text the merchant must fix is an action, not a retry", () => {
+  // The queue marks these action_required: retrying the same text produces the
+  // same refusal, and a retry that burns attempts hides the real message.
+  assert.equal(isProductPublicationActionRequired("PRODUCT_POST_TEXT_TOO_LONG"), true);
+  assert.equal(isProductPublicationActionRequired("PRODUCT_POST_TEXT_PRICE_MISMATCH"), true);
+  assert.equal(isProductPublicationActionRequired("PRODUCT_POST_TEXT_REQUIRED"), true);
+  assert.equal(isProductPublicationActionRequired("PRODUCT_POST_TEXT_TOO_LONG_X"), false);
+  assert.equal(isProductPublicationActionRequired("META_HTTP_500"), false);
+});
+
 test("incomplete product fields are a merchant action, not a retry", () => {
   assert.equal(isProductPublicationActionRequired("PRODUCT_FIELDS_INCOMPLETE"), true);
   assert.equal(isProductPublicationActionRequired("PRODUCT_POST_CONTENT_REQUIRED"), false);

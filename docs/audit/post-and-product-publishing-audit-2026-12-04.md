@@ -558,3 +558,16 @@ status: normalizeClientSettableStatus(data.status, "draft"),
 
 **التالي (المرحلة 2):** مسارا `POST /social/products/:id/post-text/generate` و`PUT /social/products/:id/post-text`، وفحوص ما قبل الإدراج في مسار النشر، ثم توليد العميل (orval) وربط الواجهة.
 
+### المرحلة 2 (نُفِّذت): المسارات والفحوص والعقد
+
+| ما نُفِّذ | الملف |
+| --- | --- |
+| `POST /social/products/:id/post-text/generate` — يبني الطلب من حقائق المنتج على الخادم، يستهلك وحدة واحدة، يعيد السعر والتوفر بـ`finalizeProductPostText`، يرفض الطول أو سعراً مخالفاً، ثم **يحفظ** النص مع الموديل والمزوّد وإصدار الطلب | `routes/product-post-text.ts` |
+| `PUT /social/products/:id/post-text` — نص التاجر كما كتبه (لا أسطر تُضاف نيابة عنه)، و`null` = استعادة النص التلقائي | نفسه |
+| تسجيل `PRODUCT_POST_TEXT_REQUIRED/TOO_LONG/PRICE_MISMATCH` كأخطاء إجراء تاجر (409) | `lib/error-codes.ts` |
+| فحص قبل الإدراج لكل منتج في مسار النشر: الطول حسب القنوات المختارة + تطابق السعر — يُصلح القصّ الصامت عند 2200 لكل النصوص | `routes/product-publishing.ts:219-236` |
+| دفاع أخير في الطابور: نص غير صالح ⇒ `action_required` لا إعادة محاولة | `lib/product-publishing.ts:136-147` + `product-publishing-logic.ts:182` |
+| العقد: مساران + مخططات + حقول `postText/postTextSource/postTextUpdatedAt` على `CatalogProduct`، وتوليد العميل بـorval 8.49 (إضافات فقط: 290 سطراً، بلا حذف) | `lib/api-spec/openapi.yaml`, `lib/api-*` |
+
+بهذا اكتمل الخادم؛ المتبقي هو الواجهة (المرحلة 3): محرّر النص داخل نافذة المراجعة، زر التوليد، العدّاد، والاستعادة.
+

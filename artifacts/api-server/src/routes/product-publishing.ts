@@ -21,6 +21,7 @@ import { requireWorkspace, requestWorkspaceId, requestWorkspaceUserId } from "..
 import { requireOwnerId } from "../lib/owner-access";
 import { requireProductWriter } from "../lib/product-intake-service.ts";
 import { processProductPublicationQueue } from "../lib/product-publishing";
+import { productPostText, validateProductPostText } from "../lib/product-post-text.ts";
 import { getSubscriptionOverview } from "../lib/subscriptions";
 import { logger } from "../lib/logger.ts";
 
@@ -218,6 +219,26 @@ router.post(
       incompleteProducts,
     });
     return;
+  }
+
+  // Two failures this check exists for: Instagram silently truncated a caption
+  // past 2200 characters, and a draft written before a price change went out
+  // advertising the old number. Both are refused here, before a job exists.
+  const requestedChannels = targets.map((target) => target.channel);
+  for (const product of publishableProducts) {
+    const verdict = validateProductPostText({
+      text: productPostText(product),
+      product,
+      channels: requestedChannels,
+    });
+    if (!verdict.ok) {
+      res.status(409).json({
+        error: `«${product.name}»: ${verdict.message}`,
+        code: verdict.code,
+        productId: product.id,
+      });
+      return;
+    }
   }
 
   const matrix = buildProductPublicationMatrix(productIds, targets);

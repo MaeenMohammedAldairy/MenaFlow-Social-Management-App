@@ -13,7 +13,7 @@ import {
   isProductPublicationActionRequired,
   isVerifiedActiveProduct,
 } from "./product-publishing-logic.ts";
-import { productPostText } from "./product-post-text.ts";
+import { productPostText, validateProductPostText } from "./product-post-text.ts";
 import { productPublicationBlockers } from "./product-draft-policy.ts";
 import {
   STALE_PUBLISHING_AFTER_MS,
@@ -130,6 +130,17 @@ async function preparePost(job: PublicationJob) {
   const body = productPostText(product);
   if (!body.trim()) {
     await markActionRequired(job, "PRODUCT_POST_CONTENT_REQUIRED");
+    return null;
+  }
+  // The publish route checks this before queueing; this is the last line of
+  // defence for a job queued before the product's text changed.
+  const textVerdict = validateProductPostText({
+    text: body,
+    product,
+    channels: [job.channel],
+  });
+  if (!textVerdict.ok) {
+    await markActionRequired(job, textVerdict.code);
     return null;
   }
 

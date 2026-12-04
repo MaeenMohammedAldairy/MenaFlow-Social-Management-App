@@ -1216,6 +1216,105 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiError"
+  /social/products/{id}/post-text/generate:
+    post:
+      operationId: generateProductPostText
+      tags: [products]
+      security:
+        - bearerAuth: []
+      summary: Draft a marketing post text for one product
+      description: >-
+        Writes the product's post text with the workspace AI provider and stores
+        it on the product, so the catalog preview, the share sheet and the
+        publish queue read the same words. The server puts the price and the
+        availability back when the model omits them, and refuses a draft that
+        names another price or exceeds the channel's caption limit. Costs one
+        `aiGenerations` unit; a failed call is refunded.
+      parameters:
+        - $ref: "#/components/parameters/ProductId"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GenerateProductPostTextInput"
+      responses:
+        "200":
+          description: The stored draft
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GeneratedProductPostText"
+        "403":
+          description: AI quota exhausted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: No such product in this workspace
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: >-
+            The product is incomplete for publication, or the draft contradicts
+            the product's facts.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "502":
+          description: The AI provider failed or is not configured
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+  /social/products/{id}/post-text:
+    put:
+      operationId: setProductPostText
+      tags: [products]
+      security:
+        - bearerAuth: []
+      summary: Store or clear a product's post text
+      description: >-
+        The merchant's own wording, published exactly as written — no line is
+        appended on his behalf. An empty or null `text` clears the column, and
+        the response then carries the text the server composes.
+      parameters:
+        - $ref: "#/components/parameters/ProductId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetProductPostTextInput"
+      responses:
+        "200":
+          description: The stored text, or the composed one after a clear
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProductPostTextResult"
+        "400":
+          description: Invalid text value
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: No such product in this workspace
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: The text is too long or contradicts the product's price
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
   /social/products/publish:
     post:
       operationId: publishCatalogProducts
@@ -5081,6 +5180,20 @@ components:
             the server so every screen formats the same price the same way. Null
             when there is no price; a price without a currency is still shown as
             a number.
+        postText:
+          type: [string, "null"]
+          description: >-
+            The text the merchant wrote or accepted for this product's posts, or
+            null when the server composes one. `publicationText` already
+            resolves it, so a screen reads that and never branches.
+        postTextSource:
+          type: [string, "null"]
+          description: >-
+            Who wrote the stored text: `ai` for a generated draft the merchant
+            kept, `manual` for his own words, null for the composed text.
+        postTextUpdatedAt:
+          type: [string, "null"]
+          format: date-time
         publicationText:
           type: string
           description: >-
@@ -7768,7 +7881,62 @@ components:
         correct:
           type: boolean
       required: [reviewed, field, correct]
+    GenerateProductPostTextInput:
+      type: object
+      additionalProperties: false
+      properties:
+        tone:
+          type: string
+          enum: [professional, friendly, promotional, concise]
+          description: Defaults to `promotional` — persuasive without exaggeration.
+        channels:
+          type: array
+          description: >-
+            The destinations this text must fit. Omitted means «assume
+            Instagram», because a caption Instagram would truncate is a
+            surprise better had before the post than after it.
+          items:
+            type: string
+            enum: [facebook, instagram]
+    GeneratedProductPostText:
+      type: object
+      required: [text, source]
+      properties:
+        text:
+          type: string
+        source:
+          type: string
+          enum: [ai]
+        provider:
+          type: string
+        model:
+          type: string
+        generatedAt:
+          type: string
+          format: date-time
+    SetProductPostTextInput:
+      type: object
+      required: [text]
+      additionalProperties: false
+      properties:
+        text:
+          type: [string, "null"]
+          description: The text to store, or null/empty to go back to the composed one.
+    ProductPostTextResult:
+      type: object
+      required: [text]
+      properties:
+        text:
+          type: string
+        source:
+          type: [string, "null"]
+          description: >-
+            `ai`, `manual`, or null when the server composes the text.
+        updatedAt:
+          type: string
+          format: date-time
     PublishCatalogProductsInput:
+
       type: object
       properties:
         requestKey:
