@@ -342,3 +342,44 @@ export function publicationProgress(summary: {
     needsAction: Math.max(0, summary.needsAction),
   };
 }
+
+/** A day is long enough to answer «هل نُشرت دفعة الليلة؟», short enough not to nag. */
+export const LAST_PUBLICATION_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * The batch the merchant published last, read back from storage on the next
+ * launch.
+ *
+ * The request key was component state, so closing the app erased the outcome of
+ * a batch that may have been in flight: the queue kept working, and the only
+ * trace left was a line in each product's history — if he thought to look. The
+ * key is a string; remembering it costs one row in storage.
+ *
+ * Anything unreadable, older than a day, or dated in the future (a changed
+ * device clock) is dropped rather than shown as «آخر دفعة» — a wrong guess here
+ * would point the panel at someone else's jobs.
+ */
+export function parseLastPublication(
+  raw: string | null,
+  now: number,
+): { requestKey: string } | null {
+  if (!raw) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+  const record = parsed as { requestKey?: unknown; at?: unknown };
+  if (typeof record.requestKey !== "string" || !record.requestKey.trim()) {
+    return null;
+  }
+  if (typeof record.at !== "string") return null;
+  const at = Date.parse(record.at);
+  if (!Number.isFinite(at)) return null;
+  const age = now - at;
+  // Five minutes of tolerance for a device clock that drifts while offline.
+  if (age > LAST_PUBLICATION_MAX_AGE_MS || age < -5 * 60 * 1000) return null;
+  return { requestKey: record.requestKey.trim() };
+}

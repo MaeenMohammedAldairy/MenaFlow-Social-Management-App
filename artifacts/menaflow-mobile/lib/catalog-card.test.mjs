@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   catalogCardCompletion,
+  parseLastPublication,
   previousPublications,
   publicationProgress,
   publicationJobErrorLabel,
@@ -211,4 +212,41 @@ test("a job status has one wording, and it never comes back as a code", () => {
   // A status the app has not learned yet reads as Arabic, not as `paused`.
   assert.equal(publicationJobStatusLabel("paused"), "حالة غير معروفة");
   assert.equal(publicationJobStatusLabel(null), "حالة غير معروفة");
+});
+
+test("the last batch survives a restart, and only while it is still the last batch", () => {
+  const now = Date.parse("2026-12-04T12:00:00Z");
+  const raw = JSON.stringify({ requestKey: "req-1", at: "2026-12-04T09:00:00Z" });
+  assert.deepEqual(parseLastPublication(raw, now), { requestKey: "req-1" });
+  // A day old is no longer news.
+  assert.equal(
+    parseLastPublication(
+      JSON.stringify({ requestKey: "req-1", at: "2026-12-03T09:00:00Z" }),
+      now,
+    ),
+    null,
+  );
+  // A clock set forward by a week must not resurrect an old key.
+  assert.equal(
+    parseLastPublication(
+      JSON.stringify({ requestKey: "req-1", at: "2026-12-11T09:00:00Z" }),
+      now,
+    ),
+    null,
+  );
+  // Small drift is tolerated.
+  assert.deepEqual(
+    parseLastPublication(
+      JSON.stringify({ requestKey: "req-2", at: "2026-12-04T12:02:00Z" }),
+      now,
+    ),
+    { requestKey: "req-2" },
+  );
+  // Unreadable or malformed storage reads as nothing, never as a crash.
+  assert.equal(parseLastPublication(null, now), null);
+  assert.equal(parseLastPublication("{", now), null);
+  assert.equal(parseLastPublication("[]", now), null);
+  assert.equal(parseLastPublication(JSON.stringify({ at: "2026-12-04T09:00:00Z" }), now), null);
+  assert.equal(parseLastPublication(JSON.stringify({ requestKey: "  ", at: "2026-12-04T09:00:00Z" }), now), null);
+  assert.equal(parseLastPublication(JSON.stringify({ requestKey: "r", at: "not a date" }), now), null);
 });

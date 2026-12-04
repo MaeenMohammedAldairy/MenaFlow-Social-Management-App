@@ -1,4 +1,8 @@
-import { catalogCardCompletion, type CatalogCompletionField } from "@/lib/catalog-card";
+import {
+  catalogCardCompletion,
+  parseLastPublication,
+  type CatalogCompletionField,
+} from "@/lib/catalog-card";
 import { styles } from "@/components/products/product-catalog-styles";
 import {
   ChangeProposalList,
@@ -53,6 +57,7 @@ import {
   ScrollView,
   View,
 } from "react-native";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { AppAlert as Alert, showAppNotice } from "@/components/AppFeedback";
 import { Image } from "expo-image";
 import { useAuth } from "@clerk/expo";
@@ -473,6 +478,30 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
     queryClient,
     userId,
   ]);
+  // The batch that was in flight when the app closed is not lost: the request
+  // key is remembered locally, so the status panel comes back on the next launch
+  // instead of vanishing with the process. A key older than a day is dropped.
+  const lastPublicationStorageKey = `menaflow.last-publication:${userId ?? "local"}`;
+  useEffect(() => {
+    let cancelled = false;
+    void AsyncStorage.getItem(lastPublicationStorageKey)
+      .then((raw) => {
+        if (cancelled || !raw) return;
+        const remembered = parseLastPublication(raw, Date.now());
+        if (!remembered) {
+          void AsyncStorage.removeItem(lastPublicationStorageKey).catch(
+            () => undefined,
+          );
+          return;
+        }
+        // A batch published in this session wins over the remembered one.
+        setPublicationRequestKey((current) => current ?? remembered.requestKey);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [lastPublicationStorageKey]);
   const refresh = async () => {
     await Promise.all([
       queryClient.invalidateQueries({
@@ -591,6 +620,13 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
       // the same products, and cleared when he does.
       setPublicationPhase("progress");
       setPublishedInDialog(true);
+      void AsyncStorage.setItem(
+        `menaflow.last-publication:${userId ?? "local"}`,
+        JSON.stringify({
+          requestKey: result.requestKey,
+          at: new Date().toISOString(),
+        }),
+      ).catch(() => undefined);
       await queryClient.invalidateQueries({
         queryKey: ["product-publication-jobs", userId ?? "local"],
       });
