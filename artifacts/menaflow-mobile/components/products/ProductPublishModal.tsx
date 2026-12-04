@@ -39,6 +39,7 @@ import type {
   ProductPublicationSnapshot,
   PublishableAccount,
 } from "@/lib/product-catalog-api";
+import { productAvailabilityLabel } from "@/lib/product-comparison";
 import { formatUserErrorMessage } from "@/lib/user-error-message";
 
 /**
@@ -56,12 +57,6 @@ import { formatUserErrorMessage } from "@/lib/user-error-message";
  * instead of after a 409, and a repeat is named by channel and day rather than
  * counted.
  */
-
-const AVAILABILITY_LABELS: Record<string, string> = {
-  in_stock: "متوفر",
-  out_of_stock: "غير متوفر",
-  preorder: "طلب مسبق",
-};
 
 function channelLabel(channel: string): string {
   return channel === "facebook" ? "فيسبوك" : "إنستغرام";
@@ -466,8 +461,13 @@ export const ProductPublishModal = React.memo(function ProductPublishModal({
                       ? "النص أطول من حد إنستغرام"
                       : "جاهز";
                 const previous = previousPublications(product, targets);
+                // Unknown availability is left out of the facts line: «بلا سعر ·
+                // غير محدد» says nothing the merchant can act on, and the badge
+                // above already names it when it blocks publishing.
                 const availability =
-                  AVAILABILITY_LABELS[product.availability] ?? null;
+                  product.availability === "unknown"
+                    ? null
+                    : productAvailabilityLabel(product.availability);
 
                 return (
                   <View

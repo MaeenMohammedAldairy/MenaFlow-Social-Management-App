@@ -16,8 +16,30 @@ const availabilityLabels: Readonly<Record<string, string>> = {
   in_stock: "متوفر",
   out_of_stock: "غير متوفر",
   preorder: "طلب مسبق",
-  unknown: "غير محدد",
 };
+
+/**
+ * One wording for «التوفر» wherever a product is described.
+ *
+ * It lived in five places with two spellings of the unknown case, and the two
+ * drifted: the card said «التوفر غير محدد» while the publish dialog said nothing
+ * at all. Screens may pass their own `unknownLabel` when the surrounding words
+ * already carry «التوفر».
+ *
+ * The two `lib` modules that still hold a copy (`product-share-export`,
+ * `product-comparison`) cannot import this one: their unit tests load them
+ * through Node's type stripping, which does not resolve an extensionless
+ * relative import, and writing `.ts` in the specifier needs a tsconfig change.
+ * Recorded here so the next reader knows it is a constraint, not an oversight.
+ */
+export function productAvailabilityLabel(
+  value: unknown,
+  unknownLabel = "غير محدد",
+): string {
+  const status = typeof value === "string" ? value.trim() : "";
+  if (!status || status === "unknown") return unknownLabel;
+  return availabilityLabels[status] ?? unknownLabel;
+}
 const statusLabels: Readonly<Record<string, string>> = {
   active: "مفعّل في الكتالوج",
   draft: "مسودة",
@@ -35,7 +57,9 @@ export function productComparisonValue(field: string, value: unknown): string {
     if (field === "mediaUrls") return value.length ? `${value.length} وسائط` : "بلا وسائط";
     return value.join("، ") || "غير محدد";
   }
-  if (field === "availability" && typeof value === "string") return availabilityLabels[value] ?? value;
+  if (field === "availability" && typeof value === "string") {
+    return productAvailabilityLabel(value, value);
+  }
   if (field === "status" && typeof value === "string") return statusLabels[value] ?? value;
   return String(value);
 }

@@ -13,6 +13,7 @@ import {
   type CatalogCompletionField,
 } from "@/lib/catalog-card";
 import { arabicCountPhrase, formatArabicNumber } from "@/lib/formatting";
+import { productAvailabilityLabel } from "@/lib/product-comparison";
 import type {
   CatalogProduct,
   ProductPublicationSnapshot,
@@ -48,12 +49,10 @@ export const ProductCard = React.memo(function ProductCard({
       : product.status === "archived"
         ? "مؤرشف"
         : "مسودة";
-  const availabilityLabel = {
-    unknown: "التوفر غير محدد",
-    in_stock: "متوفر",
-    out_of_stock: "غير متوفر",
-    preorder: "طلب مسبق",
-  }[product.availability];
+  const availabilityLabel = productAvailabilityLabel(
+    product.availability,
+    "التوفر غير محدد",
+  );
   const availableStock = Math.max(
     0,
     product.stockOnHand - product.stockReserved,
