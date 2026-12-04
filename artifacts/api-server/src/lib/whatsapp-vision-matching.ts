@@ -17,6 +17,9 @@
  *   brand.
  * - A word two different ads share is not evidence — it describes the batch,
  *   not the product — unless it is Latin or numeric, which is a code.
+ * - Lexical overlap alone is not enough for an automatic link: without an
+ *   exact brand/model identity, the ad must also share a distinctive word from
+ *   the image's product category. Otherwise the merchant gets a review card.
  * - Time only breaks ties: a photo posted right after its ad is slightly more
  *   likely to belong to it, never enough to link on its own.
  * - A link is written only with a margin of two points over the runner-up.
@@ -174,6 +177,11 @@ export function matchWhatsAppImagesToTexts(
     for (const word of [...words(fingerprint.visibleText), ...words(fingerprint.category)]) {
       if (isDistinctive(word) && !imageWords.has(word.stem)) imageWords.set(word.stem, word);
     }
+    const categoryStems = new Set(
+      words(fingerprint.category)
+        .filter(isDistinctive)
+        .map((word) => word.stem),
+    );
     const ranked = candidates.map((text) => {
       const identity =
         (containsPhrase(text.text, fingerprint.brand) ? VISION_MATCH_IDENTITY_SCORE : 0) +
@@ -182,6 +190,9 @@ export function matchWhatsAppImagesToTexts(
         .filter((word) => textTokens.get(text.id)?.has(word.stem))
         .map((word) => word.raw);
       const lexical = Math.min(VISION_MATCH_MAX_LEXICAL_SCORE, matchedWords.length);
+      const categoryMatch = [...categoryStems].some((stem) =>
+        textTokens.get(text.id)?.has(stem),
+      );
       const gapMs = image.timestampMs - text.timestampMs;
       const time = gapMs >= 0 && gapMs <= VISION_MATCH_TIME_WINDOW_MS
         ? VISION_MATCH_TIME_AFTER_SCORE
@@ -192,6 +203,7 @@ export function matchWhatsAppImagesToTexts(
         text,
         identity,
         lexical,
+        categoryMatch,
         time,
         total: identity + lexical + time,
         matchedWords,
@@ -218,7 +230,7 @@ export function matchWhatsAppImagesToTexts(
       };
     }
     const margin = best.total - (second?.total ?? 0);
-    const strong = (best.identity >= 1 || best.lexical >= 2) &&
+    const strong = (best.identity >= 1 || (best.lexical >= 2 && best.categoryMatch)) &&
       margin >= VISION_MATCH_MIN_MARGIN;
     const brandMismatch = hasBrandMismatch(image, best.text);
     return {

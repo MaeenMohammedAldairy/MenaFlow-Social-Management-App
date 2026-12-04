@@ -200,6 +200,17 @@ test("group GET expands an accepted album bundle across pages without writes or 
     assert.equal(body.messages[0].contentBundleId, "bundle-a");
     assert.equal(body.messages[0].linkedPostId, "post-a");
     assert.deepEqual(body.messages[0].contentBundleMedia.map((item) => item.id).sort(), ["media-a", "media-b"]);
+    assert.deepEqual(body.messages[0].acceptedContentAssociations.map((item) => ({
+      firstMessageId: item.firstMessageId,
+      secondMessageId: item.secondMessageId,
+      firstText: item.firstText,
+      secondHasMedia: item.secondHasMedia,
+    })), [{
+      firstMessageId: "caption",
+      secondMessageId: "photo-a",
+      firstText: "وصف المنتج",
+      secondHasMedia: true,
+    }]);
     assert.equal(db.writes, 0);
     assert.equal(db.reads.filter((table) => table === "menaWhatsAppContentAssociations").length, 1);
   });

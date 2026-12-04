@@ -479,6 +479,36 @@ test("does not display an association suggestion after it has been decided", () 
   assert.deepEqual(grouped[0].associationSuggestions, []);
 });
 
+test("keeps saved accepted links available for a later explicit undo", () => {
+  const acceptedContentAssociation = {
+    firstMessageId: "caption",
+    secondMessageId: "photo",
+    firstText: "عرض تنور الخبز",
+    secondText: null,
+    firstHasMedia: false,
+    secondHasMedia: true,
+    firstTimestamp: "2026-12-04T03:04:48.000Z",
+    secondTimestamp: "2026-12-04T03:21:43.000Z",
+  };
+  const grouped = groupWhatsAppMessages([
+    message({
+      id: "caption",
+      contentBundleId: "bundle",
+      textBody: "عرض تنور الخبز",
+      acceptedContentAssociations: [acceptedContentAssociation],
+    }),
+    message({
+      id: "photo",
+      contentBundleId: "bundle",
+      mediaAvailable: true,
+      acceptedContentAssociations: [acceptedContentAssociation],
+    }),
+  ]);
+
+  assert.equal(grouped.length, 1);
+  assert.deepEqual(grouped[0].acceptedContentAssociations, [acceptedContentAssociation]);
+});
+
 test("moves confirmed album media into the text group's card", () => {
   const grouped = groupWhatsAppMessages([
     message({

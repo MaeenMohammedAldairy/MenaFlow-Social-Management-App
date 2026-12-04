@@ -131,6 +131,8 @@ import type {
   WhatsAppConnectionStatus,
   WhatsAppContentAssociationDecision,
   WhatsAppContentAssociationInput,
+  WhatsAppContentAssociationUndoInput,
+  WhatsAppContentAssociationUndoResult,
   WhatsAppDirectConversationListResponse,
   WhatsAppDirectMessageEnvelope,
   WhatsAppDirectMessageListResponse,
@@ -7064,6 +7066,82 @@ export const useDecideWhatsAppContentAssociation = <TError = ErrorType<ApiError>
         TContext
       > => {
       return useMutation(getDecideWhatsAppContentAssociationMutationOptions(options));
+    }
+
+export const getUndoWhatsAppContentAssociationUrl = () => {
+
+
+
+
+  return `/api/social/whatsapp/content-associations`
+}
+
+/**
+ * Converts the accepted pair into a retained rejection instead of deleting its audit row, reassigns bundle ids if the accepted graph splits, and re-arms changed extraction groups when automatic extraction or prior work requires it. The explicit rejection prevents an automatic matcher from immediately restoring the same link.
+ * @summary Undo a saved WhatsApp content association
+ */
+export const undoWhatsAppContentAssociation = async (whatsAppContentAssociationUndoInput: WhatsAppContentAssociationUndoInput, options?: Parameters<typeof customFetch>[1]): Promise<WhatsAppContentAssociationUndoResult> => {
+
+  return customFetch<WhatsAppContentAssociationUndoResult>(getUndoWhatsAppContentAssociationUrl(),
+  {
+    ...options,
+    method: 'DELETE',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(whatsAppContentAssociationUndoInput)
+  }
+);}
+
+
+
+
+
+export const getUndoWhatsAppContentAssociationMutationKey = () => ['undoWhatsAppContentAssociation'] as const;
+
+export const getUndoWhatsAppContentAssociationMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof undoWhatsAppContentAssociation>>, TError,UndoWhatsAppContentAssociationMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof undoWhatsAppContentAssociation>>, TError,UndoWhatsAppContentAssociationMutationVariables, TContext> => {
+
+const mutationKey = getUndoWhatsAppContentAssociationMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof undoWhatsAppContentAssociation>>, UndoWhatsAppContentAssociationMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  undoWhatsAppContentAssociation(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UndoWhatsAppContentAssociationMutationResult = NonNullable<Awaited<ReturnType<typeof undoWhatsAppContentAssociation>>>
+    export type UndoWhatsAppContentAssociationMutationBody = BodyType<WhatsAppContentAssociationUndoInput>
+    export type UndoWhatsAppContentAssociationMutationError = ErrorType<ApiError>
+    export type UndoWhatsAppContentAssociationMutationVariables = {data: BodyType<WhatsAppContentAssociationUndoInput>}
+
+    /**
+ * Converts the accepted pair into a retained rejection instead of deleting its audit row, reassigns bundle ids if the accepted graph splits, and re-arms changed extraction groups when automatic extraction or prior work requires it. The explicit rejection prevents an automatic matcher from immediately restoring the same link.
+ * @summary Undo a saved WhatsApp content association
+ */
+export const useUndoWhatsAppContentAssociation = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof undoWhatsAppContentAssociation>>, TError,UndoWhatsAppContentAssociationMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof undoWhatsAppContentAssociation>>,
+        TError,
+        UndoWhatsAppContentAssociationMutationVariables,
+        TContext
+      > => {
+      return useMutation(getUndoWhatsAppContentAssociationMutationOptions(options));
     }
 
 export const getListPlansUrl = () => {

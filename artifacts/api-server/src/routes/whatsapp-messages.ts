@@ -62,6 +62,17 @@ const router: IRouter = Router();
 
 const WHATSAPP_MEDIA_STORAGE_ROOT = resolveWhatsAppMediaStorageRoot();
 
+type WhatsAppAcceptedContentAssociationSummary = {
+  firstMessageId: string;
+  secondMessageId: string;
+  firstText: string | null;
+  secondText: string | null;
+  firstHasMedia: boolean;
+  secondHasMedia: boolean;
+  firstTimestamp: string | null;
+  secondTimestamp: string | null;
+};
+
 /** Fields shared by group media and direct-message media. */
 type ServableWhatsAppMedia = {
   id: string;
@@ -935,6 +946,80 @@ router.get(
       const linkedPostBySourceId = new Map(
         linkedPosts.map((post) => [JSON.stringify([post.sourceGroupJid, post.sourceMessageId]), post]),
       );
+      const visibleBundleIds = new Set(rows.flatMap((message) => {
+        const bundle = bundlesByMessage.get(message.id);
+        return bundle ? [bundle.id] : [];
+      }));
+      const acceptedAssociationRows = [
+        ...associations.associationRowsByGroup.values(),
+      ].flat().filter((edge) =>
+        edge.decision === "accepted" &&
+        edge.contentBundleId !== null &&
+        visibleBundleIds.has(edge.contentBundleId),
+      );
+      const associationEndpointIds = [...new Set(acceptedAssociationRows.flatMap((edge) => [
+        edge.leftMessageId,
+        edge.rightMessageId,
+      ]))];
+      const associationPreviewRows = associationEndpointIds.length > 0
+        ? await db.select({
+            id: menaWhatsAppMessages.id,
+            textBody: menaWhatsAppMessages.textBody,
+            caption: menaWhatsAppMessages.caption,
+            mediaAvailable: menaWhatsAppMessages.mediaAvailable,
+            messageTimestamp: menaWhatsAppMessages.messageTimestamp,
+            createdAt: menaWhatsAppMessages.createdAt,
+          }).from(menaWhatsAppMessages).where(and(
+            eq(menaWhatsAppMessages.workspaceId, workspaceId),
+            eq(menaWhatsAppMessages.instanceName, connection.instanceName),
+            inArray(menaWhatsAppMessages.groupId, messageGroupIds),
+            inArray(menaWhatsAppMessages.id, associationEndpointIds),
+          ))
+        : [];
+      const associationPreviewById = new Map(
+        associationPreviewRows.map((message) => [message.id, message]),
+      );
+      const acceptedAssociationsByBundleId = new Map<
+        string,
+        WhatsAppAcceptedContentAssociationSummary[]
+      >();
+      for (const edge of acceptedAssociationRows) {
+        if (!edge.contentBundleId) continue;
+        const first = associationPreviewById.get(edge.leftMessageId);
+        const second = associationPreviewById.get(edge.rightMessageId);
+        if (!first || !second) continue;
+        const textPreview = (message: typeof first) => {
+          const text = message.textBody?.trim() || message.caption?.trim() || "";
+          return text ? text.slice(0, 240) : null;
+        };
+        const timestamp = (message: typeof first) =>
+          (message.messageTimestamp ?? message.createdAt)?.toISOString() ?? null;
+        const summaries = acceptedAssociationsByBundleId.get(edge.contentBundleId) ?? [];
+        summaries.push({
+          firstMessageId: edge.leftMessageId,
+          secondMessageId: edge.rightMessageId,
+          firstText: textPreview(first),
+          secondText: textPreview(second),
+          firstHasMedia: first.mediaAvailable,
+          secondHasMedia: second.mediaAvailable,
+          firstTimestamp: timestamp(first),
+          secondTimestamp: timestamp(second),
+        });
+        acceptedAssociationsByBundleId.set(edge.contentBundleId, summaries);
+      }
+      for (const summaries of acceptedAssociationsByBundleId.values()) {
+        summaries.sort((left, right) =>
+          left.firstMessageId.localeCompare(right.firstMessageId) ||
+          left.secondMessageId.localeCompare(right.secondMessageId),
+        );
+      }
+      const associationAnchorByBundleId = new Map<string, string>();
+      for (const message of rows) {
+        const bundleId = bundlesByMessage.get(message.id)?.id;
+        if (bundleId && !associationAnchorByBundleId.has(bundleId)) {
+          associationAnchorByBundleId.set(bundleId, message.id);
+        }
+      }
 
       const messages = rows.map((message) => {
         const contentBundle = bundlesByMessage.get(message.id) ?? null;
@@ -1000,11 +1085,22 @@ router.get(
             reason: string;
             decision: WhatsAppContentAssociationDecision | null;
           }>,
+          acceptedContentAssociations: [] as WhatsAppAcceptedContentAssociationSummary[],
           media: (mediaByMessage.get(message.id) ?? []).map((media) =>
             serializeWhatsAppMessageMedia(media, requestOrigin),
           ),
         };
       });
+      for (const message of messages) {
+        const bundleId = message.contentBundleId;
+        if (
+          bundleId &&
+          associationAnchorByBundleId.get(bundleId) === message.id
+        ) {
+          message.acceptedContentAssociations =
+            acceptedAssociationsByBundleId.get(bundleId) ?? [];
+        }
+      }
       const bundlesWithAttachedMedia = new Set<string>();
       for (const message of messages) {
         if (!message.contentBundleId) continue;

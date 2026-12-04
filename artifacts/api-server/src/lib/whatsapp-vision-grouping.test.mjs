@@ -538,6 +538,66 @@ test("vision review groups become merchant suggestions, auto and orphan do not",
   assert.equal(suggestions[0].reason, "WHATSAPP_VISION_MATCH_REQUIRES_REVIEW");
 });
 
+test("shared generic words cannot auto-link a tent photo to an oven ad", () => {
+  const ovenAd = suggestionMessage({
+    id: "oven-ad",
+    textBody: "تنور الخبز الأرضي قوي وسريع، مصنوع من قماش متين وبحجم كبير، سعر 17000 ريال",
+    seconds: 0,
+  });
+  const tentPhoto = suggestionMessage({
+    id: "tent-photo",
+    caption: "مخيم عائلي واسع، سعر 17000",
+    mediaAvailable: true,
+    mediaCount: 1,
+    storedMediaCount: 1,
+    seconds: 17 * 60,
+  });
+  const messages = [ovenAd, tentPhoto];
+  const fingerprints = [{
+    messageId: tentPhoto.id,
+    fingerprint: {
+      brand: null,
+      model: null,
+      visibleText: "خيمة تخييم واسعة من قماش متين وحجم كبير",
+      category: "خيمة تخييم",
+      colors: [],
+      isLogoOnly: false,
+      isProduct: true,
+    },
+  }];
+  const { texts, images } = buildVisionMatchInputs(messages, fingerprints);
+  assert.equal(texts.length, 1, "a media caption is not a second text candidate");
+  const decisions = matchWhatsAppImagesToTexts(texts, images);
+  assert.equal(decisions[0].identity, 0);
+  assert.equal(decisions[0].time, 0, "the messages are outside the five-minute window");
+  assert.ok(decisions[0].lexical >= 2, "the generic overlap still scores lexically");
+  assert.equal(decisions[0].decision, "review");
+
+  const groups = groupVisionMatchDecisions(decisions, messages);
+  const suggestions = visionReviewSuggestions({
+    groups,
+    messagesById: new Map(messages.map((message) => [message.id, message])),
+  });
+  assert.equal(suggestions.length, 1);
+  assert.equal(suggestions[0].sourceMessageId, ovenAd.id);
+  assert.equal(suggestions[0].candidateMessageId, tentPhoto.id);
+  assert.equal(suggestions[0].reason, WHATSAPP_BUNDLE_REASON.visionMatch);
+
+  const compatibleAd = suggestionMessage({
+    id: "tent-ad",
+    textBody: "خيمة تخييم واسعة من قماش متين وحجم كبير",
+    seconds: 0,
+  });
+  const compatibleMessages = [compatibleAd, tentPhoto];
+  const compatibleInputs = buildVisionMatchInputs(compatibleMessages, fingerprints);
+  const compatibleDecision = matchWhatsAppImagesToTexts(
+    compatibleInputs.texts,
+    compatibleInputs.images,
+  )[0];
+  assert.equal(compatibleDecision.decision, "auto", "category-aligned, distinctive evidence remains automatic");
+  assert.ok(compatibleDecision.lexical >= 2);
+});
+
 test("a vision review keeps a confirmed album together as one candidate", () => {
   const text = suggestionMessage({ id: "ad", textBody: "خلاط كهربائي منزلي بسعة 2 لتر", seconds: 0 });
   const firstPhoto = suggestionMessage({

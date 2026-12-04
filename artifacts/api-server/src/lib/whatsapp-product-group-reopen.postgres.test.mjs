@@ -341,6 +341,51 @@ test("reopen cannot reset a job concurrently claimed by another PostgreSQL sessi
     }), (error) => error.code === "ASSOCIATION_BUNDLE_TOO_LARGE");
     const largeEdges = await pool.query("SELECT count(*)::int AS count, count(*) FILTER (WHERE content_bundle_id <> 'original-bundle')::int AS changed FROM mena_whatsapp_content_associations WHERE group_id = 'large-group'");
     assert.deepEqual(largeEdges.rows[0], { count: 49, changed: 0 });
+
+    // Undo is a transactionally safe correction: it retains the pair as a
+    // rejection, splits the old bundle ids, and reopens both resulting groups.
+    await pool.query(`
+      INSERT INTO mena_whatsapp_groups VALUES ('undo-group', 'workspace', 'instance', NULL);
+      INSERT INTO mena_whatsapp_group_selections VALUES ('undo-selected', 'workspace', 'instance', 'undo-group', true, true);
+      INSERT INTO mena_whatsapp_messages (id, owner_id, workspace_id, instance_name, group_id, group_jid, message_status) VALUES
+        ('undo-a', 'owner', 'workspace', 'instance', 'undo-group', 'undo@g.us', 'received'),
+        ('undo-b', 'owner', 'workspace', 'instance', 'undo-group', 'undo@g.us', 'received'),
+        ('undo-c', 'owner', 'workspace', 'instance', 'undo-group', 'undo@g.us', 'received'),
+        ('undo-d', 'owner', 'workspace', 'instance', 'undo-group', 'undo@g.us', 'received');
+    `);
+    await decideWhatsAppContentAssociation({ workspaceId: 'workspace', decidedBy: 'owner', firstMessageId: 'undo-a', secondMessageId: 'undo-b', decision: 'accepted' });
+    await decideWhatsAppContentAssociation({ workspaceId: 'workspace', decidedBy: 'owner', firstMessageId: 'undo-c', secondMessageId: 'undo-d', decision: 'accepted' });
+    await decideWhatsAppContentAssociation({ workspaceId: 'workspace', decidedBy: 'owner', firstMessageId: 'undo-b', secondMessageId: 'undo-c', decision: 'accepted' });
+    const mergedUndoEdges = await pool.query("SELECT DISTINCT content_bundle_id FROM mena_whatsapp_content_associations WHERE group_id = 'undo-group' AND decision = 'accepted'");
+    assert.equal(mergedUndoEdges.rowCount, 1);
+
+    const { undoWhatsAppContentAssociation, whatsappProductBundleId } = await import("./whatsapp-content-associations.ts");
+    const undoScope = { workspaceId: 'workspace', instanceName: 'instance', groupId: 'undo-group' };
+    const undone = await undoWhatsAppContentAssociation({
+      workspaceId: 'workspace', decidedBy: 'owner', firstMessageId: 'undo-c', secondMessageId: 'undo-b',
+    });
+    assert.deepEqual(undone, { undone: true, groupMembershipChanged: true });
+    const splitUndoEdges = await pool.query("SELECT left_message_id, right_message_id, decision, content_bundle_id FROM mena_whatsapp_content_associations WHERE group_id = 'undo-group' ORDER BY left_message_id, right_message_id");
+    assert.deepEqual(splitUndoEdges.rows, [
+      {
+        left_message_id: 'undo-a', right_message_id: 'undo-b', decision: 'accepted',
+        content_bundle_id: whatsappProductBundleId(undoScope, ['undo-a', 'undo-b']),
+      },
+      { left_message_id: 'undo-b', right_message_id: 'undo-c', decision: 'rejected', content_bundle_id: null },
+      {
+        left_message_id: 'undo-c', right_message_id: 'undo-d', decision: 'accepted',
+        content_bundle_id: whatsappProductBundleId(undoScope, ['undo-c', 'undo-d']),
+      },
+    ]);
+    const undoJobs = await pool.query("SELECT status, ruleset_version FROM mena_whatsapp_product_extraction_jobs WHERE message_id LIKE 'undo-%' ORDER BY message_id");
+    assert.equal(undoJobs.rowCount, 4);
+    assert.ok(undoJobs.rows.every((job) => job.status === 'pending' && job.ruleset_version === 'v4'));
+    assert.deepEqual(await undoWhatsAppContentAssociation({
+      workspaceId: 'workspace', decidedBy: 'owner', firstMessageId: 'undo-b', secondMessageId: 'undo-c',
+    }), { undone: false, groupMembershipChanged: false }, 'undo retries are idempotent');
+    await assert.rejects(decideWhatsAppContentAssociation({
+      workspaceId: 'workspace', decidedBy: 'owner', firstMessageId: 'undo-b', secondMessageId: 'undo-c', decision: 'accepted',
+    }), (error) => error.code === 'ASSOCIATION_DECISION_CONFLICT');
   } finally {
     if (claim) { await claim.query("ROLLBACK").catch(() => {}); claim.release(); }
     mockDb.restore(); mockLogger.restore();

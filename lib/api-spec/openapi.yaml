@@ -3720,6 +3720,61 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiError"
+    delete:
+      operationId: undoWhatsAppContentAssociation
+      tags: [social]
+      security:
+        - bearerAuth: []
+      summary: Undo a saved WhatsApp content association
+      description: >-
+        Converts the accepted pair into a retained rejection instead of deleting
+        its audit row, reassigns bundle ids if the accepted graph splits, and
+        re-arms changed extraction groups when automatic extraction or prior work
+        requires it. The explicit rejection prevents an automatic matcher from
+        immediately restoring the same link.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WhatsAppContentAssociationUndoInput"
+      responses:
+        "200":
+          description: The association was undone, or the request was an idempotent replay
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WhatsAppContentAssociationUndoResult"
+        "400":
+          description: Missing ids or the same id twice
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: The pair is outside the workspace or no saved decision exists
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: The group is not selected or the association bundle is too large
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "500":
+          description: The saved association could not be undone
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
   /plans:
     get:
       operationId: listPlans
@@ -4671,6 +4726,41 @@ components:
           type: string
           enum: [accepted, rejected]
           nullable: true
+    WhatsAppAcceptedContentAssociation:
+      type: object
+      description: A saved accepted pair that can be explicitly unlinked by the merchant
+      required:
+        - firstMessageId
+        - secondMessageId
+        - firstText
+        - secondText
+        - firstHasMedia
+        - secondHasMedia
+        - firstTimestamp
+        - secondTimestamp
+      properties:
+        firstMessageId:
+          type: string
+        secondMessageId:
+          type: string
+        firstText:
+          type: string
+          nullable: true
+        secondText:
+          type: string
+          nullable: true
+        firstHasMedia:
+          type: boolean
+        secondHasMedia:
+          type: boolean
+        firstTimestamp:
+          type: string
+          format: date-time
+          nullable: true
+        secondTimestamp:
+          type: string
+          format: date-time
+          nullable: true
     WhatsAppMessage:
       type: object
       required:
@@ -4782,6 +4872,11 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/WhatsAppAssociationSuggestion"
+        acceptedContentAssociations:
+          type: array
+          description: Saved accepted pairs relevant to this message's visible bundle
+          items:
+            $ref: "#/components/schemas/WhatsAppAcceptedContentAssociation"
     WhatsAppGroupMessagesResponse:
       type: object
       required: [groupJid, groupName, page, limit, totalCount, hasNextPage, messages]
@@ -6406,6 +6501,27 @@ components:
         contentBundleId:
           type: [string, "null"]
           description: The bundle the pair was linked into. Null when rejected.
+    WhatsAppContentAssociationUndoInput:
+      type: object
+      required: [firstMessageId, secondMessageId]
+      properties:
+        firstMessageId:
+          type: string
+          minLength: 1
+        secondMessageId:
+          type: string
+          minLength: 1
+      additionalProperties: false
+    WhatsAppContentAssociationUndoResult:
+      type: object
+      required: [undone, groupMembershipChanged]
+      properties:
+        undone:
+          type: boolean
+          description: True only when an accepted decision was changed to rejected.
+        groupMembershipChanged:
+          type: boolean
+          description: Whether the accepted-message component split as a result.
     ProductMediaPreview:
       type: object
       required: [id, url, mediaType]

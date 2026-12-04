@@ -136,6 +136,24 @@ export function connectedWhatsAppMessageIds(
 }
 
 
+/** Partition a bounded message set by the accepted edges that remain. */
+export function whatsAppContentAssociationComponents(
+  messageIds: readonly string[],
+  edges: readonly AssociationEdge[],
+): string[][] {
+  const unvisited = new Set(messageIds);
+  const components: string[][] = [];
+  while (unvisited.size > 0) {
+    const seed = [...unvisited].sort()[0]!;
+    const component = connectedWhatsAppMessageIds(seed, edges)
+      .filter((id) => unvisited.has(id))
+      .sort();
+    for (const id of component) unvisited.delete(id);
+    components.push(component.length > 0 ? component : [seed]);
+  }
+  return components;
+}
+
 /** Resolve accepted components once per scope, without database access. */
 export function groupWhatsAppContentAssociations(
   messageIds: readonly string[],
