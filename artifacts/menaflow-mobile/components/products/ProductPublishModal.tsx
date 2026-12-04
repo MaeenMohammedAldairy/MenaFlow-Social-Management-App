@@ -6,6 +6,7 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
+  TextInput,
   View,
 } from "react-native";
 import { showAppNotice } from "@/components/AppFeedback";
@@ -13,7 +14,7 @@ import { CairoText as Text } from "@/components/CairoTypography";
 import { LucideIcon as Icon } from "@/components/LucideIcon";
 import { ActionButton } from "@/components/Ui";
 import { useColors } from "@/hooks/useColors";
-import { publicationPreviewBody } from "@/lib/catalog-card";
+import { INSTAGRAM_CAPTION_LIMIT } from "@/lib/catalog-card";
 import { formatArabicDateTime, formatArabicNumber } from "@/lib/formatting";
 import type {
   CatalogProduct,
@@ -95,6 +96,12 @@ export const ProductPublishModal = React.memo(function ProductPublishModal({
   accountsLoading,
   accountsError,
   publishError,
+  draftPostTexts,
+  generatingPostTextId,
+  postTextError,
+  onChangePostText,
+  onGeneratePostText,
+  onResetPostText,
   selectedTargetKeys,
   instagramMediaMissing,
   repeatedPublicationCount,
@@ -111,6 +118,13 @@ export const ProductPublishModal = React.memo(function ProductPublishModal({
   accountsLoading: boolean;
   accountsError: unknown;
   publishError: string | null;
+  /** Edits the merchant made in this dialog, by product id. */
+  draftPostTexts: Record<string, string>;
+  generatingPostTextId: string | null;
+  postTextError: { productId: string; message: string } | null;
+  onChangePostText: (productId: string, text: string) => void;
+  onGeneratePostText: (product: CatalogProduct) => void;
+  onResetPostText: (productId: string) => void;
   selectedTargetKeys: Set<string>;
   instagramMediaMissing: boolean;
   repeatedPublicationCount: number;
@@ -216,18 +230,121 @@ export const ProductPublishModal = React.memo(function ProductPublishModal({
                       { borderTopColor: colors.border },
                     ]}
                   >
-                    <Text
-                      style={[styles.accountName, { color: colors.foreground }]}
-                    >
-                      {product.name}
-                    </Text>
-                    {/* The server's text, verbatim: this is what the post will
-                        carry, so there is nothing here for the app to compose. */}
-                    <Text
-                      style={[styles.helper, { color: colors.mutedForeground }]}
-                    >
-                      {publicationPreviewBody(product)}
-                    </Text>
+                    {selectedProducts.length > 1 ? (
+                      <Text
+                        style={[styles.accountName, { color: colors.foreground }]}
+                      >
+                        {product.name}
+                      </Text>
+                    ) : null}
+                    {/* Editable: whatever stands here is what gets published, so
+                        the merchant reviews the actual words and not a summary
+                        of them. Generation happens on the server and comes back
+                        already saved; local edits are saved before publishing. */}
+                    {(() => {
+                      const text =
+                        draftPostTexts[product.id] ?? product.publicationText;
+                      const generating = generatingPostTextId === product.id;
+                      const tooLong = text.length > INSTAGRAM_CAPTION_LIMIT;
+                      const edited = text !== product.publicationText;
+                      return (
+                        <>
+                          <TextInput
+                            multiline
+                            value={text}
+                            onChangeText={(value) =>
+                              onChangePostText(product.id, value)
+                            }
+                            editable={!isPending && !generating}
+                            textAlign="right"
+                            accessibilityLabel={`نص منشور ${product.name}`}
+                            style={[
+                              styles.postTextInput,
+                              {
+                                color: colors.foreground,
+                                borderColor: colors.border,
+                                backgroundColor: colors.background,
+                              },
+                            ]}
+                          />
+                          <View style={styles.postTextToolbar}>
+                            <Text
+                              style={[
+                                styles.helper,
+                                {
+                                  color: tooLong
+                                    ? colors.destructive
+                                    : colors.mutedForeground,
+                                },
+                              ]}
+                            >
+                              {formatArabicNumber(text.length)} /{" "}
+                              {formatArabicNumber(INSTAGRAM_CAPTION_LIMIT)}
+                            </Text>
+                            <Pressable
+                              accessibilityRole="button"
+                              disabled={isPending || generating}
+                              onPress={() => onGeneratePostText(product)}
+                              hitSlop={8}
+                            >
+                              <Text
+                                style={[
+                                  styles.link,
+                                  {
+                                    color:
+                                      isPending || generating
+                                        ? colors.mutedForeground
+                                        : colors.primary,
+                                  },
+                                ]}
+                              >
+                                {generating
+                                  ? "جارٍ توليد النص…"
+                                  : product.postTextSource === "ai" ||
+                                      edited
+                                    ? "إعادة توليد النص"
+                                    : "توليد نص تسويقي"}
+                              </Text>
+                            </Pressable>
+                            {edited || product.postText ? (
+                              <Pressable
+                                accessibilityRole="button"
+                                disabled={isPending}
+                                onPress={() => onResetPostText(product.id)}
+                                hitSlop={8}
+                              >
+                                <Text
+                                  style={[
+                                    styles.link,
+                                    { color: colors.mutedForeground },
+                                  ]}
+                                >
+                                  استعادة التلقائي
+                                </Text>
+                              </Pressable>
+                            ) : null}
+                          </View>
+                          {postTextError?.productId === product.id ? (
+                            <Text
+                              accessibilityRole="alert"
+                              style={[
+                                styles.helper,
+                                { color: colors.destructive },
+                              ]}
+                            >
+                              {postTextError.message}
+                            </Text>
+                          ) : null}
+                        </>
+                      );
+                    })()}
+                    {previewExpanded && product.id === selectedProducts[0]?.id ? (
+                      <Text
+                        style={[styles.helper, { color: colors.mutedForeground }]}
+                      >
+                        كل توليد يستهلك وحدة واحدة من حصة الذكاء الاصطناعي.
+                      </Text>
+                    ) : null}
                     {product.mediaPreviews.length ? (
                       <View style={styles.productMediaList}>
                         {product.mediaPreviews.slice(0, 4).map((media, index) =>
@@ -516,6 +633,23 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   previewHeadingCopy: { flex: 1, minWidth: 0, gap: 2 },
+  postTextInput: {
+    minHeight: 96,
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 14,
+    lineHeight: 22,
+    textAlignVertical: "top",
+  },
+  postTextToolbar: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 12,
+    flexWrap: "wrap",
+  },
   targetSectionHeader: {
     minHeight: 44,
     flexDirection: "row",

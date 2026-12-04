@@ -115,8 +115,10 @@ import {
   getWhatsAppProductExtractions,
   publishableAccountsFrom,
   getProductPublicationJobs,
+  generateProductPostText,
   publishCatalogProducts,
   retryProductPublicationJobs,
+  setProductPostText,
   importProductCandidate,
   reviewProductExtraction,
   proposeProductUpdate,
@@ -225,6 +227,18 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
   // dialog covers. A refusal (in-flight duplicate, quota) landed there and the
   // merchant saw a button that stopped and then did nothing.
   const [publishError, setPublishError] = useState("");
+  // Text edits made inside the dialog, by product id. Absent means «whatever the
+  // server already has»; only products present here can be dirty.
+  const [draftPostTexts, setDraftPostTexts] = useState<Record<string, string>>(
+    {},
+  );
+  const [generatingPostTextId, setGeneratingPostTextId] = useState<
+    string | null
+  >(null);
+  const [postTextError, setPostTextError] = useState<{
+    productId: string;
+    message: string;
+  } | null>(null);
   const [csvImportVisible, setCsvImportVisible] = useState(false);
   const [selectedTargetKeys, setSelectedTargetKeys] = useState<Set<string>>(
     new Set(),
@@ -559,6 +573,8 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
       setPublicationRequestKey(result.requestKey);
       setPendingRequestKey(null);
       setPublishError("");
+      setDraftPostTexts({});
+      setPostTextError(null);
       setSelectedProductIds(new Set());
       setProductSelectionMode(false);
       setPublishModalVisible(false);
@@ -909,7 +925,47 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
       return next;
     });
   };
-  const startProductPublication = () => {
+  const generatePostTextFor = useMutation({
+    mutationFn: generateProductPostText,
+    onMutate: (input) => {
+      setGeneratingPostTextId(input.productId);
+      setPostTextError(null);
+    },
+    onSuccess: async (result, input) => {
+      setDraftPostTexts((current) => ({
+        ...current,
+        [input.productId]: result.text,
+      }));
+      // The server already stored it; refresh so `publicationText` stops
+      // differing from the draft and the next publish does not re-save it.
+      await queryClient.invalidateQueries({ queryKey: ["product-catalog"] });
+    },
+    onError: (cause, input) => {
+      setPostTextError({
+        productId: input.productId,
+        message: formatUserErrorMessage(cause, "تعذّر توليد النص الآن."),
+      });
+    },
+    onSettled: () => setGeneratingPostTextId(null),
+  });
+  const resetPostText = useMutation({
+    mutationFn: (productId: string) => setProductPostText(productId, null),
+    onSuccess: async (result, productId) => {
+      setDraftPostTexts((current) => {
+        const next = { ...current };
+        delete next[productId];
+        return next;
+      });
+      setPostTextError(null);
+      await queryClient.invalidateQueries({ queryKey: ["product-catalog"] });
+    },
+    onError: (cause) => {
+      setPublishError(
+        formatUserErrorMessage(cause, "تعذّرت استعادة النص التلقائي."),
+      );
+    },
+  });
+  const startProductPublication = async () => {
     if (selectedTargets.length === 0 || selectedProducts.length === 0) return;
     setPublishError("");
     if (
@@ -918,6 +974,29 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
     ) {
       return;
     }
+    // Save every edited text before queueing: the queue reads the product row,
+    // so an unsaved edit would publish yesterday's wording while the screen
+    // showed the new one.
+    const edited = selectedProducts
+      .map((product) => ({ product, text: draftPostTexts[product.id] }))
+      .filter(
+        (entry): entry is { product: (typeof selectedProducts)[number]; text: string } =>
+          typeof entry.text === "string" &&
+          entry.text.trim() !== entry.product.publicationText.trim(),
+      );
+    if (edited.length > 0) {
+      try {
+        for (const entry of edited) {
+          await setProductPostText(entry.product.id, entry.text.trim());
+        }
+      } catch (cause) {
+        setPublishError(
+          formatUserErrorMessage(cause, "تعذّر حفظ نص المنشور."),
+        );
+        return;
+      }
+    }
+
     const requestKey = pendingRequestKey ?? randomUUID();
     setPendingRequestKey(requestKey);
     publishProducts.mutate({
@@ -2899,6 +2978,8 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
             onPress={() => {
               setSelectedTargetKeys(new Set());
               setPendingRequestKey(randomUUID());
+              setDraftPostTexts({});
+              setPostTextError(null);
               setPublishModalVisible(true);
             }}
           />
@@ -3590,6 +3671,25 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
         accountsLoading={publishableAccounts.isPending}
         accountsError={publishableAccounts.isError ? publishableAccounts.error : null}
         publishError={publishError || null}
+        draftPostTexts={draftPostTexts}
+        generatingPostTextId={generatingPostTextId}
+        postTextError={postTextError}
+        onChangePostText={(productId, text) => {
+          setDraftPostTexts((current) => ({ ...current, [productId]: text }));
+          if (postTextError?.productId === productId) setPostTextError(null);
+        }}
+        onGeneratePostText={(product) => {
+          if (generatingPostTextId) return;
+          generatePostTextFor.mutate({
+            productId: product.id,
+            channels: selectedTargets.map((target) => target.channel),
+            tone: "promotional",
+          });
+        }}
+        onResetPostText={(productId) => {
+          if (generatingPostTextId) return;
+          resetPostText.mutate(productId);
+        }}
         selectedTargetKeys={selectedTargetKeys}
         instagramMediaMissing={instagramMediaMissing}
         repeatedPublicationCount={repeatedPublicationCount}
@@ -3608,6 +3708,8 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
         onClose={() => {
           setPublishModalVisible(false);
           setPublishError("");
+          setDraftPostTexts({});
+          setPostTextError(null);
         }}
       />
       <CountryPickerModal

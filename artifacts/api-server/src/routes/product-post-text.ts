@@ -330,6 +330,20 @@ router.put(
       return;
     }
 
+    if (product.postText === requested) {
+      // Re-saving what is already stored keeps its source and its timestamp: a
+      // client that saves before publishing must not turn an accepted AI draft
+      // into «the merchant wrote this».
+      res.json({
+        text: requested,
+        source: product.postTextSource,
+        ...(product.postTextUpdatedAt
+          ? { updatedAt: product.postTextUpdatedAt.toISOString() }
+          : {}),
+      });
+      return;
+    }
+
     if (requested.length > INSTAGRAM_CAPTION_LIMIT) {
       res.status(409).json(
         errorPayload(
