@@ -2,6 +2,22 @@ export type BackgroundWorkerLoopHandle = {
   stop: () => Promise<void>;
 };
 
+export type BackgroundWorkerLoopOptions = {
+  /**
+   * Optional pre-run gate (e.g. pending DB migrations). Returning `false` skips
+   * the pass without counting an error and retries within `holdRetryMs`.
+   */
+  beforeRun?: () => Promise<boolean>;
+  /**
+   * Return `true` when an error is already reported centrally (e.g. one
+   * rate-limited SCHEMA_BEHIND_MIGRATIONS log instead of 24 stack traces).
+   * State counters still record the error for `/readyz` snapshots.
+   */
+  suppressErrorLog?: (error: unknown) => boolean;
+  /** Retry delay while `beforeRun` holds the loop (default min(interval, 5s)). */
+  holdRetryMs?: number;
+};
+
 /**
  * Heartbeat of one background worker loop, exposed through `/readyz`.
  *
@@ -100,6 +116,7 @@ export function startBackgroundWorkerLoop(
   onError: (error: unknown) => void,
   idleIntervalMs = 3_000,
   drainImmediately = true,
+  options: BackgroundWorkerLoopOptions = {},
 ): BackgroundWorkerLoopHandle {
   const existing = activeLoops.get(name);
   if (existing) return existing;
@@ -136,8 +153,13 @@ export function startBackgroundWorkerLoop(
     state.running = true;
     state.lastRunStartedAt = startedAt;
     activeRun = Promise.resolve()
-      .then(runOnce)
-      .then((processed) => {
+      .then(async () => {
+        if (options.beforeRun && !(await options.beforeRun())) {
+          schedule(options.holdRetryMs ?? Math.min(Math.max(idleIntervalMs, 1_000), 5_000));
+          return;
+        }
+        if (stopping) return;
+        const processed = await runOnce();
         state.consecutiveErrors = 0;
         schedule(drainImmediately && processed > 0 ? 0 : idleIntervalMs);
       })
@@ -145,7 +167,7 @@ export function startBackgroundWorkerLoop(
         state.consecutiveErrors += 1;
         state.lastError = describeError(error);
         state.lastErrorAt = Date.now();
-        onError(error);
+        if (!options.suppressErrorLog?.(error)) onError(error);
         schedule(idleIntervalMs);
       })
       .finally(() => {

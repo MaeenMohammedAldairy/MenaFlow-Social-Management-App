@@ -8,6 +8,7 @@ import {
 import { processWhatsAppMediaDownloadQueue } from "./lib/whatsapp-media-download";
 import { cancelActiveWhatsAppSyncsOnShutdown } from "./lib/whatsapp-sync";
 import { startAppWorkerLoops, type AppWorkerLoops } from "./lib/app-workers";
+import { processSchemaGate } from "./lib/schema-readiness";
 import {
   startQueueDriverLockController,
   type QueueDriverController,
@@ -74,6 +75,10 @@ function startWorkers(): void {
       },
       3_000,
       false,
+      {
+        beforeRun: () => processSchemaGate.shouldRun(),
+        suppressErrorLog: (error) => processSchemaGate.noteError(error),
+      },
     );
     logger.info("Evolution media inline worker started");
   } else {

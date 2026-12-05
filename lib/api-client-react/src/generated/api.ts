@@ -8210,7 +8210,7 @@ export const runWorkerTick = async (params?: RunWorkerTickParams, options?: Para
 
 export const getRunWorkerTickMutationKey = () => ['runWorkerTick'] as const;
 
-export const getRunWorkerTickMutationOptions = <TError = ErrorType<WorkerTickError>,
+export const getRunWorkerTickMutationOptions = <TError = ErrorType<WorkerTickError | WorkerTickResponse>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof runWorkerTick>>, TError,RunWorkerTickMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
 ): UseMutationOptions<Awaited<ReturnType<typeof runWorkerTick>>, TError,RunWorkerTickMutationVariables, TContext> => {
 
@@ -8239,7 +8239,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     export type RunWorkerTickMutationResult = NonNullable<Awaited<ReturnType<typeof runWorkerTick>>>
 
-    export type RunWorkerTickMutationError = ErrorType<WorkerTickError>
+    export type RunWorkerTickMutationError = ErrorType<WorkerTickError | WorkerTickResponse>
     export type RunWorkerTickMutationVariables = {params?: RunWorkerTickParams}
 
     /**
@@ -8248,7 +8248,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
  * Authenticated by `Authorization: Bearer <MENA_WORKER_TICK_SECRET>` (or `CRON_SECRET` when no dedicated name is configured), which is why it carries no `bearerAuth` security: a cron sends no session. With no secret configured the route answers 503 `TICK_DISABLED` rather than running — a deployment that has not decided is a deployment that is closed. `busy` lists workers still running from an earlier pass (never doubled), and `deferred` lists the ones the time budget did not reach.
  * @summary Run one pass over the background queues, now
  */
-export const useRunWorkerTick = <TError = ErrorType<WorkerTickError>,
+export const useRunWorkerTick = <TError = ErrorType<WorkerTickError | WorkerTickResponse>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof runWorkerTick>>, TError,RunWorkerTickMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
  ): UseMutationResult<
         Awaited<ReturnType<typeof runWorkerTick>>,
@@ -8302,7 +8302,7 @@ export const getRunWorkerTickGetQueryKey = (params?: RunWorkerTickGetParams,) =>
     }
 
 
-export const getRunWorkerTickGetQueryOptions = <TData = Awaited<ReturnType<typeof runWorkerTickGet>>, TError = ErrorType<WorkerTickError>>(params?: RunWorkerTickGetParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof runWorkerTickGet>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+export const getRunWorkerTickGetQueryOptions = <TData = Awaited<ReturnType<typeof runWorkerTickGet>>, TError = ErrorType<WorkerTickError | WorkerTickResponse>>(params?: RunWorkerTickGetParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof runWorkerTickGet>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
@@ -8321,7 +8321,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 }
 
 export type RunWorkerTickGetQueryResult = NonNullable<Awaited<ReturnType<typeof runWorkerTickGet>>>
-export type RunWorkerTickGetQueryError = ErrorType<WorkerTickError>
+export type RunWorkerTickGetQueryError = ErrorType<WorkerTickError | WorkerTickResponse>
 
 
 /**
@@ -8330,7 +8330,7 @@ export type RunWorkerTickGetQueryError = ErrorType<WorkerTickError>
  * Authenticated by `Authorization: Bearer <MENA_WORKER_TICK_SECRET>` (or `CRON_SECRET` when no dedicated name is configured), which is why it carries no `bearerAuth` security: a cron sends no session. With no secret configured the route answers 503 `TICK_DISABLED` rather than running — a deployment that has not decided is a deployment that is closed. `busy` lists workers still running from an earlier pass (never doubled), and `deferred` lists the ones the time budget did not reach.
  * @summary Run one pass over the background queues, now
  */
-export function useRunWorkerTickGet<TData = Awaited<ReturnType<typeof runWorkerTickGet>>, TError = ErrorType<WorkerTickError>>(
+export function useRunWorkerTickGet<TData = Awaited<ReturnType<typeof runWorkerTickGet>>, TError = ErrorType<WorkerTickError | WorkerTickResponse>>(
  params?: RunWorkerTickGetParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof runWorkerTickGet>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
 
  ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {

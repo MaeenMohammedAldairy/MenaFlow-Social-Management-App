@@ -59,6 +59,14 @@ async function handleWorkerTick(req: Request, res: Response): Promise<void> {
       ),
       budgetMs,
     });
+    if (result.schemaBehind && result.schemaBehind.length > 0) {
+      res.status(503).json({
+        ...result,
+        code: "SCHEMA_BEHIND_MIGRATIONS",
+        budgetMs,
+      });
+      return;
+    }
     if (result.failed.length > 0) {
       logger.error(
         { failed: result.failed, ran: result.ran.length },
