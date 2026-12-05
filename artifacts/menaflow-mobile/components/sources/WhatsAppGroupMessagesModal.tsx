@@ -82,11 +82,7 @@ interface WhatsAppGroupMessagesModalProps {
   onAddToProductReview: (messageId: string) => void;
   onBatchAddToProductReview?: (messageIds: string[]) => Promise<void> | void;
   onOpenLinkedProducts?: (messageId: string) => void;
-  onAssociationDecision: (
-    sourceMessageId: string,
-    candidateMessageId: string,
-    decision: "accepted" | "rejected",
-  ) => void;
+  onOpenLinkReviews?: () => void;
   onUndoAssociation: (firstMessageId: string, secondMessageId: string) => void;
   onRefresh: () => void;
   onLoadMore: () => void;
@@ -142,7 +138,7 @@ export function WhatsAppGroupMessagesModal({
   onAddToProductReview,
   onBatchAddToProductReview,
   onOpenLinkedProducts,
-  onAssociationDecision,
+  onOpenLinkReviews,
   onUndoAssociation,
   onRefresh,
   onLoadMore,
@@ -340,6 +336,29 @@ export function WhatsAppGroupMessagesModal({
           </View>
 
           <View style={styles.headerActions}>
+            {!selectionMode && onOpenLinkReviews ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="مراجعة الربط لهذه المجموعة"
+                onPress={onOpenLinkReviews}
+                style={({ pressed }) => [
+                  styles.linkReviewBtn,
+                  {
+                    backgroundColor: colors.background,
+                    borderColor: colors.controlBorder,
+                    opacity: pressed ? 0.82 : 1,
+                  },
+                ]}
+              >
+                <Icon name="link-2" size={14} color={colors.primary} />
+                <Text
+                  style={[styles.textActionLabel, { color: colors.foreground }]}
+                >
+                  مراجعة الربط
+                </Text>
+              </Pressable>
+            ) : null}
+
             {onBatchAddToProductReview && selectableMessageIds.length > 0 ? (
               <Pressable
                 accessibilityRole="button"
@@ -910,11 +929,8 @@ export function WhatsAppGroupMessagesModal({
                 onAddToProductReview={onAddToProductReview}
                 onOpenLinkedProducts={onOpenLinkedProducts}
                 associationDecisionPending={associationDecisionPending}
-                onAssociationDecision={onAssociationDecision}
+                onOpenLinkReviews={onOpenLinkReviews}
                 onUndoAssociation={onUndoAssociation}
-                canLoadMorePreviews={Boolean(messagesData?.hasNextPage)}
-                loadingMorePreviews={loadingMore}
-                onLoadMorePreviews={onLoadMore}
               />
             );
           }}
@@ -1413,6 +1429,16 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     alignItems: "center",
     justifyContent: "center",
+  },
+  linkReviewBtn: {
+    minHeight: 42,
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 5,
   },
   textActionLabel: {
     fontSize: 12.5,

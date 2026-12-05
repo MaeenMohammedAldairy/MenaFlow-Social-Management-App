@@ -11,7 +11,7 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import {
   db,
   menaWhatsAppContentAssociations,
@@ -19,6 +19,7 @@ import {
 } from "@workspace/db";
 import { menaWhatsAppBundleMemberOverrides } from "@workspace/db/schema";
 import { isConfirmedWhatsAppMediaGroupSource } from "./whatsapp-album-relations.ts";
+import { isOptionalWhatsAppTableUnavailable } from "./whatsapp-content-association-logic.ts";
 import {
   GROUP_REOPEN_MEMBER_LIMIT,
   reopenWhatsAppProductExtractionGroup,
@@ -40,7 +41,7 @@ export async function getWhatsAppBundleMemberOverrides(
 ): Promise<Map<string, Map<string, boolean>>> {
   const result = new Map<string, Map<string, boolean>>();
   const ids = [...new Set(bundleIds.filter(Boolean))];
-  if (ids.length === 0) return result;
+  if (ids.length === 0 || !menaWhatsAppBundleMemberOverrides) return result;
   let rows: { bundleId: string; messageId: string; included: boolean }[];
   try {
     rows = await db
@@ -55,9 +56,7 @@ export async function getWhatsAppBundleMemberOverrides(
         inArray(menaWhatsAppBundleMemberOverrides.bundleId, ids),
       ));
   } catch (error) {
-    const code = (error as { code?: string; cause?: { code?: string } } | null)?.code ??
-      (error as { cause?: { code?: string } } | null)?.cause?.code;
-    if (code !== "42P01" && !(error instanceof TypeError)) throw error;
+    if (!isOptionalWhatsAppTableUnavailable(error)) throw error;
     return result;
   }
   for (const row of rows) {
@@ -230,32 +229,4 @@ export async function setWhatsAppBundleMemberOverrides(input: {
     detachedMessageIds,
     remainingMemberIds: [...remainingMemberIds].sort(),
   };
-}
-
-/** List explicit overrides for messages (used by link-review / group payloads). */
-export async function listOverridesForMessages(
-  workspaceId: string,
-  messageIds: readonly string[],
-): Promise<Map<string, { bundleId: string; included: boolean }[]>> {
-  const result = new Map<string, { bundleId: string; included: boolean }[]>();
-  const ids = [...new Set(messageIds)];
-  if (ids.length === 0) return result;
-  const rows = await db
-    .select({
-      messageId: menaWhatsAppBundleMemberOverrides.messageId,
-      bundleId: menaWhatsAppBundleMemberOverrides.bundleId,
-      included: menaWhatsAppBundleMemberOverrides.included,
-    })
-    .from(menaWhatsAppBundleMemberOverrides)
-    .where(and(
-      eq(menaWhatsAppBundleMemberOverrides.workspaceId, workspaceId),
-      inArray(menaWhatsAppBundleMemberOverrides.messageId, ids),
-    ))
-    .orderBy(asc(menaWhatsAppBundleMemberOverrides.bundleId));
-  for (const row of rows) {
-    const list = result.get(row.messageId) ?? [];
-    list.push({ bundleId: row.bundleId, included: row.included });
-    result.set(row.messageId, list);
-  }
-  return result;
 }

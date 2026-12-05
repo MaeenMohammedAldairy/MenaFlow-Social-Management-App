@@ -47,7 +47,7 @@ import { queueEligibilityPolicy } from "./product-extraction-queue-eligibility.t
 import {
   isEmptyWhatsAppAlbumContainer,
   resolveAlbumArrivalQuietGate,
-  resolveInitialExtractionNextRunAt,
+  buildInitialWhatsAppProductExtractionJobValues,
   resolveProductBundleSettleMs,
   resolveWhatsAppAlbumSettleMs,
 } from "./whatsapp-product-bundle-settle.ts";
@@ -163,15 +163,10 @@ function extractionProductInput(candidate: ProductExtractionCandidate) {
   };
 }
 
-function extractionJobId(workspaceId: string, messageId: string): string {
-  return createHash("sha256")
-    .update(`whatsapp-product:${workspaceId}:${messageId}`)
-    .digest("hex");
-}
-
 export async function requeueWhatsAppProductMessage(
   workspaceId: string,
   messageId: string,
+  resolvedGroup?: ProductGroupResolution | null,
 ): Promise<void> {
   const now = new Date();
   const [job] = await db
@@ -218,7 +213,9 @@ export async function requeueWhatsAppProductMessage(
     // created has to produce a new version with every current source, without
     // touching the old row. Use the single grouping authority so detached
     // album photos stay out of this bundle.
-    const bundle = await resolveProductGroup(workspaceId, messageId);
+    const bundle = resolvedGroup !== undefined
+      ? resolvedGroup
+      : await resolveProductGroup(workspaceId, messageId);
     if (bundle && !bundle.conflict && bundle.memberIds.length > 1) {
       const priorSources = await db
         .select({ suggestionId: productExtractionSources.suggestionId })
@@ -385,7 +382,7 @@ export async function requeueWhatsAppProductBundle(
       );
     }
   }
-  await requeueWhatsAppProductMessage(workspaceId, messageId);
+  await requeueWhatsAppProductMessage(workspaceId, messageId, bundle);
   return released + 1;
 }
 
@@ -557,34 +554,22 @@ export async function queueUnprocessedWhatsAppProductMessages(
   const albumSettleMs = resolveWhatsAppAlbumSettleMs();
   const inserted = await db
     .insert(whatsappProductExtractionJobs)
-    .values(eligibleMessages.map((message) => {
-      const hasText = Boolean(message.textBody?.trim() || message.caption?.trim());
-      const isAlbumMember = Boolean(message.mediaGroupId) &&
-        isConfirmedWhatsAppMediaGroupSource(message.mediaGroupSource);
-      return {
-        id: extractionJobId(workspaceId, message.id),
+    .values(eligibleMessages.map((message) =>
+      buildInitialWhatsAppProductExtractionJobValues({
         ownerId: message.ownerId,
         workspaceId,
         messageId: message.id,
-        status: "pending" as const,
-        stage: "received" as const,
-        attempts: 0,
-        dedupeKey: message.id,
-        idempotencyKey: extractionJobId(workspaceId, message.id),
-        nextRunAt: resolveInitialExtractionNextRunAt({
-          intent,
-          now,
-          messageTimestamp: message.messageTimestamp,
-          hasText,
-          mediaAvailable: Boolean(message.mediaAvailable),
-          isAlbumMember,
-          settleMs,
-          albumSettleMs,
-        }),
-        createdAt: now,
-        updatedAt: now,
-      };
-    }))
+        intent,
+        now,
+        messageTimestamp: message.messageTimestamp,
+        hasText: Boolean(message.textBody?.trim() || message.caption?.trim()),
+        mediaAvailable: Boolean(message.mediaAvailable),
+        mediaGroupId: message.mediaGroupId,
+        mediaGroupSource: message.mediaGroupSource,
+        settleMs,
+        albumSettleMs,
+      }),
+    ))
     .onConflictDoNothing()
     .returning({ id: whatsappProductExtractionJobs.id });
   let revivedCount = 0;

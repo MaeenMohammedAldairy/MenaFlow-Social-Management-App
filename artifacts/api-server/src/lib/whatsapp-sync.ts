@@ -28,12 +28,12 @@ import {
   products,
   whatsappProductExtractionJobs,
 } from "@workspace/db";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { storeWhatsAppDirectMediaForMessage } from "./whatsapp-direct-media-store.ts";
 import { stripInlineMediaData } from "./whatsapp-direct-media.ts";
 import {
   isEmptyWhatsAppAlbumContainer,
-  resolveInitialExtractionNextRunAt,
+  buildInitialWhatsAppProductExtractionJobValues,
   resolveProductBundleSettleMs,
   resolveWhatsAppAlbumSettleMs,
 } from "./whatsapp-product-bundle-settle.ts";
@@ -978,39 +978,24 @@ async function persistImportedMessage(
       );
       const hasMedia = Boolean(effectiveRow.mediaAvailable);
       if (hasText || hasMedia) {
-        const now = new Date();
-        const isAlbumMember = Boolean(effectiveRow.mediaGroupId) &&
-          isConfirmedWhatsAppMediaGroupSource(effectiveRow.mediaGroupSource);
-        const nextRunAt = resolveInitialExtractionNextRunAt({
-          intent: "automatic",
-          now,
-          messageTimestamp: effectiveRow.messageTimestamp,
-          hasText,
-          mediaAvailable: hasMedia,
-          isAlbumMember,
-          settleMs: resolveProductBundleSettleMs(),
-          albumSettleMs: resolveWhatsAppAlbumSettleMs(),
-        });
-        const jobId = createHash("sha256")
-          .update(`whatsapp-product:${workspaceId}:${saved.id}`)
-          .digest("hex");
         await transaction
           .insert(whatsappProductExtractionJobs)
-          .values({
-            id: jobId,
-            ownerId,
-            workspaceId,
-            messageId: saved.id,
-            // The same deterministic identity the requeue path already writes,
-            // so a replayed delivery is a no-op instead of a second job.
-            idempotencyKey: jobId,
-            status: "pending" as const,
-            stage: "received" as const,
-            attempts: 0,
-            nextRunAt,
-            createdAt: now,
-            updatedAt: now,
-          })
+          .values(
+            buildInitialWhatsAppProductExtractionJobValues({
+              ownerId,
+              workspaceId,
+              messageId: saved.id,
+              intent: "automatic",
+              now: new Date(),
+              messageTimestamp: effectiveRow.messageTimestamp,
+              hasText,
+              mediaAvailable: hasMedia,
+              mediaGroupId: effectiveRow.mediaGroupId,
+              mediaGroupSource: effectiveRow.mediaGroupSource,
+              settleMs: resolveProductBundleSettleMs(),
+              albumSettleMs: resolveWhatsAppAlbumSettleMs(),
+            }),
+          )
           .onConflictDoNothing();
       }
     }

@@ -17,6 +17,7 @@
  * uses the shorter album quiet window because its siblings arrive separately.
  */
 
+import { createHash } from "node:crypto";
 import { isConfirmedWhatsAppMediaGroupSource } from "./whatsapp-album-relations.ts";
 
 /** Default settle window (3 minutes) for single-half automatic messages. */
@@ -194,4 +195,57 @@ export function resolveInitialExtractionNextRunAt(input: {
     : nowMs;
   const settleUntil = referenceMs + settleMs;
   return settleUntil > nowMs ? new Date(settleUntil) : now;
+}
+
+/** Deterministic primary key / initial idempotency key for a message's extraction job. */
+export function whatsappProductExtractionJobId(
+  workspaceId: string,
+  messageId: string,
+): string {
+  return createHash("sha256")
+    .update(`whatsapp-product:${workspaceId}:${messageId}`)
+    .digest("hex");
+}
+
+/** Shared initial pending job row used by both webhook/history ingestion and batch queuing. */
+export function buildInitialWhatsAppProductExtractionJobValues(input: {
+  ownerId: string;
+  workspaceId: string;
+  messageId: string;
+  intent: "automatic" | "manual";
+  now: Date;
+  messageTimestamp?: Date | string | null;
+  hasText: boolean;
+  mediaAvailable: boolean;
+  mediaGroupId?: string | null;
+  mediaGroupSource?: string | null;
+  settleMs?: number;
+  albumSettleMs?: number;
+}) {
+  const jobId = whatsappProductExtractionJobId(input.workspaceId, input.messageId);
+  const isAlbumMember = Boolean(input.mediaGroupId) &&
+    isConfirmedWhatsAppMediaGroupSource(input.mediaGroupSource);
+  return {
+    id: jobId,
+    ownerId: input.ownerId,
+    workspaceId: input.workspaceId,
+    messageId: input.messageId,
+    status: "pending" as const,
+    stage: "received" as const,
+    attempts: 0,
+    dedupeKey: input.messageId,
+    idempotencyKey: jobId,
+    nextRunAt: resolveInitialExtractionNextRunAt({
+      intent: input.intent,
+      now: input.now,
+      messageTimestamp: input.messageTimestamp,
+      hasText: input.hasText,
+      mediaAvailable: input.mediaAvailable,
+      isAlbumMember,
+      settleMs: input.settleMs,
+      albumSettleMs: input.albumSettleMs,
+    }),
+    createdAt: input.now,
+    updatedAt: input.now,
+  };
 }

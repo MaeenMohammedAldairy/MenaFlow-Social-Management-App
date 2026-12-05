@@ -4,38 +4,45 @@
  * Persisted "مراجعة الربط" (link review) inbox.
  *
  * Candidate generation runs ONLY on the queue pass (`autoAcceptWhatsAppSuggestions`
- * -> `persistWhatsAppLinkCandidates`). `GET /social/whatsapp/link-reviews` is a
- * dumb paginated read over `mena_whatsapp_link_candidates` joined with message
- * text, stored media previews and sender display names — opening the Catalog
- * never runs pairing rules or vision.
+ * and `runWhatsAppVisionGroupingForGroup` -> `persistWhatsAppLinkCandidates`).
+ * Both `GET /social/whatsapp/link-reviews` and `GET /social/whatsapp/groups/:groupJid/messages`
+ * read from `mena_whatsapp_link_candidates` and never invoke the pairing rules
+ * or vision matcher on page load.
  */
 
 import { randomUUID } from "node:crypto";
-import { and, eq, inArray, or, sql } from "drizzle-orm";
+import { and, eq, inArray, ne, or, sql } from "drizzle-orm";
 import { db, menaWhatsAppMessages } from "@workspace/db";
 import {
   menaWhatsAppLinkCandidates,
   type WhatsAppLinkCandidateStatus,
 } from "@workspace/db/schema";
-import type {
-  WhatsAppAssociationSuggestion,
-  WhatsAppLinkEvidence,
-  WhatsAppSuggestionMessage,
+import {
+  WHATSAPP_BUNDLE_REASON,
+  whatsAppBundleReasonStrength,
+  whatsAppSuggestionGroupKey,
+  whatsAppSuggestionMessageText,
+  type WhatsAppAssociationSuggestion,
+  type WhatsAppLinkEvidence,
+  type WhatsAppSuggestionMessage,
 } from "./whatsapp-association-suggestions.ts";
-import { isConfirmedWhatsAppMediaGroupSource } from "./whatsapp-album-relations.ts";
+import {
+  WHATSAPP_MEDIA_GROUP_SOURCES,
+  isConfirmedWhatsAppMediaGroupSource,
+} from "./whatsapp-album-relations.ts";
+import {
+  connectedWhatsAppMessageIds,
+  isOptionalWhatsAppTableUnavailable,
+  whatsappAssociationPairKey,
+} from "./whatsapp-content-association-logic.ts";
 import { sameWhatsAppSender } from "./whatsapp-message-sender.ts";
 import {
   getWhatsAppSenderPolicies,
   senderPolicyBlocksAutoLink,
+  type SenderPolicy,
 } from "./whatsapp-sender-registry.ts";
 
 export const WHATSAPP_LINK_CANDIDATE_ENGINE_VERSION = "v2";
-
-export function isOptionalCandidateTableUnavailable(error: unknown): boolean {
-  const code = (error as { code?: string; cause?: { code?: string } } | null)?.code ??
-    (error as { cause?: { code?: string } } | null)?.cause?.code;
-  return code === "42P01" || error instanceof TypeError;
-}
 
 function fallbackRule(reason: string): WhatsAppLinkEvidence["rule"] {
   if (reason.includes("REPLY")) return "reply";
@@ -55,13 +62,7 @@ function fallbackConfidence(reason: string): number {
   return 0.4;
 }
 
-/** Normalize a suggestion into the persisted row shape (pure, testable). */
-export function toLinkCandidateRecord(input: {
-  suggestion: WhatsAppAssociationSuggestion;
-  sourceMessage: WhatsAppSuggestionMessage;
-  candidateMessage: WhatsAppSuggestionMessage;
-  allMessages?: readonly WhatsAppSuggestionMessage[];
-}): {
+export type PersistedLinkCandidateRecord = {
   candidateMessageId: string;
   candidateGroupKey: string;
   candidateMediaGroupId: string | null;
@@ -70,8 +71,26 @@ export function toLinkCandidateRecord(input: {
   confidence: number;
   autoAcceptable: boolean;
   evidence: Record<string, unknown>;
-} | null {
+};
+
+export type SelectedLinkCandidate = {
+  suggestion: WhatsAppAssociationSuggestion;
+  sourceMessage: WhatsAppSuggestionMessage;
+  candidateMessage: WhatsAppSuggestionMessage;
+  sourceGroupKey: string;
+  undirectedGroupPairKey: string;
+  row: PersistedLinkCandidateRecord;
+};
+
+/** Normalize a suggestion into the persisted row shape (pure, testable). */
+export function toLinkCandidateRecord(input: {
+  suggestion: WhatsAppAssociationSuggestion;
+  sourceMessage: WhatsAppSuggestionMessage;
+  candidateMessage: WhatsAppSuggestionMessage;
+  allMessages?: readonly WhatsAppSuggestionMessage[];
+}): PersistedLinkCandidateRecord | null {
   const { suggestion, sourceMessage, candidateMessage } = input;
+  if (suggestion.reason === WHATSAPP_BUNDLE_REASON.album) return null;
   // Never surface cross-sender pairs or intra-album self-links in review.
   if (!sameWhatsAppSender(sourceMessage.senderId, candidateMessage.senderId)) return null;
   if (
@@ -116,61 +135,223 @@ export function toLinkCandidateRecord(input: {
   };
 }
 
-export async function persistWhatsAppLinkCandidates(input: {
-  workspaceId: string;
-  instanceName: string;
-  groupId: string;
-  suggestionsByMessage: Map<string, WhatsAppAssociationSuggestion[]>;
+function compareSelectedCandidateStrength(
+  incoming: SelectedLinkCandidate,
+  existing: SelectedLinkCandidate,
+): number {
+  const strengthDiff =
+    whatsAppBundleReasonStrength(incoming.row.reason) -
+    whatsAppBundleReasonStrength(existing.row.reason);
+  if (strengthDiff !== 0) return strengthDiff;
+  const confidenceDiff = incoming.row.confidence - existing.row.confidence;
+  if (confidenceDiff !== 0) return confidenceDiff;
+  // Prefer the text-bearing message as source so review cards read text -> photos.
+  const incomingHasText = whatsAppSuggestionMessageText(incoming.sourceMessage) ? 1 : 0;
+  const existingHasText = whatsAppSuggestionMessageText(existing.sourceMessage) ? 1 : 0;
+  if (incomingHasText !== existingHasText) return incomingHasText - existingHasText;
+  const srcCompare = existing.suggestion.sourceMessageId.localeCompare(
+    incoming.suggestion.sourceMessageId,
+  );
+  if (srcCompare !== 0) return srcCompare;
+  return existing.row.candidateMessageId.localeCompare(incoming.row.candidateMessageId);
+}
+
+/**
+ * Filter and deduplicate review candidates before writing (pure, testable):
+ * - Drops pairs already decided directly (`decisions` / `decidedPairs`).
+ * - Drops pairs whose accepted/confirmed-album components already intersect
+ *   (already bundled together) or carry a cross-component rejection/dismissal.
+ * - Collapses mirrored (`P -> T` vs `T -> P`) and same-album duplicate rows
+ *   into one canonical candidate, keeping the strongest evidence.
+ */
+export function selectLinkCandidatesToPersist(input: {
+  suggestionsByMessage: ReadonlyMap<string, readonly WhatsAppAssociationSuggestion[]>;
   messagesById: ReadonlyMap<string, WhatsAppSuggestionMessage>;
   decisions: ReadonlyMap<string, WhatsAppContentAssociationDecisionLike>;
   decidedPairs?: ReadonlySet<string>;
-}): Promise<{ upserted: number }> {
-  if (typeof (db as { insert?: unknown }).insert !== "function") return { upserted: 0 };
-  if (!(await isWhatsAppLinkCandidateTableAvailable())) return { upserted: 0 };
-  const records: {
-    suggestion: WhatsAppAssociationSuggestion;
-    sourceMessage: WhatsAppSuggestionMessage;
-    candidateMessage: WhatsAppSuggestionMessage;
-    row: NonNullable<ReturnType<typeof toLinkCandidateRecord>>;
-  }[] = [];
+}): SelectedLinkCandidate[] {
+  const allMessages = [...input.messagesById.values()];
+  const albumMembersById = new Map<string, string[]>();
+  for (const message of allMessages) {
+    if (!message.mediaGroupId || !isConfirmedWhatsAppMediaGroupSource(message.mediaGroupSource)) {
+      continue;
+    }
+    const members = albumMembersById.get(message.mediaGroupId) ?? [];
+    members.push(message.id);
+    albumMembersById.set(message.mediaGroupId, members);
+  }
+
+  const edges = [...input.decisions].map(([pair, decision]) => {
+    const [leftMessageId, rightMessageId] = pair.split("\u0000");
+    return { leftMessageId, rightMessageId, decision };
+  });
+  const componentCache = new Map<string, string[]>();
+  const expandedComponentFor = (message: WhatsAppSuggestionMessage): string[] => {
+    const cacheKey = whatsAppSuggestionGroupKey(message);
+    const cached = componentCache.get(cacheKey);
+    if (cached) return cached;
+    const seeds =
+      message.mediaGroupId && isConfirmedWhatsAppMediaGroupSource(message.mediaGroupSource)
+        ? (albumMembersById.get(message.mediaGroupId) ?? [message.id])
+        : [message.id];
+    const members = new Set<string>();
+    for (const seed of seeds) {
+      for (const connectedId of connectedWhatsAppMessageIds(seed, edges)) {
+        members.add(connectedId);
+        const connectedMsg = input.messagesById.get(connectedId);
+        if (
+          connectedMsg?.mediaGroupId &&
+          isConfirmedWhatsAppMediaGroupSource(connectedMsg.mediaGroupSource)
+        ) {
+          for (const siblingId of albumMembersById.get(connectedMsg.mediaGroupId) ?? []) {
+            members.add(siblingId);
+          }
+        }
+      }
+    }
+    const resolved = [...members];
+    componentCache.set(cacheKey, resolved);
+    return resolved;
+  };
+
+  const chosenByGroupPair = new Map<string, SelectedLinkCandidate>();
   for (const suggestions of input.suggestionsByMessage.values()) {
     for (const suggestion of suggestions) {
       const sourceMessage = input.messagesById.get(suggestion.sourceMessageId);
       const candidateMessage = input.messagesById.get(suggestion.candidateMessageId);
       if (!sourceMessage || !candidateMessage) continue;
-      const pairKey = [suggestion.sourceMessageId, suggestion.candidateMessageId].sort().join("\u0000");
+      if (sourceMessage.id === candidateMessage.id) continue;
+      const pairKey = whatsappAssociationPairKey(
+        suggestion.sourceMessageId,
+        suggestion.candidateMessageId,
+      );
       if (input.decisions.has(pairKey) || input.decidedPairs?.has(pairKey)) continue;
+
+      const sourceComponent = expandedComponentFor(sourceMessage);
+      const candidateComponent = expandedComponentFor(candidateMessage);
+      const sourceSet = new Set(sourceComponent);
+      if (candidateComponent.some((id) => sourceSet.has(id))) continue;
+      const blockedAcrossComponents = sourceComponent.some((srcId) =>
+        candidateComponent.some((candId) => {
+          const decision = input.decisions.get(whatsappAssociationPairKey(srcId, candId));
+          return decision === "rejected" || decision === "dismissed" ||
+            input.decidedPairs?.has(whatsappAssociationPairKey(srcId, candId));
+        }),
+      );
+      if (blockedAcrossComponents) continue;
+
       const row = toLinkCandidateRecord({
         suggestion,
         sourceMessage,
         candidateMessage,
-        allMessages: [...input.messagesById.values()],
+        allMessages,
       });
-      if (row) records.push({ suggestion, sourceMessage, candidateMessage, row });
+      if (!row) continue;
+
+      const sourceGroupKey = whatsAppSuggestionGroupKey(sourceMessage);
+      const undirectedGroupPairKey = whatsappAssociationPairKey(
+        sourceGroupKey,
+        row.candidateGroupKey,
+      );
+      const selected: SelectedLinkCandidate = {
+        suggestion,
+        sourceMessage,
+        candidateMessage,
+        sourceGroupKey,
+        undirectedGroupPairKey,
+        row,
+      };
+      const prior = chosenByGroupPair.get(undirectedGroupPairKey);
+      if (!prior || compareSelectedCandidateStrength(selected, prior) > 0) {
+        chosenByGroupPair.set(undirectedGroupPairKey, selected);
+      }
     }
   }
+  return [...chosenByGroupPair.values()];
+}
+
+export async function persistWhatsAppLinkCandidates(input: {
+  workspaceId: string;
+  instanceName: string;
+  groupId: string;
+  suggestionsByMessage: ReadonlyMap<string, readonly WhatsAppAssociationSuggestion[]>;
+  messagesById: ReadonlyMap<string, WhatsAppSuggestionMessage>;
+  decisions: ReadonlyMap<string, WhatsAppContentAssociationDecisionLike>;
+  decidedPairs?: ReadonlySet<string>;
+  policies?: ReadonlyMap<string, SenderPolicy>;
+}): Promise<{ upserted: number }> {
+  if (typeof (db as { insert?: unknown }).insert !== "function") return { upserted: 0 };
+  if (!(await isWhatsAppLinkCandidateTableAvailable())) return { upserted: 0 };
+  const records = selectLinkCandidatesToPersist(input);
   if (records.length === 0) return { upserted: 0 };
 
   try {
-    const policies = await getWhatsAppSenderPolicies(
-      input.workspaceId,
-      input.instanceName,
-      input.groupId,
+    const policies =
+      input.policies ??
+      await getWhatsAppSenderPolicies(input.workspaceId, input.instanceName, input.groupId);
+    const eligible = records.filter(
+      ({ sourceMessage }) => !senderPolicyBlocksAutoLink(sourceMessage.senderId, policies),
     );
-    const sourceIds = [...new Set(records.map((item) => item.suggestion.sourceMessageId))];
-    const ownerRows = await db
-      .select({ id: menaWhatsAppMessages.id, ownerId: menaWhatsAppMessages.ownerId })
-      .from(menaWhatsAppMessages)
-      .where(and(
-        eq(menaWhatsAppMessages.workspaceId, input.workspaceId),
-        inArray(menaWhatsAppMessages.id, sourceIds),
-      ));
+    if (eligible.length === 0) return { upserted: 0 };
+
+    const sourceIds = [...new Set(eligible.map((item) => item.suggestion.sourceMessageId))];
+    const candidateIds = [...new Set(eligible.map((item) => item.row.candidateMessageId))];
+    const involvedIds = [...new Set([...sourceIds, ...candidateIds])];
+    const [ownerRows, existingRows] = await Promise.all([
+      db
+        .select({ id: menaWhatsAppMessages.id, ownerId: menaWhatsAppMessages.ownerId })
+        .from(menaWhatsAppMessages)
+        .where(and(
+          eq(menaWhatsAppMessages.workspaceId, input.workspaceId),
+          inArray(menaWhatsAppMessages.id, sourceIds),
+        )),
+      // Check existing non-superseded rows in this group so we never write a
+      // mirrored (B -> A) twin alongside an already-stored (A -> B) row.
+      db
+        .select({
+          sourceMessageId: menaWhatsAppLinkCandidates.sourceMessageId,
+          candidateMessageId: menaWhatsAppLinkCandidates.candidateMessageId,
+          candidateGroupKey: menaWhatsAppLinkCandidates.candidateGroupKey,
+          status: menaWhatsAppLinkCandidates.status,
+        })
+        .from(menaWhatsAppLinkCandidates)
+        .where(and(
+          eq(menaWhatsAppLinkCandidates.workspaceId, input.workspaceId),
+          eq(menaWhatsAppLinkCandidates.instanceName, input.instanceName),
+          eq(menaWhatsAppLinkCandidates.groupId, input.groupId),
+          eq(menaWhatsAppLinkCandidates.engineVersion, WHATSAPP_LINK_CANDIDATE_ENGINE_VERSION),
+          ne(menaWhatsAppLinkCandidates.status, "superseded"),
+          or(
+            inArray(menaWhatsAppLinkCandidates.sourceMessageId, involvedIds),
+            inArray(menaWhatsAppLinkCandidates.candidateMessageId, involvedIds),
+          ),
+        )),
+    ]);
     const ownerId = ownerRows[0]?.ownerId;
     if (!ownerId) return { upserted: 0 };
+
+    const existingDirectedByGroupPair = new Map<string, string>();
+    for (const existing of existingRows) {
+      const srcMsg = input.messagesById.get(existing.sourceMessageId);
+      const srcGroupKey = srcMsg
+        ? whatsAppSuggestionGroupKey(srcMsg)
+        : `message:${existing.sourceMessageId}`;
+      const undirected = whatsappAssociationPairKey(srcGroupKey, existing.candidateGroupKey);
+      existingDirectedByGroupPair.set(
+        undirected,
+        `${existing.sourceMessageId}\u0000${existing.candidateGroupKey}`,
+      );
+    }
+
     const now = new Date();
     let upserted = 0;
-    for (const { suggestion, sourceMessage, row } of records) {
-      if (senderPolicyBlocksAutoLink(sourceMessage.senderId, policies)) continue;
+    for (const { suggestion, undirectedGroupPairKey, row } of eligible) {
+      const directedKey = `${suggestion.sourceMessageId}\u0000${row.candidateGroupKey}`;
+      const storedDirectedKey = existingDirectedByGroupPair.get(undirectedGroupPairKey);
+      if (storedDirectedKey && storedDirectedKey !== directedKey) {
+        // The same undirected pair/album link is already persisted in the opposite direction.
+        continue;
+      }
       await db
         .insert(menaWhatsAppLinkCandidates)
         .values({
@@ -202,19 +383,23 @@ export async function persistWhatsAppLinkCandidates(input: {
             menaWhatsAppLinkCandidates.engineVersion,
           ],
           set: {
+            candidateMessageId: row.candidateMessageId,
+            candidateMediaGroupId: row.candidateMediaGroupId,
             reason: row.reason,
             rule: row.rule,
             confidence: row.confidence,
             autoAcceptable: row.autoAcceptable,
             evidence: row.evidence,
+            status: sql`case when ${menaWhatsAppLinkCandidates.status} = 'superseded' then 'pending' else ${menaWhatsAppLinkCandidates.status} end`,
             updatedAt: now,
           },
         });
+      existingDirectedByGroupPair.set(undirectedGroupPairKey, directedKey);
       upserted += 1;
     }
     return { upserted };
   } catch (error) {
-    if (!isOptionalCandidateTableUnavailable(error)) throw error;
+    if (!isOptionalWhatsAppTableUnavailable(error)) throw error;
     return { upserted: 0 };
   }
 }
@@ -247,8 +432,8 @@ export function isWhatsAppLinkCandidateTableAvailable(): Promise<boolean> {
 
 /**
  * Keep candidate rows in sync when any member of a candidate pair is decided
- * (accepted -> accepted; rejected/dismissed -> dismissed; reset -> superseded if
- * still undecided so a later queue pass can re-surface it cleanly).
+ * (accepted -> accepted; rejected/dismissed -> dismissed; reset -> superseded so
+ * a later queue pass can re-surface it cleanly).
  */
 export async function syncWhatsAppLinkCandidatesForDecision(input: {
   workspaceId: string;
@@ -271,25 +456,47 @@ export async function syncWhatsAppLinkCandidatesForDecision(input: {
         ? "superseded"
         : "dismissed";
   const endpoints = [input.firstMessageId, input.secondMessageId];
-  try {
-    // Linking a text to ANY member of an album candidate decides that album's
-    // candidate row too, not only the album's first message id.
-    const albumRows = await (input.transaction && "select" in input.transaction
+  const reader =
+    input.transaction && "select" in input.transaction
       ? (input.transaction as Pick<typeof db, "select">)
-      : db)
-      .select({ mediaGroupId: menaWhatsAppMessages.mediaGroupId })
+      : db;
+  try {
+    // Linking a text to ANY confirmed member of an album decides every candidate
+    // row touching that album in either direction (`text -> album` and `sibling -> text`).
+    const albumRows = await reader
+      .select({
+        mediaGroupId: menaWhatsAppMessages.mediaGroupId,
+        mediaGroupSource: menaWhatsAppMessages.mediaGroupSource,
+      })
       .from(menaWhatsAppMessages)
       .where(and(
         eq(menaWhatsAppMessages.workspaceId, input.workspaceId),
         inArray(menaWhatsAppMessages.id, endpoints),
       ));
-    const albumIds = [...new Set(albumRows.flatMap((row) => row.mediaGroupId ? [row.mediaGroupId] : []))];
+    const albumIds = [...new Set(albumRows.flatMap((row) =>
+      row.mediaGroupId && isConfirmedWhatsAppMediaGroupSource(row.mediaGroupSource)
+        ? [row.mediaGroupId]
+        : [],
+    ))];
+    const siblingRows = albumIds.length > 0
+      ? await reader
+          .select({ id: menaWhatsAppMessages.id })
+          .from(menaWhatsAppMessages)
+          .where(and(
+            eq(menaWhatsAppMessages.workspaceId, input.workspaceId),
+            eq(menaWhatsAppMessages.instanceName, input.instanceName),
+            eq(menaWhatsAppMessages.groupId, input.groupId),
+            inArray(menaWhatsAppMessages.mediaGroupId, albumIds),
+            inArray(menaWhatsAppMessages.mediaGroupSource, [...WHATSAPP_MEDIA_GROUP_SOURCES]),
+          ))
+      : [];
+    const allEndpoints = [...new Set([...endpoints, ...siblingRows.map((row) => row.id)])];
     const candidateTarget = albumIds.length > 0
       ? or(
-          inArray(menaWhatsAppLinkCandidates.candidateMessageId, endpoints),
+          inArray(menaWhatsAppLinkCandidates.candidateMessageId, allEndpoints),
           inArray(menaWhatsAppLinkCandidates.candidateMediaGroupId, albumIds),
         )
-      : inArray(menaWhatsAppLinkCandidates.candidateMessageId, endpoints);
+      : inArray(menaWhatsAppLinkCandidates.candidateMessageId, allEndpoints);
     await writer
       .update(menaWhatsAppLinkCandidates)
       .set({ status, updatedAt: new Date() })
@@ -297,10 +504,10 @@ export async function syncWhatsAppLinkCandidatesForDecision(input: {
         eq(menaWhatsAppLinkCandidates.workspaceId, input.workspaceId),
         eq(menaWhatsAppLinkCandidates.instanceName, input.instanceName),
         eq(menaWhatsAppLinkCandidates.groupId, input.groupId),
-        inArray(menaWhatsAppLinkCandidates.sourceMessageId, endpoints),
+        inArray(menaWhatsAppLinkCandidates.sourceMessageId, allEndpoints),
         candidateTarget,
       ));
   } catch (error) {
-    if (!isOptionalCandidateTableUnavailable(error)) throw error;
+    if (!isOptionalWhatsAppTableUnavailable(error)) throw error;
   }
 }

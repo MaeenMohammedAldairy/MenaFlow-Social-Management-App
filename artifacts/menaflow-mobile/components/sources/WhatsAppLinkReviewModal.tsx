@@ -834,8 +834,8 @@ export function WhatsAppLinkReviewModal({
                     <Pressable
                       accessibilityRole="button"
                       onPress={() => {
-                        onClose();
                         onOpenGroupMessages(selectedGroup.groupJid, selectedGroup.groupName);
+                        onClose();
                       }}
                     >
                       <Text style={[styles.linkText, { color: colors.primary }]}>عرض الرسائل ←</Text>

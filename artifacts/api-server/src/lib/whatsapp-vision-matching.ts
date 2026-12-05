@@ -31,7 +31,12 @@ import {
   BUNDLE_GENERIC_TOKENS,
   canonicalProductWords,
   hasConflictingProductModels,
+  hasPendingWhatsAppSuggestionMedia,
+  hasWhatsAppSuggestionMedia,
   WHATSAPP_BUNDLE_REASON,
+  whatsAppSuggestionEffectiveMediaCount,
+  whatsAppSuggestionMessageText,
+  whatsAppSuggestionMessageTimeMs,
   type WhatsAppAssociationSuggestion,
   type WhatsAppSuggestionMessage,
 } from "./whatsapp-association-suggestions.ts";
@@ -40,6 +45,7 @@ import { connectedWhatsAppMessageIds } from "./whatsapp-content-association-logi
 import type { WhatsAppImageFingerprint } from "./whatsapp-image-fingerprint.ts";
 import {
   canonicalWhatsAppSenderId,
+  resolveWhatsAppSenderWithAliases,
   sameWhatsAppSender,
 } from "./whatsapp-message-sender.ts";
 
@@ -500,78 +506,44 @@ export type VisionFingerprintRow = {
   fingerprint: WhatsAppImageFingerprint;
 };
 
-function visionMessageTimeMs(message: WhatsAppSuggestionMessage): number {
-  const original = message.messageTimestamp
-    ? Date.parse(message.messageTimestamp)
-    : Number.NaN;
-  if (Number.isFinite(original)) return original;
-  const created = Date.parse(message.createdAt);
-  return Number.isFinite(created) ? created : Number.NaN;
-}
-
-function visionHasStoredMedia(message: WhatsAppSuggestionMessage): boolean {
-  return message.storedMediaCount !== undefined
-    ? message.storedMediaCount > 0
-    : message.mediaAvailable || message.mediaCount > 0;
-}
-
-function visionHasPendingMedia(message: WhatsAppSuggestionMessage): boolean {
-  if ((message.pendingMediaCount ?? 0) > 0) return true;
-  if (message.storedMediaCount !== undefined) {
-    return message.mediaAvailable &&
-      message.storedMediaCount === 0 &&
-      (message.failedMediaCount ?? 0) === 0;
-  }
-  return false;
-}
-
-function visionMessageText(message: WhatsAppSuggestionMessage): string {
-  return message.textBody?.trim() || message.caption?.trim() || "";
-}
-
-function visionEffectiveMediaCount(message: WhatsAppSuggestionMessage): number {
-  if (message.storedMediaCount !== undefined) {
-    return Math.max(0, message.storedMediaCount);
-  }
-  return message.mediaCount > 0 ? message.mediaCount : (message.mediaAvailable ? 1 : 0);
-}
-
 /**
- * Read-path inputs for the vision matcher, built from stored fingerprints.
- *
- * The worker builds inputs from the media rows it just read; the review
- * screen builds the available image inputs from fingerprints already stored.
- * Both feed the same pure matcher, so the read path reuses the worker's
- * matching policy without making a model call in the request.
+ * Inputs for the vision matcher, built from stored/newly-read fingerprints.
+ * Shared by the worker pass and unit tests so text/image filtering stays single-sourced.
  */
 export function buildVisionMatchInputs(
   messages: readonly WhatsAppSuggestionMessage[],
   fingerprintRows: readonly VisionFingerprintRow[],
+  senderAliases?: ReadonlyMap<string, string>,
 ): { texts: VisionMatchText[]; images: VisionMatchImage[] } {
   const texts: VisionMatchText[] = messages
-    .filter((message) =>
-      !visionHasStoredMedia(message) &&
-      !visionHasPendingMedia(message) &&
-      visionMessageText(message),
-    )
-    .map((message) => ({
-      id: message.id,
-      text: visionMessageText(message),
-      timestampMs: visionMessageTimeMs(message),
-      senderId: canonicalWhatsAppSenderId(message.senderId),
-    }))
-    .filter((text) => Number.isFinite(text.timestampMs));
+    .flatMap((message) => {
+      const text = whatsAppSuggestionMessageText(message);
+      if (
+        hasWhatsAppSuggestionMedia(message) ||
+        hasPendingWhatsAppSuggestionMedia(message) ||
+        !text
+      ) return [];
+      const timestampMs = whatsAppSuggestionMessageTimeMs(message);
+      return Number.isFinite(timestampMs)
+        ? [{
+            id: message.id,
+            text,
+            timestampMs,
+            senderId: resolveWhatsAppSenderWithAliases(message.senderId, senderAliases),
+          }]
+        : [];
+    });
   const messagesById = new Map(messages.map((message) => [message.id, message]));
   const images: VisionMatchImage[] = fingerprintRows.flatMap((row) => {
     const message = messagesById.get(row.messageId);
     if (!message) return [];
-    const timestampMs = visionMessageTimeMs(message);
+    const timestampMs = whatsAppSuggestionMessageTimeMs(message);
     return Number.isFinite(timestampMs)
       ? [{
           id: row.messageId,
           timestampMs,
           fingerprint: row.fingerprint,
-          senderId: canonicalWhatsAppSenderId(message.senderId),
+          senderId: resolveWhatsAppSenderWithAliases(message.senderId, senderAliases),
         }]
       : [];
   });
@@ -592,19 +564,24 @@ export function visionReviewSuggestions(input: {
   groups: readonly VisionMatchGroup[];
   messagesById: ReadonlyMap<string, WhatsAppSuggestionMessage>;
   edges?: readonly VisionLinkEdge[];
+  /** When true (e.g. `suggest` automation mode), also surface `auto`-scored matches for review. */
+  includeAutoAsReview?: boolean;
 }): WhatsAppAssociationSuggestion[] {
   const suggestions: WhatsAppAssociationSuggestion[] = [];
   const textIds = new Set(
     [...input.messagesById.values()]
       .filter((message) =>
-        !visionHasStoredMedia(message) &&
-        !visionHasPendingMedia(message) &&
-        visionMessageText(message),
+        !hasWhatsAppSuggestionMedia(message) &&
+        !hasPendingWhatsAppSuggestionMedia(message) &&
+        Boolean(whatsAppSuggestionMessageText(message)),
       )
       .map((message) => message.id),
   );
   for (const group of input.groups) {
-    if (group.decision.decision !== "review" || !group.decision.textId) continue;
+    const eligibleDecision =
+      group.decision.decision === "review" ||
+      (input.includeAutoAsReview && group.decision.decision === "auto");
+    if (!eligibleDecision || !group.decision.textId) continue;
     const textMessage = input.messagesById.get(group.decision.textId);
     const imageMessage = input.messagesById.get(group.imageId);
     if (!textMessage || !imageMessage || textMessage.id === imageMessage.id) continue;
@@ -618,7 +595,7 @@ export function visionReviewSuggestions(input: {
     if (imageMessage.replyToRemoteId === textMessage.remoteMessageId) continue;
     const candidateMediaCount = group.memberIds.reduce((total, memberId) => {
       const member = input.messagesById.get(memberId);
-      return total + (member ? visionEffectiveMediaCount(member) : 0);
+      return total + (member ? whatsAppSuggestionEffectiveMediaCount(member) : 0);
     }, 0);
     if (candidateMediaCount <= 0) continue;
     const blocked = visionLinkBlockReason({
@@ -634,19 +611,22 @@ export function visionReviewSuggestions(input: {
     const candidateMediaGroupId = group.key.startsWith("album:")
       ? group.key.slice("album:".length)
       : null;
+    const textMs = whatsAppSuggestionMessageTimeMs(textMessage);
+    const imageMs = whatsAppSuggestionMessageTimeMs(imageMessage);
     suggestions.push({
       sourceMessageId: textMessage.id,
       candidateMessageId: imageMessage.id,
       candidateGroupKey: group.key,
       candidateMediaGroupId,
-      sourceText: visionMessageText(textMessage) || null,
-      candidateText: visionMessageText(imageMessage) || null,
+      sourceText: whatsAppSuggestionMessageText(textMessage),
+      candidateText: whatsAppSuggestionMessageText(imageMessage),
       candidateMediaCount,
       reason: WHATSAPP_BUNDLE_REASON.visionMatch,
       evidence: {
         rule: "vision",
         autoAcceptable: false,
         confidence: Math.min(0.85, 0.4 + group.decision.score / 10),
+        ...(Number.isFinite(textMs) && Number.isFinite(imageMs) ? { gapMs: imageMs - textMs } : {}),
         visionScore: group.decision.score,
         matchedWords: group.decision.matchedWords,
         note: group.decision.note,

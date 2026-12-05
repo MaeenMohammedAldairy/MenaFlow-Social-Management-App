@@ -37,7 +37,10 @@ import {
 import { EMPTY_WHATSAPP_ASSOCIATION_MEDIA_SUMMARY } from "./whatsapp-association-media-summary.ts";
 import { visionGroupingMode } from "./whatsapp-image-fingerprint.ts";
 import { logger } from "./logger.ts";
-import { getWhatsAppSenderAliasMap } from "./whatsapp-sender-registry.ts";
+import {
+  getWhatsAppSenderAliasMap,
+  getWhatsAppSenderPolicies,
+} from "./whatsapp-sender-registry.ts";
 
 /**
  * Messages per group per pass. The same recency window the review screen shows;
@@ -173,7 +176,7 @@ export async function autoAcceptWhatsAppAssociationsForWorkspace(
       // extraction gate does for its anchor. Peer rows carry their own
       // status-aware summaries; only the window rows are summarized here.
       const windowIds = new Set(rows.map((row) => row.id));
-      const [windowMediaSummaries, senderAliases] = await Promise.all([
+      const [windowMediaSummaries, senderAliases, senderPolicies] = await Promise.all([
         summarizeWhatsAppMediaByMessage(
           workspaceId,
           selection.instanceName,
@@ -181,6 +184,7 @@ export async function autoAcceptWhatsAppAssociationsForWorkspace(
           rows.map((row) => ({ id: row.id, messageTimestamp: row.messageTimestamp })),
         ),
         getWhatsAppSenderAliasMap(workspaceId, selection.instanceName, groupId),
+        getWhatsAppSenderPolicies(workspaceId, selection.instanceName, groupId),
       ]);
       const windowMessages = rows.map((message) => toWhatsAppSuggestionMessage(
         {
@@ -193,14 +197,19 @@ export async function autoAcceptWhatsAppAssociationsForWorkspace(
       const peerMessages = (await loadExplicitReplyPeerRows(
         { workspaceId, instanceName: selection.instanceName, groupId },
         rows,
+        senderAliases,
       )).filter((peer) => !windowIds.has(peer.id));
       const messages = [...windowMessages, ...peerMessages];
       if (messages.length < 2) continue;
-      if (visionMode !== "off" && linkAutomation === "auto") {
+      let sharedDecisions:
+        | Awaited<ReturnType<typeof import("./whatsapp-vision-grouping.ts").runWhatsAppVisionGroupingForGroup>>["decisions"]
+        | undefined;
+      if (visionMode !== "off") {
         try {
           // Loaded on demand: with grouping switched off the vision pass and
           // the storage, model and association modules it pulls in are never
-          // part of the worker's graph.
+          // part of the worker's graph. In `suggest` mode, vision persists
+          // review candidates without auto-accepting edges.
           const {
             runWhatsAppVisionGroupingForGroup,
             WHATSAPP_VISION_GROUPING_MAX_CALLS_PER_PASS,
@@ -209,14 +218,18 @@ export async function autoAcceptWhatsAppAssociationsForWorkspace(
             visionBudget.remainingCalls = WHATSAPP_VISION_GROUPING_MAX_CALLS_PER_PASS;
             visionBudgetInitialized = true;
           }
-          await runWhatsAppVisionGroupingForGroup({
+          const visionResult = await runWhatsAppVisionGroupingForGroup({
             workspaceId,
             instanceName: selection.instanceName,
             groupId,
             messages,
             mode: visionMode,
+            linkAutomation,
             budget: visionBudget,
+            senderAliases,
+            senderPolicies,
           });
+          sharedDecisions = visionResult.decisions;
         } catch (error) {
           logger.warn(
             { error, workspaceId, groupId },
@@ -230,6 +243,9 @@ export async function autoAcceptWhatsAppAssociationsForWorkspace(
         groupId,
         messages,
         linkAutomation,
+        decisions: sharedDecisions,
+        senderAliases,
+        senderPolicies,
       });
       result.groups += 1;
       if (accepted.acceptedCount === 0) continue;

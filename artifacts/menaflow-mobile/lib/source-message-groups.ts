@@ -2,6 +2,7 @@ import type {
   WhatsAppMessage,
   WhatsAppMessageMedia,
 } from "@workspace/api-client-react";
+import { describeWhatsAppAssociationReasonDetailAr } from "./whatsapp-link-review-copy.ts";
 
 // Kept in sync with `whatsapp-media-failure-copy.ts` and the server policy by
 // the drift tests; a local copy avoids pulling a runtime import into this
@@ -313,40 +314,7 @@ export function translateLinkedPostStatusAr(status?: string | null): string {
 }
 
 export function describeAssociationReasonAr(reason?: string | null): string {
-  if (!reason) return "أُرسلت هاتان الرسالتان متتابعتين وقد تخصان المنتج نفسه.";
-  switch (reason) {
-    case "adjacent_same_sender":
-    case "nearby_same_sender":
-      return "أُرسلت الرسالتان من نفس المرسل خلال وقت قصير وقد تخصان المنتج نفسه.";
-    case "reply_reference":
-    case "WHATSAPP_REPLY_REFERENCE":
-      return "هذه الرسالة ردّ مباشر على الرسالة المرشحة.";
-    case "caption_without_media":
-    case "text_after_media":
-      return "وصف نصي قريب من صور أُرسلت قبل لحظات.";
-    case "WHATSAPP_ALBUM_REFERENCE":
-      return "تنتمي هذه الرسالة إلى ألبوم أُرسل مسبقًا ضمن عرض واحد.";
-    case "WHATSAPP_UNAMBIGUOUS_PRODUCT_ALBUM":
-      return "ألبوم صور يخص هذا المنتج مباشرةً (نفس المرسل وخلال وقت قصير دون منتجات متداخلة).";
-    case "WHATSAPP_PRODUCT_NAME_REFERENCE":
-      return "تذكر هذه الرسالة الاسم نفسه الموجود في الرسالة المرشحة.";
-    case "WHATSAPP_PRODUCT_CONTINUATION":
-      return "هذه الرسالة تكملة لعرض سابق من نفس المرسل (مثل السعر أو التفاصيل اللاحقة).";
-    case "WHATSAPP_MEDIA_FOLLOWS_PRODUCT_ANCHOR":
-      return "هذه الصور أو الألبوم تأتي بعد رسالة المنتج ضمن التسلسل نفسه.";
-    case "WHATSAPP_MEDIA_SEQUENCE_REQUIRES_REVIEW":
-      return "صور متتابعة من نفس المرسل — قد تخص هذا العرض، لكنها تحتاج قرارك.";
-    case "WHATSAPP_PRODUCT_NAME_REQUIRES_REVIEW":
-      return "تشابه اسم المنتج يحتاج قرارك — لن تُربط تلقائيًا.";
-    case "WHATSAPP_REPLY_REFERENCE_REQUIRES_REVIEW":
-      return "هذا الرد يشير إلى الرسالة المرشحة، لكن يلزم تأكيد ارتباطهما بالمنتج نفسه.";
-    case "SAME_GROUP_SENDER_AND_TIME_ONLY_REQUIRES_REVIEW":
-      return "أرسل المرسل الرسالتين خلال وقت متقارب، لكن هذا وحده لا يكفي لربطهما.";
-    case "WHATSAPP_VISION_MATCH_REQUIRES_REVIEW":
-      return "الصورة تشبه هذا الإعلان من محتواها، لكن الدليل غير حاسم — أكّد الارتباط أو ارفضه.";
-    default:
-      return "قد ترتبط هذه الرسالة بالوسائط أو النص المجاور ضمن عرض واحد.";
-  }
+  return describeWhatsAppAssociationReasonDetailAr(reason);
 }
 
 /** Replace stale cross-page membership after a decision; normal paging merges. */
@@ -371,44 +339,53 @@ export function groupWhatsAppMessages(
     Array<{ message: WhatsAppMessage; item: WhatsAppMessageMedia }>
   >();
   for (const message of messages) {
-    const confirmedAlbum =
-      Boolean(message.mediaGroupId) &&
-      (message.mediaGroupSource === "protocol_association" ||
-        message.mediaGroupSource === "provider_album_container");
-    const candidateGroupKey = confirmedAlbum
-      ? `album:${message.mediaGroupId}`
+    const albumId = confirmedAlbumId(message);
+    const candidateGroupKey = albumId
+      ? `album:${albumId}`
       : `message:${message.id}`;
     const media = mediaByCandidateGroup.get(candidateGroupKey) ?? [];
     media.push(...message.media.map((item) => ({ message, item })));
     mediaByCandidateGroup.set(candidateGroupKey, media);
   }
 
+  // Route each undecided suggestion to a single loaded message and collapse
+  // mirrored undirected pairs across visible cards before grouping.
+  const seenUndirectedSuggestionPairs = new Set<string>();
   const suggestionsByTargetMessage = new Map<
     string,
-    Map<string, NonNullable<WhatsAppMessage["associationSuggestions"]>[number]>
+    NonNullable<WhatsAppMessage["associationSuggestions"]>[number][]
   >();
   for (const message of messages) {
     for (const suggestion of message.associationSuggestions ?? []) {
-      if (suggestion.decision) continue;
+      if (
+        suggestion.decision ||
+        suggestion.sourceMessageId === suggestion.candidateMessageId
+      ) continue;
+      const sourceMsg = messagesById.get(suggestion.sourceMessageId);
+      const sourceAlbumId = sourceMsg ? confirmedAlbumId(sourceMsg) : null;
+      const sourceGroupKey = sourceAlbumId
+        ? `album:${sourceAlbumId}`
+        : `message:${suggestion.sourceMessageId}`;
+      const undirectedGroupPair =
+        sourceGroupKey <= suggestion.candidateGroupKey
+          ? `${sourceGroupKey}\u0000${suggestion.candidateGroupKey}`
+          : `${suggestion.candidateGroupKey}\u0000${sourceGroupKey}`;
+      if (seenUndirectedSuggestionPairs.has(undirectedGroupPair)) continue;
+      seenUndirectedSuggestionPairs.add(undirectedGroupPair);
       const targetMessageId = messagesById.has(suggestion.sourceMessageId)
         ? suggestion.sourceMessageId
         : messagesById.has(suggestion.candidateMessageId)
           ? suggestion.candidateMessageId
           : message.id;
       const targetSuggestions =
-        suggestionsByTargetMessage.get(targetMessageId) ?? new Map();
-      targetSuggestions.set(
-        `${suggestion.sourceMessageId}:${suggestion.candidateGroupKey}`,
-        suggestion,
-      );
+        suggestionsByTargetMessage.get(targetMessageId) ?? [];
+      targetSuggestions.push(suggestion);
       suggestionsByTargetMessage.set(targetMessageId, targetSuggestions);
     }
   }
   const displayMessages = messages.map((message) => ({
     ...message,
-    associationSuggestions: [
-      ...(suggestionsByTargetMessage.get(message.id)?.values() ?? []),
-    ],
+    associationSuggestions: suggestionsByTargetMessage.get(message.id) ?? [],
   }));
 
   // The server resolves album siblings and merchant decisions across pages.
@@ -420,12 +397,8 @@ export function groupWhatsAppMessages(
     media: Array<{ message: WhatsAppMessage; item: WhatsAppMessageMedia }>;
   }>();
   for (const message of displayMessages) {
-    const confirmedAlbum =
-      Boolean(message.mediaGroupId) &&
-      (message.mediaGroupSource === "protocol_association" ||
-        message.mediaGroupSource === "provider_album_container");
-    const key = message.contentBundleId ??
-      (confirmedAlbum ? message.mediaGroupId! : message.id);
+    const albumId = confirmedAlbumId(message);
+    const key = message.contentBundleId ?? (albumId ?? message.id);
     const group = grouped.get(key) ?? { key, messages: [], media: [] };
     group.messages.push(message);
     group.media.push(...message.media.map((item) => ({ message, item })));
@@ -502,32 +475,13 @@ export function groupWhatsAppMessages(
         ? earliestTimestampedMessage.messageTimestamp ?? null
         : earliestTimestampedMessage.createdAt ?? null
       : null;
-    const suggestions = new Map<
-      string,
-      NonNullable<WhatsAppMessage["associationSuggestions"]>[number]
-    >();
     const groupMessageIds = new Set(group.messages.map((message) => message.id));
     const confirmedAlbumIds = new Set(
-      group.messages.flatMap((message) =>
-        message.mediaGroupId &&
-        (message.mediaGroupSource === "protocol_association" ||
-          message.mediaGroupSource === "provider_album_container")
-          ? [message.mediaGroupId]
-          : [],
-      ),
+      group.messages.flatMap((message) => {
+        const albumId = confirmedAlbumId(message);
+        return albumId ? [albumId] : [];
+      }),
     );
-    for (const message of group.messages) {
-      for (const suggestion of message.associationSuggestions ?? []) {
-        if (
-          suggestion.decision ||
-          suggestion.sourceMessageId === suggestion.candidateMessageId
-        ) continue;
-        suggestions.set(
-          `${suggestion.sourceMessageId}:${suggestion.candidateGroupKey}`,
-          suggestion,
-        );
-      }
-    }
     const acceptedContentAssociations = new Map<
       string,
       NonNullable<WhatsAppMessage["acceptedContentAssociations"]>[number]
@@ -541,7 +495,9 @@ export function groupWhatsAppMessages(
       }
     }
     const seenDisplaySuggestionKeys = new Set<string>();
-    const displayedSuggestions = [...suggestions.values()].flatMap((suggestion) => {
+    const displayedSuggestions = group.messages.flatMap((message) =>
+      message.associationSuggestions ?? [],
+    ).flatMap((suggestion) => {
       const sourceIsDisplayed = groupMessageIds.has(suggestion.sourceMessageId);
       const candidateIsDisplayed = groupMessageIds.has(suggestion.candidateMessageId) ||
         Boolean(
@@ -581,11 +537,8 @@ export function groupWhatsAppMessages(
       ...group,
       associationSuggestions: displayedSuggestions,
       acceptedContentAssociations: [...acceptedContentAssociations.values()],
-      mediaGroupId: group.messages.find((message) =>
-        (message.mediaGroupSource === "protocol_association" ||
-          message.mediaGroupSource === "provider_album_container") &&
-        message.mediaGroupId,
-      )?.mediaGroupId ?? null,
+      mediaGroupId:
+        group.messages.map(confirmedAlbumId).find((albumId): albumId is string => albumId !== null) ?? null,
       contentBundleId:
         group.messages.find((message) => message.contentBundleId)?.contentBundleId ?? null,
       text,

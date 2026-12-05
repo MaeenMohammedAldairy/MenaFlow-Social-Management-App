@@ -1,4 +1,10 @@
-import { canShareWhatsAppMediaGroup } from "./whatsapp-album-relations.ts";
+import {
+  canShareWhatsAppMediaGroup,
+  isConfirmedWhatsAppMediaGroupSource,
+} from "./whatsapp-album-relations.ts";
+import { normalizeArabicDigits } from "./arabic-digits.ts";
+import { stripArabicDiacritics } from "./arabic-text.ts";
+import { whatsappAssociationPairKey } from "./whatsapp-content-association-logic.ts";
 import {
   canonicalWhatsAppSenderId,
   sameWhatsAppSender,
@@ -80,11 +86,7 @@ function sameSuggestionScope(a: WhatsAppSuggestionMessage, b: WhatsAppSuggestion
   return true;
 }
 
-function sharesSuggestionScope(a: WhatsAppSuggestionMessage, b: WhatsAppSuggestionMessage): boolean {
-  return sameSuggestionScope(a, b);
-}
-
-function hasMessageMedia(message: WhatsAppSuggestionMessage): boolean {
+export function hasWhatsAppSuggestionMedia(message: WhatsAppSuggestionMessage): boolean {
   // Live database-backed callers always supply this count. Do not let a
   // pending, failed or expired attachment make a message look like a usable
   // photo candidate; its text/caption can still be used independently.
@@ -95,7 +97,7 @@ function hasMessageMedia(message: WhatsAppSuggestionMessage): boolean {
   return message.mediaAvailable || message.mediaCount > 0;
 }
 
-function hasPendingMedia(message: WhatsAppSuggestionMessage): boolean {
+export function hasPendingWhatsAppSuggestionMedia(message: WhatsAppSuggestionMessage): boolean {
   if ((message.pendingMediaCount ?? 0) > 0) return true;
   if (message.storedMediaCount !== undefined) {
     return message.mediaAvailable &&
@@ -105,12 +107,16 @@ function hasPendingMedia(message: WhatsAppSuggestionMessage): boolean {
   return false;
 }
 
-function messageText(message: WhatsAppSuggestionMessage): string | null {
+export function whatsAppSuggestionMessageText(message: WhatsAppSuggestionMessage): string | null {
   const body = message.textBody?.trim();
   if (body) return body;
   const caption = message.caption?.trim();
   return caption || null;
 }
+
+const hasMessageMedia = hasWhatsAppSuggestionMedia;
+const hasPendingMedia = hasPendingWhatsAppSuggestionMedia;
+const messageText = whatsAppSuggestionMessageText;
 
 function uniqueSuggestionMessages(
   messages: readonly WhatsAppSuggestionMessage[],
@@ -182,7 +188,7 @@ export function findWhatsAppAssociationSuggestions(
       if (
         candidate.id === textMessage.id ||
         !hasMessageMedia(candidate) ||
-        !sharesSuggestionScope(textMessage, candidate) ||
+        !sameSuggestionScope(textMessage, candidate) ||
         !sameWhatsAppSender(candidate.senderId, textMessage.senderId) ||
         canShareWhatsAppMediaGroup({
           mediaGroupId: textMessage.mediaGroupId,
@@ -223,9 +229,7 @@ export function findWhatsAppAssociationSuggestions(
         continue;
       }
 
-      const groupKey = isConfirmedCandidateAlbum(candidate)
-        ? `album:${candidate.mediaGroupId}`
-        : `message:${candidate.id}`;
+      const groupKey = candidateGroupKeyFor(candidate);
       const existing = candidates.get(groupKey);
       if (
         !existing ||
@@ -236,6 +240,7 @@ export function findWhatsAppAssociationSuggestions(
     }
 
     if (candidates.size === 0) continue;
+    const sourceIdentifiers = extractProductIdentifiers(sourceText);
     suggestionsByMessage.set(
       textMessage.id,
       [...candidates.entries()]
@@ -246,13 +251,14 @@ export function findWhatsAppAssociationSuggestions(
         .map(([candidateGroupKey, candidate]) => {
           const isReply = candidate.replyToRemoteId === textMessage.remoteMessageId;
           const candidateText = messageText(candidate);
+          const candidateIdentifiers = extractProductIdentifiers(candidateText);
           const sharedModels = sharedIdentifierValues(
-            extractProductIdentifiers(sourceText).models,
-            extractProductIdentifiers(candidateText).models,
+            sourceIdentifiers.models,
+            candidateIdentifiers.models,
           );
           const sharedSkus = sharedIdentifierValues(
-            extractProductIdentifiers(sourceText).skus,
-            extractProductIdentifiers(candidateText).skus,
+            sourceIdentifiers.skus,
+            candidateIdentifiers.skus,
           );
           return {
             sourceMessageId: textMessage.id,
@@ -263,15 +269,7 @@ export function findWhatsAppAssociationSuggestions(
               : null,
             sourceText,
             candidateText,
-            candidateMediaCount: isConfirmedCandidateAlbum(candidate)
-              ? uniqueMessages
-                  .filter((item) =>
-                    item.mediaGroupId === candidate.mediaGroupId &&
-                    sharesSuggestionScope(candidate, item) &&
-                    isConfirmedCandidateAlbum(item),
-                  )
-                  .reduce((total, item) => total + effectiveMediaCount(item), 0)
-              : effectiveMediaCount(candidate),
+            candidateMediaCount: candidateMediaCount(candidate, uniqueMessages),
             reason: isReply
               ? "WHATSAPP_REPLY_REFERENCE_REQUIRES_REVIEW"
               : "SAME_GROUP_SENDER_AND_TIME_ONLY_REQUIRES_REVIEW",
@@ -334,8 +332,7 @@ function isGreetingLike(text: string | null): boolean {
 function isConfirmedCandidateAlbum(message: WhatsAppSuggestionMessage): boolean {
   return Boolean(
     message.mediaGroupId &&
-      (message.mediaGroupSource === "protocol_association" ||
-        message.mediaGroupSource === "provider_album_container"),
+      isConfirmedWhatsAppMediaGroupSource(message.mediaGroupSource),
   );
 }
 
@@ -414,18 +411,8 @@ export const BUNDLE_GENERIC_TOKENS = new Set([
   "portable", "digital", "wireless", "bluetooth", "rechargeable",
 ]);
 
-function normalizeArabicDigits(text: string): string {
-  return text.replace(/[\u0660-\u0669\u06f0-\u06f9]/g, (digit) => {
-    const codePoint = digit.charCodeAt(0);
-    const zeroCodePoint = codePoint <= 0x0669 ? 0x0660 : 0x06f0;
-    return String(codePoint - zeroCodePoint);
-  });
-}
-
 function normalizedBundleWords(text: string): string[] {
-  return normalizeArabicDigits(text)
-    .normalize("NFKC")
-    .replace(/[\u064B-\u065F\u0670\u0640]/g, "")
+  return stripArabicDiacritics(normalizeArabicDigits(text).normalize("NFKC"))
     .replace(/[أإآ]/g, "ا")
     .replace(/ة/g, "ه")
     // Collapse Arabic decorative elongations (e.g. «عرررررطه» -> «عرطه»,
@@ -761,7 +748,7 @@ function isContinuationText(text: string | null): boolean {
   if (/^ب(?:ال)?سعر/.test(trimmed) && distinctiveProductTokens(trimmed).size === 0) {
     return true;
   }
-  return /^(?:ال)?(?:سعر|متوفر|متاح|يتوفر|تتوفر|موجود|موجودة|لون|باللون|الألوان|الالوان|كمية|المقاس|مقاس|الجودة|جودة|الصناعة|صناعة|ضمان|التوصيل|توصيل|متبقي|باقي|يتوفر|تتوفر)/.test(trimmed);
+  return /^(?:ال)?(?:سعر|متوفر|متاح|يتوفر|تتوفر|موجود|موجودة|لون|باللون|الألوان|الالوان|كمية|المقاس|مقاس|الجودة|جودة|الصناعة|صناعة|ضمان|التوصيل|توصيل|متبقي|باقي)/.test(trimmed);
 }
 
 function isClearSingleProductTextAnchor(text: string | null): boolean {
@@ -786,39 +773,37 @@ function isSelfContainedProductMedia(message: WhatsAppSuggestionMessage): boolea
   return isClearSingleProductTextAnchor(messageText(message));
 }
 
-function effectiveMediaCount(message: WhatsAppSuggestionMessage): number {
+export function whatsAppSuggestionEffectiveMediaCount(message: WhatsAppSuggestionMessage): number {
   if (message.storedMediaCount !== undefined) {
     return Math.max(0, message.storedMediaCount);
   }
   return message.mediaCount > 0 ? message.mediaCount : (message.mediaAvailable ? 1 : 0);
 }
 
-function messageTime(message: WhatsAppSuggestionMessage): number {
+export function whatsAppSuggestionMessageTimeMs(message: WhatsAppSuggestionMessage): number {
   const messageTimestamp = message.messageTimestamp
-    ? new Date(message.messageTimestamp).getTime()
+    ? Date.parse(message.messageTimestamp)
     : Number.NaN;
   if (Number.isFinite(messageTimestamp)) return messageTimestamp;
-  const createdAt = new Date(message.createdAt).getTime();
+  const createdAt = Date.parse(message.createdAt);
   return Number.isFinite(createdAt) ? createdAt : Number.NaN;
 }
+
+const effectiveMediaCount = whatsAppSuggestionEffectiveMediaCount;
+const messageTime = whatsAppSuggestionMessageTimeMs;
 
 function messageCreatedAtTime(message: WhatsAppSuggestionMessage): number {
   const value = new Date(message.createdAt).getTime();
   return Number.isFinite(value) ? value : Number.POSITIVE_INFINITY;
 }
 
-function sameBundleScope(
-  first: WhatsAppSuggestionMessage,
-  second: WhatsAppSuggestionMessage,
-): boolean {
-  return sameSuggestionScope(first, second);
-}
-
-function candidateGroupKeyFor(message: WhatsAppSuggestionMessage): string {
+export function whatsAppSuggestionGroupKey(message: WhatsAppSuggestionMessage): string {
   return isConfirmedCandidateAlbum(message)
     ? `album:${message.mediaGroupId}`
     : `message:${message.id}`;
 }
+
+const candidateGroupKeyFor = whatsAppSuggestionGroupKey;
 
 function candidateMediaCount(
   message: WhatsAppSuggestionMessage,
@@ -829,10 +814,27 @@ function candidateMediaCount(
         .filter((item) =>
           item.mediaGroupId === message.mediaGroupId &&
           isConfirmedCandidateAlbum(item) &&
-          sameBundleScope(item, message),
+          sameSuggestionScope(item, message),
         )
         .reduce((total, item) => total + effectiveMediaCount(item), 0)
     : effectiveMediaCount(message);
+}
+
+export function whatsAppBundleReasonStrength(reason: string): number {
+  switch (reason) {
+    case WHATSAPP_BUNDLE_REASON.reply:
+      return 6;
+    case WHATSAPP_BUNDLE_REASON.unambiguousProductAlbum:
+      return 5;
+    case WHATSAPP_BUNDLE_REASON.productName:
+      return 4;
+    case WHATSAPP_BUNDLE_REASON.continuation:
+      return 3;
+    case WHATSAPP_BUNDLE_REASON.mediaAfterProduct:
+      return 2;
+    default:
+      return 1;
+  }
 }
 
 type ProductBundleRun = {
@@ -897,7 +899,7 @@ export function findWhatsAppProductBundleSuggestions(
     activeRun: ProductBundleRun,
   ): boolean => {
     if (!sameWhatsAppSender(anchor.senderId, albumFirstMember.senderId)) return false;
-    if (!sameBundleScope(anchor, albumFirstMember)) return false;
+    if (!sameSuggestionScope(anchor, albumFirstMember)) return false;
     if (hasMessageMedia(anchor) || hasPendingMedia(anchor)) return false;
     const anchorText = messageText(anchor);
     if (!isClearSingleProductTextAnchor(anchorText)) return false;
@@ -909,7 +911,7 @@ export function findWhatsAppProductBundleSuggestions(
 
     const albumId = albumFirstMember.mediaGroupId;
     const albumMembers = ordered.filter((item) =>
-      sameBundleScope(item, albumFirstMember) &&
+      sameSuggestionScope(item, albumFirstMember) &&
       isConfirmedCandidateAlbum(item) &&
       item.mediaGroupId === albumId,
     );
@@ -952,7 +954,7 @@ export function findWhatsAppProductBundleSuggestions(
     const maxIdx = Math.max(anchorIdx, albumIdx);
     for (let index = minIdx + 1; index < maxIdx; index++) {
       const between = ordered[index];
-      if (!sameBundleScope(between, anchor)) continue;
+      if (!sameSuggestionScope(between, anchor)) continue;
       if (isConfirmedCandidateAlbum(between) && between.mediaGroupId === albumId) continue;
       if (!sameWhatsAppSender(between.senderId, anchor.senderId)) continue;
       const betweenText = messageText(between);
@@ -973,7 +975,7 @@ export function findWhatsAppProductBundleSuggestions(
     for (let candidateIdx = 0; candidateIdx < ordered.length; candidateIdx++) {
       const candidate = ordered[candidateIdx];
       if (candidate.id === anchor.id || albumMemberIds.has(candidate.id)) continue;
-      if (!sameBundleScope(candidate, anchor)) continue;
+      if (!sameSuggestionScope(candidate, anchor)) continue;
       if (!sameWhatsAppSender(candidate.senderId, anchor.senderId)) continue;
       const candidateTime = messageTime(candidate);
       if (!Number.isFinite(candidateTime) || candidateTime < windowStart || candidateTime > windowEnd) {
@@ -1039,7 +1041,27 @@ export function findWhatsAppProductBundleSuggestions(
       return;
     }
     const current = suggestions.get(anchor.id) ?? [];
-    if (current.some((item) => item.candidateMessageId === member.id)) return;
+    const candidateGroupKey = candidateGroupKeyFor(member);
+    if (reason === WHATSAPP_BUNDLE_REASON.album) {
+      if (current.some((item) => item.candidateMessageId === member.id)) return;
+    } else {
+      const existingIndex = current.findIndex((item) =>
+        item.reason !== WHATSAPP_BUNDLE_REASON.album &&
+        item.candidateGroupKey === candidateGroupKey,
+      );
+      if (existingIndex >= 0) {
+        const existing = current[existingIndex]!;
+        const incomingStrength = whatsAppBundleReasonStrength(reason);
+        const existingStrength = whatsAppBundleReasonStrength(existing.reason);
+        if (
+          incomingStrength < existingStrength ||
+          (incomingStrength === existingStrength && member.id >= existing.candidateMessageId)
+        ) {
+          return;
+        }
+        current.splice(existingIndex, 1);
+      }
+    }
     const sourceText = messageText(anchor);
     const candidateText = messageText(member);
     const sourceIds = extractProductIdentifiers(sourceText);
@@ -1075,7 +1097,7 @@ export function findWhatsAppProductBundleSuggestions(
     current.push({
       sourceMessageId: anchor.id,
       candidateMessageId: member.id,
-      candidateGroupKey: candidateGroupKeyFor(member),
+      candidateGroupKey,
       candidateMediaGroupId: isConfirmedCandidateAlbum(member) ? member.mediaGroupId : null,
       sourceText,
       candidateText,
@@ -1137,7 +1159,7 @@ export function findWhatsAppProductBundleSuggestions(
       ? byRemoteId.get(message.replyToRemoteId)?.flatMap((target) => {
           const run = runByMessage.get(target.id);
           return run &&
-            sameBundleScope(target, message) &&
+            sameSuggestionScope(target, message) &&
             sameWhatsAppSender(target.senderId, message.senderId) &&
             sameWhatsAppSender(run.lastSenderId, message.senderId)
             ? [{ run, target }]
@@ -1147,7 +1169,7 @@ export function findWhatsAppProductBundleSuggestions(
     const albumReference = isConfirmedCandidateAlbum(message) && message.mediaGroupId
       ? runsByAlbum.get(message.mediaGroupId)?.flatMap((run) => {
           const target = [...run.memberIds].map((id) => byId.get(id)).find((member) =>
-            member && sameBundleScope(member, message) &&
+            member && sameSuggestionScope(member, message) &&
             sameWhatsAppSender(member.senderId, message.senderId) &&
             isConfirmedCandidateAlbum(member) && member.mediaGroupId === message.mediaGroupId,
           );
@@ -1179,7 +1201,7 @@ export function findWhatsAppProductBundleSuggestions(
           const anchor = byId.get(run.anchorId);
           if (
             !anchor ||
-            !sameBundleScope(anchor, message) ||
+            !sameSuggestionScope(anchor, message) ||
             !sameWhatsAppSender(anchor.senderId, message.senderId) ||
             !sameWhatsAppSender(run.lastSenderId, message.senderId) ||
             Math.abs(run.lastTime - time) > maxWindowMs
@@ -1302,7 +1324,7 @@ export function findWhatsAppProductBundleSuggestions(
       const anchor = byId.get(run.anchorId);
       if (
         anchor &&
-        sameBundleScope(anchor, message) &&
+        sameSuggestionScope(anchor, message) &&
         sameWhatsAppSender(run.lastSenderId, message.senderId)
       ) {
         active = run;
@@ -1323,7 +1345,7 @@ export function findWhatsAppProductBundleSuggestions(
           const candidateAnchor = byId.get(candidateRun.anchorId);
           if (
             candidateAnchor &&
-            sameBundleScope(candidateAnchor, message) &&
+            sameSuggestionScope(candidateAnchor, message) &&
             !candidateRun.greetingAnchor &&
             !candidateRun.hasMedia &&
             candidateRun.anchorTokens.size > 0 &&
@@ -1386,7 +1408,22 @@ export function findWhatsAppProductBundleSuggestions(
 
   // Keep the older review-only suggestions where the run rules found no media
   // or auto-acceptable link: the merchant can still decide loose pairs manually
-  // without flooding product cards that already have sequential media matches.
+  // without flooding product cards that already have sequential media matches
+  // or emitting a mirrored (T -> P) copy of an already-emitted (P -> T) link.
+  const emittedPairs = new Set<string>();
+  const emittedGroupPairs = new Set<string>();
+  for (const list of suggestions.values()) {
+    for (const item of list) {
+      if (item.reason === WHATSAPP_BUNDLE_REASON.album) continue;
+      emittedPairs.add(whatsappAssociationPairKey(item.sourceMessageId, item.candidateMessageId));
+      const src = byId.get(item.sourceMessageId);
+      if (src) {
+        emittedGroupPairs.add(
+          whatsappAssociationPairKey(candidateGroupKeyFor(src), item.candidateGroupKey),
+        );
+      }
+    }
+  }
   const reviewSuggestions = findWhatsAppAssociationSuggestions(uniqueMessages);
   for (const [messageId, items] of reviewSuggestions) {
     const strong = suggestions.get(messageId) ?? [];
@@ -1398,11 +1435,19 @@ export function findWhatsAppProductBundleSuggestions(
     );
     if (hasRunMediaOrAuto) continue;
     const existing = new Set(strong.map((item) => item.candidateGroupKey));
-    const merged = [
-      ...strong,
-      ...items.filter((item) => !existing.has(item.candidateGroupKey)),
-    ];
-    suggestions.set(messageId, merged);
+    const sourceMessage = byId.get(messageId);
+    const sourceGroupKey = sourceMessage ? candidateGroupKeyFor(sourceMessage) : `message:${messageId}`;
+    const additions = items.filter((item) => {
+      if (existing.has(item.candidateGroupKey)) return false;
+      const pairKey = whatsappAssociationPairKey(item.sourceMessageId, item.candidateMessageId);
+      const groupPairKey = whatsappAssociationPairKey(sourceGroupKey, item.candidateGroupKey);
+      if (emittedPairs.has(pairKey) || emittedGroupPairs.has(groupPairKey)) return false;
+      emittedPairs.add(pairKey);
+      emittedGroupPairs.add(groupPairKey);
+      return true;
+    });
+    if (additions.length === 0) continue;
+    suggestions.set(messageId, [...strong, ...additions]);
   }
   return suggestions;
 }

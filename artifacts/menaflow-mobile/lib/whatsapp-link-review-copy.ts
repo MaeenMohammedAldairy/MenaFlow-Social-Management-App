@@ -18,24 +18,90 @@ const RULE_LABELS: Record<string, string> = {
   vision: "تشابه بصري بالذكاء الاصطناعي",
 };
 
-const REASON_LABELS: Record<string, string> = {
-  WHATSAPP_REPLY_REFERENCE: "ردّ مباشر على الرسالة",
-  WHATSAPP_REPLY_REFERENCE_REQUIRES_REVIEW: "ردّ مباشر يحتاج تأكيدًا",
-  WHATSAPP_UNAMBIGUOUS_PRODUCT_ALBUM: "ألبوم واحد بلا التباس",
-  WHATSAPP_PROTOCOL_ALBUM: "ضمن نفس الألبوم",
-  WHATSAPP_PRODUCT_NAME_REFERENCE: "تشابه اسم المنتج",
-  WHATSAPP_PRODUCT_CONTINUATION: "تكملة نص العرض",
-  WHATSAPP_MEDIA_AFTER_PRODUCT: "صور تلت نص المنتج",
-  WHATSAPP_AMBIGUOUS_NAME_REFERENCE: "اسم متشابه مع أكثر من عرض",
-  WHATSAPP_AMBIGUOUS_MEDIA_REFERENCE: "وسائط بين عرضين متقاربين",
-  SAME_GROUP_SENDER_AND_TIME_ONLY_REQUIRES_REVIEW: "نفس المُرسل والتوقيت فقط",
-  WHATSAPP_VISION_REVIEW_MATCH: "تشابه بصري يحتاج مراجعة",
+const WHATSAPP_ASSOCIATION_REASON_COPY: Record<
+  string,
+  { short: string; detail: string }
+> = {
+  WHATSAPP_REPLY_REFERENCE: {
+    short: "ردّ مباشر على الرسالة",
+    detail: "هذه الرسالة ردّ مباشر على الرسالة المرشحة.",
+  },
+  reply_reference: {
+    short: "ردّ مباشر على الرسالة",
+    detail: "هذه الرسالة ردّ مباشر على الرسالة المرشحة.",
+  },
+  WHATSAPP_REPLY_REFERENCE_REQUIRES_REVIEW: {
+    short: "ردّ مباشر يحتاج تأكيدًا",
+    detail: "هذا الرد يشير إلى الرسالة المرشحة، لكن يلزم تأكيد ارتباطهما بالمنتج نفسه.",
+  },
+  WHATSAPP_UNAMBIGUOUS_PRODUCT_ALBUM: {
+    short: "ألبوم واحد بلا التباس",
+    detail: "ألبوم صور يخص هذا المنتج مباشرةً (نفس المرسل وخلال وقت قصير دون منتجات متداخلة).",
+  },
+  WHATSAPP_ALBUM_REFERENCE: {
+    short: "ضمن نفس الألبوم",
+    detail: "تنتمي هذه الرسالة إلى ألبوم أُرسل مسبقًا ضمن عرض واحد.",
+  },
+  WHATSAPP_PRODUCT_NAME_REFERENCE: {
+    short: "تشابه اسم المنتج",
+    detail: "تذكر هذه الرسالة الاسم نفسه الموجود في الرسالة المرشحة.",
+  },
+  WHATSAPP_PRODUCT_CONTINUATION: {
+    short: "تكملة نص العرض",
+    detail: "هذه الرسالة تكملة لعرض سابق من نفس المرسل (مثل السعر أو التفاصيل اللاحقة).",
+  },
+  WHATSAPP_MEDIA_FOLLOWS_PRODUCT_ANCHOR: {
+    short: "صور تلت نص المنتج",
+    detail: "هذه الصور أو الألبوم تأتي بعد رسالة المنتج ضمن التسلسل نفسه.",
+  },
+  WHATSAPP_PRODUCT_NAME_REQUIRES_REVIEW: {
+    short: "اسم متشابه مع أكثر من عرض",
+    detail: "تشابه اسم المنتج يحتاج قرارك — لن تُربط تلقائيًا.",
+  },
+  WHATSAPP_MEDIA_SEQUENCE_REQUIRES_REVIEW: {
+    short: "وسائط بين عرضين متقاربين",
+    detail: "صور متتابعة من نفس المرسل — قد تخص هذا العرض، لكنها تحتاج قرارك.",
+  },
+  SAME_GROUP_SENDER_AND_TIME_ONLY_REQUIRES_REVIEW: {
+    short: "نفس المُرسل والتوقيت فقط",
+    detail: "أرسل المرسل الرسالتين خلال وقت متقارب، لكن هذا وحده لا يكفي لربطهما.",
+  },
+  WHATSAPP_VISION_MATCH_REQUIRES_REVIEW: {
+    short: "تشابه بصري يحتاج مراجعة",
+    detail: "الصورة تشبه هذا الإعلان من محتواها، لكن الدليل غير حاسم — أكّد الارتباط أو ارفضه.",
+  },
+  adjacent_same_sender: {
+    short: "توقيت متقارب من نفس المُرسل",
+    detail: "أُرسلت الرسالتان من نفس المرسل خلال وقت قصير وقد تخصان المنتج نفسه.",
+  },
+  nearby_same_sender: {
+    short: "توقيت متقارب من نفس المُرسل",
+    detail: "أُرسلت الرسالتان من نفس المرسل خلال وقت قصير وقد تخصان المنتج نفسه.",
+  },
+  caption_without_media: {
+    short: "وصف نصي قريب من الصور",
+    detail: "وصف نصي قريب من صور أُرسلت قبل لحظات.",
+  },
+  text_after_media: {
+    short: "وصف نصي قريب من الصور",
+    detail: "وصف نصي قريب من صور أُرسلت قبل لحظات.",
+  },
 };
 
 export function describeLinkRuleAr(rule?: string | null, reason?: string | null): string {
   if (rule && RULE_LABELS[rule]) return RULE_LABELS[rule];
-  if (reason && REASON_LABELS[reason]) return REASON_LABELS[reason];
+  if (reason && WHATSAPP_ASSOCIATION_REASON_COPY[reason]) {
+    return WHATSAPP_ASSOCIATION_REASON_COPY[reason].short;
+  }
   return "اقتراح ربط يحتاج مراجعة";
+}
+
+export function describeWhatsAppAssociationReasonDetailAr(reason?: string | null): string {
+  if (!reason) return "أُرسلت هاتان الرسالتان متتابعتين وقد تخصان المنتج نفسه.";
+  return (
+    WHATSAPP_ASSOCIATION_REASON_COPY[reason]?.detail ??
+    "قد ترتبط هذه الرسالة بالوسائط أو النص المجاور ضمن عرض واحد."
+  );
 }
 
 export function formatGapAr(gapMs: unknown): string | null {

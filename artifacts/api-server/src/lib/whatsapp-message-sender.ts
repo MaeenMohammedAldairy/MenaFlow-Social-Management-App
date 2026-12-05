@@ -13,6 +13,8 @@
  * grouping pipeline goes through the helpers here.
  */
 
+import { normalizeArabicDigits } from "./arabic-digits.ts";
+
 export type WhatsAppSenderIdentity = {
   /** Stable comparison key: `phone:<digits>`, `lid:<id>`, or trimmed legacy id. */
   canonical: string;
@@ -23,12 +25,9 @@ export type WhatsAppSenderIdentity = {
 
 /** Fold Arabic/Persian digits and strip punctuation, matching DB `phone_digits`. */
 export function normalizeWhatsAppPhoneDigits(value: string): string | null {
-  const folded = value.replace(/[\u0660-\u0669\u06f0-\u06f9]/g, (digit) => {
-    const codePoint = digit.charCodeAt(0);
-    const zero = codePoint <= 0x0669 ? 0x0660 : 0x06f0;
-    return String(codePoint - zero);
-  });
-  const digits = folded.replace(/[^0-9]/g, "").replace(/^00(?=[1-9])/, "");
+  const digits = normalizeArabicDigits(value)
+    .replace(/[^0-9]/g, "")
+    .replace(/^00(?=[1-9])/, "");
   if (digits.length < 7 || digits.length > 15 || /^0+$/.test(digits)) return null;
   return digits.replace(/^0(?=[1-9])/, "");
 }

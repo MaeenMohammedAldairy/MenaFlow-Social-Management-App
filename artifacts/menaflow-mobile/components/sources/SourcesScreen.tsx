@@ -1,6 +1,5 @@
 import {
   deleteWhatsAppConnection,
-  decideWhatsAppContentAssociation,
   undoWhatsAppContentAssociation,
   deleteMetaConnectionForPlatform,
   markSocialAccountsSetupComplete,
@@ -348,6 +347,11 @@ function SourcesContent({
   const [groupMessagesOpen, setGroupMessagesOpen] = useState(false);
   const [linkReviewOpen, setLinkReviewOpen] = useState(false);
   const [linkReviewGroupId, setLinkReviewGroupId] = useState<string | null>(null);
+  const linkReviewReturnGroupRef = useRef<{
+    groupJid: string;
+    groupName: string;
+  } | null>(null);
+  const linkReviewChangedRef = useRef(false);
   const [groupMessagesNotice, setGroupMessagesNotice] =
     useState<GroupMessagesInlineNotice | null>(null);
   const [activeGroupJid, setActiveGroupJid] = useState<string | null>(null);
@@ -573,9 +577,7 @@ function SourcesContent({
     [queryClient],
   );
 
-  const scheduleAfterConnectionSheetClose = (action: () => void) => {
-    setConnectionCheckResult(null);
-    setWhatsappConnectionSheetOpen(false);
+  const scheduleModalHandoff = (action: () => void) => {
     if (sheetHandoffTimerRef.current) {
       clearTimeout(sheetHandoffTimerRef.current);
     }
@@ -588,6 +590,47 @@ function SourcesContent({
       sheetHandoffTimerRef.current = null;
       action();
     }, delayMs);
+  };
+
+  const scheduleAfterConnectionSheetClose = (action: () => void) => {
+    setConnectionCheckResult(null);
+    setWhatsappConnectionSheetOpen(false);
+    scheduleModalHandoff(action);
+  };
+
+  const openLinkReviewsFromGroupMessages = () => {
+    const groupJid = activeGroupJid;
+    const matched = groupJid
+      ? allSyncGroups.find((group) => group.groupJid === groupJid)
+      : undefined;
+    linkReviewReturnGroupRef.current = groupJid
+      ? { groupJid, groupName: activeGroupName }
+      : null;
+    linkReviewChangedRef.current = false;
+    setGroupMessagesOpen(false);
+    scheduleModalHandoff(() => {
+      setLinkReviewGroupId(matched?.groupId ?? null);
+      setLinkReviewOpen(true);
+    });
+  };
+
+  const closeLinkReviewModal = () => {
+    setLinkReviewOpen(false);
+    const returnGroup = linkReviewReturnGroupRef.current;
+    const changed = linkReviewChangedRef.current;
+    linkReviewReturnGroupRef.current = null;
+    linkReviewChangedRef.current = false;
+    if (!returnGroup) return;
+    scheduleModalHandoff(() => {
+      setGroupMessagesOpen(true);
+      if (changed) {
+        void invalidateGroupMessagesCache(returnGroup.groupJid);
+        void loadGroupMessagesRef.current(returnGroup.groupJid, 1, {
+          replaceCached: true,
+          silent: true,
+        });
+      }
+    });
   };
 
   const checkWhatsAppConnection = async () => {
@@ -970,6 +1013,8 @@ function SourcesContent({
       setActiveGroupName("");
       setGroupMessagesOpen(false);
       setLinkReviewOpen(false);
+      linkReviewReturnGroupRef.current = null;
+      linkReviewChangedRef.current = false;
       setWhatsappConnectionSheetOpen(false);
       setGroupsFetchEnabled(true);
       setWhatsappSetupOpen(false);
@@ -1960,77 +2005,6 @@ function SourcesContent({
     }
   };
 
-  const decideWhatsAppAssociation = async (
-    sourceMessageId: string,
-    candidateMessageId: string,
-    decision: "accepted" | "rejected",
-  ) => {
-    const actionKey = `${sourceMessageId}:${candidateMessageId}`;
-    const session = groupMessagesSessionRef.current;
-    const groupJid = activeGroupJid;
-    setAssociationDecisionPending(actionKey);
-    setAssociationError("");
-    try {
-      const result = await decideWhatsAppContentAssociation({
-        firstMessageId: sourceMessageId,
-        secondMessageId: candidateMessageId,
-        decision,
-      });
-      if (groupJid) void invalidateGroupMessagesCache(groupJid);
-      if (session !== groupMessagesSessionRef.current) return;
-      setLoadedGroupMessages((current) =>
-        current.map((message) => {
-          const associationSuggestions = (
-            message.associationSuggestions ?? []
-          ).filter(
-            (suggestion) =>
-              !(
-                suggestion.sourceMessageId === sourceMessageId &&
-                suggestion.candidateMessageId === candidateMessageId
-              ),
-          );
-          return {
-            ...message,
-            ...(decision === "accepted" &&
-            result.contentBundleId &&
-            (message.id === sourceMessageId ||
-              message.id === candidateMessageId)
-              ? { contentBundleId: result.contentBundleId }
-              : {}),
-            associationSuggestions,
-          };
-        }),
-      );
-      if (groupJid) {
-        await loadGroupMessagesRef.current(groupJid, 1, {
-          replaceCached: true,
-          silent: true,
-        });
-      }
-      void queryClient.invalidateQueries({
-        queryKey: whatsappSyncStatusQueryKey,
-      });
-      showGroupMessagesFeedback(session, {
-        title:
-          decision === "accepted"
-            ? "تم ربط الرسائل"
-            : "تم تجاهل الاقتراح",
-        message:
-          decision === "accepted"
-            ? "تم ربط الرسالتين ضمن عرض واحد وتحديث القائمة."
-            : "تم تجاهل اقتراح الربط ولن يظهر مجددًا.",
-        tone: "success",
-      });
-    } catch (error) {
-      if (session !== groupMessagesSessionRef.current) return;
-      setAssociationError(
-        formatUserErrorMessage(error, "تعذّر حفظ قرار ارتباط الرسائل."),
-      );
-    } finally {
-      setAssociationDecisionPending(null);
-    }
-  };
-
   const undoWhatsAppAssociation = async (
     firstMessageId: string,
     secondMessageId: string,
@@ -2055,6 +2029,9 @@ function SourcesContent({
       }
       void queryClient.invalidateQueries({
         queryKey: whatsappSyncStatusQueryKey,
+      });
+      void queryClient.invalidateQueries({
+        queryKey: getListWhatsAppLinkReviewsQueryKey(),
       });
       showGroupMessagesFeedback(session, {
         title: result.undone ? "تم إلغاء الربط" : "الفصل محفوظ مسبقًا",
@@ -2852,11 +2829,17 @@ function SourcesContent({
         visible={linkReviewOpen}
         groups={allSyncGroups}
         initialGroupId={linkReviewGroupId}
-        onClose={() => setLinkReviewOpen(false)}
+        onClose={closeLinkReviewModal}
         onOpenGroupMessages={(groupJid, groupName) => {
-          void openGroupMessagesRef.current(groupJid, groupName, "all");
+          linkReviewReturnGroupRef.current = null;
+          linkReviewChangedRef.current = false;
+          setLinkReviewOpen(false);
+          scheduleModalHandoff(() => {
+            void openGroupMessagesRef.current(groupJid, groupName, "all");
+          });
         }}
         onChanged={() => {
+          linkReviewChangedRef.current = true;
           void syncStatusQuery.refetch();
           if (groupMessagesOpen && activeGroupJid) {
             void loadGroupMessagesRef.current(activeGroupJid, 1, {
@@ -2910,16 +2893,8 @@ function SourcesContent({
         }
         onBatchAddToProductReview={batchAddWhatsAppGroupsToProductReview}
         onOpenLinkedProducts={(messageId) => openProductsForMessage(messageId)}
-        onAssociationDecision={(
-          sourceMessageId,
-          candidateMessageId,
-          decision,
-        ) =>
-          void decideWhatsAppAssociation(
-            sourceMessageId,
-            candidateMessageId,
-            decision,
-          )
+        onOpenLinkReviews={
+          activeGroupJid ? openLinkReviewsFromGroupMessages : undefined
         }
         onUndoAssociation={(firstMessageId, secondMessageId) =>
           void undoWhatsAppAssociation(firstMessageId, secondMessageId)
