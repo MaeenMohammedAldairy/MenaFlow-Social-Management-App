@@ -213,27 +213,12 @@ export async function requeueWhatsAppProductMessage(
     if (!automatic) return;
   }
   if (job) {
-    // A bundle accepted *after* a single-message suggestion was created has to
-    // produce a new version with every source, without touching the old row.
-    const [message] = await db
-      .select({
-        instanceName: menaWhatsAppMessages.instanceName,
-        groupId: menaWhatsAppMessages.groupId,
-      })
-      .from(menaWhatsAppMessages)
-      .where(and(
-        eq(menaWhatsAppMessages.id, messageId),
-        eq(menaWhatsAppMessages.workspaceId, workspaceId),
-      ))
-      .limit(1);
-    const bundle = message?.groupId
-      ? await getWhatsAppContentBundle({
-          workspaceId,
-          instanceName: message.instanceName,
-          groupId: message.groupId,
-        }, messageId)
-      : null;
-    if (bundle && bundle.messageIds.length > 1) {
+    // A bundle accepted (or split) *after* a single-message suggestion was
+    // created has to produce a new version with every current source, without
+    // touching the old row. Use the single grouping authority so detached
+    // album photos stay out of this bundle.
+    const bundle = await resolveProductGroup(workspaceId, messageId);
+    if (bundle && !bundle.conflict && bundle.memberIds.length > 1) {
       const priorSources = await db
         .select({ suggestionId: productExtractionSources.suggestionId })
         .from(productExtractionSources)
@@ -279,7 +264,7 @@ export async function requeueWhatsAppProductMessage(
             eq(productExtractionSources.suggestionId, prior.id),
           ));
         const known = new Set(priorSources.map((item) => item.messageId));
-        if (bundle.messageIds.some((id) => !known.has(id))) {
+        if (bundle.memberIds.some((id) => !known.has(id))) {
           const rulesetVersion = `v${prior.version + 1}`;
           // A group-level reopen may already have scheduled a newer version.
           // Do not downgrade that pending request to this message's history.

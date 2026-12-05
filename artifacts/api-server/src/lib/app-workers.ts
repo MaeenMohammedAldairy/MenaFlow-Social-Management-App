@@ -16,6 +16,8 @@ import {
 } from "./whatsapp-product-extraction";
 import { processWhatsAppAutoReplyQueue } from "./whatsapp-sync";
 import { processWhatsAppOrderConfirmationsQueue } from "./whatsapp-order-confirmation-queue";
+import { processOrderBuyerNotifications } from "./order-buyer-notifications.ts";
+import { runWhatsAppMediaRetention } from "./whatsapp-media-retention.ts";
 import { processProductPublicationQueue } from "./product-publishing";
 import { processMetaWebhookSubscriptionQueue } from "./meta-webhook-subscriptions";
 import { processMetaAutoReplyQueue } from "./meta-auto-reply-worker";
@@ -47,6 +49,8 @@ type WorkerName =
   | "whatsapp-auto-replies"
   | "whatsapp-webhook-self-heal"
   | "whatsapp-order-confirmations"
+  | "order-buyer-notifications"
+  | "whatsapp-media-retention"
   | "whatsapp-direct-message-retention"
   | "inbound-webhook-retention"
   | "meta-webhook-subscriptions"
@@ -280,6 +284,24 @@ const workers: WorkerDefinition[] = [
     errorMessage: "WhatsApp thumbnail worker poll failed",
   },
   {
+    name: "order-buyer-notifications",
+    intervalMs: 10_000,
+    enabled: () =>
+      process.env.ORDER_BUYER_NOTIFICATIONS_WORKER_ENABLED !== "false",
+    run: processOrderBuyerNotifications,
+    disabledMessage: "Order buyer notifications worker disabled",
+    errorMessage: "Order buyer notifications poll failed",
+  },
+  {
+    name: "whatsapp-media-retention",
+    intervalMs: 6 * 60 * 60 * 1000,
+    enabled: () =>
+      process.env.WHATSAPP_MEDIA_RETENTION_WORKER_ENABLED !== "false",
+    run: runWhatsAppMediaRetention,
+    disabledMessage: "WhatsApp media retention worker disabled",
+    errorMessage: "WhatsApp media retention pass failed",
+  },
+  {
     // Push alerts are the only channel that reaches a merchant who is not
     // looking at the app, so this polls as often as the customer-facing queues.
     // Disabled without EXPO_PUSH_ACCESS_TOKEN: every send would fail, and
@@ -317,13 +339,21 @@ const workers: WorkerDefinition[] = [
  * running in whichever copy nobody reads, which is the failure this whole module
  * exists to prevent.
  */
+let workerPassRotationOffset = 0;
+
 export async function runAppWorkersOnce(
   options: { only?: readonly string[] | null; budgetMs?: number } = {},
 ): Promise<WorkerPassResult> {
+  const only = options.only && options.only.length > 0 ? options.only : null;
+  const startOffset = only ? 0 : workerPassRotationOffset;
+  if (!only && workers.length > 0) {
+    workerPassRotationOffset = (workerPassRotationOffset + 1) % workers.length;
+  }
   return runWorkerPass({
     definitions: workers,
-    only: options.only ?? null,
+    only,
     budgetMs: options.budgetMs,
+    startOffset,
   });
 }
 

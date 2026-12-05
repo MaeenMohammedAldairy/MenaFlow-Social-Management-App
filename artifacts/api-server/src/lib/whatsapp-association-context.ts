@@ -24,6 +24,8 @@ import {
   menaWhatsAppMessages,
 } from "@workspace/db";
 import type { WhatsAppSuggestionMessage } from "./whatsapp-association-suggestions.ts";
+import { resolveWhatsAppSenderWithAliases } from "./whatsapp-message-sender.ts";
+import { getWhatsAppSenderAliasMap } from "./whatsapp-sender-registry.ts";
 import {
   EMPTY_WHATSAPP_ASSOCIATION_MEDIA_SUMMARY,
   summarizeWhatsAppAssociationMediaRows,
@@ -92,11 +94,12 @@ export async function summarizeWhatsAppMediaByMessage(
 export function toWhatsAppSuggestionMessage(
   message: WhatsAppSuggestionContextSource,
   mediaSummary: WhatsAppAssociationMediaSummary = EMPTY_WHATSAPP_ASSOCIATION_MEDIA_SUMMARY,
+  senderAliases?: ReadonlyMap<string, string>,
 ): WhatsAppSuggestionMessage {
   return {
     id: message.id,
     remoteMessageId: message.remoteMessageId,
-    senderId: message.senderId,
+    senderId: resolveWhatsAppSenderWithAliases(message.senderId, senderAliases),
     textBody: message.textBody,
     caption: message.caption,
     mediaAvailable: message.mediaAvailable,
@@ -193,15 +196,19 @@ export async function loadExplicitReplyPeerRows(
     [...parents, ...replies].map((row) => [row.id, row]),
   ).values()];
   if (rows.length === 0) return [];
-  const mediaSummaries = await summarizeWhatsAppMediaByMessage(
-    scope.workspaceId,
-    scope.instanceName,
-    scope.groupId,
-    rows.map((row) => ({ id: row.id, messageTimestamp: row.messageTimestamp })),
-  );
+  const [mediaSummaries, senderAliases] = await Promise.all([
+    summarizeWhatsAppMediaByMessage(
+      scope.workspaceId,
+      scope.instanceName,
+      scope.groupId,
+      rows.map((row) => ({ id: row.id, messageTimestamp: row.messageTimestamp })),
+    ),
+    getWhatsAppSenderAliasMap(scope.workspaceId, scope.instanceName, scope.groupId),
+  ]);
   return rows.map((row) => toWhatsAppSuggestionMessage(
     row,
     mediaSummaries.get(row.id) ?? EMPTY_WHATSAPP_ASSOCIATION_MEDIA_SUMMARY,
+    senderAliases,
   ));
 }
 
@@ -266,14 +273,18 @@ export async function loadAssociationContextRows(
       ),
     ))
     .orderBy(asc(menaWhatsAppMessages.messageTimestamp));
-  const mediaSummaries = await summarizeWhatsAppMediaByMessage(
-    anchor.workspaceId,
-    anchor.instanceName,
-    anchor.groupId,
-    rows.map((row) => ({ id: row.id, messageTimestamp: row.messageTimestamp })),
-  );
+  const [mediaSummaries, senderAliases] = await Promise.all([
+    summarizeWhatsAppMediaByMessage(
+      anchor.workspaceId,
+      anchor.instanceName,
+      anchor.groupId,
+      rows.map((row) => ({ id: row.id, messageTimestamp: row.messageTimestamp })),
+    ),
+    getWhatsAppSenderAliasMap(anchor.workspaceId, anchor.instanceName, anchor.groupId),
+  ]);
   return rows.map((row) => toWhatsAppSuggestionMessage(
     row,
     mediaSummaries.get(row.id) ?? EMPTY_WHATSAPP_ASSOCIATION_MEDIA_SUMMARY,
+    senderAliases,
   ));
 }

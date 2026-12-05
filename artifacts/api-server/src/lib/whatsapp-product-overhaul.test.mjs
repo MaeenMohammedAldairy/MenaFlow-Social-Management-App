@@ -50,7 +50,7 @@ function msg(overrides) {
     groupId: overrides.groupId ?? "grp-1",
     groupJid: overrides.groupJid ?? "120363000000000001@g.us",
     remoteMessageId: overrides.remoteMessageId ?? `remote-${overrides.id}`,
-    senderId: overrides.senderId ?? "merchant@s.whatsapp.net",
+    senderId: overrides.senderId ?? "967777000001@s.whatsapp.net",
     textBody: overrides.textBody ?? null,
     caption: overrides.caption ?? null,
     mediaAvailable: overrides.mediaAvailable ?? false,
@@ -361,11 +361,12 @@ test("live scenario: empty album container does not break run and unambiguous te
 });
 
 test("strong-signal auto-accept falls back to merchant review on any ambiguity", () => {
-  // Ambiguity 1: Two distinct albums near the same product text.
+  // Ambiguity 1: Two distinct unlabelled albums equidistant (±1m) around the
+  // same product text — neither is strictly closer, so neither may auto-link.
   const twoAlbums = [
-    msg({ id: "t1", textBody: LIVE_YEMENI_EYE_MASK_TEXT, messageTimestamp: "2026-12-01T21:00:00.000Z" }),
-    msg({ id: "a1", mediaAvailable: true, mediaGroupId: "alb-1", mediaGroupSource: "protocol_association", messageTimestamp: "2026-12-01T21:01:00.000Z" }),
-    msg({ id: "a2", mediaAvailable: true, mediaGroupId: "alb-1", mediaGroupSource: "protocol_association", messageTimestamp: "2026-12-01T21:01:01.000Z" }),
+    msg({ id: "a1", mediaAvailable: true, mediaGroupId: "alb-1", mediaGroupSource: "protocol_association", messageTimestamp: "2026-12-01T21:00:00.000Z" }),
+    msg({ id: "a2", mediaAvailable: true, mediaGroupId: "alb-1", mediaGroupSource: "protocol_association", messageTimestamp: "2026-12-01T21:00:01.000Z" }),
+    msg({ id: "t1", textBody: LIVE_YEMENI_EYE_MASK_TEXT, messageTimestamp: "2026-12-01T21:01:00.000Z" }),
     msg({ id: "b1", mediaAvailable: true, mediaGroupId: "alb-2", mediaGroupSource: "protocol_association", messageTimestamp: "2026-12-01T21:02:00.000Z" }),
     msg({ id: "b2", mediaAvailable: true, mediaGroupId: "alb-2", mediaGroupSource: "protocol_association", messageTimestamp: "2026-12-01T21:02:01.000Z" }),
   ];

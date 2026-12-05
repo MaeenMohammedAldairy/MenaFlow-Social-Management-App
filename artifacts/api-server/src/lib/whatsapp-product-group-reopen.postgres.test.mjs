@@ -35,6 +35,7 @@ test("reopen cannot reset a job concurrently claimed by another PostgreSQL sessi
   const messages = pgTable("mena_whatsapp_messages", {
     id: text("id"), ownerId: text("owner_id"), workspaceId: text("workspace_id"),
     instanceName: text("instance_name"), groupId: text("group_id"), groupJid: text("group_jid"), messageStatus: text("message_status"),
+    senderId: text("sender_id"),
     mediaGroupId: text("media_group_id"), mediaGroupSource: text("media_group_source"),
   });
   const groups = pgTable("mena_whatsapp_groups", {
@@ -60,7 +61,7 @@ test("reopen cannot reset a job concurrently claimed by another PostgreSQL sessi
       CREATE TABLE mena_whatsapp_product_extraction_jobs (id text PRIMARY KEY, owner_id text, workspace_id text, message_id text, status text, stage text, attempts integer, ruleset_version text, request_generation integer NOT NULL DEFAULT 0, claim_token text, idempotency_key text, dedupe_key text, last_error text, reason_code text, next_run_at timestamptz, created_at timestamptz, updated_at timestamptz);
       CREATE TABLE mena_product_extraction_sources (workspace_id text, message_id text, suggestion_id text);
       CREATE TABLE mena_product_extraction_suggestions (id text, workspace_id text, version integer, product_id text, extracted_data jsonb);
-      CREATE TABLE mena_whatsapp_messages (id text, owner_id text, workspace_id text, instance_name text, group_id text, group_jid text, message_status text, media_group_id text, media_group_source text);
+      CREATE TABLE mena_whatsapp_messages (id text, owner_id text, workspace_id text, instance_name text, group_id text, group_jid text, message_status text, sender_id text, media_group_id text, media_group_source text);
       CREATE TABLE mena_whatsapp_groups (id text, workspace_id text, instance_name text, parent_group_id text);
       CREATE TABLE mena_whatsapp_group_selections (id text, workspace_id text, instance_name text, group_id text, selected boolean, product_auto_extract boolean DEFAULT true);
       CREATE TABLE mena_whatsapp_content_associations (id text, owner_id text, workspace_id text, instance_name text, group_id text, left_message_id text, right_message_id text, decision text, content_bundle_id text, decided_by text, created_at timestamptz DEFAULT now(), updated_at timestamptz DEFAULT now());
@@ -248,9 +249,9 @@ test("reopen cannot reset a job concurrently claimed by another PostgreSQL sessi
     // independent scheduling caused by accepting a link in automatic mode.
     // Do not suppress that decision-side work: doing so loses reanalysis of a
     // settled group because bulk queueing excludes already-covered messages.
-    await pool.query(`INSERT INTO mena_whatsapp_messages (id, owner_id, workspace_id, instance_name, group_id, group_jid, message_status) VALUES
-      ('quota-left', 'owner', 'workspace', 'instance', 'child', 'child@g.us', 'received'),
-      ('quota-right', 'owner', 'workspace', 'instance', 'child', 'child@g.us', 'received')`);
+    await pool.query(`INSERT INTO mena_whatsapp_messages (id, owner_id, workspace_id, instance_name, group_id, group_jid, message_status, sender_id) VALUES
+      ('quota-left', 'owner', 'workspace', 'instance', 'child', 'child@g.us', 'received', 'seller'),
+      ('quota-right', 'owner', 'workspace', 'instance', 'child', 'child@g.us', 'received', 'seller')`);
     const { runWhatsAppAutoQueueWorkspace } = await import("./whatsapp-autoqueue-workspace.ts");
     let bulkQueued = false;
     const paused = await runWhatsAppAutoQueueWorkspace('workspace', {
@@ -341,16 +342,17 @@ test("reopen cannot reset a job concurrently claimed by another PostgreSQL sessi
     const largeEdges = await pool.query("SELECT count(*)::int AS count, count(*) FILTER (WHERE content_bundle_id <> 'original-bundle')::int AS changed FROM mena_whatsapp_content_associations WHERE group_id = 'large-group'");
     assert.deepEqual(largeEdges.rows[0], { count: 49, changed: 0 });
 
-    // Undo is a transactionally safe correction: it retains the pair as a
-    // rejection, splits the old bundle ids, and reopens both resulting groups.
+    // Human undo is a true reversible correction: it deletes the edge back to
+    // undecided (no permanent rejection poison), splits the old bundle ids,
+    // reopens both resulting groups, and allows re-linking later.
     await pool.query(`
       INSERT INTO mena_whatsapp_groups VALUES ('undo-group', 'workspace', 'instance', NULL);
       INSERT INTO mena_whatsapp_group_selections VALUES ('undo-selected', 'workspace', 'instance', 'undo-group', true, true);
-      INSERT INTO mena_whatsapp_messages (id, owner_id, workspace_id, instance_name, group_id, group_jid, message_status) VALUES
-        ('undo-a', 'owner', 'workspace', 'instance', 'undo-group', 'undo@g.us', 'received'),
-        ('undo-b', 'owner', 'workspace', 'instance', 'undo-group', 'undo@g.us', 'received'),
-        ('undo-c', 'owner', 'workspace', 'instance', 'undo-group', 'undo@g.us', 'received'),
-        ('undo-d', 'owner', 'workspace', 'instance', 'undo-group', 'undo@g.us', 'received');
+      INSERT INTO mena_whatsapp_messages (id, owner_id, workspace_id, instance_name, group_id, group_jid, message_status, sender_id) VALUES
+        ('undo-a', 'owner', 'workspace', 'instance', 'undo-group', 'undo@g.us', 'received', 'seller'),
+        ('undo-b', 'owner', 'workspace', 'instance', 'undo-group', 'undo@g.us', 'received', 'seller'),
+        ('undo-c', 'owner', 'workspace', 'instance', 'undo-group', 'undo@g.us', 'received', 'seller'),
+        ('undo-d', 'owner', 'workspace', 'instance', 'undo-group', 'undo@g.us', 'received', 'seller');
     `);
     await decideWhatsAppContentAssociation({ workspaceId: 'workspace', decidedBy: 'owner', firstMessageId: 'undo-a', secondMessageId: 'undo-b', decision: 'accepted' });
     await decideWhatsAppContentAssociation({ workspaceId: 'workspace', decidedBy: 'owner', firstMessageId: 'undo-c', secondMessageId: 'undo-d', decision: 'accepted' });
@@ -358,7 +360,12 @@ test("reopen cannot reset a job concurrently claimed by another PostgreSQL sessi
     const mergedUndoEdges = await pool.query("SELECT DISTINCT content_bundle_id FROM mena_whatsapp_content_associations WHERE group_id = 'undo-group' AND decision = 'accepted'");
     assert.equal(mergedUndoEdges.rowCount, 1);
 
-    const { undoWhatsAppContentAssociation, whatsappProductBundleId } = await import("./whatsapp-content-associations.ts");
+    const {
+      undoWhatsAppContentAssociation,
+      resetWhatsAppContentAssociation,
+      decideWhatsAppContentAssociationsBatch,
+      whatsappProductBundleId,
+    } = await import("./whatsapp-content-associations.ts");
     const undoScope = { workspaceId: 'workspace', instanceName: 'instance', groupId: 'undo-group' };
     const undone = await undoWhatsAppContentAssociation({
       workspaceId: 'workspace', decidedBy: 'owner', firstMessageId: 'undo-c', secondMessageId: 'undo-b',
@@ -370,7 +377,6 @@ test("reopen cannot reset a job concurrently claimed by another PostgreSQL sessi
         left_message_id: 'undo-a', right_message_id: 'undo-b', decision: 'accepted',
         content_bundle_id: whatsappProductBundleId(undoScope, ['undo-a', 'undo-b']),
       },
-      { left_message_id: 'undo-b', right_message_id: 'undo-c', decision: 'rejected', content_bundle_id: null },
       {
         left_message_id: 'undo-c', right_message_id: 'undo-d', decision: 'accepted',
         content_bundle_id: whatsappProductBundleId(undoScope, ['undo-c', 'undo-d']),
@@ -379,12 +385,57 @@ test("reopen cannot reset a job concurrently claimed by another PostgreSQL sessi
     const undoJobs = await pool.query("SELECT status, ruleset_version FROM mena_whatsapp_product_extraction_jobs WHERE message_id LIKE 'undo-%' ORDER BY message_id");
     assert.equal(undoJobs.rowCount, 4);
     assert.ok(undoJobs.rows.every((job) => job.status === 'pending' && job.ruleset_version === 'v4'));
-    assert.deepEqual(await undoWhatsAppContentAssociation({
+    assert.deepEqual(await resetWhatsAppContentAssociation({
       workspaceId: 'workspace', decidedBy: 'owner', firstMessageId: 'undo-b', secondMessageId: 'undo-c',
-    }), { undone: false, groupMembershipChanged: false }, 'undo retries are idempotent');
-    await assert.rejects(decideWhatsAppContentAssociation({
+    }), { reset: false, groupMembershipChanged: false }, 'reset is idempotent on an undecided pair');
+    // Re-linking after a human undo succeeds because nothing was poisoned.
+    await decideWhatsAppContentAssociation({
       workspaceId: 'workspace', decidedBy: 'owner', firstMessageId: 'undo-b', secondMessageId: 'undo-c', decision: 'accepted',
-    }), (error) => error.code === 'ASSOCIATION_DECISION_CONFLICT');
+    });
+
+    // A system auto-link undone by the merchant becomes `dismissed` (not a hard
+    // component block), which a human can explicitly override or reset.
+    await decideWhatsAppContentAssociation({
+      workspaceId: 'workspace', decidedBy: 'whatsapp-auto-association', firstMessageId: 'undo-b', secondMessageId: 'undo-c', decision: 'accepted',
+    });
+    await pool.query("INSERT INTO mena_whatsapp_messages (id, owner_id, workspace_id, instance_name, group_id, group_jid, message_status, sender_id) VALUES ('undo-e', 'owner', 'workspace', 'instance', 'undo-group', 'undo@g.us', 'received', 'seller')");
+    await decideWhatsAppContentAssociation({
+      workspaceId: 'workspace', decidedBy: 'whatsapp-auto-association', firstMessageId: 'undo-d', secondMessageId: 'undo-e', decision: 'accepted',
+    });
+    await undoWhatsAppContentAssociation({
+      workspaceId: 'workspace', decidedBy: 'owner', firstMessageId: 'undo-d', secondMessageId: 'undo-e',
+    });
+    assert.equal(
+      (await pool.query("SELECT decision FROM mena_whatsapp_content_associations WHERE left_message_id = 'undo-d' AND right_message_id = 'undo-e'")).rows[0].decision,
+      'dismissed',
+    );
+    await decideWhatsAppContentAssociation({
+      workspaceId: 'workspace', decidedBy: 'owner', firstMessageId: 'undo-d', secondMessageId: 'undo-e', decision: 'accepted',
+    });
+    await resetWhatsAppContentAssociation({
+      workspaceId: 'workspace', decidedBy: 'owner', firstMessageId: 'undo-d', secondMessageId: 'undo-e',
+    });
+    assert.equal(
+      (await pool.query("SELECT count(*)::int AS n FROM mena_whatsapp_content_associations WHERE left_message_id = 'undo-d' AND right_message_id = 'undo-e'")).rows[0].n,
+      0,
+    );
+
+    // Cross-sender auto-link is refused even at the DB boundary, while an
+    // explicit human decision remains allowed, and batch isolates item errors.
+    await pool.query("INSERT INTO mena_whatsapp_messages (id, owner_id, workspace_id, instance_name, group_id, group_jid, message_status, sender_id) VALUES ('buyer-msg', 'owner', 'workspace', 'instance', 'undo-group', 'undo@g.us', 'received', 'buyer')");
+    await assert.rejects(decideWhatsAppContentAssociation({
+      workspaceId: 'workspace', decidedBy: 'whatsapp-vision-match', firstMessageId: 'undo-a', secondMessageId: 'buyer-msg', decision: 'accepted',
+    }), (error) => error.code === 'CROSS_SENDER_AUTO_LINK_FORBIDDEN');
+    const batch = await decideWhatsAppContentAssociationsBatch({
+      workspaceId: 'workspace',
+      decidedBy: 'whatsapp-auto-association',
+      decisions: [
+        { firstMessageId: 'undo-a', secondMessageId: 'buyer-msg', decision: 'accepted' },
+        { firstMessageId: 'undo-d', secondMessageId: 'undo-e', decision: 'accepted' },
+      ],
+    });
+    assert.deepEqual(batch[0], { ok: false, code: 'CROSS_SENDER_AUTO_LINK_FORBIDDEN' });
+    assert.equal(batch[1].ok, true, 'one refused item does not roll back valid batch items');
   } finally {
     if (claim) { await claim.query("ROLLBACK").catch(() => {}); claim.release(); }
     mockDb.restore(); mockLogger.restore();

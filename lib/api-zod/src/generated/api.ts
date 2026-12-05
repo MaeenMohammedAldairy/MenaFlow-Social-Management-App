@@ -557,6 +557,7 @@ export const GetWhatsAppGroupsResponse = zod.object({
  */
 export const GetWhatsAppGroupSelectionsResponse = zod.object({
   "groups": zod.array(zod.object({
+  "linkAutomation": zod.enum(['auto', 'suggest', 'manual']).optional().describe('Per-group link automation mode when returned from group-selections.'),
   "productAutoExtract": zod.boolean().optional().describe('Whether product analysis is automatic for this selected group.'),
   "groupJid": zod.string(),
   "groupId": zod.string().describe('Internal identity ID when already persisted.'),
@@ -584,6 +585,7 @@ export const SaveWhatsAppGroupSelectionsBody = zod.object({
 
 export const SaveWhatsAppGroupSelectionsResponse = zod.object({
   "groups": zod.array(zod.object({
+  "linkAutomation": zod.enum(['auto', 'suggest', 'manual']).optional().describe('Per-group link automation mode when returned from group-selections.'),
   "productAutoExtract": zod.boolean().optional().describe('Whether product analysis is automatic for this selected group.'),
   "groupJid": zod.string(),
   "groupId": zod.string().describe('Internal identity ID when already persisted.'),
@@ -2692,6 +2694,8 @@ export const GetWhatsAppSyncStatusResponse = zod.object({
   "syncImagesEnabled": zod.boolean(),
   "syncVideosEnabled": zod.boolean(),
   "groups": zod.array(zod.object({
+  "groupId": zod.string().describe('Internal WhatsApp group identity ID used by link-review and sender APIs.'),
+  "linkAutomation": zod.enum(['auto', 'suggest', 'manual']).optional().describe('Per-group link automation mode (inherited from parent community selection).'),
   "groupJid": zod.string(),
   "groupName": zod.string(),
   "status": zod.string().describe('Provider-backed state, e.g. "idle" for a selected group that has never been synced, "running", "completed" or "failed". Open-ended because the value is persisted, not enumerated by this contract.'),
@@ -3350,12 +3354,12 @@ export const ConfirmWhatsAppDirectReplyNotSentResponse = zod.object({
 export const DecideWhatsAppContentAssociationBody = zod.object({
   "firstMessageId": zod.string(),
   "secondMessageId": zod.string(),
-  "decision": zod.enum(['accepted', 'rejected'])
+  "decision": zod.enum(['accepted', 'rejected', 'dismissed', 'reset'])
 })
 
 export const DecideWhatsAppContentAssociationResponse = zod.object({
-  "decision": zod.enum(['accepted', 'rejected']),
-  "contentBundleId": zod.string().nullable().describe('The bundle the pair was linked into. Null when rejected.')
+  "decision": zod.enum(['accepted', 'rejected', 'dismissed', 'undecided']),
+  "contentBundleId": zod.string().nullable().describe('The bundle the pair was linked into. Null when not accepted.')
 })
 
 
@@ -3367,16 +3371,267 @@ export const undoWhatsAppContentAssociationBodyFirstMessageIdMin = 1;
 
 export const undoWhatsAppContentAssociationBodySecondMessageIdMin = 1;
 
-
+export const undoWhatsAppContentAssociationBodyModeDefault = `auto`;
 
 export const UndoWhatsAppContentAssociationBody = zod.object({
   "firstMessageId": zod.string().min(undoWhatsAppContentAssociationBodyFirstMessageIdMin),
-  "secondMessageId": zod.string().min(undoWhatsAppContentAssociationBodySecondMessageIdMin)
+  "secondMessageId": zod.string().min(undoWhatsAppContentAssociationBodySecondMessageIdMin),
+  "mode": zod.enum(['auto', 'reset']).default(undoWhatsAppContentAssociationBodyModeDefault).describe('auto retains a rejection; reset clears the decision entirely.')
 })
 
 export const UndoWhatsAppContentAssociationResponse = zod.object({
   "undone": zod.boolean().describe('True only when an accepted decision was changed to rejected.'),
   "groupMembershipChanged": zod.boolean().describe('Whether the accepted-message component split as a result.')
+})
+
+
+/**
+ * Each decision commits in its own transaction under the group advisory lock, so one conflicting pair never rolls back the other valid pairs. Supports accepted, rejected (hard exclusion), dismissed (hide suggestion without poisoning transitive merges) and reset.
+ * @summary Apply up to 25 WhatsApp link-review decisions atomically per pair
+ */
+export const decideWhatsAppContentAssociationsBatchBodyDecisionsMin = 1;
+export const decideWhatsAppContentAssociationsBatchBodyDecisionsMax = 25;
+
+
+
+export const DecideWhatsAppContentAssociationsBatchBody = zod.object({
+  "decisions": zod.array(zod.object({
+  "firstMessageId": zod.string(),
+  "secondMessageId": zod.string(),
+  "decision": zod.enum(['accepted', 'rejected', 'dismissed', 'reset'])
+})).min(decideWhatsAppContentAssociationsBatchBodyDecisionsMin).max(decideWhatsAppContentAssociationsBatchBodyDecisionsMax)
+})
+
+export const DecideWhatsAppContentAssociationsBatchResponse = zod.object({
+  "results": zod.array(zod.union([zod.object({
+  "ok": zod.literal(true),
+  "decision": zod.enum(['accepted', 'rejected', 'dismissed', 'undecided']),
+  "contentBundleId": zod.string().nullable()
+}),zod.object({
+  "ok": zod.literal(false),
+  "code": zod.enum(['GROUP_NOT_SELECTED', 'MESSAGE_NOT_AVAILABLE', 'ASSOCIATION_DECISION_CONFLICT', 'ASSOCIATION_DECISION_NOT_FOUND', 'ASSOCIATION_BUNDLE_TOO_LARGE', 'CROSS_SENDER_AUTO_LINK_FORBIDDEN', 'MESSAGE_SCOPE_MISMATCH', 'INVALID_REQUEST'])
+})])),
+  "applied": zod.number().int()
+})
+
+
+/**
+ * Read-only inbox over candidates persisted by the association pass. Never runs pairing rules or vision on page load. The summary includes the 24-hour auto-link undo KPI.
+ * @summary Cursor-paginated queue of persisted WhatsApp link candidates
+ */
+export const listWhatsAppLinkReviewsQueryStatusDefault = `pending`;
+export const listWhatsAppLinkReviewsQueryLimitDefault = 25;
+export const listWhatsAppLinkReviewsQueryLimitMin = 1;
+export const listWhatsAppLinkReviewsQueryLimitMax = 50;
+
+
+
+export const ListWhatsAppLinkReviewsQueryParams = zod.object({
+  "status": zod.enum(['pending', 'accepted', 'dismissed', 'superseded']).default(listWhatsAppLinkReviewsQueryStatusDefault),
+  "groupId": zod.string().optional(),
+  "limit": zod.coerce.number().int().min(listWhatsAppLinkReviewsQueryLimitMin).max(listWhatsAppLinkReviewsQueryLimitMax).default(listWhatsAppLinkReviewsQueryLimitDefault),
+  "cursor": zod.string().optional()
+})
+
+export const ListWhatsAppLinkReviewsResponse = zod.object({
+  "items": zod.array(zod.object({
+  "id": zod.string(),
+  "instanceName": zod.string(),
+  "groupId": zod.string(),
+  "groupSubject": zod.string().nullable(),
+  "sourceMessage": zod.object({
+  "id": zod.string(),
+  "text": zod.string().nullable(),
+  "senderId": zod.string().nullable(),
+  "senderName": zod.string().nullable(),
+  "timestamp": zod.string().datetime({"offset":true}).nullable(),
+  "media": zod.array(zod.object({
+  "id": zod.string(),
+  "messageId": zod.string(),
+  "mimeType": zod.string().nullable(),
+  "url": zod.string()
+}))
+}),
+  "candidateMessage": zod.union([zod.object({
+  "id": zod.string(),
+  "text": zod.string().nullable(),
+  "senderId": zod.string().nullable(),
+  "senderName": zod.string().nullable(),
+  "timestamp": zod.string().datetime({"offset":true}).nullable(),
+  "media": zod.array(zod.object({
+  "id": zod.string(),
+  "messageId": zod.string(),
+  "mimeType": zod.string().nullable(),
+  "url": zod.string()
+}))
+}),zod.null()]),
+  "candidateMessageIds": zod.array(zod.string()),
+  "reason": zod.string(),
+  "rule": zod.string(),
+  "confidence": zod.number(),
+  "autoAcceptable": zod.boolean(),
+  "evidence": zod.record(zod.string(), zod.unknown()),
+  "status": zod.enum(['pending', 'accepted', 'dismissed', 'superseded']),
+  "updatedAt": zod.string().datetime({"offset":true})
+})),
+  "nextCursor": zod.string().nullable(),
+  "summary": zod.object({
+  "pendingCount": zod.number().int(),
+  "autoLinksUndoneWithin24h": zod.number().int().describe('KPI of automatic links undone by a human within 24h.')
+})
+})
+
+
+/**
+ * @summary Split individual photos out of (or back into) an accepted bundle
+ */
+export const UpdateWhatsAppBundleMembersParams = zod.object({
+  "bundleId": zod.coerce.string()
+})
+
+export const updateWhatsAppBundleMembersBodyUpdatesMin = 1;
+export const updateWhatsAppBundleMembersBodyUpdatesMax = 50;
+
+
+
+export const UpdateWhatsAppBundleMembersBody = zod.object({
+  "updates": zod.array(zod.object({
+  "messageId": zod.string(),
+  "included": zod.boolean()
+})).min(updateWhatsAppBundleMembersBodyUpdatesMin).max(updateWhatsAppBundleMembersBodyUpdatesMax)
+})
+
+export const UpdateWhatsAppBundleMembersResponse = zod.object({
+  "updated": zod.number().int(),
+  "detachedMessageIds": zod.array(zod.string()),
+  "remainingMemberIds": zod.array(zod.string())
+})
+
+
+/**
+ * @summary Set per-group link automation mode (auto, suggest, or manual)
+ */
+export const UpdateWhatsAppGroupLinkAutomationParams = zod.object({
+  "groupId": zod.coerce.string()
+})
+
+export const UpdateWhatsAppGroupLinkAutomationBody = zod.object({
+  "linkAutomation": zod.enum(['auto', 'suggest', 'manual']),
+  "instanceName": zod.string().optional()
+})
+
+export const UpdateWhatsAppGroupLinkAutomationResponse = zod.object({
+  "groupId": zod.string(),
+  "linkAutomation": zod.enum(['auto', 'suggest', 'manual'])
+})
+
+
+/**
+ * @summary List known senders and their supplier/buyer/trust policy in a group
+ */
+export const ListWhatsAppGroupSendersQueryParams = zod.object({
+  "groupId": zod.string(),
+  "instanceName": zod.string().optional().describe('Required when the workspace has more than one WhatsApp connection')
+})
+
+export const ListWhatsAppGroupSendersResponse = zod.object({
+  "senders": zod.array(zod.object({
+  "id": zod.string(),
+  "ownerId": zod.string(),
+  "workspaceId": zod.string(),
+  "instanceName": zod.string(),
+  "groupId": zod.string(),
+  "senderKey": zod.string().describe('Canonical identity (phone:<digits> or lid:<id>).'),
+  "phoneDigits": zod.string().nullable(),
+  "lidId": zod.string().nullable(),
+  "displayName": zod.string().nullable(),
+  "role": zod.enum(['supplier', 'buyer', 'unknown']),
+  "trust": zod.enum(['trusted', 'normal', 'muted']),
+  "productMessageCount": zod.number().int(),
+  "lastSeenAt": zod.string().datetime({"offset":true}).nullable(),
+  "createdAt": zod.string().datetime({"offset":true}),
+  "updatedAt": zod.string().datetime({"offset":true})
+}))
+})
+
+
+/**
+ * Buyer and muted senders are vetoed from auto-linking and product suggestions so a customer's payment screenshot never joins an ad.
+ * @summary Mark a group sender as supplier/buyer and/or trusted/muted
+ */
+export const UpdateWhatsAppSenderPolicyBody = zod.object({
+  "groupId": zod.string(),
+  "senderId": zod.string(),
+  "instanceName": zod.string().optional(),
+  "role": zod.enum(['supplier', 'buyer', 'unknown']).optional(),
+  "trust": zod.enum(['trusted', 'normal', 'muted']).optional()
+})
+
+export const UpdateWhatsAppSenderPolicyResponse = zod.object({
+  "sender": zod.object({
+  "id": zod.string(),
+  "ownerId": zod.string(),
+  "workspaceId": zod.string(),
+  "instanceName": zod.string(),
+  "groupId": zod.string(),
+  "senderKey": zod.string().describe('Canonical identity (phone:<digits> or lid:<id>).'),
+  "phoneDigits": zod.string().nullable(),
+  "lidId": zod.string().nullable(),
+  "displayName": zod.string().nullable(),
+  "role": zod.enum(['supplier', 'buyer', 'unknown']),
+  "trust": zod.enum(['trusted', 'normal', 'muted']),
+  "productMessageCount": zod.number().int(),
+  "lastSeenAt": zod.string().datetime({"offset":true}).nullable(),
+  "createdAt": zod.string().datetime({"offset":true}),
+  "updatedAt": zod.string().datetime({"offset":true})
+})
+})
+
+
+/**
+ * Never returns decrypted payloads. Ciphertext is retained for WHATSAPP_WEBHOOK_DLQ_RETENTION_DAYS (default 14, max 30) then stripped.
+ * @summary Metadata-only list of dead-lettered WhatsApp webhook deliveries
+ */
+export const listWhatsAppWebhookDeadLettersQueryLimitDefault = 50;
+export const listWhatsAppWebhookDeadLettersQueryLimitMin = 1;
+export const listWhatsAppWebhookDeadLettersQueryLimitMax = 100;
+
+
+
+export const ListWhatsAppWebhookDeadLettersQueryParams = zod.object({
+  "instanceName": zod.string().optional(),
+  "limit": zod.coerce.number().int().min(listWhatsAppWebhookDeadLettersQueryLimitMin).max(listWhatsAppWebhookDeadLettersQueryLimitMax).default(listWhatsAppWebhookDeadLettersQueryLimitDefault)
+})
+
+export const ListWhatsAppWebhookDeadLettersResponse = zod.object({
+  "items": zod.array(zod.object({
+  "deliveryKey": zod.string(),
+  "instanceName": zod.string(),
+  "attempts": zod.number().int(),
+  "deadLetteredAt": zod.string().datetime({"offset":true}).nullable(),
+  "lastError": zod.string().nullable(),
+  "createdAt": zod.string().datetime({"offset":true}),
+  "hasPayload": zod.boolean().describe('False once DLQ retention stripped the encrypted payload.')
+}))
+})
+
+
+/**
+ * @summary Requeue dead-lettered WhatsApp webhook deliveries for processing
+ */
+export const replayWhatsAppWebhookDeadLettersBodyDeliveryKeysMin = 1;
+export const replayWhatsAppWebhookDeadLettersBodyDeliveryKeysMax = 50;
+
+
+
+export const ReplayWhatsAppWebhookDeadLettersBody = zod.object({
+  "deliveryKeys": zod.array(zod.string()).min(replayWhatsAppWebhookDeadLettersBodyDeliveryKeysMin).max(replayWhatsAppWebhookDeadLettersBodyDeliveryKeysMax).optional(),
+  "instanceName": zod.string().optional()
+})
+
+export const ReplayWhatsAppWebhookDeadLettersResponse = zod.object({
+  "replayed": zod.number().int(),
+  "skipped": zod.number().int()
 })
 
 

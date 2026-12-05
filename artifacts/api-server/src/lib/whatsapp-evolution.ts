@@ -123,7 +123,12 @@ export async function evolutionRequest(
       if (response.status === 404) {
         throw new EvolutionApiError(404, "EVOLUTION_INSTANCE_NOT_FOUND");
       }
-      throw new EvolutionApiError(502, "EVOLUTION_API_REQUEST_FAILED");
+      // Preserve the upstream status so confirmation/auto-reply queues can
+      // distinguish permanent 4xx rejections from retryable 429/5xx failures.
+      throw new EvolutionApiError(
+        response.status >= 400 && response.status <= 599 ? response.status : 502,
+        "EVOLUTION_API_REQUEST_FAILED",
+      );
     }
     const contentLength = Number(response.headers.get("content-length"));
     if (

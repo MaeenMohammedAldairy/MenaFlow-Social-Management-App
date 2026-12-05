@@ -93,6 +93,14 @@ export async function getSubscriptionOverview(workspaceId: string) {
 export async function consumeSubscriptionUsage(
   workspaceId: string,
   meter: SubscriptionMeter,
+  options?: {
+    /**
+     * Optional sub-budget share (0..1) of the plan limit for optional background
+     * work (e.g. vision grouping), reserving the rest for buyer-facing replies
+     * and product extraction. Enforced atomically in the same UPDATE.
+     */
+    maxShare?: number;
+  },
 ): Promise<{ allowed: boolean; used: number; limit: number; periodKey: string }> {
   const now = new Date();
   // A missing row is a self-healing condition, not a 500 for the merchant.
@@ -118,7 +126,14 @@ export async function consumeSubscriptionUsage(
       now,
     );
     const periodKey = entitlements.periodKey;
-    const limit = entitlements.plan.limits[meter];
+    const planLimit = entitlements.plan.limits[meter];
+    const limit =
+      options?.maxShare !== undefined &&
+      Number.isFinite(options.maxShare) &&
+      Number.isFinite(planLimit) &&
+      planLimit > 0
+        ? Math.max(0, Math.floor(planLimit * Math.max(0, Math.min(1, options.maxShare))))
+        : planLimit;
 
     await transaction
       .insert(workspaceSubscriptionUsage)

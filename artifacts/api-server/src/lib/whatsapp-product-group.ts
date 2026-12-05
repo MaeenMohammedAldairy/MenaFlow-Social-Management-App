@@ -27,6 +27,7 @@ import {
   getWhatsAppContentBundle,
   getWhatsAppPageAssociations,
 } from "./whatsapp-content-associations.ts";
+import { getWhatsAppBundleMemberOverrides } from "./whatsapp-bundle-member-overrides.ts";
 
 /** The resolved product group for one message. `null` when the message itself is unknown. */
 export type ProductGroupResolution = {
@@ -87,19 +88,24 @@ export async function resolveProductGroup(
   };
   if (!message.groupId) return result;
   const scope = { workspaceId, instanceName: message.instanceName, groupId: message.groupId };
-  const loadAlbumMembers = async (albumIds: string[]) => albumIds.length === 0 ? [] : db
-    .select({
-      id: menaWhatsAppMessages.id,
-      mediaGroupId: menaWhatsAppMessages.mediaGroupId,
-    })
-    .from(menaWhatsAppMessages)
-    .where(and(
-      eq(menaWhatsAppMessages.workspaceId, workspaceId),
-      eq(menaWhatsAppMessages.instanceName, message.instanceName),
-      eq(menaWhatsAppMessages.groupId, message.groupId!),
-      inArray(menaWhatsAppMessages.mediaGroupId, albumIds),
-      inArray(menaWhatsAppMessages.mediaGroupSource, [...WHATSAPP_MEDIA_GROUP_SOURCES]),
-    ));
+  const loadAlbumMembers = async (
+    albumIds: string[],
+  ): Promise<{ id: string; mediaGroupId: string | null }[]> => {
+    if (albumIds.length === 0) return [];
+    return db
+      .select({
+        id: menaWhatsAppMessages.id,
+        mediaGroupId: menaWhatsAppMessages.mediaGroupId,
+      })
+      .from(menaWhatsAppMessages)
+      .where(and(
+        eq(menaWhatsAppMessages.workspaceId, workspaceId),
+        eq(menaWhatsAppMessages.instanceName, message.instanceName),
+        eq(menaWhatsAppMessages.groupId, message.groupId!),
+        inArray(menaWhatsAppMessages.mediaGroupId, albumIds),
+        inArray(menaWhatsAppMessages.mediaGroupSource, [...WHATSAPP_MEDIA_GROUP_SOURCES]),
+      ));
+  };
 
   let bundle = await getWhatsAppContentBundle(scope, messageId);
   // An album member may have no explicit edge while another sibling is linked
@@ -113,10 +119,28 @@ export async function resolveProductGroup(
       if (found) bundles.set(found.id, found);
     }
     if (bundles.size > 1) return { ...result, conflict: true };
-    bundle = bundles.values().next().value ?? null;
-    if (!bundle) return { ...result, memberIds: members.map((item) => item.id) };
+    bundle = bundles.size === 1 ? [...bundles.values()][0]! : null;
+    if (!bundle) return { ...result, memberIds: members.map((item) => item.id).sort() };
+    // A photo explicitly detached from this bundle by the merchant does not
+    // join it (and does not conflict with it): it forms a split-off group with
+    // any other album siblings detached from the same bundle.
+    const overrides = (await getWhatsAppBundleMemberOverrides(workspaceId, [bundle.id])).get(bundle.id);
+    if (overrides && overrides.get(messageId) === false) {
+      const detachedIds = members
+        .filter((item) => overrides.get(item.id) === false)
+        .map((item) => item.id)
+        .sort();
+      return {
+        ...result,
+        memberIds: detachedIds.includes(messageId) ? detachedIds : [messageId],
+      };
+    }
   }
   if (!bundle) return result;
+  const bundleOverrides = (await getWhatsAppBundleMemberOverrides(workspaceId, [bundle.id])).get(bundle.id);
+  if (bundleOverrides?.get(messageId) === false) {
+    return { ...result, memberIds: [messageId] };
+  }
 
   // Expand only albums actually represented by the accepted component. Verify
   // every candidate against explicit decisions and other accepted components.
@@ -140,6 +164,7 @@ export async function resolveProductGroup(
     const associations = await getWhatsAppPageAssociations(scope, new Map([[message.groupId, albumMembers.map((item) => item.id)]]));
     const decisions = associations.decisionsByGroup.get(message.groupId);
     for (const member of albumMembers) {
+      if (bundleOverrides?.get(member.id) === false) continue;
       const existing = associations.bundlesByMessage.get(member.id);
       if ((existing && existing.id !== bundle.id) ||
         !canAttachWhatsAppAlbumMember(member.id, bundle, decisions)) {
@@ -148,14 +173,19 @@ export async function resolveProductGroup(
       unifiedMemberIds.add(member.id);
       if (existing && existing.id === bundle.id) {
         for (const linkedId of existing.messageIds) {
+          if (bundleOverrides?.get(linkedId) === false) continue;
           unifiedMemberIds.add(linkedId);
         }
       }
     }
   }
+  const memberIds = [...unifiedMemberIds]
+    .filter((id) => bundleOverrides?.get(id) !== false)
+    .sort();
+  if (memberIds.length === 0) return result;
   return {
     ...result,
-    bundleId: bundle.id,
-    memberIds: [...unifiedMemberIds],
+    bundleId: memberIds.length > 1 ? bundle.id : null,
+    memberIds,
   };
 }

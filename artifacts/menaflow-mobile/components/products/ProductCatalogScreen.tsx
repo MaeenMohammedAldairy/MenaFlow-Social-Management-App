@@ -1712,6 +1712,7 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
                     onPress={() => router.push({ pathname: "/(tabs)/more/sources", params: targetJob.groupJid ? {
                       reviewGroupJid: targetJob.groupJid,
                       reviewGroupFilter: "issues",
+                      reviewMode: targetJob.status === "waiting_association" ? "link_reviews" : "messages",
                       reviewRequestId: randomUUID(),
                     } : {} })} />
                 ) : null}

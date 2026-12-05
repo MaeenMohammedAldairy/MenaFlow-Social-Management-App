@@ -37,6 +37,7 @@ import {
 import { EMPTY_WHATSAPP_ASSOCIATION_MEDIA_SUMMARY } from "./whatsapp-association-media-summary.ts";
 import { visionGroupingMode } from "./whatsapp-image-fingerprint.ts";
 import { logger } from "./logger.ts";
+import { getWhatsAppSenderAliasMap } from "./whatsapp-sender-registry.ts";
 
 /**
  * Messages per group per pass. The same recency window the review screen shows;
@@ -86,6 +87,7 @@ export async function autoAcceptWhatsAppAssociationsForWorkspace(
       id: menaWhatsAppGroups.id,
       instanceName: menaWhatsAppGroups.instanceName,
       groupId: menaWhatsAppGroups.id,
+      linkAutomation: menaWhatsAppGroupSelections.linkAutomation,
     })
     .from(menaWhatsAppGroups)
     .innerJoin(menaWhatsAppGroupSelections, and(
@@ -103,16 +105,28 @@ export async function autoAcceptWhatsAppAssociationsForWorkspace(
     ))
     .orderBy(asc(menaWhatsAppGroups.id))
     .limit(WHATSAPP_ASSOCIATION_AUTO_ACCEPT_GROUP_LIMIT);
-  let selections = await readPage(cursor);
-  if (cursor && selections.length === 0) selections = await readPage();
+  let selectionRows = await readPage(cursor);
+  if (cursor && selectionRows.length === 0) selectionRows = await readPage();
   groupCursors.delete(workspaceId);
-  if (selections.length > 0) {
+  if (selectionRows.length > 0) {
     if (groupCursors.size >= GROUP_CURSOR_WORKSPACE_LIMIT) {
       const oldest = groupCursors.keys().next().value;
       if (oldest !== undefined) groupCursors.delete(oldest);
     }
-    groupCursors.set(workspaceId, selections[selections.length - 1].id);
+    groupCursors.set(workspaceId, selectionRows[selectionRows.length - 1].id);
   }
+  // Collapse direct + parent community selections to one entry per group,
+  // keeping the most conservative link-automation mode (manual > suggest > auto).
+  const modeRank = (mode: string | null | undefined) =>
+    mode === "manual" ? 2 : mode === "suggest" ? 1 : 0;
+  const selectionByGroup = new Map<string, (typeof selectionRows)[number]>();
+  for (const row of selectionRows) {
+    const prior = selectionByGroup.get(row.groupId);
+    if (!prior || modeRank(row.linkAutomation) > modeRank(prior.linkAutomation)) {
+      selectionByGroup.set(row.groupId, row);
+    }
+  }
+  const selections = [...selectionByGroup.values()];
 
   const result: WhatsAppAssociationAutoAcceptResult = {
     groups: 0,
@@ -129,6 +143,14 @@ export async function autoAcceptWhatsAppAssociationsForWorkspace(
   for (const selection of selections) {
     const groupId = selection.groupId;
     if (!groupId) continue;
+    // Most conservative selected parent/child setting wins.
+    const linkAutomation: "auto" | "suggest" | "manual" =
+      selection.linkAutomation === "manual"
+        ? "manual"
+        : selection.linkAutomation === "suggest"
+          ? "suggest"
+          : "auto";
+    if (linkAutomation === "manual") continue;
     try {
       const rows = await db
         .select()
@@ -151,18 +173,22 @@ export async function autoAcceptWhatsAppAssociationsForWorkspace(
       // extraction gate does for its anchor. Peer rows carry their own
       // status-aware summaries; only the window rows are summarized here.
       const windowIds = new Set(rows.map((row) => row.id));
-      const windowMediaSummaries = await summarizeWhatsAppMediaByMessage(
-        workspaceId,
-        selection.instanceName,
-        groupId,
-        rows.map((row) => ({ id: row.id, messageTimestamp: row.messageTimestamp })),
-      );
+      const [windowMediaSummaries, senderAliases] = await Promise.all([
+        summarizeWhatsAppMediaByMessage(
+          workspaceId,
+          selection.instanceName,
+          groupId,
+          rows.map((row) => ({ id: row.id, messageTimestamp: row.messageTimestamp })),
+        ),
+        getWhatsAppSenderAliasMap(workspaceId, selection.instanceName, groupId),
+      ]);
       const windowMessages = rows.map((message) => toWhatsAppSuggestionMessage(
         {
           ...message,
           groupJid: message.groupJid ?? null,
         },
         windowMediaSummaries.get(message.id) ?? EMPTY_WHATSAPP_ASSOCIATION_MEDIA_SUMMARY,
+        senderAliases,
       ));
       const peerMessages = (await loadExplicitReplyPeerRows(
         { workspaceId, instanceName: selection.instanceName, groupId },
@@ -170,7 +196,7 @@ export async function autoAcceptWhatsAppAssociationsForWorkspace(
       )).filter((peer) => !windowIds.has(peer.id));
       const messages = [...windowMessages, ...peerMessages];
       if (messages.length < 2) continue;
-      if (visionMode !== "off") {
+      if (visionMode !== "off" && linkAutomation === "auto") {
         try {
           // Loaded on demand: with grouping switched off the vision pass and
           // the storage, model and association modules it pulls in are never
@@ -203,6 +229,7 @@ export async function autoAcceptWhatsAppAssociationsForWorkspace(
         instanceName: selection.instanceName,
         groupId,
         messages,
+        linkAutomation,
       });
       result.groups += 1;
       if (accepted.acceptedCount === 0) continue;

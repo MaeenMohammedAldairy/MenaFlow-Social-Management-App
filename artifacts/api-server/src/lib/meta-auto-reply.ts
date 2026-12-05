@@ -18,6 +18,10 @@ import {
   textAiProviderOptions,
 } from "./metered-ai-provider.ts";
 import { boundedString as boundedText, isRecord } from "./value-utils.ts";
+import {
+  extractExactSkuMentionSet,
+  normalizeSkuToken,
+} from "./order-intake-policy.ts";
 import { normalizeArabicDigits } from "./arabic-digits.ts";
 
 export type MetaAutoReplySettings = {
@@ -751,8 +755,48 @@ export function metaPostSearchTerms(value: string): Set<string> {
     "في",
     "المنتج",
     "المنتجات",
+    // Size/unit words (Finding 2): "23505 مقاس 42" must match SKU 23505 rather
+    // than tying every product whose description mentions «مقاس».
+    "مقاس",
+    "المقاس",
+    "مقاسات",
+    "قياس",
+    "القياس",
+    "قياسات",
+    "سم",
+    "سنتي",
+    "ملم",
+    "انش",
+    "بوصه",
+    "كيلو",
+    "جرام",
+    "جم",
+    "لتر",
+    "ملي",
+    "واط",
+    "فولت",
+    "جيجا",
+    "ميجا",
+    "تيرا",
+    "حجم",
+    "الحجم",
+    "size",
+    "sizes",
+    "inch",
+    "cm",
+    "mm",
+    "kg",
+    "ml",
+    "gb",
+    "tb",
   ]);
-  const normalized = normalizeArabicDigits(value)
+  const withoutMeasurements = normalizeArabicDigits(value)
+    .replace(
+      /(?:مقاسات?|قياسات?|الحجم|حجم|size)\s*[:：=-]?\s*\d{1,3}(?:\s*[-–/إلىالى,،]\s*\d{1,3})*/giu,
+      " ",
+    )
+    .replace(/\b\d{1,4}\s*(?:سم|سنتي|ملم|انش|بوصة|بوصه|كيلو|جرام|جم|ملي|مل|لتر|واط|فولت|جيجا|ميجا|تيرا|cm|mm|kg|ml|gb|tb|inch)\b/giu, " ");
+  const normalized = withoutMeasurements
     .toLocaleLowerCase()
     .normalize("NFKC")
     .replace(/[\u064B-\u065F\u0670\u0640]/g, "")
@@ -794,22 +838,28 @@ export function matchMetaAutoReplyProduct<
   },
 >(candidates: T[], conversationText: string): T | null {
   const terms = metaPostSearchTerms(conversationText);
-  if (!terms.size) return null;
+  const exactSkus = extractExactSkuMentionSet(conversationText);
+  if (!terms.size && exactSkus.size === 0) return null;
   const ranked = candidates
     .map((product) => {
       const nameTerms = metaPostSearchTerms(product.name);
       const skuTerms = metaPostSearchTerms(product.sku ?? "");
       const aliasTerms = metaPostSearchTerms(product.aliases.join(" "));
       const descriptionTerms = metaPostSearchTerms(product.description);
-      const score = [...terms].reduce(
-        (total, term) =>
-          total +
-          (nameTerms.has(term) ? 3 : 0) +
-          (skuTerms.has(term) ? 3 : 0) +
-          (aliasTerms.has(term) ? 2 : 0) +
-          (descriptionTerms.has(term) ? 1 : 0),
-        0,
-      );
+      const normalizedSku = normalizeSkuToken(product.sku);
+      const exactSkuBoost =
+        normalizedSku && exactSkus.has(normalizedSku) ? 25 : 0;
+      const score =
+        exactSkuBoost +
+        [...terms].reduce(
+          (total, term) =>
+            total +
+            (nameTerms.has(term) ? 3 : 0) +
+            (skuTerms.has(term) ? 3 : 0) +
+            (aliasTerms.has(term) ? 2 : 0) +
+            (descriptionTerms.has(term) ? 1 : 0),
+          0,
+        );
       return { product, score };
     })
     .filter(({ score }) => score >= 2)

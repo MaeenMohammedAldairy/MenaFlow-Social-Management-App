@@ -38,18 +38,29 @@ import {
 import { isConfirmedWhatsAppMediaGroupSource } from "./whatsapp-album-relations.ts";
 import { connectedWhatsAppMessageIds } from "./whatsapp-content-association-logic.ts";
 import type { WhatsAppImageFingerprint } from "./whatsapp-image-fingerprint.ts";
+import {
+  canonicalWhatsAppSenderId,
+  sameWhatsAppSender,
+} from "./whatsapp-message-sender.ts";
 
 export type VisionMatchText = {
   id: string;
   text: string;
   /** Original WhatsApp timestamp in milliseconds. */
   timestampMs: number;
+  /**
+   * Canonical author of the ad. DB-backed callers always pass `string | null`;
+   * `undefined` is reserved for legacy pure callers that predate sender metadata.
+   */
+  senderId?: string | null;
 };
 
 export type VisionMatchImage = {
   id: string;
   timestampMs: number;
   fingerprint: WhatsAppImageFingerprint;
+  /** Canonical author of the photo (`string | null` on every DB-backed path). */
+  senderId?: string | null;
 };
 
 export type VisionMatchDecision = {
@@ -66,7 +77,7 @@ export type VisionMatchDecision = {
   lexical: number;
   time: number;
   matchedWords: string[];
-  /** Why a decision is not the plain one: `brand_not_in_text`, `not_product`. */
+  /** Why a decision is not the plain one: `brand_not_in_text`, `not_product`, `different_sender`. */
   note: string | null;
 };
 
@@ -82,6 +93,13 @@ export const VISION_MATCH_TIME_WINDOW_MS = 5 * 60_000;
 /** Never auto-link a photo posted >2h after or >30m before an ad; keep as review. */
 export const VISION_AUTO_LINK_MAX_AFTER_MS = 2 * 60 * 60_000;
 export const VISION_AUTO_LINK_MAX_BEFORE_MS = 30 * 60_000;
+/**
+ * Without an exact printed brand/model identity, lexical+category overlap may
+ * only auto-link inside one posting turn (-2m / +10m) from the same sender.
+ * The wider orphan-recovery window above requires exact brand/model identity.
+ */
+export const VISION_LEXICAL_AUTO_LINK_MAX_AFTER_MS = 10 * 60_000;
+export const VISION_LEXICAL_AUTO_LINK_MAX_BEFORE_MS = 2 * 60_000;
 /** How far the best ad must be ahead of the second before a link is written. */
 export const VISION_MATCH_MIN_MARGIN = 2;
 /** Below this a photo is not offered to anyone, not even for review. */
@@ -142,30 +160,55 @@ function hasBrandMismatch(image: VisionMatchImage, text: VisionMatchText): boole
   return latinWords(text.text).some((word) => !shownWords.has(word));
 }
 
+function visionSenderKey(senderId: string | null | undefined): string {
+  return senderId === undefined ? "__unscoped__" : canonicalWhatsAppSenderId(senderId) ?? "__unknown__";
+}
+
+/**
+ * HARD SENDER ISOLATION for content matching: a photo of seller A's product can
+ * never be auto-linked to (or offered against) seller B's ad, even if both show
+ * the same brand, model, or category. Only pure legacy inputs that omit
+ * `senderId` on BOTH sides skip this check.
+ */
+function visionSenderCompatible(image: VisionMatchImage, text: VisionMatchText): boolean {
+  if (image.senderId === undefined && text.senderId === undefined) return true;
+  return sameWhatsAppSender(image.senderId ?? null, text.senderId ?? null);
+}
+
 export function matchWhatsAppImagesToTexts(
   texts: readonly VisionMatchText[],
   images: readonly VisionMatchImage[],
 ): VisionMatchDecision[] {
   const candidates = texts.filter((text) => text.text.trim());
-  // How many different ads use each word. Two is enough to make a word a
-  // property of the batch («حرارة», «كهرباء», «حجم») rather than of a product.
-  const documentFrequency = new Map<string, number>();
+  // How many ads OF THE SAME SENDER use each word. Two is enough to make a word
+  // a property of that supplier's batch («حرارة», «كهرباء», «حجم») rather than
+  // of a product; another sender using the same Arabic noun does not dilute it.
+  const documentFrequencyBySender = new Map<string, Map<string, number>>();
   for (const text of candidates) {
+    const senderKey = visionSenderKey(text.senderId);
+    const df = documentFrequencyBySender.get(senderKey) ?? new Map<string, number>();
     const seen = new Set(
       words(text.text).filter((word) => !isGeneric(word)).map((word) => word.stem),
     );
     for (const stem of seen) {
-      documentFrequency.set(stem, (documentFrequency.get(stem) ?? 0) + 1);
+      df.set(stem, (df.get(stem) ?? 0) + 1);
     }
+    documentFrequencyBySender.set(senderKey, df);
   }
-  const isDistinctive = (word: Word): boolean =>
-    !isGeneric(word) &&
-    (IDENTITY_TOKEN_PATTERN.test(word.stem) ||
-      (documentFrequency.get(word.stem) ?? 0) < 2);
+  const isDistinctiveFor = (senderKey: string) => {
+    const df = documentFrequencyBySender.get(senderKey);
+    return (word: Word): boolean =>
+      !isGeneric(word) &&
+      (IDENTITY_TOKEN_PATTERN.test(word.stem) || (df?.get(word.stem) ?? 0) < 2);
+  };
   const textTokens = new Map(
     candidates.map((text) => [
       text.id,
-      new Set(words(text.text).filter(isDistinctive).map((word) => word.stem)),
+      new Set(
+        words(text.text)
+          .filter(isDistinctiveFor(visionSenderKey(text.senderId)))
+          .map((word) => word.stem),
+      ),
     ]),
   );
 
@@ -187,6 +230,24 @@ export function matchWhatsAppImagesToTexts(
         note: "not_product",
       };
     }
+    const eligibleCandidates = candidates.filter((text) => visionSenderCompatible(image, text));
+    if (eligibleCandidates.length === 0) {
+      return {
+        imageId: image.id,
+        textId: null,
+        closestTextId: null,
+        decision: "orphan" as const,
+        score: 0,
+        runnerUpTextId: null,
+        runnerUpScore: 0,
+        identity: 0,
+        lexical: 0,
+        time: 0,
+        matchedWords: [],
+        note: candidates.length > 0 ? "different_sender" : null,
+      };
+    }
+    const isDistinctive = isDistinctiveFor(visionSenderKey(image.senderId));
     const imageWords = new Map<string, Word>();
     for (const word of [...words(fingerprint.visibleText), ...words(fingerprint.category)]) {
       if (isDistinctive(word) && !imageWords.has(word.stem)) imageWords.set(word.stem, word);
@@ -196,7 +257,7 @@ export function matchWhatsAppImagesToTexts(
         .filter(isDistinctive)
         .map((word) => word.stem),
     );
-    const ranked = candidates.map((text) => {
+    const ranked = eligibleCandidates.map((text) => {
       const identity =
         (containsPhrase(text.text, fingerprint.brand) ? VISION_MATCH_IDENTITY_SCORE : 0) +
         (containsPhrase(text.text, fingerprint.model) ? VISION_MATCH_IDENTITY_SCORE : 0);
@@ -254,11 +315,15 @@ export function matchWhatsAppImagesToTexts(
     const weakLexicalWithBrandMismatch =
       brandMismatch && best.identity === 0 && best.lexical < VISION_MATCH_MAX_LEXICAL_SCORE;
     const bestGapMs = image.timestampMs - best.text.timestampMs;
+    const hasPrintedIdentity = best.identity >= VISION_MATCH_IDENTITY_SCORE;
     const withinAutoTimeWindow =
       Number.isFinite(bestGapMs) &&
-      bestGapMs >= -VISION_AUTO_LINK_MAX_BEFORE_MS &&
-      bestGapMs <= VISION_AUTO_LINK_MAX_AFTER_MS;
-    const strong = (best.identity >= 1 || (best.lexical >= 2 && best.categoryMatch)) &&
+      (hasPrintedIdentity
+        ? bestGapMs >= -VISION_AUTO_LINK_MAX_BEFORE_MS &&
+          bestGapMs <= VISION_AUTO_LINK_MAX_AFTER_MS
+        : bestGapMs >= -VISION_LEXICAL_AUTO_LINK_MAX_BEFORE_MS &&
+          bestGapMs <= VISION_LEXICAL_AUTO_LINK_MAX_AFTER_MS);
+    const strong = (hasPrintedIdentity || (best.lexical >= 2 && best.categoryMatch)) &&
       margin >= VISION_MATCH_MIN_MARGIN &&
       withinAutoTimeWindow &&
       !modelConflict &&
@@ -367,7 +432,7 @@ export function groupVisionMatchDecisions(
 export type VisionLinkEdge = {
   leftMessageId: string;
   rightMessageId: string;
-  decision: "accepted" | "rejected";
+  decision: "accepted" | "rejected" | "dismissed";
 };
 
 export type VisionLinkGuardInput = {
@@ -383,7 +448,7 @@ export type VisionLinkGuardInput = {
   textIds: ReadonlySet<string>;
 };
 
-export type VisionLinkBlockReason = "reply" | "already_linked" | "competing_text";
+export type VisionLinkBlockReason = "reply" | "already_linked" | "competing_text" | "dismissed";
 
 /**
  * Why a sure match is still not written, or null when it may be.
@@ -405,6 +470,15 @@ export function visionLinkBlockReason(
   const textComponent = new Set(connectedWhatsAppMessageIds(input.textId, input.edges));
   if (input.memberIds.some((id) => textComponent.has(id))) return "already_linked";
   const groupMemberIds = new Set([input.imageId, ...input.memberIds]);
+  // A merchant undo of an automatic link records `dismissed`: respect it so the
+  // next worker tick does not immediately re-create the same automatic edge.
+  if (input.edges.some((edge) =>
+    edge.decision === "dismissed" &&
+    ((groupMemberIds.has(edge.leftMessageId) && textComponent.has(edge.rightMessageId)) ||
+      (groupMemberIds.has(edge.rightMessageId) && textComponent.has(edge.leftMessageId)))
+  )) {
+    return "dismissed";
+  }
   const imageComponent = new Set<string>();
   for (const memberId of groupMemberIds) {
     for (const connectedId of connectedWhatsAppMessageIds(memberId, input.edges)) {
@@ -484,6 +558,7 @@ export function buildVisionMatchInputs(
       id: message.id,
       text: visionMessageText(message),
       timestampMs: visionMessageTimeMs(message),
+      senderId: canonicalWhatsAppSenderId(message.senderId),
     }))
     .filter((text) => Number.isFinite(text.timestampMs));
   const messagesById = new Map(messages.map((message) => [message.id, message]));
@@ -492,7 +567,12 @@ export function buildVisionMatchInputs(
     if (!message) return [];
     const timestampMs = visionMessageTimeMs(message);
     return Number.isFinite(timestampMs)
-      ? [{ id: row.messageId, timestampMs, fingerprint: row.fingerprint }]
+      ? [{
+          id: row.messageId,
+          timestampMs,
+          fingerprint: row.fingerprint,
+          senderId: canonicalWhatsAppSenderId(message.senderId),
+        }]
       : [];
   });
   return { texts, images };
@@ -528,6 +608,11 @@ export function visionReviewSuggestions(input: {
     const textMessage = input.messagesById.get(group.decision.textId);
     const imageMessage = input.messagesById.get(group.imageId);
     if (!textMessage || !imageMessage || textMessage.id === imageMessage.id) continue;
+    if (!sameWhatsAppSender(textMessage.senderId, imageMessage.senderId)) continue;
+    if (group.memberIds.some((memberId) => {
+      const member = input.messagesById.get(memberId);
+      return member ? !sameWhatsAppSender(member.senderId, textMessage.senderId) : false;
+    })) continue;
     // Keep a direct reply's stronger, explicit reason from the existing bundle
     // engine; vision must not downgrade it to a non-auto review card.
     if (imageMessage.replyToRemoteId === textMessage.remoteMessageId) continue;
@@ -558,6 +643,14 @@ export function visionReviewSuggestions(input: {
       candidateText: visionMessageText(imageMessage) || null,
       candidateMediaCount,
       reason: WHATSAPP_BUNDLE_REASON.visionMatch,
+      evidence: {
+        rule: "vision",
+        autoAcceptable: false,
+        confidence: Math.min(0.85, 0.4 + group.decision.score / 10),
+        visionScore: group.decision.score,
+        matchedWords: group.decision.matchedWords,
+        note: group.decision.note,
+      },
     });
   }
   return suggestions;
