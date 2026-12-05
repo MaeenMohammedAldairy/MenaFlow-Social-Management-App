@@ -95,6 +95,7 @@ function serializeWhatsAppMessageMedia(
       : publicUrl;
   return {
     id: media.id,
+    messageId: media.messageId,
     mediaIndex: media.mediaIndex,
     mediaType: media.mediaType,
     fileName: media.fileName,
@@ -814,8 +815,10 @@ router.get(
       const bundleOverridesByBundleId = bundlesById.size > 0
         ? await getWhatsAppBundleMemberOverrides(workspaceId, [...bundlesById.keys()])
         : new Map<string, Map<string, boolean>>();
+      const detachedFromBundleByMessage = new Map<string, string>();
       for (const [msgId, bundle] of [...bundlesByMessage.entries()]) {
         if (bundleOverridesByBundleId.get(bundle.id)?.get(msgId) === false) {
+          detachedFromBundleByMessage.set(msgId, bundle.id);
           bundlesByMessage.delete(msgId);
           bundleIdsByMediaMessageId.get(msgId)?.delete(bundle.id);
         }
@@ -1069,6 +1072,10 @@ router.get(
                 ) ?? 1
               : null,
           contentBundleId: contentBundle?.id ?? null,
+          detachedFromBundleId:
+            contentBundle === null
+              ? detachedFromBundleByMessage.get(message.id) ?? null
+              : null,
           extractionCoverage: whatsappExtractionCoverage(
             membersByMessage.get(message.id) ?? [message.id],
             coverageSources,

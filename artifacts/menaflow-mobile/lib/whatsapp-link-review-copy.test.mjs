@@ -8,6 +8,7 @@ import {
   isUndoWindowOpen,
   linkAutomationLabelAr,
   linkEvidenceChips,
+  undirectedMessagePairKey,
   undoSecondsRemaining,
   LINK_REVIEW_UNDO_WINDOW_MS,
 } from "./whatsapp-link-review-copy.ts";
@@ -95,4 +96,15 @@ test("describeLinkRuleAr translates all 11 server WHATSAPP_BUNDLE_REASON codes w
     const label = describeLinkRuleAr(null, reason);
     assert.notEqual(label, fallback, `drifted or missing label for ${reason}`);
   }
+});
+
+test("undirectedMessagePairKey collapses mirrored A->B and B->A pairs identically", () => {
+  assert.equal(
+    undirectedMessagePairKey("msg-a", "msg-b"),
+    undirectedMessagePairKey("msg-b", "msg-a"),
+  );
+  assert.notEqual(
+    undirectedMessagePairKey("msg-a", "msg-b"),
+    undirectedMessagePairKey("msg-a", "msg-c"),
+  );
 });

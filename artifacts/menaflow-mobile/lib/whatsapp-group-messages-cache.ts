@@ -115,3 +115,46 @@ export function didWhatsAppGroupSyncChange(
     previous.lastSyncedAt !== current.lastSyncedAt
   );
 }
+
+/**
+ * Single canonical list of query-key prefixes that must stay consistent across
+ * WhatsApp message aggregation, link suggestion decisions, bundle member
+ * overrides, sender/automation changes, undo, and Convert to Product actions.
+ */
+export const WHATSAPP_WORKFLOW_SHARED_QUERY_KEYS = [
+  ["/api/social/whatsapp/link-reviews"],
+  ["/api/social/whatsapp/sync-status"],
+  ["/api/social/whatsapp/senders"],
+  ["whatsapp-product-extractions"],
+  ["product-catalog"],
+] as const;
+
+export async function invalidateWhatsAppWorkflowCaches(
+  queryClient: {
+    invalidateQueries: (options: { queryKey: readonly unknown[] }) => Promise<unknown>;
+  },
+  options?: {
+    messagesQueryKey?: readonly unknown[];
+    includeSyncStatus?: boolean;
+    includeSenders?: boolean;
+    includeProducts?: boolean;
+  },
+): Promise<void> {
+  const keys: Array<readonly unknown[]> = [
+    ["/api/social/whatsapp/link-reviews"],
+  ];
+  if (options?.messagesQueryKey) {
+    keys.push(options.messagesQueryKey);
+  }
+  if (options?.includeSyncStatus !== false) {
+    keys.push(["/api/social/whatsapp/sync-status"]);
+  }
+  if (options?.includeSenders) {
+    keys.push(["/api/social/whatsapp/senders"]);
+  }
+  if (options?.includeProducts !== false) {
+    keys.push(["whatsapp-product-extractions"], ["product-catalog"]);
+  }
+  await Promise.all(keys.map((queryKey) => queryClient.invalidateQueries({ queryKey })));
+}
+

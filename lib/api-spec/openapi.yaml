@@ -5196,6 +5196,8 @@ components:
       properties:
         id:
           type: string
+        messageId:
+          type: string
         mediaIndex:
           type: integer
           minimum: 0
@@ -5368,6 +5370,10 @@ components:
         contentBundleId:
           type: string
           nullable: true
+        detachedFromBundleId:
+          type: string
+          nullable: true
+          description: Accepted bundle id this message was explicitly detached from via per-photo override, enabling in-place re-inclusion.
         extractionCoverage:
           type: string
           enum: [not_analyzed, current, changed, unknown]

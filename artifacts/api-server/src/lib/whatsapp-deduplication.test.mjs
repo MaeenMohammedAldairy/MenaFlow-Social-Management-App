@@ -21,6 +21,11 @@ import test, { mock } from "node:test";
 mock.module("@workspace/db", {
   namedExports: {
     db: {},
+    menaProductExtractionEvents: {},
+    menaWhatsAppGroups: {},
+    menaWhatsAppGroupSelections: {},
+    menaWhatsAppLinkCandidates: {},
+    menaWhatsAppMessageMedia: {},
     menaWhatsAppMessages: {},
   },
 });
@@ -34,6 +39,7 @@ const { selectLinkCandidatesToPersist } = await import("./whatsapp-link-candidat
 const { whatsappAssociationPairKey } = await import("./whatsapp-content-association-logic.ts");
 const { dedupeWhatsAppSenderRows } = await import("./whatsapp-sender-registry.ts");
 const { visionReviewSuggestions } = await import("./whatsapp-vision-matching.ts");
+const { isActivePendingLinkCandidate } = await import("./whatsapp-link-review-queries.ts");
 
 const t0 = Date.parse("2026-11-01T10:00:00.000Z");
 const iso = (offsetMs) => new Date(t0 + offsetMs).toISOString();
@@ -302,4 +308,41 @@ test("visionReviewSuggestions surfaces auto-scored matches as non-auto review wh
   assert.equal(inSuggest.length, 1);
   assert.equal(inSuggest[0].reason, WHATSAPP_BUNDLE_REASON.visionMatch);
   assert.equal(inSuggest[0].evidence?.autoAcceptable, false);
+});
+
+test("isActivePendingLinkCandidate enforces manual mode, sender policies, aliases, and status", () => {
+  const aliases = new Map([["lid:184920173645", "phone:967777187184"]]);
+  const supplierPolicies = new Map([
+    ["phone:967777187184", { role: "supplier", trust: "trusted" }],
+  ]);
+  const buyerPolicies = new Map([
+    ["phone:967777187184", { role: "buyer", trust: "normal" }],
+  ]);
+  const mutedPolicies = new Map([
+    ["lid:184920173645", { role: "supplier", trust: "muted" }],
+  ]);
+  const base = {
+    sourceMessageId: "m-text",
+    candidateMessageId: "m-photo",
+    reason: WHATSAPP_BUNDLE_REASON.reply,
+    linkAutomation: "suggest",
+    source: { senderId: "lid:184920173645", messageStatus: "received" },
+    candidate: { senderId: "phone:967777187184", messageStatus: "received" },
+    senderAliases: aliases,
+    senderPolicies: supplierPolicies,
+  };
+  assert.equal(isActivePendingLinkCandidate(base), true);
+  assert.equal(isActivePendingLinkCandidate({ ...base, linkAutomation: "manual" }), false);
+  assert.equal(isActivePendingLinkCandidate({ ...base, senderPolicies: buyerPolicies }), false);
+  assert.equal(isActivePendingLinkCandidate({ ...base, senderPolicies: mutedPolicies }), false);
+  assert.equal(isActivePendingLinkCandidate({ ...base, reason: WHATSAPP_BUNDLE_REASON.album }), false);
+  assert.equal(isActivePendingLinkCandidate({ ...base, candidateMessageId: "m-text" }), false);
+  assert.equal(
+    isActivePendingLinkCandidate({ ...base, candidate: { senderId: "phone:967777187184", messageStatus: "deleted" } }),
+    false,
+  );
+  assert.equal(
+    isActivePendingLinkCandidate({ ...base, candidate: { senderId: "phone:967777999999", messageStatus: "received" } }),
+    false,
+  );
 });

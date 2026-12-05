@@ -1,6 +1,12 @@
 import { useState } from "react";
 import { useApi } from "../lib/api";
-import { formatAge, formatNumber, formatStatus, formatDateTime } from "../lib/format";
+import {
+  formatAge,
+  formatDateTime,
+  formatNumber,
+  formatStatus,
+  statusTone,
+} from "../lib/format";
 import type { AutoRepliesResponse, AutoReplyFailure } from "../lib/types";
 import { Badge, BarList, Card, Empty, StateNote } from "../components/ui";
 
@@ -10,14 +16,73 @@ const windows = [
   { key: "30d", label: "30 يومًا" },
 ] as const;
 
-function statusTone(status: string): "good" | "warn" | "bad" | "info" | "neutral" {
-  if (status === "sent") return "good";
-  if (status === "failed" || status === "unknown") return "bad";
-  if (status === "skipped") return "info";
-  if (status === "queued" || status === "processing" || status === "sending") {
-    return "warn";
-  }
-  return "neutral";
+const statusBarColors: Record<string, string> = {
+  [formatStatus("sent")]: "bg-emerald-400/70",
+  [formatStatus("failed")]: "bg-rose-400/70",
+  [formatStatus("unknown")]: "bg-amber-400/70",
+  [formatStatus("skipped")]: "bg-sky-400/60",
+};
+
+type ChannelAutoReplyData = AutoRepliesResponse["whatsapp"];
+
+function ChannelSummaryCard({
+  title,
+  windowLabel,
+  channel,
+  emptyLabel,
+}: {
+  title: string;
+  windowLabel: string;
+  channel: ChannelAutoReplyData;
+  emptyLabel: string;
+}) {
+  return (
+    <Card title={title} hint={`النافذة: ${windowLabel}`}>
+      <dl className="mb-4 grid grid-cols-2 gap-3 text-sm">
+        <div className="rounded-xl border border-white/10 bg-white/[0.02] p-3">
+          <dt className="text-xs text-slate-400">مستحق الآن</dt>
+          <dd className="tabular mt-1 text-lg text-slate-100">
+            {formatNumber(channel.backlog)}
+          </dd>
+        </div>
+        <div className="rounded-xl border border-white/10 bg-white/[0.02] p-3">
+          <dt className="text-xs text-slate-400">أقدم انتظار</dt>
+          <dd className="mt-1 text-lg text-slate-100">
+            {formatAge(channel.oldestPendingAt)}
+          </dd>
+        </div>
+      </dl>
+
+      <p className="mb-2 text-xs text-slate-400">توزيع الحالات</p>
+      <BarList
+        items={channel.byStatus.map((row) => ({
+          label: formatStatus(row.status),
+          value: row.total,
+        }))}
+        emptyLabel={emptyLabel}
+        colors={statusBarColors}
+      />
+
+      <p className="mt-5 mb-2 text-xs text-slate-400">أكثر الرموز تكرارًا</p>
+      <ul className="space-y-2 text-sm">
+        {channel.topErrors.length === 0 ? (
+          <Empty>لا أخطاء</Empty>
+        ) : (
+          channel.topErrors.map((row) => (
+            <li
+              key={row.errorCode}
+              className="flex items-center justify-between gap-3 rounded-lg border border-white/5 bg-white/[0.02] px-3 py-2"
+            >
+              <span className="text-xs text-slate-300">{row.errorCode}</span>
+              <span className="tabular text-xs text-slate-400">
+                {formatNumber(row.total)}
+              </span>
+            </li>
+          ))
+        )}
+      </ul>
+    </Card>
+  );
 }
 
 function FailureTable({
@@ -79,10 +144,7 @@ export function AutoReplies({ token }: { token: string }) {
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-sm text-slate-400">
-          قراءة فقط • لا تُعرض نصوص العملاء أو أرقامهم في هذه اللوحة
-        </p>
+      <div className="flex flex-wrap items-center justify-end gap-3">
         <div className="flex gap-1 rounded-xl border border-white/10 bg-white/[0.03] p-1">
           {windows.map((entry) => (
             <button
@@ -118,107 +180,18 @@ export function AutoReplies({ token }: { token: string }) {
           </div>
 
           <div className="grid gap-5 lg:grid-cols-2">
-            <Card title="واتساب" hint={`النافذة: ${windowLabel}`}>
-              <dl className="mb-4 grid grid-cols-2 gap-3 text-sm">
-                <div className="rounded-xl border border-white/10 bg-white/[0.02] p-3">
-                  <dt className="text-xs text-slate-400">مستحق الآن</dt>
-                  <dd className="tabular mt-1 text-lg text-slate-100">
-                    {formatNumber(data.whatsapp.backlog)}
-                  </dd>
-                </div>
-                <div className="rounded-xl border border-white/10 bg-white/[0.02] p-3">
-                  <dt className="text-xs text-slate-400">أقدم انتظار</dt>
-                  <dd className="mt-1 text-lg text-slate-100">
-                    {formatAge(data.whatsapp.oldestPendingAt)}
-                  </dd>
-                </div>
-              </dl>
-
-              <p className="mb-2 text-xs text-slate-400">توزيع الحالات</p>
-              <BarList
-                items={data.whatsapp.byStatus.map((row) => ({
-                  label: formatStatus(row.status),
-                  value: row.total,
-                }))}
-                emptyLabel="لا أحداث في هذه النافذة"
-                colors={{
-                  أُرسل: "bg-emerald-400/70",
-                  فشل: "bg-rose-400/70",
-                  "غير مؤكد": "bg-amber-400/70",
-                  "تم تجاوزه": "bg-sky-400/60",
-                }}
-              />
-
-              <p className="mt-5 mb-2 text-xs text-slate-400">أكثر الرموز تكرارًا</p>
-              <ul className="space-y-2 text-sm">
-                {data.whatsapp.topErrors.length === 0 ? (
-                  <Empty>لا أخطاء</Empty>
-                ) : (
-                  data.whatsapp.topErrors.map((row) => (
-                    <li
-                      key={row.errorCode}
-                      className="flex items-center justify-between gap-3 rounded-lg border border-white/5 bg-white/[0.02] px-3 py-2"
-                    >
-                      <span className="text-xs text-slate-300">{row.errorCode}</span>
-                      <span className="tabular text-xs text-slate-400">
-                        {formatNumber(row.total)}
-                      </span>
-                    </li>
-                  ))
-                )}
-              </ul>
-            </Card>
-
-            <Card title="فيسبوك / إنستغرام" hint={`النافذة: ${windowLabel}`}>
-              <dl className="mb-4 grid grid-cols-2 gap-3 text-sm">
-                <div className="rounded-xl border border-white/10 bg-white/[0.02] p-3">
-                  <dt className="text-xs text-slate-400">مستحق الآن</dt>
-                  <dd className="tabular mt-1 text-lg text-slate-100">
-                    {formatNumber(data.meta.backlog)}
-                  </dd>
-                </div>
-                <div className="rounded-xl border border-white/10 bg-white/[0.02] p-3">
-                  <dt className="text-xs text-slate-400">أقدم انتظار</dt>
-                  <dd className="mt-1 text-lg text-slate-100">
-                    {formatAge(data.meta.oldestPendingAt)}
-                  </dd>
-                </div>
-              </dl>
-
-              <p className="mb-2 text-xs text-slate-400">توزيع الحالات</p>
-              <BarList
-                items={data.meta.byStatus.map((row) => ({
-                  label: formatStatus(row.status),
-                  value: row.total,
-                }))}
-                emptyLabel="لا مهام في هذه النافذة"
-                colors={{
-                  أُرسل: "bg-emerald-400/70",
-                  فشل: "bg-rose-400/70",
-                  "غير مؤكد": "bg-amber-400/70",
-                  "تم تجاوزه": "bg-sky-400/60",
-                }}
-              />
-
-              <p className="mt-5 mb-2 text-xs text-slate-400">أكثر الرموز تكرارًا</p>
-              <ul className="space-y-2 text-sm">
-                {data.meta.topErrors.length === 0 ? (
-                  <Empty>لا أخطاء</Empty>
-                ) : (
-                  data.meta.topErrors.map((row) => (
-                    <li
-                      key={row.errorCode}
-                      className="flex items-center justify-between gap-3 rounded-lg border border-white/5 bg-white/[0.02] px-3 py-2"
-                    >
-                      <span className="text-xs text-slate-300">{row.errorCode}</span>
-                      <span className="tabular text-xs text-slate-400">
-                        {formatNumber(row.total)}
-                      </span>
-                    </li>
-                  ))
-                )}
-              </ul>
-            </Card>
+            <ChannelSummaryCard
+              title="واتساب"
+              windowLabel={windowLabel}
+              channel={data.whatsapp}
+              emptyLabel="لا أحداث في هذه النافذة"
+            />
+            <ChannelSummaryCard
+              title="فيسبوك / إنستغرام"
+              windowLabel={windowLabel}
+              channel={data.meta}
+              emptyLabel="لا مهام في هذه النافذة"
+            />
           </div>
 
           <div className="grid gap-5 lg:grid-cols-2">

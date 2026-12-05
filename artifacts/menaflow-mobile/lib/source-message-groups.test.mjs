@@ -8,6 +8,7 @@ import {
   whatsAppGroupConversionBlocker,
   groupWhatsAppMessages,
   mergeLoadedWhatsAppMessages,
+  resolveWhatsAppMediaOwnerMessageId,
   sortDisplayedWhatsAppMessageGroupsByRecency,
 } from "./source-message-groups.ts";
 
@@ -999,5 +1000,47 @@ test("collapses mirrored undirected suggestions across two visible message cards
     0,
   );
   assert.equal(totalSuggestions, 1);
+});
+
+test("groupWhatsAppMessages exposes detachedFromBundleId only on detached cards and preserves off-page media owner messageId", () => {
+  const grouped = groupWhatsAppMessages([
+    message({
+      id: "caption",
+      textBody: "ساعة أصلية",
+      contentBundleId: "bundle-1",
+      detachedFromBundleId: "bundle-1",
+      contentBundleMedia: [{
+        id: "media-offpage",
+        messageId: "photo-offpage",
+        mediaType: "image",
+        downloadStatus: "stored",
+        url: "https://example.test/p.jpg",
+      }],
+    }),
+    message({
+      id: "photo-detached",
+      mediaAvailable: true,
+      contentBundleId: null,
+      detachedFromBundleId: "bundle-1",
+      media: [{
+        id: "media-detached",
+        mediaType: "image",
+        downloadStatus: "stored",
+        url: "https://example.test/d.jpg",
+      }],
+    }),
+  ]);
+  const bundleCard = grouped.find((g) => g.contentBundleId === "bundle-1");
+  const detachedCard = grouped.find((g) => g.messages.some((m) => m.id === "photo-detached"));
+  assert.equal(bundleCard?.detachedFromBundleId, null);
+  assert.equal(detachedCard?.detachedFromBundleId, "bundle-1");
+  assert.equal(
+    resolveWhatsAppMediaOwnerMessageId(bundleCard.media[0]),
+    "photo-offpage",
+  );
+  assert.equal(
+    resolveWhatsAppMediaOwnerMessageId(detachedCard.media[0]),
+    "photo-detached",
+  );
 });
 
