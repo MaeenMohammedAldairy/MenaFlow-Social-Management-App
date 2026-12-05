@@ -18,6 +18,7 @@ import {
   areWhatsAppMessagesInSameContentScope as messagesShareContentScope,
   connectedWhatsAppMessageIds,
   groupWhatsAppContentAssociations,
+  isOptionalWhatsAppTableUnavailable,
   normalizeWhatsAppAssociationPair,
   whatsAppContentAssociationComponents,
   whatsappAssociationPairKey,
@@ -34,6 +35,7 @@ import {
   getWhatsAppSenderAliasMap,
   getWhatsAppSenderPolicies,
   senderPolicyBlocksAutoLink,
+  type SenderPolicy,
 } from "./whatsapp-sender-registry.ts";
 import {
   isWhatsAppLinkCandidateTableAvailable,
@@ -381,17 +383,7 @@ export async function getWhatsAppContentBundle(
       eq(menaWhatsAppContentAssociations.groupId, scope.groupId),
       eq(menaWhatsAppContentAssociations.decision, "accepted"),
     ));
-  const messageIds = connectedWhatsAppMessageIds(messageId, rows);
-  if (messageIds.length < 2) return null;
-  const messageSet = new Set(messageIds);
-  const bundle = rows
-    .filter((row) =>
-      messageSet.has(row.leftMessageId) && messageSet.has(row.rightMessageId),
-    )
-    .sort((left, right) => left.createdAt.getTime() - right.createdAt.getTime())
-    .find((row) => row.contentBundleId)?.contentBundleId;
-  if (!bundle) throw new Error("WHATSAPP_CONTENT_BUNDLE_MISSING");
-  return { id: bundle, messageIds };
+  return groupWhatsAppContentAssociations([messageId], rows).get(messageId) ?? null;
 }
 
 /** Persists the unambiguous suggestions so content is linked without a click. */
@@ -404,6 +396,10 @@ export async function autoAcceptWhatsAppSuggestions(input: {
   messages: WhatsAppSuggestionMessage[];
   decidedBy?: string;
   linkAutomation?: "auto" | "suggest" | "manual";
+  /** Optional preloaded group state from the worker pass to avoid duplicate DB queries. */
+  decisions?: Map<string, WhatsAppContentAssociationDecision>;
+  senderAliases?: ReadonlyMap<string, string>;
+  senderPolicies?: ReadonlyMap<string, SenderPolicy>;
 }): Promise<{ acceptedCount: number; messageIds: string[] }> {
   const scope = {
     workspaceId: input.workspaceId,
@@ -414,7 +410,7 @@ export async function autoAcceptWhatsAppSuggestions(input: {
   if (mode === "manual") return { acceptedCount: 0, messageIds: [] };
   const suggestions = findWhatsAppProductBundleSuggestions(input.messages);
   const autoAcceptable = selectAutoAcceptableProductBundleSuggestions(suggestions);
-  const decisions = await getWhatsAppContentAssociationDecisions(scope);
+  const decisions = input.decisions ?? await getWhatsAppContentAssociationDecisions(scope);
   const messagesById = new Map(input.messages.map((message) => [message.id, message]));
   const decidedPairs = new Set<string>();
   const persistReviewCandidates = async () => {
@@ -424,6 +420,7 @@ export async function autoAcceptWhatsAppSuggestions(input: {
       messagesById,
       decisions,
       decidedPairs,
+      policies: input.senderPolicies,
     });
   };
   if (mode === "suggest" || autoAcceptable.length === 0) {
@@ -482,19 +479,27 @@ export async function autoAcceptWhatsAppSuggestions(input: {
     }
     const candidateComponent = [...candidateComponentSet];
     const sourceSet = new Set(sourceComponent);
-    if (candidateComponent.some((id) => sourceSet.has(id))) continue;
+    if (candidateComponent.some((id) => sourceSet.has(id))) {
+      decidedPairs.add(pairKey);
+      continue;
+    }
     // Never auto-accept an unambiguous album link onto an album/photo that is
     // already attached to an existing accepted bundle (could be a different ad).
     if (suggestion.reason === "WHATSAPP_UNAMBIGUOUS_PRODUCT_ALBUM") {
       const albumMemberSet = new Set(candidateAlbumMembers);
-      if (candidateComponent.some((id) => !albumMemberSet.has(id))) continue;
+      if (candidateComponent.some((id) => !albumMemberSet.has(id))) {
+        continue;
+      }
     }
     // A merchant's earlier "reject" is a decision, not an absent suggestion.
     if ([...sourceSet].some((id) =>
       candidateComponent.some((candidateId) =>
         decisions.get(whatsappAssociationPairKey(id, candidateId)) === "rejected",
       ),
-    )) continue;
+    )) {
+      decidedPairs.add(pairKey);
+      continue;
+    }
     try {
       await decideWhatsAppContentAssociation({
         decidedBy: input.decidedBy ?? WHATSAPP_AUTO_ASSOCIATION_DECIDED_BY,
@@ -502,18 +507,15 @@ export async function autoAcceptWhatsAppSuggestions(input: {
         firstMessageId: suggestion.sourceMessageId,
         secondMessageId: suggestion.candidateMessageId,
         decision: "accepted",
+        senderAliases: input.senderAliases,
+        senderPolicies: input.senderPolicies,
       });
-      edges.push({
-        leftMessageId: normalizeWhatsAppAssociationPair(
-          suggestion.sourceMessageId,
-          suggestion.candidateMessageId,
-        )[0],
-        rightMessageId: normalizeWhatsAppAssociationPair(
-          suggestion.sourceMessageId,
-          suggestion.candidateMessageId,
-        )[1],
-        decision: "accepted",
-      });
+      const [leftId, rightId] = normalizeWhatsAppAssociationPair(
+        suggestion.sourceMessageId,
+        suggestion.candidateMessageId,
+      );
+      edges.push({ leftMessageId: leftId, rightMessageId: rightId, decision: "accepted" });
+      decisions.set(pairKey, "accepted");
     } catch (error) {
       // Another request may have decided the pair between the read and write.
       if (
@@ -559,6 +561,9 @@ export async function decideWhatsAppContentAssociation(input: {
   firstMessageId: string;
   secondMessageId: string;
   decision: WhatsAppContentAssociationDecision;
+  /** Optional preloaded group state from a worker batch pass. */
+  senderAliases?: ReadonlyMap<string, string>;
+  senderPolicies?: ReadonlyMap<string, SenderPolicy>;
 }): Promise<{ decision: WhatsAppContentAssociationDecision; contentBundleId: string | null }> {
   if (input.firstMessageId === input.secondMessageId) {
     throw new WhatsAppContentAssociationError("MESSAGE_SCOPE_MISMATCH");
@@ -578,8 +583,12 @@ export async function decideWhatsAppContentAssociation(input: {
       });
     const [senderAliases, senderPolicies] = input.decision === "accepted" && systemActor
       ? await Promise.all([
-          getWhatsAppSenderAliasMap(scope.workspaceId, scope.instanceName, scope.groupId),
-          getWhatsAppSenderPolicies(scope.workspaceId, scope.instanceName, scope.groupId),
+          input.senderAliases !== undefined
+            ? Promise.resolve(input.senderAliases)
+            : getWhatsAppSenderAliasMap(scope.workspaceId, scope.instanceName, scope.groupId),
+          input.senderPolicies !== undefined
+            ? Promise.resolve(input.senderPolicies)
+            : getWhatsAppSenderPolicies(scope.workspaceId, scope.instanceName, scope.groupId),
         ])
       : [undefined, undefined];
     if (input.decision === "accepted" && systemActor) {
@@ -634,6 +643,7 @@ export async function decideWhatsAppContentAssociation(input: {
         decidedBy: input.decidedBy,
         nextDecision: input.decision,
         allowMissing: false,
+        existing,
         candidateTableAvailable,
       });
       return { decision: input.decision, contentBundleId: null };
@@ -861,24 +871,7 @@ export async function decideWhatsAppContentAssociation(input: {
       await resumeRejectedAssociationRequests(transaction, input.workspaceId, affected, true);
     }
     if (input.decision === "accepted" && bundleMemberIds.length > 1) {
-      const [activeJob] = await transaction.select({ id: whatsappProductExtractionJobs.id })
-        .from(whatsappProductExtractionJobs)
-        .where(and(
-          eq(whatsappProductExtractionJobs.workspaceId, input.workspaceId),
-          inArray(whatsappProductExtractionJobs.messageId, affected),
-          inArray(whatsappProductExtractionJobs.status, ["pending", "processing", "waiting_media", "waiting_association"]),
-        ))
-        .limit(1);
-      const [priorExtraction] = activeJob
-        ? [undefined]
-        : await transaction.select({ suggestionId: productExtractionSources.suggestionId })
-            .from(productExtractionSources)
-            .where(and(
-              eq(productExtractionSources.workspaceId, input.workspaceId),
-              inArray(productExtractionSources.messageId, affected),
-            ))
-            .limit(1);
-      if (selections.some((selection) => selection.productAutoExtract) || activeJob || priorExtraction) {
+      if (await shouldReopenAssociationGroup(transaction, input.workspaceId, selections, affected)) {
         await reopenWhatsAppProductExtractionGroup({
           workspaceId: input.workspaceId,
           messageIds: bundleMemberIds,
@@ -924,6 +917,39 @@ type SelectionContext = { productAutoExtract: boolean };
  * group reopen and only invalidates in-flight workers instead of trapping the
  * merchant in an un-undoable bundle.
  */
+async function shouldReopenAssociationGroup(
+  transaction: AssociationTransaction,
+  workspaceId: string,
+  selections: readonly SelectionContext[],
+  affectedMessageIds: readonly string[],
+): Promise<boolean> {
+  if (selections.some((selection) => selection.productAutoExtract)) return true;
+  const [activeJob] = await transaction
+    .select({ id: whatsappProductExtractionJobs.id })
+    .from(whatsappProductExtractionJobs)
+    .where(and(
+      eq(whatsappProductExtractionJobs.workspaceId, workspaceId),
+      inArray(whatsappProductExtractionJobs.messageId, [...affectedMessageIds]),
+      inArray(whatsappProductExtractionJobs.status, [
+        "pending",
+        "processing",
+        "waiting_media",
+        "waiting_association",
+      ]),
+    ))
+    .limit(1);
+  if (activeJob) return true;
+  const [priorExtraction] = await transaction
+    .select({ suggestionId: productExtractionSources.suggestionId })
+    .from(productExtractionSources)
+    .where(and(
+      eq(productExtractionSources.workspaceId, workspaceId),
+      inArray(productExtractionSources.messageId, [...affectedMessageIds]),
+    ))
+    .limit(1);
+  return Boolean(priorExtraction);
+}
+
 async function retractAcceptedAssociationEdge(
   transaction: AssociationTransaction,
   input: {
@@ -935,6 +961,8 @@ async function retractAcceptedAssociationEdge(
     decidedBy: string;
     nextDecision: "rejected" | "dismissed" | null;
     allowMissing: boolean;
+    /** Row already locked `FOR UPDATE` by the caller in the same transaction. */
+    existing?: typeof menaWhatsAppContentAssociations.$inferSelect;
     candidateTableAvailable?: boolean;
   },
 ): Promise<{
@@ -950,12 +978,14 @@ async function retractAcceptedAssociationEdge(
     eq(menaWhatsAppContentAssociations.leftMessageId, leftMessageId),
     eq(menaWhatsAppContentAssociations.rightMessageId, rightMessageId),
   );
-  const [existing] = await transaction
-    .select()
-    .from(menaWhatsAppContentAssociations)
-    .where(pairFilter)
-    .limit(1)
-    .for("update");
+  const existing =
+    input.existing ??
+    (await transaction
+      .select()
+      .from(menaWhatsAppContentAssociations)
+      .where(pairFilter)
+      .limit(1)
+      .for("update"))[0];
   if (!existing) {
     if (input.allowMissing && input.nextDecision === null) {
       return { changed: false, groupMembershipChanged: false };
@@ -1047,35 +1077,14 @@ async function retractAcceptedAssociationEdge(
     scope,
     [leftMessageId, rightMessageId],
   );
-  const [activeJob] = await transaction
-    .select({ id: whatsappProductExtractionJobs.id })
-    .from(whatsappProductExtractionJobs)
-    .where(and(
-      eq(whatsappProductExtractionJobs.workspaceId, input.workspaceId),
-      inArray(whatsappProductExtractionJobs.messageId, affectedAfter),
-      inArray(whatsappProductExtractionJobs.status, [
-        "pending",
-        "processing",
-        "waiting_media",
-        "waiting_association",
-      ]),
-    ))
-    .limit(1);
-  const [priorExtraction] = activeJob
-    ? [undefined]
-    : await transaction
-        .select({ suggestionId: productExtractionSources.suggestionId })
-        .from(productExtractionSources)
-        .where(and(
-          eq(productExtractionSources.workspaceId, input.workspaceId),
-          inArray(productExtractionSources.messageId, affectedAfter),
-        ))
-        .limit(1);
-  const shouldReopen = groupMembershipChanged && (
-    input.selections.some((selection) => selection.productAutoExtract) ||
-    Boolean(activeJob) ||
-    Boolean(priorExtraction)
-  );
+  const shouldReopen =
+    groupMembershipChanged &&
+    await shouldReopenAssociationGroup(
+      transaction,
+      input.workspaceId,
+      input.selections,
+      affectedAfter,
+    );
 
   if (shouldReopen) {
     for (const component of components) {
@@ -1143,9 +1152,7 @@ async function recordAutoLinkUndoKpi(
       },
     });
   } catch (error) {
-    const code = (error as { code?: string; cause?: { code?: string } } | null)?.code ??
-      (error as { cause?: { code?: string } } | null)?.cause?.code;
-    if (code !== "42P01" && !(error instanceof TypeError)) {
+    if (!isOptionalWhatsAppTableUnavailable(error)) {
       logger.warn({ error, workspaceId }, "WHATSAPP_AUTO_LINK_UNDO_KPI_FAILED");
     }
   }
@@ -1184,12 +1191,10 @@ export async function undoWhatsAppContentAssociation(input: {
       rightMessageId,
     }, true);
     let nextDecision: "dismissed" | null = null;
+    let preloadedExisting: typeof menaWhatsAppContentAssociations.$inferSelect | undefined;
     if (input.mode !== "reset") {
       const [existing] = await transaction
-        .select({
-          decision: menaWhatsAppContentAssociations.decision,
-          decidedBy: menaWhatsAppContentAssociations.decidedBy,
-        })
+        .select()
         .from(menaWhatsAppContentAssociations)
         .where(and(
           eq(menaWhatsAppContentAssociations.workspaceId, scope.workspaceId),
@@ -1200,7 +1205,11 @@ export async function undoWhatsAppContentAssociation(input: {
         ))
         .limit(1)
         .for("update");
-      if (existing?.decision === "accepted" && isSystemAssociationActor(existing.decidedBy)) {
+      if (!existing) {
+        throw new WhatsAppContentAssociationError("ASSOCIATION_DECISION_NOT_FOUND");
+      }
+      preloadedExisting = existing;
+      if (existing.decision === "accepted" && isSystemAssociationActor(existing.decidedBy)) {
         nextDecision = "dismissed";
       }
     }
@@ -1213,6 +1222,7 @@ export async function undoWhatsAppContentAssociation(input: {
       decidedBy: input.decidedBy,
       nextDecision,
       allowMissing: false,
+      existing: preloadedExisting,
       candidateTableAvailable,
     });
     return { result, groupId: scope.groupId };

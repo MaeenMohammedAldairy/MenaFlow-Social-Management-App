@@ -148,6 +148,32 @@ export function signedWhatsAppMediaUrl(
   return url.toString();
 }
 
+/** True when a media row has a generated thumbnail ready to serve. */
+export function hasReadyWhatsAppThumbnail(thumbnailPath: string | null | undefined): boolean {
+  return Boolean(thumbnailPath && !["failed", "unavailable"].includes(thumbnailPath));
+}
+
+/**
+ * Signed public-media URL wrapper shared by `GET /messages` and
+ * `GET /link-reviews`. Returns `accessError` when public signing is unavailable
+ * instead of throwing `PublicMediaUrlError`.
+ */
+export function resolveSignedWhatsAppMediaUrl(
+  mediaId: string,
+  requestOrigin?: string,
+  variant: "original" | "thumbnail" = "original",
+): { url: string | null; accessError: string | null } {
+  try {
+    return {
+      url: signedWhatsAppMediaUrl(mediaId, true, variant, requestOrigin),
+      accessError: null,
+    };
+  } catch (error) {
+    if (!(error instanceof PublicMediaUrlError)) throw error;
+    return { url: null, accessError: error.reason };
+  }
+}
+
 export function signedProductMediaUrl(
   mediaId: string,
   variant: "original" | "thumbnail" | "instagram-jpeg",

@@ -10,6 +10,7 @@
  * digits before any comparison. This module stays pure — no database, no
  * network, no environment — so every ownership branch is testable.
  */
+import { normalizeArabicDigits } from "./arabic-digits.ts";
 
 export const ACTIVE_WHATSAPP_CONNECTION_STATUSES = [
   "connecting",
@@ -33,12 +34,6 @@ export const WHATSAPP_NUMBER_OWNED_BY_ANOTHER_WORKSPACE =
 export const WHATSAPP_NUMBER_OWNED_BY_ANOTHER_WORKSPACE_MESSAGE =
   "هذا الرقم مرتبط حاليًا بمساحة عمل أخرى ولا يمكن استخدامه هنا.";
 
-function toLatinDigits(value: string): string {
-  return value
-    .replace(/[٠-٩]/g, (digit) => String("٠١٢٣٤٥٦٧٨٩".indexOf(digit)))
-    .replace(/[۰-۹]/g, (digit) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(digit)));
-}
-
 /**
  * Returns the international digits only (no `+`), or null when the value is
  * not a number this deployment can safely compare. A leading `+` is optional
@@ -47,7 +42,7 @@ function toLatinDigits(value: string): string {
  */
 export function normalizeWhatsAppPhoneDigits(input: unknown): string | null {
   if (typeof input !== "string") return null;
-  const folded = toLatinDigits(input).trim().replace(/^00/, "+");
+  const folded = normalizeArabicDigits(input).trim().replace(/^00/, "+");
   const withoutFormatting = folded.replace(/[\s().-]/g, "");
   const match = /^\+?([1-9]\d{7,14})$/.exec(withoutFormatting);
   return match?.[1] ?? null;

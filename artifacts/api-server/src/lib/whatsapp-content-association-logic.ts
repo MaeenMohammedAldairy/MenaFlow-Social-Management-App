@@ -282,3 +282,14 @@ export function expandWhatsAppAlbumBundles(
   }
   return expanded;
 }
+
+/**
+ * True when an optional WhatsApp link-review table (candidates, sender
+ * registry, member overrides, or telemetry events) has not been migrated yet
+ * (`42P01`) or a unit test supplies a minimal query fake (`TypeError`).
+ */
+export function isOptionalWhatsAppTableUnavailable(error: unknown): boolean {
+  const code = (error as { code?: string; cause?: { code?: string } } | null)?.code ??
+    (error as { cause?: { code?: string } } | null)?.cause?.code;
+  return code === "42P01" || error instanceof TypeError;
+}

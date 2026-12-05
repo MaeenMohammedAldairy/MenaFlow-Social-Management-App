@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, ilike, inArray, lte, notInArray, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, ilike, inArray, notInArray, or, sql } from "drizzle-orm";
 import { readFile, stat } from "node:fs/promises";
 import { createReadStream } from "node:fs";
 import { Readable } from "node:stream";
@@ -23,7 +23,8 @@ import { requestOwnerId } from "../lib/owner-access";
 import { requireWorkspace, requestWorkspaceId } from "../lib/workspace-context";
 
 import {
-  PublicMediaUrlError,
+  hasReadyWhatsAppThumbnail,
+  resolveSignedWhatsAppMediaUrl,
   signedWhatsAppMediaUrl,
   verifySignedMediaRequest,
 } from "../lib/public-media-url";
@@ -35,26 +36,16 @@ import {
   resolveWhatsAppMediaStorageRoot,
   streamMediaObject,
 } from "../lib/whatsapp-media-storage";
-import {
-  findWhatsAppProductBundleSuggestions,
-  isAutoAcceptableProductBundleReason,
-  WHATSAPP_BUNDLE_REASON,
-  WHATSAPP_PRODUCT_BUNDLE_WINDOW_MS,
-  type WhatsAppSuggestionMessage,
-} from "../lib/whatsapp-association-suggestions";
-import { summarizeWhatsAppAssociationMediaRows } from "../lib/whatsapp-association-media-summary.ts";
-import {
-  expandWhatsAppSenderIds,
-  resolveWhatsAppSenderWithAliases,
-} from "../lib/whatsapp-message-sender.ts";
-import { getWhatsAppSenderAliasMap } from "../lib/whatsapp-sender-registry.ts";
-import { loadWhatsAppVisionReviewSuggestions } from "../lib/whatsapp-vision-review-suggestions.ts";
+import { WHATSAPP_BUNDLE_REASON } from "../lib/whatsapp-association-suggestions";
+import { getWhatsAppBundleMemberOverrides } from "../lib/whatsapp-bundle-member-overrides.ts";
+import { loadPendingWhatsAppLinkCandidatesForPage } from "../lib/whatsapp-link-review-queries.ts";
 import {
   getWhatsAppPageAssociations,
   whatsappAssociationPairKey,
   type WhatsAppContentAssociationDecision,
 } from "../lib/whatsapp-content-associations";
 import {
+  WHATSAPP_MEDIA_GROUP_SOURCES,
   isConfirmedWhatsAppMediaGroupSource,
   whatsappScopedAlbumKey,
 } from "../lib/whatsapp-album-relations";
@@ -90,38 +81,17 @@ type ServableWhatsAppMedia = {
   downloadStatus: string;
 };
 
-function buildMediaUrl(
-  mediaId: string,
-  requestOrigin?: string,
-  variant: "original" | "thumbnail" = "original",
-): {
-  url: string | null;
-  accessError: string | null;
-} {
-  try {
-    return {
-      url: signedWhatsAppMediaUrl(mediaId, true, variant, requestOrigin),
-      accessError: null,
-    };
-  } catch (error) {
-    if (!(error instanceof PublicMediaUrlError)) throw error;
-    return { url: null, accessError: error.reason };
-  }
-}
-
 function serializeWhatsAppMessageMedia(
   media: typeof menaWhatsAppMessageMedia.$inferSelect,
   requestOrigin?: string,
 ) {
   const publicUrl =
     media.downloadStatus === "stored"
-      ? buildMediaUrl(media.id, requestOrigin)
+      ? resolveSignedWhatsAppMediaUrl(media.id, requestOrigin)
       : { url: null, accessError: null };
   const thumbnailUrl =
-    media.downloadStatus === "stored" &&
-    media.thumbnailPath &&
-    !["failed", "unavailable"].includes(media.thumbnailPath)
-      ? buildMediaUrl(media.id, requestOrigin, "thumbnail")
+    media.downloadStatus === "stored" && hasReadyWhatsAppThumbnail(media.thumbnailPath)
+      ? resolveSignedWhatsAppMediaUrl(media.id, requestOrigin, "thumbnail")
       : publicUrl;
   return {
     id: media.id,
@@ -698,7 +668,7 @@ router.get(
             eq(menaWhatsAppMessages.instanceName, connection.instanceName),
             inArray(menaWhatsAppMessages.groupId, messageGroupIds),
             inArray(menaWhatsAppMessages.mediaGroupId, [...pageAlbumIds]),
-            inArray(menaWhatsAppMessages.mediaGroupSource, ["protocol_association", "provider_album_container"]),
+            inArray(menaWhatsAppMessages.mediaGroupSource, [...WHATSAPP_MEDIA_GROUP_SOURCES]),
           ))
         : [];
       const scopedAlbumMembers = pageAlbumMembers.filter((member) =>
@@ -797,10 +767,7 @@ router.get(
               eq(menaWhatsAppMessages.instanceName, connection.instanceName),
               inArray(menaWhatsAppMessages.groupId, messageGroupIds),
               inArray(menaWhatsAppMessages.mediaGroupId, bundleAlbumIds),
-              inArray(menaWhatsAppMessages.mediaGroupSource, [
-                "protocol_association",
-                "provider_album_container",
-              ]),
+              inArray(menaWhatsAppMessages.mediaGroupSource, [...WHATSAPP_MEDIA_GROUP_SOURCES]),
             ))
         : [];
       // A text-only page can discover an album only after loading its accepted
@@ -842,6 +809,21 @@ router.get(
         memberBundleIds.add(bundleId);
         bundleIdsByMediaMessageId.set(member.id, memberBundleIds);
       }
+      // Respect A7 per-photo bundle member overrides (`included = false`) so the
+      // message page shows the same membership as `resolveProductGroup`.
+      const bundleOverridesByBundleId = bundlesById.size > 0
+        ? await getWhatsAppBundleMemberOverrides(workspaceId, [...bundlesById.keys()])
+        : new Map<string, Map<string, boolean>>();
+      for (const [msgId, bundle] of [...bundlesByMessage.entries()]) {
+        if (bundleOverridesByBundleId.get(bundle.id)?.get(msgId) === false) {
+          bundlesByMessage.delete(msgId);
+          bundleIdsByMediaMessageId.get(msgId)?.delete(bundle.id);
+        }
+      }
+      for (const [msgId, bundleIds] of [...bundleIdsByMediaMessageId.entries()]) {
+        if (bundleIds.size === 0) bundleIdsByMediaMessageId.delete(msgId);
+      }
+
       const associatedMediaMessageIds = [...bundleIdsByMediaMessageId.keys()];
       const associatedMediaRows = associatedMediaMessageIds.length > 0
         ? await db
@@ -876,11 +858,14 @@ router.get(
       for (const message of rows) {
         const bundle = bundlesByMessage.get(message.id);
         if (bundle) {
-          const members = new Set(bundle.messageIds);
+          const overrides = bundleOverridesByBundleId.get(bundle.id);
+          const members = new Set(
+            bundle.messageIds.filter((id) => overrides?.get(id) !== false),
+          );
           for (const [id, attached] of bundlesByMessage) {
-            if (attached.id === bundle.id) members.add(id);
+            if (attached.id === bundle.id && overrides?.get(id) !== false) members.add(id);
           }
-          membersByMessage.set(message.id, [...members]);
+          membersByMessage.set(message.id, members.size > 0 ? [...members] : [message.id]);
           for (const albumKey of albumIdsByBundleId.get(bundle.id) ?? []) {
             if ((bundleIdsByAlbumId.get(albumKey)?.length ?? 0) > 1) ambiguousMessages.add(message.id);
           }
@@ -888,8 +873,29 @@ router.get(
           const key = whatsappScopedAlbumKey(message.groupId, message.mediaGroupId);
           const album = scopedAlbumMembers.filter((item) => item.groupId && item.mediaGroupId &&
             whatsappScopedAlbumKey(item.groupId, item.mediaGroupId) === key);
-          membersByMessage.set(message.id, album.map((item) => item.id));
-          if (album.some((item) => bundlesByMessage.has(item.id))) ambiguousMessages.add(message.id);
+          const siblingBundleIds = [...new Set(
+            album.flatMap((item) => {
+              const attached = bundlesByMessage.get(item.id);
+              return attached ? [attached.id] : [];
+            }),
+          )];
+          const detachedFromBundleId = siblingBundleIds.length === 1 &&
+            bundleOverridesByBundleId.get(siblingBundleIds[0])?.get(message.id) === false
+            ? siblingBundleIds[0]
+            : null;
+          if (detachedFromBundleId) {
+            const overrides = bundleOverridesByBundleId.get(detachedFromBundleId)!;
+            const detachedIds = album
+              .filter((item) => overrides.get(item.id) === false)
+              .map((item) => item.id);
+            membersByMessage.set(
+              message.id,
+              detachedIds.includes(message.id) ? detachedIds : [message.id],
+            );
+          } else {
+            membersByMessage.set(message.id, album.map((item) => item.id));
+            if (siblingBundleIds.length > 0) ambiguousMessages.add(message.id);
+          }
         } else {
           membersByMessage.set(message.id, [message.id]);
         }
@@ -1123,307 +1129,41 @@ router.get(
           serializeWhatsAppMessageMedia(media, requestOrigin),
         );
       }
-      const senderAliases = await getWhatsAppSenderAliasMap(workspaceId, connection.instanceName);
-      const associationContextConditions = messages.flatMap((message) => {
-        if (message.messageStatus !== "received") return [];
-        const timestamp = message.messageTimestamp
-          ? new Date(message.messageTimestamp)
-          : new Date(message.createdAt);
-        const groupId = groupIdByMessage.get(message.id);
-        if (!groupId || !Number.isFinite(timestamp.getTime())) return [];
-        const rangeStart = new Date(timestamp.getTime() - WHATSAPP_PRODUCT_BUNDLE_WINDOW_MS);
-        const rangeEnd = new Date(timestamp.getTime() + WHATSAPP_PRODUCT_BUNDLE_WINDOW_MS);
-        const senderSpellings = expandWhatsAppSenderIds(message.senderId, senderAliases);
-        const conditions = [
-          ...(senderSpellings.length > 0
-            ? [and(
-                eq(menaWhatsAppMessages.groupId, groupId),
-                inArray(menaWhatsAppMessages.senderId, senderSpellings),
-                gte(effectiveTimestamp, rangeStart),
-                lte(effectiveTimestamp, rangeEnd),
-              )]
-            : []),
-          ...(message.remoteMessageId
-            ? [eq(menaWhatsAppMessages.replyToRemoteId, message.remoteMessageId)]
-            : []),
-          ...(message.replyToRemoteId
-            ? [eq(menaWhatsAppMessages.remoteMessageId, message.replyToRemoteId)]
-            : []),
-        ];
-        return conditions.length > 0 ? [or(...conditions)] : [];
-      });
-      const associationContextRows = associationContextConditions.length > 0
-        ? await db
-            .select({
-              id: menaWhatsAppMessages.id,
-              workspaceId: menaWhatsAppMessages.workspaceId,
-              instanceName: menaWhatsAppMessages.instanceName,
-              groupId: menaWhatsAppMessages.groupId,
-              groupJid: menaWhatsAppMessages.groupJid,
-              remoteMessageId: menaWhatsAppMessages.remoteMessageId,
-              senderId: menaWhatsAppMessages.senderId,
-              textBody: menaWhatsAppMessages.textBody,
-              caption: menaWhatsAppMessages.caption,
-              mediaAvailable: menaWhatsAppMessages.mediaAvailable,
-              mediaGroupId: menaWhatsAppMessages.mediaGroupId,
-              mediaGroupSource: menaWhatsAppMessages.mediaGroupSource,
-              messageTimestamp: menaWhatsAppMessages.messageTimestamp,
-              createdAt: menaWhatsAppMessages.createdAt,
-              replyToRemoteId: menaWhatsAppMessages.replyToRemoteId,
-            })
-            .from(menaWhatsAppMessages)
-            .where(and(
-              eq(menaWhatsAppMessages.workspaceId, workspaceId),
-              eq(menaWhatsAppMessages.instanceName, connection.instanceName),
-              eq(menaWhatsAppMessages.messageStatus, "received"),
-              inArray(menaWhatsAppMessages.groupId, messageGroupIds),
-              or(...associationContextConditions),
-            ))
-        : [];
-      const pageMessageIdSet = new Set(messages.map((message) => message.id));
-      const externalContextRows = associationContextRows.filter(
-        (message) => !pageMessageIdSet.has(message.id),
-      );
-      for (const message of externalContextRows) {
-        if (message.groupId) groupIdByMessage.set(message.id, message.groupId);
-      }
-      const contextMediaRows = externalContextRows.length > 0
-        ? await db
-            .select({
-              messageId: menaWhatsAppMessageMedia.messageId,
-              downloadStatus: menaWhatsAppMessageMedia.downloadStatus,
-              failureReason: menaWhatsAppMessageMedia.failureReason,
-            })
-            .from(menaWhatsAppMessageMedia)
-            .where(and(
-              eq(menaWhatsAppMessageMedia.workspaceId, workspaceId),
-              eq(menaWhatsAppMessageMedia.instanceName, connection.instanceName),
-              inArray(menaWhatsAppMessageMedia.groupId, messageGroupIds),
-              inArray(
-                menaWhatsAppMessageMedia.messageId,
-                externalContextRows.map((message) => message.id),
-              ),
-            ))
-        : [];
-      const contextMediaByMessageId = new Map<string, typeof contextMediaRows>();
-      for (const media of contextMediaRows) {
-        const mediaForMessage = contextMediaByMessageId.get(media.messageId) ?? [];
-        mediaForMessage.push(media);
-        contextMediaByMessageId.set(media.messageId, mediaForMessage);
-      }
-      const suggestionMessagesByGroup = new Map<
-        string,
-        WhatsAppSuggestionMessage[]
-      >();
-      const appendSuggestionMessage = (
-        messageGroupId: string | undefined,
-        suggestionMessage: WhatsAppSuggestionMessage,
-      ) => {
-        if (!messageGroupId) return;
-        const groupMessages = suggestionMessagesByGroup.get(messageGroupId) ?? [];
-        groupMessages.push(suggestionMessage);
-        suggestionMessagesByGroup.set(messageGroupId, groupMessages);
-      };
-      for (const message of messages) {
-        const row = rows.find((item) => item.id === message.id)!;
-        // Deleted rows remain visible for history, but are not valid source or
-        // context messages and cannot accept a later association decision.
-        if (row.messageStatus !== "received") continue;
-        const mediaSummary = summarizeWhatsAppAssociationMediaRows(
-          mediaByMessage.get(message.id) ?? [],
-          message.messageTimestamp,
-        );
-        appendSuggestionMessage(groupIdByMessage.get(message.id), {
-          id: message.id,
-          remoteMessageId: message.remoteMessageId,
-          senderId: resolveWhatsAppSenderWithAliases(message.senderId, senderAliases),
-          textBody: message.textBody,
-          caption: message.caption,
-          mediaAvailable: message.mediaAvailable,
-          mediaGroupId: message.mediaGroupId,
-          mediaGroupSource: message.mediaGroupSource,
-          messageTimestamp: message.messageTimestamp,
-          createdAt: message.createdAt,
-          replyToRemoteId: message.replyToRemoteId,
-          mediaCount: mediaSummary.mediaCount,
-          storedMediaCount: mediaSummary.storedMediaCount,
-          pendingMediaCount: mediaSummary.pendingMediaCount,
-          failedMediaCount: mediaSummary.failedMediaCount,
-          expiredMediaCount: mediaSummary.expiredMediaCount,
-          workspaceId: row.workspaceId,
-          instanceName: row.instanceName,
-          groupId: row.groupId,
-          groupJid: row.groupJid,
-        });
-      }
-      for (const message of externalContextRows) {
-        const mediaSummary = summarizeWhatsAppAssociationMediaRows(
-          contextMediaByMessageId.get(message.id) ?? [],
-          message.messageTimestamp,
-        );
-        appendSuggestionMessage(message.groupId ?? undefined, {
-          id: message.id,
-          remoteMessageId: message.remoteMessageId,
-          senderId: resolveWhatsAppSenderWithAliases(message.senderId, senderAliases),
-          textBody: message.textBody,
-          caption: message.caption,
-          mediaAvailable: message.mediaAvailable,
-          mediaGroupId: message.mediaGroupId,
-          mediaGroupSource: message.mediaGroupSource,
-          messageTimestamp: message.messageTimestamp?.toISOString() ?? null,
-          createdAt: message.createdAt.toISOString(),
-          replyToRemoteId: message.replyToRemoteId,
-          mediaCount: mediaSummary.mediaCount,
-          storedMediaCount: mediaSummary.storedMediaCount,
-          pendingMediaCount: mediaSummary.pendingMediaCount,
-          failedMediaCount: mediaSummary.failedMediaCount,
-          expiredMediaCount: mediaSummary.expiredMediaCount,
-          workspaceId: message.workspaceId,
-          instanceName: message.instanceName,
-          groupId: message.groupId,
-          groupJid: message.groupJid,
-        });
-      }
-      const suggestionsByMessage = new Map<
-        string,
-        Array<(typeof messages)[number]["associationSuggestions"][number]>
-      >();
-      for (const [suggestionGroupId, groupMessages] of suggestionMessagesByGroup.entries()) {
-        for (const [messageId, suggestions] of
-          findWhatsAppProductBundleSuggestions(groupMessages)) {
-          const current = suggestionsByMessage.get(messageId) ?? [];
-          current.push(...suggestions.map((suggestion) => ({
-            ...suggestion,
-            decision: null,
-          })));
-          suggestionsByMessage.set(messageId, current);
-        }
-        // Vision `review` matches are recomputed from stored fingerprints
-        // (read-only, no model call) and override a weaker suggestion for the
-        // same candidate. Preserve established auto-acceptable evidence: a
-        // review score must never downgrade an explicit reply or a guarded
-        // single-product album match.
-        const groupEdges = (associations.associationRowsByGroup.get(suggestionGroupId) ?? [])
-          .map((row) => ({
-            leftMessageId: row.leftMessageId,
-            rightMessageId: row.rightMessageId,
-            decision: row.decision,
-          }));
-        const existingGroupMessageIds = new Set(
-          groupMessages.map((message) => message.id),
-        );
-        const groupTimestamps = groupMessages
-          .map((message) =>
-            Date.parse(message.messageTimestamp ?? message.createdAt),
-          )
-          .filter((value) => Number.isFinite(value));
-        const visionWindowStart = groupTimestamps.length > 0
-          ? new Date(Math.min(...groupTimestamps) - 24 * 60 * 60_000)
-          : null;
-        const visionWindowEnd = groupTimestamps.length > 0
-          ? new Date(Math.max(...groupTimestamps) + 24 * 60 * 60_000)
-          : null;
-        const hasGroupImages = groupMessages.some(
-          (message) => (message.storedMediaCount ?? 0) > 0,
-        );
-        const extraVisionTextRows =
-          hasGroupImages && visionWindowStart && visionWindowEnd
-            ? await db
-                .select({
-                  id: menaWhatsAppMessages.id,
-                  workspaceId: menaWhatsAppMessages.workspaceId,
-                  instanceName: menaWhatsAppMessages.instanceName,
-                  groupId: menaWhatsAppMessages.groupId,
-                  groupJid: menaWhatsAppMessages.groupJid,
-                  remoteMessageId: menaWhatsAppMessages.remoteMessageId,
-                  senderId: menaWhatsAppMessages.senderId,
-                  textBody: menaWhatsAppMessages.textBody,
-                  caption: menaWhatsAppMessages.caption,
-                  mediaAvailable: menaWhatsAppMessages.mediaAvailable,
-                  mediaGroupId: menaWhatsAppMessages.mediaGroupId,
-                  mediaGroupSource: menaWhatsAppMessages.mediaGroupSource,
-                  messageTimestamp: menaWhatsAppMessages.messageTimestamp,
-                  createdAt: menaWhatsAppMessages.createdAt,
-                  replyToRemoteId: menaWhatsAppMessages.replyToRemoteId,
-                })
-                .from(menaWhatsAppMessages)
-                .where(and(
-                  eq(menaWhatsAppMessages.workspaceId, workspaceId),
-                  eq(menaWhatsAppMessages.instanceName, connection.instanceName),
-                  eq(menaWhatsAppMessages.groupId, suggestionGroupId),
-                  eq(menaWhatsAppMessages.messageStatus, "received"),
-                  eq(menaWhatsAppMessages.mediaAvailable, false),
-                  gte(effectiveTimestamp, visionWindowStart),
-                  lte(effectiveTimestamp, visionWindowEnd),
-                ))
-                .orderBy(desc(effectiveTimestamp), desc(menaWhatsAppMessages.id))
-                .limit(240)
-            : [];
-        const extraVisionTexts: WhatsAppSuggestionMessage[] = extraVisionTextRows
-          .filter((row) =>
-            !existingGroupMessageIds.has(row.id) &&
-            Boolean(row.textBody?.trim() || row.caption?.trim()),
-          )
-          .map((row) => ({
-            id: row.id,
-            remoteMessageId: row.remoteMessageId,
-            senderId: resolveWhatsAppSenderWithAliases(row.senderId, senderAliases),
-            textBody: row.textBody,
-            caption: row.caption,
-            mediaAvailable: row.mediaAvailable,
-            mediaGroupId: row.mediaGroupId,
-            mediaGroupSource: row.mediaGroupSource,
-            messageTimestamp: row.messageTimestamp?.toISOString() ?? null,
-            createdAt: row.createdAt.toISOString(),
-            replyToRemoteId: row.replyToRemoteId,
-            mediaCount: 0,
-            storedMediaCount: 0,
-            pendingMediaCount: 0,
-            failedMediaCount: 0,
-            expiredMediaCount: 0,
-            workspaceId: row.workspaceId,
-            instanceName: row.instanceName,
-            groupId: row.groupId,
-            groupJid: row.groupJid,
-          }));
-        const visionSuggestions = await loadWhatsAppVisionReviewSuggestions(
-          { workspaceId, instanceName: connection.instanceName, groupId: suggestionGroupId },
-          [...groupMessages, ...extraVisionTexts],
-          groupEdges,
-        );
-        for (const visionSuggestion of visionSuggestions) {
-          const current = suggestionsByMessage.get(visionSuggestion.sourceMessageId) ?? [];
-          const existing = current.find((suggestion) =>
-            suggestion.candidateGroupKey === visionSuggestion.candidateGroupKey,
-          );
-          if (existing && isAutoAcceptableProductBundleReason(existing.reason)) continue;
-          suggestionsByMessage.set(visionSuggestion.sourceMessageId, [
-            ...current.filter((suggestion) =>
-              suggestion.candidateGroupKey !== visionSuggestion.candidateGroupKey,
+      // Read persisted pending link candidates generated by the background worker
+      // (`mena_whatsapp_link_candidates`) — single source of truth shared with
+      // `GET /social/whatsapp/link-reviews`. Never recompute heuristics or vision
+      // matching during GET, and hide suggestions when `linkAutomation === "manual"`.
+      const linkAutomation =
+        (selection as { linkAutomation?: string | null }).linkAutomation ?? "auto";
+      if (linkAutomation !== "manual") {
+        const receivedPageMessages = messages.filter((message) => message.messageStatus === "received");
+        const visibleAlbumIds = [
+          ...new Set(
+            receivedPageMessages.flatMap((message) =>
+              message.mediaGroupId && isConfirmedWhatsAppMediaGroupSource(message.mediaGroupSource)
+                ? [message.mediaGroupId]
+                : [],
             ),
-            { ...visionSuggestion, decision: null },
-          ]);
-        }
-      }
-      const messagesById = new Map(messages.map((message) => [message.id, message]));
-      for (const [messageId, suggestions] of suggestionsByMessage) {
-        for (const suggestion of suggestions) {
-          if (suggestion.sourceMessageId === suggestion.candidateMessageId) continue;
+          ),
+        ];
+        const persistedSuggestions = await loadPendingWhatsAppLinkCandidatesForPage({
+          workspaceId,
+          instanceName: connection.instanceName,
+          groupIds: messageGroupIds,
+          messageIds: receivedPageMessages.map((message) => message.id),
+          confirmedAlbumIds: visibleAlbumIds,
+        });
+        const messagesById = new Map(messages.map((message) => [message.id, message]));
+        for (const suggestion of persistedSuggestions) {
           const sourceBundle = bundlesByMessage.get(suggestion.sourceMessageId);
           const candidateBundle = bundlesByMessage.get(suggestion.candidateMessageId);
           if (sourceBundle && candidateBundle && sourceBundle.id === candidateBundle.id) {
-            // Both messages already render in the same accepted content card;
-            // asking the merchant to link that card to itself is redundant.
             continue;
           }
-          // Confirmed album siblings already render together in one card; do
-          // not expose an interactive "link" review button between two photos
-          // inside the same album.
-          if (suggestion.reason === WHATSAPP_BUNDLE_REASON.album) continue;
           const currentCandidateAlbumMessage = suggestion.candidateMediaGroupId
-            ? messages.find((message) =>
+            ? receivedPageMessages.find((message) =>
                 message.mediaGroupId === suggestion.candidateMediaGroupId &&
-                groupIdByMessage.get(message.id) === groupIdByMessage.get(messageId) &&
+                groupIdByMessage.get(message.id) === suggestion.groupId &&
                 isConfirmedWhatsAppMediaGroupSource(message.mediaGroupSource),
               )
             : undefined;
@@ -1431,31 +1171,35 @@ router.get(
             (currentCandidateAlbumMessage
               ? bundlesByMessage.get(currentCandidateAlbumMessage.id)
               : undefined);
-          const isExplicitReplySuggestion =
-            suggestion.reason === WHATSAPP_BUNDLE_REASON.reply;
           if (
-            !isExplicitReplySuggestion &&
+            suggestion.reason !== WHATSAPP_BUNDLE_REASON.reply &&
             resolvedCandidateBundle &&
             resolvedCandidateBundle.id !== sourceBundle?.id &&
             bundleIdsWithText.has(resolvedCandidateBundle.id)
           ) {
-            // Candidate media already belongs to an accepted bundle that has its
-            // own product text; do not suggest merging a second offer onto it.
             continue;
           }
-          const message = messagesById.get(messageId) ??
+          const decisions = decisionsByGroup.get(suggestion.groupId) ?? new Map();
+          const decision = decisions.get(whatsappAssociationPairKey(
+            suggestion.sourceMessageId,
+            suggestion.candidateMessageId,
+          )) ?? null;
+          if (decision !== null) continue;
+          const message =
+            messagesById.get(suggestion.sourceMessageId) ??
             messagesById.get(suggestion.candidateMessageId) ??
             currentCandidateAlbumMessage;
-          if (!message) continue;
-          const messageGroupId = groupIdByMessage.get(message.id);
-          if (!messageGroupId) continue;
-          const decisions = decisionsByGroup.get(messageGroupId) ?? new Map();
+          if (!message || message.messageStatus !== "received") continue;
           message.associationSuggestions.push({
-            ...suggestion,
-            decision: decisions.get(whatsappAssociationPairKey(
-              suggestion.sourceMessageId,
-              suggestion.candidateMessageId,
-            )) ?? null,
+            sourceMessageId: suggestion.sourceMessageId,
+            candidateMessageId: suggestion.candidateMessageId,
+            candidateGroupKey: suggestion.candidateGroupKey,
+            sourceText: suggestion.sourceText,
+            candidateMediaGroupId: suggestion.candidateMediaGroupId,
+            candidateText: suggestion.candidateText,
+            candidateMediaCount: suggestion.candidateMediaCount,
+            reason: suggestion.reason,
+            decision: null,
           });
         }
       }

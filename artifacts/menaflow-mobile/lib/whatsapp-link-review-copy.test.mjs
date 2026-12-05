@@ -75,3 +75,24 @@ test("Finding 14: relative media fallback resolves to absolute URL for expo-imag
     "https://cdn.example.com/api/social/whatsapp/public-media/m1?expires=1",
   );
 });
+
+test("describeLinkRuleAr translates all 11 server WHATSAPP_BUNDLE_REASON codes without falling back", () => {
+  const fallback = "اقتراح ربط يحتاج مراجعة";
+  const serverReasons = [
+    "WHATSAPP_REPLY_REFERENCE",
+    "WHATSAPP_REPLY_REFERENCE_REQUIRES_REVIEW",
+    "WHATSAPP_UNAMBIGUOUS_PRODUCT_ALBUM",
+    "WHATSAPP_ALBUM_REFERENCE",
+    "WHATSAPP_PRODUCT_NAME_REFERENCE",
+    "WHATSAPP_PRODUCT_CONTINUATION",
+    "WHATSAPP_MEDIA_FOLLOWS_PRODUCT_ANCHOR",
+    "WHATSAPP_PRODUCT_NAME_REQUIRES_REVIEW",
+    "WHATSAPP_MEDIA_SEQUENCE_REQUIRES_REVIEW",
+    "SAME_GROUP_SENDER_AND_TIME_ONLY_REQUIRES_REVIEW",
+    "WHATSAPP_VISION_MATCH_REQUIRES_REVIEW",
+  ];
+  for (const reason of serverReasons) {
+    const label = describeLinkRuleAr(null, reason);
+    assert.notEqual(label, fallback, `drifted or missing label for ${reason}`);
+  }
+});

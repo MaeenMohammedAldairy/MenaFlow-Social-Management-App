@@ -965,3 +965,39 @@ test("deduplicates repeated external source suggestions when multiple photos ins
   assert.equal(grouped[0].associationSuggestions[0].previewSide, "source");
 });
 
+test("collapses mirrored undirected suggestions across two visible message cards into one", () => {
+  const grouped = groupWhatsAppMessages([
+    message({
+      id: "offer",
+      textBody: "سماعة بلوتوث",
+      associationSuggestions: [{
+        sourceMessageId: "offer",
+        candidateMessageId: "photo",
+        candidateGroupKey: "message:photo",
+        sourceText: "سماعة بلوتوث",
+        candidateText: null,
+        candidateMediaCount: 1,
+        reason: "WHATSAPP_MEDIA_FOLLOWS_PRODUCT_ANCHOR",
+      }],
+    }),
+    message({
+      id: "photo",
+      mediaAvailable: true,
+      associationSuggestions: [{
+        sourceMessageId: "photo",
+        candidateMessageId: "offer",
+        candidateGroupKey: "message:offer",
+        sourceText: null,
+        candidateText: "سماعة بلوتوث",
+        candidateMediaCount: 0,
+        reason: "SAME_GROUP_SENDER_AND_TIME_ONLY_REQUIRES_REVIEW",
+      }],
+    }),
+  ]);
+  const totalSuggestions = grouped.reduce(
+    (sum, item) => sum + item.associationSuggestions.length,
+    0,
+  );
+  assert.equal(totalSuggestions, 1);
+});
+

@@ -25,12 +25,12 @@ import {
 } from "@/lib/whatsapp-media-failure-copy";
 import {
   canConvertWhatsAppMessageGroup,
-  describeAssociationReasonAr,
   isShortTextInquiry,
   translateLinkedPostStatusAr,
   whatsAppGroupConversionBlocker,
   type DisplayedWhatsAppMessageGroup,
 } from "@/lib/source-message-groups";
+import { describeLinkRuleAr } from "@/lib/whatsapp-link-review-copy";
 
 export type LightboxMediaItem = {
   id: string;
@@ -53,15 +53,8 @@ type Props = {
   onAddToProductReview: (messageId: string) => void;
   onOpenLinkedProducts?: (messageId: string) => void;
   associationDecisionPending: string | null;
-  onAssociationDecision: (
-    sourceMessageId: string,
-    candidateMessageId: string,
-    decision: "accepted" | "rejected",
-  ) => void;
+  onOpenLinkReviews?: () => void;
   onUndoAssociation: (firstMessageId: string, secondMessageId: string) => void;
-  canLoadMorePreviews?: boolean;
-  loadingMorePreviews?: boolean;
-  onLoadMorePreviews?: () => void;
 };
 
 function describeAssociationEndpoint(
@@ -91,23 +84,19 @@ export function WhatsAppMessageGroupCard({
   onAddToProductReview,
   onOpenLinkedProducts,
   associationDecisionPending,
-  onAssociationDecision,
+  onOpenLinkReviews,
   onUndoAssociation,
-  canLoadMorePreviews = false,
-  loadingMorePreviews = false,
-  onLoadMorePreviews,
 }: Props) {
   const colors = useColors();
   const [textExpanded, setTextExpanded] = useState(false);
   const [savedAssociationsExpanded, setSavedAssociationsExpanded] = useState(false);
-  const [suggestionsExpanded, setSuggestionsExpanded] = useState(false);
   const showSavedAssociationItems =
     group.acceptedContentAssociations.length <= 1 || savedAssociationsExpanded;
-  const visibleSuggestions = suggestionsExpanded
-    ? group.associationSuggestions
-    : group.associationSuggestions.slice(0, 2);
-  const hiddenSuggestionCount =
-    group.associationSuggestions.length - visibleSuggestions.length;
+  const pendingSuggestionCount = group.associationSuggestions.length;
+  const firstSuggestionRule =
+    pendingSuggestionCount > 0
+      ? describeLinkRuleAr(null, group.associationSuggestions[0]?.reason)
+      : null;
   const [inquiryExpanded, setInquiryExpanded] = useState(false);
   const [brokenImageIds, setBrokenImageIds] = useState<Record<string, boolean>>(
     {},
@@ -817,317 +806,57 @@ export function WhatsAppMessageGroupCard({
         </Text>
       ) : null}
 
-      {/* Layer 4A: Association Suggestion Sub-card */}
-      {group.associationSuggestions.length > 0 ? (
-        <View
-          style={[
+      {/* Layer 4A: Compact handoff into the unified Link Review modal */}
+      {!selectionMode && pendingSuggestionCount > 0 && onOpenLinkReviews ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="فتح مراجعة الربط لهذه المجموعة"
+          onPress={onOpenLinkReviews}
+          style={({ pressed }) => [
             styles.associationCard,
+            styles.associationHandoffRow,
             {
               backgroundColor: colors.warningSoft,
               borderColor: colors.warning,
+              opacity: pressed ? 0.84 : 1,
             },
           ]}
         >
-          <View style={styles.associationHeader}>
+          <View style={styles.associationHandoffStart}>
             <Icon name="link-2" size={15} color={colors.warning} />
-            <Text style={[styles.associationTitle, { color: colors.foreground }]}>
-              هل ترتبط هذه الرسالة برسالة مجاورة؟
-            </Text>
-          </View>
-
-          {visibleSuggestions.map((suggestion) => {
-            const actionKey = `${suggestion.sourceMessageId}:${suggestion.candidateMessageId}`;
-            const pending = associationDecisionPending === actionKey;
-            const previewMediaStatus = suggestion.previewMedia.reduce(
-              (counts, { item, message }) => {
-                if (item.downloadStatus === "pending") counts.pending += 1;
-                if (item.downloadStatus === "failed") {
-                  if (isExpiredWhatsAppMediaFailure({
-                    failureReason: item.failureReason ?? message.mediaDownloadError,
-                    messageTimestamp: message.messageTimestamp,
-                  })) {
-                    counts.expired += 1;
-                  } else {
-                    counts.failed += 1;
-                  }
-                }
-                return counts;
-              },
-              { pending: 0, expired: 0, failed: 0 },
-            );
-            const previewMediaStatusCopy = [
-              previewMediaStatus.expired > 0
-                ? `منتهية: ${formatArabicNumber(previewMediaStatus.expired)}`
-                : null,
-              previewMediaStatus.pending > 0
-                ? `قيد التنزيل: ${formatArabicNumber(previewMediaStatus.pending)}`
-                : null,
-              previewMediaStatus.failed > 0
-                ? `تعذّر تحميلها: ${formatArabicNumber(previewMediaStatus.failed)}`
-                : null,
-            ].filter(Boolean).join(" · ");
-
-            return (
-              <View
-                key={`${suggestion.sourceMessageId}:${suggestion.candidateGroupKey}`}
-                style={styles.suggestionItem}
+            <View style={styles.associationHandoffCopy}>
+              <Text
+                style={[styles.associationTitle, { color: colors.foreground }]}
+                numberOfLines={1}
               >
+                {pendingSuggestionCount === 1
+                  ? "اقتراح ربط بانتظار المراجعة"
+                  : pendingSuggestionCount === 2
+                    ? "اقتراحا ربط بانتظار المراجعة"
+                    : `${formatArabicNumber(pendingSuggestionCount)} اقتراحات ربط بانتظار المراجعة`}
+              </Text>
+              {firstSuggestionRule ? (
                 <Text
                   style={[
-                    styles.associationDesc,
+                    styles.associationSubtitle,
                     { color: colors.mutedForeground },
                   ]}
+                  numberOfLines={1}
                 >
-                  {describeAssociationReasonAr(suggestion.reason)}
+                  {firstSuggestionRule}
                 </Text>
-
-                <Text
-                  style={[
-                    styles.associationDesc,
-                    { color: colors.foreground, fontWeight: "700" },
-                  ]}
-                >
-                  {suggestion.previewSide === "source"
-                    ? "الرسالة الأخرى المرشحة:"
-                    : "الرسالة المرشحة:"}
-                </Text>
-                {suggestion.previewMedia.length > 0 ? (
-                  <View style={styles.candidateStrip}>
-                    {suggestion.previewMedia.slice(0, 4).map(({ item }) =>
-                      item.downloadStatus === "stored" &&
-                      item.mediaType === "image" &&
-                      item.url ? (
-                        <Pressable
-                          key={item.id}
-                          accessibilityRole="button"
-                          accessibilityLabel="معاينة الصورة المقترحة"
-                          onPress={() => item.url && onPreview(item.url)}
-                        >
-                          <Image
-                            source={{
-                              uri: mediaUrlForApp(
-                                item.thumbnailUrl || item.url,
-                              ),
-                            }}
-                            style={styles.candidateThumb}
-                            contentFit="cover"
-                            cachePolicy="memory-disk"
-                            transition={140}
-                          />
-                        </Pressable>
-                      ) : (
-                        <View
-                          key={item.id}
-                          style={[
-                            styles.candidateThumbPlaceholder,
-                            { backgroundColor: colors.card },
-                          ]}
-                        >
-                          <Icon
-                            name={
-                              item.mediaType === "video"
-                                ? "play"
-                                : "file-text"
-                            }
-                            size={16}
-                            color={colors.primary}
-                          />
-                        </View>
-                      ),
-                    )}
-                    {suggestion.previewMedia.length > 4 ? (
-                      <View
-                        style={[
-                          styles.candidateThumbPlaceholder,
-                          { backgroundColor: colors.card },
-                        ]}
-                      >
-                        <Text
-                          style={[
-                            styles.associationDesc,
-                            { color: colors.primary, fontWeight: "700" },
-                          ]}
-                        >
-                          +{formatArabicNumber(suggestion.previewMedia.length - 4)}
-                        </Text>
-                      </View>
-                    ) : null}
-                  </View>
-                ) : suggestion.previewText ? (
-                  <Text
-                    numberOfLines={2}
-                    style={[
-                      styles.candidateQuote,
-                      {
-                        backgroundColor: colors.card,
-                        color: colors.foreground,
-                      },
-                    ]}
-                  >
-                    «{suggestion.previewText}»
-                  </Text>
-                ) : (
-                  <Text
-                    style={[
-                      styles.associationDesc,
-                      { color: colors.mutedForeground },
-                    ]}
-                  >
-                    محتوى الرسالة الأخرى غير ظاهر في هذه الصفحة.
-                  </Text>
-                )}
-                {previewMediaStatusCopy ? (
-                  <Text
-                    style={[
-                      styles.associationDesc,
-                      { color: colors.mutedForeground },
-                    ]}
-                  >
-                    حالة وسائط المعاينة: {previewMediaStatusCopy}
-                  </Text>
-                ) : null}
-                {suggestion.previewSide === "candidate" &&
-                suggestion.previewMedia.length === 0 &&
-                suggestion.candidateMediaCount > 0 ? (
-                  <View style={{ gap: 6 }}>
-                    <Text
-                      style={[
-                        styles.associationDesc,
-                        { color: colors.mutedForeground },
-                      ]}
-                    >
-                      يتوفر {formatArabicNumber(suggestion.candidateMediaCount)} وسيط مخزّن، لكن معاينته خارج الصفحة الحالية.
-                    </Text>
-                    {canLoadMorePreviews && onLoadMorePreviews ? (
-                      <Pressable
-                        accessibilityRole="button"
-                        disabled={loadingMorePreviews}
-                        onPress={onLoadMorePreviews}
-                        style={({ pressed }) => [
-                          styles.assocSecondaryBtn,
-                          {
-                            alignSelf: "flex-end",
-                            borderColor: colors.border,
-                            opacity: loadingMorePreviews ? 0.55 : pressed ? 0.85 : 1,
-                          },
-                        ]}
-                      >
-                        <Text
-                          style={[
-                            styles.assocSecondaryLabel,
-                            { color: colors.primary },
-                          ]}
-                        >
-                          {loadingMorePreviews
-                            ? "جارٍ تحميل المعاينة…"
-                            : "تحميل الصفحة التالية لعرض المعاينة"}
-                        </Text>
-                      </Pressable>
-                    ) : null}
-                  </View>
-                ) : null}
-
-                <View style={styles.associationActions}>
-                  <Pressable
-                    accessibilityRole="button"
-                    disabled={Boolean(associationDecisionPending)}
-                    onPress={() =>
-                      onAssociationDecision(
-                        suggestion.sourceMessageId,
-                        suggestion.candidateMessageId,
-                        "accepted",
-                      )
-                    }
-                    style={({ pressed }) => [
-                      styles.assocPrimaryBtn,
-                      {
-                        backgroundColor: colors.primary,
-                        opacity: associationDecisionPending
-                          ? 0.55
-                          : pressed
-                            ? 0.85
-                            : 1,
-                      },
-                    ]}
-                  >
-                    {pending ? (
-                      <ActivityIndicator
-                        size="small"
-                        color={colors.primaryForeground}
-                      />
-                    ) : (
-                      <Text
-                        style={[
-                          styles.assocPrimaryLabel,
-                          { color: colors.primaryForeground },
-                        ]}
-                      >
-                        نعم، اربطهما
-                      </Text>
-                    )}
-                  </Pressable>
-                  <Pressable
-                    accessibilityRole="button"
-                    disabled={Boolean(associationDecisionPending)}
-                    onPress={() =>
-                      onAssociationDecision(
-                        suggestion.sourceMessageId,
-                        suggestion.candidateMessageId,
-                        "rejected",
-                      )
-                    }
-                    style={({ pressed }) => [
-                      styles.assocSecondaryBtn,
-                      {
-                        backgroundColor: colors.card,
-                        borderColor: colors.controlBorder,
-                        opacity: associationDecisionPending
-                          ? 0.55
-                          : pressed
-                            ? 0.85
-                            : 1,
-                      },
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.assocSecondaryLabel,
-                        { color: colors.foreground },
-                      ]}
-                    >
-                      لا، منفصلتان
-                    </Text>
-                  </Pressable>
-                </View>
-              </View>
-            );
-          })}
-          {group.associationSuggestions.length > 2 ? (
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => setSuggestionsExpanded((current) => !current)}
-              style={({ pressed }) => [
-                styles.assocSecondaryBtn,
-                {
-                  alignSelf: "flex-end",
-                  borderColor: colors.border,
-                  opacity: pressed ? 0.85 : 1,
-                },
-              ]}
+              ) : null}
+            </View>
+          </View>
+          <View style={styles.associationHandoffEnd}>
+            <Text
+              style={[styles.associationHandoffLink, { color: colors.primary }]}
             >
-              <Text
-                style={[
-                  styles.assocSecondaryLabel,
-                  { color: colors.primary },
-                ]}
-              >
-                {suggestionsExpanded
-                  ? "إخفاء الاقتراحات الإضافية"
-                  : `عرض ${formatArabicNumber(hiddenSuggestionCount)} اقتراحات ربط إضافية`}
-              </Text>
-            </Pressable>
-          ) : null}
-        </View>
+              مراجعة الربط
+            </Text>
+            <Icon name="chevron-left" size={14} color={colors.primary} />
+          </View>
+        </Pressable>
       ) : null}
 
       {!selectionMode && group.acceptedContentAssociations.length > 0 ? (
@@ -1155,7 +884,7 @@ export function WhatsAppMessageGroupCard({
               </Text>
             </View>
             {group.acceptedContentAssociations.length > 1 ? (
-              <Text style={[styles.assocSecondaryLabel, { color: colors.primary }]}>
+              <Text style={[styles.associationHandoffLink, { color: colors.primary }]}>
                 {showSavedAssociationItems ? "إخفاء" : "عرض"}
               </Text>
             ) : null}
@@ -1706,66 +1435,39 @@ const styles = StyleSheet.create({
     textAlign: "right",
     flex: 1,
   },
-  suggestionItem: {
-    gap: 8,
-  },
-  associationDesc: {
-    fontSize: 12,
-    lineHeight: 18,
-    textAlign: "right",
-  },
-  candidateStrip: {
+  associationHandoffRow: {
     flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 6,
-  },
-  candidateThumb: {
-    width: 60,
-    height: 60,
-    borderRadius: 9,
-  },
-  candidateThumbPlaceholder: {
-    width: 60,
-    height: 60,
-    borderRadius: 9,
     alignItems: "center",
-    justifyContent: "center",
+    justifyContent: "space-between",
+    gap: 10,
+    minHeight: 46,
   },
-  candidateQuote: {
-    fontSize: 12,
-    lineHeight: 18,
-    borderRadius: 9,
-    padding: 8,
-    textAlign: "right",
-  },
-  associationActions: {
+  associationHandoffStart: {
     flexDirection: "row",
+    alignItems: "center",
     gap: 8,
-  },
-  assocPrimaryBtn: {
     flex: 1,
-    minHeight: 40,
-    borderRadius: 10,
-    alignItems: "center",
-    justifyContent: "center",
-    paddingHorizontal: 10,
+    minWidth: 0,
   },
-  assocPrimaryLabel: {
-    fontSize: 12.5,
+  associationHandoffCopy: {
+    flex: 1,
+    minWidth: 0,
+    gap: 1,
+  },
+  associationSubtitle: {
+    fontSize: 11.5,
+    lineHeight: 16,
+    textAlign: "right",
+  },
+  associationHandoffEnd: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 3,
+    flexShrink: 0,
+  },
+  associationHandoffLink: {
+    fontSize: 12,
     fontWeight: "800",
-  },
-  assocSecondaryBtn: {
-    flex: 1,
-    minHeight: 40,
-    borderRadius: 10,
-    borderWidth: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    paddingHorizontal: 10,
-  },
-  assocSecondaryLabel: {
-    fontSize: 12.5,
-    fontWeight: "700",
   },
   hintText: {
     fontSize: 12,

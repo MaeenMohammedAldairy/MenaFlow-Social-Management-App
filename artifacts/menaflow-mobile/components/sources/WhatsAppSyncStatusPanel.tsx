@@ -568,7 +568,7 @@ export function WhatsAppSyncStatusPanel({
                         >
                           {groupName}
                         </Text>
-                        {group.linkAutomation && group.linkAutomation !== "auto" ? (
+                        {isRunning && group.linkAutomation && group.linkAutomation !== "auto" ? (
                           <StatusPill
                             label={linkAutomationLabelAr(group.linkAutomation)}
                             tone="blue"
