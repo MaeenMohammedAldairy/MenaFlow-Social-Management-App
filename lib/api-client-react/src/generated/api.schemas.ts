@@ -603,9 +603,9 @@ export interface WhatsAppMessage {
   /** @nullable */
   contentBundleId?: string | null;
   /**
-   * Accepted bundle id this message was explicitly detached from via per-photo override.
-   * @nullable
-   */
+     * Accepted bundle id this message was explicitly detached from via per-photo override, enabling in-place re-inclusion.
+     * @nullable
+     */
   detachedFromBundleId?: string | null;
   /** Membership coverage of the latest successful analysis; unknown for legacy snapshots or conflicting albums. */
   extractionCoverage?: WhatsAppMessageExtractionCoverage;
