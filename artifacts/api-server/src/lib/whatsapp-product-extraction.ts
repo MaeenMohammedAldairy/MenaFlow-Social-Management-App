@@ -126,6 +126,7 @@ import {
 } from "./product-vision-extraction.ts";
 import { readMediaObject } from "./whatsapp-media-storage.ts";
 import { logger } from "./logger.ts";
+import { isMissingSchemaError } from "./schema-readiness.ts";
 import { resolveWhatsAppSourceMediaIds } from "./product-source-media.ts";
 import { whatsappProductJobClaimCondition } from "./whatsapp-product-job-claim.ts";
 import { GROUP_REOPEN_MEMBER_LIMIT } from "./whatsapp-product-group-reopen.ts";
@@ -2223,6 +2224,10 @@ export async function autoQueueWhatsAppProductExtractions(): Promise<number> {
         if (result.quotaPaused) quotaPaused += 1;
         queued += result.queued;
       } catch (error) {
+        // A missing column/table affects every workspace identically: abort the
+        // fan-out so the shared schema gate pauses all queues with one log
+        // instead of emitting one stack trace per workspace every tick.
+        if (isMissingSchemaError(error)) throw error;
         errored += 1;
         logger.warn(
           { workspaceId, error },

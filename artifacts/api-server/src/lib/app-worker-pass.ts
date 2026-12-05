@@ -40,6 +40,8 @@ export type WorkerPassResult = {
   /** Workers the budget ran out before reaching, in registration order. */
   deferred: string[];
   failed: Array<{ name: string; error: string }>;
+  /** Present when pending DB migrations paused the whole pass. */
+  schemaBehind?: string[];
   /** Passes taken, so a caller can tell an empty tick from a full one. */
   processed: number;
   durationMs: number;

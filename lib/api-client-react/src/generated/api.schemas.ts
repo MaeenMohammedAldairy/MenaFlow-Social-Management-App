@@ -976,14 +976,26 @@ export interface ReadinessResponse {
   workers?: ReadinessResponseWorkersItem[];
   /** Names of loops that have missed several cycles. Non-empty means a queue is not advancing even though the API answers fine — the state where media rows and extraction jobs quietly age. Alert on this; it is deliberately not a 503, because every resumed instance reads stale until its first pass lands. */
   staleWorkers?: string[];
-  /** `table.column` pairs the database is missing. */
+  /** `table.column` pairs (and required function markers) the database is missing. */
   missingSchema?: string[];
+  /** Remediation command shown when `missingSchema` is non-empty. */
+  action?: string;
 }
 
 export type WorkerTickResponseFailedItem = {
   name: string;
   error: string;
 };
+
+/**
+ * Present on the 503 response when the schema gate held the pass.
+ */
+export type WorkerTickResponseCode = typeof WorkerTickResponseCode[keyof typeof WorkerTickResponseCode];
+
+
+export const WorkerTickResponseCode = {
+  SCHEMA_BEHIND_MIGRATIONS: 'SCHEMA_BEHIND_MIGRATIONS',
+} as const;
 
 export interface WorkerTickResponse {
   /** Workers this pass ran to completion, in registration order. */
@@ -1001,6 +1013,10 @@ export interface WorkerTickResponse {
   durationMs: number;
   /** The limit in force; `0` means the pass ran unrestricted. */
   budgetMs: number;
+  /** Present when pending database migrations paused the whole pass (HTTP 503, `code: SCHEMA_BEHIND_MIGRATIONS`): lists the missing `table.column` pairs / function markers. Workers resume automatically once the migrations are applied. */
+  schemaBehind?: string[];
+  /** Present on the 503 response when the schema gate held the pass. */
+  code?: WorkerTickResponseCode;
 }
 
 export type WorkerTickErrorCode = typeof WorkerTickErrorCode[keyof typeof WorkerTickErrorCode];

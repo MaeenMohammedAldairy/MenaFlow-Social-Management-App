@@ -3,11 +3,12 @@ import { mock, test } from "node:test";
 import express from "express";
 
 const calls = [];
+let nextResult = null;
 const workersMock = mock.module("../lib/app-workers.ts", {
   namedExports: {
     runAppWorkersOnce: async (options) => {
       calls.push(options);
-      return { ran: ["product-publication"], failed: [], busy: [], deferred: [] };
+      return nextResult ?? { ran: ["product-publication"], failed: [], busy: [], deferred: [] };
     },
   },
 });
@@ -40,6 +41,31 @@ for (const method of ["GET", "POST"]) {
     assert.deepEqual(body.ran, ["product-publication"]);
     assert.equal(body.budgetMs, 25_000);
     assert.deepEqual(calls, [{ only: ["product-publication"], budgetMs: 25_000 }]);
+  });
+
+  test(`${method} returns 503 naming missing migrations when the schema gate pauses the pass`, async () => {
+    nextResult = {
+      ran: [],
+      failed: [],
+      busy: [],
+      disabled: [],
+      deferred: ["product-publication"],
+      processed: 0,
+      durationMs: 0,
+      schemaBehind: ["mena_whatsapp_webhook_inbox.dead_lettered_at"],
+    };
+    try {
+      const res = await fetch(
+        `http://127.0.0.1:${port}/api/internal/worker-tick`,
+        { method, headers: { authorization: `Bearer ${secret}` } },
+      );
+      assert.equal(res.status, 503);
+      const body = await res.json();
+      assert.equal(body.code, "SCHEMA_BEHIND_MIGRATIONS");
+      assert.deepEqual(body.schemaBehind, ["mena_whatsapp_webhook_inbox.dead_lettered_at"]);
+    } finally {
+      nextResult = null;
+    }
   });
 
   test(`${method} rejects missing or wrong bearer tokens before touching any worker`, async () => {

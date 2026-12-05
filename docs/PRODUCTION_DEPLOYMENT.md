@@ -209,6 +209,15 @@ Apply `20261026001000_meta_auto_replies.sql` before enabling this feature. Autom
 
 The API exposes unauthenticated `GET /api/healthz` for liveness and `GET /api/readyz` for PostgreSQL readiness. Configure the platform health checks accordingly. The API does not apply database schema changes on startup; review and apply any required schema migration separately against the intended database.
 
+#### Deploying before migrations are applied (fail-closed, self-healing)
+
+If a new build starts against a database that has not yet received its migrations, the API protects queues and logs automatically:
+
+- `GET /api/readyz` checks every post-baseline column/table in `artifacts/api-server/src/lib/schema-readiness.ts` (`REQUIRED_SCHEMA_COLUMNS`, guarded by a Drizzle snapshot-diff test in CI) plus required function markers (`REQUIRED_SCHEMA_FUNCTIONS`). While anything is missing it answers `503` with `{ status: "error", missingSchema: [...], action: "..." }`.
+- All background worker loops, the Evolution inline media worker, and `/api/internal/worker-tick` share one process-wide gate (`processSchemaGate`). While the schema is behind, queue passes are held without executing queries; `/api/internal/worker-tick` answers `503 SCHEMA_BEHIND_MIGRATIONS` and `MENA_WORKER_RUN_ONCE=true` exits `1`.
+- Instead of every worker logging `Failed query` stack traces every 3 seconds, the gate emits **one** rate-limited `SCHEMA_BEHIND_MIGRATIONS` error per 60 seconds naming the exact missing `table.column` / function and the remediation command (`npx supabase db push --linked`). API requests that hit an undefined column/table (`42P01`/`42703`) return `503 SCHEMA_BEHIND_MIGRATIONS` rather than a `500` stack trace.
+- The gate re-checks the catalog at most once every 15 seconds while behind. **Applying the pending migrations resumes all workers automatically on the next check — no API restart or redeploy is required** (`SCHEMA_READY_RESUMING_WORKERS` is logged once). Steady-state ticks add zero catalog queries once ready.
+
 ### WhatsApp direct-message inbox and retention
 
 Apply `supabase/migrations/20261113001000_whatsapp_direct_messages.sql` before

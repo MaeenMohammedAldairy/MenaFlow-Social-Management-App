@@ -11,6 +11,19 @@ This guide prepares a Supabase PostgreSQL database for the existing MenaFlow API
 
 The free database can pause after inactivity and has plan limits. It is suitable for development/staging, but check current Supabase plan limits and backup/restore capabilities before using it for production data.
 
+## 1a. Deploying new code: apply migrations first (or right after)
+
+The API container builds and starts without running DDL. Always push pending repo migrations to the linked project before (or immediately after) a deploy that needs them:
+
+```bash
+npx supabase db push --dry-run --linked   # confirm the exact pending files
+npx supabase db push --linked
+```
+
+If code reaches production before its migrations do, `/api/readyz` returns `503` listing `missingSchema` (`table.column` / `function:...`), all background queues pause automatically, and the server logs one `SCHEMA_BEHIND_MIGRATIONS` error per minute instead of repeating `Failed query` stack traces on every poll. Once `supabase db push --linked` commits, the same running process detects the new columns within ~15 seconds and resumes queues without a restart.
+
+When adding a column or table in a new migration, add it to `REQUIRED_SCHEMA_COLUMNS` (or a changed function's marker to `REQUIRED_SCHEMA_FUNCTIONS`) in `artifacts/api-server/src/lib/schema-readiness.ts`; `schema-readiness.test.mjs` diffs that map against `lib/db/schema-snapshot/meta/` and fails CI if any post-baseline column is omitted. Never point readiness or migration verification scripts at production, and never use `drizzle-kit push` against Supabase (Drizzle does not model RLS or every SQL-only object and can drop tables).
+
 ## 2. Create the schema on a new, empty project
 
 The initial SQL is generated from the current Drizzle schema and is tracked as Supabase migrations:

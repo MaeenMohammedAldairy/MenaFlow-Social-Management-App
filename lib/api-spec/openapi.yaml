@@ -4350,11 +4350,16 @@ paths:
               schema:
                 $ref: "#/components/schemas/WorkerTickError"
         "503":
-          description: The tick is not enabled on this deployment (`TICK_DISABLED`)
+          description: >-
+            The tick is disabled (`TICK_DISABLED`, `WorkerTickError`) or pending
+            database migrations paused the pass (`SCHEMA_BEHIND_MIGRATIONS`,
+            `WorkerTickResponse` with `schemaBehind` naming the missing objects)
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/WorkerTickError"
+                oneOf:
+                  - $ref: "#/components/schemas/WorkerTickError"
+                  - $ref: "#/components/schemas/WorkerTickResponse"
     get:
       operationId: runWorkerTickGet
       tags: [health]
@@ -4404,11 +4409,16 @@ paths:
               schema:
                 $ref: "#/components/schemas/WorkerTickError"
         "503":
-          description: The tick is not enabled on this deployment (`TICK_DISABLED`)
+          description: >-
+            The tick is disabled (`TICK_DISABLED`, `WorkerTickError`) or pending
+            database migrations paused the pass (`SCHEMA_BEHIND_MIGRATIONS`,
+            `WorkerTickResponse` with `schemaBehind` naming the missing objects)
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/WorkerTickError"
+                oneOf:
+                  - $ref: "#/components/schemas/WorkerTickError"
+                  - $ref: "#/components/schemas/WorkerTickResponse"
   /posts/events:
     get:
       operationId: subscribeToPostEvents
@@ -5832,9 +5842,12 @@ components:
             type: string
         missingSchema:
           type: array
-          description: "`table.column` pairs the database is missing."
+          description: "`table.column` pairs (and required function markers) the database is missing."
           items:
             type: string
+        action:
+          type: string
+          description: Remediation command shown when `missingSchema` is non-empty.
     WorkerTickResponse:
       type: object
       required: [ran, disabled, busy, deferred, failed, processed, durationMs, budgetMs]
@@ -5878,6 +5891,19 @@ components:
         budgetMs:
           type: integer
           description: The limit in force; `0` means the pass ran unrestricted.
+        schemaBehind:
+          type: array
+          description: >-
+            Present when pending database migrations paused the whole pass
+            (HTTP 503, `code: SCHEMA_BEHIND_MIGRATIONS`): lists the missing
+            `table.column` pairs / function markers. Workers resume automatically
+            once the migrations are applied.
+          items:
+            type: string
+        code:
+          type: string
+          enum: [SCHEMA_BEHIND_MIGRATIONS]
+          description: Present on the 503 response when the schema gate held the pass.
     WorkerTickError:
       type: object
       required: [error, code]

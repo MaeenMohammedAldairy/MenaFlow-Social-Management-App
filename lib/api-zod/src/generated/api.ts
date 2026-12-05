@@ -3666,7 +3666,8 @@ export const GetReadinessResponse = zod.object({
   "status": zod.enum(['ok', 'error']),
   "workers": zod.array(zod.record(zod.string(), zod.unknown())).optional().describe('One snapshot per worker loop in this process — its interval, when it last ran, and how many errors it has stacked. Present only on the success path, so a client must not rely on it.'),
   "staleWorkers": zod.array(zod.string()).optional().describe('Names of loops that have missed several cycles. Non-empty means a queue is not advancing even though the API answers fine — the state where media rows and extraction jobs quietly age. Alert on this; it is deliberately not a 503, because every resumed instance reads stale until its first pass lands.'),
-  "missingSchema": zod.array(zod.string()).optional().describe('`table.column` pairs the database is missing.')
+  "missingSchema": zod.array(zod.string()).optional().describe('`table.column` pairs (and required function markers) the database is missing.'),
+  "action": zod.string().optional().describe('Remediation command shown when `missingSchema` is non-empty.')
 })
 
 
@@ -3691,7 +3692,9 @@ export const RunWorkerTickResponse = zod.object({
 })).describe('One entry per worker that threw. The pass kept going.'),
   "processed": zod.number().int().describe('Counted passes: `ran` plus `failed`, so an empty tick reads differently from a full one.'),
   "durationMs": zod.number().int(),
-  "budgetMs": zod.number().int().describe('The limit in force; `0` means the pass ran unrestricted.')
+  "budgetMs": zod.number().int().describe('The limit in force; `0` means the pass ran unrestricted.'),
+  "schemaBehind": zod.array(zod.string()).optional().describe('Present when pending database migrations paused the whole pass (HTTP 503, `code: SCHEMA_BEHIND_MIGRATIONS`): lists the missing `table.column` pairs / function markers. Workers resume automatically once the migrations are applied.'),
+  "code": zod.enum(['SCHEMA_BEHIND_MIGRATIONS']).optional().describe('Present on the 503 response when the schema gate held the pass.')
 })
 
 
@@ -3716,7 +3719,9 @@ export const RunWorkerTickGetResponse = zod.object({
 })).describe('One entry per worker that threw. The pass kept going.'),
   "processed": zod.number().int().describe('Counted passes: `ran` plus `failed`, so an empty tick reads differently from a full one.'),
   "durationMs": zod.number().int(),
-  "budgetMs": zod.number().int().describe('The limit in force; `0` means the pass ran unrestricted.')
+  "budgetMs": zod.number().int().describe('The limit in force; `0` means the pass ran unrestricted.'),
+  "schemaBehind": zod.array(zod.string()).optional().describe('Present when pending database migrations paused the whole pass (HTTP 503, `code: SCHEMA_BEHIND_MIGRATIONS`): lists the missing `table.column` pairs / function markers. Workers resume automatically once the migrations are applied.'),
+  "code": zod.enum(['SCHEMA_BEHIND_MIGRATIONS']).optional().describe('Present on the 503 response when the schema gate held the pass.')
 })
 
 

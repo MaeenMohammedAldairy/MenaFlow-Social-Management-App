@@ -5,6 +5,7 @@ import {
   type BackgroundWorkerLoopHandle,
 } from "./background-worker-loop";
 import { runWorkerPass, type WorkerPassResult } from "./app-worker-pass.ts";
+import { processSchemaGate } from "./schema-readiness.ts";
 import {
   processWhatsAppMediaDownloadQueue,
   processWhatsAppMediaThumbnailQueue,
@@ -349,8 +350,31 @@ export async function runAppWorkersOnce(
   if (!only && workers.length > 0) {
     workerPassRotationOffset = (workerPassRotationOffset + 1) % workers.length;
   }
+  if (!(await processSchemaGate.shouldRun())) {
+    const selected = only ? workers.filter((w) => only.includes(w.name)) : workers;
+    return {
+      ran: [],
+      disabled: selected.filter((w) => !w.enabled()).map((w) => w.name),
+      busy: [],
+      deferred: selected.filter((w) => w.enabled()).map((w) => w.name),
+      failed: [],
+      schemaBehind: [...processSchemaGate.snapshot().missing],
+      processed: 0,
+      durationMs: 0,
+    };
+  }
   return runWorkerPass({
-    definitions: workers,
+    definitions: workers.map((worker) => ({
+      ...worker,
+      run: async () => {
+        try {
+          return await worker.run();
+        } catch (error) {
+          processSchemaGate.noteError(error);
+          throw error;
+        }
+      },
+    })),
     only,
     budgetMs: options.budgetMs,
     startOffset,
@@ -401,6 +425,10 @@ export function startAppWorkerLoops(
         },
         worker.intervalMs,
         false,
+        {
+          beforeRun: () => processSchemaGate.shouldRun(),
+          suppressErrorLog: (error) => processSchemaGate.noteError(error),
+        },
       ),
     );
   }
