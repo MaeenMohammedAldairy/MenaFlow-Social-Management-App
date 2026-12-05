@@ -33,9 +33,14 @@ export const ProductCsvImportModal = React.memo(function ProductCsvImportModal({
           ]}
         >
           <View style={styles.header}>
-            <Text style={[styles.title, { color: colors.foreground }]}>
-              استيراد CSV
-            </Text>
+            <View style={styles.headerTitleGroup}>
+              <View style={[styles.headerIcon, { backgroundColor: colors.accent }]}>
+                <Icon name="file-text" size={18} color={colors.primary} />
+              </View>
+              <Text style={[styles.title, { color: colors.foreground }]}>
+                استيراد المنتجات من CSV
+              </Text>
+            </View>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="إغلاق استيراد CSV"
@@ -51,7 +56,7 @@ export const ProductCsvImportModal = React.memo(function ProductCsvImportModal({
             automaticallyAdjustKeyboardInsets
             keyboardDismissMode="on-drag"
           >
-            <CsvProductImportCard userId={userId} onImported={onImported} />
+            <CsvProductImportCard userId={userId} onImported={onImported} embedded />
           </ScrollView>
         </View>
       </View>
@@ -78,7 +83,22 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     gap: 12,
   },
+  headerTitleGroup: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    minWidth: 0,
+  },
+  headerIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 11,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   title: {
+    flexShrink: 1,
     fontSize: 17,
     fontWeight: "800",
     textAlign: "right",

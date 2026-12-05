@@ -25,12 +25,6 @@ const availabilityLabels: Readonly<Record<string, string>> = {
  * drifted: the card said «التوفر غير محدد» while the publish dialog said nothing
  * at all. Screens may pass their own `unknownLabel` when the surrounding words
  * already carry «التوفر».
- *
- * The two `lib` modules that still hold a copy (`product-share-export`,
- * `product-comparison`) cannot import this one: their unit tests load them
- * through Node's type stripping, which does not resolve an extensionless
- * relative import, and writing `.ts` in the specifier needs a tsconfig change.
- * Recorded here so the next reader knows it is a constraint, not an oversight.
  */
 export function productAvailabilityLabel(
   value: unknown,

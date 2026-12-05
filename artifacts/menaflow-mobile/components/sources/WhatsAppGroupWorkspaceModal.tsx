@@ -1,0 +1,3406 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  ActivityIndicator,
+  FlatList,
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  TextInput,
+  View,
+} from "react-native";
+import * as Haptics from "expo-haptics";
+import { Image } from "expo-image";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import {
+  decideWhatsAppContentAssociation,
+  decideWhatsAppContentAssociationsBatch,
+  listWhatsAppGroupSenders,
+  listWhatsAppLinkReviews,
+  undoWhatsAppContentAssociation,
+  updateWhatsAppBundleMembers,
+  updateWhatsAppGroupLinkAutomation,
+  updateWhatsAppSenderPolicy,
+  type WhatsAppContentAssociationInput,
+  type WhatsAppGroupSender,
+  type WhatsAppLinkReviewItem,
+  type WhatsAppMessage,
+} from "@workspace/api-client-react";
+import { AppAlert } from "@/components/AppFeedback";
+import { CairoText as Text } from "@/components/CairoTypography";
+import { LucideIcon as Icon } from "@/components/LucideIcon";
+import { EmptyState, StatusPill } from "@/components/Ui";
+import { useColors } from "@/hooks/useColors";
+import { mediaUrlForApp } from "@/lib/content-utils";
+import {
+  formatArabicNumber,
+  formatArabicRelativeTime,
+} from "@/lib/formatting";
+import {
+  canConvertWhatsAppMessageGroup,
+  groupWhatsAppMessages,
+  sortDisplayedWhatsAppMessageGroupsByRecency,
+  type DisplayedWhatsAppMessageGroup,
+} from "@/lib/source-message-groups";
+import { formatUserErrorMessage } from "@/lib/user-error-message";
+import {
+  absoluteLinkReviewMediaUrl,
+  buildCheckedPhotoDecisions,
+  formatSenderIdentity,
+  isUndoWindowOpen,
+  linkAutomationDescriptionAr,
+  linkAutomationLabelAr,
+  linkEvidenceChips,
+  senderRoleLabelAr,
+  senderTrustLabelAr,
+  undirectedMessagePairKey,
+  undoSecondsRemaining,
+  type LinkAutomationMode,
+  type SenderRole,
+  type SenderTrust,
+} from "@/lib/whatsapp-link-review-copy";
+import {
+  WhatsAppMessageGroupCard,
+  type InlineSuggestionDecisionInput,
+  type LightboxMediaItem,
+} from "./WhatsAppMessageGroupCard";
+import { workspaceStyles as styles } from "./whatsapp-group-workspace-styles";
+
+export type GroupMessagesFilter =
+  | "all"
+  | "actionable"
+  | "media"
+  | "processed"
+  | "issues";
+
+export type WorkspaceViewMode =
+  | GroupMessagesFilter
+  | "links_pending"
+  | "links_accepted"
+  | "links_dismissed";
+
+export type GroupMessagesSenderFilter = "all" | "merchant" | "customer";
+
+export type GroupMessagesInlineNotice = {
+  id?: number;
+  tone: "info" | "success" | "warning" | "error";
+  message: string;
+  actionLabel?: string;
+  onAction?: () => void;
+};
+
+export type SwitchableWhatsAppGroup = {
+  groupId?: string;
+  groupJid: string;
+  groupName: string;
+  savedMessageCount: number;
+  actionableMessageCount: number;
+  status: string;
+  linkAutomation?: LinkAutomationMode;
+  productAutoExtract?: boolean;
+};
+
+type LinkReviewTabStatus = "pending" | "accepted" | "dismissed";
+
+type UndoState =
+  | {
+      kind: "link";
+      pairs: Array<{ firstMessageId: string; secondMessageId: string }>;
+      acceptedAtMs: number;
+    }
+  | {
+      kind: "member";
+      bundleId: string;
+      messageId: string;
+      acceptedAtMs: number;
+    };
+
+const AUTOMATION_MODES: readonly LinkAutomationMode[] = [
+  "auto",
+  "suggest",
+  "manual",
+];
+const SENDER_ROLES: readonly SenderRole[] = ["supplier", "buyer", "unknown"];
+const SENDER_TRUSTS: readonly SenderTrust[] = ["trusted", "normal", "muted"];
+const BATCH_CHUNK = 50;
+
+function isLinkReviewView(mode: WorkspaceViewMode): mode is `links_${LinkReviewTabStatus}` {
+  return (
+    mode === "links_pending" ||
+    mode === "links_accepted" ||
+    mode === "links_dismissed"
+  );
+}
+
+function linkStatusForView(mode: WorkspaceViewMode): LinkReviewTabStatus {
+  if (mode === "links_accepted") return "accepted";
+  if (mode === "links_dismissed") return "dismissed";
+  return "pending";
+}
+
+function haptic(kind: "light" | "success" | "warning" = "light"): void {
+  if (Platform.OS === "web") return;
+  if (kind === "success") {
+    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+  } else if (kind === "warning") {
+    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+  } else {
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+  }
+}
+
+interface WhatsAppGroupWorkspaceModalProps {
+  visible: boolean;
+  instanceName?: string | null;
+  groupJid: string | null;
+  groupName: string;
+  availableGroups?: SwitchableWhatsAppGroup[];
+  onSelectGroup?: (group: SwitchableWhatsAppGroup) => void;
+  onSelectAllGroups?: () => void;
+  viewMode: WorkspaceViewMode;
+  onViewModeChange: (mode: WorkspaceViewMode) => void;
+  messages: WhatsAppMessage[];
+  loading: boolean;
+  loadingMore?: boolean;
+  refreshing?: boolean;
+  syncRunning?: boolean;
+  error?: string | null;
+  total: number;
+  allTotal?: number;
+  actionableTotal?: number;
+  issuesTotal?: number;
+  pendingLinkReviewCount?: number;
+  page: number;
+  hasMore: boolean;
+  search: string;
+  onSearchChange: (value: string) => void;
+  senderFilter: GroupMessagesSenderFilter;
+  onSenderFilterChange: (value: GroupMessagesSenderFilter) => void;
+  notice?: GroupMessagesInlineNotice | null;
+  onDismissNotice?: () => void;
+  onClose: () => void;
+  onRefresh: () => void;
+  onLoadMore: () => void;
+  convertingMessageIds: Record<string, boolean>;
+  batchConverting?: boolean;
+  associationDecisionPending: string | null;
+  onAddToProductReview: (messageId: string) => void;
+  onBatchAddToProductReview?: (messageIds: string[]) => Promise<void> | void;
+  onOpenLinkedProducts?: (messageId: string) => void;
+  onUndoAssociation: (
+    firstMessageId: string,
+    secondMessageId: string,
+  ) => Promise<void> | void;
+  onWorkflowMutated: (options?: {
+    reloadMessages?: boolean;
+    includeSenders?: boolean;
+    includeSyncStatus?: boolean;
+    includeProducts?: boolean;
+    notice?: GroupMessagesInlineNotice;
+  }) => Promise<void> | void;
+}
+
+export function WhatsAppGroupWorkspaceModal({
+  visible,
+  instanceName,
+  groupJid,
+  groupName,
+  availableGroups = [],
+  onSelectGroup,
+  onSelectAllGroups,
+  viewMode,
+  onViewModeChange,
+  messages,
+  loading,
+  loadingMore = false,
+  refreshing = false,
+  syncRunning = false,
+  error,
+  total,
+  allTotal,
+  actionableTotal,
+  issuesTotal,
+  pendingLinkReviewCount = 0,
+  page,
+  hasMore,
+  search,
+  onSearchChange,
+  senderFilter,
+  onSenderFilterChange,
+  notice,
+  onDismissNotice,
+  onClose,
+  onRefresh,
+  onLoadMore,
+  convertingMessageIds,
+  batchConverting = false,
+  associationDecisionPending,
+  onAddToProductReview,
+  onBatchAddToProductReview,
+  onOpenLinkedProducts,
+  onUndoAssociation,
+  onWorkflowMutated,
+}: WhatsAppGroupWorkspaceModalProps) {
+  const colors = useColors();
+  const insets = useSafeAreaInsets();
+
+  const activeGroup = useMemo(
+    () =>
+      groupJid
+        ? availableGroups.find((entry) => entry.groupJid === groupJid) ?? null
+        : null,
+    [availableGroups, groupJid],
+  );
+  const activeGroupId = activeGroup?.groupId ?? null;
+  const activeGroupAutomation: LinkAutomationMode =
+    activeGroup?.linkAutomation ?? "auto";
+  const [localAutomationByGroupId, setLocalAutomationByGroupId] = useState<
+    Record<string, LinkAutomationMode>
+  >({});
+  const effectiveAutomation: LinkAutomationMode =
+    (activeGroupId && localAutomationByGroupId[activeGroupId]) ||
+    activeGroupAutomation;
+  const isManualMode = Boolean(activeGroupId && effectiveAutomation === "manual");
+
+  const [groupPickerOpen, setGroupPickerOpen] = useState(false);
+  const [senderMenuOpen, setSenderMenuOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [automationSaving, setAutomationSaving] = useState(false);
+
+  // Senders state inside collapsible settings drawer
+  const [senders, setSenders] = useState<WhatsAppGroupSender[]>([]);
+  const [sendersLoading, setSendersLoading] = useState(false);
+  const [sendersError, setSendersError] = useState<string | null>(null);
+  const [savingSenderKey, setSavingSenderKey] = useState<string | null>(null);
+
+  // Selection state (shared across message batch convert & link-review batch actions)
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedMessageIds, setSelectedMessageIds] = useState<
+    Record<string, boolean>
+  >({});
+  const [selectedLinkIds, setSelectedLinkIds] = useState<Record<string, true>>(
+    {},
+  );
+
+  // Embedded lightbox overlay (never nested <Modal>)
+  const [lightbox, setLightbox] = useState<{
+    items: LightboxMediaItem[];
+    index: number;
+  } | null>(null);
+
+  // Hydrated pending link suggestions (used inline inside message cards AND in `links_pending` view)
+  const [pendingItems, setPendingItems] = useState<WhatsAppLinkReviewItem[]>([]);
+  const [pendingCursor, setPendingCursor] = useState<string | null>(null);
+  const [pendingLoading, setPendingLoading] = useState(false);
+  const [pendingError, setPendingError] = useState<string | null>(null);
+  const [summaryPendingTotal, setSummaryPendingTotal] = useState<number | null>(
+    null,
+  );
+  const [autoUndone24h, setAutoUndone24h] = useState(0);
+
+  // History link review slices (`links_accepted` / `links_dismissed`)
+  const [historyItems, setHistoryItems] = useState<WhatsAppLinkReviewItem[]>([]);
+  const [historyCursor, setHistoryCursor] = useState<string | null>(null);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const [loadingMoreLinks, setLoadingMoreLinks] = useState(false);
+
+  // Per-photo unchecked checkboxes on dedicated `links_pending` cards
+  const [uncheckedReviewPhotos, setUncheckedReviewPhotos] = useState<
+    Record<string, Record<string, true>>
+  >({});
+
+  // Local action feedback & busy keys
+  const [localDecisionPending, setLocalDecisionPending] = useState<
+    string | null
+  >(null);
+  const [bundleMemberPendingKey, setBundleMemberPendingKey] = useState<
+    string | null
+  >(null);
+  const [localNotice, setLocalNotice] =
+    useState<GroupMessagesInlineNotice | null>(null);
+  const [undoState, setUndoState] = useState<UndoState | null>(null);
+  const [undoNowMs, setUndoNowMs] = useState(() => Date.now());
+
+  const messageListRef =
+    useRef<FlatList<DisplayedWhatsAppMessageGroup> | null>(null);
+  const pendingReqRef = useRef(0);
+  const historyReqRef = useRef(0);
+
+  const effectiveDecisionPending =
+    localDecisionPending ?? associationDecisionPending;
+  const activeNotice = localNotice ?? notice ?? null;
+
+  // Clear local automation override once sync status propagates the new mode
+  useEffect(() => {
+    if (!activeGroupId) return;
+    setLocalAutomationByGroupId((current) => {
+      if (current[activeGroupId] === activeGroupAutomation) {
+        const next = { ...current };
+        delete next[activeGroupId];
+        return next;
+      }
+      return current;
+    });
+  }, [activeGroupAutomation, activeGroupId]);
+
+  // Auto-dismiss local toast notices after 4s
+  useEffect(() => {
+    if (!localNotice) return;
+    const timer = setTimeout(() => setLocalNotice(null), 4000);
+    return () => clearTimeout(timer);
+  }, [localNotice]);
+
+  // Reset transient overlays when closed
+  useEffect(() => {
+    if (!visible) {
+      setGroupPickerOpen(false);
+      setSenderMenuOpen(false);
+      setSettingsOpen(false);
+      setSelectionMode(false);
+      setSelectedMessageIds({});
+      setSelectedLinkIds({});
+      setLightbox(null);
+      setLocalNotice(null);
+    }
+  }, [visible]);
+
+  // Clear selection when switching group or view mode
+  useEffect(() => {
+    setSelectionMode(false);
+    setSelectedMessageIds({});
+    setSelectedLinkIds({});
+    setSenderMenuOpen(false);
+  }, [groupJid, viewMode]);
+
+  // Reset inline settings drawer when entering all-groups scope
+  useEffect(() => {
+    if (!activeGroupId) setSettingsOpen(false);
+  }, [activeGroupId]);
+
+  // 5-second countdown timer for the Undo banner
+  useEffect(() => {
+    if (!undoState) return;
+    setUndoNowMs(Date.now());
+    const interval = setInterval(() => {
+      const now = Date.now();
+      setUndoNowMs(now);
+      if (!isUndoWindowOpen(undoState.acceptedAtMs, now)) {
+        setUndoState(null);
+      }
+    }, 250);
+    return () => clearInterval(interval);
+  }, [undoState]);
+
+  const loadPendingReviews = useCallback(
+    async (options?: { append?: boolean; cursor?: string | null; silent?: boolean }) => {
+      if (!visible) return;
+      if (activeGroupId && effectiveAutomation === "manual") {
+        setPendingItems([]);
+        setPendingCursor(null);
+        setPendingError(null);
+        setPendingLoading(false);
+        return;
+      }
+      const reqId = ++pendingReqRef.current;
+      const append = Boolean(options?.append && options.cursor);
+      if (append) setLoadingMoreLinks(true);
+      else if (!options?.silent) setPendingLoading(true);
+      if (!append) setPendingError(null);
+      try {
+        const res = await listWhatsAppLinkReviews({
+          status: "pending",
+          limit: 40,
+          ...(activeGroupId ? { groupId: activeGroupId } : {}),
+          ...(append && options?.cursor ? { cursor: options.cursor } : {}),
+        });
+        if (reqId !== pendingReqRef.current) return;
+        setPendingItems((curr) =>
+          append
+            ? [
+                ...curr,
+                ...res.items.filter(
+                  (item) => !curr.some((existing) => existing.id === item.id),
+                ),
+              ]
+            : res.items,
+        );
+        setPendingCursor(res.nextCursor ?? null);
+        setSummaryPendingTotal(res.summary.pendingCount);
+        setAutoUndone24h(res.summary.autoLinksUndoneWithin24h);
+      } catch (err) {
+        if (reqId !== pendingReqRef.current) return;
+        setPendingError(
+          formatUserErrorMessage(err, "تعذر تحميل اقتراحات الربط حالياً."),
+        );
+      } finally {
+        if (reqId === pendingReqRef.current) {
+          setPendingLoading(false);
+          setLoadingMoreLinks(false);
+        }
+      }
+    },
+    [activeGroupId, effectiveAutomation, visible],
+  );
+
+  const loadHistoryReviews = useCallback(
+    async (
+      status: "accepted" | "dismissed",
+      options?: { append?: boolean; cursor?: string | null; silent?: boolean },
+    ) => {
+      if (!visible) return;
+      const reqId = ++historyReqRef.current;
+      const append = Boolean(options?.append && options.cursor);
+      if (append) setLoadingMoreLinks(true);
+      else if (!options?.silent) setHistoryLoading(true);
+      if (!append) setHistoryError(null);
+      try {
+        const res = await listWhatsAppLinkReviews({
+          status,
+          limit: 40,
+          ...(activeGroupId ? { groupId: activeGroupId } : {}),
+          ...(append && options?.cursor ? { cursor: options.cursor } : {}),
+        });
+        if (reqId !== historyReqRef.current) return;
+        setHistoryItems((curr) =>
+          append
+            ? [
+                ...curr,
+                ...res.items.filter(
+                  (item) => !curr.some((existing) => existing.id === item.id),
+                ),
+              ]
+            : res.items,
+        );
+        setHistoryCursor(res.nextCursor ?? null);
+        setSummaryPendingTotal(res.summary.pendingCount);
+        setAutoUndone24h(res.summary.autoLinksUndoneWithin24h);
+      } catch (err) {
+        if (reqId !== historyReqRef.current) return;
+        setHistoryError(
+          formatUserErrorMessage(err, "تعذر تحميل سجل الروابط حالياً."),
+        );
+      } finally {
+        if (reqId === historyReqRef.current) {
+          setHistoryLoading(false);
+          setLoadingMoreLinks(false);
+        }
+      }
+    },
+    [activeGroupId, visible],
+  );
+
+  const loadSenders = useCallback(async () => {
+    if (!visible || !activeGroupId) return;
+    setSendersLoading(true);
+    setSendersError(null);
+    try {
+      const result = await listWhatsAppGroupSenders({
+        groupId: activeGroupId,
+        ...(instanceName ? { instanceName } : {}),
+      });
+      setSenders(result.senders);
+    } catch (err) {
+      setSendersError(
+        formatUserErrorMessage(err, "تعذر تحميل قائمة المُرسلين."),
+      );
+    } finally {
+      setSendersLoading(false);
+    }
+  }, [activeGroupId, instanceName, visible]);
+
+  // Keep pending link suggestions hydrated whenever the unified screen opens or switches group
+  useEffect(() => {
+    if (!visible) return;
+    void loadPendingReviews();
+  }, [visible, activeGroupId, effectiveAutomation, loadPendingReviews]);
+
+  // Load accepted/dismissed slices when those chips are selected
+  useEffect(() => {
+    if (!visible) return;
+    if (viewMode === "links_accepted") {
+      void loadHistoryReviews("accepted");
+    } else if (viewMode === "links_dismissed") {
+      void loadHistoryReviews("dismissed");
+    }
+  }, [visible, viewMode, activeGroupId, loadHistoryReviews]);
+
+  // Load senders when expanding the inline settings drawer
+  useEffect(() => {
+    if (visible && settingsOpen && activeGroupId) {
+      void loadSenders();
+    }
+  }, [visible, settingsOpen, activeGroupId, loadSenders]);
+
+  const groupedMessages = useMemo(
+    () =>
+      sortDisplayedWhatsAppMessageGroupsByRecency(
+        groupWhatsAppMessages(messages),
+      ),
+    [messages],
+  );
+
+  // Hydrated lookup map keyed by canonical undirected pair key (A<->B)
+  const hydratedLinkReviewsByPair = useMemo(() => {
+    const map = new Map<string, WhatsAppLinkReviewItem>();
+    for (const item of pendingItems) {
+      const candidateId =
+        item.candidateMessage?.id ?? item.candidateMessageIds[0];
+      if (!candidateId) continue;
+      map.set(
+        undirectedMessagePairKey(item.sourceMessage.id, candidateId),
+        item,
+      );
+    }
+    return map;
+  }, [pendingItems]);
+
+  const pendingBadgeCount = useMemo(() => {
+    if (isManualMode) return 0;
+    if (activeGroupId) {
+      return pendingItems.length;
+    }
+    return summaryPendingTotal ?? pendingLinkReviewCount;
+  }, [
+    activeGroupId,
+    isManualMode,
+    pendingItems.length,
+    pendingLinkReviewCount,
+    summaryPendingTotal,
+  ]);
+
+  const convertibleMessageIds = useMemo(
+    () =>
+      groupedMessages
+        .filter((group) => canConvertWhatsAppMessageGroup(group))
+        .map((group) => {
+          const anchor =
+            group.messages.find((m) =>
+              Boolean(m.textBody?.trim() || m.caption?.trim()),
+            ) ?? group.messages[0];
+          return anchor?.id ?? null;
+        })
+        .filter((id): id is string => Boolean(id)),
+    [groupedMessages],
+  );
+
+  const selectedMessageIdList = useMemo(
+    () =>
+      Object.entries(selectedMessageIds)
+        .filter(([, checked]) => checked)
+        .map(([id]) => id),
+    [selectedMessageIds],
+  );
+
+  const selectedLinkIdList = useMemo(
+    () =>
+      pendingItems
+        .filter((item) => Boolean(selectedLinkIds[item.id]))
+        .map((item) => item.id),
+    [pendingItems, selectedLinkIds],
+  );
+
+  const inLinkView = isLinkReviewView(viewMode);
+  const currentLinkStatus = linkStatusForView(viewMode);
+
+  const showToast = useCallback(
+    (
+      tone: GroupMessagesInlineNotice["tone"],
+      message: string,
+      actionLabel?: string,
+      onAction?: () => void,
+    ) => {
+      setLocalNotice({ id: Date.now(), tone, message, actionLabel, onAction });
+    },
+    [],
+  );
+
+  const refreshActiveReviewsSilently = useCallback(async () => {
+    await loadPendingReviews({ silent: true });
+    if (viewMode === "links_accepted") {
+      await loadHistoryReviews("accepted", { silent: true });
+    } else if (viewMode === "links_dismissed") {
+      await loadHistoryReviews("dismissed", { silent: true });
+    }
+  }, [loadHistoryReviews, loadPendingReviews, viewMode]);
+
+  const handleApplyLinkDecisions = useCallback(
+    async (
+      targets: Array<{
+        sourceMessageId: string;
+        candidateMessageId: string;
+        checkedPhotoIds?: string[];
+        candidatePhotoIds?: string[];
+        hydratedItem?: WhatsAppLinkReviewItem | null;
+      }>,
+      decision: "accepted" | "dismissed" | "rejected",
+      busyKey: string,
+    ) => {
+      if (targets.length === 0 || effectiveDecisionPending) return;
+      setLocalDecisionPending(busyKey);
+      const removedPairKeys = new Set<string>();
+      const acceptedPairs: Array<{
+        firstMessageId: string;
+        secondMessageId: string;
+      }> = [];
+      const excludedByBundleId = new Map<string, Set<string>>();
+
+      try {
+        if (targets.length === 1) {
+          const target = targets[0];
+          const pairKey = undirectedMessagePairKey(
+            target.sourceMessageId,
+            target.candidateMessageId,
+          );
+          const candidatePhotoIds =
+            target.candidatePhotoIds ??
+            (target.hydratedItem &&
+            target.hydratedItem.candidateMessageIds.length > 0
+              ? target.hydratedItem.candidateMessageIds
+              : [
+                  ...new Set(
+                    (target.hydratedItem?.candidateMessage?.media ?? []).map(
+                      (m) => m.messageId,
+                    ),
+                  ),
+                ]);
+          const checkedSet = new Set(target.checkedPhotoIds ?? candidatePhotoIds);
+          const excluded =
+            decision === "accepted" && target.checkedPhotoIds
+              ? candidatePhotoIds.filter((id) => !checkedSet.has(id))
+              : [];
+          const decisions: WhatsAppContentAssociationInput[] =
+            decision === "accepted" &&
+            candidatePhotoIds.length >= 2 &&
+            target.checkedPhotoIds
+              ? buildCheckedPhotoDecisions({
+                  sourceMessageId: target.sourceMessageId,
+                  candidateMessageIds: candidatePhotoIds,
+                  excludedMessageIds: new Set(excluded),
+                  decision: "accepted",
+                })
+              : [
+                  {
+                    firstMessageId: target.sourceMessageId,
+                    secondMessageId: target.candidateMessageId,
+                    decision,
+                  },
+                ];
+
+          if (decisions.length === 0) {
+            showToast("warning", "اختر صورة واحدة على الأقل للربط.");
+            return;
+          }
+
+          const first = decisions[0];
+          const firstResult = await decideWhatsAppContentAssociation(first);
+          removedPairKeys.add(pairKey);
+          if (decision === "accepted") {
+            acceptedPairs.push({
+              firstMessageId: first.firstMessageId,
+              secondMessageId: first.secondMessageId,
+            });
+            if (firstResult.contentBundleId && excluded.length > 0) {
+              excludedByBundleId.set(
+                firstResult.contentBundleId,
+                new Set(excluded),
+              );
+            }
+          }
+          if (decisions.length > 1) {
+            const rest = await decideWhatsAppContentAssociationsBatch({
+              decisions: decisions.slice(1),
+            });
+            decisions.slice(1).forEach((pair, idx) => {
+              if (rest.results[idx]?.ok && decision === "accepted") {
+                acceptedPairs.push({
+                  firstMessageId: pair.firstMessageId,
+                  secondMessageId: pair.secondMessageId,
+                });
+              }
+            });
+          }
+        } else {
+          const decisions: WhatsAppContentAssociationInput[] = [];
+          const excludedByPairKey = new Map<string, string[]>();
+          for (const target of targets) {
+            const pairKey = undirectedMessagePairKey(
+              target.sourceMessageId,
+              target.candidateMessageId,
+            );
+            const candidatePhotoIds =
+              target.candidatePhotoIds ??
+              (target.hydratedItem &&
+              target.hydratedItem.candidateMessageIds.length > 0
+                ? target.hydratedItem.candidateMessageIds
+                : [
+                    ...new Set(
+                      (target.hydratedItem?.candidateMessage?.media ?? []).map(
+                        (m) => m.messageId,
+                      ),
+                    ),
+                  ]);
+            if (
+              decision === "accepted" &&
+              candidatePhotoIds.length >= 2 &&
+              target.checkedPhotoIds
+            ) {
+              const checkedSet = new Set(target.checkedPhotoIds);
+              const excluded = candidatePhotoIds.filter(
+                (id) => !checkedSet.has(id),
+              );
+              const built = buildCheckedPhotoDecisions({
+                sourceMessageId: target.sourceMessageId,
+                candidateMessageIds: candidatePhotoIds,
+                excludedMessageIds: new Set(excluded),
+                decision: "accepted",
+              });
+              decisions.push(...built);
+              if (excluded.length > 0) {
+                excludedByPairKey.set(pairKey, excluded);
+              }
+            } else {
+              decisions.push({
+                firstMessageId: target.sourceMessageId,
+                secondMessageId: target.candidateMessageId,
+                decision,
+              });
+            }
+            removedPairKeys.add(pairKey);
+          }
+
+          let failedCount = 0;
+          for (let i = 0; i < decisions.length; i += BATCH_CHUNK) {
+            const chunk = decisions.slice(i, i + BATCH_CHUNK);
+            const batchResult = await decideWhatsAppContentAssociationsBatch({
+              decisions: chunk,
+            });
+            chunk.forEach((pair, idx) => {
+              const entry = batchResult.results[idx];
+              if (!entry?.ok) {
+                failedCount += 1;
+                return;
+              }
+              if (decision === "accepted") {
+                acceptedPairs.push({
+                  firstMessageId: pair.firstMessageId,
+                  secondMessageId: pair.secondMessageId,
+                });
+                const pKey = undirectedMessagePairKey(
+                  pair.firstMessageId,
+                  pair.secondMessageId,
+                );
+                const excl = excludedByPairKey.get(pKey);
+                if (entry.contentBundleId && excl && excl.length > 0) {
+                  const set =
+                    excludedByBundleId.get(entry.contentBundleId) ??
+                    new Set<string>();
+                  excl.forEach((id) => set.add(id));
+                  excludedByBundleId.set(entry.contentBundleId, set);
+                }
+              }
+            });
+          }
+          if (failedCount > 0) {
+            showToast(
+              "warning",
+              `تعذر تطبيق ${formatArabicNumber(failedCount)} من الإجراءات المحددة.`,
+            );
+          }
+        }
+
+        // Persist unchecked sibling album photo exclusions (A7)
+        for (const [bundleId, excludedIds] of excludedByBundleId.entries()) {
+          await updateWhatsAppBundleMembers(bundleId, {
+            updates: [...excludedIds].map((messageId) => ({
+              messageId,
+              included: false,
+            })),
+          });
+        }
+
+        // Optimistic immediate removal from pending list
+        setPendingItems((curr) =>
+          curr.filter((item) => {
+            const candidateId =
+              item.candidateMessage?.id ?? item.candidateMessageIds[0];
+            if (!candidateId) return true;
+            return !removedPairKeys.has(
+              undirectedMessagePairKey(item.sourceMessage.id, candidateId),
+            );
+          }),
+        );
+        setSelectedLinkIds({});
+
+        if (decision === "accepted" && acceptedPairs.length > 0) {
+          haptic("success");
+          setUndoState({
+            kind: "link",
+            pairs: acceptedPairs,
+            acceptedAtMs: Date.now(),
+          });
+          showToast(
+            "success",
+            acceptedPairs.length === 1
+              ? "تم ربط الرسالتين في حزمة واحدة."
+              : `تم ربط ${formatArabicNumber(acceptedPairs.length)} أزواج بنجاح.`,
+          );
+        } else if (decision === "dismissed") {
+          haptic("light");
+          showToast(
+            "info",
+            targets.length === 1
+              ? "تم إخفاء الاقتراح."
+              : `تم إخفاء ${formatArabicNumber(targets.length)} اقتراحات.`,
+          );
+        } else if (decision === "rejected") {
+          haptic("warning");
+          showToast("info", "تم استبعاد الاقتراح نهائياً.");
+        }
+
+        await Promise.all([
+          Promise.resolve(
+            onWorkflowMutated({
+              reloadMessages: Boolean(groupJid),
+              includeSyncStatus: true,
+              includeProducts: true,
+            }),
+          ),
+          refreshActiveReviewsSilently(),
+        ]);
+      } catch (err) {
+        haptic("warning");
+        showToast(
+          "error",
+          formatUserErrorMessage(err, "تعذر حفظ قرار الربط. حاول مرة أخرى."),
+        );
+      } finally {
+        setLocalDecisionPending(null);
+      }
+    },
+    [
+      effectiveDecisionPending,
+      groupJid,
+      onWorkflowMutated,
+      refreshActiveReviewsSilently,
+      showToast,
+    ],
+  );
+
+  const handleInlineSuggestionDecision = useCallback(
+    (input: InlineSuggestionDecisionInput) => {
+      const pairKey = undirectedMessagePairKey(
+        input.sourceMessageId,
+        input.candidateMessageId,
+      );
+      void handleApplyLinkDecisions(
+        [
+          {
+            sourceMessageId: input.sourceMessageId,
+            candidateMessageId: input.candidateMessageId,
+            checkedPhotoIds: input.checkedPhotoIds,
+            candidatePhotoIds: input.candidatePhotoIds,
+            hydratedItem: input.hydratedItem,
+          },
+        ],
+        input.decision,
+        `decide:${pairKey}`,
+      );
+    },
+    [handleApplyLinkDecisions],
+  );
+
+  const handleToggleBundleMember = useCallback(
+    async (bundleId: string, messageId: string, included: boolean) => {
+      if (bundleMemberPendingKey) return;
+      const key = `${bundleId}:${messageId}`;
+      setBundleMemberPendingKey(key);
+      try {
+        await updateWhatsAppBundleMembers(bundleId, {
+          updates: [{ messageId, included }],
+        });
+        haptic(included ? "success" : "light");
+        if (!included) {
+          setUndoState({
+            kind: "member",
+            bundleId,
+            messageId,
+            acceptedAtMs: Date.now(),
+          });
+          showToast("info", "تم فصل الصورة إلى بطاقة مستقلة.");
+        } else {
+          showToast("success", "تمت إعادة تضمين الصورة في الحزمة.");
+        }
+        await Promise.all([
+          Promise.resolve(
+            onWorkflowMutated({
+              reloadMessages: Boolean(groupJid),
+              includeSyncStatus: false,
+              includeProducts: true,
+            }),
+          ),
+          refreshActiveReviewsSilently(),
+        ]);
+      } catch (err) {
+        haptic("warning");
+        showToast(
+          "error",
+          formatUserErrorMessage(
+            err,
+            included
+              ? "تعذرت إعادة تضمين الصورة."
+              : "تعذر فصل الصورة من الحزمة.",
+          ),
+        );
+      } finally {
+        setBundleMemberPendingKey(null);
+      }
+    },
+    [
+      bundleMemberPendingKey,
+      groupJid,
+      onWorkflowMutated,
+      refreshActiveReviewsSilently,
+      showToast,
+    ],
+  );
+
+  const handleUndoBannerPress = useCallback(async () => {
+    const active = undoState;
+    if (!active) return;
+    setUndoState(null);
+    if (active.kind === "member") {
+      await handleToggleBundleMember(active.bundleId, active.messageId, true);
+      return;
+    }
+    setLocalDecisionPending("undo:banner");
+    try {
+      for (const pair of active.pairs) {
+        await undoWhatsAppContentAssociation({
+          firstMessageId: pair.firstMessageId,
+          secondMessageId: pair.secondMessageId,
+          mode: "reset",
+        });
+      }
+      haptic("light");
+      showToast("info", "تم التراجع عن الربط.");
+      await Promise.all([
+        Promise.resolve(
+          onWorkflowMutated({
+            reloadMessages: Boolean(groupJid),
+            includeSyncStatus: true,
+            includeProducts: true,
+          }),
+        ),
+        refreshActiveReviewsSilently(),
+      ]);
+    } catch (err) {
+      showToast(
+        "error",
+        formatUserErrorMessage(err, "تعذر التراجع عن الربط."),
+      );
+    } finally {
+      setLocalDecisionPending(null);
+    }
+  }, [
+    groupJid,
+    handleToggleBundleMember,
+    onWorkflowMutated,
+    refreshActiveReviewsSilently,
+    showToast,
+    undoState,
+  ]);
+
+  const handleUndoSavedAssociation = useCallback(
+    async (firstMessageId: string, secondMessageId: string) => {
+      await Promise.resolve(onUndoAssociation(firstMessageId, secondMessageId));
+      await refreshActiveReviewsSilently();
+    },
+    [onUndoAssociation, refreshActiveReviewsSilently],
+  );
+
+  const handleAutomationChange = useCallback(
+    async (mode: LinkAutomationMode) => {
+      if (!activeGroupId || automationSaving || mode === effectiveAutomation) {
+        return;
+      }
+      setAutomationSaving(true);
+      setLocalAutomationByGroupId((curr) => ({ ...curr, [activeGroupId]: mode }));
+      try {
+        await updateWhatsAppGroupLinkAutomation(activeGroupId, {
+          linkAutomation: mode,
+          ...(instanceName ? { instanceName } : {}),
+        });
+        haptic("success");
+        if (mode === "manual") {
+          setPendingItems([]);
+          setPendingCursor(null);
+        }
+        showToast(
+          "success",
+          `تم ضبط الربط على: ${linkAutomationLabelAr(mode)}.`,
+        );
+        await onWorkflowMutated({
+          reloadMessages: Boolean(groupJid),
+          includeSyncStatus: true,
+          includeProducts: false,
+        });
+        if (mode !== "manual") {
+          await loadPendingReviews({ silent: true });
+        }
+      } catch (err) {
+        setLocalAutomationByGroupId((curr) => {
+          const next = { ...curr };
+          delete next[activeGroupId];
+          return next;
+        });
+        showToast(
+          "error",
+          formatUserErrorMessage(err, "تعذر تحديث وضع الربط للمجموعة."),
+        );
+      } finally {
+        setAutomationSaving(false);
+      }
+    },
+    [
+      activeGroupId,
+      automationSaving,
+      effectiveAutomation,
+      groupJid,
+      instanceName,
+      loadPendingReviews,
+      onWorkflowMutated,
+      showToast,
+    ],
+  );
+
+  const handleSenderPolicyUpdate = useCallback(
+    async (
+      sender: WhatsAppGroupSender,
+      patch: { role?: SenderRole; trust?: SenderTrust },
+    ) => {
+      if (!activeGroupId || savingSenderKey) return;
+      setSavingSenderKey(sender.senderKey);
+      try {
+        const result = await updateWhatsAppSenderPolicy({
+          groupId: activeGroupId,
+          senderId: sender.senderKey,
+          ...(instanceName ? { instanceName } : {}),
+          ...patch,
+        });
+        setSenders((curr) =>
+          curr.map((entry) =>
+            entry.senderKey === sender.senderKey
+              ? {
+                  ...entry,
+                  role: result.sender.role,
+                  trust: result.sender.trust,
+                }
+              : entry,
+          ),
+        );
+        haptic("light");
+        showToast("success", "تم تحديث صلاحية المُرسل.");
+        await Promise.all([
+          Promise.resolve(
+            onWorkflowMutated({
+              reloadMessages: Boolean(groupJid),
+              includeSenders: true,
+              includeSyncStatus: false,
+              includeProducts: false,
+            }),
+          ),
+          refreshActiveReviewsSilently(),
+        ]);
+      } catch (err) {
+        showToast(
+          "error",
+          formatUserErrorMessage(err, "تعذر حفظ صلاحية المُرسل."),
+        );
+      } finally {
+        setSavingSenderKey(null);
+      }
+    },
+    [
+      activeGroupId,
+      groupJid,
+      instanceName,
+      onWorkflowMutated,
+      refreshActiveReviewsSilently,
+      savingSenderKey,
+      showToast,
+    ],
+  );
+
+  const handleChipPress = useCallback(
+    (nextMode: WorkspaceViewMode) => {
+      if (!isLinkReviewView(nextMode) && !groupJid) {
+        const firstGroup = availableGroups[0];
+        if (firstGroup && onSelectGroup) {
+          onSelectGroup(firstGroup);
+        }
+      }
+      onViewModeChange(nextMode);
+    },
+    [availableGroups, groupJid, onSelectGroup, onViewModeChange],
+  );
+
+  const handleJumpToGroupById = useCallback(
+    (targetGroupId: string) => {
+      const target = availableGroups.find((g) => g.groupId === targetGroupId);
+      if (!target || !onSelectGroup) return;
+      onSelectGroup(target);
+      onViewModeChange("all");
+    },
+    [availableGroups, onSelectGroup, onViewModeChange],
+  );
+
+  const handleRefreshAll = useCallback(() => {
+    if (groupJid) onRefresh();
+    void loadPendingReviews();
+    if (viewMode === "links_accepted") {
+      void loadHistoryReviews("accepted");
+    } else if (viewMode === "links_dismissed") {
+      void loadHistoryReviews("dismissed");
+    }
+    if (settingsOpen && activeGroupId) {
+      void loadSenders();
+    }
+  }, [
+    activeGroupId,
+    groupJid,
+    loadHistoryReviews,
+    loadPendingReviews,
+    loadSenders,
+    onRefresh,
+    settingsOpen,
+    viewMode,
+  ]);
+
+  const handleToggleSelectMessage = useCallback((messageId: string) => {
+    setSelectedMessageIds((curr) => ({ ...curr, [messageId]: !curr[messageId] }));
+  }, []);
+
+  const handleToggleSelectLink = useCallback((itemId: string) => {
+    setSelectedLinkIds((curr) => {
+      const next = { ...curr };
+      if (next[itemId]) delete next[itemId];
+      else next[itemId] = true;
+      return next;
+    });
+  }, []);
+
+  const handleBatchConvert = useCallback(async () => {
+    if (!onBatchAddToProductReview || selectedMessageIdList.length === 0) return;
+    await onBatchAddToProductReview(selectedMessageIdList);
+    setSelectedMessageIds({});
+    setSelectionMode(false);
+  }, [onBatchAddToProductReview, selectedMessageIdList]);
+
+  const handleBatchLinkDecision = useCallback(
+    async (decision: "accepted" | "dismissed") => {
+      const chosen = pendingItems.filter((item) =>
+        Boolean(selectedLinkIds[item.id]),
+      );
+      if (chosen.length === 0) return;
+      const targets = chosen
+        .map((item) => {
+          const candidateId =
+            item.candidateMessage?.id ?? item.candidateMessageIds[0];
+          if (!candidateId) return null;
+          const distinctPhotoIds =
+            item.candidateMessageIds.length > 0
+              ? item.candidateMessageIds
+              : [
+                  ...new Set(
+                    (item.candidateMessage?.media ?? []).map((m) => m.messageId),
+                  ),
+                ];
+          const unchecked = uncheckedReviewPhotos[item.id] ?? {};
+          const checkedPhotoIds = distinctPhotoIds.filter(
+            (id) => !unchecked[id],
+          );
+          return {
+            sourceMessageId: item.sourceMessage.id,
+            candidateMessageId: candidateId,
+            checkedPhotoIds:
+              distinctPhotoIds.length >= 2 ? checkedPhotoIds : undefined,
+            candidatePhotoIds:
+              distinctPhotoIds.length >= 2 ? distinctPhotoIds : undefined,
+            hydratedItem: item,
+          };
+        })
+        .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+      await handleApplyLinkDecisions(targets, decision, `batch:${decision}`);
+      setSelectionMode(false);
+    },
+    [handleApplyLinkDecisions, pendingItems, selectedLinkIds, uncheckedReviewPhotos],
+  );
+
+  const openSinglePreview = useCallback((url: string) => {
+    if (!url) return;
+    setLightbox({
+      items: [{ id: url, mediaType: "image", url }],
+      index: 0,
+    });
+  }, []);
+
+  const openMultiLightbox = useCallback(
+    (items: LightboxMediaItem[], initialIndex: number) => {
+      if (items.length === 0) return;
+      setLightbox({
+        items,
+        index: Math.max(0, Math.min(initialIndex, items.length - 1)),
+      });
+    },
+    [],
+  );
+
+  const filterChips: Array<{
+    key: WorkspaceViewMode;
+    label: string;
+    count?: number;
+    tone?: "warning" | "primary";
+  }> = [
+    { key: "all", label: "الكل", count: allTotal },
+    {
+      key: "links_pending",
+      label: "اقتراحات الربط",
+      count: pendingBadgeCount > 0 ? pendingBadgeCount : undefined,
+      tone: "warning",
+    },
+    {
+      key: "actionable",
+      label: "جاهزة للمراجعة",
+      count: actionableTotal && actionableTotal > 0 ? actionableTotal : undefined,
+      tone: "primary",
+    },
+    {
+      key: "issues",
+      label: "تحتاج انتباه",
+      count: issuesTotal && issuesTotal > 0 ? issuesTotal : undefined,
+      tone: "warning",
+    },
+    { key: "media", label: "ذات وسائط" },
+    { key: "processed", label: "تمت معالجتها" },
+    { key: "links_accepted", label: "روابط محفوظة" },
+    { key: "links_dismissed", label: "مُخفاة" },
+  ];
+
+  const canMultiSelect = inLinkView
+    ? viewMode === "links_pending" && pendingItems.length > 0
+    : Boolean(onBatchAddToProductReview) && convertibleMessageIds.length > 0;
+
+  const senderFilterLabel =
+    senderFilter === "merchant"
+      ? "من رقمي"
+      : senderFilter === "customer"
+        ? "مشاركون آخرون"
+        : "كل المُرسلين";
+
+  const headerTitle = groupJid ? groupName || "مجموعة واتساب" : "كل المجموعات";
+  const headerSubtitle = groupJid
+    ? [
+        `${formatArabicNumber(allTotal ?? total)} رسالة`,
+        linkAutomationLabelAr(effectiveAutomation),
+        pendingBadgeCount > 0
+          ? `${formatArabicNumber(pendingBadgeCount)} اقتراح ربط`
+          : null,
+      ]
+        .filter(Boolean)
+        .join(" · ")
+    : `${formatArabicNumber(availableGroups.length)} مجموعة · ${formatArabicNumber(pendingBadgeCount)} اقتراح ربط`;
+
+  const renderMessageGroup = useCallback(
+    ({ item }: { item: DisplayedWhatsAppMessageGroup }) => {
+      const anchor =
+        item.messages.find((m) =>
+          Boolean(m.textBody?.trim() || m.caption?.trim()),
+        ) ?? item.messages[0];
+      const anchorId = anchor?.id ?? "";
+      return (
+        <WhatsAppMessageGroupCard
+          group={item}
+          convertingMessageIds={convertingMessageIds}
+          selectionMode={selectionMode}
+          selected={Boolean(anchorId && selectedMessageIds[anchorId])}
+          onToggleSelect={handleToggleSelectMessage}
+          onPreview={openSinglePreview}
+          onOpenMedia={openMultiLightbox}
+          onAddToProductReview={onAddToProductReview}
+          onOpenLinkedProducts={onOpenLinkedProducts}
+          associationDecisionPending={effectiveDecisionPending}
+          hydratedLinkReviewsByPair={hydratedLinkReviewsByPair}
+          onDecideSuggestion={handleInlineSuggestionDecision}
+          onToggleBundleMember={handleToggleBundleMember}
+          bundleMemberPendingKey={bundleMemberPendingKey}
+          onUndoAssociation={(firstId, secondId) => {
+            void handleUndoSavedAssociation(firstId, secondId);
+          }}
+        />
+      );
+    },
+    [
+      bundleMemberPendingKey,
+      convertingMessageIds,
+      effectiveDecisionPending,
+      handleInlineSuggestionDecision,
+      handleToggleBundleMember,
+      handleToggleSelectMessage,
+      handleUndoSavedAssociation,
+      hydratedLinkReviewsByPair,
+      onAddToProductReview,
+      onOpenLinkedProducts,
+      openMultiLightbox,
+      openSinglePreview,
+      selectedMessageIds,
+      selectionMode,
+    ],
+  );
+
+  const renderLinkReviewItem = useCallback(
+    ({ item }: { item: WhatsAppLinkReviewItem }) => {
+      const isPending = currentLinkStatus === "pending";
+      const isAccepted = currentLinkStatus === "accepted";
+      const isDismissed = currentLinkStatus === "dismissed";
+      const candidateMsg = item.candidateMessage;
+      const candidateId = candidateMsg?.id ?? item.candidateMessageIds[0] ?? "";
+      const candidateMedia = candidateMsg?.media ?? [];
+      const pairKey = undirectedMessagePairKey(
+        item.sourceMessage.id,
+        candidateId,
+      );
+      const chips = linkEvidenceChips({
+        rule: item.rule,
+        reason: item.reason,
+        confidence: item.confidence,
+        evidence: item.evidence,
+      });
+      const distinctPhotoIds =
+        item.candidateMessageIds.length > 0
+          ? item.candidateMessageIds
+          : [...new Set(candidateMedia.map((m) => m.messageId))];
+      const hasMultiPhotoSelect = isPending && distinctPhotoIds.length >= 2;
+      const unchecked = uncheckedReviewPhotos[item.id] ?? {};
+      const checkedPhotoIds = distinctPhotoIds.filter((id) => !unchecked[id]);
+      const isSelected = Boolean(selectedLinkIds[item.id]);
+      const isBusy =
+        effectiveDecisionPending === `decide:${pairKey}` ||
+        effectiveDecisionPending ===
+          `undo:${item.sourceMessage.id}:${candidateId}`;
+      const convertingSource = Boolean(
+        convertingMessageIds[item.sourceMessage.id],
+      );
+      const timeLabel = formatArabicRelativeTime(item.sourceMessage.timestamp);
+      const senderLabel = formatSenderIdentity({
+        displayName: item.sourceMessage.senderName,
+        senderKey: item.sourceMessage.senderId ?? "unknown",
+      });
+
+      const togglePhoto = (photoMessageId: string) => {
+        setUncheckedReviewPhotos((curr) => {
+          const nextItem = { ...(curr[item.id] ?? {}) };
+          if (nextItem[photoMessageId]) delete nextItem[photoMessageId];
+          else nextItem[photoMessageId] = true;
+          return { ...curr, [item.id]: nextItem };
+        });
+      };
+
+      return (
+        <View
+          style={[
+            styles.reviewCard,
+            {
+              backgroundColor: colors.card,
+              borderColor:
+                selectionMode && isSelected ? colors.primary : colors.border,
+            },
+          ]}
+        >
+          <View style={styles.reviewCardHeader}>
+            <View style={styles.reviewMetaCol}>
+              <View style={styles.reviewTitleRow}>
+                {selectionMode && isPending ? (
+                  <Pressable
+                    accessibilityRole="checkbox"
+                    accessibilityState={{ checked: isSelected }}
+                    onPress={() => handleToggleSelectLink(item.id)}
+                    style={[
+                      styles.selectCircle,
+                      {
+                        backgroundColor: isSelected
+                          ? colors.primary
+                          : colors.card,
+                        borderColor: isSelected
+                          ? colors.primary
+                          : colors.controlBorder,
+                      },
+                    ]}
+                  >
+                    {isSelected ? (
+                      <Icon
+                        name="check"
+                        size={12}
+                        color={colors.primaryForeground}
+                      />
+                    ) : null}
+                  </Pressable>
+                ) : null}
+                <Text
+                  style={[styles.reviewSenderText, { color: colors.foreground }]}
+                  numberOfLines={1}
+                >
+                  {senderLabel}
+                </Text>
+                {timeLabel ? (
+                  <Text
+                    style={[
+                      styles.reviewTimeText,
+                      { color: colors.mutedForeground },
+                    ]}
+                  >
+                    · {timeLabel}
+                  </Text>
+                ) : null}
+              </View>
+              {!groupJid && item.groupSubject ? (
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => handleJumpToGroupById(item.groupId)}
+                  style={styles.reviewGroupLinkRow}
+                >
+                  <Text
+                    style={[styles.reviewGroupLink, { color: colors.primary }]}
+                    numberOfLines={1}
+                  >
+                    {item.groupSubject}
+                  </Text>
+                  <Icon name="chevron-left" size={12} color={colors.primary} />
+                </Pressable>
+              ) : null}
+            </View>
+            <StatusPill
+              label={
+                isAccepted ? "مرتبط" : isDismissed ? "مُخفى" : "مقترح"
+              }
+              tone={
+                isAccepted ? "green" : isDismissed ? "muted" : "amber"
+              }
+            />
+          </View>
+
+          <View style={styles.evidenceRow}>
+            {chips.map((chip) => (
+              <View
+                key={chip}
+                style={[
+                  styles.evidenceChip,
+                  {
+                    backgroundColor: colors.accent,
+                    borderColor: colors.border,
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.evidenceChipText,
+                    { color: colors.accentForeground },
+                  ]}
+                >
+                  {chip}
+                </Text>
+              </View>
+            ))}
+          </View>
+
+          {/* Source & Candidate pair preview */}
+          <View
+            style={[
+              styles.pairBox,
+              {
+                backgroundColor: colors.background,
+                borderColor: colors.border,
+              },
+            ]}
+          >
+            <View style={styles.pairEndpoint}>
+              <Text
+                style={[
+                  styles.pairEndpointLabel,
+                  { color: colors.mutedForeground },
+                ]}
+              >
+                الرسالة الأساسية
+              </Text>
+              {item.sourceMessage.text ? (
+                <Text
+                  style={[styles.pairBodyText, { color: colors.foreground }]}
+                  numberOfLines={3}
+                >
+                  {item.sourceMessage.text}
+                </Text>
+              ) : null}
+              {item.sourceMessage.media.length > 0 ? (
+                <View style={styles.reviewThumbRow}>
+                  {item.sourceMessage.media.slice(0, 4).map((media) => (
+                    <Pressable
+                      key={`${media.messageId}:${media.id}`}
+                      onPress={() =>
+                        openSinglePreview(absoluteLinkReviewMediaUrl(media.url))
+                      }
+                      style={[
+                        styles.reviewThumbWrap,
+                        { borderColor: colors.border },
+                      ]}
+                    >
+                      <Image
+                        source={{
+                          uri: absoluteLinkReviewMediaUrl(media.url),
+                        }}
+                        style={styles.reviewThumbImg}
+                        contentFit="cover"
+                        cachePolicy="memory-disk"
+                      />
+                    </Pressable>
+                  ))}
+                </View>
+              ) : null}
+              {!item.sourceMessage.text &&
+              item.sourceMessage.media.length === 0 ? (
+                <Text
+                  style={[
+                    styles.reviewTimeText,
+                    { color: colors.mutedForeground },
+                  ]}
+                >
+                  رسالة بلا نص
+                </Text>
+              ) : null}
+            </View>
+
+            <View
+              style={[
+                styles.pairDivider,
+                { borderTopColor: colors.border },
+              ]}
+            >
+              <Icon name="link-2" size={13} color={colors.primary} />
+            </View>
+
+            <View style={styles.pairEndpoint}>
+              <Text
+                style={[
+                  styles.pairEndpointLabel,
+                  { color: colors.mutedForeground },
+                ]}
+              >
+                {hasMultiPhotoSelect
+                  ? `الوسائط المقترحة (${formatArabicNumber(checkedPhotoIds.length)}/${formatArabicNumber(distinctPhotoIds.length)} محددة)`
+                  : "الرسالة المقترحة"}
+              </Text>
+              {candidateMsg?.text ? (
+                <Text
+                  style={[styles.pairBodyText, { color: colors.foreground }]}
+                  numberOfLines={3}
+                >
+                  {candidateMsg.text}
+                </Text>
+              ) : null}
+              {candidateMedia.length > 0 ? (
+                <View style={styles.reviewThumbRow}>
+                  {candidateMedia.slice(0, 8).map((media) => {
+                    const checked = !unchecked[media.messageId];
+                    return (
+                      <Pressable
+                        key={`${media.messageId}:${media.id}`}
+                        accessibilityRole={
+                          hasMultiPhotoSelect ? "checkbox" : "button"
+                        }
+                        accessibilityState={
+                          hasMultiPhotoSelect ? { checked } : undefined
+                        }
+                        onPress={() =>
+                          hasMultiPhotoSelect
+                            ? togglePhoto(media.messageId)
+                            : openSinglePreview(
+                                absoluteLinkReviewMediaUrl(media.url),
+                              )
+                        }
+                        style={[
+                          styles.reviewThumbWrap,
+                          {
+                            borderColor:
+                              hasMultiPhotoSelect && checked
+                                ? colors.primary
+                                : colors.border,
+                            opacity:
+                              hasMultiPhotoSelect && !checked ? 0.4 : 1,
+                          },
+                        ]}
+                      >
+                        <Image
+                          source={{
+                            uri: absoluteLinkReviewMediaUrl(media.url),
+                          }}
+                          style={styles.reviewThumbImg}
+                          contentFit="cover"
+                          cachePolicy="memory-disk"
+                        />
+                        {hasMultiPhotoSelect ? (
+                          <View
+                            style={[
+                              styles.reviewThumbCheck,
+                              {
+                                backgroundColor: checked
+                                  ? colors.primary
+                                  : colors.card,
+                                borderColor: checked
+                                  ? colors.primary
+                                  : colors.controlBorder,
+                              },
+                            ]}
+                          >
+                            {checked ? (
+                              <Icon
+                                name="check"
+                                size={10}
+                                color={colors.primaryForeground}
+                              />
+                            ) : null}
+                          </View>
+                        ) : null}
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              ) : null}
+              {!candidateMsg?.text && candidateMedia.length === 0 ? (
+                <Text
+                  style={[
+                    styles.reviewTimeText,
+                    { color: colors.mutedForeground },
+                  ]}
+                >
+                  رسالة بلا نص
+                </Text>
+              ) : null}
+            </View>
+          </View>
+
+          {!selectionMode && candidateId ? (
+            <View style={styles.reviewActionsRow}>
+              {isPending ? (
+                <>
+                  <Pressable
+                    accessibilityRole="button"
+                    disabled={
+                      Boolean(effectiveDecisionPending) ||
+                      (hasMultiPhotoSelect && checkedPhotoIds.length === 0)
+                    }
+                    onPress={() =>
+                      void handleApplyLinkDecisions(
+                        [
+                          {
+                            sourceMessageId: item.sourceMessage.id,
+                            candidateMessageId: candidateId,
+                            checkedPhotoIds: hasMultiPhotoSelect
+                              ? checkedPhotoIds
+                              : undefined,
+                            candidatePhotoIds: hasMultiPhotoSelect
+                              ? distinctPhotoIds
+                              : undefined,
+                            hydratedItem: item,
+                          },
+                        ],
+                        "accepted",
+                        `decide:${pairKey}`,
+                      )
+                    }
+                    style={({ pressed }) => [
+                      styles.reviewPrimaryBtn,
+                      {
+                        backgroundColor: colors.primary,
+                        opacity:
+                          effectiveDecisionPending ||
+                          (hasMultiPhotoSelect && checkedPhotoIds.length === 0)
+                            ? 0.5
+                            : pressed
+                              ? 0.85
+                              : 1,
+                      },
+                    ]}
+                  >
+                    {isBusy ? (
+                      <ActivityIndicator
+                        size="small"
+                        color={colors.primaryForeground}
+                      />
+                    ) : (
+                      <>
+                        <Icon
+                          name="check"
+                          size={14}
+                          color={colors.primaryForeground}
+                        />
+                        <Text
+                          style={[
+                            styles.reviewPrimaryLabel,
+                            { color: colors.primaryForeground },
+                          ]}
+                        >
+                          {hasMultiPhotoSelect &&
+                          checkedPhotoIds.length < distinctPhotoIds.length
+                            ? `ربط (${formatArabicNumber(checkedPhotoIds.length)}/${formatArabicNumber(distinctPhotoIds.length)})`
+                            : "ربط الرسالتين"}
+                        </Text>
+                      </>
+                    )}
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    disabled={Boolean(effectiveDecisionPending)}
+                    onPress={() =>
+                      void handleApplyLinkDecisions(
+                        [
+                          {
+                            sourceMessageId: item.sourceMessage.id,
+                            candidateMessageId: candidateId,
+                            hydratedItem: item,
+                          },
+                        ],
+                        "dismissed",
+                        `decide:${pairKey}`,
+                      )
+                    }
+                    style={({ pressed }) => [
+                      styles.reviewSecondaryBtn,
+                      {
+                        backgroundColor: colors.card,
+                        borderColor: colors.controlBorder,
+                        opacity: effectiveDecisionPending
+                          ? 0.5
+                          : pressed
+                            ? 0.82
+                            : 1,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.reviewSecondaryLabel,
+                        { color: colors.foreground },
+                      ]}
+                    >
+                      إخفاء
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="استبعاد نهائي"
+                    disabled={Boolean(effectiveDecisionPending)}
+                    onPress={() =>
+                      void handleApplyLinkDecisions(
+                        [
+                          {
+                            sourceMessageId: item.sourceMessage.id,
+                            candidateMessageId: candidateId,
+                            hydratedItem: item,
+                          },
+                        ],
+                        "rejected",
+                        `decide:${pairKey}`,
+                      )
+                    }
+                    style={({ pressed }) => [
+                      styles.reviewIconBtn,
+                      {
+                        backgroundColor: colors.card,
+                        borderColor: colors.controlBorder,
+                        opacity: effectiveDecisionPending
+                          ? 0.5
+                          : pressed
+                            ? 0.82
+                            : 1,
+                      },
+                    ]}
+                  >
+                    <Icon name="x" size={15} color={colors.destructive} />
+                  </Pressable>
+                </>
+              ) : isAccepted ? (
+                <>
+                  <Pressable
+                    accessibilityRole="button"
+                    disabled={convertingSource}
+                    onPress={() => onAddToProductReview(item.sourceMessage.id)}
+                    style={({ pressed }) => [
+                      styles.reviewPrimaryBtn,
+                      {
+                        backgroundColor: colors.primary,
+                        opacity: convertingSource
+                          ? 0.55
+                          : pressed
+                            ? 0.85
+                            : 1,
+                      },
+                    ]}
+                  >
+                    {convertingSource ? (
+                      <ActivityIndicator
+                        size="small"
+                        color={colors.primaryForeground}
+                      />
+                    ) : (
+                      <>
+                        <Icon
+                          name="sparkles"
+                          size={14}
+                          color={colors.primaryForeground}
+                        />
+                        <Text
+                          style={[
+                            styles.reviewPrimaryLabel,
+                            { color: colors.primaryForeground },
+                          ]}
+                        >
+                          تحويل لمنتج
+                        </Text>
+                      </>
+                    )}
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    disabled={Boolean(effectiveDecisionPending)}
+                    onPress={() =>
+                      AppAlert.alert(
+                        "إلغاء هذا الارتباط؟",
+                        "سيتم فصل الرسالتين وحفظ الفصل حتى لا يُعاد الربط تلقائياً.",
+                        [
+                          { text: "إبقاء", style: "cancel" },
+                          {
+                            text: "فصل الربط",
+                            style: "destructive",
+                            onPress: () =>
+                              void handleUndoSavedAssociation(
+                                item.sourceMessage.id,
+                                candidateId,
+                              ),
+                          },
+                        ],
+                      )
+                    }
+                    style={({ pressed }) => [
+                      styles.reviewSecondaryBtn,
+                      {
+                        backgroundColor: colors.destructiveSoft,
+                        borderColor: colors.destructive,
+                        opacity: effectiveDecisionPending
+                          ? 0.5
+                          : pressed
+                            ? 0.82
+                            : 1,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.reviewSecondaryLabel,
+                        { color: colors.destructive },
+                      ]}
+                    >
+                      فصل الربط
+                    </Text>
+                  </Pressable>
+                </>
+              ) : (
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={Boolean(effectiveDecisionPending)}
+                  onPress={() =>
+                    void handleApplyLinkDecisions(
+                      [
+                        {
+                          sourceMessageId: item.sourceMessage.id,
+                          candidateMessageId: candidateId,
+                          hydratedItem: item,
+                        },
+                      ],
+                      "accepted",
+                      `decide:${pairKey}`,
+                    )
+                  }
+                  style={({ pressed }) => [
+                    styles.reviewSecondaryBtn,
+                    {
+                      flex: 1,
+                      backgroundColor: colors.card,
+                      borderColor: colors.primary,
+                      opacity: effectiveDecisionPending
+                        ? 0.5
+                        : pressed
+                          ? 0.82
+                          : 1,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.reviewSecondaryLabel,
+                      { color: colors.primary },
+                    ]}
+                  >
+                    إعادة الربط
+                  </Text>
+                </Pressable>
+              )}
+            </View>
+          ) : null}
+        </View>
+      );
+    },
+    [
+      colors,
+      convertingMessageIds,
+      currentLinkStatus,
+      effectiveDecisionPending,
+      groupJid,
+      handleApplyLinkDecisions,
+      handleJumpToGroupById,
+      handleToggleSelectLink,
+      handleUndoSavedAssociation,
+      onAddToProductReview,
+      openSinglePreview,
+      selectedLinkIds,
+      selectionMode,
+      uncheckedReviewPhotos,
+    ],
+  );
+
+  const activeLinkItems =
+    currentLinkStatus === "pending" ? pendingItems : historyItems;
+  const activeLinkLoading =
+    currentLinkStatus === "pending" ? pendingLoading : historyLoading;
+  const activeLinkError =
+    currentLinkStatus === "pending" ? pendingError : historyError;
+  const activeLinkCursor =
+    currentLinkStatus === "pending" ? pendingCursor : historyCursor;
+
+  const undoRemaining = undoState
+    ? undoSecondsRemaining(undoState.acceptedAtMs, undoNowMs)
+    : 0;
+
+  return (
+    <Modal
+      visible={visible}
+      animationType="slide"
+      presentationStyle="fullScreen"
+      onRequestClose={() => {
+        if (lightbox) {
+          setLightbox(null);
+          return;
+        }
+        onClose();
+      }}
+    >
+      <View
+        style={[
+          styles.root,
+          {
+            backgroundColor: colors.background,
+            paddingTop: Math.max(insets.top, 8),
+          },
+        ]}
+      >
+        {/* Unified Top Header */}
+        <View
+          style={[
+            styles.header,
+            {
+              backgroundColor: colors.card,
+              borderBottomColor: colors.border,
+            },
+          ]}
+        >
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="إغلاق مساحة عمل واتساب"
+            onPress={onClose}
+            style={({ pressed }) => [
+              styles.headerIconBtn,
+              {
+                backgroundColor: colors.background,
+                borderColor: colors.border,
+                opacity: pressed ? 0.78 : 1,
+              },
+            ]}
+          >
+            <Icon name="arrow-right" size={18} color={colors.foreground} />
+          </Pressable>
+
+          <Pressable
+            accessibilityRole="button"
+            disabled={availableGroups.length === 0}
+            onPress={() => setGroupPickerOpen((curr) => !curr)}
+            style={styles.headerTitlePressable}
+          >
+            <View style={styles.headerTitleRow}>
+              <Text
+                style={[styles.headerTitle, { color: colors.foreground }]}
+                numberOfLines={1}
+              >
+                {headerTitle}
+              </Text>
+              {availableGroups.length > 0 ? (
+                <Icon
+                  name={groupPickerOpen ? "chevron-up" : "chevron-down"}
+                  size={15}
+                  color={colors.mutedForeground}
+                />
+              ) : null}
+            </View>
+            <Text
+              style={[styles.headerSubtitle, { color: colors.mutedForeground }]}
+              numberOfLines={1}
+            >
+              {headerSubtitle}
+            </Text>
+          </Pressable>
+
+          <View style={styles.headerActions}>
+            {activeGroupId ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="إعدادات الربط والمُرسلين"
+                onPress={() => setSettingsOpen((curr) => !curr)}
+                style={({ pressed }) => [
+                  styles.headerIconBtn,
+                  {
+                    backgroundColor: settingsOpen
+                      ? colors.primary
+                      : effectiveAutomation !== "auto"
+                        ? colors.accent
+                        : colors.background,
+                    borderColor: settingsOpen
+                      ? colors.primary
+                      : colors.border,
+                    opacity: pressed ? 0.8 : 1,
+                  },
+                ]}
+              >
+                <Icon
+                  name="settings"
+                  size={16}
+                  color={
+                    settingsOpen
+                      ? colors.primaryForeground
+                      : effectiveAutomation !== "auto"
+                        ? colors.accentForeground
+                        : colors.foreground
+                  }
+                />
+              </Pressable>
+            ) : null}
+
+            {canMultiSelect ? (
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => {
+                  setSelectionMode((curr) => !curr);
+                  setSelectedMessageIds({});
+                  setSelectedLinkIds({});
+                }}
+                style={({ pressed }) => [
+                  styles.selectToggleBtn,
+                  {
+                    backgroundColor: selectionMode
+                      ? colors.primary
+                      : colors.background,
+                    borderColor: selectionMode ? colors.primary : colors.border,
+                    opacity: pressed ? 0.8 : 1,
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.selectToggleLabel,
+                    {
+                      color: selectionMode
+                        ? colors.primaryForeground
+                        : colors.foreground,
+                    },
+                  ]}
+                >
+                  {selectionMode ? "إلغاء" : "تحديد"}
+                </Text>
+              </Pressable>
+            ) : null}
+
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="تحديث"
+              disabled={refreshing || loading || pendingLoading}
+              onPress={handleRefreshAll}
+              style={({ pressed }) => [
+                styles.headerIconBtn,
+                {
+                  backgroundColor: colors.background,
+                  borderColor: colors.border,
+                  opacity:
+                    refreshing || loading || pendingLoading
+                      ? 0.5
+                      : pressed
+                        ? 0.78
+                        : 1,
+                },
+              ]}
+            >
+              {refreshing ? (
+                <ActivityIndicator size="small" color={colors.primary} />
+              ) : (
+                <Icon name="refresh-cw" size={15} color={colors.foreground} />
+              )}
+            </Pressable>
+          </View>
+        </View>
+
+        {/* Inline Group Switcher Dropdown (no extra modal) */}
+        {groupPickerOpen && availableGroups.length > 0 ? (
+          <View
+            style={[
+              styles.dropdownPanel,
+              {
+                backgroundColor: colors.card,
+                borderBottomColor: colors.border,
+              },
+            ]}
+          >
+            <ScrollView style={styles.dropdownScroll}>
+              {onSelectAllGroups ? (
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => {
+                    onSelectAllGroups();
+                    if (!isLinkReviewView(viewMode)) {
+                      onViewModeChange("links_pending");
+                    }
+                    setGroupPickerOpen(false);
+                  }}
+                  style={[
+                    styles.dropdownItem,
+                    {
+                      borderBottomColor: colors.border,
+                      backgroundColor: !groupJid
+                        ? colors.accent
+                        : "transparent",
+                    },
+                  ]}
+                >
+                  <View style={styles.dropdownItemCopy}>
+                    <Text
+                      style={[
+                        styles.dropdownItemTitle,
+                        { color: colors.foreground },
+                      ]}
+                    >
+                      كل المجموعات (اقتراحات الربط)
+                    </Text>
+                    <Text
+                      style={[
+                        styles.dropdownItemSub,
+                        { color: colors.mutedForeground },
+                      ]}
+                    >
+                      {formatArabicNumber(availableGroups.length)} مجموعة مزامَنة
+                    </Text>
+                  </View>
+                  {!groupJid ? (
+                    <Icon name="check" size={16} color={colors.primary} />
+                  ) : null}
+                </Pressable>
+              ) : null}
+              {availableGroups.map((entry) => {
+                const isCurrent = entry.groupJid === groupJid;
+                return (
+                  <Pressable
+                    key={entry.groupJid}
+                    accessibilityRole="button"
+                    onPress={() => {
+                      onSelectGroup?.(entry);
+                      setGroupPickerOpen(false);
+                    }}
+                    style={[
+                      styles.dropdownItem,
+                      {
+                        borderBottomColor: colors.border,
+                        backgroundColor: isCurrent
+                          ? colors.accent
+                          : "transparent",
+                      },
+                    ]}
+                  >
+                    <View style={styles.dropdownItemCopy}>
+                      <Text
+                        style={[
+                          styles.dropdownItemTitle,
+                          { color: colors.foreground },
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {entry.groupName}
+                      </Text>
+                      <Text
+                        style={[
+                          styles.dropdownItemSub,
+                          { color: colors.mutedForeground },
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {[
+                          `${formatArabicNumber(entry.savedMessageCount)} رسالة`,
+                          entry.actionableMessageCount > 0
+                            ? `${formatArabicNumber(entry.actionableMessageCount)} جاهزة`
+                            : null,
+                          entry.linkAutomation &&
+                          entry.linkAutomation !== "auto"
+                            ? linkAutomationLabelAr(entry.linkAutomation)
+                            : null,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </Text>
+                    </View>
+                    {isCurrent ? (
+                      <Icon name="check" size={16} color={colors.primary} />
+                    ) : null}
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          </View>
+        ) : null}
+
+        {/* Inline Collapsible Automation & Senders Settings Drawer */}
+        {settingsOpen && activeGroupId ? (
+          <View
+            style={[
+              styles.settingsDrawer,
+              {
+                backgroundColor: colors.card,
+                borderBottomColor: colors.border,
+              },
+            ]}
+          >
+            <ScrollView
+              style={styles.settingsScroll}
+              contentContainerStyle={styles.settingsContent}
+            >
+              <View style={styles.settingsSection}>
+                <View style={styles.settingsHeaderRow}>
+                  <Text
+                    style={[
+                      styles.settingsTitle,
+                      { color: colors.foreground },
+                    ]}
+                  >
+                    وضع ربط الرسائل
+                  </Text>
+                  {automationSaving ? (
+                    <ActivityIndicator size="small" color={colors.primary} />
+                  ) : null}
+                </View>
+                <View style={styles.segmentRow}>
+                  {AUTOMATION_MODES.map((mode) => {
+                    const active = effectiveAutomation === mode;
+                    return (
+                      <Pressable
+                        key={mode}
+                        accessibilityRole="button"
+                        disabled={automationSaving}
+                        onPress={() => void handleAutomationChange(mode)}
+                        style={[
+                          styles.segmentBtn,
+                          {
+                            backgroundColor: active
+                              ? colors.primary
+                              : colors.background,
+                            borderColor: active
+                              ? colors.primary
+                              : colors.controlBorder,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.segmentLabel,
+                            {
+                              color: active
+                                ? colors.primaryForeground
+                                : colors.foreground,
+                            },
+                          ]}
+                        >
+                          {linkAutomationLabelAr(mode)}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+                <Text
+                  style={[
+                    styles.settingsHint,
+                    { color: colors.mutedForeground },
+                  ]}
+                >
+                  {linkAutomationDescriptionAr(effectiveAutomation)}
+                </Text>
+              </View>
+
+              <View
+                style={[
+                  styles.settingsSection,
+                  {
+                    borderTopWidth: StyleSheet.hairlineWidth,
+                    borderTopColor: colors.border,
+                    paddingTop: 10,
+                  },
+                ]}
+              >
+                <View style={styles.settingsHeaderRow}>
+                  <View style={styles.reviewTitleRow}>
+                    <Icon name="users" size={14} color={colors.primary} />
+                    <Text
+                      style={[
+                        styles.settingsTitle,
+                        { color: colors.foreground },
+                      ]}
+                    >
+                      صلاحيات المُرسلين
+                    </Text>
+                  </View>
+                  {autoUndone24h > 0 ? (
+                    <Text
+                      style={[
+                        styles.settingsHint,
+                        { color: colors.warning },
+                      ]}
+                    >
+                      فصل تلقائي (٢٤ س): {formatArabicNumber(autoUndone24h)}
+                    </Text>
+                  ) : null}
+                </View>
+                {sendersLoading && senders.length === 0 ? (
+                  <ActivityIndicator size="small" color={colors.primary} />
+                ) : sendersError ? (
+                  <Pressable onPress={() => void loadSenders()}>
+                    <Text
+                      style={[
+                        styles.settingsHint,
+                        { color: colors.destructive },
+                      ]}
+                    >
+                      {sendersError} · اضغط لإعادة المحاولة
+                    </Text>
+                  </Pressable>
+                ) : senders.length === 0 ? (
+                  <Text
+                    style={[
+                      styles.settingsHint,
+                      { color: colors.mutedForeground },
+                    ]}
+                  >
+                    لا يوجد مُرسلون مسجّلون لهذه المجموعة بعد.
+                  </Text>
+                ) : (
+                  senders.slice(0, 12).map((sender) => {
+                    const busy = savingSenderKey === sender.senderKey;
+                    const display = formatSenderIdentity({
+                      displayName: sender.displayName,
+                      phoneDigits: sender.phoneDigits,
+                      lidId: sender.lidId,
+                      senderKey: sender.senderKey,
+                    });
+                    return (
+                      <View
+                        key={sender.senderKey}
+                        style={[
+                          styles.senderRow,
+                          {
+                            backgroundColor: colors.background,
+                            borderColor: colors.border,
+                            opacity: busy ? 0.6 : 1,
+                          },
+                        ]}
+                      >
+                        <View style={styles.senderTopRow}>
+                          <Text
+                            style={[
+                              styles.senderName,
+                              { color: colors.foreground },
+                            ]}
+                            numberOfLines={1}
+                          >
+                            {display}
+                          </Text>
+                          <Text
+                            style={[
+                              styles.reviewTimeText,
+                              { color: colors.mutedForeground },
+                            ]}
+                          >
+                            {formatArabicNumber(sender.productMessageCount)} عرض
+                          </Text>
+                        </View>
+                        <View style={styles.senderChipsRow}>
+                          {SENDER_ROLES.map((role) => {
+                            const active = sender.role === role;
+                            return (
+                              <Pressable
+                                key={role}
+                                disabled={Boolean(savingSenderKey)}
+                                onPress={() =>
+                                  void handleSenderPolicyUpdate(sender, {
+                                    role,
+                                  })
+                                }
+                                style={[
+                                  styles.miniPill,
+                                  {
+                                    backgroundColor: active
+                                      ? colors.primary
+                                      : colors.card,
+                                    borderColor: active
+                                      ? colors.primary
+                                      : colors.controlBorder,
+                                  },
+                                ]}
+                              >
+                                <Text
+                                  style={[
+                                    styles.miniPillText,
+                                    {
+                                      color: active
+                                        ? colors.primaryForeground
+                                        : colors.foreground,
+                                    },
+                                  ]}
+                                >
+                                  {senderRoleLabelAr(role)}
+                                </Text>
+                              </Pressable>
+                            );
+                          })}
+                          <View style={styles.miniDivider} />
+                          {SENDER_TRUSTS.map((trust) => {
+                            const active = sender.trust === trust;
+                            return (
+                              <Pressable
+                                key={trust}
+                                disabled={Boolean(savingSenderKey)}
+                                onPress={() =>
+                                  void handleSenderPolicyUpdate(sender, {
+                                    trust,
+                                  })
+                                }
+                                style={[
+                                  styles.miniPill,
+                                  {
+                                    backgroundColor: active
+                                      ? trust === "muted"
+                                        ? colors.destructive
+                                        : colors.accent
+                                      : colors.card,
+                                    borderColor: active
+                                      ? trust === "muted"
+                                        ? colors.destructive
+                                        : colors.primary
+                                      : colors.controlBorder,
+                                  },
+                                ]}
+                              >
+                                <Text
+                                  style={[
+                                    styles.miniPillText,
+                                    {
+                                      color: active
+                                        ? trust === "muted"
+                                          ? colors.primaryForeground
+                                          : colors.accentForeground
+                                        : colors.foreground,
+                                    },
+                                  ]}
+                                >
+                                  {senderTrustLabelAr(trust)}
+                                </Text>
+                              </Pressable>
+                            );
+                          })}
+                        </View>
+                      </View>
+                    );
+                  })
+                )}
+              </View>
+            </ScrollView>
+          </View>
+        ) : null}
+
+        {/* Single Unified Toolbar: Search + One Horizontal Chip Bar */}
+        <View
+          style={[
+            styles.toolbar,
+            {
+              backgroundColor: colors.card,
+              borderBottomColor: colors.border,
+            },
+          ]}
+        >
+          {!inLinkView && groupJid ? (
+            <View style={styles.searchRow}>
+              <View
+                style={[
+                  styles.searchBox,
+                  {
+                    backgroundColor: colors.background,
+                    borderColor: colors.controlBorder,
+                  },
+                ]}
+              >
+                <Icon name="search" size={15} color={colors.mutedForeground} />
+                <TextInput
+                  value={search}
+                  onChangeText={onSearchChange}
+                  placeholder="ابحث في رسائل المجموعة…"
+                  placeholderTextColor={colors.mutedForeground}
+                  style={[styles.searchInput, { color: colors.foreground }]}
+                  returnKeyType="search"
+                  textAlign="right"
+                />
+                {search.length > 0 ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="مسح البحث"
+                    onPress={() => onSearchChange("")}
+                  >
+                    <Icon name="x" size={15} color={colors.mutedForeground} />
+                  </Pressable>
+                ) : null}
+              </View>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => setSenderMenuOpen((curr) => !curr)}
+                style={[
+                  styles.senderFilterBtn,
+                  {
+                    backgroundColor:
+                      senderFilter === "all"
+                        ? colors.background
+                        : colors.accent,
+                    borderColor:
+                      senderFilter === "all"
+                        ? colors.controlBorder
+                        : colors.primary,
+                  },
+                ]}
+              >
+                <Icon
+                  name="filter"
+                  size={13}
+                  color={
+                    senderFilter === "all"
+                      ? colors.mutedForeground
+                      : colors.accentForeground
+                  }
+                />
+                <Text
+                  style={[
+                    styles.senderFilterText,
+                    {
+                      color:
+                        senderFilter === "all"
+                          ? colors.foreground
+                          : colors.accentForeground,
+                    },
+                  ]}
+                  numberOfLines={1}
+                >
+                  {senderFilterLabel}
+                </Text>
+              </Pressable>
+            </View>
+          ) : null}
+
+          {senderMenuOpen && !inLinkView ? (
+            <View style={styles.senderMenuRow}>
+              {(
+                [
+                  ["all", "كل المُرسلين"],
+                  ["merchant", "من رقمي"],
+                  ["customer", "مشاركون آخرون"],
+                ] as const
+              ).map(([value, label]) => {
+                const active = senderFilter === value;
+                return (
+                  <Pressable
+                    key={value}
+                    onPress={() => {
+                      onSenderFilterChange(value);
+                      setSenderMenuOpen(false);
+                    }}
+                    style={[
+                      styles.miniPill,
+                      {
+                        backgroundColor: active
+                          ? colors.primary
+                          : colors.background,
+                        borderColor: active
+                          ? colors.primary
+                          : colors.controlBorder,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.miniPillText,
+                        {
+                          color: active
+                            ? colors.primaryForeground
+                            : colors.foreground,
+                        },
+                      ]}
+                    >
+                      {label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          ) : null}
+
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.chipsScroll}
+          >
+            {filterChips.map((chip) => {
+              const active = viewMode === chip.key;
+              return (
+                <Pressable
+                  key={chip.key}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: active }}
+                  onPress={() => handleChipPress(chip.key)}
+                  style={[
+                    styles.filterChip,
+                    {
+                      backgroundColor: active
+                        ? colors.primary
+                        : chip.key === "links_pending" &&
+                            pendingBadgeCount > 0
+                          ? colors.warningSoft
+                          : colors.background,
+                      borderColor: active
+                        ? colors.primary
+                        : chip.key === "links_pending" &&
+                            pendingBadgeCount > 0
+                          ? colors.warning
+                          : colors.controlBorder,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.filterChipText,
+                      {
+                        color: active
+                          ? colors.primaryForeground
+                          : colors.foreground,
+                      },
+                    ]}
+                  >
+                    {chip.label}
+                  </Text>
+                  {typeof chip.count === "number" ? (
+                    <View
+                      style={[
+                        styles.chipBadge,
+                        {
+                          backgroundColor: active
+                            ? colors.primaryForeground
+                            : chip.tone === "warning"
+                              ? colors.warning
+                              : colors.accent,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.chipBadgeText,
+                          {
+                            color: active
+                              ? colors.primary
+                              : chip.tone === "warning"
+                                ? colors.primaryForeground
+                                : colors.accentForeground,
+                          },
+                        ]}
+                      >
+                        {formatArabicNumber(chip.count)}
+                      </Text>
+                    </View>
+                  ) : null}
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        </View>
+
+        {/* Active sync strip */}
+        {syncRunning ? (
+          <View
+            style={[
+              styles.syncStrip,
+              {
+                backgroundColor: colors.accent,
+                borderBottomColor: colors.border,
+              },
+            ]}
+          >
+            <ActivityIndicator size="small" color={colors.accentForeground} />
+            <Text
+              style={[
+                styles.syncStripText,
+                { color: colors.accentForeground },
+              ]}
+            >
+              جارٍ مزامنة أحدث الرسائل والوسائط…
+            </Text>
+          </View>
+        ) : null}
+
+        {/* Main Content Stream (preserves scroll position across in-place mutations) */}
+        {inLinkView ? (
+          isManualMode && currentLinkStatus === "pending" ? (
+            <View style={styles.emptyWrap}>
+              <EmptyState
+                icon="link-2"
+                title="الربط اليدوي مفعّل"
+                body="تم إيقاف اقتراحات الربط التلقائية لهذه المجموعة. يمكنك التبديل إلى «ربط تلقائي» أو «اقتراحات فقط» من الإعدادات في الأعلى."
+              />
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => setSettingsOpen(true)}
+                style={[
+                  styles.emptyActionBtn,
+                  { backgroundColor: colors.primary },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.reviewPrimaryLabel,
+                    { color: colors.primaryForeground },
+                  ]}
+                >
+                  تعديل وضع الربط
+                </Text>
+              </Pressable>
+            </View>
+          ) : activeLinkLoading && activeLinkItems.length === 0 ? (
+            <View style={styles.skeletonList}>
+              <ActivityIndicator size="large" color={colors.primary} />
+            </View>
+          ) : activeLinkError && activeLinkItems.length === 0 ? (
+            <View style={styles.emptyWrap}>
+              <EmptyState
+                icon="alert-circle"
+                title="تعذر تحميل الروابط"
+                body={activeLinkError}
+              />
+              <Pressable
+                accessibilityRole="button"
+                onPress={handleRefreshAll}
+                style={[
+                  styles.emptyActionBtn,
+                  { backgroundColor: colors.primary },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.reviewPrimaryLabel,
+                    { color: colors.primaryForeground },
+                  ]}
+                >
+                  إعادة المحاولة
+                </Text>
+              </Pressable>
+            </View>
+          ) : (
+            <FlatList
+              data={activeLinkItems}
+              keyExtractor={(item) => item.id}
+              renderItem={renderLinkReviewItem}
+              contentContainerStyle={[
+                styles.listContent,
+                { paddingBottom: Math.max(insets.bottom, 16) + 84 },
+              ]}
+              onRefresh={handleRefreshAll}
+              refreshing={activeLinkLoading && activeLinkItems.length > 0}
+              ListEmptyComponent={
+                <View style={styles.emptyWrap}>
+                  <EmptyState
+                    icon="check-circle"
+                    title={
+                      currentLinkStatus === "pending"
+                        ? "لا توجد اقتراحات ربط بانتظار المراجعة"
+                        : currentLinkStatus === "accepted"
+                          ? "لا توجد روابط محفوظة بعد"
+                          : "لا توجد اقتراحات مُخفاة"
+                    }
+                    body={
+                      currentLinkStatus === "pending"
+                        ? "كل الرسائل والصور في هذا النطاق مرتّبة الآن."
+                        : currentLinkStatus === "accepted"
+                          ? "عند قبول أي اقتراح ربط سيظهر هنا مع إمكانية فصله أو تحويله إلى منتج."
+                          : "الاقتراحات التي تُخفيها تظهر هنا لإعادة ربطها لاحقاً عند الحاجة."
+                    }
+                  />
+                  {groupJid && currentLinkStatus === "pending" ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() => onViewModeChange("all")}
+                      style={[
+                        styles.emptyActionBtn,
+                        { backgroundColor: colors.primary },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.reviewPrimaryLabel,
+                          { color: colors.primaryForeground },
+                        ]}
+                      >
+                        عرض كل الرسائل
+                      </Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+              }
+              ListFooterComponent={
+                activeLinkCursor ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    disabled={loadingMoreLinks}
+                    onPress={() => {
+                      if (currentLinkStatus === "pending") {
+                        void loadPendingReviews({
+                          append: true,
+                          cursor: activeLinkCursor,
+                        });
+                      } else {
+                        void loadHistoryReviews(currentLinkStatus, {
+                          append: true,
+                          cursor: activeLinkCursor,
+                        });
+                      }
+                    }}
+                    style={[
+                      styles.loadMoreBtn,
+                      {
+                        backgroundColor: colors.card,
+                        borderColor: colors.border,
+                      },
+                    ]}
+                  >
+                    {loadingMoreLinks ? (
+                      <ActivityIndicator size="small" color={colors.primary} />
+                    ) : (
+                      <Text
+                        style={[
+                          styles.loadMoreLabel,
+                          { color: colors.foreground },
+                        ]}
+                      >
+                        تحميل المزيد
+                      </Text>
+                    )}
+                  </Pressable>
+                ) : undefined
+              }
+            />
+          )
+        ) : loading && groupedMessages.length === 0 ? (
+          <View style={styles.skeletonList}>
+            <ActivityIndicator size="large" color={colors.primary} />
+          </View>
+        ) : error && groupedMessages.length === 0 ? (
+          <View style={styles.emptyWrap}>
+            <EmptyState
+              icon="alert-circle"
+              title="تعذر تحميل رسائل المجموعة"
+              body={error}
+            />
+            <Pressable
+              accessibilityRole="button"
+              onPress={onRefresh}
+              style={[
+                styles.emptyActionBtn,
+                { backgroundColor: colors.primary },
+              ]}
+            >
+              <Text
+                style={[
+                  styles.reviewPrimaryLabel,
+                  { color: colors.primaryForeground },
+                ]}
+              >
+                إعادة المحاولة
+              </Text>
+            </Pressable>
+          </View>
+        ) : (
+          <FlatList
+            ref={messageListRef}
+            data={groupedMessages}
+            keyExtractor={(item) => item.key}
+            renderItem={renderMessageGroup}
+            contentContainerStyle={[
+              styles.listContent,
+              { paddingBottom: Math.max(insets.bottom, 16) + 84 },
+            ]}
+            onRefresh={handleRefreshAll}
+            refreshing={refreshing}
+            removeClippedSubviews={Platform.OS === "android"}
+            ListEmptyComponent={
+              <View style={styles.emptyWrap}>
+                <EmptyState
+                  icon="message-square"
+                  title="لا توجد رسائل مطابقة"
+                  body={
+                    search.trim()
+                      ? "جرّب كلمات بحث أخرى أو مسح التصفية."
+                      : viewMode === "actionable"
+                        ? "لا توجد عروض جديدة بانتظار المراجعة في هذه المجموعة حالياً."
+                        : "ستظهر رسائل المجموعة هنا فور اكتمال المزامنة."
+                  }
+                />
+                {search.trim() ||
+                viewMode !== "all" ||
+                senderFilter !== "all" ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => {
+                      onSearchChange("");
+                      onSenderFilterChange("all");
+                      onViewModeChange("all");
+                    }}
+                    style={[
+                      styles.emptyActionBtn,
+                      { backgroundColor: colors.primary },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.reviewPrimaryLabel,
+                        { color: colors.primaryForeground },
+                      ]}
+                    >
+                      عرض كل الرسائل
+                    </Text>
+                  </Pressable>
+                ) : null}
+              </View>
+            }
+            ListFooterComponent={
+              hasMore ? (
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={loading || loadingMore}
+                  onPress={onLoadMore}
+                  style={[
+                    styles.loadMoreBtn,
+                    {
+                      backgroundColor: colors.card,
+                      borderColor: colors.border,
+                    },
+                  ]}
+                >
+                  {loadingMore || (loading && page > 1) ? (
+                    <ActivityIndicator size="small" color={colors.primary} />
+                  ) : (
+                    <Text
+                      style={[
+                        styles.loadMoreLabel,
+                        { color: colors.foreground },
+                      ]}
+                    >
+                      تحميل رسائل أقدم
+                    </Text>
+                  )}
+                </Pressable>
+              ) : undefined
+            }
+          />
+        )}
+
+        {/* Floating Notice Toast */}
+        {activeNotice ? (
+          <View
+            style={[
+              styles.toastBanner,
+              {
+                bottom:
+                  Math.max(insets.bottom, 12) +
+                  (selectionMode || undoRemaining > 0 ? 68 : 10),
+                backgroundColor:
+                  activeNotice.tone === "error"
+                    ? colors.destructiveSoft
+                    : activeNotice.tone === "warning"
+                      ? colors.warningSoft
+                      : activeNotice.tone === "success"
+                        ? colors.accent
+                        : colors.blueSoft,
+                borderColor:
+                  activeNotice.tone === "error"
+                    ? colors.destructive
+                    : activeNotice.tone === "warning"
+                      ? colors.warning
+                      : activeNotice.tone === "success"
+                        ? colors.primary
+                        : colors.blue,
+              },
+            ]}
+          >
+            <Text
+              style={[styles.toastText, { color: colors.foreground }]}
+              numberOfLines={2}
+            >
+              {activeNotice.message}
+            </Text>
+            {activeNotice.actionLabel && activeNotice.onAction ? (
+              <Pressable onPress={activeNotice.onAction}>
+                <Text
+                  style={[styles.toastAction, { color: colors.primary }]}
+                >
+                  {activeNotice.actionLabel}
+                </Text>
+              </Pressable>
+            ) : null}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="إخفاء الإشعار"
+              onPress={() => {
+                setLocalNotice(null);
+                onDismissNotice?.();
+              }}
+            >
+              <Icon name="x" size={14} color={colors.mutedForeground} />
+            </Pressable>
+          </View>
+        ) : null}
+
+        {/* Contextual Bottom Bar: 5s Undo OR Batch Action */}
+        {undoState && undoRemaining > 0 && !selectionMode ? (
+          <View
+            style={[
+              styles.bottomBar,
+              {
+                backgroundColor: colors.foreground,
+                paddingBottom: Math.max(insets.bottom, 12),
+              },
+            ]}
+          >
+            <Text
+              style={[
+                styles.undoText,
+                { color: colors.background },
+              ]}
+            >
+              {undoState.kind === "member"
+                ? `تم فصل الصورة (${formatArabicNumber(undoRemaining)} ث)`
+                : `تم حفظ الربط (${formatArabicNumber(undoRemaining)} ث)`}
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => void handleUndoBannerPress()}
+              style={[
+                styles.undoBtn,
+                { backgroundColor: colors.primary },
+              ]}
+            >
+              <Text
+                style={[
+                  styles.undoBtnLabel,
+                  { color: colors.primaryForeground },
+                ]}
+              >
+                تراجع
+              </Text>
+            </Pressable>
+          </View>
+        ) : null}
+
+        {selectionMode ? (
+          <View
+            style={[
+              styles.bottomBar,
+              {
+                backgroundColor: colors.card,
+                borderTopWidth: StyleSheet.hairlineWidth,
+                borderTopColor: colors.border,
+                paddingBottom: Math.max(insets.bottom, 12),
+              },
+            ]}
+          >
+            {inLinkView ? (
+              <>
+                <Pressable
+                  onPress={() => {
+                    if (selectedLinkIdList.length === pendingItems.length) {
+                      setSelectedLinkIds({});
+                    } else {
+                      const next: Record<string, true> = {};
+                      pendingItems.forEach((item) => {
+                        next[item.id] = true;
+                      });
+                      setSelectedLinkIds(next);
+                    }
+                  }}
+                >
+                  <Text
+                    style={[styles.selectAllLink, { color: colors.primary }]}
+                  >
+                    {selectedLinkIdList.length === pendingItems.length
+                      ? "إلغاء الكل"
+                      : "تحديد الكل"}
+                  </Text>
+                </Pressable>
+                <View style={styles.batchBtnsRow}>
+                  <Pressable
+                    disabled={
+                      selectedLinkIdList.length === 0 ||
+                      Boolean(effectiveDecisionPending)
+                    }
+                    onPress={() => void handleBatchLinkDecision("dismissed")}
+                    style={[
+                      styles.reviewSecondaryBtn,
+                      {
+                        borderColor: colors.controlBorder,
+                        opacity:
+                          selectedLinkIdList.length === 0 ||
+                          effectiveDecisionPending
+                            ? 0.45
+                            : 1,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.reviewSecondaryLabel,
+                        { color: colors.foreground },
+                      ]}
+                    >
+                      إخفاء ({formatArabicNumber(selectedLinkIdList.length)})
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    disabled={
+                      selectedLinkIdList.length === 0 ||
+                      Boolean(effectiveDecisionPending)
+                    }
+                    onPress={() => void handleBatchLinkDecision("accepted")}
+                    style={[
+                      styles.batchPrimaryBtn,
+                      {
+                        backgroundColor: colors.primary,
+                        opacity:
+                          selectedLinkIdList.length === 0 ||
+                          effectiveDecisionPending
+                            ? 0.45
+                            : 1,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.reviewPrimaryLabel,
+                        { color: colors.primaryForeground },
+                      ]}
+                    >
+                      ربط ({formatArabicNumber(selectedLinkIdList.length)})
+                    </Text>
+                  </Pressable>
+                </View>
+              </>
+            ) : (
+              <>
+                <Pressable
+                  onPress={() => {
+                    if (
+                      selectedMessageIdList.length ===
+                      convertibleMessageIds.length
+                    ) {
+                      setSelectedMessageIds({});
+                    } else {
+                      const next: Record<string, boolean> = {};
+                      convertibleMessageIds.forEach((id) => {
+                        next[id] = true;
+                      });
+                      setSelectedMessageIds(next);
+                    }
+                  }}
+                >
+                  <Text
+                    style={[styles.selectAllLink, { color: colors.primary }]}
+                  >
+                    {selectedMessageIdList.length ===
+                    convertibleMessageIds.length
+                      ? "إلغاء الكل"
+                      : "تحديد الكل"}
+                  </Text>
+                </Pressable>
+                <Pressable
+                  disabled={
+                    selectedMessageIdList.length === 0 || batchConverting
+                  }
+                  onPress={() => void handleBatchConvert()}
+                  style={[
+                    styles.batchPrimaryBtn,
+                    {
+                      backgroundColor: colors.primary,
+                      opacity:
+                        selectedMessageIdList.length === 0 || batchConverting
+                          ? 0.5
+                          : 1,
+                    },
+                  ]}
+                >
+                  {batchConverting ? (
+                    <ActivityIndicator
+                      size="small"
+                      color={colors.primaryForeground}
+                    />
+                  ) : (
+                    <>
+                      <Icon
+                        name="sparkles"
+                        size={14}
+                        color={colors.primaryForeground}
+                      />
+                      <Text
+                        style={[
+                          styles.reviewPrimaryLabel,
+                          { color: colors.primaryForeground },
+                        ]}
+                      >
+                        تحويل ({formatArabicNumber(selectedMessageIdList.length)}) إلى المنتجات
+                      </Text>
+                    </>
+                  )}
+                </Pressable>
+              </>
+            )}
+          </View>
+        ) : null}
+
+        {/* Embedded Multi-Media Lightbox (absolute View — avoids nested iOS Modal bugs) */}
+        {lightbox ? (
+          <View style={styles.lightboxBackdrop}>
+            <View
+              style={[
+                styles.lightboxTopBar,
+                { paddingTop: Math.max(insets.top, 14) },
+              ]}
+            >
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="إغلاق المعاينة"
+                onPress={() => setLightbox(null)}
+                style={styles.lightboxCloseBtn}
+              >
+                <Icon
+                  name="x"
+                  size={20}
+                  color={colors.mediaOverlayForeground}
+                />
+              </Pressable>
+              {lightbox.items.length > 1 ? (
+                <Text
+                  style={[
+                    styles.lightboxCounter,
+                    { color: colors.mediaOverlayForeground },
+                  ]}
+                >
+                  {formatArabicNumber(lightbox.index + 1)} /{" "}
+                  {formatArabicNumber(lightbox.items.length)}
+                </Text>
+              ) : null}
+            </View>
+            <View style={styles.lightboxBody}>
+              <Image
+                source={{
+                  uri: mediaUrlForApp(
+                    lightbox.items[lightbox.index]?.url ||
+                      lightbox.items[lightbox.index]?.thumbnailUrl ||
+                      "",
+                  ),
+                }}
+                style={styles.lightboxImage}
+                contentFit="contain"
+                cachePolicy="memory-disk"
+              />
+            </View>
+            {lightbox.items.length > 1 ? (
+              <View
+                style={[
+                  styles.lightboxNavRow,
+                  { paddingBottom: Math.max(insets.bottom, 16) },
+                ]}
+              >
+                <Pressable
+                  disabled={lightbox.index <= 0}
+                  onPress={() =>
+                    setLightbox((curr) =>
+                      curr && curr.index > 0
+                        ? { ...curr, index: curr.index - 1 }
+                        : curr,
+                    )
+                  }
+                  style={[
+                    styles.lightboxNavBtn,
+                    { opacity: lightbox.index <= 0 ? 0.35 : 1 },
+                  ]}
+                >
+                  <Text style={{ color: colors.mediaOverlayForeground }}>
+                    السابق
+                  </Text>
+                </Pressable>
+                <Pressable
+                  disabled={lightbox.index >= lightbox.items.length - 1}
+                  onPress={() =>
+                    setLightbox((curr) =>
+                      curr && curr.index < curr.items.length - 1
+                        ? { ...curr, index: curr.index + 1 }
+                        : curr,
+                    )
+                  }
+                  style={[
+                    styles.lightboxNavBtn,
+                    {
+                      opacity:
+                        lightbox.index >= lightbox.items.length - 1 ? 0.35 : 1,
+                    },
+                  ]}
+                >
+                  <Text style={{ color: colors.mediaOverlayForeground }}>
+                    التالي
+                  </Text>
+                </Pressable>
+              </View>
+            ) : null}
+          </View>
+        ) : null}
+      </View>
+    </Modal>
+  );
+}
+

@@ -3,6 +3,7 @@ import test from "node:test";
 import { QueryClient } from "@tanstack/react-query";
 import {
   didWhatsAppGroupSyncChange,
+  invalidateWhatsAppWorkflowCaches,
   isDuplicateWhatsAppGroupMessagesRequest,
   isWhatsAppGroupMessagesCacheFresh,
   shouldReuseWhatsAppGroupMessagesCache,
@@ -257,4 +258,25 @@ test("React Query shares one in-flight fetch for an identical page key", async (
   } finally {
     client.clear();
   }
+});
+
+test("invalidateWhatsAppWorkflowCaches invalidates messages, link-reviews, sync-status, extractions, and catalog together", async () => {
+  const seen = [];
+  const fakeClient = {
+    invalidateQueries: async ({ queryKey }) => {
+      seen.push(queryKey);
+    },
+  };
+  await invalidateWhatsAppWorkflowCaches(fakeClient, {
+    messagesQueryKey: ["whatsapp-group-messages", "ws-1", "g@g.us"],
+    includeSenders: true,
+  });
+  assert.deepEqual(seen, [
+    ["/api/social/whatsapp/link-reviews"],
+    ["whatsapp-group-messages", "ws-1", "g@g.us"],
+    ["/api/social/whatsapp/sync-status"],
+    ["/api/social/whatsapp/senders"],
+    ["whatsapp-product-extractions"],
+    ["product-catalog"],
+  ]);
 });

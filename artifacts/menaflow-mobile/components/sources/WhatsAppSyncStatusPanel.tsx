@@ -568,12 +568,6 @@ export function WhatsAppSyncStatusPanel({
                         >
                           {groupName}
                         </Text>
-                        {isRunning && group.linkAutomation && group.linkAutomation !== "auto" ? (
-                          <StatusPill
-                            label={linkAutomationLabelAr(group.linkAutomation)}
-                            tone="blue"
-                          />
-                        ) : null}
                         <StatusPill
                           label={describeWhatsAppSyncStatus(group.status)}
                           tone={syncGroupStatusTone(group.status)}
@@ -586,9 +580,16 @@ export function WhatsAppSyncStatusPanel({
                         ]}
                         numberOfLines={1}
                       >
-                        {`${formatArabicMessagesCount(group.savedMessageCount)} · ${syncedTimeLabel} · ${
-                          group.productAutoExtract ? "تحليل تلقائي" : "يدوي"
-                        }`}
+                        {[
+                          formatArabicMessagesCount(group.savedMessageCount),
+                          syncedTimeLabel,
+                          group.productAutoExtract ? "تحليل تلقائي" : "يدوي",
+                          group.linkAutomation && group.linkAutomation !== "auto"
+                            ? linkAutomationLabelAr(group.linkAutomation)
+                            : null,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
                       </Text>
                     </View>
                     <Icon
@@ -804,51 +805,6 @@ export function WhatsAppSyncStatusPanel({
                           name="chevron-left"
                           size={14}
                           color={colors.accentForeground}
-                        />
-                      </View>
-                    </Pressable>
-                  ) : null}
-
-                  {!isRunning &&
-                  (group.savedMessageCount > 0 ||
-                    (group.linkAutomation && group.linkAutomation !== "auto")) ? (
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel={`مراجعة ربط الرسائل في ${groupName}`}
-                      onPress={() => onOpenLinkReviews(group.groupId)}
-                      style={({ pressed }) => [
-                        styles.actionableFooterStrip,
-                        {
-                          borderTopColor: colors.border,
-                          backgroundColor: colors.card,
-                          opacity: pressed ? 0.84 : 1,
-                        },
-                      ]}
-                    >
-                      <View style={styles.actionableFooterStart}>
-                        <Icon name="link-2" size={14} color={colors.primary} />
-                        <Text
-                          style={[
-                            styles.footerNoticeText,
-                            { color: colors.foreground },
-                          ]}
-                        >
-                          {`مراجعة الربط · ${linkAutomationLabelAr(group.linkAutomation)}`}
-                        </Text>
-                      </View>
-                      <View style={styles.actionableFooterEnd}>
-                        <Text
-                          style={[
-                            styles.actionableLinkText,
-                            { color: colors.primary },
-                          ]}
-                        >
-                          فتح
-                        </Text>
-                        <Icon
-                          name="chevron-left"
-                          size={14}
-                          color={colors.primary}
                         />
                       </View>
                     </Pressable>

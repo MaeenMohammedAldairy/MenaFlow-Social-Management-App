@@ -68,22 +68,50 @@ export default function WhatsAppSetupScreen() {
   );
 }
 
-export function WhatsAppReplyPanel({ returnTo }: { returnTo?: string }) {
-  if (isLocalAuthDisabled) return <WhatsAppReplyContent userId={null} returnTo={returnTo} />;
-  return <AuthenticatedWhatsAppReply returnTo={returnTo} />;
+export function WhatsAppReplyPanel({
+  returnTo,
+  embedded = false,
+}: {
+  returnTo?: string;
+  embedded?: boolean;
+}) {
+  if (isLocalAuthDisabled) {
+    return (
+      <WhatsAppReplyContent
+        userId={null}
+        returnTo={returnTo}
+        embedded={embedded}
+      />
+    );
+  }
+  return <AuthenticatedWhatsAppReply returnTo={returnTo} embedded={embedded} />;
 }
 
-function AuthenticatedWhatsAppReply({ returnTo }: { returnTo?: string }) {
+function AuthenticatedWhatsAppReply({
+  returnTo,
+  embedded,
+}: {
+  returnTo?: string;
+  embedded: boolean;
+}) {
   const { userId } = useAuth();
-  return <WhatsAppReplyContent userId={userId ?? null} returnTo={returnTo} />;
+  return (
+    <WhatsAppReplyContent
+      userId={userId ?? null}
+      returnTo={returnTo}
+      embedded={embedded}
+    />
+  );
 }
 
 function WhatsAppReplyContent({
   userId,
   returnTo,
+  embedded,
 }: {
   userId: string | null;
   returnTo?: string;
+  embedded: boolean;
 }) {
   const colors = useColors();
   const queryClient = useQueryClient();
@@ -222,31 +250,46 @@ function WhatsAppReplyContent({
           />
         </Panel>
       ) : !connected ? (
-        <Panel>
-          <EmptyState
-            icon="whatsapp"
-            title="حساب واتساب غير متصل"
-            body="تعذّر تأكيد الاتصال من الخادم. ارجع إلى صفحة المصادر وأعد ربط الحساب قبل إعداد الردود."
-          />
-          <ActionButton
-            label={returnLabel}
-            icon="chevron-right"
-            onPress={returnToPreviousScreen}
-          />
-        </Panel>
-      ) : (
-        <>
+        embedded ? (
           <Panel>
-            <View style={styles.requirementTitleRow}>
-              <Text style={[styles.fieldTitle, { color: colors.foreground }]}>
-                حالة واتساب
-              </Text>
-              <StatusPill label={functionalStatus.label} tone={functionalStatus.tone} />
-            </View>
             <Text style={[styles.bodySmall, { color: colors.mutedForeground }]}>
-              {functionalStatus.message}
+              أكمل ربط حساب واتساب من زر «ربط الآن» أعلاه لإعداد الردود التلقائية.
             </Text>
           </Panel>
+        ) : (
+          <Panel>
+            <EmptyState
+              icon="whatsapp"
+              title="حساب واتساب غير متصل"
+              body="تعذّر تأكيد الاتصال من الخادم. ارجع إلى صفحة المصادر وأعد ربط الحساب قبل إعداد الردود."
+            />
+            <ActionButton
+              label={returnLabel}
+              icon="chevron-right"
+              onPress={returnToPreviousScreen}
+            />
+          </Panel>
+        )
+      ) : (
+        <>
+          {!embedded ||
+          (functionalStatus.tone === "amber" &&
+            !settingsQuery.data?.settings.enabled) ? (
+            <Panel>
+              <View style={styles.requirementTitleRow}>
+                <Text style={[styles.fieldTitle, { color: colors.foreground }]}>
+                  حالة واتساب
+                </Text>
+                <StatusPill
+                  label={functionalStatus.label}
+                  tone={functionalStatus.tone}
+                />
+              </View>
+              <Text style={[styles.bodySmall, { color: colors.mutedForeground }]}>
+                {functionalStatus.message}
+              </Text>
+            </Panel>
+          ) : null}
 
           <Panel>
             <Text style={[styles.bodySmall, { color: colors.mutedForeground }]}>

@@ -17,6 +17,11 @@
  * `lib/onboarding-guard.ts`.
  */
 
+import {
+  WHATSAPP_REPAIRING_MESSAGE,
+  WHATSAPP_WORKING_MESSAGE,
+} from "./whatsapp-functional-status.ts";
+
 /** One source's connection state as the server reports it. */
 export type SourceConnectionState = {
   authorizationStatus?: string | null;
@@ -34,9 +39,6 @@ export type SourceConnections = {
 export type SourceKey = "facebook" | "instagram" | "whatsapp";
 
 export type MetaPlatform = "facebook" | "instagram";
-
-const WHATSAPP_WORKING_MESSAGE = "واتساب يعمل بشكل طبيعي";
-const WHATSAPP_REPAIRING_MESSAGE = "نعمل على إصلاح اتصال واتساب تلقائيًا.";
 
 /**
  * Whether the connections payload is still unknown to the screen.

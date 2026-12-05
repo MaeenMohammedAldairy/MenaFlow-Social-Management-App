@@ -22,20 +22,19 @@ export {
   type ManagedWhatsAppGroupDraft,
 } from "./WhatsAppGroupsManagerModal";
 export {
-  WhatsAppGroupMessagesModal,
+  WhatsAppGroupWorkspaceModal,
   type GroupMessagesFilter,
   type GroupMessagesInlineNotice,
   type GroupMessagesSenderFilter,
   type SwitchableWhatsAppGroup,
-} from "./WhatsAppGroupMessagesModal";
-export { WhatsAppGroupPickerModal } from "./WhatsAppGroupPickerModal";
-export { WhatsAppSetupModal } from "./WhatsAppSetupModal";
+  type WorkspaceViewMode,
+} from "./WhatsAppGroupWorkspaceModal";
 export {
   WhatsAppPairingModal,
   type WhatsAppInputState,
 } from "./WhatsAppPairingModal";
 export {
   WhatsAppMessageGroupCard,
+  type InlineSuggestionDecisionInput,
   type LightboxMediaItem,
 } from "./WhatsAppMessageGroupCard";
-export { WhatsAppLinkReviewModal } from "./WhatsAppLinkReviewModal";

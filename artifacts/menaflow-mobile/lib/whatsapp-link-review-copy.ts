@@ -226,3 +226,15 @@ export function absoluteLinkReviewMediaUrl(
   }
   return `${base.origin}${rawUrl}`;
 }
+
+/**
+ * Canonical undirected pair key matching server `whatsappAssociationPairKey`,
+ * used to match inline group-message suggestions with hydrated link-review
+ * items regardless of whether the row was stored as A->B or B->A.
+ */
+export function undirectedMessagePairKey(firstId: string, secondId: string): string {
+  return firstId < secondId
+    ? `${firstId}\u0000${secondId}`
+    : `${secondId}\u0000${firstId}`;
+}
+

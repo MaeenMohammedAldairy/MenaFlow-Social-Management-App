@@ -163,6 +163,99 @@ export function ProductMediaThumbnail({
   );
 }
 
+type TabStripItem<T extends string> = {
+  id: T;
+  label: string;
+  countText: string | null;
+};
+
+function TabStrip<T extends string>({
+  items,
+  activeId,
+  onSelect,
+  fillRow = false,
+}: {
+  items: ReadonlyArray<TabStripItem<T>>;
+  activeId: T;
+  onSelect: (id: T) => void;
+  fillRow?: boolean;
+}) {
+  const colors = useColors();
+  const buttons = items.map((item) => {
+    const selected = activeId === item.id;
+    return (
+      <Pressable
+        key={item.id}
+        accessibilityRole="tab"
+        accessibilityState={{ selected }}
+        onPress={() => onSelect(item.id)}
+        style={({ pressed }) => [
+          styles.catalogTab,
+          fillRow && styles.primaryCatalogTab,
+          {
+            backgroundColor: selected ? colors.card : "transparent",
+            borderColor: selected ? colors.border : "transparent",
+            opacity: pressed ? 0.76 : 1,
+          },
+        ]}
+      >
+        <Text
+          style={{
+            color: selected ? colors.primary : colors.mutedForeground,
+            fontSize: 12,
+            fontWeight: selected ? "800" : "600",
+          }}
+        >
+          {item.label}
+        </Text>
+        {item.countText !== null ? (
+          <View
+            style={[
+              styles.catalogTabCount,
+              {
+                backgroundColor: selected ? colors.accent : colors.secondary,
+              },
+            ]}
+          >
+            <Text
+              style={{
+                // accentForeground, not primary: 12px text on the accent
+                // badge needs 4.5:1 (primary on accent is 4.26 in light).
+                color: selected
+                  ? colors.accentForeground
+                  : colors.mutedForeground,
+                fontSize: 12,
+                fontWeight: "700",
+              }}
+            >
+              {item.countText}
+            </Text>
+          </View>
+        ) : null}
+      </Pressable>
+    );
+  });
+
+  return (
+    <View
+      style={[styles.catalogTabsFrame, { backgroundColor: colors.secondary }]}
+    >
+      {fillRow ? (
+        <View style={styles.catalogTabsContent}>{buttons}</View>
+      ) : (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          style={styles.catalogTabsScroll}
+          contentContainerStyle={styles.catalogTabsContent}
+        >
+          {buttons}
+        </ScrollView>
+      )}
+    </View>
+  );
+}
+
 export function CatalogTabs({
   activeTab,
   counts,
@@ -174,88 +267,31 @@ export function CatalogTabs({
   onSelect: (tab: CatalogTabId) => void;
   primary?: boolean;
 }) {
-  const colors = useColors();
+  const tabs = primary ? primaryCatalogTabs : catalogTabDefinitions;
+  const items: TabStripItem<CatalogTabId>[] = tabs.map((tab) => {
+    const selected = activeTab === tab.id;
+    const count = counts[tab.id];
+    const showCount = primary
+      ? tab.id === "extractions" && count !== null && count > 0
+      : selected || (count !== null && count > 0);
+    return {
+      id: tab.id,
+      label: tab.label,
+      countText: showCount
+        ? count === null
+          ? "…"
+          : formatArabicNumber(count)
+        : null,
+    };
+  });
   return (
-    <View
-      style={[styles.catalogTabsFrame, { backgroundColor: colors.secondary }]}
-    >
-      {primary ? (
-        <View style={styles.catalogTabsContent}>
-          {renderTabs(primaryCatalogTabs)}
-        </View>
-      ) : (
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          style={styles.catalogTabsScroll}
-          contentContainerStyle={styles.catalogTabsContent}
-        >
-          {renderTabs(catalogTabDefinitions)}
-        </ScrollView>
-      )}
-    </View>
+    <TabStrip
+      items={items}
+      activeId={activeTab}
+      onSelect={onSelect}
+      fillRow={primary}
+    />
   );
-
-  function renderTabs(tabs: typeof catalogTabDefinitions) {
-    return tabs.map((tab) => {
-      const selected = activeTab === tab.id;
-      const count = counts[tab.id];
-      const showCount = primary
-        ? tab.id === "extractions" && count !== null && count > 0
-        : selected || (count !== null && count > 0);
-      return (
-        <Pressable
-          key={tab.id}
-          accessibilityRole="tab"
-          accessibilityState={{ selected }}
-          onPress={() => onSelect(tab.id)}
-          style={({ pressed }) => [
-            styles.catalogTab,
-            primary && styles.primaryCatalogTab,
-            {
-              backgroundColor: selected ? colors.card : "transparent",
-              borderColor: selected ? colors.border : "transparent",
-              opacity: pressed ? 0.76 : 1,
-            },
-          ]}
-        >
-          <Text
-            style={{
-              color: selected ? colors.primary : colors.mutedForeground,
-              fontSize: 12,
-              fontWeight: selected ? "800" : "600",
-            }}
-          >
-            {tab.label}
-          </Text>
-          {showCount ? (
-            <View
-              style={[
-                styles.catalogTabCount,
-                {
-                  backgroundColor: selected ? colors.accent : colors.secondary,
-                },
-              ]}
-            >
-              <Text
-                style={{
-                  // accentForeground, not primary: 12px text on the accent
-                  // badge needs 4.5:1 (primary on accent is 4.26 in light).
-                  color: selected
-                    ? colors.accentForeground
-                    : colors.mutedForeground,
-                  fontSize: 12,
-                  fontWeight: "700",
-                }}
-              >
-                {count === null ? "…" : formatArabicNumber(count)}
-              </Text>
-            </View>
-          ) : null}
-        </Pressable>
-      );
-    });
-  }
 }
 
 export function ExtractionFilterTabs({
@@ -269,75 +305,23 @@ export function ExtractionFilterTabs({
   loading: boolean;
   onSelect: (filter: ExtractionFilterId) => void;
 }) {
-  const colors = useColors();
+  const items: TabStripItem<ExtractionFilterId>[] =
+    extractionFilterDefinitions.map((filter) => {
+      const selected = activeFilter === filter.id;
+      const count = filter.count(counts);
+      const showCount = selected || (!loading && count > 0);
+      return {
+        id: filter.id,
+        label: filter.label,
+        countText: showCount
+          ? loading
+            ? "…"
+            : formatArabicNumber(count)
+          : null,
+      };
+    });
   return (
-    <View
-      style={[styles.catalogTabsFrame, { backgroundColor: colors.secondary }]}
-    >
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        style={styles.catalogTabsScroll}
-        contentContainerStyle={styles.catalogTabsContent}
-      >
-        {extractionFilterDefinitions.map((filter) => {
-          const selected = activeFilter === filter.id;
-          const count = filter.count(counts);
-          const showCount = selected || (!loading && count > 0);
-          return (
-            <Pressable
-              key={filter.id}
-              accessibilityRole="tab"
-              accessibilityState={{ selected }}
-              onPress={() => onSelect(filter.id)}
-              style={({ pressed }) => [
-                styles.catalogTab,
-                {
-                  backgroundColor: selected ? colors.card : "transparent",
-                  borderColor: selected ? colors.border : "transparent",
-                  opacity: pressed ? 0.76 : 1,
-                },
-              ]}
-            >
-              <Text
-                style={{
-                  color: selected ? colors.primary : colors.mutedForeground,
-                  fontSize: 12,
-                  fontWeight: selected ? "800" : "600",
-                }}
-              >
-                {filter.label}
-              </Text>
-              {showCount ? (
-                <View
-                  style={[
-                    styles.catalogTabCount,
-                    {
-                      backgroundColor: selected
-                        ? colors.accent
-                        : colors.secondary,
-                    },
-                  ]}
-                >
-                  <Text
-                    style={{
-                      // accentForeground for AA on the accent badge (see above).
-                      color: selected
-                        ? colors.accentForeground
-                        : colors.mutedForeground,
-                      fontSize: 12,
-                      fontWeight: "700",
-                    }}
-                  >
-                    {loading ? "…" : formatArabicNumber(count)}
-                  </Text>
-                </View>
-              ) : null}
-            </Pressable>
-          );
-        })}
-      </ScrollView>
-    </View>
+    <TabStrip items={items} activeId={activeFilter} onSelect={onSelect} />
   );
 }
 

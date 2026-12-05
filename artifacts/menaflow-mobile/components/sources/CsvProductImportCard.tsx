@@ -25,9 +25,11 @@ const MAX_FILE_BYTES = 2 * 1024 * 1024;
 export function CsvProductImportCard({
   userId,
   onImported,
+  embedded = false,
 }: {
   userId: string | null;
   onImported?: (imported: number) => void;
+  embedded?: boolean;
 }) {
   const colors = useColors();
   const queryClient = useQueryClient();
@@ -148,21 +150,27 @@ export function CsvProductImportCard({
     ? Math.round((progress.done / Math.max(progress.total, 1)) * 100)
     : 0;
 
-  return (
-    <Panel style={styles.panel}>
-      <View style={styles.heading}>
-        <View style={[styles.icon, { backgroundColor: colors.accent }]}>
-          <Icon name="file-text" size={18} color={colors.primary} />
+  const content = (
+    <>
+      {embedded ? (
+        <Text style={[styles.body, { color: colors.mutedForeground }]}>
+          أضف ملفًا جدوليًا إلى كتالوج المنتجات. تُنشأ المنتجات كمسودات للمراجعة.
+        </Text>
+      ) : (
+        <View style={styles.heading}>
+          <View style={[styles.icon, { backgroundColor: colors.accent }]}>
+            <Icon name="file-text" size={18} color={colors.primary} />
+          </View>
+          <View style={styles.headingCopy}>
+            <Text style={[styles.title, { color: colors.foreground }]}>
+              استيراد المنتجات من CSV
+            </Text>
+            <Text style={[styles.body, { color: colors.mutedForeground }]}>
+              أضف ملفًا جدوليًا إلى كتالوج المنتجات. تُنشأ المنتجات كمسودات للمراجعة.
+            </Text>
+          </View>
         </View>
-        <View style={styles.headingCopy}>
-          <Text style={[styles.title, { color: colors.foreground }]}>
-            استيراد المنتجات من CSV
-          </Text>
-          <Text style={[styles.body, { color: colors.mutedForeground }]}>
-            أضف ملفًا جدوليًا إلى كتالوج المنتجات. تُنشأ المنتجات كمسودات للمراجعة.
-          </Text>
-        </View>
-      </View>
+      )}
       <View
         style={[
           styles.guide,
@@ -374,8 +382,13 @@ export function CsvProductImportCard({
           {error}
         </Text>
       ) : null}
-    </Panel>
+    </>
   );
+
+  if (embedded) {
+    return <View style={styles.panel}>{content}</View>;
+  }
+  return <Panel style={styles.panel}>{content}</Panel>;
 }
 
 const styles = StyleSheet.create({
