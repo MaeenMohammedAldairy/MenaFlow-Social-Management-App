@@ -207,6 +207,36 @@ export function thumbnailObjectPath(objectPath: string): string {
 }
 
 /**
+ * Deletes ONE exact Supabase object (content-addressed media or thumbnail).
+ * Missing objects (404/400) are treated as already gone so retention is
+ * idempotent. Never deletes by prefix: sibling messages can share a hash.
+ */
+export async function deleteMediaObject(objectPath: string): Promise<void> {
+  assertMediaObjectPath(objectPath);
+  const config = storageConfig();
+  if (!config) {
+    if (process.env.NODE_ENV === "production") {
+      throw new Error("SUPABASE_STORAGE_CONFIGURATION_REQUIRED");
+    }
+    const root = resolveWhatsAppMediaStorageRoot();
+    const resolved = path.resolve(root, objectPath);
+    if (!resolved.startsWith(`${root}${path.sep}`)) {
+      throw new Error("INVALID_MEDIA_DELETE_PREFIX");
+    }
+    await rm(resolved, { force: true });
+    return;
+  }
+  const response = await fetch(objectUrl(config, objectPath), {
+    method: "DELETE",
+    headers: storageHeaders(config),
+    signal: AbortSignal.timeout(30_000),
+  });
+  if (!response.ok && response.status !== 404 && response.status !== 400) {
+    throw new Error(`SUPABASE_STORAGE_DELETE_HTTP_${response.status}`);
+  }
+}
+
+/**
  * Bulk-deletes every stored object under the given prefixes (workspace
  * teardown, §3.4). Mirrors `storeMediaObject`'s provider selection: Supabase
  * Storage's bulk delete endpoint when configured, the local disk root

@@ -1,7 +1,14 @@
 import { createHash } from "node:crypto";
 import { isConfirmedWhatsAppMediaGroupSource, whatsappScopedAlbumKey } from "./whatsapp-album-relations.ts";
 
-export type WhatsAppContentAssociationDecision = "accepted" | "rejected";
+/**
+ * `accepted`: confirmed bundle edge.
+ * `rejected`: hard exclusion between two components (blocks inferred merges).
+ * `dismissed`: reversible "hide this suggestion" — never suggested/auto-linked
+ * again, but does NOT poison transitive merges of otherwise valid components.
+ * Every non-accepted decision can be changed or cleared (`reset`) by a human.
+ */
+export type WhatsAppContentAssociationDecision = "accepted" | "rejected" | "dismissed";
 
 type AssociationEdge = {
   leftMessageId: string;

@@ -10,7 +10,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 // and the database are replaced so no real tenant data can be touched.
 const here = path.dirname(fileURLToPath(import.meta.url));
 const tables = ["menaWhatsAppConnections", "menaWhatsAppGroupJids", "menaWhatsAppGroups", "menaWhatsAppGroupSelections",
-  "menaWhatsAppMessageMedia", "menaWhatsAppMessages", "menaWhatsAppContentAssociations", "whatsappProductExtractionJobs", "productExtractionSources", "productExtractionSuggestions", "posts"];
+  "menaWhatsAppMessageMedia", "menaWhatsAppMessages", "menaWhatsAppContentAssociations", "whatsappProductExtractionJobs", "productExtractionSources", "productExtractionSuggestions", "posts",
+  "menaWhatsAppSenders", "menaWhatsAppLinkCandidates", "menaWhatsAppBundleMemberOverrides"];
 const column = (field) => (row) => row[field];
 const count = Symbol("count");
 const order = (field, descending) => ({ field, descending });
@@ -35,6 +36,10 @@ const operators = {
   lte: (field, value) => (row) => field(row) <= value,
   asc: (field) => order(field, false),
   desc: (field) => order(field, true),
+  ne: (field, value) => (row) => field(row) !== value,
+  isNotNull: (field) => (row) => field(row) !== null && field(row) !== undefined,
+  isNull: (field) => (row) => field(row) === null || field(row) === undefined,
+  not: (item) => (row) => !item(row),
   sql,
 };
 
@@ -104,7 +109,7 @@ function dbFor(rows) {
 }
 
 const mockSources = {
-  "drizzle-orm": `const x=globalThis.__whatsappRouteTest.operators; export const {eq,inArray,notInArray,ilike,and,or,gte,lte,asc,desc,sql}=x;`,
+  "drizzle-orm": `const x=globalThis.__whatsappRouteTest.operators; export const {eq,inArray,notInArray,ilike,and,or,gte,lte,asc,desc,sql,isNotNull,isNull,not,ne}=x;`,
   "@workspace/db": `const x=globalThis.__whatsappRouteTest; export const db=x.db; export const {${tables.join(",")}}=x.tables;`,
   "owner-access": `export const requestOwnerId=()=>"owner";`,
   "workspace-context": `export const requestWorkspaceId=(req)=>req.get("x-workspace"); export const requireWorkspace=(req,res,next)=>req.get("x-workspace") ? next() : res.status(401).json({error:"workspace required"});`,
@@ -276,11 +281,21 @@ test("group GET carries off-page source text so the visible candidate does not p
     messageTimestamp: new Date(baseTime + offset),
     createdAt: new Date(baseTime + offset),
   });
+  // Page 1 shows an unlabelled photo; its product text anchor is off-page (older).
   rows.menaWhatsAppMessages = [
     textMessage("source-text", 0, "Galaxy projector model X500"),
-    textMessage("visible-candidate", 1000, "Galaxy projector model X500 edition two"),
+    {
+      ...textMessage("visible-candidate", 1000, null),
+      mediaAvailable: true,
+      messageType: "imageMessage",
+    },
   ];
-  rows.menaWhatsAppMessageMedia = [];
+  rows.menaWhatsAppMessageMedia = [{
+    ...rowsForScenario().menaWhatsAppMessageMedia[0],
+    id: "media-visible-candidate",
+    messageId: "visible-candidate",
+    downloadStatus: "stored",
+  }];
   rows.menaWhatsAppContentAssociations = [];
   rows.posts = [];
 
@@ -348,7 +363,7 @@ test("group GET never suggests linking to a deleted message", async () => {
   });
 });
 
-test("group GET loads explicit reply peers across distant pages and differing senders", async () => {
+test("group GET loads same-sender reply peers across distant pages and vetoes cross-sender buyer replies", async () => {
   const rows = rowsForScenario();
   const template = rows.menaWhatsAppMessages.find((row) => row.id === "caption");
   const oldTime = new Date("2026-10-26T00:00:00.000Z");
@@ -373,8 +388,8 @@ test("group GET loads explicit reply peers across distant pages and differing se
     ...template,
     id: "recent-photo",
     remoteMessageId: "remote-recent-photo",
-    senderId: "buyer",
-    fromMe: false,
+    senderId: "seller",
+    fromMe: true,
     textBody: null,
     caption: null,
     mediaAvailable: true,
@@ -416,6 +431,20 @@ test("group GET loads explicit reply peers across distant pages and differing se
         },
       );
     }
+
+    // Cross-sender veto (grouping audit): a buyer's photo replying to the
+    // seller's offer is a review/payment artifact, never an auto-linkable
+    // WHATSAPP_REPLY_REFERENCE product edge.
+    rows.menaWhatsAppMessages = [
+      oldOffer,
+      { ...recentPhoto, senderId: "buyer", fromMe: false },
+    ];
+    const crossSenderRes = await fetch(`${endpoint}?page=1&limit=1`, {
+      headers: { "x-workspace": "workspace-a" },
+    });
+    assert.equal(crossSenderRes.status, 200);
+    const crossSenderBody = await crossSenderRes.json();
+    assert.deepEqual(crossSenderBody.messages[0].associationSuggestions, []);
   });
 });
 

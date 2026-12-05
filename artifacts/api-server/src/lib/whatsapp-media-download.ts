@@ -47,6 +47,12 @@ import {
 import { requeueWhatsAppProductBundle } from "./whatsapp-product-extraction";
 import { asRecord } from "./value-utils.ts";
 import { logger } from "./logger.ts";
+import {
+  THUMBNAIL_LEASE_MS,
+  THUMBNAIL_MAX_ATTEMPTS,
+  thumbnailErrorCode,
+  thumbnailNextState,
+} from "./whatsapp-thumbnail-policy.ts";
 
 const MEDIA_ROOT = resolveWhatsAppMediaStorageRoot();
 const MAX_DOWNLOAD_ATTEMPTS = 5;
@@ -1073,6 +1079,7 @@ type ThumbnailCandidate = {
   storagePath: string | null;
   storageProvider: string | null;
   mimeType: string | null;
+  attempts: number;
 };
 
 async function buildMediaThumbnail(candidate: ThumbnailCandidate): Promise<string> {
@@ -1097,99 +1104,128 @@ async function buildMediaThumbnail(candidate: ThumbnailCandidate): Promise<strin
   return thumbnailPath;
 }
 
+const thumbnailDuePredicate = sql`(
+  download_status = 'stored'
+  AND mime_type LIKE 'image/%'
+  AND mime_type NOT LIKE '%svg%'
+  AND thumbnail_path IS NULL
+  AND thumbnail_attempts < ${THUMBNAIL_MAX_ATTEMPTS}
+  AND (thumbnail_next_attempt_at IS NULL OR thumbnail_next_attempt_at <= now())
+  AND (thumbnail_lease_expires_at IS NULL OR thumbnail_lease_expires_at <= now())
+)`;
+
+async function claimThumbnailBatch(
+  tableName: "mena_whatsapp_message_media" | "mena_whatsapp_direct_message_media",
+  limit = 5,
+): Promise<ThumbnailCandidate[]> {
+  // Short transaction: lock + lease + increment attempts, then release the DB
+  // transaction BEFORE reading storage or running sharp. Other replicas skip
+  // leased rows until `thumbnail_lease_expires_at`.
+  return db.transaction(async (tx) => {
+    const result = await tx.execute(sql`
+      WITH candidates AS (
+        SELECT id
+        FROM ${sql.identifier(tableName)}
+        WHERE ${thumbnailDuePredicate}
+        ORDER BY updated_at ASC
+        LIMIT ${limit}
+        FOR UPDATE SKIP LOCKED
+      )
+      UPDATE ${sql.identifier(tableName)} AS m
+      SET
+        thumbnail_attempts = m.thumbnail_attempts + 1,
+        thumbnail_lease_expires_at = now() + ${THUMBNAIL_LEASE_MS} * interval '1 millisecond',
+        updated_at = now()
+      FROM candidates
+      WHERE m.id = candidates.id
+      RETURNING m.id, m.workspace_id, m.storage_path, m.storage_provider, m.mime_type, m.thumbnail_attempts
+    `);
+    const rows = (result as unknown as { rows?: Record<string, unknown>[] }).rows ?? [];
+    return rows.map((row) => ({
+      id: String(row.id),
+      workspaceId: String(row.workspace_id),
+      storagePath: (row.storage_path as string | null) ?? null,
+      storageProvider: (row.storage_provider as string | null) ?? null,
+      mimeType: (row.mime_type as string | null) ?? null,
+      attempts: Number(row.thumbnail_attempts ?? 1),
+    }));
+  });
+}
+
+async function runThumbnailClaim(
+  table: typeof menaWhatsAppMessageMedia | typeof menaWhatsAppDirectMessageMedia,
+  media: ThumbnailCandidate,
+  label: string,
+): Promise<boolean> {
+  const owned = and(
+    eq(table.id, media.id),
+    eq(table.workspaceId, media.workspaceId),
+    isNull(table.thumbnailPath),
+  );
+  try {
+    const thumbnailPath = await buildMediaThumbnail(media);
+    await db
+      .update(table)
+      .set({
+        thumbnailPath,
+        thumbnailError: null,
+        thumbnailNextAttemptAt: null,
+        thumbnailLeaseExpiresAt: null,
+        updatedAt: new Date(),
+      })
+      .where(owned);
+    return true;
+  } catch (error) {
+    const code = thumbnailErrorCode(error);
+    const next = thumbnailNextState({ attempts: media.attempts, error });
+    logger[next.done ? "error" : "warn"](
+      {
+        mediaId: media.id,
+        workspaceId: media.workspaceId,
+        attempts: media.attempts,
+        error: code,
+        willRetry: !next.done,
+      },
+      label,
+    );
+    await db
+      .update(table)
+      .set({
+        thumbnailPath: next.thumbnailPath,
+        thumbnailError: code,
+        thumbnailNextAttemptAt: next.nextAttemptAt,
+        thumbnailLeaseExpiresAt: null,
+        updatedAt: new Date(),
+      })
+      .where(owned);
+    return false;
+  }
+}
+
 export async function processWhatsAppMediaThumbnailQueue(): Promise<number> {
   if (thumbnailWorkerRunning) return 0;
   thumbnailWorkerRunning = true;
 
   try {
     const [groupPending, directPending] = await Promise.all([
-      db
-        .select()
-        .from(menaWhatsAppMessageMedia)
-        .where(and(
-          eq(menaWhatsAppMessageMedia.downloadStatus, "stored"),
-          like(menaWhatsAppMessageMedia.mimeType, "image/%"),
-          notLike(menaWhatsAppMessageMedia.mimeType, "%svg%"),
-          isNull(menaWhatsAppMessageMedia.thumbnailPath),
-        ))
-        .orderBy(asc(menaWhatsAppMessageMedia.updatedAt))
-        .limit(5),
-      db
-        .select()
-        .from(menaWhatsAppDirectMessageMedia)
-        .where(and(
-          eq(menaWhatsAppDirectMessageMedia.downloadStatus, "stored"),
-          like(menaWhatsAppDirectMessageMedia.mimeType, "image/%"),
-          notLike(menaWhatsAppDirectMessageMedia.mimeType, "%svg%"),
-          isNull(menaWhatsAppDirectMessageMedia.thumbnailPath),
-        ))
-        .orderBy(asc(menaWhatsAppDirectMessageMedia.updatedAt))
-        .limit(5),
+      claimThumbnailBatch("mena_whatsapp_message_media"),
+      claimThumbnailBatch("mena_whatsapp_direct_message_media"),
     ]);
 
     let completed = 0;
     for (const media of groupPending) {
-      try {
-        const thumbnailPath = await buildMediaThumbnail(media);
-        await db
-          .update(menaWhatsAppMessageMedia)
-          .set({ thumbnailPath, updatedAt: new Date() })
-          .where(and(
-            eq(menaWhatsAppMessageMedia.id, media.id),
-            eq(menaWhatsAppMessageMedia.workspaceId, media.workspaceId),
-            isNull(menaWhatsAppMessageMedia.thumbnailPath),
-          ));
-        completed += 1;
-      } catch (error) {
-        logger.error(
-          {
-            mediaId: media.id,
-            workspaceId: media.workspaceId,
-            error: mediaErrorCode(error),
-          },
-          "WhatsApp thumbnail job failed",
-        );
-        await db
-          .update(menaWhatsAppMessageMedia)
-          .set({ thumbnailPath: "failed", updatedAt: new Date() })
-          .where(and(
-            eq(menaWhatsAppMessageMedia.id, media.id),
-            eq(menaWhatsAppMessageMedia.workspaceId, media.workspaceId),
-            isNull(menaWhatsAppMessageMedia.thumbnailPath),
-          ));
-      }
+      if (await runThumbnailClaim(
+        menaWhatsAppMessageMedia,
+        media,
+        "WhatsApp thumbnail job failed",
+      )) completed += 1;
     }
-
     for (const media of directPending) {
-      try {
-        const thumbnailPath = await buildMediaThumbnail(media);
-        await db
-          .update(menaWhatsAppDirectMessageMedia)
-          .set({ thumbnailPath, updatedAt: new Date() })
-          .where(and(
-            eq(menaWhatsAppDirectMessageMedia.id, media.id),
-            eq(menaWhatsAppDirectMessageMedia.workspaceId, media.workspaceId),
-            isNull(menaWhatsAppDirectMessageMedia.thumbnailPath),
-          ));
-        completed += 1;
-      } catch (error) {
-        logger.error(
-          {
-            mediaId: media.id,
-            workspaceId: media.workspaceId,
-            error: mediaErrorCode(error),
-          },
-          "WhatsApp direct thumbnail job failed",
-        );
-        await db
-          .update(menaWhatsAppDirectMessageMedia)
-          .set({ thumbnailPath: "failed", updatedAt: new Date() })
-          .where(and(
-            eq(menaWhatsAppDirectMessageMedia.id, media.id),
-            eq(menaWhatsAppDirectMessageMedia.workspaceId, media.workspaceId),
-            isNull(menaWhatsAppDirectMessageMedia.thumbnailPath),
-          ));
-      }
+      if (await runThumbnailClaim(
+        menaWhatsAppDirectMessageMedia,
+        media,
+        "WhatsApp direct thumbnail job failed",
+      )) completed += 1;
     }
     return completed;
   } finally {

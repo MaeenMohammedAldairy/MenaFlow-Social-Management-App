@@ -18,7 +18,7 @@
 
 import { createRequire } from "node:module";
 import path from "node:path";
-import { writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 import {
@@ -29,9 +29,11 @@ import {
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "..");
+// PII-safe by default (Finding 11): redacted fixtures go to a gitignored
+// directory; raw text requires an explicit --include-raw-text opt-in.
 const defaultOutput = path.join(
   repoRoot,
-  "artifacts/api-server/src/lib/product-extraction.reviewed.jsonl",
+  "var/review-fixtures/product-extraction.reviewed.jsonl",
 );
 
 for (const file of [
@@ -47,6 +49,7 @@ for (const file of [
 
 const args = process.argv.slice(2);
 const dryRun = args.includes("--dry-run");
+const includeRawText = args.includes("--include-raw-text");
 const flag = (name) => {
   const prefix = `--${name}=`;
   const value = args.find((arg) => arg.startsWith(prefix));
@@ -143,7 +146,16 @@ async function main() {
       sources: sourcesBySuggestion.get(row.id) ?? [],
     }));
 
-    const fixtures = reviewFixturesFromSuggestions(suggestions);
+    if (includeRawText) {
+      console.warn(
+        "WARNING: --include-raw-text exports unredacted message text (may contain customer PII). Never commit the output.",
+      );
+    } else {
+      console.log("PII redaction: ON (phones, JIDs, URLs and emails replaced with placeholders)");
+    }
+    const fixtures = reviewFixturesFromSuggestions(suggestions, {
+      redactPii: !includeRawText,
+    });
     const summary = summarizeReviewVerdicts(suggestions);
     console.log(
       `Reviewed suggestions: ${summary.reviewed}/${summary.suggestions}`,
@@ -168,6 +180,7 @@ async function main() {
       console.log("Nothing replayable to write (no source text stored).");
       return;
     }
+    await mkdir(path.dirname(outputPath), { recursive: true });
     await writeFile(outputPath, serializeReviewFixtures(fixtures), "utf8");
     console.log(`Wrote ${path.relative(repoRoot, outputPath)}`);
   } finally {

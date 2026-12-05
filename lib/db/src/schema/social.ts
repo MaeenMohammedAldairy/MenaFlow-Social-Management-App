@@ -396,6 +396,14 @@ export const menaWhatsAppDirectMessageMedia = pgTable(
     storagePath: text("storage_path"),
     storageProvider: text("storage_provider").notNull().default("local"),
     thumbnailPath: text("thumbnail_path"),
+    thumbnailAttempts: integer("thumbnail_attempts").notNull().default(0),
+    thumbnailNextAttemptAt: timestamp("thumbnail_next_attempt_at", {
+      withTimezone: true,
+    }),
+    thumbnailLeaseExpiresAt: timestamp("thumbnail_lease_expires_at", {
+      withTimezone: true,
+    }),
+    thumbnailError: text("thumbnail_error"),
     downloadStatus: text("download_status")
       .$type<"pending" | "stored" | "failed">()
       .notNull()
@@ -472,6 +480,16 @@ export const menaWhatsAppGroupSelections = pgTable(
     groupName: text("group_name").notNull(),
     selected: boolean("selected").notNull().default(true),
     productAutoExtract: boolean("product_auto_extract").notNull().default(false),
+    /**
+     * Per-group linking automation:
+     * `auto` (default, current behaviour): auto-link unambiguous + suggest rest;
+     * `suggest`: never auto-link, every candidate waits for merchant review;
+     * `manual`: do not generate or auto-link candidates; explicit links only.
+     */
+    linkAutomation: text("link_automation")
+      .$type<"auto" | "suggest" | "manual">()
+      .notNull()
+      .default("auto"),
     canPublish: boolean("can_publish").notNull(),
     participantRole: text("participant_role").notNull(),
     announcementOnly: boolean("announcement_only").notNull(),
@@ -513,6 +531,10 @@ export const menaWhatsAppGroupSelections = pgTable(
       ],
       name: "mena_whatsapp_group_selections_group_fk",
     }).onDelete("restrict"),
+    check(
+      "mena_whatsapp_group_selections_link_automation_check",
+      sql`${table.linkAutomation} IN ('auto', 'suggest', 'manual')`,
+    ),
   ],
 );
 
@@ -675,6 +697,14 @@ export const menaWhatsAppMessageMedia = pgTable(
     storagePath: text("storage_path").notNull(),
     storageProvider: text("storage_provider").notNull().default("local"),
     thumbnailPath: text("thumbnail_path"),
+    thumbnailAttempts: integer("thumbnail_attempts").notNull().default(0),
+    thumbnailNextAttemptAt: timestamp("thumbnail_next_attempt_at", {
+      withTimezone: true,
+    }),
+    thumbnailLeaseExpiresAt: timestamp("thumbnail_lease_expires_at", {
+      withTimezone: true,
+    }),
+    thumbnailError: text("thumbnail_error"),
     sha256: text("sha256"),
     downloadStatus: text("download_status").notNull().default("pending"),
     failureReason: text("failure_reason"),

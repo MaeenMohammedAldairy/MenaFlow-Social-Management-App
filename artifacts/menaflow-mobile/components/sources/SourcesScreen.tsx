@@ -11,6 +11,8 @@ import {
   getWhatsAppGroups,
   getWhatsAppSyncStatus,
   getGetSocialConnectionsQueryKey,
+  getListWhatsAppLinkReviewsQueryKey,
+  listWhatsAppLinkReviews,
   getOnboardingStatus,
   getOnboardingStatusQueryKey,
   getSocialConnections,
@@ -37,6 +39,7 @@ import {
   sourceStatus as sourceStatusFor,
 } from "@/lib/sources-status";
 import { deviceCountry, parseWhatsAppPhoneNumber } from "@/lib/whatsapp-phone";
+import { POLL_AGGREGATE_MS } from "@/lib/poll-intervals";
 import {
   focusManager,
   isCancelledError,
@@ -117,6 +120,7 @@ import {
   WhatsAppConnectionSheet,
   WhatsAppGroupMessagesModal,
   WhatsAppGroupsManagerModal,
+  WhatsAppLinkReviewModal,
   WhatsAppPairingModal,
   WhatsAppSyncStatusPanel,
   type GroupMessagesFilter,
@@ -256,7 +260,7 @@ function SourcesContent({
     returnTo,
     view,
     section,
-    reviewGroupJid, reviewGroupFilter, reviewRequestId,
+    reviewGroupJid, reviewGroupFilter, reviewRequestId, reviewMode,
   } = useLocalSearchParams<{
     connect?: string;
     reconnect?: string;
@@ -266,6 +270,7 @@ function SourcesContent({
     reviewGroupJid?: string;
     reviewGroupFilter?: string;
     reviewRequestId?: string;
+    reviewMode?: string;
   }>();
   const isPublishingAccounts =
     forcePublishing ||
@@ -341,6 +346,8 @@ function SourcesContent({
   const [groupsFetchEnabled, setGroupsFetchEnabled] = useState(true);
   const [whatsappSetupError, setWhatsappSetupError] = useState("");
   const [groupMessagesOpen, setGroupMessagesOpen] = useState(false);
+  const [linkReviewOpen, setLinkReviewOpen] = useState(false);
+  const [linkReviewGroupId, setLinkReviewGroupId] = useState<string | null>(null);
   const [groupMessagesNotice, setGroupMessagesNotice] =
     useState<GroupMessagesInlineNotice | null>(null);
   const [activeGroupJid, setActiveGroupJid] = useState<string | null>(null);
@@ -962,6 +969,7 @@ function SourcesContent({
       setActiveGroupJid(null);
       setActiveGroupName("");
       setGroupMessagesOpen(false);
+      setLinkReviewOpen(false);
       setWhatsappConnectionSheetOpen(false);
       setGroupsFetchEnabled(true);
       setWhatsappSetupOpen(false);
@@ -1096,6 +1104,24 @@ function SourcesContent({
     [syncStatusQuery.data?.groups],
   );
   const hasSyncGroups = allSyncGroups.length > 0;
+  const linkReviewSummaryQuery = useQuery({
+    queryKey: [
+      ...getListWhatsAppLinkReviewsQueryKey({ status: "pending", limit: 1 }),
+      "sources-badge",
+      activeWorkspaceId,
+    ],
+    queryFn: () => listWhatsAppLinkReviews({ status: "pending", limit: 1 }),
+    enabled: Boolean(
+      !isPublishingAccounts &&
+        activeWorkspaceId &&
+        connections &&
+        isSourceConnected(connections, "whatsapp"),
+    ),
+    staleTime: 30_000,
+    refetchInterval: POLL_AGGREGATE_MS,
+  });
+  const pendingLinkReviewCount =
+    linkReviewSummaryQuery.data?.summary.pendingCount ?? 0;
   const activeGroupIsSyncing = Boolean(
     activeGroupJid &&
       (Boolean(clientTrackedSyncs[activeGroupJid]) ||
@@ -1281,6 +1307,7 @@ function SourcesContent({
         for (const group of result.groups) {
           const current = groupsByJid.get(group.groupJid);
           groupsByJid.set(group.groupJid, {
+            groupId: current?.groupId ?? group.groupJid,
             groupJid: group.groupJid,
             groupName: group.groupName,
             status: "running",
@@ -2084,10 +2111,19 @@ function SourcesContent({
     if (!scopeReady || isPublishingAccounts || typeof reviewRequestId !== "string" ||
         typeof reviewGroupJid !== "string" || !/^\d+(?:-\d+)?@g\.us$/.test(reviewGroupJid) ||
         openedReviewRequest.current === reviewRequestId) return;
+    if (reviewMode === "link_reviews") {
+      // Wait for sync-status so the JID resolves to its WhatsApp groupId filter.
+      if (!syncStatusQuery.data && allSyncGroups.length === 0) return;
+      openedReviewRequest.current = reviewRequestId;
+      const matched = allSyncGroups.find((group) => group.groupJid === reviewGroupJid);
+      setLinkReviewGroupId(matched?.groupId ?? null);
+      setLinkReviewOpen(true);
+      return;
+    }
     openedReviewRequest.current = reviewRequestId;
     const groupName = allSyncGroups.find((group) => group.groupJid === reviewGroupJid)?.groupName;
     void openGroupMessagesRef.current(reviewGroupJid, groupName || "مجموعة واتساب", reviewGroupFilter === "issues" ? "issues" : "all");
-  }, [scopeReady, isPublishingAccounts, reviewGroupJid, reviewGroupFilter, reviewRequestId, allSyncGroups]);
+  }, [scopeReady, isPublishingAccounts, reviewGroupJid, reviewGroupFilter, reviewRequestId, reviewMode, allSyncGroups, syncStatusQuery.data]);
 
   // ─── Status helpers ──────────────────────────────────────────────────────────
   // The rules themselves — what "connected" means for each platform, and the words
@@ -2636,6 +2672,11 @@ function SourcesContent({
               void updateSyncSetting(setting, enabled)
             }
             onManageGroups={openWhatsAppSetup}
+            pendingLinkReviewCount={pendingLinkReviewCount}
+            onOpenLinkReviews={(groupId) => {
+              setLinkReviewGroupId(groupId ?? null);
+              setLinkReviewOpen(true);
+            }}
             onOpenConnectionSheet={() => {
               setConnectionCheckResult(null);
               setWhatsappConnectionSheetOpen(true);
@@ -2805,6 +2846,26 @@ function SourcesContent({
         onRetrySelections={() => void groupSelectionsQuery.refetch()}
         onSave={saveManagedWhatsAppGroups}
         onClose={() => setWhatsappSetupOpen(false)}
+      />
+
+      <WhatsAppLinkReviewModal
+        visible={linkReviewOpen}
+        groups={allSyncGroups}
+        initialGroupId={linkReviewGroupId}
+        onClose={() => setLinkReviewOpen(false)}
+        onOpenGroupMessages={(groupJid, groupName) => {
+          void openGroupMessagesRef.current(groupJid, groupName, "all");
+        }}
+        onChanged={() => {
+          void syncStatusQuery.refetch();
+          if (groupMessagesOpen && activeGroupJid) {
+            void loadGroupMessagesRef.current(activeGroupJid, 1, {
+              q: debouncedGroupSearch,
+              filter: groupMessagesFilter,
+              sender: groupMessagesSender,
+            });
+          }
+        }}
       />
 
       <WhatsAppGroupMessagesModal

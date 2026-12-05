@@ -43,6 +43,11 @@ import {
   type WhatsAppSuggestionMessage,
 } from "../lib/whatsapp-association-suggestions";
 import { summarizeWhatsAppAssociationMediaRows } from "../lib/whatsapp-association-media-summary.ts";
+import {
+  expandWhatsAppSenderIds,
+  resolveWhatsAppSenderWithAliases,
+} from "../lib/whatsapp-message-sender.ts";
+import { getWhatsAppSenderAliasMap } from "../lib/whatsapp-sender-registry.ts";
 import { loadWhatsAppVisionReviewSuggestions } from "../lib/whatsapp-vision-review-suggestions.ts";
 import {
   getWhatsAppPageAssociations,
@@ -1118,6 +1123,7 @@ router.get(
           serializeWhatsAppMessageMedia(media, requestOrigin),
         );
       }
+      const senderAliases = await getWhatsAppSenderAliasMap(workspaceId, connection.instanceName);
       const associationContextConditions = messages.flatMap((message) => {
         if (message.messageStatus !== "received") return [];
         const timestamp = message.messageTimestamp
@@ -1127,11 +1133,12 @@ router.get(
         if (!groupId || !Number.isFinite(timestamp.getTime())) return [];
         const rangeStart = new Date(timestamp.getTime() - WHATSAPP_PRODUCT_BUNDLE_WINDOW_MS);
         const rangeEnd = new Date(timestamp.getTime() + WHATSAPP_PRODUCT_BUNDLE_WINDOW_MS);
+        const senderSpellings = expandWhatsAppSenderIds(message.senderId, senderAliases);
         const conditions = [
-          ...(message.senderId
+          ...(senderSpellings.length > 0
             ? [and(
                 eq(menaWhatsAppMessages.groupId, groupId),
-                eq(menaWhatsAppMessages.senderId, message.senderId),
+                inArray(menaWhatsAppMessages.senderId, senderSpellings),
                 gte(effectiveTimestamp, rangeStart),
                 lte(effectiveTimestamp, rangeEnd),
               )]
@@ -1229,7 +1236,7 @@ router.get(
         appendSuggestionMessage(groupIdByMessage.get(message.id), {
           id: message.id,
           remoteMessageId: message.remoteMessageId,
-          senderId: message.senderId,
+          senderId: resolveWhatsAppSenderWithAliases(message.senderId, senderAliases),
           textBody: message.textBody,
           caption: message.caption,
           mediaAvailable: message.mediaAvailable,
@@ -1257,7 +1264,7 @@ router.get(
         appendSuggestionMessage(message.groupId ?? undefined, {
           id: message.id,
           remoteMessageId: message.remoteMessageId,
-          senderId: message.senderId,
+          senderId: resolveWhatsAppSenderWithAliases(message.senderId, senderAliases),
           textBody: message.textBody,
           caption: message.caption,
           mediaAvailable: message.mediaAvailable,
@@ -1360,7 +1367,7 @@ router.get(
           .map((row) => ({
             id: row.id,
             remoteMessageId: row.remoteMessageId,
-            senderId: row.senderId,
+            senderId: resolveWhatsAppSenderWithAliases(row.senderId, senderAliases),
             textBody: row.textBody,
             caption: row.caption,
             mediaAvailable: row.mediaAvailable,

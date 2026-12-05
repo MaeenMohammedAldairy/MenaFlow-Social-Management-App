@@ -93,7 +93,7 @@ export async function resolveWhatsAppSourceMediaIds(input: {
   }
   if (sourceMessageIds.length === 0 || input.candidateMediaIds?.length === 0) return [];
 
-  const rows = await reader
+  const query = reader
     .select({
       mediaId: menaWhatsAppMessageMedia.id,
       messageId: menaWhatsAppMessageMedia.messageId,
@@ -131,6 +131,12 @@ export async function resolveWhatsAppSourceMediaIds(input: {
       asc(menaWhatsAppMessageMedia.mediaIndex),
       asc(menaWhatsAppMessageMedia.createdAt),
     );
+  // When approving inside a transaction, share-lock the chosen media rows so a
+  // concurrent media-retention pass (FOR UPDATE) cannot expire them mid-approve.
+  const rows =
+    input.transaction && typeof (query as { for?: unknown }).for === "function"
+      ? await query.for("share", { of: menaWhatsAppMessageMedia })
+      : await query;
 
   return selectWhatsAppProductMediaIds(
     rows as WhatsAppSourceMediaCandidate[],

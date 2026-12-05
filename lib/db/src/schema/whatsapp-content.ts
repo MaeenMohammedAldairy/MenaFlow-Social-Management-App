@@ -1,8 +1,12 @@
 import {
+  boolean,
   check,
   foreignKey,
   index,
+  integer,
+  jsonb,
   pgTable,
+  real,
   text,
   timestamp,
   uniqueIndex,
@@ -10,6 +14,11 @@ import {
 import { menaWhatsAppGroups, menaWhatsAppMessages } from "./social.ts";
 import { workspaces } from "./workspaces.ts";
 import { sql } from "drizzle-orm";
+
+export type WhatsAppContentAssociationDecisionValue = "accepted" | "rejected" | "dismissed";
+export type WhatsAppSenderRole = "supplier" | "buyer" | "unknown";
+export type WhatsAppSenderTrust = "trusted" | "normal" | "muted";
+export type WhatsAppLinkCandidateStatus = "pending" | "accepted" | "dismissed" | "superseded";
 
 export const menaWhatsAppContentAssociations = pgTable(
   "mena_whatsapp_content_associations",
@@ -27,7 +36,9 @@ export const menaWhatsAppContentAssociations = pgTable(
     rightMessageId: text("right_message_id")
       .notNull()
       .references(() => menaWhatsAppMessages.id, { onDelete: "restrict" }),
-    decision: text("decision").$type<"accepted" | "rejected">().notNull(),
+    decision: text("decision")
+      .$type<"accepted" | "rejected" | "dismissed">()
+      .notNull(),
     contentBundleId: text("content_bundle_id"),
     decidedBy: text("decided_by").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true })
@@ -66,7 +77,196 @@ export const menaWhatsAppContentAssociations = pgTable(
     ),
     check(
       "mena_whatsapp_content_associations_decision_check",
-      sql`(${table.decision} = 'accepted' AND ${table.contentBundleId} IS NOT NULL) OR (${table.decision} = 'rejected' AND ${table.contentBundleId} IS NULL)`,
+      sql`(${table.decision} = 'accepted' AND ${table.contentBundleId} IS NOT NULL) OR (${table.decision} IN ('rejected', 'dismissed') AND ${table.contentBundleId} IS NULL)`,
+    ),
+  ],
+);
+
+/**
+ * Canonical sender registry per group: links a WhatsApp `@lid` to its phone
+ * identity when both were observed together, and records whether the merchant
+ * trusts this author as a supplier (or mutes a buyer/chatter).
+ */
+export const menaWhatsAppSenders = pgTable(
+  "mena_whatsapp_senders",
+  {
+    id: text("id").primaryKey(),
+    ownerId: text("owner_id").notNull(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "restrict" }),
+    instanceName: text("instance_name").notNull(),
+    groupId: text("group_id").notNull(),
+    /** Canonical identity: `phone:<digits>` or `lid:<id>`. */
+    senderKey: text("sender_key").notNull(),
+    phoneDigits: text("phone_digits"),
+    lidId: text("lid_id"),
+    displayName: text("display_name"),
+    role: text("role")
+      .$type<"supplier" | "buyer" | "unknown">()
+      .notNull()
+      .default("unknown"),
+    trust: text("trust")
+      .$type<"trusted" | "normal" | "muted">()
+      .notNull()
+      .default("normal"),
+    productMessageCount: integer("product_message_count").notNull().default(0),
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("mena_whatsapp_senders_key").on(
+      table.workspaceId,
+      table.instanceName,
+      table.groupId,
+      table.senderKey,
+    ),
+    index("mena_whatsapp_senders_group_idx").on(
+      table.workspaceId,
+      table.instanceName,
+      table.groupId,
+    ),
+    foreignKey({
+      columns: [table.groupId, table.workspaceId, table.instanceName],
+      foreignColumns: [
+        menaWhatsAppGroups.id,
+        menaWhatsAppGroups.workspaceId,
+        menaWhatsAppGroups.instanceName,
+      ],
+      name: "mena_whatsapp_senders_group_fk",
+    }).onDelete("restrict"),
+    check(
+      "mena_whatsapp_senders_role_check",
+      sql`${table.role} IN ('supplier', 'buyer', 'unknown')`,
+    ),
+    check(
+      "mena_whatsapp_senders_trust_check",
+      sql`${table.trust} IN ('trusted', 'normal', 'muted')`,
+    ),
+  ],
+);
+
+/**
+ * Persisted link-review candidates with their structured evidence.
+ *
+ * Candidate generation happens on the queue pass (never recomputed on every
+ * page GET); `GET /social/whatsapp/link-reviews` is a dumb paginated read over
+ * this table joined with message/media previews.
+ */
+export const menaWhatsAppLinkCandidates = pgTable(
+  "mena_whatsapp_link_candidates",
+  {
+    id: text("id").primaryKey(),
+    ownerId: text("owner_id").notNull(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "restrict" }),
+    instanceName: text("instance_name").notNull(),
+    groupId: text("group_id").notNull(),
+    sourceMessageId: text("source_message_id")
+      .notNull()
+      .references(() => menaWhatsAppMessages.id, { onDelete: "cascade" }),
+    candidateMessageId: text("candidate_message_id")
+      .notNull()
+      .references(() => menaWhatsAppMessages.id, { onDelete: "cascade" }),
+    candidateGroupKey: text("candidate_group_key").notNull(),
+    candidateMediaGroupId: text("candidate_media_group_id"),
+    reason: text("reason").notNull(),
+    rule: text("rule").notNull(),
+    confidence: real("confidence").notNull().default(0),
+    autoAcceptable: boolean("auto_acceptable").notNull().default(false),
+    evidence: jsonb("evidence")
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default({}),
+    status: text("status")
+      .$type<"pending" | "accepted" | "dismissed" | "superseded">()
+      .notNull()
+      .default("pending"),
+    engineVersion: text("engine_version").notNull().default("v2"),
+    firstSeenAt: timestamp("first_seen_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("mena_whatsapp_link_candidates_pair_key").on(
+      table.workspaceId,
+      table.instanceName,
+      table.groupId,
+      table.sourceMessageId,
+      table.candidateGroupKey,
+      table.engineVersion,
+    ),
+    index("mena_whatsapp_link_candidates_inbox_idx").on(
+      table.workspaceId,
+      table.status,
+      table.updatedAt,
+    ),
+    index("mena_whatsapp_link_candidates_group_idx").on(
+      table.workspaceId,
+      table.instanceName,
+      table.groupId,
+      table.status,
+    ),
+    foreignKey({
+      columns: [table.groupId, table.workspaceId, table.instanceName],
+      foreignColumns: [
+        menaWhatsAppGroups.id,
+        menaWhatsAppGroups.workspaceId,
+        menaWhatsAppGroups.instanceName,
+      ],
+      name: "mena_whatsapp_link_candidates_group_fk",
+    }).onDelete("restrict"),
+    check(
+      "mena_whatsapp_link_candidates_status_check",
+      sql`${table.status} IN ('pending', 'accepted', 'dismissed', 'superseded')`,
+    ),
+  ],
+);
+
+/**
+ * Photo/message-level split of a content bundle (A7): a mixed-product album
+ * photo unchecked by the merchant is detached from that bundle so it is read
+ * and published as its own offer instead of being folded into the majority.
+ */
+export const menaWhatsAppBundleMemberOverrides = pgTable(
+  "mena_whatsapp_bundle_member_overrides",
+  {
+    id: text("id").primaryKey(),
+    ownerId: text("owner_id").notNull(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "restrict" }),
+    bundleId: text("bundle_id").notNull(),
+    messageId: text("message_id")
+      .notNull()
+      .references(() => menaWhatsAppMessages.id, { onDelete: "cascade" }),
+    included: boolean("included").notNull(),
+    decidedBy: text("decided_by").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("mena_whatsapp_bundle_member_overrides_key").on(
+      table.workspaceId,
+      table.bundleId,
+      table.messageId,
+    ),
+    index("mena_whatsapp_bundle_member_overrides_message_idx").on(
+      table.workspaceId,
+      table.messageId,
     ),
   ],
 );

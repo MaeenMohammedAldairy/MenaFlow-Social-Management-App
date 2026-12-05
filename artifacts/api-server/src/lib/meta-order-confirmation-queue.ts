@@ -20,6 +20,9 @@ import {
 import {
   META_CONFIRMATION_LEASE_MS,
   ORDER_CONFIRMATION_MAX_ATTEMPTS,
+  isMetaPermissionSendError,
+  isTransientMetaSendError,
+  orderConfirmationRetryDelayMs,
 } from "./order-confirmation-policy";
 
 const messageReplyWindowMs = 24 * 60 * 60 * 1000;
@@ -280,6 +283,30 @@ async function processOrder(order: typeof menaOrders.$inferSelect) {
       });
       return;
     }
+    // Graph returns permission errors with HTTP 200 + `{error:{code:10|200}}`.
+    // This MUST precede the `status === 200` unknown-result branch below.
+    if (error instanceof MetaInboxGraphError && isMetaPermissionSendError(error)) {
+      await updateConfirmation(order.id, order.workspaceId, "manual_followup", {
+        error: "META_PERMISSION_REQUIRED",
+      });
+      return;
+    }
+    // Retry transient transport/5xx/rate-limit failures while attempts remain,
+    // not only HTTP 429.
+    if (
+      error instanceof MetaInboxGraphError &&
+      !externalSendSucceeded &&
+      order.metaConfirmationAttempts < ORDER_CONFIRMATION_MAX_ATTEMPTS &&
+      isTransientMetaSendError(error)
+    ) {
+      await updateConfirmation(order.id, order.workspaceId, "queued", {
+        error: error.status === 429 ? "META_RATE_LIMITED" : "META_TRANSIENT_RETRY",
+        nextRunAt: new Date(
+          Date.now() + orderConfirmationRetryDelayMs(order.metaConfirmationAttempts),
+        ),
+      });
+      return;
+    }
     if (
       error instanceof MetaInboxGraphError &&
       (error.networkFailure ||
@@ -289,28 +316,6 @@ async function processOrder(order: typeof menaOrders.$inferSelect) {
     ) {
       await updateConfirmation(order.id, order.workspaceId, "unknown", {
         error: "META_SEND_RESULT_UNKNOWN",
-      });
-      return;
-    }
-    if (
-      error instanceof MetaInboxGraphError &&
-      error.status === 429 &&
-      !externalSendSucceeded &&
-      order.metaConfirmationAttempts < ORDER_CONFIRMATION_MAX_ATTEMPTS
-    ) {
-      const delayMs = order.metaConfirmationAttempts === 1 ? 10_000 : 30_000;
-      await updateConfirmation(order.id, order.workspaceId, "queued", {
-        error: "META_RATE_LIMITED",
-        nextRunAt: new Date(Date.now() + delayMs),
-      });
-      return;
-    }
-    if (
-      error instanceof MetaInboxGraphError &&
-      (error.code === 10 || error.code === 200)
-    ) {
-      await updateConfirmation(order.id, order.workspaceId, "manual_followup", {
-        error: "META_PERMISSION_REQUIRED",
       });
       return;
     }

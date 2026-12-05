@@ -38,3 +38,4 @@ export {
   WhatsAppMessageGroupCard,
   type LightboxMediaItem,
 } from "./WhatsAppMessageGroupCard";
+export { WhatsAppLinkReviewModal } from "./WhatsAppLinkReviewModal";

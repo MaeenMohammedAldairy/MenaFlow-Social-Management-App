@@ -58,6 +58,9 @@ import type {
   ListProductChangeProposalsParams,
   ListWhatsAppDirectMessagesParams,
   ListWhatsAppGroupMessagesParams,
+  ListWhatsAppGroupSendersParams,
+  ListWhatsAppLinkReviewsParams,
+  ListWhatsAppWebhookDeadLettersParams,
   MetaAutoReplyHistoricalPostsResponse,
   MetaAutoReplyHistoricalQueueInput,
   MetaAutoReplyHistoricalQueueResponse,
@@ -133,11 +136,18 @@ import type {
   WhatsAppAutoReplySettings,
   WhatsAppAutoReplySettingsResponse,
   WhatsAppAutoReplyTestInput,
+  WhatsAppBundleMembersInput,
+  WhatsAppBundleMembersResult,
   WhatsAppConnectionStatus,
+  WhatsAppContentAssociationBatchInput,
+  WhatsAppContentAssociationBatchResult,
   WhatsAppContentAssociationDecision,
   WhatsAppContentAssociationInput,
   WhatsAppContentAssociationUndoInput,
   WhatsAppContentAssociationUndoResult,
+  WhatsAppDeadLetterListResult,
+  WhatsAppDeadLetterReplayInput,
+  WhatsAppDeadLetterReplayResult,
   WhatsAppDirectConversationListResponse,
   WhatsAppDirectMessageEnvelope,
   WhatsAppDirectMessageListResponse,
@@ -148,10 +158,16 @@ import type {
   WhatsAppGroupMessagesResponse,
   WhatsAppGroupSelectionsInput,
   WhatsAppGroupSelectionsResponse,
+  WhatsAppGroupSendersResult,
   WhatsAppGroupsResponse,
+  WhatsAppLinkAutomationInput,
+  WhatsAppLinkAutomationResult,
+  WhatsAppLinkReviewPage,
   WhatsAppMediaUrlResponse,
   WhatsAppPairingCodeInput,
   WhatsAppPairingCodeResponse,
+  WhatsAppSenderPolicyInput,
+  WhatsAppSenderPolicyResult,
   WhatsAppSyncSettings,
   WhatsAppSyncStatusResponse,
   WhatsAppSyncTriggerResponse,
@@ -7377,6 +7393,627 @@ export const useUndoWhatsAppContentAssociation = <TError = ErrorType<ApiError>,
         TContext
       > => {
       return useMutation(getUndoWhatsAppContentAssociationMutationOptions(options));
+    }
+
+export const getDecideWhatsAppContentAssociationsBatchUrl = () => {
+
+
+
+
+  return `/api/social/whatsapp/content-associations/batch`
+}
+
+/**
+ * Each decision commits in its own transaction under the group advisory lock, so one conflicting pair never rolls back the other valid pairs. Supports accepted, rejected (hard exclusion), dismissed (hide suggestion without poisoning transitive merges) and reset.
+ * @summary Apply up to 25 WhatsApp link-review decisions atomically per pair
+ */
+export const decideWhatsAppContentAssociationsBatch = async (whatsAppContentAssociationBatchInput: WhatsAppContentAssociationBatchInput, options?: Parameters<typeof customFetch>[1]): Promise<WhatsAppContentAssociationBatchResult> => {
+
+  return customFetch<WhatsAppContentAssociationBatchResult>(getDecideWhatsAppContentAssociationsBatchUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(whatsAppContentAssociationBatchInput)
+  }
+);}
+
+
+
+
+
+export const getDecideWhatsAppContentAssociationsBatchMutationKey = () => ['decideWhatsAppContentAssociationsBatch'] as const;
+
+export const getDecideWhatsAppContentAssociationsBatchMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof decideWhatsAppContentAssociationsBatch>>, TError,DecideWhatsAppContentAssociationsBatchMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof decideWhatsAppContentAssociationsBatch>>, TError,DecideWhatsAppContentAssociationsBatchMutationVariables, TContext> => {
+
+const mutationKey = getDecideWhatsAppContentAssociationsBatchMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof decideWhatsAppContentAssociationsBatch>>, DecideWhatsAppContentAssociationsBatchMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  decideWhatsAppContentAssociationsBatch(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DecideWhatsAppContentAssociationsBatchMutationResult = NonNullable<Awaited<ReturnType<typeof decideWhatsAppContentAssociationsBatch>>>
+    export type DecideWhatsAppContentAssociationsBatchMutationBody = BodyType<WhatsAppContentAssociationBatchInput>
+    export type DecideWhatsAppContentAssociationsBatchMutationError = ErrorType<ApiError>
+    export type DecideWhatsAppContentAssociationsBatchMutationVariables = {data: BodyType<WhatsAppContentAssociationBatchInput>}
+
+    /**
+ * Each decision commits in its own transaction under the group advisory lock, so one conflicting pair never rolls back the other valid pairs. Supports accepted, rejected (hard exclusion), dismissed (hide suggestion without poisoning transitive merges) and reset.
+ * @summary Apply up to 25 WhatsApp link-review decisions atomically per pair
+ */
+export const useDecideWhatsAppContentAssociationsBatch = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof decideWhatsAppContentAssociationsBatch>>, TError,DecideWhatsAppContentAssociationsBatchMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof decideWhatsAppContentAssociationsBatch>>,
+        TError,
+        DecideWhatsAppContentAssociationsBatchMutationVariables,
+        TContext
+      > => {
+      return useMutation(getDecideWhatsAppContentAssociationsBatchMutationOptions(options));
+    }
+
+export const getListWhatsAppLinkReviewsUrl = (params?: ListWhatsAppLinkReviewsParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/social/whatsapp/link-reviews?${stringifiedParams}` : `/api/social/whatsapp/link-reviews`
+}
+
+/**
+ * Read-only inbox over candidates persisted by the association pass. Never runs pairing rules or vision on page load. The summary includes the 24-hour auto-link undo KPI.
+ * @summary Cursor-paginated queue of persisted WhatsApp link candidates
+ */
+export const listWhatsAppLinkReviews = async (params?: ListWhatsAppLinkReviewsParams, options?: Parameters<typeof customFetch>[1]): Promise<WhatsAppLinkReviewPage> => {
+
+  return customFetch<WhatsAppLinkReviewPage>(getListWhatsAppLinkReviewsUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListWhatsAppLinkReviewsQueryKey = (params?: ListWhatsAppLinkReviewsParams,) => {
+    return [
+    `/api/social/whatsapp/link-reviews`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getListWhatsAppLinkReviewsQueryOptions = <TData = Awaited<ReturnType<typeof listWhatsAppLinkReviews>>, TError = ErrorType<ApiError>>(params?: ListWhatsAppLinkReviewsParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listWhatsAppLinkReviews>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListWhatsAppLinkReviewsQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listWhatsAppLinkReviews>>> = ({ signal }) => listWhatsAppLinkReviews(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listWhatsAppLinkReviews>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type ListWhatsAppLinkReviewsQueryResult = NonNullable<Awaited<ReturnType<typeof listWhatsAppLinkReviews>>>
+export type ListWhatsAppLinkReviewsQueryError = ErrorType<ApiError>
+
+
+/**
+ * Read-only inbox over candidates persisted by the association pass. Never runs pairing rules or vision on page load. The summary includes the 24-hour auto-link undo KPI.
+ * @summary Cursor-paginated queue of persisted WhatsApp link candidates
+ */
+export function useListWhatsAppLinkReviews<TData = Awaited<ReturnType<typeof listWhatsAppLinkReviews>>, TError = ErrorType<ApiError>>(
+ params?: ListWhatsAppLinkReviewsParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listWhatsAppLinkReviews>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getListWhatsAppLinkReviewsQueryOptions(params,options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getUpdateWhatsAppBundleMembersUrl = (bundleId: string,) => {
+
+
+
+
+  return `/api/social/whatsapp/bundles/${bundleId}/members`
+}
+
+/**
+ * @summary Split individual photos out of (or back into) an accepted bundle
+ */
+export const updateWhatsAppBundleMembers = async (bundleId: string,
+    whatsAppBundleMembersInput: WhatsAppBundleMembersInput, options?: Parameters<typeof customFetch>[1]): Promise<WhatsAppBundleMembersResult> => {
+
+  return customFetch<WhatsAppBundleMembersResult>(getUpdateWhatsAppBundleMembersUrl(bundleId),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(whatsAppBundleMembersInput)
+  }
+);}
+
+
+
+
+
+export const getUpdateWhatsAppBundleMembersMutationKey = () => ['updateWhatsAppBundleMembers'] as const;
+
+export const getUpdateWhatsAppBundleMembersMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateWhatsAppBundleMembers>>, TError,UpdateWhatsAppBundleMembersMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateWhatsAppBundleMembers>>, TError,UpdateWhatsAppBundleMembersMutationVariables, TContext> => {
+
+const mutationKey = getUpdateWhatsAppBundleMembersMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateWhatsAppBundleMembers>>, UpdateWhatsAppBundleMembersMutationVariables> = (props) => {
+          const {bundleId,data} = props ?? {};
+
+          return  updateWhatsAppBundleMembers(bundleId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateWhatsAppBundleMembersMutationResult = NonNullable<Awaited<ReturnType<typeof updateWhatsAppBundleMembers>>>
+    export type UpdateWhatsAppBundleMembersMutationBody = BodyType<WhatsAppBundleMembersInput>
+    export type UpdateWhatsAppBundleMembersMutationError = ErrorType<ApiError>
+    export type UpdateWhatsAppBundleMembersMutationVariables = {bundleId: string;data: BodyType<WhatsAppBundleMembersInput>}
+
+    /** @summary Split individual photos out of (or back into) an accepted bundle */
+export const useUpdateWhatsAppBundleMembers = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateWhatsAppBundleMembers>>, TError,UpdateWhatsAppBundleMembersMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof updateWhatsAppBundleMembers>>,
+        TError,
+        UpdateWhatsAppBundleMembersMutationVariables,
+        TContext
+      > => {
+      return useMutation(getUpdateWhatsAppBundleMembersMutationOptions(options));
+    }
+
+export const getUpdateWhatsAppGroupLinkAutomationUrl = (groupId: string,) => {
+
+
+
+
+  return `/api/social/whatsapp/group-selections/${groupId}/link-automation`
+}
+
+/**
+ * @summary Set per-group link automation mode (auto, suggest, or manual)
+ */
+export const updateWhatsAppGroupLinkAutomation = async (groupId: string,
+    whatsAppLinkAutomationInput: WhatsAppLinkAutomationInput, options?: Parameters<typeof customFetch>[1]): Promise<WhatsAppLinkAutomationResult> => {
+
+  return customFetch<WhatsAppLinkAutomationResult>(getUpdateWhatsAppGroupLinkAutomationUrl(groupId),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(whatsAppLinkAutomationInput)
+  }
+);}
+
+
+
+
+
+export const getUpdateWhatsAppGroupLinkAutomationMutationKey = () => ['updateWhatsAppGroupLinkAutomation'] as const;
+
+export const getUpdateWhatsAppGroupLinkAutomationMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateWhatsAppGroupLinkAutomation>>, TError,UpdateWhatsAppGroupLinkAutomationMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateWhatsAppGroupLinkAutomation>>, TError,UpdateWhatsAppGroupLinkAutomationMutationVariables, TContext> => {
+
+const mutationKey = getUpdateWhatsAppGroupLinkAutomationMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateWhatsAppGroupLinkAutomation>>, UpdateWhatsAppGroupLinkAutomationMutationVariables> = (props) => {
+          const {groupId,data} = props ?? {};
+
+          return  updateWhatsAppGroupLinkAutomation(groupId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateWhatsAppGroupLinkAutomationMutationResult = NonNullable<Awaited<ReturnType<typeof updateWhatsAppGroupLinkAutomation>>>
+    export type UpdateWhatsAppGroupLinkAutomationMutationBody = BodyType<WhatsAppLinkAutomationInput>
+    export type UpdateWhatsAppGroupLinkAutomationMutationError = ErrorType<ApiError>
+    export type UpdateWhatsAppGroupLinkAutomationMutationVariables = {groupId: string;data: BodyType<WhatsAppLinkAutomationInput>}
+
+    /** @summary Set per-group link automation mode (auto, suggest, or manual) */
+export const useUpdateWhatsAppGroupLinkAutomation = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateWhatsAppGroupLinkAutomation>>, TError,UpdateWhatsAppGroupLinkAutomationMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof updateWhatsAppGroupLinkAutomation>>,
+        TError,
+        UpdateWhatsAppGroupLinkAutomationMutationVariables,
+        TContext
+      > => {
+      return useMutation(getUpdateWhatsAppGroupLinkAutomationMutationOptions(options));
+    }
+
+export const getListWhatsAppGroupSendersUrl = (params: ListWhatsAppGroupSendersParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/social/whatsapp/senders?${stringifiedParams}` : `/api/social/whatsapp/senders`
+}
+
+/**
+ * @summary List known senders and their supplier/buyer/trust policy in a group
+ */
+export const listWhatsAppGroupSenders = async (params: ListWhatsAppGroupSendersParams, options?: Parameters<typeof customFetch>[1]): Promise<WhatsAppGroupSendersResult> => {
+
+  return customFetch<WhatsAppGroupSendersResult>(getListWhatsAppGroupSendersUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListWhatsAppGroupSendersQueryKey = (params?: ListWhatsAppGroupSendersParams,) => {
+    return [
+    `/api/social/whatsapp/senders`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getListWhatsAppGroupSendersQueryOptions = <TData = Awaited<ReturnType<typeof listWhatsAppGroupSenders>>, TError = ErrorType<ApiError>>(params: ListWhatsAppGroupSendersParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listWhatsAppGroupSenders>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListWhatsAppGroupSendersQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listWhatsAppGroupSenders>>> = ({ signal }) => listWhatsAppGroupSenders(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listWhatsAppGroupSenders>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type ListWhatsAppGroupSendersQueryResult = NonNullable<Awaited<ReturnType<typeof listWhatsAppGroupSenders>>>
+export type ListWhatsAppGroupSendersQueryError = ErrorType<ApiError>
+
+
+/** @summary List known senders and their supplier/buyer/trust policy in a group */
+export function useListWhatsAppGroupSenders<TData = Awaited<ReturnType<typeof listWhatsAppGroupSenders>>, TError = ErrorType<ApiError>>(
+ params: ListWhatsAppGroupSendersParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listWhatsAppGroupSenders>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getListWhatsAppGroupSendersQueryOptions(params,options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getUpdateWhatsAppSenderPolicyUrl = () => {
+
+
+
+
+  return `/api/social/whatsapp/senders`
+}
+
+/**
+ * Buyer and muted senders are vetoed from auto-linking and product suggestions so a customer's payment screenshot never joins an ad.
+ * @summary Mark a group sender as supplier/buyer and/or trusted/muted
+ */
+export const updateWhatsAppSenderPolicy = async (whatsAppSenderPolicyInput: WhatsAppSenderPolicyInput, options?: Parameters<typeof customFetch>[1]): Promise<WhatsAppSenderPolicyResult> => {
+
+  return customFetch<WhatsAppSenderPolicyResult>(getUpdateWhatsAppSenderPolicyUrl(),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(whatsAppSenderPolicyInput)
+  }
+);}
+
+
+
+
+
+export const getUpdateWhatsAppSenderPolicyMutationKey = () => ['updateWhatsAppSenderPolicy'] as const;
+
+export const getUpdateWhatsAppSenderPolicyMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateWhatsAppSenderPolicy>>, TError,UpdateWhatsAppSenderPolicyMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateWhatsAppSenderPolicy>>, TError,UpdateWhatsAppSenderPolicyMutationVariables, TContext> => {
+
+const mutationKey = getUpdateWhatsAppSenderPolicyMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateWhatsAppSenderPolicy>>, UpdateWhatsAppSenderPolicyMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  updateWhatsAppSenderPolicy(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateWhatsAppSenderPolicyMutationResult = NonNullable<Awaited<ReturnType<typeof updateWhatsAppSenderPolicy>>>
+    export type UpdateWhatsAppSenderPolicyMutationBody = BodyType<WhatsAppSenderPolicyInput>
+    export type UpdateWhatsAppSenderPolicyMutationError = ErrorType<ApiError>
+    export type UpdateWhatsAppSenderPolicyMutationVariables = {data: BodyType<WhatsAppSenderPolicyInput>}
+
+    /**
+ * Buyer and muted senders are vetoed from auto-linking and product suggestions so a customer's payment screenshot never joins an ad.
+ * @summary Mark a group sender as supplier/buyer and/or trusted/muted
+ */
+export const useUpdateWhatsAppSenderPolicy = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateWhatsAppSenderPolicy>>, TError,UpdateWhatsAppSenderPolicyMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof updateWhatsAppSenderPolicy>>,
+        TError,
+        UpdateWhatsAppSenderPolicyMutationVariables,
+        TContext
+      > => {
+      return useMutation(getUpdateWhatsAppSenderPolicyMutationOptions(options));
+    }
+
+export const getListWhatsAppWebhookDeadLettersUrl = (params?: ListWhatsAppWebhookDeadLettersParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/social/whatsapp/webhook-inbox/dead-letters?${stringifiedParams}` : `/api/social/whatsapp/webhook-inbox/dead-letters`
+}
+
+/**
+ * Never returns decrypted payloads. Ciphertext is retained for WHATSAPP_WEBHOOK_DLQ_RETENTION_DAYS (default 14, max 30) then stripped.
+ * @summary Metadata-only list of dead-lettered WhatsApp webhook deliveries
+ */
+export const listWhatsAppWebhookDeadLetters = async (params?: ListWhatsAppWebhookDeadLettersParams, options?: Parameters<typeof customFetch>[1]): Promise<WhatsAppDeadLetterListResult> => {
+
+  return customFetch<WhatsAppDeadLetterListResult>(getListWhatsAppWebhookDeadLettersUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListWhatsAppWebhookDeadLettersQueryKey = (params?: ListWhatsAppWebhookDeadLettersParams,) => {
+    return [
+    `/api/social/whatsapp/webhook-inbox/dead-letters`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getListWhatsAppWebhookDeadLettersQueryOptions = <TData = Awaited<ReturnType<typeof listWhatsAppWebhookDeadLetters>>, TError = ErrorType<ApiError>>(params?: ListWhatsAppWebhookDeadLettersParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listWhatsAppWebhookDeadLetters>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListWhatsAppWebhookDeadLettersQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listWhatsAppWebhookDeadLetters>>> = ({ signal }) => listWhatsAppWebhookDeadLetters(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listWhatsAppWebhookDeadLetters>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type ListWhatsAppWebhookDeadLettersQueryResult = NonNullable<Awaited<ReturnType<typeof listWhatsAppWebhookDeadLetters>>>
+export type ListWhatsAppWebhookDeadLettersQueryError = ErrorType<ApiError>
+
+
+/**
+ * Never returns decrypted payloads. Ciphertext is retained for WHATSAPP_WEBHOOK_DLQ_RETENTION_DAYS (default 14, max 30) then stripped.
+ * @summary Metadata-only list of dead-lettered WhatsApp webhook deliveries
+ */
+export function useListWhatsAppWebhookDeadLetters<TData = Awaited<ReturnType<typeof listWhatsAppWebhookDeadLetters>>, TError = ErrorType<ApiError>>(
+ params?: ListWhatsAppWebhookDeadLettersParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listWhatsAppWebhookDeadLetters>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getListWhatsAppWebhookDeadLettersQueryOptions(params,options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getReplayWhatsAppWebhookDeadLettersUrl = () => {
+
+
+
+
+  return `/api/social/whatsapp/webhook-inbox/replay`
+}
+
+/**
+ * @summary Requeue dead-lettered WhatsApp webhook deliveries for processing
+ */
+export const replayWhatsAppWebhookDeadLetters = async (whatsAppDeadLetterReplayInput: WhatsAppDeadLetterReplayInput, options?: Parameters<typeof customFetch>[1]): Promise<WhatsAppDeadLetterReplayResult> => {
+
+  return customFetch<WhatsAppDeadLetterReplayResult>(getReplayWhatsAppWebhookDeadLettersUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(whatsAppDeadLetterReplayInput)
+  }
+);}
+
+
+
+
+
+export const getReplayWhatsAppWebhookDeadLettersMutationKey = () => ['replayWhatsAppWebhookDeadLetters'] as const;
+
+export const getReplayWhatsAppWebhookDeadLettersMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof replayWhatsAppWebhookDeadLetters>>, TError,ReplayWhatsAppWebhookDeadLettersMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof replayWhatsAppWebhookDeadLetters>>, TError,ReplayWhatsAppWebhookDeadLettersMutationVariables, TContext> => {
+
+const mutationKey = getReplayWhatsAppWebhookDeadLettersMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof replayWhatsAppWebhookDeadLetters>>, ReplayWhatsAppWebhookDeadLettersMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  replayWhatsAppWebhookDeadLetters(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ReplayWhatsAppWebhookDeadLettersMutationResult = NonNullable<Awaited<ReturnType<typeof replayWhatsAppWebhookDeadLetters>>>
+    export type ReplayWhatsAppWebhookDeadLettersMutationBody = BodyType<WhatsAppDeadLetterReplayInput>
+    export type ReplayWhatsAppWebhookDeadLettersMutationError = ErrorType<ApiError>
+    export type ReplayWhatsAppWebhookDeadLettersMutationVariables = {data: BodyType<WhatsAppDeadLetterReplayInput>}
+
+    /** @summary Requeue dead-lettered WhatsApp webhook deliveries for processing */
+export const useReplayWhatsAppWebhookDeadLetters = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof replayWhatsAppWebhookDeadLetters>>, TError,ReplayWhatsAppWebhookDeadLettersMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof replayWhatsAppWebhookDeadLetters>>,
+        TError,
+        ReplayWhatsAppWebhookDeadLettersMutationVariables,
+        TContext
+      > => {
+      return useMutation(getReplayWhatsAppWebhookDeadLettersMutationOptions(options));
     }
 
 export const getListPlansUrl = () => {
