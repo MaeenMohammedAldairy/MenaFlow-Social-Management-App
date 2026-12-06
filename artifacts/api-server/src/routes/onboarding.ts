@@ -14,8 +14,8 @@ import {
   workspaceOnboarding,
 } from "@workspace/db";
 import { metaAuthorizationStatus } from "../lib/meta-oauth";
-import { transitionOnboardingProgress } from "../lib/onboarding-progress";
 import {
+  applyOnboardingAction,
   getWorkspaceOnboardingStatus,
   socialAccountsCompletedForWorkspace,
 } from "../lib/onboarding-status";
@@ -58,63 +58,31 @@ router.post(
 
     try {
       const workspaceId = requestWorkspaceId(req);
-      const progress = await db.transaction(async (transaction) => {
-        const [current] = await transaction
-          .select({
-            step: workspaceOnboarding.currentStep,
-            completed: workspaceOnboarding.completed,
-          })
-          .from(workspaceOnboarding)
-          .where(
-            and(
-              eq(workspaceOnboarding.workspaceId, workspaceId),
-              eq(workspaceOnboarding.userId, requestWorkspaceUserId(req)),
-            ),
-          )
-          .for("update")
-          .limit(1);
-
-        if (!current) {
-          return { step: 3, completed: true, changed: false };
-        }
-
-        const next = transitionOnboardingProgress(current, action, expectedStep);
-        if (
-          next.step === current.step &&
-          next.completed === current.completed
-        ) {
-          return { ...current, ...next, changed: false };
-        }
-
-        const [updated] = await transaction
-          .update(workspaceOnboarding)
-          .set({
-            currentStep: next.step,
-            completed: next.completed,
-            updatedAt: new Date(),
-          })
-          .where(
-            and(
-              eq(workspaceOnboarding.workspaceId, workspaceId),
-              eq(workspaceOnboarding.userId, requestWorkspaceUserId(req)),
-            ),
-          )
-          .returning({
-            step: workspaceOnboarding.currentStep,
-            completed: workspaceOnboarding.completed,
-          });
-
-        return updated ? { ...updated, changed: true } : null;
+      const progress = await applyOnboardingAction({
+        workspaceId,
+        userId: requestWorkspaceUserId(req),
+        action,
+        expectedStep,
       });
 
       if (!progress) {
-        res.status(409).json({ error: "تعذر العثور على تقدم الجولة التعريفية." });
+        res
+          .status(409)
+          .json({ error: "تعذر العثور على تقدم الجولة التعريفية." });
         return;
       }
 
       if (progress.changed) {
         // Aggregate funnel metrics without names, account identifiers or tokens.
-        logger.info({ event: "onboarding_progress", action, step: progress.step, completed: progress.completed }, "Onboarding progress changed");
+        logger.info(
+          {
+            event: "onboarding_progress",
+            action,
+            step: progress.step,
+            completed: progress.completed,
+          },
+          "Onboarding progress changed",
+        );
       }
       res.json(
         UpdateOnboardingProgressResponse.parse({

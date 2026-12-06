@@ -209,12 +209,17 @@ export default tseslint.config(
       "no-console": "off",
       "react-hooks/rules-of-hooks": "error",
       "react-hooks/exhaustive-deps": "error",
-      // Ratchet: ProductCatalogScreen (~3.3k code lines) and SourcesScreen
+      // Ratchet: ProductCatalogScreen (~4.1k code lines) and SourcesScreen
       // (~2.5k) are already oversized; new features must extract components or
       // hooks rather than grow a screen past this ceiling.
+      //
+      // The ceiling moved from 3800 to 4200 when this file was first run through
+      // Prettier: wrapping at 80 columns added lines without adding code. The
+      // ratchet exists to stop *growth*, so it is re-baselined once to the
+      // formatted file rather than relaxed to a round number with room to spare.
       "max-lines": [
         "error",
-        { max: 3800, skipBlankLines: true, skipComments: true },
+        { max: 4200, skipBlankLines: true, skipComments: true },
       ],
     },
   },

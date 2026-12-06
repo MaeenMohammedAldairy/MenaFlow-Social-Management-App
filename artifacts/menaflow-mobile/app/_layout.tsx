@@ -10,11 +10,7 @@ import {
 } from "@tanstack/react-query";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
-import {
-  Pressable,
-  StyleSheet,
-  View,
-} from "react-native";
+import { Pressable, StyleSheet, View } from "react-native";
 import {
   SafeAreaProvider,
   useSafeAreaInsets,
@@ -118,10 +114,7 @@ function apiErrorStatus(error: unknown): number | null {
   return null;
 }
 
-function reportApiError(
-  error: unknown,
-  retry?: () => Promise<void>,
-): void {
+function reportApiError(error: unknown, retry?: () => Promise<void>): void {
   const status = apiErrorStatus(error);
   if (status === 401) {
     apiErrorListener?.({ kind: "unauthorized" });
@@ -145,7 +138,9 @@ function isWorkspaceSummary(value: unknown): value is WorkspaceSummary {
     (workspace.businessType === undefined ||
       workspace.businessType === null ||
       typeof workspace.businessType === "string") &&
-    (workspace.country === undefined || workspace.country === null || typeof workspace.country === "string")
+    (workspace.country === undefined ||
+      workspace.country === null ||
+      typeof workspace.country === "string")
   );
 }
 
@@ -220,7 +215,9 @@ if (publicDomain && !configProblem) {
         title: "عنوان الخادم غير صالح لهذا البناء",
         detail:
           "بناء الإنتاج يحتاج عنوان API عامًا عبر HTTPS، والعنوان الحالي يشير إلى localhost أو إلى بروتوكول غير مشفّر.",
-        hints: ["EXPO_PUBLIC_DOMAIN — يجب أن يبدأ بـ https:// ويشير إلى نطاق عام"],
+        hints: [
+          "EXPO_PUBLIC_DOMAIN — يجب أن يبدأ بـ https:// ويشير إلى نطاق عام",
+        ],
       };
     }
 
@@ -258,10 +255,19 @@ function AppNavigator({ isSignedIn }: { isSignedIn: boolean }) {
         <Stack.Screen name="product-review" options={{ headerShown: false }} />
         <Stack.Screen name="activities" options={{ headerShown: false }} />
         <Stack.Screen name="setup" options={{ headerShown: false }} />
-        <Stack.Screen name="connect-accounts" options={{ headerShown: false }} />
+        <Stack.Screen
+          name="connect-accounts"
+          options={{ headerShown: false }}
+        />
         <Stack.Screen name="whatsapp-setup" options={{ headerShown: false }} />
-        <Stack.Screen name="publishing-settings" options={{ headerShown: false }} />
-        <Stack.Screen name="inbox/reply-settings" options={{ headerShown: false }} />
+        <Stack.Screen
+          name="publishing-settings"
+          options={{ headerShown: false }}
+        />
+        <Stack.Screen
+          name="inbox/reply-settings"
+          options={{ headerShown: false }}
+        />
         <Stack.Screen name="inbox/whatsapp" options={{ headerShown: false }} />
         <Stack.Screen
           name="inbox/[conversationId]"
@@ -272,11 +278,26 @@ function AppNavigator({ isSignedIn }: { isSignedIn: boolean }) {
           options={{ headerShown: false, presentation: "modal" }}
         />
         <Stack.Screen name="account/profile" options={{ headerShown: false }} />
-        <Stack.Screen name="account/[platform]" options={{ headerShown: false }} />
+        <Stack.Screen
+          name="account/[platform]"
+          options={{ headerShown: false }}
+        />
         <Stack.Screen name="oauth/meta" options={{ headerShown: false }} />
       </Stack.Protected>
       <Stack.Screen name="index" options={{ headerShown: false }} />
       <Stack.Screen name="sso-callback" options={{ headerShown: false }} />
+      {/* Outside both guards on purpose: the legal pages must open signed out
+          (landing page, sign-up consent row) *and* signed in (Settings →
+          "الدعم والأمان"). While they lived under `(auth)` — which is wrapped
+          in `guard={!isSignedIn}` — every Settings link was redirected to the
+          dashboard, so a merchant could not read the policy they had accepted
+          or the deletion instructions at the one moment they needed them. */}
+      <Stack.Screen name="legal/privacy" options={{ headerShown: false }} />
+      <Stack.Screen name="legal/terms" options={{ headerShown: false }} />
+      <Stack.Screen
+        name="legal/data-deletion"
+        options={{ headerShown: false }}
+      />
     </Stack>
   );
 }
@@ -289,8 +310,9 @@ function AuthenticatedAppNavigator() {
   const pathname = usePathname();
   const getTokenRef = React.useRef(getToken);
   const [authTokenGetterReady, setAuthTokenGetterReady] = useState(false);
-  const [apiErrorNotice, setApiErrorNotice] =
-    useState<ApiErrorNotice | null>(null);
+  const [apiErrorNotice, setApiErrorNotice] = useState<ApiErrorNotice | null>(
+    null,
+  );
   const [workspaceSelection, setWorkspaceSelection] = useState<{
     userId: string;
     workspaceId: string | null;
@@ -369,11 +391,11 @@ function AuthenticatedAppNavigator() {
     if (workspaceListQuery.data.length === 0) {
       if (workspaceSelection.workspaceId !== null) {
         setWorkspaceSelection({ userId, workspaceId: null });
-        void AsyncStorage.removeItem(`menaflow.active-workspace:${userId}`).catch(
-          (error) => {
-            console.error("Unable to clear active workspace:", error);
-          },
-        );
+        void AsyncStorage.removeItem(
+          `menaflow.active-workspace:${userId}`,
+        ).catch((error) => {
+          console.error("Unable to clear active workspace:", error);
+        });
       }
       return;
     }
@@ -420,7 +442,9 @@ function AuthenticatedAppNavigator() {
   const selectWorkspace = async (workspaceId: string): Promise<void> => {
     if (
       !userId ||
-      !workspaceListQuery.data?.some((workspace) => workspace.id === workspaceId)
+      !workspaceListQuery.data?.some(
+        (workspace) => workspace.id === workspaceId,
+      )
     ) {
       return;
     }
@@ -530,7 +554,11 @@ function AuthenticatedAppNavigator() {
 
   const reauthenticate = async () => {
     try {
-      await signOutAndClearQueryCache(queryClient, signOut, unregisterDeviceForPush);
+      await signOutAndClearQueryCache(
+        queryClient,
+        signOut,
+        unregisterDeviceForPush,
+      );
       router.replace("/(auth)/sign-in");
     } catch (error) {
       console.error("Unable to end the rejected session:", error);
@@ -584,7 +612,9 @@ function AuthenticatedAppNavigator() {
                   },
                 ]}
               >
-                <Text style={[styles.apiErrorText, { color: colors.foreground }]}>
+                <Text
+                  style={[styles.apiErrorText, { color: colors.foreground }]}
+                >
                   {apiErrorNotice.kind === "unauthorized"
                     ? apiErrorNotice.signOutFailed
                       ? "تعذر إنهاء الجلسة. تحقق من اتصالك ثم حاول تسجيل الدخول مجددًا."

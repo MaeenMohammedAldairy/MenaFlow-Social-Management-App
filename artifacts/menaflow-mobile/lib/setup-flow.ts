@@ -34,16 +34,90 @@ export function canEditBusinessInfo(
 
 /** Every step the dashboard's "خطوات البدء" checklist can render. */
 export type SetupStepKey =
-  | "business-info"
-  | "accounts"
-  | "first-post"
-  | "auto-publish";
+  "business-info" | "accounts" | "first-post" | "auto-publish";
 
 /** The step as the checklist reasons about it — identity and completion only. */
 export type SetupStepStatus = {
   key: SetupStepKey;
   done: boolean;
 };
+
+/**
+ * The name every workspace is bootstrapped with (`resolveWorkspaceContext`).
+ *
+ * It is stored as a real value, so it arrives at the setup form looking like
+ * something the merchant typed. Saving it unchanged publishes a placeholder as
+ * their business name, and — because the dashboard checklist keys the business
+ * step on `businessType` — it also hides the fact that nothing was answered.
+ * The form treats it as empty; the server still sees a valid name if the
+ * merchant never edits it.
+ */
+export const BOOTSTRAP_WORKSPACE_NAME = "مساحة العمل";
+
+/** Whether a stored workspace name is still the untouched bootstrap default. */
+export function isBootstrapWorkspaceName(
+  name: string | null | undefined,
+): boolean {
+  return (name ?? "").trim() === BOOTSTRAP_WORKSPACE_NAME;
+}
+
+/**
+ * The value the business-name field should start with: the real name, or ""
+ * when the workspace still carries the bootstrap placeholder, so the
+ * placeholder shows as a hint instead of as text the merchant has to notice
+ * and delete.
+ */
+export function initialBusinessNameDraft(
+  name: string | null | undefined,
+): string {
+  return isBootstrapWorkspaceName(name) ? "" : (name ?? "").trim();
+}
+
+/**
+ * Whether the dashboard's "أكمل بيانات النشاط" step is done.
+ *
+ * It keyed on `businessType`, which the form labels "(اختياري)" and the API
+ * accepts as absent — so a merchant who filled in the name and country and
+ * skipped the type was left with a required checklist item that could never
+ * close, and the setup card stayed on their dashboard forever. The honest
+ * signals are: setup completed on the server, and a name that is not still the
+ * bootstrap placeholder.
+ */
+export function isBusinessInfoStepDone(input: {
+  onboardingCompleted: boolean;
+  workspaceName: string | null | undefined;
+  /** Local-auth development has no workspace row to complete. */
+  isLocalAuthDisabled?: boolean;
+}): boolean {
+  if (input.isLocalAuthDisabled) return true;
+  return (
+    input.onboardingCompleted && !isBootstrapWorkspaceName(input.workspaceName)
+  );
+}
+
+/**
+ * Whether the business step may be submitted.
+ *
+ * Pure so the rule is testable in plain Node, and shared by the form and its
+ * disabled state: the name is trimmed, bounded by the API's 80-character limit,
+ * non-empty, and — the part that was missing — not still the bootstrap
+ * placeholder.
+ */
+export function canSaveBusinessInfo(input: {
+  name: string;
+  /** False for members: `PATCH /workspaces/current` is owner-only. */
+  editable: boolean;
+  busy: boolean;
+}): boolean {
+  const trimmed = input.name.trim();
+  return (
+    !input.busy &&
+    input.editable &&
+    trimmed.length > 0 &&
+    trimmed.length <= 80 &&
+    !isBootstrapWorkspaceName(trimmed)
+  );
+}
 
 export type SetupChecklistContext = {
   /** From `canEditBusinessInfo` above. */

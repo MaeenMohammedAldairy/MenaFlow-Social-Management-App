@@ -48,7 +48,16 @@ export interface SignUpRequirements {
   clerkLegalConsentEnabled: boolean;
 }
 
-const CLERK_USERNAME_PATTERN = /^[a-zA-Z0-9_-]+$/;
+/**
+ * Clerk's default username charset: letters, digits and `.` `_` `-`.
+ *
+ * The dot was missing here while `lib/signup-identity.ts` allowed it. A
+ * username containing `.` therefore passed the identity check, reached Clerk,
+ * and came back as `form_param_format_invalid` — or, worse, was rejected by
+ * this validator with "the only symbols are _ and -" while the other screen
+ * had just accepted it. One pattern, Clerk's.
+ */
+const CLERK_USERNAME_PATTERN = /^[a-zA-Z0-9._-]+$/;
 
 export function resolveSignUpRequirements(
   environment: ClerkEnvironmentLike | null | undefined,
@@ -60,7 +69,9 @@ export function resolveSignUpRequirements(
   const missing = signUp?.missingFields ?? [];
 
   const hasField = (name: string) =>
-    required.includes(name) || optional.includes(name) || missing.includes(name);
+    required.includes(name) ||
+    optional.includes(name) ||
+    missing.includes(name);
   const isRequiredField = (name: string) =>
     required.includes(name) || missing.includes(name);
 
@@ -108,7 +119,7 @@ export function validateClerkUsername(
     return "يرجى إدخال اسم المستخدم.";
   }
   if (!CLERK_USERNAME_PATTERN.test(trimmed)) {
-    return "اسم المستخدم يقبل الأحرف الإنجليزية والأرقام والشرطة (_) أو (-) فقط بدون مسافات.";
+    return "اسم المستخدم يقبل الأحرف الإنجليزية والأرقام والنقطة (.) والشرطة (_) أو (-) فقط بدون مسافات.";
   }
   if (trimmed.length < minLength || trimmed.length > maxLength) {
     return `يجب أن يكون طول اسم المستخدم بين ${minLength} و${maxLength} حرفاً.`;

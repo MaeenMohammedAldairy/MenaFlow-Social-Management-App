@@ -1,10 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import {
-  ActivityIndicator,
-  Pressable,
-  StyleSheet,
-  View,
-} from "react-native";
+import { ActivityIndicator, Pressable, StyleSheet, View } from "react-native";
 import { AppAlert as Alert, showAppNotice } from "@/components/AppFeedback";
 import { CairoText as Text } from "@/components/CairoTypography";
 import {
@@ -194,7 +189,11 @@ function AuthenticatedSettingsScreen() {
       userName={user?.fullName || profileDisplayName || "الملف الشخصي"}
       userEmail={user?.primaryEmailAddress?.emailAddress || "حساب مالك النشاط"}
       onSignOut={async () => {
-        await signOutAndClearQueryCache(queryClient, signOut, unregisterDeviceForPush);
+        await signOutAndClearQueryCache(
+          queryClient,
+          signOut,
+          unregisterDeviceForPush,
+        );
         router.replace("/(auth)/sign-in");
       }}
     />
@@ -240,7 +239,9 @@ function SettingsContent({
     if (!code) return null;
     try {
       if (typeof Intl.DisplayNames === "function") {
-        return new Intl.DisplayNames(["ar"], { type: "region" }).of(code) ?? code;
+        return (
+          new Intl.DisplayNames(["ar"], { type: "region" }).of(code) ?? code
+        );
       }
     } catch {
       // Fallback to ISO code
@@ -260,7 +261,8 @@ function SettingsContent({
       ]);
       showAppNotice({
         title: "تم حفظ دولة المتجر",
-        message: "ستُستخدم العملة الافتراضية لهذه الدولة عند استخراج الأسعار تلقائيًا.",
+        message:
+          "ستُستخدم العملة الافتراضية لهذه الدولة عند استخراج الأسعار تلقائيًا.",
         tone: "success",
       });
     } catch {
@@ -337,7 +339,8 @@ function SettingsContent({
       console.error("Unable to save appearance preference:", error);
       showAppNotice({
         title: "تعذر تغيير المظهر",
-        message: "لم نتمكن من حفظ إعداد المظهر. تحقق من مساحة التخزين وحاول مرة أخرى.",
+        message:
+          "لم نتمكن من حفظ إعداد المظهر. تحقق من مساحة التخزين وحاول مرة أخرى.",
         tone: "error",
       });
     }
@@ -573,9 +576,7 @@ function SettingsContent({
                     deletionRequestStatus === "error",
                 }}
                 accessibilityLabel="إدارة بيانات مساحة العمل والحذف"
-                onPress={() =>
-                  setWorkspaceDataControlsOpen((open) => !open)
-                }
+                onPress={() => setWorkspaceDataControlsOpen((open) => !open)}
                 style={({ pressed }) => ({
                   opacity: pressed ? 0.72 : 1,
                 })}
@@ -712,6 +713,36 @@ function SettingsContent({
             icon="user"
             title={userName}
             subtitle={`${userEmail} · تعديل الملف الشخصي`}
+            showChevron
+          />
+        </Pressable>
+        {/*
+          The setup screen tells the merchant "يمكنك تعديل هذه المعلومات
+          لاحقًا من الإعدادات", and the dashboard checklist repeats it for
+          «أكمل بيانات النشاط». Until this row existed, neither was true: the
+          only way back to the business name, country and type was to finish
+          onboarding first, and then there was no entry at all. `/setup` in edit
+          mode is the same form, so this is a door onto an existing screen, not
+          a new one.
+        */}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="تعديل بيانات النشاط"
+          accessibilityHint={
+            activeWorkspace?.role === "owner"
+              ? "الاسم والبلد ونوع النشاط."
+              : "يعدّل بيانات النشاط مالك المساحة فقط؛ ستفتح الشاشة للعرض."
+          }
+          onPress={() => router.push("/setup?edit=1")}
+        >
+          <SettingRow
+            icon="settings"
+            title="بيانات النشاط"
+            subtitle={
+              activeWorkspace
+                ? `${activeWorkspace.name}${activeWorkspace.country ? ` · ${activeWorkspace.country}` : ""}`
+                : "الاسم والبلد ونوع النشاط"
+            }
             showChevron
           />
         </Pressable>
@@ -978,19 +1009,19 @@ function SettingsContent({
         </Pressable>
         <Pressable
           accessibilityRole="button"
-          onPress={() => router.push("/(auth)/privacy")}
+          onPress={() => router.push("/legal/privacy")}
         >
           <SettingRow icon="shield" title="سياسة الخصوصية" showChevron />
         </Pressable>
         <Pressable
           accessibilityRole="button"
-          onPress={() => router.push("/(auth)/terms")}
+          onPress={() => router.push("/legal/terms")}
         >
           <SettingRow icon="file-text" title="الشروط والأحكام" showChevron />
         </Pressable>
         <Pressable
           accessibilityRole="button"
-          onPress={() => router.push("/(auth)/data-deletion")}
+          onPress={() => router.push("/legal/data-deletion")}
         >
           <SettingRow
             icon="trash-2"
@@ -1039,7 +1070,8 @@ function SettingsContent({
       <CountryPickerModal
         visible={countryPickerOpen}
         selectedCountry={
-          ((activeWorkspace?.country?.trim().toUpperCase() || "YE") as CountryCode)
+          (activeWorkspace?.country?.trim().toUpperCase() ||
+            "YE") as CountryCode
         }
         businessCountry
         onSelectCountry={(country) => void saveWorkspaceCountry(country)}

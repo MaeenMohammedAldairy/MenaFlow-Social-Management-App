@@ -27,7 +27,6 @@ export interface WorkspaceTransaction {
     userId: string;
     currentStep: number;
     completed: boolean;
-    socialAccountsCompleted: boolean;
   }): Promise<void>;
   createOwnerMembership(input: {
     id: string;
@@ -84,13 +83,16 @@ export async function resolveWorkspaceContext(
         workspaceId,
         userId,
       });
+      // No `socialAccountsCompleted` here: the column was dropped in migration
+      // `20261125002000` because it was only ever written `true`. Passing it
+      // meant the created row's shape no longer matched `mena_workspace_onboarding`
+      // — the fake-db tests hid this because they accept any object.
       await transaction.createOnboardingProgress({
         id: randomUUID(),
         workspaceId,
         userId,
         currentStep: 0,
         completed: false,
-        socialAccountsCompleted: false,
       });
       memberships = await transaction.listMemberships(userId);
     }

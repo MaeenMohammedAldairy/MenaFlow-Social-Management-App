@@ -2,7 +2,7 @@ import {
   deleteWhatsAppConnection,
   undoWhatsAppContentAssociation,
   deleteMetaConnectionForPlatform,
-  markSocialAccountsSetupComplete,
+  confirmSocialAccountsSetup,
   saveOnboardingProgress,
   fetchApiResponse,
   getWhatsAppGroupMessages,
@@ -500,7 +500,7 @@ function SourcesContent({
     progressSetup.mutate(action);
   };
   const completeSocialSetup = useMutation({
-    mutationFn: () => markSocialAccountsSetupComplete({ timeoutMs: 20000 }),
+    mutationFn: () => confirmSocialAccountsSetup({ timeoutMs: 20000 }),
     onSuccess: (status) => {
       queryClient.setQueryData(getOnboardingStatusQueryKey(userId), status);
       // The dashboard shows a one-time confirmation for this flag.

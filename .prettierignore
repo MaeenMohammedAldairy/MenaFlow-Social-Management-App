@@ -1,0 +1,21 @@
+# Dependencies and build output are never formatted.
+node_modules/
+dist/
+build/
+coverage/
+.next/
+.expo/
+.output/
+output/
+target/
+
+# Generated code: regenerated, not edited.
+lib/api-zod/src/generated/
+lib/api-client-react/src/generated/
+artifacts/api-server/dist/
+artifacts/owner-console/dist/
+pnpm-lock.yaml
+
+# Documentation is hand-wrapped for reading, not formatted as code.
+docs/
+*.md

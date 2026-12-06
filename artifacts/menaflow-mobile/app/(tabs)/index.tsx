@@ -16,14 +16,11 @@ import {
   type LucideIconName,
 } from "@/components/LucideIcon";
 import { useColors } from "@/hooks/useColors";
-import {
-  useStudio,
-  type Post,
-  type PostStatus,
-} from "@/context/StudioContext";
+import { useStudio, type Post, type PostStatus } from "@/context/StudioContext";
 import { useWorkspace } from "@/context/WorkspaceContext";
 import {
   canEditBusinessInfo as canEditBusinessInfoFor,
+  isBusinessInfoStepDone,
   setupChecklistProgress,
   type SetupStepKey,
 } from "@/lib/setup-flow";
@@ -49,6 +46,8 @@ import {
 } from "@/components/Ui";
 import {
   getGetSocialConnectionsQueryKey,
+  getOnboardingStatus,
+  getOnboardingStatusQueryKey,
   getSocialConnections,
 } from "@workspace/api-client-react";
 import { useQuery } from "@tanstack/react-query";
@@ -89,7 +88,9 @@ function postThumbnailUrl(post: Post): string | null {
   );
   return mediaIndex < 0
     ? null
-    : post.mediaPreviewUrls?.[mediaIndex] ?? post.mediaUrls?.[mediaIndex] ?? null;
+    : (post.mediaPreviewUrls?.[mediaIndex] ??
+        post.mediaUrls?.[mediaIndex] ??
+        null);
 }
 
 function ActivityMediaThumbnail({ uri }: { uri: string }) {
@@ -163,6 +164,17 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
     enabled: scopeReady,
   });
   const connections = connectionsQuery.data;
+
+  // The "أكمل بيانات النشاط" step needs the server's completion flag (the
+  // business type next to it is optional, so it cannot stand in for it). Same
+  // cache key as the root layout and the entry gate, so this normally renders
+  // from cache; `staleTime` is set globally for the key.
+  const onboardingQuery = useQuery({
+    queryKey: getOnboardingStatusQueryKey(userId ?? null),
+    queryFn: () => getOnboardingStatus(),
+    enabled: scopeReady,
+    retry: false,
+  });
 
   const inboxQuery = useQuery({
     queryKey: ["meta-inbox", userId ?? "local"],
@@ -289,8 +301,7 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
     return combined.slice(0, 4);
   }, [posts, catalogQuery.data, inboxQuery.data?.items]);
 
-  const openPublishing = () =>
-    router.push("/(tabs)/more/accounts");
+  const openPublishing = () => router.push("/(tabs)/more/accounts");
   const openReconnect = (
     platform: "facebook" | "instagram" | "whatsapp",
     reconnect = false,
@@ -318,9 +329,18 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
       // The concise post-signup setup replaced the intro slides; anything the
       // merchant deferred lives here. In local-auth mode there is no workspace
       // row to complete, so the step counts as done.
+      //
+      // This used to key on `businessType`, which the form calls optional — so
+      // a merchant who saved a name and country and skipped the type was left
+      // with a required step that could never close, and the card never went
+      // away. The rule lives in lib/setup-flow.ts with a test.
       key: "business-info",
       label: "أكمل بيانات النشاط",
-      done: isLocalAuthDisabled || Boolean(activeWorkspace?.businessType),
+      done: isBusinessInfoStepDone({
+        onboardingCompleted: onboardingQuery.data?.completed === true,
+        workspaceName: activeWorkspace?.name,
+        isLocalAuthDisabled,
+      }),
       onPress: () => router.push("/setup"),
     },
     {
@@ -454,7 +474,9 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
         >
           <Icon name="check" size={18} color={colors.primary} />
           <View style={styles.setupBannerCopy}>
-            <Text style={[styles.setupBannerTitle, { color: colors.foreground }]}>
+            <Text
+              style={[styles.setupBannerTitle, { color: colors.foreground }]}
+            >
               مساحة عملك جاهزة
             </Text>
             <Text
@@ -473,7 +495,10 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
               setShowSetupBanner(false);
               createContent();
             }}
-            style={[styles.setupBannerAction, { backgroundColor: colors.primary }]}
+            style={[
+              styles.setupBannerAction,
+              { backgroundColor: colors.primary },
+            ]}
           >
             <Text
               style={[
@@ -499,7 +524,9 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
         <Panel style={styles.setupCard}>
           <View style={styles.setupCardHeader}>
             <View style={styles.setupCardTitleGroup}>
-              <Text style={[styles.setupCardTitle, { color: colors.foreground }]}>
+              <Text
+                style={[styles.setupCardTitle, { color: colors.foreground }]}
+              >
                 خطوات البدء
               </Text>
               <Text
@@ -544,7 +571,9 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
                 style={[
                   styles.setupStepLabel,
                   {
-                    color: step.done ? colors.mutedForeground : colors.foreground,
+                    color: step.done
+                      ? colors.mutedForeground
+                      : colors.foreground,
                   },
                 ]}
               >
@@ -634,7 +663,9 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
           ]}
         >
           <View style={styles.heroText}>
-            <Text style={[styles.heroEyebrow, { color: colors.primary }]}>{heroEyebrow}</Text>
+            <Text style={[styles.heroEyebrow, { color: colors.primary }]}>
+              {heroEyebrow}
+            </Text>
             <Text
               style={[
                 styles.heroTitle,
@@ -759,7 +790,10 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
                   {metric.label}
                 </Text>
                 <View
-                  style={[styles.metricIcon, { backgroundColor: colors.accent }]}
+                  style={[
+                    styles.metricIcon,
+                    { backgroundColor: colors.accent },
+                  ]}
                 >
                   <Icon name={metric.icon} size={17} color={colors.primary} />
                 </View>
@@ -772,10 +806,7 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
               ) : (
                 <>
                   <Text
-                    style={[
-                      styles.metricNumber,
-                      { color: colors.foreground },
-                    ]}
+                    style={[styles.metricNumber, { color: colors.foreground }]}
                   >
                     {metric.value}
                   </Text>
@@ -802,10 +833,22 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
       >
         {(
           [
-            { label: "مصادر واتساب", icon: "whatsapp", href: "/(tabs)/more/sources" },
+            {
+              label: "مصادر واتساب",
+              icon: "whatsapp",
+              href: "/(tabs)/more/sources",
+            },
             { label: "الرد الآلي", icon: "zap", href: "/inbox/reply-settings" },
-            { label: "النشر التلقائي", icon: "send", href: "/publishing-settings" },
-            { label: "التقارير", icon: "bar-chart-2", href: "/(tabs)/more/reports" },
+            {
+              label: "النشر التلقائي",
+              icon: "send",
+              href: "/publishing-settings",
+            },
+            {
+              label: "التقارير",
+              icon: "bar-chart-2",
+              href: "/(tabs)/more/reports",
+            },
           ] as Array<{ label: string; icon: LucideIconName; href: Href }>
         ).map((shortcut) => (
           <Pressable
@@ -823,7 +866,9 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
             ]}
           >
             <Icon name={shortcut.icon} size={15} color={colors.primary} />
-            <Text style={[styles.quickShortcutLabel, { color: colors.foreground }]}>
+            <Text
+              style={[styles.quickShortcutLabel, { color: colors.foreground }]}
+            >
               {shortcut.label}
             </Text>
           </Pressable>
@@ -850,9 +895,7 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
                 action={
                   <Pressable
                     accessibilityRole="button"
-                    onPress={() =>
-                      router.push("/(tabs)/more/accounts")
-                    }
+                    onPress={() => router.push("/(tabs)/more/accounts")}
                     style={({ pressed }) => ({
                       opacity: pressed ? 0.7 : 1,
                     })}
@@ -1363,7 +1406,11 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
                               { backgroundColor: colors.greenSoft },
                             ]}
                           >
-                            <Icon name="package" size={19} color={colors.green} />
+                            <Icon
+                              name="package"
+                              size={19}
+                              color={colors.green}
+                            />
                           </View>
                         )}
                         <View style={styles.activityCopy}>
@@ -1456,7 +1503,11 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
                             { backgroundColor: statusBackground },
                           ]}
                         >
-                          <Icon name="file-text" size={19} color={statusColor} />
+                          <Icon
+                            name="file-text"
+                            size={19}
+                            color={statusColor}
+                          />
                         </View>
                       )}
                       <View style={styles.activityCopy}>
@@ -1524,7 +1575,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
   },
   setupBannerActionText: { fontSize: 13.5, fontWeight: "700" },
-  setupBannerDismiss: { minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center", padding: 4 },
+  setupBannerDismiss: {
+    minWidth: 44,
+    minHeight: 44,
+    alignItems: "center",
+    justifyContent: "center",
+    padding: 4,
+  },
   setupCard: { gap: 10 },
   setupCardHeader: {
     flexDirection: "row",
@@ -1638,7 +1695,11 @@ const styles = StyleSheet.create({
   metricDescription: { fontSize: 13, lineHeight: 18, textAlign: "right" },
   link: { fontSize: 13.5, fontWeight: "700" },
   channelHeading: { gap: 3 },
-  channelSectionSubtitle: { fontSize: 13.5, lineHeight: 20, textAlign: "right" },
+  channelSectionSubtitle: {
+    fontSize: 13.5,
+    lineHeight: 20,
+    textAlign: "right",
+  },
   channelRow: {
     flexDirection: "row",
     flexWrap: "wrap",

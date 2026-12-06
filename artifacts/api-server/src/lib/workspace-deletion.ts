@@ -47,7 +47,11 @@ import {
   workspaceSubscriptions,
   workspaces,
 } from "@workspace/db";
-import { EvolutionApiError, clearConnectionStateCache, evolutionRequest } from "./whatsapp-evolution";
+import {
+  EvolutionApiError,
+  clearConnectionStateCache,
+  evolutionRequest,
+} from "./whatsapp-evolution";
 import { deleteMediaObjectsByPrefixes } from "./whatsapp-media-storage";
 import { decryptMetaToken } from "./meta-token-crypto";
 import { getMetaGraphVersion } from "./meta-graph-config";
@@ -58,6 +62,7 @@ import {
   workspaceStoragePrefixes,
 } from "./workspace-deletion-policy";
 import { logger } from "./logger";
+import { clerkClient } from "@clerk/express";
 
 /**
  * The workspace-deletion worker (§3.4 of the audit).
@@ -186,12 +191,20 @@ async function deleteEvolutionInstances(workspaceId: string): Promise<void> {
   clearConnectionStateCache();
 }
 
+/** @returns the user ids whose membership died with the workspace. */
 async function deleteWorkspaceRows(
   requestId: string,
   workspaceId: string,
   now: Date,
-): Promise<void> {
-  await db.transaction(async (transaction) => {
+): Promise<string[]> {
+  return db.transaction(async (transaction) => {
+    // Read first: `workspaceMembers` is one of the tables deleted below, and
+    // these ids are the input to the Clerk cleanup that runs after commit.
+    const members = await transaction
+      .select({ userId: workspaceMembers.userId })
+      .from(workspaceMembers)
+      .where(eq(workspaceMembers.workspaceId, workspaceId));
+
     // Transient 'completed' mark inside the same transaction that erases the
     // workspace: the row cannot outlive its workspace (restrict FK), so the
     // state exists for correctness of the lifecycle, not as a persisted audit
@@ -206,10 +219,10 @@ async function deleteWorkspaceRows(
       menaWhatsAppContentAssociations,
       menaPostActivityEvents,
       posts,
-          menaContentSettings,
+      menaContentSettings,
       // What a model read off a photo: erased with the photo it describes.
       menaWhatsAppImageFingerprints,
-  menaWhatsAppLinkCandidates,
+      menaWhatsAppLinkCandidates,
       menaWhatsAppMessageMedia,
       productExtractionSources,
       productExtractionSuggestions,
@@ -237,7 +250,7 @@ async function deleteWorkspaceRows(
       menaWhatsAppDirectMessageMedia,
       menaWhatsAppDirectMessages,
       menaWhatsAppAutoReplyEvents,
-  menaWhatsAppBundleMemberOverrides,
+      menaWhatsAppBundleMemberOverrides,
       menaWhatsAppOptOuts,
       menaWhatsAppSyncStates,
       menaWhatsAppLinkCandidates,
@@ -253,9 +266,7 @@ async function deleteWorkspaceRows(
       workspaceMembers,
       workspaceDeletionRequests,
     ] as const) {
-      await transaction
-        .delete(table)
-        .where(eq(table.workspaceId, workspaceId));
+      await transaction.delete(table).where(eq(table.workspaceId, workspaceId));
     }
 
     // `mena_whatsapp_group_identity_migration_issues` is an operational table
@@ -270,10 +281,82 @@ async function deleteWorkspaceRows(
           WHERE workspace_id = ${workspaceId}`,
     );
 
-    await transaction
-      .delete(workspaces)
-      .where(eq(workspaces.id, workspaceId));
+    await transaction.delete(workspaces).where(eq(workspaces.id, workspaceId));
+
+    return members.map((member) => member.userId);
   });
+}
+
+/**
+ * Deletes the Clerk accounts that belonged to the erased workspace.
+ *
+ * `lib/legal/src/documents.ts` promises exactly this — "يُحذف حساب Clerk نفسه
+ * في الخطوة الأخيرة" — and nothing ever did it: the worker erased every row and
+ * left the merchant able to sign in again, into an empty workspace that the
+ * first request would recreate. That is a compliance gap, not a cosmetic one.
+ *
+ * Rules, and why:
+ * - **After** the database erasure, never before. A Clerk deletion that
+ *   succeeded while a row deletion then failed would leave a merchant whose
+ *   account is gone but whose data is not, and no client to retry from.
+ * - **Best effort.** A Clerk outage must not resurrect the workspace or mark
+ *   the request failed and re-run the erasure; the promise is that the account
+ *   goes, and an outage is retried by the merchant's next deletion request, not
+ *   by replaying destructive steps.
+ * - **Only members of this workspace.** The list is read inside the erasure
+ *   transaction, so it is the same membership set that just lost its rows, and
+ *   a user who also belongs elsewhere is skipped: deleting their Clerk account
+ *   would erase their access to a workspace they did not ask to leave.
+ * - **`not_found` is success.** The account may already be gone (deleted from
+ *   Clerk's dashboard, or a previous attempt got this far), and a retry must be
+ *   idempotent.
+ */
+async function deleteClerkAccounts(
+  members: string[],
+  workspaceId: string,
+): Promise<void> {
+  const unique = [...new Set(members.filter((id) => id.trim()))];
+  if (unique.length === 0) return;
+  // `clerkClient` is imported at module scope so that a missing key cannot stop
+  // the server from booting; without `CLERK_SECRET_KEY` (the local
+  // `MENA_AUTH_DISABLED` setup) there is no account to delete, and the call
+  // would only produce a rate-limited retry loop against an unauthenticated
+  // endpoint. Say so once per batch instead.
+  if (!process.env.CLERK_SECRET_KEY?.trim()) {
+    logger.warn(
+      { workspaceId, accounts: unique.length },
+      "CLERK_SECRET_KEY is unset; workspace data was erased but Clerk accounts were not",
+    );
+    return;
+  }
+  for (const userId of unique) {
+    try {
+      const [memberships] = await db
+        .select({ total: sql<number>`count(*)::int` })
+        .from(workspaceMembers)
+        .where(eq(workspaceMembers.userId, userId));
+      // `workspaceMembers` rows for this workspace are already gone, so any
+      // remaining row belongs to another workspace this user must keep.
+      if ((memberships?.total ?? 0) > 0) {
+        logger.info(
+          { workspaceId, userId },
+          "Clerk account belongs to another workspace; not deleting it",
+        );
+        continue;
+      }
+      await clerkClient.users.deleteUser(userId);
+      logger.info({ workspaceId }, "Clerk account deleted with its workspace");
+    } catch (error) {
+      const status = (error as { status?: number }).status;
+      if (status === 404) {
+        continue; // already gone — idempotent
+      }
+      logger.warn(
+        { err: error, workspaceId },
+        "Clerk account deletion failed; workspace data is already erased",
+      );
+    }
+  }
 }
 
 async function teardownWorkspace(
@@ -284,7 +367,9 @@ async function teardownWorkspace(
   await unsubscribeMetaWebhooks(workspaceId);
   await deleteEvolutionInstances(workspaceId);
   await deleteMediaObjectsByPrefixes(workspaceStoragePrefixes(workspaceId));
-  await deleteWorkspaceRows(requestId, workspaceId, now);
+  const members = await deleteWorkspaceRows(requestId, workspaceId, now);
+  // See `deleteClerkAccounts`: after the rows, and never fatal.
+  await deleteClerkAccounts(members, workspaceId);
 }
 
 export async function processWorkspaceDeletionQueue(): Promise<{

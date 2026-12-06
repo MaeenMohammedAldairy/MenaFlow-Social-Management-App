@@ -63,7 +63,14 @@ export function LegalDocumentScreen({
           آخر تحديث: {OPERATOR.updatedOn}
         </Text>
 
-        {__DEV__ && !complete ? (
+        {/*
+          Shown in every build, not just development. The point of an unfilled
+          operator field is that the document is not publishable yet, and the
+          person who most needs to see that is the one doing a production or
+          store build — the only audience `__DEV__` excluded. The inline
+          `[[…]]` markers alone are too easy to skim past.
+        */}
+        {!complete ? (
           <View
             accessibilityRole="alert"
             style={[
@@ -74,10 +81,12 @@ export function LegalDocumentScreen({
             <Text style={[styles.noticeTitle, { color: colors.foreground }]}>
               مسودة — تنقصها بيانات المشغّل
             </Text>
-            <Text style={[styles.noticeText, { color: colors.mutedForeground }]}>
-              النص يصف ما يفعله النظام فعلاً، لكنه يبقى غير مكتمل حتى تُعبّأ
-              بيانات المشغّل القانونية (الاسم والعنوان والبريد) في
-              lib/legal-texts.ts.
+            <Text
+              style={[styles.noticeText, { color: colors.mutedForeground }]}
+            >
+              النص يصف ما يفعله النظام فعلاً، لكنه يبقى غير مكتمل حتى تُعبّأ بيانات
+              المشغّل القانونية (الاسم والعنوان والبريد) في
+              lib/legal/src/documents.ts (ثابت OPERATOR).
             </Text>
           </View>
         ) : null}
@@ -148,5 +157,10 @@ const styles = StyleSheet.create({
   sectionTitle: { fontSize: 16, fontWeight: "800", textAlign: "right" },
   sectionText: { fontSize: 14, lineHeight: 22, textAlign: "right" },
   updated: { fontSize: 13, textAlign: "right" },
-  summary: { fontSize: 15, lineHeight: 24, fontWeight: "700", textAlign: "right" },
+  summary: {
+    fontSize: 15,
+    lineHeight: 24,
+    fontWeight: "700",
+    textAlign: "right",
+  },
 });

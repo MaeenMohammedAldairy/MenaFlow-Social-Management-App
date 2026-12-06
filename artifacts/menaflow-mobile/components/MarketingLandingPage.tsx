@@ -88,23 +88,24 @@ const dashboardPoints = [
   "تنبيهات فورية للمهام التي تحتاج إجراءً",
 ];
 
-const trustItems: Array<{ icon: LucideIconName; title: string; note: string }> = [
-  {
-    icon: "message-circle",
-    title: "دعم عبر واتساب",
-    note: "فريق يرد على أسئلتك",
-  },
-  {
-    icon: "globe",
-    title: "مصمّم للمتاجر اليمنية",
-    note: "بالعربية ومن اليمين لليسار",
-  },
-  {
-    icon: "shield",
-    title: "بيانات معزولة ومشفّرة",
-    note: "لكل مساحة عمل مفاتيحها",
-  },
-];
+const trustItems: Array<{ icon: LucideIconName; title: string; note: string }> =
+  [
+    {
+      icon: "message-circle",
+      title: "دعم عبر واتساب",
+      note: "فريق يرد على أسئلتك",
+    },
+    {
+      icon: "globe",
+      title: "مصمّم للمتاجر اليمنية",
+      note: "بالعربية ومن اليمين لليسار",
+    },
+    {
+      icon: "shield",
+      title: "بيانات معزولة ومشفّرة",
+      note: "لكل مساحة عمل مفاتيحها",
+    },
+  ];
 
 const steps = [
   {
@@ -190,11 +191,15 @@ export function MarketingLandingPage() {
   const scrollToSection = (key: string) => {
     const offset = sectionOffsets.current[key];
     if (offset === undefined) return;
-    scrollRef.current?.scrollTo({ y: Math.max(0, offset - 16), animated: true });
+    scrollRef.current?.scrollTo({
+      y: Math.max(0, offset - 16),
+      animated: true,
+    });
   };
-  const trackSection = (key: string) => (event: { nativeEvent: { layout: { y: number } } }) => {
-    sectionOffsets.current[key] = event.nativeEvent.layout.y;
-  };
+  const trackSection =
+    (key: string) => (event: { nativeEvent: { layout: { y: number } } }) => {
+      sectionOffsets.current[key] = event.nativeEvent.layout.y;
+    };
 
   return (
     <View style={styles.page}>
@@ -203,7 +208,12 @@ export function MarketingLandingPage() {
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        <View style={[styles.content, { width: contentWidth, maxWidth: contentWidth }]}>
+        <View
+          style={[
+            styles.content,
+            { width: contentWidth, maxWidth: contentWidth },
+          ]}
+        >
           {/* Top bar */}
           <View style={styles.header}>
             <View style={styles.languagePill}>
@@ -255,19 +265,26 @@ export function MarketingLandingPage() {
               />
             </View>
             <View style={styles.heroCopy}>
-              <Text accessibilityRole="header" aria-level={1} style={styles.heroTitle}>
+              <Text
+                accessibilityRole="header"
+                aria-level={1}
+                style={styles.heroTitle}
+              >
                 إدارة نشاطك التجاري
               </Text>
-              <Text style={styles.heroTitleAccent}>
-                بكامل من منصة واحدة
-              </Text>
+              <Text style={styles.heroTitleAccent}>بكامل من منصة واحدة</Text>
               <Text style={styles.heroBody}>
                 MenaFlow منصة عربية ذكية تساعدك على نشر المحتوى، والتواصل مع
                 عملائك، ومعالجة الطلبات وأتمتة أعمالك بكل سهولة.
               </Text>
-              <View style={[styles.heroActions, narrow && styles.heroActionsNarrow]}>
+              <View
+                style={[styles.heroActions, narrow && styles.heroActionsNarrow]}
+              >
                 <Link href="/(auth)/sign-up" asChild>
-                  <Pressable accessibilityRole="button" style={styles.primaryCta}>
+                  <Pressable
+                    accessibilityRole="button"
+                    style={styles.primaryCta}
+                  >
                     <Text style={styles.primaryCtaText}>ابدأ مجانًا</Text>
                     <Icon name="chevron-left" size={17} color={palette.white} />
                   </Pressable>
@@ -292,7 +309,9 @@ export function MarketingLandingPage() {
           >
             <View style={styles.sectionRuleRow}>
               <View style={styles.sectionRule} />
-              <Text style={styles.sectionRuleTitle}>كل ما تحتاجه في مكان واحد</Text>
+              <Text style={styles.sectionRuleTitle}>
+                كل ما تحتاجه في مكان واحد
+              </Text>
               <View style={styles.sectionRule} />
             </View>
             <View style={styles.featureGrid}>
@@ -306,7 +325,10 @@ export function MarketingLandingPage() {
                   ]}
                 >
                   <View
-                    style={[styles.featureIcon, narrow && styles.featureIconNarrow]}
+                    style={[
+                      styles.featureIcon,
+                      narrow && styles.featureIconNarrow,
+                    ]}
                   >
                     <Icon
                       name={feature.icon}
@@ -315,12 +337,17 @@ export function MarketingLandingPage() {
                     />
                   </View>
                   <Text
-                    style={[styles.featureTitle, narrow && styles.featureTitleRow]}
+                    style={[
+                      styles.featureTitle,
+                      narrow && styles.featureTitleRow,
+                    ]}
                   >
                     {feature.title}
                   </Text>
                   {narrow ? null : (
-                    <Text style={styles.featureDescription}>{feature.description}</Text>
+                    <Text style={styles.featureDescription}>
+                      {feature.description}
+                    </Text>
                   )}
                 </View>
               ))}
@@ -333,7 +360,9 @@ export function MarketingLandingPage() {
             nativeID="dashboard"
             onLayout={trackSection("dashboard")}
           >
-            <View style={[styles.dashboardCopy, wide && styles.dashboardCopyWide]}>
+            <View
+              style={[styles.dashboardCopy, wide && styles.dashboardCopyWide]}
+            >
               <Text style={styles.dashboardTitle}>
                 لوحة تحكم ذكية{"\n"}تمنحك رؤية شاملة
               </Text>
@@ -392,7 +421,9 @@ export function MarketingLandingPage() {
                 <View style={styles.phoneCard}>
                   <View style={styles.phoneCardHead}>
                     <View style={styles.phoneCardTitleGroup}>
-                      <Text style={styles.phoneCardTitle}>أداء النشاط التجاري</Text>
+                      <Text style={styles.phoneCardTitle}>
+                        أداء النشاط التجاري
+                      </Text>
                       <Text style={styles.phoneCardHint}>آخر ٨ أسابيع</Text>
                     </View>
                     <Text style={styles.phoneCardBadge}>‎+68%</Text>
@@ -425,7 +456,11 @@ export function MarketingLandingPage() {
                   {dashboardActivity.map((item) => (
                     <View key={item.label} style={styles.phoneRow}>
                       <View style={styles.phoneRowIcon}>
-                        <Icon name={item.icon} size={11} color={palette.green} />
+                        <Icon
+                          name={item.icon}
+                          size={11}
+                          color={palette.green}
+                        />
                       </View>
                       <Text numberOfLines={1} style={styles.phoneRowText}>
                         {item.label}
@@ -436,7 +471,6 @@ export function MarketingLandingPage() {
                 </View>
               </View>
             </View>
-
           </View>
 
           {/* Trust bar */}
@@ -451,7 +485,9 @@ export function MarketingLandingPage() {
                     ]}
                   />
                 ) : null}
-                <View style={[styles.trustItem, compact && styles.trustItemStacked]}>
+                <View
+                  style={[styles.trustItem, compact && styles.trustItemStacked]}
+                >
                   <View style={styles.trustIcon}>
                     <Icon name={item.icon} size={17} color={palette.green} />
                   </View>
@@ -468,10 +504,12 @@ export function MarketingLandingPage() {
           <View style={styles.ctaBand}>
             <View style={styles.ctaGlow} />
             <View style={styles.ctaCopy}>
-              <Text style={styles.ctaTitle}>مع MenaFlow … أعمالك تنمو أكثر</Text>
+              <Text style={styles.ctaTitle}>
+                مع MenaFlow … أعمالك تنمو أكثر
+              </Text>
               <Text style={styles.ctaBody}>
-                انضم إلى أصحاب المتاجر الذين ينظّمون نشرهم ومحادثاتهم وطلباتهم
-                في مكان واحد.
+                انضم إلى أصحاب المتاجر الذين ينظّمون نشرهم ومحادثاتهم وطلباتهم في
+                مكان واحد.
               </Text>
             </View>
             <Link href="/(auth)/sign-up" asChild>
@@ -509,7 +547,9 @@ export function MarketingLandingPage() {
             onLayout={trackSection("pricing")}
           >
             <Text style={styles.sectionEyebrow}>الأسعار</Text>
-            <Text style={styles.sectionTitle}>اختر حدود الاستخدام المناسبة لك</Text>
+            <Text style={styles.sectionTitle}>
+              اختر حدود الاستخدام المناسبة لك
+            </Text>
             <Text style={styles.sectionBody}>
               ابدأ مجانًا، وارتقِ حين تحتاج حدودًا أعلى للنشر والتوليد.
             </Text>
@@ -525,7 +565,9 @@ export function MarketingLandingPage() {
                   <Text style={styles.planName}>{plan.name}</Text>
                   <View style={styles.planPriceRow}>
                     <Text style={styles.planPrice}>
-                      {plan.monthlyPriceUsd === 0 ? "0" : `$${plan.monthlyPriceUsd}`}
+                      {plan.monthlyPriceUsd === 0
+                        ? "0"
+                        : `$${plan.monthlyPriceUsd}`}
                     </Text>
                     <Text style={styles.planPeriod}>/ شهريًا</Text>
                   </View>
@@ -618,18 +660,27 @@ export function MarketingLandingPage() {
               MenaFlow — مساحة عمل لتنظيم المحتوى والمحادثات والطلبات.
             </Text>
             <View style={styles.footerLinks}>
-              <Link href="/(auth)/privacy" asChild>
-                <Pressable accessibilityRole="link" style={styles.footerLinkButton}>
+              <Link href="/legal/privacy" asChild>
+                <Pressable
+                  accessibilityRole="link"
+                  style={styles.footerLinkButton}
+                >
                   <Text style={styles.footerLink}>سياسة الخصوصية</Text>
                 </Pressable>
               </Link>
-              <Link href="/(auth)/terms" asChild>
-                <Pressable accessibilityRole="link" style={styles.footerLinkButton}>
+              <Link href="/legal/terms" asChild>
+                <Pressable
+                  accessibilityRole="link"
+                  style={styles.footerLinkButton}
+                >
                   <Text style={styles.footerLink}>الشروط والأحكام</Text>
                 </Pressable>
               </Link>
               <Link href="/(auth)/sign-in" asChild>
-                <Pressable accessibilityRole="link" style={styles.footerLinkButton}>
+                <Pressable
+                  accessibilityRole="link"
+                  style={styles.footerLinkButton}
+                >
                   <Text style={styles.footerLink}>تسجيل الدخول</Text>
                 </Pressable>
               </Link>
@@ -671,7 +722,12 @@ const styles = StyleSheet.create({
   languageText: { fontSize: 13, fontWeight: "700", color: palette.ink },
   brand: { flexDirection: "row", alignItems: "center", gap: 8 },
   brandIcon: { width: 34, height: 34, borderRadius: 11 },
-  brandName: { fontSize: 20, fontWeight: "800", color: palette.ink, letterSpacing: -0.4 },
+  brandName: {
+    fontSize: 20,
+    fontWeight: "800",
+    color: palette.ink,
+    letterSpacing: -0.4,
+  },
 
   navRow: {
     flexDirection: "row",
@@ -734,7 +790,12 @@ const styles = StyleSheet.create({
     color: palette.inkSoft,
     textAlign: "right",
   },
-  heroActions: { flexDirection: "row", alignItems: "center", gap: 10, marginTop: 4 },
+  heroActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    marginTop: 4,
+  },
   heroActionsNarrow: { flexDirection: "column", alignItems: "stretch" },
   primaryCta: {
     minHeight: 48,
@@ -894,7 +955,11 @@ const styles = StyleSheet.create({
     borderRadius: 3,
     backgroundColor: palette.green,
   },
-  phoneLiveText: { fontSize: 7.5, fontWeight: "700", color: palette.phoneBadgeText },
+  phoneLiveText: {
+    fontSize: 7.5,
+    fontWeight: "700",
+    color: palette.phoneBadgeText,
+  },
   phoneStats: { flexDirection: "row", gap: 6 },
   phoneStat: {
     flex: 1,
@@ -1015,7 +1080,11 @@ const styles = StyleSheet.create({
     paddingVertical: 16,
     paddingHorizontal: 16,
   },
-  trustDivider: { width: 1, alignSelf: "stretch", backgroundColor: palette.border },
+  trustDivider: {
+    width: 1,
+    alignSelf: "stretch",
+    backgroundColor: palette.border,
+  },
   trustDividerStacked: { width: "100%", height: 1 },
   trustItem: {
     // Longhands instead of `flex: 1`: on web the `flex` shorthand compiles to
@@ -1077,8 +1146,18 @@ const styles = StyleSheet.create({
     right: -60,
   },
   ctaCopy: { flex: 1, minWidth: 220, gap: 4 },
-  ctaTitle: { fontSize: 19, fontWeight: "800", color: palette.white, textAlign: "right" },
-  ctaBody: { fontSize: 14, lineHeight: 21, color: palette.ctaSubtext, textAlign: "right" },
+  ctaTitle: {
+    fontSize: 19,
+    fontWeight: "800",
+    color: palette.white,
+    textAlign: "right",
+  },
+  ctaBody: {
+    fontSize: 14,
+    lineHeight: 21,
+    color: palette.ctaSubtext,
+    textAlign: "right",
+  },
   ctaButton: {
     minHeight: 46,
     flexDirection: "row",
@@ -1133,8 +1212,18 @@ const styles = StyleSheet.create({
     borderRadius: 9,
   },
   stepBadgeText: { fontSize: 14, fontWeight: "800", color: palette.greenDark },
-  stepTitle: { fontSize: 15, fontWeight: "800", color: palette.ink, textAlign: "right" },
-  stepBody: { fontSize: 14, lineHeight: 21, color: palette.inkSoft, textAlign: "right" },
+  stepTitle: {
+    fontSize: 15,
+    fontWeight: "800",
+    color: palette.ink,
+    textAlign: "right",
+  },
+  stepBody: {
+    fontSize: 14,
+    lineHeight: 21,
+    color: palette.inkSoft,
+    textAlign: "right",
+  },
 
   planGrid: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
   planCard: {
@@ -1149,7 +1238,12 @@ const styles = StyleSheet.create({
     padding: 16,
   },
   planCardHighlight: { borderColor: palette.green, borderWidth: 2 },
-  planName: { fontSize: 15, fontWeight: "800", color: palette.ink, textAlign: "right" },
+  planName: {
+    fontSize: 15,
+    fontWeight: "800",
+    color: palette.ink,
+    textAlign: "right",
+  },
   planPriceRow: { flexDirection: "row", alignItems: "flex-end", gap: 4 },
   planPrice: { fontSize: 26, fontWeight: "800", color: palette.ink },
   planPeriod: { fontSize: 13, color: palette.inkSoft, marginBottom: 4 },
@@ -1161,7 +1255,12 @@ const styles = StyleSheet.create({
   },
   planLimits: { gap: 6, marginTop: 2 },
   planLimit: { flexDirection: "row", alignItems: "center", gap: 6 },
-  planLimitText: { fontSize: 13, color: palette.ink, textAlign: "right", flex: 1 },
+  planLimitText: {
+    fontSize: 13,
+    color: palette.ink,
+    textAlign: "right",
+    flex: 1,
+  },
   planButton: {
     minHeight: 44,
     alignItems: "center",
@@ -1175,8 +1274,16 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: palette.border,
   },
-  planButtonPrimaryText: { fontSize: 14, fontWeight: "800", color: palette.white },
-  planButtonSecondaryText: { fontSize: 14, fontWeight: "800", color: palette.ink },
+  planButtonPrimaryText: {
+    fontSize: 14,
+    fontWeight: "800",
+    color: palette.white,
+  },
+  planButtonSecondaryText: {
+    fontSize: 14,
+    fontWeight: "800",
+    color: palette.ink,
+  },
   channelNote: {
     fontSize: 13,
     lineHeight: 20,
@@ -1202,8 +1309,19 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     gap: 10,
   },
-  faqQuestion: { flex: 1, fontSize: 14, fontWeight: "800", color: palette.ink, textAlign: "right" },
-  faqAnswer: { fontSize: 14, lineHeight: 22, color: palette.inkSoft, textAlign: "right" },
+  faqQuestion: {
+    flex: 1,
+    fontSize: 14,
+    fontWeight: "800",
+    color: palette.ink,
+    textAlign: "right",
+  },
+  faqAnswer: {
+    fontSize: 14,
+    lineHeight: 22,
+    color: palette.inkSoft,
+    textAlign: "right",
+  },
 
   footer: {
     gap: 8,
@@ -1216,8 +1334,21 @@ const styles = StyleSheet.create({
   footerIcon: { width: 24, height: 24, borderRadius: 8 },
   footerName: { fontSize: 15, fontWeight: "800", color: palette.ink },
   footerText: { fontSize: 13, color: palette.inkSoft, textAlign: "center" },
-  footerLinks: { flexDirection: "row", flexWrap: "wrap", gap: 6, justifyContent: "center" },
-  footerLinkButton: { minHeight: 44, justifyContent: "center", paddingHorizontal: 8 },
+  footerLinks: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 6,
+    justifyContent: "center",
+  },
+  footerLinkButton: {
+    minHeight: 44,
+    justifyContent: "center",
+    paddingHorizontal: 8,
+  },
   footerLink: { fontSize: 13, fontWeight: "700", color: palette.greenDark },
-  footerCopyright: { fontSize: 12, color: palette.inkSoft, textAlign: "center" },
+  footerCopyright: {
+    fontSize: 12,
+    color: palette.inkSoft,
+    textAlign: "center",
+  },
 });
