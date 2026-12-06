@@ -78,11 +78,11 @@ when they match what the product expects.
   `app/sso-callback.tsx`. With bot protection on, a missing mount point makes
   Clerk reject every attempt with a `captcha_*` code; `lib/auth-error-message.ts`
   maps them to an actionable message rather than the generic fallback.
-- **Note:** the password-reset form (`components/SignInAdditionalForms.tsx`)
-  sends a code from a subflow that has no mount point of its own. It relies on
-  the mount point rendered by the sign-in screen it sits inside; if bot
-  protection is enabled and resets start failing with `captcha_*`, that is the
-  place to look.
+- The sign-in mount sits on the **card**, not inside the main form. The
+  password-reset and second-factor forms replace that form, so a mount scoped to
+  it disappeared exactly when a reset was submitted.
+- Sign-up renders one per form branch (creation and OAuth completion), which is
+  correct because only one branch is ever mounted.
 
 **Sessions**
 

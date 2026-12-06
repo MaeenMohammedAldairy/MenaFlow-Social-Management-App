@@ -120,6 +120,15 @@ export default function SignInScreen() {
       hero={!requiresSecondFactor && !resetStep}
     >
       <View style={[authStyles.card, styles.panel]}>
+        {/*
+          One mount for the whole card, outside the three branches below.
+          Clerk resolves bot protection against the first `#clerk-captcha` on
+          the page at submit time; with the mount inside the main form only,
+          the password-reset and second-factor forms — which *replace* that
+          form — had none, so enabling bot protection would have made resets
+          fail with `captcha_missing` for reasons the screen could not show.
+        */}
+        <View nativeID="clerk-captcha" />
         {requiresSecondFactor ? (
           <SecondFactorForm
             signInStatus={signIn.status}
@@ -272,8 +281,6 @@ export default function SignInScreen() {
                 </Text>
               </Pressable>
             </View>
-
-            <View nativeID="clerk-captcha" />
 
             {errorMessage ? <AuthAlert message={errorMessage} /> : null}
 
