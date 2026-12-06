@@ -48,11 +48,20 @@ export interface SignUpRequirements {
   clerkLegalConsentEnabled: boolean;
 }
 
-const CLERK_USERNAME_PATTERN = /^[a-zA-Z0-9_-]+$/;
+/**
+ * Clerk's default username charset: letters, digits and `.` `_` `-`.
+ *
+ * The dot was missing here while `lib/signup-identity.ts` allowed it. A
+ * username containing `.` therefore passed the identity check, reached Clerk,
+ * and came back as `form_param_format_invalid` — or, worse, was rejected by
+ * this validator with "the only symbols are _ and -" while the other screen
+ * had just accepted it. One pattern, Clerk's.
+ */
+const CLERK_USERNAME_PATTERN = /^[a-zA-Z0-9._-]+$/;
 
 export function resolveSignUpRequirements(
   environment: ClerkEnvironmentLike | null | undefined,
-  signUp: SignUpFieldsLike | null | undefined,
+  signUp: SignUpFieldsLike | null | undefined
 ): SignUpRequirements {
   const attrs = environment?.userSettings?.attributes;
   const required = signUp?.requiredFields ?? [];
@@ -60,7 +69,9 @@ export function resolveSignUpRequirements(
   const missing = signUp?.missingFields ?? [];
 
   const hasField = (name: string) =>
-    required.includes(name) || optional.includes(name) || missing.includes(name);
+    required.includes(name) ||
+    optional.includes(name) ||
+    missing.includes(name);
   const isRequiredField = (name: string) =>
     required.includes(name) || missing.includes(name);
 
@@ -70,11 +81,11 @@ export function resolveSignUpRequirements(
       Boolean(attrs?.username?.required) || isRequiredField("username"),
     usernameMinLength: Math.max(
       environment?.userSettings?.usernameSettings?.min_length ?? 4,
-      1,
+      1
     ),
     usernameMaxLength: Math.min(
       environment?.userSettings?.usernameSettings?.max_length ?? 64,
-      64,
+      64
     ),
     firstNameEnabled:
       Boolean(attrs?.first_name?.enabled) || hasField("first_name"),
@@ -90,25 +101,25 @@ export function resolveSignUpRequirements(
       Boolean(attrs?.phone_number?.required) || isRequiredField("phone_number"),
     passwordMinLength: Math.max(
       environment?.userSettings?.passwordSettings?.min_length ?? 8,
-      8,
+      8
     ),
     clerkLegalConsentEnabled:
       Boolean(environment?.userSettings?.signUp?.legal_consent_enabled) ||
-      hasField("legal_accepted"),
+      hasField("legal_accepted")
   };
 }
 
 export function validateClerkUsername(
   value: string,
   minLength = 4,
-  maxLength = 64,
+  maxLength = 64
 ): string | null {
   const trimmed = value.trim();
   if (!trimmed) {
     return "يرجى إدخال اسم المستخدم.";
   }
   if (!CLERK_USERNAME_PATTERN.test(trimmed)) {
-    return "اسم المستخدم يقبل الأحرف الإنجليزية والأرقام والشرطة (_) أو (-) فقط بدون مسافات.";
+    return "اسم المستخدم يقبل الأحرف الإنجليزية والأرقام والنقطة (.) والشرطة (_) أو (-) فقط بدون مسافات.";
   }
   if (trimmed.length < minLength || trimmed.length > maxLength) {
     return `يجب أن يكون طول اسم المستخدم بين ${minLength} و${maxLength} حرفاً.`;
@@ -123,7 +134,7 @@ export function splitDisplayName(displayName: string): {
   const parts = displayName.trim().split(/\s+/).filter(Boolean);
   return {
     firstName: parts[0] ?? "",
-    lastName: parts.slice(1).join(" "),
+    lastName: parts.slice(1).join(" ")
   };
 }
 
@@ -156,7 +167,7 @@ export function buildPasswordSignUpParams(input: {
     const usernameError = validateClerkUsername(
       trimmedUser,
       requirements.usernameMinLength,
-      requirements.usernameMaxLength,
+      requirements.usernameMaxLength
     );
     if (usernameError) {
       return { validationError: usernameError };
@@ -202,7 +213,7 @@ export function buildPasswordSignUpParams(input: {
         ? { phoneNumber: input.phoneNumber.trim() }
         : {}),
       ...(requirements.clerkLegalConsentEnabled ? { legalAccepted: true } : {}),
-      ...(trimmedUser ? { unsafeMetadata: { displayName: trimmedUser } } : {}),
-    },
+      ...(trimmedUser ? { unsafeMetadata: { displayName: trimmedUser } } : {})
+    }
   };
 }

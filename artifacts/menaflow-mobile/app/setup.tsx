@@ -2,7 +2,7 @@ import { useAuth } from "@clerk/expo";
 import {
   getOnboardingStatus,
   getSocialConnections,
-  markSocialAccountsSetupComplete,
+  confirmSocialAccountsSetup,
   getOnboardingStatusQueryKey,
   saveOnboardingProgress,
   updateWorkspaceCurrent,
@@ -277,7 +277,7 @@ function AuthenticatedSetup() {
       if (!current.socialAccountsCompleted) {
         const connections = await getSocialConnections({ timeoutMs: 20000 });
         if (hasEligibleSocialConnection(connections))
-          current = await markSocialAccountsSetupComplete({ timeoutMs: 20000 });
+          current = await confirmSocialAccountsSetup({ timeoutMs: 20000 });
       }
       return current;
     },

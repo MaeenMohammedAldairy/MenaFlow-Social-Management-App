@@ -1,32 +1,31 @@
 import { eq, sql } from "drizzle-orm";
+import { TRIAL_PLAN_ID, trialEndsAt } from "./plan-catalog";
 import {
   db,
   workspaceMembers,
   workspaceOnboarding,
   workspaceSubscriptions,
-  workspaces,
+  workspaces
 } from "@workspace/db";
 import {
   createRequireWorkspace,
-  requestWorkspaceContext,
+  requestWorkspaceContext
 } from "./workspace-middleware";
-import {
-  type WorkspaceRepository,
-} from "./workspace-resolution";
+import { type WorkspaceRepository } from "./workspace-resolution";
 
 export {
   resolveWorkspaceContext,
-  WorkspaceContextError,
+  WorkspaceContextError
 } from "./workspace-resolution";
 export {
   createRequireWorkspace,
-  requestWorkspaceContext,
+  requestWorkspaceContext
 } from "./workspace-middleware";
 export type {
   WorkspaceContext,
   WorkspaceMembership,
   WorkspaceRepository,
-  WorkspaceTransaction,
+  WorkspaceTransaction
 } from "./workspace-resolution";
 
 const databaseRepository: WorkspaceRepository = {
@@ -36,7 +35,7 @@ const databaseRepository: WorkspaceRepository = {
         lockUser: async (userId) => {
           await transaction.execute(
             // Transaction-scoped lock serializes first-workspace creation per Clerk user.
-            sql`SELECT pg_advisory_xact_lock(hashtextextended(${userId}, 0))`,
+            sql`SELECT pg_advisory_xact_lock(hashtextextended(${userId}, 0))`
           );
         },
         listMemberships: async (userId) =>
@@ -44,10 +43,13 @@ const databaseRepository: WorkspaceRepository = {
             .select({
               workspaceId: workspaceMembers.workspaceId,
               workspaceName: workspaces.name,
-              role: workspaceMembers.role,
+              role: workspaceMembers.role
             })
             .from(workspaceMembers)
-            .innerJoin(workspaces, eq(workspaceMembers.workspaceId, workspaces.id))
+            .innerJoin(
+              workspaces,
+              eq(workspaceMembers.workspaceId, workspaces.id)
+            )
             .where(eq(workspaceMembers.userId, userId)),
         createWorkspace: async (input) => {
           await transaction.insert(workspaces).values(input);
@@ -55,11 +57,15 @@ const databaseRepository: WorkspaceRepository = {
           await transaction.insert(workspaceSubscriptions).values({
             id: `subscription:${input.id}`,
             workspaceId: input.id,
-            planId: "growth",
+            planId: TRIAL_PLAN_ID,
             status: "trialing",
-            trialEndsAt: new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000),
+            // `trialEndsAt`, not a second copy of the arithmetic: this literal
+            // was the seven-day trial written out by hand, so changing
+            // `TRIAL_DAYS` in the plan catalog would have left new workspaces
+            // on the old length while the pricing page advertised the new one.
+            trialEndsAt: trialEndsAt(now),
             createdAt: now,
-            updatedAt: now,
+            updatedAt: now
           });
         },
         createOnboardingProgress: async (input) => {
@@ -68,11 +74,11 @@ const databaseRepository: WorkspaceRepository = {
         createOwnerMembership: async (input) => {
           await transaction.insert(workspaceMembers).values({
             ...input,
-            role: "owner",
+            role: "owner"
           });
-        },
-      }),
-    ),
+        }
+      })
+    )
 };
 
 export function requestWorkspaceId(req: import("express").Request): string {

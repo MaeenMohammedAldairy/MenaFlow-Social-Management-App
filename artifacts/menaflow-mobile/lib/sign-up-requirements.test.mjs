@@ -155,3 +155,25 @@ test("an enabled-but-optional username is not sent, so the display name stays no
   assert.equal(arabicName.validationError, undefined, "Arabic names must not be rejected");
   assert.deepEqual(arabicName.params?.unsafeMetadata, { displayName: "محمد الشامي" });
 });
+
+test("username validation accepts exactly what both validators claim to accept", () => {
+  // Two patterns guard the same field: `validateClerkUsername` here and
+  // `usernameFormatError` in lib/signup-identity.ts. They disagreed on the
+  // dot — this one rejected `merchant.ye` while the other accepted it — so the
+  // same username was fine on one screen and invalid on the next, and Clerk
+  // (which allows dots by default) got a request it could have accepted.
+  for (const value of ["merchant.ye", "merchant_ye", "merchant-ye", "merchant1"]) {
+    assert.equal(
+      validateClerkUsername(value, { minLength: 4, maxLength: 64 }),
+      null,
+      `${value} must be a valid username`,
+    );
+  }
+  for (const value of ["merchant ye", "merchant@ye", "ميرتشانت"]) {
+    assert.notEqual(
+      validateClerkUsername(value, { minLength: 4, maxLength: 64 }),
+      null,
+      `${value} must be rejected`,
+    );
+  }
+});
