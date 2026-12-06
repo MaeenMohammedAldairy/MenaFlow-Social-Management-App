@@ -5,7 +5,7 @@
  * 2. `/api/readyz` returns 503 naming the missing columns/tables + quota function.
  * 3. Background loops hold without running and emit ONE rate-limited
  *    `SCHEMA_BEHIND_MIGRATIONS` error — zero `Failed query` stack storms.
- * 4. Applying migrations #56–#58 flips `/api/readyz` to 200 and the SAME running
+ * 4. Applying the remaining migrations flips `/api/readyz` to 200 and the SAME running
  *    loops resume on their next recheck without a process restart.
  */
 import assert from "node:assert/strict";
@@ -40,7 +40,7 @@ async function applyFiles(client, schemaName, files) {
 }
 
 test(
-  "schema gate + /readyz pause queues before migrations #56-#58 and self-heal after applying them",
+  "schema gate + /readyz pause queues while migrations are missing and self-heal after applying them",
   pgTestOptions({ timeout: 60_000 }),
   async (t) => {
     const schemaName = `schema_gate_${randomUUID().replaceAll("-", "")}`;
@@ -79,6 +79,7 @@ test(
         "20261204120000_align_post_subscription_usage_period.sql",
         "20261204130000_whatsapp_link_review_pipeline.sql",
         "20261204140000_order_return_media_dlq.sql",
+        "20261206000000_product_extraction_dismiss_recovery.sql",
       ],
     );
     await applyFiles(admin, schemaName, pre56);
@@ -113,9 +114,10 @@ test(
     await once(server, "listening");
     const baseUrl = `http://127.0.0.1:${server.address().port}`;
 
-    // --- Phase 1: database behind by #56, #57, #58 ---
+    // --- Phase 1: database behind the latest migrations ---
     const missingBefore = await findMissingSchemaRequirements();
     for (const expected of [
+      "mena_product_extraction_suggestions.dismissed_from_status",
       "mena_whatsapp_webhook_inbox.dead_lettered_at",
       "mena_whatsapp_group_selections.link_automation",
       "mena_whatsapp_message_media.thumbnail_lease_expires_at",
@@ -193,8 +195,10 @@ test(
     assert.equal(gateErrors.length, 1, "one shared SCHEMA_BEHIND_MIGRATIONS log");
     assert.equal(gateErrors[0].event, "SCHEMA_BEHIND_MIGRATIONS");
 
-    // --- Phase 2: DBA applies #56, #57, #58 while the process stays up ---
+    // --- Phase 2: DBA applies the remaining migrations while the process stays up ---
+    await admin.query(`SET search_path TO "${schemaName}"`);
     await applyFiles(admin, schemaName, post55);
+    await admin.query("SET search_path TO public");
     clock += 60;
     await new Promise((resolve) => { setTimeout(resolve, 100); });
     assert.ok(runCount >= 3, "all three loops resumed without restart");

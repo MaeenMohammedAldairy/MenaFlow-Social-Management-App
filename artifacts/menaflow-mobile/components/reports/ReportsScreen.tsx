@@ -1,3 +1,4 @@
+import { randomUUID } from "expo-crypto";
 import React, { useState } from 'react';
 import { Pressable, RefreshControl, StyleSheet, View } from 'react-native';
 import { CairoText as Text } from '@/components/CairoTypography';
@@ -486,6 +487,7 @@ function ExtractionMetricsPanel({
       label: "تحديثات مقبولة",
       value: metrics.proposalsAccepted,
       filter: "updates",
+      proposalStatus: "accepted",
     },
     {
       label: "مسودات أُنشئت",
@@ -508,8 +510,8 @@ function ExtractionMetricsPanel({
             accessibilityLabel={`عرض ${card.label} في المراجعة`}
             onPress={() =>
               router.push({
-                pathname: "/(tabs)/products",
-                params: { tab: "extractions", filter: card.filter },
+                pathname: "/product-review",
+                params: { filter: card.filter, reviewRequestId: randomUUID(), ...(card.proposalStatus ? { proposalStatus: card.proposalStatus } : {}) },
               })
             }
             style={({ pressed }) => [

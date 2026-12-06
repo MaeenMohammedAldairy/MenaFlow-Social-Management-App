@@ -120,7 +120,7 @@ type BrandHeaderProps = {
   title?: string;
   subtitle?: string;
   action?: React.ReactNode;
-  back?: { href: Href; label: string };
+  back?: { href: Href; label: string; onPress?: () => void };
 };
 
 export function BrandHeader({
@@ -300,7 +300,7 @@ function BrandHeaderContent({
               accessibilityRole="button"
               accessibilityLabel={back.label}
               testID="page-back-button"
-              onPress={() => navigateBack(back.href)}
+              onPress={() => back.onPress ? back.onPress() : navigateBack(back.href)}
               style={({ pressed }) => [
                 styles.compactBackButton,
                 {

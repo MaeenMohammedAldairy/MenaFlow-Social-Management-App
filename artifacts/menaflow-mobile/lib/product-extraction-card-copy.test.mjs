@@ -31,9 +31,8 @@ test("the card says how many of the photos were read", () => {
     productExtractionVisionLine({ sent: 6, stored: 6, used: 4 }),
     "قُرئت 4 من 6 صورة — قد تنقص معلومة مكتوبة في الباقي.",
   );
-  // A photo that never reached storage was never there to be read; the server's
-  // reason for it says so, and this line stays out of it.
-  assert.equal(productExtractionVisionLine({ sent: 3, stored: 0, used: 0 }), null);
+  // Missing downloads are still part of the offer and were not read.
+  assert.equal(productExtractionVisionLine({ sent: 3, stored: 0, used: 0 }), "قُرئت 0 من 3 صورة — قد تنقص معلومة مكتوبة في الباقي.");
   assert.equal(productExtractionVisionLine({}), null);
   assert.equal(productExtractionVisionLine(null), null);
 });

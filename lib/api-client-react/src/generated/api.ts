@@ -55,6 +55,7 @@ import type {
   ListCatalogProductsParams,
   ListMetaInboxParams,
   ListOrdersParams,
+  ListProductCandidatesParams,
   ListProductChangeProposalsParams,
   ListWhatsAppDirectMessagesParams,
   ListWhatsAppGroupMessagesParams,
@@ -2272,7 +2273,7 @@ export const getGetWhatsAppProductExtractionsUrl = (params?: GetWhatsAppProductE
 }
 
 /**
- * Returns one page of the review queue together with the extraction job counters and the queue's own totals, so a client can explain why nothing new appeared (a pending download, an association decision the merchant owes, or a failure) and can badge the number of suggestions that actually hold a product instead of counting every message the importer saw. Dismissed suggestions are never returned and cannot be asked for.
+ * Returns one page of the review queue together with the extraction job counters and the queue's own totals, so a client can explain why nothing new appeared (a pending download, an association decision the merchant owes, or a failure) and can badge the number of suggestions that actually hold a product instead of counting every message the importer saw. Dismissed suggestions are hidden by default and can be explicitly requested for recovery.
  * @summary List product suggestions extracted from WhatsApp messages
  */
 export const getWhatsAppProductExtractions = async (params?: GetWhatsAppProductExtractionsParams, options?: Parameters<typeof customFetch>[1]): Promise<ProductExtractionListResponse> => {
@@ -2320,7 +2321,7 @@ export type GetWhatsAppProductExtractionsQueryError = ErrorType<ApiError>
 
 
 /**
- * Returns one page of the review queue together with the extraction job counters and the queue's own totals, so a client can explain why nothing new appeared (a pending download, an association decision the merchant owes, or a failure) and can badge the number of suggestions that actually hold a product instead of counting every message the importer saw. Dismissed suggestions are never returned and cannot be asked for.
+ * Returns one page of the review queue together with the extraction job counters and the queue's own totals, so a client can explain why nothing new appeared (a pending download, an association decision the merchant owes, or a failure) and can badge the number of suggestions that actually hold a product instead of counting every message the importer saw. Dismissed suggestions are hidden by default and can be explicitly requested for recovery.
  * @summary List product suggestions extracted from WhatsApp messages
  */
 export function useGetWhatsAppProductExtractions<TData = Awaited<ReturnType<typeof getWhatsAppProductExtractions>>, TError = ErrorType<ApiError>>(
@@ -4467,21 +4468,28 @@ export const useCreateCatalogProduct = <TError = ErrorType<ApiError>,
       return useMutation(getCreateCatalogProductMutationOptions(options));
     }
 
-export const getListProductCandidatesUrl = () => {
+export const getListProductCandidatesUrl = (params?: ListProductCandidatesParams,) => {
+  const normalizedParams = new URLSearchParams();
 
+  Object.entries(params || {}).forEach(([key, value]) => {
 
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
 
+  const stringifiedParams = normalizedParams.toString();
 
-  return `/api/social/products/post-candidates`
+  return stringifiedParams.length > 0 ? `/api/social/products/post-candidates?${stringifiedParams}` : `/api/social/products/post-candidates`
 }
 
 /**
- * The picker behind "import a post". A candidate is a post that actually went live on Facebook or Instagram and is not linked to any product, so the merchant can turn an existing listing into a catalog entry instead of retyping it. Newest first, at most 50. Posts with neither a title nor a body are dropped: there is nothing in them to extract.
+ * The picker behind "import a post". A candidate is a post that actually went live on Facebook or Instagram and is not linked to any product, so the merchant can turn an existing listing into a catalog entry instead of retyping it. Newest first; posts with neither a title nor a body are excluded.
  * @summary Published posts that are not products yet
  */
-export const listProductCandidates = async ( options?: Parameters<typeof customFetch>[1]): Promise<ProductCandidateListResponse> => {
+export const listProductCandidates = async (params?: ListProductCandidatesParams, options?: Parameters<typeof customFetch>[1]): Promise<ProductCandidateListResponse> => {
 
-  return customFetch<ProductCandidateListResponse>(getListProductCandidatesUrl(),
+  return customFetch<ProductCandidateListResponse>(getListProductCandidatesUrl(params),
   {
     ...options,
     method: 'GET'
@@ -4494,23 +4502,23 @@ export const listProductCandidates = async ( options?: Parameters<typeof customF
 
 
 
-export const getListProductCandidatesQueryKey = () => {
+export const getListProductCandidatesQueryKey = (params?: ListProductCandidatesParams,) => {
     return [
-    `/api/social/products/post-candidates`
+    `/api/social/products/post-candidates`, ...(params ? [params] : [])
     ] as const;
     }
 
 
-export const getListProductCandidatesQueryOptions = <TData = Awaited<ReturnType<typeof listProductCandidates>>, TError = ErrorType<ApiError>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listProductCandidates>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+export const getListProductCandidatesQueryOptions = <TData = Awaited<ReturnType<typeof listProductCandidates>>, TError = ErrorType<ApiError>>(params?: ListProductCandidatesParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listProductCandidates>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
 
-  const queryKey =  queryOptions?.queryKey ?? getListProductCandidatesQueryKey();
+  const queryKey =  queryOptions?.queryKey ?? getListProductCandidatesQueryKey(params);
 
 
 
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof listProductCandidates>>> = ({ signal }) => listProductCandidates({ signal, ...requestOptions });
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listProductCandidates>>> = ({ signal }) => listProductCandidates(params, { signal, ...requestOptions });
 
 
 
@@ -4524,15 +4532,15 @@ export type ListProductCandidatesQueryError = ErrorType<ApiError>
 
 
 /**
- * The picker behind "import a post". A candidate is a post that actually went live on Facebook or Instagram and is not linked to any product, so the merchant can turn an existing listing into a catalog entry instead of retyping it. Newest first, at most 50. Posts with neither a title nor a body are dropped: there is nothing in them to extract.
+ * The picker behind "import a post". A candidate is a post that actually went live on Facebook or Instagram and is not linked to any product, so the merchant can turn an existing listing into a catalog entry instead of retyping it. Newest first; posts with neither a title nor a body are excluded.
  * @summary Published posts that are not products yet
  */
 export function useListProductCandidates<TData = Awaited<ReturnType<typeof listProductCandidates>>, TError = ErrorType<ApiError>>(
-  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listProductCandidates>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+ params?: ListProductCandidatesParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listProductCandidates>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
 
  ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
 
-  const queryOptions = getListProductCandidatesQueryOptions(options)
+  const queryOptions = getListProductCandidatesQueryOptions(params,options)
 
   const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
 
@@ -5196,7 +5204,7 @@ export const getListProductChangeProposalsUrl = (params?: ListProductChangePropo
 }
 
 /**
- * Each proposal is a diff against a product that already exists, with the message evidence behind it, so the merchant can accept or reject a price change without retyping it. Newest first, at most 100.
+ * Each proposal is a diff against a product that already exists, with the message evidence behind it, so the merchant can accept or reject a price change without retyping it. Newest first, paginated.
  * @summary Updates the extraction queue proposed for existing products
  */
 export const listProductChangeProposals = async (params?: ListProductChangeProposalsParams, options?: Parameters<typeof customFetch>[1]): Promise<ProductChangeProposalListResponse> => {
@@ -5244,7 +5252,7 @@ export type ListProductChangeProposalsQueryError = ErrorType<ApiError>
 
 
 /**
- * Each proposal is a diff against a product that already exists, with the message evidence behind it, so the merchant can accept or reject a price change without retyping it. Newest first, at most 100.
+ * Each proposal is a diff against a product that already exists, with the message evidence behind it, so the merchant can accept or reject a price change without retyping it. Newest first, paginated.
  * @summary Updates the extraction queue proposed for existing products
  */
 export function useListProductChangeProposals<TData = Awaited<ReturnType<typeof listProductChangeProposals>>, TError = ErrorType<ApiError>>(

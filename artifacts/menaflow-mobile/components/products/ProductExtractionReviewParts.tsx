@@ -78,6 +78,7 @@ const extractionStatusLabels: Record<string, string> = {
 export function extractionStatusLabel(
   suggestion: ProductExtractionSuggestion,
 ): string {
+  if (suggestion.status === "dismissed") return extractionStatusLabels.dismissed;
   if (suggestion.classification === "not_product") {
     return "لم يُصنف كمنتج — راجع الرسالة";
   }
@@ -294,6 +295,7 @@ export function ChangeProposalList({
   bulkProgress,
   onDecide,
   onAcceptAll,
+  onRejectAll,
   onRetry,
 }: {
   proposals: ProductChangeProposal[];
@@ -303,6 +305,7 @@ export function ChangeProposalList({
   bulkProgress: { done: number; total: number } | null;
   onDecide: (proposalId: string, decision: "accepted" | "rejected") => void;
   onAcceptAll: (proposalIds: string[]) => void;
+  onRejectAll: (proposalIds: string[]) => void;
   onRetry: () => void;
 }) {
   const colors = useColors();
@@ -337,17 +340,19 @@ export function ChangeProposalList({
   return (
     <>
       {pendingProposalIds.length >= 2 ? (
-        <ActionButton
+        <View style={styles.section}><ActionButton
           label={
             bulkProgress
-              ? `جارٍ اعتماد ${formatArabicNumber(bulkProgress.done)} من ${formatArabicNumber(bulkProgress.total)}…`
-              : `اعتماد جميع التحديثات (${formatArabicNumber(pendingProposalIds.length)})`
+              ? `جارٍ تسجيل ${formatArabicNumber(bulkProgress.done)} من ${formatArabicNumber(bulkProgress.total)}…`
+              : `اعتماد التحديثات المحمّلة (${formatArabicNumber(pendingProposalIds.length)})`
           }
           icon="check"
           compact
           disabled={pending}
           onPress={() => onAcceptAll(pendingProposalIds)}
         />
+        <ActionButton label={`رفض التحديثات المحمّلة (${formatArabicNumber(pendingProposalIds.length)})`} icon="x" secondary compact disabled={pending} onPress={() => onRejectAll(pendingProposalIds)} />
+        </View>
       ) : null}
       {[...proposals].sort((a, b) => Number(b.status === "proposed") - Number(a.status === "proposed")).map((proposal) => (
         <Panel key={proposal.id} style={styles.extractionCard}>
@@ -458,7 +463,7 @@ export function ProductBulkApproveBar({
         </Text>
       </View>
       <ActionButton
-        label={pending ? "جارٍ الاعتماد…" : "اعتماد الكل"}
+        label={pending ? "جارٍ الاعتماد…" : "اعتماد الجاهزة المحمّلة"}
         icon="check"
         compact
         disabled={pending}
@@ -551,6 +556,7 @@ export function ProductExtractionCard({
   onCreateDraft,
   onSelectPriceOption,
   onDismiss,
+  onRestore,
   onProposeUpdate,
   onReprocess,
   onReview,
@@ -569,6 +575,7 @@ export function ProductExtractionCard({
   onCreateDraft: () => void;
   onSelectPriceOption?: (price: string) => void;
   onDismiss: () => void;
+  onRestore: () => void;
   onProposeUpdate: (productId?: string) => void;
   onReprocess: () => void;
   onReview: (field: ProductExtractionReviewInputField, correct: boolean) => void;
@@ -665,6 +672,8 @@ export function ProductExtractionCard({
       }>;
     }
   ).priceOptions;
+  const attributedMediaIds = suggestion.extractedData.vision_media_ids;
+  const showImageAttribution = Array.isArray(attributedMediaIds) && (suggestion.extractedData.vision_images?.used ?? 0) > 0;
   const seenMediaIds = new Set<string>();
   const combinedMedia = suggestion.sources
     .flatMap((source) => source.mediaPreviews)
@@ -748,6 +757,12 @@ export function ProductExtractionCard({
         </Text>
       ) : null}
 
+      {combinedMedia.length > 0 && suggestion.status === "review" ? (
+        <Text style={[styles.evidence, { color: colors.mutedForeground }]}>
+          الصور الجديدة لا تُضاف تلقائياً بعد حفظ المسودة؛ يمكنك إضافتها من محرر المنتج.
+        </Text>
+      ) : null}
+
       {combinedMedia.length > 0 ? (
         <ScrollView
           horizontal
@@ -757,11 +772,19 @@ export function ProductExtractionCard({
         >
           {combinedMedia.map((media) =>
             media.mediaType === "image" ? (
-              <ProductMediaThumbnail
-                key={media.id}
-                uri={media.url}
-                label="معاينة وسيط الرسالة"
-              />
+              <View key={media.id}>
+                <ProductMediaThumbnail
+                  uri={media.url}
+                  label={showImageAttribution
+                    ? attributedMediaIds.includes(media.id) ? "صورة نسبها النموذج للاقتراح" : "صورة لم ينسبها النموذج للاقتراح"
+                    : "معاينة وسيط الرسالة"}
+                />
+                {showImageAttribution ? (
+                  <Text style={[styles.evidence, { color: colors.mutedForeground }]}>
+                    {attributedMediaIds.includes(media.id) ? "نسبها النموذج" : "لم ينسبها النموذج"}
+                  </Text>
+                ) : null}
+              </View>
             ) : (
               <View
                 key={media.id}
@@ -1164,7 +1187,9 @@ export function ProductExtractionCard({
       ) : null}
 
       {/* Zone 3: Clear Primary CTA + Compact Secondary Row */}
-      {product ? (
+      {suggestion.status === "dismissed" ? (
+        <ActionButton label="إعادة إلى المراجعة" icon="refresh-cw" disabled={actionPending} onPress={onRestore} />
+      ) : product ? (
         <ActionButton
           label="مراجعة مسودة المنتج"
           icon="edit-3"
@@ -1240,18 +1265,9 @@ export function ProductExtractionCard({
           </View>
         ) : (
           <ActionButton
-            label={
-              suggestion.status === "possible_duplicate"
-                ? "إنشاء مسودة لمنتج مختلف"
-                : hasSizes
-                  ? "تعديل كمسودة"
-                  : suggestion.extractedData.name?.trim()
-                    ? suggestion.extractedData.price &&
-                      !suggestion.extractedData.currency?.trim()
-                      ? "مراجعة العملة وحفظ المسودة"
-                      : "حفظ كمسودة"
-                    : "إكمال بيانات المنتج"
-            }
+            label={suggestion.status === "possible_duplicate"
+              ? "إنشاء مسودة لمنتج مختلف"
+              : "مراجعة وتعديل المسودة"}
             icon="file-plus"
             secondary={suggestion.status === "possible_duplicate"}
             disabled={actionPending}
@@ -1260,7 +1276,7 @@ export function ProductExtractionCard({
         )
       ) : null}
 
-      {suggestion.matchedProductId &&
+      {suggestion.status !== "dismissed" && suggestion.matchedProductId &&
       !suggestion.possibleDuplicateProducts?.some((item) => item.id === suggestion.matchedProductId) &&
       suggestion.classification === "product" &&
       suggestion.status !== "accepted_update" ? (
@@ -1274,7 +1290,7 @@ export function ProductExtractionCard({
         />
       ) : null}
 
-      {suggestion.status !== "draft_created" ? (
+      {suggestion.status !== "draft_created" && suggestion.status !== "dismissed" ? (
         <View style={styles.secondaryActionsRow}>
           {suggestion.classification === "product" ? (
             <View style={styles.secondaryActionSlot}>
@@ -1425,7 +1441,7 @@ export function ProductExtractionCard({
                     {key ? (
                       <ExtractionFieldReview
                         correct={suggestion.fieldReview[key]}
-                        disabled={actionPending}
+                        disabled={actionPending || suggestion.status === "dismissed"}
                         onSelect={(correct) => onReview(key, correct)}
                       />
                     ) : null}
@@ -1440,7 +1456,7 @@ export function ProductExtractionCard({
             </Text>
             <ExtractionFieldReview
               correct={suggestion.fieldReview.classification}
-              disabled={actionPending}
+              disabled={actionPending || suggestion.status === "dismissed"}
               correctLabel={
                 suggestion.classification === "product"
                   ? "صحيح: منتج"
@@ -1463,7 +1479,7 @@ export function ProductExtractionCard({
               </Text>
               <ExtractionFieldReview
                 correct={suggestion.fieldReview.grouping}
-                disabled={actionPending}
+                disabled={actionPending || suggestion.status === "dismissed"}
                 correctLabel="نعم"
                 incorrectLabel="لا"
                 onSelect={(correct) => onReview("grouping", correct)}

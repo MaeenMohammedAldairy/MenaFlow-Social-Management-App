@@ -4,6 +4,7 @@ import {
   type CatalogCompletionField,
 } from "@/lib/catalog-card";
 import { styles } from "@/components/products/product-catalog-styles";
+import { useWorkspace } from "@/context/WorkspaceContext";
 import {
   ChangeProposalList,
   editorDraftDiff,
@@ -45,7 +46,6 @@ import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from "r
 import { reviewSourcePreviews } from "@/lib/product-review-editor-media";
 import {
   bulkApprovableProductSuggestions,
-  extractionRequiresEditor,
 } from "@/lib/product-review-editor-price";
 import { randomUUID } from "expo-crypto";
 import {
@@ -197,31 +197,34 @@ function catalogLoadErrorMessage(error: unknown): string {
   );
 }
 
-export default function ProductCatalogScreen() {
-  if (isLocalAuthDisabled) return <ProductCatalogContent userId={null} />;
-  return <AuthenticatedProductCatalog />;
+export default function ProductCatalogScreen({ reviewScreen = false }: { reviewScreen?: boolean }) {
+  if (isLocalAuthDisabled) return <ProductCatalogContent userId={null} reviewScreen={reviewScreen} />;
+  return <AuthenticatedProductCatalog reviewScreen={reviewScreen} />;
 }
 
-function AuthenticatedProductCatalog() {
+function AuthenticatedProductCatalog({ reviewScreen }: { reviewScreen: boolean }) {
   const { userId } = useAuth();
-  return <ProductCatalogContent userId={userId ?? null} />;
+  return <ProductCatalogContent userId={userId ?? null} reviewScreen={reviewScreen} />;
 }
 
-function ProductCatalogContent({ userId }: { userId: string | null }) {
+function ProductCatalogContent({ userId, reviewScreen }: { userId: string | null; reviewScreen: boolean }) {
+  const { activeWorkspaceId, scopeReady } = useWorkspace();
   const colors = useColors();
   const isFocused = useIsFocused();
-  const { returnTo, tab, sourceMessageId, groupSourceMessageIds, filter } =
+  const { returnTo, tab, sourceMessageId, groupSourceMessageIds, filter, proposalStatus, reviewRequestId } =
     useLocalSearchParams<{
       returnTo?: string;
       tab?: string;
       sourceMessageId?: string;
       groupSourceMessageIds?: string;
       filter?: string;
+      proposalStatus?: string;
+      reviewRequestId?: string;
     }>();
   const insets = useSafeAreaInsets();
   const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState<CatalogTabId>(() =>
-    tab === "extractions" ? "extractions" : "all",
+    reviewScreen ? "extractions" : "all",
   );
   const [productSearch, setProductSearch] = useState("");
   const [selectedProductIds, setSelectedProductIds] = useState<Set<string>>(
@@ -284,17 +287,24 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
   useEffect(() => {
     setRequestPanelClosed(false);
     setGroupSelection(null);
-  }, [sourceMessageId, groupSourceMessageIds]);
-  useEffect(() => setRequestDetailId(null), [targetedSourceMessageId]);
+  }, [sourceMessageId, groupSourceMessageIds, reviewRequestId]);
+  useEffect(() => setRequestDetailId(null), [targetedSourceMessageId, reviewRequestId]);
+  // Preserve old links without maintaining a second review surface.
   useEffect(() => {
-    if (tab !== "extractions") return;
-    setActiveTab("extractions");
-    setSelectedProductIds(new Set());
-    setProductSelectionMode(false);
-    setProductSearch("");
-  }, [tab, sourceMessageId, groupSourceMessageIds]);
-  const catalogKey = ["product-catalog", userId ?? "local", activeTab] as const;
-  const candidatesKey = ["product-post-candidates", userId ?? "local"] as const;
+    if (!reviewScreen && tab === "extractions") {
+      router.replace({ pathname: "/product-review", params: {
+        ...(sourceMessageId ? { sourceMessageId } : {}),
+        ...(groupSourceMessageIds ? { groupSourceMessageIds } : {}),
+        ...(filter ? { filter } : {}),
+        ...(proposalStatus ? { proposalStatus } : {}),
+        ...(reviewRequestId ? { reviewRequestId } : {}),
+      } });
+    }
+  }, [reviewScreen, tab, sourceMessageId, groupSourceMessageIds, filter, proposalStatus, reviewRequestId]);
+  const catalogKey = ["product-catalog", userId ?? "local", activeTab, activeWorkspaceId] as const;
+  const [candidateSearch, setCandidateSearch] = useState("");
+  const deferredCandidateSearch = useDeferredValue(candidateSearch.trim());
+  const candidatesKey = ["product-post-candidates", userId ?? "local", activeWorkspaceId, deferredCandidateSearch] as const;
   const [extractionFilter, setExtractionFilter] =
     useState<ExtractionFilterId>(() => {
       const requested = filter as ExtractionFilterId | undefined;
@@ -302,6 +312,13 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
         ? (requested as ExtractionFilterId)
         : "pending";
     });
+  useEffect(() => {
+    if (!reviewScreen) return;
+    const requested = filter as ExtractionFilterId | undefined;
+    setExtractionFilter(extractionFilterDefinitions.some((item) => item.id === requested) ? requested! : "pending");
+    setSenderRoleFilter("all");
+    setSelectedSuggestionIds(new Set());
+  }, [reviewScreen, filter, sourceMessageId, groupSourceMessageIds, reviewRequestId]);
   const [senderRoleFilter, setSenderRoleFilter] = useState<
     "all" | "merchant" | "customer" | "unknown"
   >("all");
@@ -320,13 +337,6 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
     setReviewSelectionMode(false);
     setSelectedSuggestionIds(new Set());
   }, [extractionFilter, senderRoleFilter]);
-  useEffect(() => {
-    if (tab === "extractions" && (sourceMessageId || groupSourceMessageIds) && !filter) {
-      setExtractionFilter("pending");
-      setSenderRoleFilter("all");
-      setSelectedSuggestionIds(new Set());
-    }
-  }, [tab, sourceMessageId, groupSourceMessageIds, filter]);
   const [editorStep, setEditorStep] = useState<0 | 1 | 2>(0);
   const [editorSourceContextOpen, setEditorSourceContextOpen] = useState(false);
   const [optionalProductFieldsOpen, setOptionalProductFieldsOpen] =
@@ -365,21 +375,34 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
     userId ?? "local",
     extractionFilter,
     senderRoleFilter,
+    activeWorkspaceId,
   ] as const;
   const catalog = useQuery({
     queryKey: catalogKey,
     queryFn: () => getProductCatalog(activeTab === "archived"),
-    enabled: isFocused && (isLocalAuthDisabled || Boolean(userId)),
+    enabled: isFocused && scopeReady && (isLocalAuthDisabled || Boolean(userId)),
     retry: false,
     staleTime: 60_000,
   });
-  const candidates = useQuery({
+  const reviewBadge = useQuery({
+    queryKey: ["product-review-badge", userId ?? "local", activeWorkspaceId],
+    queryFn: () => getWhatsAppProductExtractions({ limit: 1 }),
+    enabled: isFocused && !reviewScreen && scopeReady && (isLocalAuthDisabled || Boolean(userId)),
+    retry: false,
+    refetchInterval: POLL_LIST_MS,
+  });
+  const badgeCounts = reviewBadge.data?.suggestionCounts;
+  const badgeCount = badgeCounts ? badgeCounts.pendingProductReview + badgeCounts.possibleDuplicate + badgeCounts.updateProposed : null;
+  const candidates = useInfiniteQuery({
     queryKey: candidatesKey,
-    queryFn: getProductCandidates,
+    queryFn: ({ pageParam }) => getProductCandidates(pageParam, deferredCandidateSearch),
+    initialPageParam: 0,
+    getNextPageParam: (page) => page.nextOffset ?? undefined,
     enabled:
       isFocused &&
       activeTab === "extractions" &&
       candidatePostsOpen &&
+      scopeReady &&
       (isLocalAuthDisabled || Boolean(userId)),
     retry: false,
     refetchInterval: 45 * 60_000,
@@ -402,17 +425,19 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
     enabled:
       isFocused &&
       activeTab === "extractions" &&
+      scopeReady &&
       (isLocalAuthDisabled || Boolean(userId)),
     retry: false,
     refetchInterval: POLL_LIST_MS,
   });
   const targetedExtraction = useQuery({
-    queryKey: [...extractionsKey.slice(0, 2), "source", targetedSourceMessageId],
+    queryKey: [...extractionsKey.slice(0, 2), "source", targetedSourceMessageId, activeWorkspaceId],
     queryFn: () => getWhatsAppProductExtractions({ sourceMessageId: targetedSourceMessageId! }),
     enabled:
       isFocused &&
       activeTab === "extractions" &&
       !requestPanelClosed &&
+      scopeReady &&
       Boolean(targetedSourceMessageId) &&
       (isLocalAuthDisabled || Boolean(userId)),
     retry: false,
@@ -516,7 +541,8 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
       queryClient.invalidateQueries({
         queryKey: ["product-catalog", userId ?? "local"],
       }),
-      queryClient.invalidateQueries({ queryKey: candidatesKey }),
+      queryClient.invalidateQueries({ queryKey: ["product-post-candidates", userId ?? "local"] }),
+      queryClient.invalidateQueries({ queryKey: ["product-review-badge"] }),
       queryClient.invalidateQueries({ queryKey: extractionsKey.slice(0, 2) }),
       queryClient.invalidateQueries({
         queryKey: ["product-change-proposals", userId ?? "local"],
@@ -667,23 +693,6 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
       setError(message);
       setPublishError(message);
     },
-  });
-  const createExtractionDraft = useMutation({
-    mutationFn: (suggestionId: string) =>
-      createExtractionProductDraft(suggestionId),
-    onSuccess: async (product) => {
-      await refresh();
-      openEditor({
-        id: product.id,
-        value: draftFromProduct(product),
-        mediaPreviews: product.mediaPreviews,
-      });
-      setError("");
-    },
-    onError: (cause) =>
-      setError(
-        formatUserErrorMessage(cause, "تعذر إنشاء مسودة من الاقتراح."),
-      ),
   });
   const quickApproveExtraction = useMutation({
     mutationFn: async ({
@@ -840,13 +849,6 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
     waiting_association: "التحليل بانتظار تأكيد ربط الصور بالنص من مصادر البيانات.",
     failed: "تعذّر التحليل. يمكنك مراجعة الرسائل وإعادة المحاولة من مصادر البيانات.",
   } as const;
-  // Review work only. This badge used to add the scanned post candidates to the
-  // number of loaded suggestion rows, so it counted twenty post candidates and
-  // eighteen «ليست منتجات» rows as twenty things the merchant owed a decision on
-  // — and it could never exceed the fifty rows the first page held.
-  const extractionCount = extractions.isPending
-    ? null
-    : extractionCounts.pendingProductReview + extractionCounts.possibleDuplicate + extractionCounts.updateProposed;
   const tabCounts: Record<CatalogTabId, number | null> = useMemo(() => {
     if (catalog.data === undefined) {
       return {
@@ -854,7 +856,7 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
         drafts: null,
         active: null,
         archived: null,
-        extractions: extractionCount,
+        extractions: null,
       };
     }
     let drafts = 0;
@@ -870,9 +872,9 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
       drafts,
       active,
       archived,
-      extractions: extractionCount,
+      extractions: null,
     };
-  }, [allProducts, catalog.data, extractionCount]);
+  }, [allProducts, catalog.data]);
   const selectCatalogTab = (tab: CatalogTabId) => {
     if (tab === activeTab) return;
     setActiveTab(tab);
@@ -1123,14 +1125,23 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
         formatUserErrorMessage(cause, "تعذرت إعادة الاقتراح للمراجعة."),
       ),
   });
-  const changeProposals = useQuery({
-    queryKey: ["product-change-proposals", userId ?? "local"],
-    queryFn: () => getProductChangeProposals(),
+  const [proposalFilter, setProposalFilter] = useState<"all" | ProductChangeProposal["status"]>("proposed");
+  useEffect(() => {
+    if (!reviewScreen || filter !== "updates") return;
+    const valid = ["proposed", "accepted", "rejected", "expired", "all"] as const;
+    setProposalFilter(valid.find((value) => value === proposalStatus) ?? "all");
+  }, [reviewScreen, filter, proposalStatus, reviewRequestId]);
+  const changeProposals = useInfiniteQuery({
+    queryKey: ["product-change-proposals", userId ?? "local", activeWorkspaceId, proposalFilter],
+    queryFn: ({ pageParam }) => getProductChangeProposals({ offset: pageParam, ...(proposalFilter !== "all" ? { status: proposalFilter } : {}) }),
+    initialPageParam: 0,
+    getNextPageParam: (page) => page.nextOffset ?? undefined,
     enabled:
       isFocused &&
       (isLocalAuthDisabled || Boolean(userId)) &&
       activeTab === "extractions" &&
-      extractionFilter === "updates",
+      extractionFilter === "updates" &&
+      scopeReady,
     retry: false,
     refetchInterval: POLL_LIST_MS,
   });
@@ -1140,59 +1151,32 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
     total: 0,
   });
 
-  const acceptAllPendingProposals = (proposalIds: string[]) => {
-    if (bulkAcceptingProposals || decideProposal.isPending || !proposalIds.length) {
-      return;
-    }
-    Alert.alert(
-      "اعتماد جميع التحديثات؟",
-      `سيتم تطبيق ${formatArabicNumber(proposalIds.length)} مقترحات تحديث على منتجاتك دفعة واحدة.`,
-      [
-        { text: "إلغاء", style: "cancel" },
-        {
-          text: "اعتماد الكل",
-          onPress: () => {
-            void (async () => {
-              setBulkAcceptingProposals(true);
-              setBulkProposalProgress({ done: 0, total: proposalIds.length });
-              let accepted = 0;
-              try {
-                for (const proposalId of proposalIds) {
-                  await decideProductChangeProposal(proposalId, "accepted");
-                  accepted += 1;
-                  setBulkProposalProgress({
-                    done: accepted,
-                    total: proposalIds.length,
-                  });
-                }
-                showAppNotice({
-                  title: "تم اعتماد التحديثات",
-                  message: `طُبّق ${formatArabicNumber(accepted)} تحديثات على منتجاتك بنجاح.`,
-                  tone: "success",
-                });
-              } catch (cause) {
-                setError(
-                  formatUserErrorMessage(
-                    cause,
-                    "تعذر اعتماد بعض مقترحات التحديث. أعد المحاولة.",
-                  ),
-                );
-              } finally {
-                setBulkAcceptingProposals(false);
-                if (accepted > 0) {
-                  await Promise.all([
-                    refresh(),
-                    queryClient.invalidateQueries({
-                      queryKey: ["product-change-proposals", userId ?? "local"],
-                    }),
-                  ]);
-                }
+  const decideLoadedProposals = (proposalIds: string[], decision: "accepted" | "rejected") => {
+    if (bulkAcceptingProposals || decideProposal.isPending || !proposalIds.length) return;
+    const verb = decision === "accepted" ? "اعتماد" : "رفض";
+    Alert.alert(`${verb} التحديثات المحمّلة؟`,
+      `${verb} ${formatArabicNumber(proposalIds.length)} مقترحًا من العناصر المحمّلة. ${decision === "accepted" ? "ستُطبّق التغييرات على المنتجات." : "ستبقى المنتجات كما هي."}`,
+      [{ text: "إلغاء", style: "cancel" }, { text: verb, onPress: () => {
+        void (async () => {
+          setBulkAcceptingProposals(true);
+          setBulkProposalProgress({ done: 0, total: proposalIds.length });
+          let succeeded = 0;
+          let failed = 0;
+          let firstError = "";
+          try {
+            for (const proposalId of proposalIds) {
+              try { await decideProductChangeProposal(proposalId, decision); succeeded++; }
+              catch (cause) {
+                failed++;
+                firstError ||= formatUserErrorMessage(cause, "تعذر تسجيل القرار.");
               }
-            })();
-          },
-        },
-      ],
-    );
+              setBulkProposalProgress({ done: succeeded + failed, total: proposalIds.length });
+            }
+            await refresh().catch(() => setError("تم تسجيل القرارات، لكن تعذر تحديث القائمة. أعد تحميلها."));
+            showAppNotice({ title: failed ? "اكتمل جزء من القرارات" : "تم تسجيل القرارات", message: failed ? `نجح ${formatArabicNumber(succeeded)} وتعذّر ${formatArabicNumber(failed)}. ${firstError} راجع المقترحات المتبقية فردياً.` : `تم تسجيل ${formatArabicNumber(succeeded)} قرارًا.`, tone: failed ? "error" : "success" });
+          } finally { setBulkAcceptingProposals(false); }
+        })();
+      } }]);
   };
 
   const approveReadySuggestions = () => {
@@ -1200,7 +1184,7 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
     if (bulkApprovingReady || ready.length === 0) return;
     Alert.alert(
       "اعتماد الاقتراحات الجاهزة؟",
-      `ستُحفظ ${formatArabicNumber(ready.length)} اقتراحات في الكتالوج كمسودات. لن يُنشر أي منتج على القنوات.`,
+      `ستُحفظ ${formatArabicNumber(ready.length)} اقتراحات جاهزة من العناصر المحمّلة كمسودات. لن يُنشر أي منتج على القنوات.`,
       [
         { text: "إلغاء", style: "cancel" },
         {
@@ -1282,44 +1266,54 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
         }),
       ]);
     },
-    onError: (cause) =>
-      setError(formatUserErrorMessage(cause, "تعذر تسجيل قرار التحديث.")),
+    onError: (cause) => showAppNotice({
+      title: "تعذر تسجيل قرار التحديث",
+      message: formatUserErrorMessage(cause, "تعذر تسجيل القرار. أعد المحاولة."),
+      tone: "error",
+    }),
   });
-  const undoDismissal = (suggestionIds: string[]) => {
-    Promise.all(suggestionIds.map((id) => restoreExtraction.mutateAsync(id)))
-      .then(async () => {
-        showAppNotice({
-          title: "عادت الاقتراحات إلى المراجعة",
-          message: "أُعيدت الاقتراحات المستبعدة إلى قائمة المراجعة.",
-          tone: "success",
-        });
-        await refresh();
-      })
-      .catch((cause: unknown) =>
-        setError(
-          formatUserErrorMessage(cause, "تعذرت إعادة الاقتراحات المستبعدة."),
-        ),
-      );
+  const undoDismissal = async (suggestionIds: string[]) => {
+    const results = await Promise.allSettled(suggestionIds.map((id) => restoreProductExtraction(id)));
+    const restored = results.filter((result) => result.status === "fulfilled").length;
+    await refresh();
+    showAppNotice({
+      title: restored === suggestionIds.length ? "تمت استعادة الاقتراحات" : "تعذرت استعادة بعض الاقتراحات",
+      message: `استُعيد ${formatArabicNumber(restored)} من ${formatArabicNumber(suggestionIds.length)}. راجع العناصر المتبقية في المستبعدة.`,
+      tone: restored === suggestionIds.length ? "success" : "error",
+    });
   };
-  const dismissManyExtractions = (suggestionIds: string[]) => {
-    Promise.all(suggestionIds.map((id) => dismissProductExtraction(id)))
-      .then(async () => {
-        setSelectedSuggestionIds(new Set());
-        setReviewSelectionMode(false);
-        showAppNotice({
-          title: `استُبعد ${formatArabicNumber(suggestionIds.length)} اقتراحًا`,
-          message: "يمكنك التراجع عن ذلك من هذا الإشعار.",
-          tone: "info",
-          actionLabel: "تراجع",
-          onAction: () => undoDismissal(suggestionIds),
-        });
-        await refresh();
-      })
-      .catch((cause: unknown) =>
-        setError(
-          formatUserErrorMessage(cause, "تعذر استبعاد الاقتراحات المحددة."),
-        ),
-      );
+  const [bulkDismissPending, setBulkDismissPending] = useState(false);
+  const [bulkDismissResults, setBulkDismissResults] = useState<Array<{ id: string; label: string; error: string | null }>>([]);
+  useEffect(() => {
+    setBulkDismissResults([]);
+    setSelectedSuggestionIds(new Set());
+    setReviewSelectionMode(false);
+    setExpandedReviewId(null);
+  }, [activeWorkspaceId]);
+  const dismissManyExtractions = async (suggestionIds: string[]) => {
+    if (bulkDismissPending) return;
+    setBulkDismissPending(true);
+    setBulkDismissResults([]);
+    setError("");
+    try {
+      const results = await Promise.allSettled(suggestionIds.map((id) => dismissProductExtraction(id)));
+      setBulkDismissResults(suggestionIds.map((id, index) => {
+        const result = results[index];
+        const suggestion = extractionSuggestions.find((item) => item.id === id);
+        return { id, label: suggestion?.extractedData.name?.trim() || "اقتراح دون اسم", error: result?.status === "rejected" ? formatUserErrorMessage(result.reason, "تعذر الاستبعاد") : null };
+      }));
+      const succeeded = suggestionIds.filter((_, i) => results[i]?.status === "fulfilled");
+      const failed = suggestionIds.filter((_, i) => results[i]?.status === "rejected");
+      setSelectedSuggestionIds(new Set(failed));
+      setReviewSelectionMode(failed.length > 0);
+      if (succeeded.length) await refresh().catch(() => setError("تمت بعض التغييرات، لكن تعذر تحديث القائمة. اسحب للتحديث."));
+      showAppNotice({
+        title: failed.length ? "اكتمل الاستبعاد جزئيًا" : "تم استبعاد الاقتراحات",
+        message: `استُبعد ${formatArabicNumber(succeeded.length)}، وتعذّر ${formatArabicNumber(failed.length)}. ${failed.length ? "بقيت العناصر غير المستبعدة محددة لإعادة المحاولة." : "يمكن التراجع أو استعادتها من المستبعدة."}`,
+        tone: failed.length ? "error" : "info",
+        ...(succeeded.length ? { actionLabel: "تراجع عن الناجحة", onAction: () => void undoDismissal(succeeded) } : {}),
+      });
+    } finally { setBulkDismissPending(false); }
   };
   const reprocessManyExtractions = async (suggestionIds: string[]) => {
     if (batchReprocessPending || reprocessExtraction.isPending) return;
@@ -1505,7 +1499,6 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
           : null
       }
       actionPending={
-        createExtractionDraft.isPending ||
         quickApproveExtraction.isPending ||
         dismissExtraction.isPending ||
         reviewExtraction.isPending ||
@@ -1513,6 +1506,7 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
         reprocessExtraction.isPending ||
         batchReprocessPending ||
         bulkApprovingReady ||
+        bulkDismissPending ||
         restoreExtraction.isPending ||
         decideProposal.isPending
       }
@@ -1529,15 +1523,12 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
           : undefined
       }
       currencies={extractionCurrencies}
-      onCreateDraft={() =>
-        extractionRequiresEditor(suggestion)
-          ? openExtractionEditor(suggestion, null, true)
-          : createExtractionDraft.mutate(suggestion.id)
-      }
+      onCreateDraft={() => openExtractionEditor(suggestion, null, true)}
       onSelectPriceOption={(selectedPrice) =>
         openExtractionEditor(suggestion, null, true, selectedPrice)
       }
       onDismiss={() => confirmDismissExtraction(suggestion.id)}
+      onRestore={() => restoreExtraction.mutate(suggestion.id)}
       onProposeUpdate={(productId) =>
         proposeUpdate.mutate({
           suggestionId: suggestion.id,
@@ -1630,21 +1621,12 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
         }
       >
         <BrandHeader
-          title="المنتجات"
-          back={
-            returnTo === "settings"
-              ? {
-                  href: "/(tabs)/more/settings",
-                  label: "العودة إلى الإعدادات",
-                }
-              : undefined
-          }
-        />
-        <CatalogTabs
-          primary
-          activeTab={activeTab === "extractions" ? "extractions" : "all"}
-          counts={tabCounts}
-          onSelect={selectCatalogTab}
+          title={reviewScreen ? "مراجعة المنتجات" : "المنتجات"}
+          back={reviewScreen
+            ? { href: "/(tabs)/products", label: "العودة إلى الكتالوج", onPress: () => router.replace("/(tabs)/products") }
+            : returnTo === "settings"
+              ? { href: "/(tabs)/more/settings", label: "العودة إلى الإعدادات" }
+              : undefined}
         />
 
         {error ? (
@@ -1743,6 +1725,7 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
               activeFilter={extractionFilter}
               counts={extractionCounts}
               loading={extractions.isPending}
+              unavailable={extractions.data === undefined && extractions.isError}
               onSelect={(filter) => {
                 if (filter === extractionFilter) return;
                 setExtractionFilter(filter);
@@ -1811,7 +1794,7 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
                 <Text style={[styles.link, { color: colors.primary }]}>حالة التحليل</Text>
                 <Icon name={reviewToolsOpen ? "chevron-up" : "chevron-down"} size={16} color={colors.primary} />
               </Pressable>
-              {extractionSuggestions.length > 0 && extractionFilter !== "updates" ? (
+              {extractionSuggestions.length > 0 && extractionFilter !== "updates" && extractionFilter !== "dismissed" ? (
                 <Pressable
                   accessibilityRole="button"
                   accessibilityState={{ selected: reviewSelectionMode }}
@@ -1849,6 +1832,7 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
               onPress={() => router.push("/(tabs)/more/sources")}
             />
             </View> : null}
+            {senderRoleFilter !== "all" ? <Text style={[styles.helper, { color: colors.mutedForeground }]}>الأعداد في التبويبات تشمل جميع المرسلين.</Text> : null}
             {senderFiltersOpen ? <View style={styles.senderFilterRow}>
               {(Object.keys(senderRoleLabels) as Array<
                 keyof typeof senderRoleLabels
@@ -1894,11 +1878,17 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
               ))}
             </View> : null}
             {extractionFilter === "updates" ? (
+              <View style={styles.section}>
+              {senderRoleFilter !== "all" ? <Text style={[styles.helper, { color: colors.mutedForeground }]}>تصفية المرسل تطبّق على الاقتراحات أدناه، لا على قائمة التحديثات.</Text> : null}
+              <DropdownField label="حالة مقترحات التحديث" value={proposalFilter}
+                options={[{ value: "proposed", label: "بانتظار القرار" }, { value: "accepted", label: "معتمدة" }, { value: "rejected", label: "مرفوضة" }, { value: "expired", label: "منتهية" }, { value: "all", label: "كل الحالات" }]}
+                onSelect={(value) => setProposalFilter(value as typeof proposalFilter)} />
+              {changeProposals.isRefetchError && changeProposals.data ? <ProductRefreshNotice fetching={changeProposals.isFetching} onRetry={() => void changeProposals.refetch()} /> : null}
               <ChangeProposalList
-                proposals={changeProposals.data?.proposals ?? []}
+                proposals={changeProposals.data?.pages.flatMap((page) => page.proposals) ?? []}
                 loading={changeProposals.isLoading}
                 error={
-                  changeProposals.isError
+                  changeProposals.isError && !changeProposals.data
                     ? "تعذر تحميل مقترحات التحديث. اسحب للتحديث أو أعد المحاولة."
                     : null
                 }
@@ -1909,9 +1899,14 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
                 onDecide={(proposalId, decision) =>
                   decideProposal.mutate({ proposalId, decision })
                 }
-                onAcceptAll={acceptAllPendingProposals}
+                onAcceptAll={(ids) => decideLoadedProposals(ids, "accepted")}
+                onRejectAll={(ids) => decideLoadedProposals(ids, "rejected")}
                 onRetry={() => void changeProposals.refetch()}
               />
+              {changeProposals.isFetchNextPageError ? <Text accessibilityRole="alert" style={{ color: colors.destructive }}>تعذر تحميل الصفحة التالية. حاول مرة أخرى.</Text> : null}
+              {changeProposals.hasNextPage ? <ActionButton label={changeProposals.isFetchingNextPage ? "جارٍ تحميل المزيد…" : changeProposals.isFetchNextPageError ? "إعادة تحميل الصفحة التالية" : "تحميل المزيد من التحديثات"} icon="refresh-cw" secondary disabled={changeProposals.isFetchingNextPage} onPress={() => void changeProposals.fetchNextPage()} /> : null}
+              <Text style={[styles.helper, { color: colors.mutedForeground }]}>الاقتراحات المصدرية للتحديثات</Text>
+              </View>
             ) : null}
             {extractionFilter === "not_product" ? (
               <Text style={[styles.helper, { color: colors.mutedForeground }]}>
@@ -1923,6 +1918,13 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
                 المعروض {formatArabicNumber(extractionSuggestions.length)} من{" "}
                 {formatArabicNumber(extractionPagination.total)}
               </Text>
+            ) : null}
+            {bulkDismissResults.length > 0 ? (
+              <Panel style={styles.section}>
+                <Text accessibilityRole="status" style={[styles.helper, { color: colors.foreground }]}>نتائج الاستبعاد</Text>
+                {bulkDismissResults.map((result) => <Text key={result.id} style={[styles.helper, { color: result.error ? colors.destructive : colors.mutedForeground }]}>{result.label}: {result.error ?? "استُبعد"}</Text>)}
+                <ActionButton label="إخفاء النتائج" icon="x" secondary compact onPress={() => setBulkDismissResults([])} />
+              </Panel>
             ) : null}
             {selectedSuggestionIds.size > 0 ? (
               <View
@@ -1939,13 +1941,14 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
                 </Text>
                 <Pressable
                   accessibilityRole="button"
+                  disabled={bulkDismissPending}
                   onPress={() =>
-                    dismissManyExtractions([...selectedSuggestionIds])
+                    void dismissManyExtractions([...selectedSuggestionIds])
                   }
                   style={({ pressed }) => [{ opacity: pressed ? 0.7 : 1 }]}
                 >
                   <Text style={[styles.link, { color: colors.destructive }]}>
-                    استبعاد المحدد
+                    {bulkDismissPending ? "جارٍ الاستبعاد…" : "استبعاد المحدد"}
                   </Text>
                 </Pressable>
                 <Pressable
@@ -2032,6 +2035,7 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
                     />
                   );
                 })}
+                {extractions.isFetchNextPageError ? <Text accessibilityRole="alert" style={[styles.helper, { color: colors.destructive }]}>تعذر تحميل الصفحة التالية. حاول مرة أخرى.</Text> : null}
                 {extractionPagination.nextOffset !== null ? (
                   <Pressable
                     accessibilityRole="button"
@@ -2062,6 +2066,11 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
                   </Pressable>
                 ) : null}
               </>
+            ) : senderRoleFilter !== "all" ? (
+              <View style={styles.section}>
+                <Text style={[styles.helper, { color: colors.mutedForeground }]}>لا توجد اقتراحات لهذا المرسل في هذه القائمة.</Text>
+                <ActionButton label="عرض جميع المرسلين" icon="x" secondary compact onPress={() => setSenderRoleFilter("all")} />
+              </View>
             ) : extractionFilter === "updates" ? null : (
               <Text style={[styles.helper, { color: colors.mutedForeground }]}>
                 {extractionFilterDefinition.emptyMessage}
@@ -2562,6 +2571,16 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
                 ) : null}
                 <Pressable
                   accessibilityRole="button"
+                  accessibilityLabel={reviewBadge.isError ? "مراجعة المنتجات، تعذر تحديث العدد" : badgeCount !== null && badgeCount > 0 ? `مراجعة المنتجات، ${formatArabicNumber(badgeCount)} بانتظار القرار` : reviewBadge.isPending ? "مراجعة المنتجات، جارٍ التحقق من العدد" : "مراجعة المنتجات"}
+                  onPress={() => router.push("/product-review")}
+                  style={({ pressed }) => [styles.catalogSecondaryAction, { backgroundColor: colors.background, borderColor: colors.controlBorder, opacity: pressed ? 0.78 : 1 }]}
+                >
+                  <Icon name="check-circle" size={15} color={colors.primary} />
+                  <Text style={[styles.catalogSecondaryActionText, { color: colors.primary }]}>مراجعة المنتجات</Text>
+                  {reviewBadge.isError ? <Icon name="alert-circle" size={14} color={colors.warning} /> : badgeCount !== null && badgeCount > 0 ? <View style={{ backgroundColor: colors.secondary, minWidth: 22, minHeight: 22, borderRadius: 11, alignItems: "center", justifyContent: "center", paddingHorizontal: 5 }}><Text style={{ color: colors.foreground, fontWeight: "800", fontSize: 12 }}>{formatArabicNumber(badgeCount)}</Text></View> : reviewBadge.isPending && scopeReady ? <Text style={{ color: colors.mutedForeground }}>…</Text> : null}
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
                   accessibilityLabel="المزيد من خيارات الكتالوج"
                   accessibilityState={{ expanded: catalogToolsOpen }}
                   onPress={() => setCatalogToolsOpen((open) => !open)}
@@ -2870,7 +2889,7 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
                   <ActionButton
                     label="مراجعة الاقتراحات"
                     icon="search"
-                    onPress={() => selectCatalogTab("extractions")}
+                    onPress={() => router.push("/product-review")}
                   />
                 </View>
               </Panel>
@@ -2923,21 +2942,24 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
               </Pressable>
               {candidatePostsOpen ? (
                 <View style={styles.section}>
-            {candidates.isError ? (
-              <Text style={{ color: colors.destructive, textAlign: "right" }}>
+            <Field label="البحث في المنشورات السابقة" value={candidateSearch} onChangeText={setCandidateSearch} />
+            {candidates.isRefetchError && candidates.data ? <ProductRefreshNotice fetching={candidates.isFetching} onRetry={() => void candidates.refetch()} /> : null}
+            {candidates.isError && !candidates.data ? (
+              <View><Text accessibilityRole="alert" style={{ color: colors.destructive, textAlign: "right" }}>
                 {formatUserErrorMessage(
                   candidates.error,
                   "تعذر تحميل المنشورات المرشحة.",
                 )}
-              </Text>
+              </Text><ActionButton label="إعادة المحاولة" icon="refresh-cw" secondary onPress={() => void candidates.refetch()} /></View>
             ) : candidates.isPending ? (
               <Text
                 style={{ color: colors.mutedForeground, textAlign: "right" }}
               >
                 جارٍ تحميل المنشورات...
               </Text>
-            ) : candidates.data?.length ? (
-              candidates.data.slice(0, 20).map((post) => (
+            ) : candidates.data?.pages.some((page) => page.candidates.length) ? (
+              <>
+              {candidates.data.pages.flatMap((page) => page.candidates).map((post) => (
                 <View
                   key={post.id}
                   style={[
@@ -3006,12 +3028,15 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
                     onPress={() => importPost.mutate(post.id)}
                   />
                 </View>
-              ))
+              ))}
+              {candidates.isFetchNextPageError ? <Text accessibilityRole="alert" style={{ color: colors.destructive }}>تعذر تحميل الصفحة التالية. حاول مرة أخرى.</Text> : null}
+              {candidates.hasNextPage ? <ActionButton label={candidates.isFetchingNextPage ? "جارٍ تحميل المزيد…" : candidates.isFetchNextPageError ? "إعادة تحميل الصفحة التالية" : "تحميل المزيد من المنشورات"} icon="refresh-cw" secondary disabled={candidates.isFetchingNextPage} onPress={() => void candidates.fetchNextPage()} /> : null}
+              </>
             ) : (
               <Text
                 style={{ color: colors.mutedForeground, textAlign: "right" }}
               >
-                لا توجد منشورات منشورة غير مرتبطة بمنتج.
+                {deferredCandidateSearch ? "لا توجد منشورات مطابقة للبحث." : "لا توجد منشورات منشورة غير مرتبطة بمنتج."}
               </Text>
             )}
                 </View>

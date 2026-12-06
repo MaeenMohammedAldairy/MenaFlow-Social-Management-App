@@ -90,8 +90,27 @@ test("two workers read a bundle once and a failed rerun preserves the previous s
     mocks.push(mock.module("./product-intake-service.ts", { namedExports: { recordExtractionEvent: async () => {} } }));
     mocks.push(mock.module("./product-vision-extraction.ts", { namedExports: { visionProductExtractionEnabled: () => false, extractProductCandidatesFromImages: async () => null, prepareVisionImage: async () => null, readStoredVisionMedia: async () => null, selectVisionMedia: () => [] } }));
     mocks.push(mock.module("./logger.ts", { namedExports: { logger: { info() {}, warn() {}, error() {}, debug() {} } } }));
-    const { processProductExtractionJob, queueUnprocessedWhatsAppProductMessages, requeueWhatsAppProductBundle } = await import("./whatsapp-product-extraction.ts");
+    const { processProductExtractionJob, queueUnprocessedWhatsAppProductMessages, requeueWhatsAppProductBundle, relinkCompletedExtractionMedia } = await import("./whatsapp-product-extraction.ts");
     const { reopenWhatsAppProductExtractionGroup } = await import("./whatsapp-product-group-reopen.ts");
+    // A late-media sweep cannot undo a reviewed empty or partial selection,
+    // including legacy approvals without any selection metadata.
+    await pool.query(`
+      INSERT INTO mena_products (id, workspace_id, media_urls) VALUES
+        ('reviewed-empty','ws','[]'), ('reviewed-partial','ws','["chosen"]');
+      INSERT INTO mena_product_extraction_suggestions (id, workspace_id, status, product_id, extracted_data) VALUES
+        ('reviewed-a','ws','draft_created','reviewed-empty','{}'),
+        ('reviewed-b','ws','draft_created','reviewed-partial','{"createdProductIds":["reviewed-partial","other-size"]}');
+      INSERT INTO mena_product_extraction_sources (workspace_id, suggestion_id, message_id) VALUES
+        ('ws','reviewed-a','name'), ('ws','reviewed-b','name');
+      INSERT INTO mena_whatsapp_message_media (id, workspace_id, message_id, group_id, group_jid, download_status, media_index, created_at)
+        VALUES ('late-photo','ws','name','g','g@g.us','stored',0,now());
+    `);
+    assert.equal(await relinkCompletedExtractionMedia(), 0);
+    assert.deepEqual((await pool.query("SELECT media_urls FROM mena_products ORDER BY id")).rows.map((row) => row.media_urls), [[], ["chosen"]]);
+    await pool.query(`DELETE FROM mena_product_extraction_sources WHERE suggestion_id IN ('reviewed-a','reviewed-b');
+      DELETE FROM mena_product_extraction_suggestions WHERE id IN ('reviewed-a','reviewed-b');
+      DELETE FROM mena_products WHERE id IN ('reviewed-empty','reviewed-partial');
+      DELETE FROM mena_whatsapp_message_media WHERE id='late-photo';`);
     const getJob = async (id) => (await orm.select().from(schema.whatsappProductExtractionJobs).where((await import("drizzle-orm")).eq(schema.whatsappProductExtractionJobs.id, id)))[0];
     const first = processProductExtractionJob(await getJob("ja"));
     await Promise.race([started, first.then(() => { throw new Error("first worker exited before AI"); })]);
@@ -301,6 +320,18 @@ test("two workers read a bundle once and a failed rerun preserves the previous s
     await processProductExtractionJob(await getJob('race-carrier-job'));
     const raceSuggestion = (await pool.query("SELECT extracted_data FROM mena_product_extraction_suggestions WHERE extracted_data->'analyzed_message_ids' ? 'race-carrier'")).rows[0];
     assert.deepEqual([...raceSuggestion.extracted_data.analyzed_message_ids].sort(), ['race-name', 'race-carrier', 'race-reply'].sort());
+
+    // A late or replaced media row invalidates the stored snapshot on the next
+    // queued request, even when the job's idempotency key was reused.
+    await pool.query(`INSERT INTO mena_whatsapp_message_media
+      (id, workspace_id, message_id, media_index, media_type, mime_type, download_status, sha256, size_bytes, storage_provider, storage_key, storage_path, created_at, updated_at)
+      VALUES ('race-photo','ws','race-carrier',0,'image','image/jpeg','stored','sha-a',100,'local','key','/path',now(),now());
+      UPDATE mena_whatsapp_product_extraction_jobs SET status='processing', stage='received', claim_token='race-media', idempotency_key='race-idempotency' WHERE id='race-carrier-job';`);
+    const beforeMedia = calls;
+    await processProductExtractionJob(await getJob('race-carrier-job'));
+    assert.equal(calls, beforeMedia + 1);
+    const afterMedia = (await pool.query("SELECT extracted_data FROM mena_product_extraction_suggestions WHERE extracted_data->'analyzed_message_ids' ? 'race-carrier' ORDER BY version DESC LIMIT 1")).rows[0];
+    assert.notEqual(afterMedia.extracted_data.analyzed_media_fingerprint, raceSuggestion.extracted_data.analyzed_media_fingerprint);
 
     // A completed download only wakes the media gate, not a separate unresolved
     // association/history gate, for both the downloading message and siblings.

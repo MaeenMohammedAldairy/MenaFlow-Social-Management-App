@@ -153,7 +153,7 @@ export async function invalidateWhatsAppWorkflowCaches(
     keys.push(["/api/social/whatsapp/senders"]);
   }
   if (options?.includeProducts !== false) {
-    keys.push(["whatsapp-product-extractions"], ["product-catalog"]);
+    keys.push(["whatsapp-product-extractions"], ["product-catalog"], ["product-review-badge"]);
   }
   await Promise.all(keys.map((queryKey) => queryClient.invalidateQueries({ queryKey })));
 }

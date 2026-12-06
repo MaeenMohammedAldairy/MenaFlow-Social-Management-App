@@ -278,5 +278,6 @@ test("invalidateWhatsAppWorkflowCaches invalidates messages, link-reviews, sync-
     ["/api/social/whatsapp/senders"],
     ["whatsapp-product-extractions"],
     ["product-catalog"],
+    ["product-review-badge"],
   ]);
 });

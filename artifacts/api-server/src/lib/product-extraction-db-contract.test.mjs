@@ -37,9 +37,7 @@ function checkBlock(pattern) {
 }
 
 test("the migration allows every suggestion status the app can write", () => {
-  // `dismissed` is never listed by the queue but is written by the dismiss
-  // endpoint, so it belongs in the set the database has to accept.
-  const writable = [...PRODUCT_EXTRACTION_LIST_STATUSES, "dismissed"].sort();
+  const writable = [...PRODUCT_EXTRACTION_LIST_STATUSES].sort();
   const allowed = [...quotedValues(
     checkBlock(/mena_product_extraction_status_check\s*\n?\s*CHECK \(status IN \(([\s\S]*?)\)\);/),
   )].sort();

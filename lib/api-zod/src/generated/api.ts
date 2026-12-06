@@ -613,7 +613,7 @@ export const DeleteWhatsAppConnectionResponse = zod.object({
 
 
 /**
- * Returns one page of the review queue together with the extraction job counters and the queue's own totals, so a client can explain why nothing new appeared (a pending download, an association decision the merchant owes, or a failure) and can badge the number of suggestions that actually hold a product instead of counting every message the importer saw. Dismissed suggestions are never returned and cannot be asked for.
+ * Returns one page of the review queue together with the extraction job counters and the queue's own totals, so a client can explain why nothing new appeared (a pending download, an association decision the merchant owes, or a failure) and can badge the number of suggestions that actually hold a product instead of counting every message the importer saw. Dismissed suggestions are hidden by default and can be explicitly requested for recovery.
  * @summary List product suggestions extracted from WhatsApp messages
  */
 export const getWhatsAppProductExtractionsQuerySourceMessageIdMin = 1;
@@ -631,7 +631,7 @@ export const getWhatsAppProductExtractionsQueryOffsetMax = 10000;
 export const GetWhatsAppProductExtractionsQueryParams = zod.object({
   "sourceMessageId": zod.string().min(getWhatsAppProductExtractionsQuerySourceMessageIdMin).optional().describe('Restrict suggestions to a source message or its current confirmed group and include its job status.'),
   "classification": zod.enum(['product', 'not_product']).optional().describe('Restrict the page to one classification. Omit it for both. A `not_product` suggestion is a message that turned out to be a post candidate, a greeting or an order: it explains where a message went but it is not review work.'),
-  "status": zod.array(zod.enum(['review', 'draft_created', 'possible_duplicate', 'update_proposed', 'accepted_update', 'rejected_update', 'superseded'])).optional().describe('Restrict the page to these statuses. Repeat the parameter or pass a comma separated list. Omit it for every status. `dismissed` is not selectable: a dismissed suggestion is not review work, and the list never returns one.'),
+  "status": zod.array(zod.enum(['review', 'draft_created', 'possible_duplicate', 'update_proposed', 'accepted_update', 'rejected_update', 'superseded', 'dismissed'])).optional().describe('Restrict the page to these statuses. Repeat the parameter or pass a comma separated list. Omit it for non-dismissed statuses. Request `dismissed` explicitly to recover dismissed suggestions.'),
   "senderRole": zod.enum(['merchant', 'customer', 'unknown']).optional().describe('Restrict the page to who wrote the message. Useful for a merchant who only wants to review prices he himself quoted. Omit it for every role.'),
   "limit": zod.coerce.number().int().min(getWhatsAppProductExtractionsQueryLimitMin).max(getWhatsAppProductExtractionsQueryLimitMax).default(getWhatsAppProductExtractionsQueryLimitDefault).describe('Page size, clamped to 1-50. Out of range values are clamped, not rejected.'),
   "offset": zod.coerce.number().int().min(getWhatsAppProductExtractionsQueryOffsetMin).max(getWhatsAppProductExtractionsQueryOffsetMax).default(getWhatsAppProductExtractionsQueryOffsetDefault).describe('Rows to skip, clamped to 0-10000.')
@@ -713,13 +713,14 @@ export const GetWhatsAppProductExtractionsResponse = zod.object({
 })).optional(),
   "currencyDerivedFromCountry": zod.boolean().optional(),
   "priceLabel": zod.string().nullish().describe('The extracted price as a merchant reads it, e.g. `9,000 ريال يمني`, written by the server. Null when there is no price; a price without a currency is still shown as a number.'),
+  "vision_media_ids": zod.array(zod.string()).optional().describe('Source media the model attributed to this candidate, not independent verification.'),
   "vision_images": zod.object({
   "sent": zod.number().int().optional(),
   "stored": zod.number().int().optional(),
   "used": zod.number().int().optional(),
   "folded": zod.number().int().optional(),
   "pending": zod.number().int().optional()
-}).optional().describe('What happened to the group\'s photos, as counts: `sent` arrived with the messages, `stored` reached storage, `used` were read by the model, `folded` were represented by a sampled sibling, `pending` are still downloading.'),
+}).optional().describe('What happened to the group\'s photos, as counts: `sent` arrived with the messages, `stored` reached storage, `used` were read by the model, `folded` were attached by inference and not read, `pending` are still downloading.'),
   "createdProductIds": zod.array(zod.string().uuid()).optional().describe('Every product created from this suggestion, in creation order. `productId` is the first of them; one size is one product.')
 }).passthrough().describe('The extracted values, plus the extraction\'s own bookkeeping written in snake_case alongside them. Those extras are not a stable API — read the camelCase fields, and treat the rest as diagnostic.'),
   "evidence": zod.record(zod.string(), zod.string().nullable()),
@@ -728,7 +729,7 @@ export const GetWhatsAppProductExtractionsResponse = zod.object({
   "missingFields": zod.array(zod.enum(['name', 'description', 'price', 'currency', 'availability', 'media']).describe('A product field the merchant may still need to fill. `price`, `currency`, `availability`, `media` and `name` block publication; `description` is advisory.')).optional(),
   "missingFieldMessages": zod.array(zod.string()).optional(),
   "reviewReasons": zod.array(zod.object({
-  "code": zod.enum(['possible_duplicate', 'missing_name', 'missing_price', 'price_unquoted', 'price_ambiguous', 'choose_variant', 'missing_currency', 'currency_from_country', 'missing_availability', 'media_unreadable', 'media_partial', 'media_pending', 'media_lost', 'missing_description', 'customer_sender', 'generated_sku']),
+  "code": zod.enum(['possible_duplicate', 'missing_name', 'missing_price', 'price_unquoted', 'price_ambiguous', 'choose_variant', 'variant_unverified', 'missing_currency', 'currency_from_country', 'missing_availability', 'vision_unverified', 'media_unreadable', 'media_partial', 'media_pending', 'media_lost', 'missing_description', 'customer_sender', 'generated_sku']),
   "message": zod.string().describe('The sentence to show, written by the server.'),
   "field": zod.string().nullable().describe('Which answer the reason asks for, or null when there is nothing to fill.'),
   "blocking": zod.boolean().describe('True while a draft cannot be created with one tap until this is answered.')
@@ -2087,10 +2088,28 @@ export const CreateCatalogProductResponse = zod.object({
 
 
 /**
- * The picker behind "import a post". A candidate is a post that actually went live on Facebook or Instagram and is not linked to any product, so the merchant can turn an existing listing into a catalog entry instead of retyping it. Newest first, at most 50. Posts with neither a title nor a body are dropped: there is nothing in them to extract.
+ * The picker behind "import a post". A candidate is a post that actually went live on Facebook or Instagram and is not linked to any product, so the merchant can turn an existing listing into a catalog entry instead of retyping it. Newest first; posts with neither a title nor a body are excluded.
  * @summary Published posts that are not products yet
  */
+export const listProductCandidatesQueryLimitDefault = 50;
+export const listProductCandidatesQueryLimitMin = 1;
+export const listProductCandidatesQueryLimitMax = 50;
+
+export const listProductCandidatesQueryOffsetDefault = 0;
+export const listProductCandidatesQueryOffsetMin = 0;
+
+export const listProductCandidatesQueryQMax = 200;
+
+
+
+export const ListProductCandidatesQueryParams = zod.object({
+  "limit": zod.coerce.number().int().min(listProductCandidatesQueryLimitMin).max(listProductCandidatesQueryLimitMax).default(listProductCandidatesQueryLimitDefault),
+  "offset": zod.coerce.number().int().min(listProductCandidatesQueryOffsetMin).default(listProductCandidatesQueryOffsetDefault),
+  "q": zod.string().max(listProductCandidatesQueryQMax).optional().describe('Search title or body of an eligible post.')
+})
+
 export const ListProductCandidatesResponse = zod.object({
+  "nextOffset": zod.number().int().nullable(),
   "candidates": zod.array(zod.object({
   "id": zod.string(),
   "title": zod.string(),
@@ -2454,14 +2473,26 @@ export const ListProductChangesResponse = zod.object({
 
 
 /**
- * Each proposal is a diff against a product that already exists, with the message evidence behind it, so the merchant can accept or reject a price change without retyping it. Newest first, at most 100.
+ * Each proposal is a diff against a product that already exists, with the message evidence behind it, so the merchant can accept or reject a price change without retyping it. Newest first, paginated.
  * @summary Updates the extraction queue proposed for existing products
  */
+export const listProductChangeProposalsQueryLimitDefault = 100;
+export const listProductChangeProposalsQueryLimitMin = 1;
+export const listProductChangeProposalsQueryLimitMax = 100;
+
+export const listProductChangeProposalsQueryOffsetDefault = 0;
+export const listProductChangeProposalsQueryOffsetMin = 0;
+
+
+
 export const ListProductChangeProposalsQueryParams = zod.object({
-  "status": zod.enum(['proposed', 'accepted', 'rejected', 'expired']).optional().describe('Omit it for every status. An unknown value is ignored rather than rejected.')
+  "status": zod.enum(['proposed', 'accepted', 'rejected', 'expired']).optional().describe('Omit it for every status. An unknown value is ignored rather than rejected.'),
+  "limit": zod.coerce.number().int().min(listProductChangeProposalsQueryLimitMin).max(listProductChangeProposalsQueryLimitMax).default(listProductChangeProposalsQueryLimitDefault),
+  "offset": zod.coerce.number().int().min(listProductChangeProposalsQueryOffsetMin).default(listProductChangeProposalsQueryOffsetDefault)
 })
 
 export const ListProductChangeProposalsResponse = zod.object({
+  "nextOffset": zod.number().int().nullable(),
   "proposals": zod.array(zod.object({
   "id": zod.string(),
   "productId": zod.string(),

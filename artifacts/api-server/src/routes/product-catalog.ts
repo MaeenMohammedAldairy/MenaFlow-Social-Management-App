@@ -175,6 +175,18 @@ router.get(
   async (req, res) => {
     if (!requireOwnerId(req, res)) return;
     const workspaceId = requestWorkspaceId(req);
+    const offset = Number(req.query.offset ?? 0);
+    const limit = Number(req.query.limit ?? 50);
+    const query = typeof req.query.q === "string" ? req.query.q.trim() : "";
+    if ((req.query.q !== undefined && typeof req.query.q !== "string") || query.length > 200) {
+      res.status(400).json({ error: "عبارة البحث غير صالحة." });
+      return;
+    }
+    const pattern = `%${query.replace(/[\\%_]/g, "\\$&")}%`;
+    if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isInteger(limit) || limit < 1 || limit > 50) {
+      res.status(400).json({ error: "معلمات الصفحة غير صالحة." });
+      return;
+    }
     const candidates = await db
       .select({
         id: posts.id,
@@ -200,15 +212,18 @@ router.get(
             sql`${posts.publishResults}->'instagram'->>'status' = 'published'`,
           ),
           isNull(productPosts.productId),
+          ...(query ? [or(ilike(posts.title, pattern), ilike(posts.body, pattern))] : []),
+          sql`(length(btrim(coalesce(${posts.title}, ''))) > 0 or length(btrim(coalesce(${posts.body}, ''))) > 0)`,
         ),
       )
-      .orderBy(desc(posts.updatedAt))
-      .limit(50);
+      .orderBy(desc(posts.updatedAt), desc(posts.id))
+      .limit(limit + 1)
+      .offset(offset);
     const requestOrigin = mediaRequestOrigin(req);
     res.json({
+      nextOffset: candidates.length > limit ? offset + limit : null,
       candidates: await Promise.all(
-        candidates
-          .filter((post) => post.title.trim() || post.body.trim())
+        candidates.slice(0, limit)
           .map(async (post) => {
             const postMediaUrls = mediaUrls(post.mediaUrls);
             return {

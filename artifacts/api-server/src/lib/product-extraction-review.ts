@@ -40,9 +40,11 @@ export type ProductReviewReasonCode =
   | "price_unquoted"
   | "price_ambiguous"
   | "choose_variant"
+  | "variant_unverified"
   | "missing_currency"
   | "currency_from_country"
   | "missing_availability"
+  | "vision_unverified"
   | "media_unreadable"
   | "media_partial"
   | "media_pending"
@@ -73,6 +75,7 @@ export type ProductReviewInput = {
     priceStatus?: string | null;
     priceOptions?: unknown;
     variants?: unknown;
+    unverifiedVariants?: boolean;
     currencyDerivedFromCountry?: boolean | null;
     generated_sku?: boolean | null;
   };
@@ -82,6 +85,8 @@ export type ProductReviewInput = {
   sourceMediaPreviewsComplete?: boolean | null;
   /** How many source media rows can be attached to the product. */
   sourceMediaCount?: number;
+  /** Image text is model-transcribed, not independently verified. */
+  visionUsed?: boolean;
 };
 
 function reason(
@@ -140,6 +145,10 @@ export function productReviewReasons(
     );
   }
 
+  if (data.unverifiedVariants) {
+    reasons.push(reason("variant_unverified", "تعذّر إثبات سعر بعض الأحجام من الاقتباس — راجع المصدر وعدّل السعر في المحرر.", "price", true));
+  }
+
   if (variants > 1) {
     // Sizes with their own prices: there is no single price to approve, and the
     // product is not one product.
@@ -191,6 +200,10 @@ export function productReviewReasons(
     reasons.push(
       reason("missing_availability", "حدّد حالة التوفر.", "availability", true),
     );
+  }
+
+  if (input.visionUsed) {
+    reasons.push(reason("vision_unverified", "نص الصور قراءة آلية غير مؤكدة — افتح المحرر وراجع الصور والبيانات قبل الحفظ.", "source", true));
   }
 
   if (input.sourceMediaPreviewsComplete !== true) {

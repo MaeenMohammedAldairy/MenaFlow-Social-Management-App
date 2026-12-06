@@ -29,16 +29,12 @@ export const catalogTabDefinitions: Array<{
   { id: "archived", label: "الأرشيف" },
 ];
 
-export const primaryCatalogTabs: Array<{ id: CatalogTabId; label: string }> = [
-  { id: "all", label: "الكتالوج" },
-  { id: "extractions", label: "المراجعة" },
-];
-
 export type ExtractionFilterId =
   | "pending"
   | "processed"
   | "updates"
-  | "not_product";
+  | "not_product"
+  | "dismissed";
 
 export const extractionFilterDefinitions: Array<{
   id: ExtractionFilterId;
@@ -96,6 +92,13 @@ export const extractionFilterDefinitions: Array<{
       counts.superseded,
     emptyMessage:
       "لا توجد تحديثات مقترحة. ستظهر هنا عند وصول معلومات جديدة لمنتج موجود.",
+  },
+  {
+    id: "dismissed",
+    label: "المستبعدة",
+    query: { statuses: ["dismissed"] },
+    count: () => 0,
+    emptyMessage: "لا توجد اقتراحات مستبعدة.",
   },
   {
     id: "not_product",
@@ -173,12 +176,10 @@ function TabStrip<T extends string>({
   items,
   activeId,
   onSelect,
-  fillRow = false,
 }: {
   items: ReadonlyArray<TabStripItem<T>>;
   activeId: T;
   onSelect: (id: T) => void;
-  fillRow?: boolean;
 }) {
   const colors = useColors();
   const buttons = items.map((item) => {
@@ -191,7 +192,6 @@ function TabStrip<T extends string>({
         onPress={() => onSelect(item.id)}
         style={({ pressed }) => [
           styles.catalogTab,
-          fillRow && styles.primaryCatalogTab,
           {
             backgroundColor: selected ? colors.card : "transparent",
             borderColor: selected ? colors.border : "transparent",
@@ -240,18 +240,14 @@ function TabStrip<T extends string>({
     <View
       style={[styles.catalogTabsFrame, { backgroundColor: colors.secondary }]}
     >
-      {fillRow ? (
-        <View style={styles.catalogTabsContent}>{buttons}</View>
-      ) : (
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          style={styles.catalogTabsScroll}
-          contentContainerStyle={styles.catalogTabsContent}
-        >
-          {buttons}
-        </ScrollView>
-      )}
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        style={styles.catalogTabsScroll}
+        contentContainerStyle={styles.catalogTabsContent}
+      >
+        {buttons}
+      </ScrollView>
     </View>
   );
 }
@@ -260,20 +256,15 @@ export function CatalogTabs({
   activeTab,
   counts,
   onSelect,
-  primary = false,
 }: {
   activeTab: CatalogTabId;
   counts: Record<CatalogTabId, number | null>;
   onSelect: (tab: CatalogTabId) => void;
-  primary?: boolean;
 }) {
-  const tabs = primary ? primaryCatalogTabs : catalogTabDefinitions;
-  const items: TabStripItem<CatalogTabId>[] = tabs.map((tab) => {
+  const items: TabStripItem<CatalogTabId>[] = catalogTabDefinitions.map((tab) => {
     const selected = activeTab === tab.id;
     const count = counts[tab.id];
-    const showCount = primary
-      ? tab.id === "extractions" && count !== null && count > 0
-      : selected || (count !== null && count > 0);
+    const showCount = selected || (count !== null && count > 0);
     return {
       id: tab.id,
       label: tab.label,
@@ -289,7 +280,6 @@ export function CatalogTabs({
       items={items}
       activeId={activeTab}
       onSelect={onSelect}
-      fillRow={primary}
     />
   );
 }
@@ -298,18 +288,20 @@ export function ExtractionFilterTabs({
   activeFilter,
   counts,
   loading,
+  unavailable,
   onSelect,
 }: {
   activeFilter: ExtractionFilterId;
   counts: ProductExtractionSuggestionCounts;
   loading: boolean;
+  unavailable: boolean;
   onSelect: (filter: ExtractionFilterId) => void;
 }) {
   const items: TabStripItem<ExtractionFilterId>[] =
     extractionFilterDefinitions.map((filter) => {
       const selected = activeFilter === filter.id;
       const count = filter.count(counts);
-      const showCount = selected || (!loading && count > 0);
+      const showCount = !unavailable && filter.id !== "dismissed" && (selected || (!loading && count > 0));
       return {
         id: filter.id,
         label: filter.label,
@@ -344,7 +336,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     flexShrink: 0,
   },
-  primaryCatalogTab: { flex: 1, justifyContent: "center" },
   catalogTabCount: {
     minWidth: 22,
     height: 22,

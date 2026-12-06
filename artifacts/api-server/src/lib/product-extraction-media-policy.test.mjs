@@ -194,11 +194,11 @@ test("the media state says what the photos did", () => {
   );
 });
 
-test("intentionally folded stored album siblings count as included rather than partial", () => {
+test("folded album siblings remain unread and require review", () => {
   // 10 stored photos in a confirmed album: 6 sent to vision + 4 folded cleanly.
   assert.equal(
     decideWhatsAppExtractionMediaState({ sent: 10, stored: 10, used: 6, folded: 4 }),
-    "included",
+    "partial",
   );
   // If 1 download actually failed, folding the remaining stored ones still stays partial.
   assert.equal(

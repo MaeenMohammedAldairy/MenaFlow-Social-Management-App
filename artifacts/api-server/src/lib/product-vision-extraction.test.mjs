@@ -141,10 +141,11 @@ const groupSource = (overrides = {}) => ({
 
 let visionAnswer = "";
 visionAnswer = JSON.stringify({
-  visibleText: "زيت أفغاني 100 مل السعر 45 ريال",
+  visibleTextByImage: [{ image: 1, text: "زيت أفغاني 100 مل السعر 45 ريال" }],
   products: [
     {
       sourceMessageIds: ["1"],
+      imageIndexes: [1],
       data: {
         name: "زيت أفغاني",
         sku: null,
@@ -195,7 +196,9 @@ test("the group's photos ride in the same request as its text", async () => {
     2,
     "both photos ride in the same gemini turn",
   );
-  assert.match(geminiBody.systemInstruction.parts[0].text, /visibleText/);
+  assert.match(geminiBody.systemInstruction.parts[0].text, /visibleTextByImage/);
+  assert.ok(options.geminiResponseFormat.text.schema.properties.visibleTextByImage);
+  assert.equal(options.geminiResponseFormat.text.schema.properties.visibleText, undefined);
   const openAiUser = openAiBody.messages.at(-1).content;
   const openAiText = openAiUser
     .map((part) => (typeof part === "string" ? part : part.text ?? ""))
@@ -239,13 +242,15 @@ test("the group's photos ride in the same request as its text", async () => {
   assert.doesNotMatch(serialized, /"groupId":"bundle/, "group keys are not sent");
   assert.equal(result.model, "vision-test-model");
   assert.equal(result.promptVersion, PRODUCT_EXTRACTION_PROMPT_VERSION);
-  assert.equal(JSON.parse(result.rawResponse).visibleText.includes("زيت أفغاني"), true);
+  assert.equal(JSON.parse(result.rawResponse).visibleTextByImage[0].text.includes("زيت أفغاني"), true);
 });
 
 test("each attached image is mapped in order to a local source id for both providers", async () => {
   const previous = visionAnswer;
   const answer = JSON.parse(previous);
   answer.nonProductMessageIds = ["2"];
+  answer.products[0].imageIndexes = [2];
+  answer.visibleTextByImage[0].image = 2;
   visionAnswer = JSON.stringify(answer);
   sent.length = 0;
   try {

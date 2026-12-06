@@ -2433,6 +2433,8 @@ export interface ProductCandidate {
 }
 
 export interface ProductCandidateListResponse {
+  /** @nullable */
+  nextOffset: number | null;
   candidates: ProductCandidate[];
 }
 
@@ -2626,9 +2628,11 @@ export const ProductReviewReasonCode = {
   price_unquoted: 'price_unquoted',
   price_ambiguous: 'price_ambiguous',
   choose_variant: 'choose_variant',
+  variant_unverified: 'variant_unverified',
   missing_currency: 'missing_currency',
   currency_from_country: 'currency_from_country',
   missing_availability: 'missing_availability',
+  vision_unverified: 'vision_unverified',
   media_unreadable: 'media_unreadable',
   media_partial: 'media_partial',
   media_pending: 'media_pending',
@@ -2819,6 +2823,8 @@ export interface ProductChangeProposal {
 }
 
 export interface ProductChangeProposalListResponse {
+  /** @nullable */
+  nextOffset: number | null;
   proposals: ProductChangeProposal[];
 }
 
@@ -3032,7 +3038,7 @@ export type ProductExtractionSuggestionExtractedDataEvidenceSpans = {[key: strin
 }};
 
 /**
- * What happened to the group's photos, as counts: `sent` arrived with the messages, `stored` reached storage, `used` were read by the model, `folded` were represented by a sampled sibling, `pending` are still downloading.
+ * What happened to the group's photos, as counts: `sent` arrived with the messages, `stored` reached storage, `used` were read by the model, `folded` were attached by inference and not read, `pending` are still downloading.
  */
 export type ProductExtractionSuggestionExtractedDataVisionImages = {
   sent?: number;
@@ -3099,7 +3105,9 @@ export type ProductExtractionSuggestionExtractedData = {
      * @nullable
      */
   priceLabel?: string | null;
-  /** What happened to the group's photos, as counts: `sent` arrived with the messages, `stored` reached storage, `used` were read by the model, `folded` were represented by a sampled sibling, `pending` are still downloading. */
+  /** Source media the model attributed to this candidate, not independent verification. */
+  vision_media_ids?: string[];
+  /** What happened to the group's photos, as counts: `sent` arrived with the messages, `stored` reached storage, `used` were read by the model, `folded` were attached by inference and not read, `pending` are still downloading. */
   vision_images?: ProductExtractionSuggestionExtractedDataVisionImages;
   /** Every product created from this suggestion, in creation order. `productId` is the first of them; one size is one product. */
   createdProductIds?: string[];
@@ -4014,7 +4022,7 @@ export type GetWhatsAppProductExtractionsParams = {
   sourceMessageId?: string;
   /** Restrict the page to one classification. Omit it for both. A `not_product` suggestion is a message that turned out to be a post candidate, a greeting or an order: it explains where a message went but it is not review work. */
   classification?: GetWhatsAppProductExtractionsClassification;
-  /** Restrict the page to these statuses. Repeat the parameter or pass a comma separated list. Omit it for every status. `dismissed` is not selectable: a dismissed suggestion is not review work, and the list never returns one. */
+  /** Restrict the page to these statuses. Repeat the parameter or pass a comma separated list. Omit it for non-dismissed statuses. Request `dismissed` explicitly to recover dismissed suggestions. */
   status?: GetWhatsAppProductExtractionsStatusItem[];
   /** Restrict the page to who wrote the message. Useful for a merchant who only wants to review prices he himself quoted. Omit it for every role. */
   senderRole?: GetWhatsAppProductExtractionsSenderRole;
@@ -4051,6 +4059,7 @@ export const GetWhatsAppProductExtractionsStatusItem = {
   accepted_update: 'accepted_update',
   rejected_update: 'rejected_update',
   superseded: 'superseded',
+  dismissed: 'dismissed',
 } as const;
 
 export type GetWhatsAppProductExtractionsSenderRole = typeof GetWhatsAppProductExtractionsSenderRole[keyof typeof GetWhatsAppProductExtractionsSenderRole];
@@ -4130,6 +4139,21 @@ export type ListCatalogProductsParams = {
   includeArchived?: boolean;
 };
 
+export type ListProductCandidatesParams = {
+  /**
+   * @minimum 1
+   * @maximum 50
+   */
+  limit?: number;
+  /** @minimum 0 */
+  offset?: number;
+  /**
+   * Search title or body of an eligible post.
+   * @maxLength 200
+   */
+  q?: string;
+};
+
 export type UploadProductMediaParams = {
   /**
    * Required when the body is sent as `application/octet-stream`; otherwise it overrides the content type. One of `image/jpeg`, `image/png`, `image/webp`, `image/heic`, `image/heif`, `video/mp4`, `video/quicktime`.
@@ -4157,6 +4181,13 @@ export const GetProductPublicMediaVariant = {
 export type ListProductChangeProposalsParams = {
   /** Omit it for every status. An unknown value is ignored rather than rejected. */
   status?: ListProductChangeProposalsStatus;
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  limit?: number;
+  /** @minimum 0 */
+  offset?: number;
 };
 
 export type ListProductChangeProposalsStatus = typeof ListProductChangeProposalsStatus[keyof typeof ListProductChangeProposalsStatus];

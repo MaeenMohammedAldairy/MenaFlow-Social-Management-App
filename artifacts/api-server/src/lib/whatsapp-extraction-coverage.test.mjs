@@ -80,3 +80,13 @@ test("a stored content fingerprint decides coverage, and a legacy row invalidate
   assert.deepEqual(contentFingerprintState({ extractedData: { ...matching, analyzed_content_fingerprints: { b: current.b } } }, current),
     { legacy: false, changed: ["a"] });
 });
+
+test("media snapshot detects content metadata and vision configuration changes", async () => {
+  const { mediaSnapshotFingerprint, mediaSnapshotChanged } = await import("./whatsapp-extraction-coverage.ts");
+  const photo = { id: "p", messageId: "m", mediaIndex: 0, mediaType: "image", mimeType: "image/jpeg", downloadStatus: "stored", sha256: "hash1", sizeBytes: 100, storageProvider: "local", storageKey: "key", storagePath: "/path" };
+  const first = mediaSnapshotFingerprint([photo], true);
+  assert.equal(mediaSnapshotChanged({ analyzed_media_fingerprint: first }, first), false);
+  assert.equal(mediaSnapshotChanged({ analyzed_media_fingerprint: first }, mediaSnapshotFingerprint([{ ...photo, sha256: "hash2" }], true)), true);
+  assert.equal(mediaSnapshotChanged({ analyzed_media_fingerprint: first }, mediaSnapshotFingerprint([photo], false)), true);
+  assert.equal(mediaSnapshotChanged({}, first), false, "legacy snapshots must be reanalyzed explicitly");
+});

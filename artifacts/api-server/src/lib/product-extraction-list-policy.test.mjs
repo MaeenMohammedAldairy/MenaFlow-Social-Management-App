@@ -52,10 +52,7 @@ test("case is not part of the contract", () => {
     parseProductExtractionListQuery({ status: "REVIEW,Draft_Created" }).statuses,
     ["review", "draft_created"],
   );
-  assert.deepEqual(parseProductExtractionListQuery({ status: "DISMISSED" }), {
-    ok: false,
-    error: "حالة الاقتراح غير صالحة.",
-  });
+  assert.deepEqual(parseProductExtractionListQuery({ status: "DISMISSED" }).statuses, ["dismissed"]);
 });
 
 test("status is repeatable and comma separated, deduplicated, order preserved", () => {
@@ -97,15 +94,9 @@ test("every product-update outcome can be filtered and counted", () => {
   assert.equal(counts.superseded, 1);
 });
 
-test("dismissed is not a filter: those suggestions stay hidden", () => {
-  assert.deepEqual(parseProductExtractionListQuery({ status: "dismissed" }), {
-    ok: false,
-    error: "حالة الاقتراح غير صالحة.",
-  });
-  assert.deepEqual(
-    parseProductExtractionListQuery({ status: "review,dismissed" }),
-    { ok: false, error: "حالة الاقتراح غير صالحة." },
-  );
+test("dismissed can be explicitly requested for recovery", () => {
+  assert.deepEqual(parseProductExtractionListQuery({ status: "dismissed" }).statuses, ["dismissed"]);
+  assert.deepEqual(parseProductExtractionListQuery({ status: "review,dismissed" }).statuses, ["review", "dismissed"]);
 });
 
 test("an unknown status is rejected rather than silently ignored", () => {
@@ -234,6 +225,6 @@ test("a superseded version is history, not review work", () => {
   assert.deepEqual(
     PRODUCT_EXTRACTION_DEFAULT_HIDDEN_STATUSES,
     ["superseded"],
-    "dismissed is not here: it is excluded outright, never selectable",
+    "dismissed is controlled separately and excluded by default",
   );
 });

@@ -24,26 +24,44 @@ const op = {
   inArray: (field, values) => (row) => values.includes(field(row)),
   and: (...values) => (row) => values.filter(Boolean).every((item) => item(row)),
 };
-const sql = () => () => true;
+const sql = (_strings, ...values) => (row) => typeof values[0] === "function" ? values[0](row) : true;
 class Query {
   from(table) { this.table = table.table; return this; }
   where(predicate) { this.predicate = predicate; return this; }
   limit(value) { this.max = value; return this; }
+  offset(value) { this.start = value; return this; }
+  orderBy() { return this; }
   for() { return this; }
   innerJoin() { throw new Error("fixture does not use grouped historical joins"); }
   then(resolve, reject) {
     const rows = (fixture.rows[this.table] ?? []).filter(this.predicate ?? (() => true));
-    return Promise.resolve(rows.slice(0, this.max ?? rows.length)).then(resolve, reject);
+    const start = this.start ?? 0;
+    return Promise.resolve(rows.slice(start, start + (this.max ?? rows.length))).then(resolve, reject);
   }
 }
 const mockedDb = {
   select: () => new Query(),
-  transaction: async (callback) => callback(fixture.db),
-  insert: (table) => ({ values: (value) => ({ returning: async () => {
-    fixture.inserted.push({ table: table.table, value }); return [value];
-  } }) }),
-  update: (table) => ({ set: (value) => ({ where: async (predicate) => {
-    for (const row of fixture.rows[table.table] ?? []) if (predicate(row)) Object.assign(row, value);
+  transaction: async (callback) => {
+    const rows = structuredClone(fixture.rows);
+    const inserted = structuredClone(fixture.inserted);
+    try { return await callback(fixture.db); }
+    catch (error) { fixture.rows = rows; fixture.inserted = inserted; throw error; }
+  },
+  insert: (table) => ({ values: (value) => ({
+    returning: async () => { fixture.inserted.push({ table: table.table, value }); return [value]; },
+    then: (resolve, reject) => { fixture.inserted.push({ table: table.table, value }); return Promise.resolve().then(resolve, reject); },
+  }) }),
+  update: (table) => ({ set: (value) => ({ where: (predicate) => {
+    const updated = [];
+    for (const row of fixture.rows[table.table] ?? []) {
+      if (!predicate(row)) continue;
+      const patch = Object.fromEntries(Object.entries(value).map(([key, val]) => [key, typeof val === "function" ? val(row) : val]));
+      Object.assign(row, patch);
+      updated.push(row);
+    }
+    const result = Promise.resolve();
+    result.returning = async () => updated;
+    return result;
   } }) }),
 };
 const stubs = {
@@ -105,6 +123,93 @@ async function withRoutes(run, options = {}) {
   }
 }
 const post = (url, body, headers = {}) => fetch(url, { method: "POST", headers: { "content-type": "application/json", "x-workspace": "ws", "x-owner": "owner", "x-writer": "yes", ...headers }, body: JSON.stringify(body) });
+
+test("stale proposal acceptance rolls back without overwriting newer product values", async () => {
+  await withRoutes(async (url) => {
+    const proposal = { id: "proposal", workspaceId: "ws", status: "proposed", productId: "product", suggestionId: "suggestion", diff: { name: { before: "Original", after: "Suggested" } } };
+    fixture.rows.menaProductChangeProposals = [proposal];
+    fixture.rows.products = [{ id: "product", workspaceId: "ws", name: "Newer" }];
+    fixture.rows.productExtractionSuggestions = [{ id: "suggestion", workspaceId: "ws", status: "update_proposed" }];
+    const endpoint = `${url}/social/products/change-proposals/proposal/decide`;
+    const stale = await post(endpoint, { decision: "accepted" });
+    assert.equal(stale.status, 409);
+    assert.match((await stale.json()).error, /تغيّر المنتج/);
+    assert.equal(fixture.rows.products[0].name, "Newer");
+    assert.equal(fixture.rows.menaProductChangeProposals[0].status, "proposed");
+    assert.equal(fixture.rows.productExtractionSuggestions[0].status, "update_proposed");
+    assert.equal(fixture.inserted.length, 0);
+    const rejected = await post(endpoint, { decision: "rejected" });
+    assert.equal(rejected.status, 200);
+    assert.equal(fixture.rows.products[0].name, "Newer");
+    assert.equal(fixture.rows.menaProductChangeProposals[0].status, "rejected");
+  });
+});
+
+test("a current proposal applies and records its reviewed values", async () => {
+  await withRoutes(async (url) => {
+    fixture.rows.menaProductChangeProposals = [{ id: "proposal", workspaceId: "ws", status: "proposed", productId: "product", suggestionId: "suggestion", diff: { name: { before: "Original", after: "Suggested" } } }];
+    fixture.rows.products = [{ id: "product", workspaceId: "ws", name: "Original" }];
+    fixture.rows.productExtractionSuggestions = [{ id: "suggestion", workspaceId: "ws", status: "update_proposed" }];
+    const response = await post(`${url}/social/products/change-proposals/proposal/decide`, { decision: "accepted" });
+    assert.equal(response.status, 200);
+    assert.equal(fixture.rows.products[0].name, "Suggested");
+    assert.equal(fixture.rows.menaProductChangeProposals[0].status, "accepted");
+    const changes = fixture.inserted.find((entry) => entry.table === "menaProductChanges").value;
+    assert.equal(changes[0].beforeValue, "Original");
+    assert.equal(changes[0].afterValue, "Suggested");
+  });
+});
+
+test("proposal pages are workspace-scoped and status-filtered beyond the first page", async () => {
+  await withRoutes(async (url) => {
+    fixture.rows.menaProductChangeProposals = [
+      ...Array.from({ length: 55 }, (_, i) => ({ id: `p${i}`, workspaceId: "ws", status: "proposed", productId: "product", suggestionId: "suggestion", diff: {}, createdAt: new Date().toISOString(), decidedAt: null })),
+      { id: "accepted", workspaceId: "ws", status: "accepted", productId: "product", suggestionId: "suggestion", diff: {}, createdAt: new Date().toISOString(), decidedAt: null },
+      { id: "foreign", workspaceId: "other", status: "proposed", productId: "product", suggestionId: "suggestion", diff: {}, createdAt: new Date().toISOString(), decidedAt: null },
+    ];
+    fixture.rows.products = [{ id: "product", workspaceId: "ws", name: "P" }];
+    fixture.rows.productExtractionSuggestions = [{ id: "suggestion", workspaceId: "ws", evidence: {}, senderRole: "merchant" }];
+    const headers = { "x-workspace": "ws", "x-owner": "owner" };
+    const get = async (query) => { const response = await fetch(`${url}/social/products/change-proposals?${query}`, { headers }); assert.equal(response.status, 200); return response.json(); };
+    const first = await get("status=proposed&limit=50&offset=0");
+    assert.equal(first.proposals.length, 50);
+    assert.equal(first.nextOffset, 50);
+    const second = await get("status=proposed&limit=50&offset=50");
+    assert.equal(second.proposals.length, 5);
+    assert.equal(second.nextOffset, null);
+    assert.ok(second.proposals.every((proposal) => proposal.id !== "foreign"));
+    const accepted = await get("status=accepted&limit=50");
+    assert.deepEqual(accepted.proposals.map((proposal) => proposal.id), ["accepted"]);
+    const invalid = await fetch(`${url}/social/products/change-proposals?limit=101`, { headers });
+    assert.equal(invalid.status, 400);
+  });
+});
+
+test("dismiss and restore preserve duplicate status and workspace boundaries", async () => {
+  await withRoutes(async (url) => {
+    const row = { id: "dup", workspaceId: "ws", status: "possible_duplicate", classification: "product", groupKey: "g", version: 1, productId: null, dismissedFromStatus: null };
+    fixture.rows.productExtractionSuggestions = [row];
+    const endpoint = (action) => `${url}/social/products/whatsapp-extractions/dup/${action}`;
+    let result = await post(endpoint("dismiss"), {}, { "x-workspace": "other" });
+    assert.equal(result.status, 404);
+    result = await post(endpoint("dismiss"), {});
+    assert.equal(result.status, 200);
+    assert.equal(row.status, "dismissed");
+    assert.equal(row.dismissedFromStatus, "possible_duplicate");
+    result = await post(endpoint("restore"), {}, { "x-workspace": "other" });
+    assert.equal(result.status, 404);
+    result = await post(endpoint("restore"), {});
+    assert.equal(result.status, 200);
+    assert.equal(row.status, "possible_duplicate");
+    assert.equal(row.dismissedFromStatus, null);
+    result = await post(endpoint("dismiss"), {});
+    assert.equal(result.status, 200);
+    fixture.rows.productExtractionSuggestions.push({ id: "newer", workspaceId: "ws", groupKey: "g", version: 2 });
+    result = await post(endpoint("restore"), {});
+    assert.equal(result.status, 409);
+    assert.equal(row.status, "dismissed");
+  });
+});
 
 test("source-specific review rejects blank and repeated message IDs", async () => {
   await withRoutes(async (url) => {
@@ -344,6 +449,7 @@ test("approval HTTP with PostgreSQL uses scoped sources, stored uploads and pric
         ('s3','owner','ws','sk3','gk3','test-model','review','product','{"name":"Watch","price":"2500","currency":null}','merchant'),
         ('s4','owner','ws','sk4','gk4','test-model','review','product','{"name":"Watch","price":"10","currency":"YER"}','merchant'),
         ('s5','owner','ws','sk5','gk5','test-model','review','product','{"name":"Watch","price":"10","currency":"YER"}','merchant'),
+        ('s6','owner','ws','sk6','gk6','test-model','possible_duplicate','product','{"name":"Watch","price":"10","currency":"YER"}','merchant'),
         ('s1-other','other-owner','other','sk-other','gk-other','test-model','review','product','{"name":"Other","price":"10","currency":"YER"}','merchant');
       INSERT INTO mena_product_extraction_sources (workspace_id, suggestion_id, message_id) VALUES
       ('ws','s1','m1'),('ws','s2','m1'),('ws','s3','m1'),('ws','s4','m1'),('ws','s5','m1'),('other','s1-other','m2');`
@@ -359,6 +465,23 @@ test("approval HTTP with PostgreSQL uses scoped sources, stored uploads and pric
     const body = { name: "Watch", price: "15", currency: "YER", availability: "unknown", status: "draft", mediaUrls: [uploaded, "source-b"] };
     await withRoutes(async (url) => {
       const endpoint = (id) => `${url}/social/products/whatsapp-extractions/${id}/create-draft`;
+      await pool.query(`UPDATE mena_product_extraction_suggestions SET
+        extracted_data = '{"name":"Watch","price":"10","currency":"YER","priceStatus":"confirmed","availability":"in_stock","vision_images":{"sent":6,"stored":6,"used":4,"folded":2}}'::jsonb,
+        evidence = '{"availability":"غير متوفرة"}'::jsonb, media_state='included', prompt_version='v6'
+        WHERE id='s5';
+        INSERT INTO mena_whatsapp_product_extraction_jobs (id, owner_id, workspace_id, message_id, status, stage, attempts, reason_code, last_error)
+        VALUES ('metrics-job','owner','ws','m1','failed','extraction',5,'FAILED_MODEL_RESPONSE','PRODUCT_EXTRACTION_SHARED_SOURCE_NEEDS_EVIDENCE'),
+          ('metrics-other','other-owner','other','m2','failed','extraction',5,'FAILED_MODEL_RESPONSE','PRODUCT_EXTRACTION_SHARED_SOURCE_NEEDS_EVIDENCE');`);
+      const metrics = await fetch(`${url}/social/products/extraction-metrics`, { headers: { "x-workspace": "ws", "x-owner": "owner" } });
+      assert.equal(metrics.status, 200);
+      assert.equal((await metrics.json()).sharedSourceEvidenceFailures, 1);
+      const listing = await fetch(`${url}/social/products/whatsapp-extractions`, { headers: { "x-workspace": "ws", "x-owner": "owner" } });
+      assert.equal(listing.status, 200);
+      const review = (await listing.json()).suggestions.find((item) => item.id === 's5');
+      assert.equal(review.extractedData.availability, null);
+      assert.equal(review.mediaState, 'partial');
+      assert.ok(review.reviewReasons.some((reason) => reason.code === 'vision_unverified'));
+      assert.equal(review.canQuickApprove, false);
       let response = await post(endpoint("s1"), { product: { ...body, mediaUrls: ["foreign"] }, useProvidedMedia: true });
       assert.equal(response.status, 422);
       response = await post(endpoint("s1"), { product: { ...body, mediaUrls: ["pending"] }, useProvidedMedia: true });
@@ -389,6 +512,18 @@ test("approval HTTP with PostgreSQL uses scoped sources, stored uploads and pric
       const pairProducts = await Promise.all(pair.map(async (item) => (await item.json()).product));
       assert.equal(pairProducts[0].id, pairProducts[1].id);
       assert.equal((await pool.query("SELECT count(*)::int AS n FROM mena_products")).rows[0].n, 3);
+
+      // Dismissal and recovery preserve the duplicate safeguard and workspace scope.
+      response = await post(`${url}/social/products/whatsapp-extractions/s6/dismiss`, {}, { "x-workspace": "other" });
+      assert.equal(response.status, 404);
+      response = await post(`${url}/social/products/whatsapp-extractions/s6/dismiss`, {});
+      assert.equal(response.status, 200);
+      assert.deepEqual((await pool.query("SELECT status, dismissed_from_status FROM mena_product_extraction_suggestions WHERE id = 's6'")).rows[0], { status: "dismissed", dismissed_from_status: "possible_duplicate" });
+      response = await post(`${url}/social/products/whatsapp-extractions/s6/restore`, {});
+      assert.equal(response.status, 200);
+      assert.deepEqual((await pool.query("SELECT status, dismissed_from_status FROM mena_product_extraction_suggestions WHERE id = 's6'")).rows[0], { status: "possible_duplicate", dismissed_from_status: null });
+      response = await post(endpoint("s6"), { product: body, useProvidedMedia: true });
+      assert.notEqual(response.status, 201, "restored duplicate still requires an override reason");
 
       await pool.query(`CREATE FUNCTION fail_suggestion_update() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'simulated suggestion persistence failure'; END $$;
         CREATE TRIGGER fail_suggestion_update BEFORE UPDATE ON mena_product_extraction_suggestions FOR EACH ROW EXECUTE FUNCTION fail_suggestion_update()`);
@@ -452,5 +587,38 @@ test("multi-size draft creation validates the full requested media union and nev
     for (const product of body.products) {
       assert.deepEqual(product.mediaUrls, ["upload-1", "source-b"]);
     }
+  });
+});
+
+test("legacy contradictions and image readings require the editor; unsafe stored variant prices cannot be selected", async () => {
+  await withRoutes(async (url) => {
+    const endpoint = `${url}/social/products/whatsapp-extractions/s/create-draft`;
+    const base = { id: "s", workspaceId: "ws", status: "review", classification: "product", senderRole: "merchant", extractedData: { name: "حقيبة", price: "125", currency: "SAR", priceStatus: "confirmed", availability: "in_stock" }, evidence: { availability: "غير متوفرة" } };
+    fixture.rows.productExtractionSuggestions = [structuredClone(base)];
+    let response = await post(endpoint, {});
+    assert.equal(response.status, 422);
+    assert.equal((await response.json()).code, "REVIEW_REQUIRED");
+    assert.equal(fixture.inserted.length, 0);
+
+    fixture.rows.productExtractionSuggestions = [{ ...structuredClone(base), evidence: { availability: "متوفرة" }, extractedData: { ...base.extractedData, vision_images: { used: 1 } } }];
+    response = await post(endpoint, {});
+    assert.equal(response.status, 422);
+    assert.equal((await response.json()).code, "REVIEW_REQUIRED");
+
+    fixture.rows.productExtractionSuggestions = [{ ...structuredClone(base), extractedData: { ...base.extractedData, availability: null, variants: [
+      { label: "6 فتحات", price: "10500", quote: "8 فتحات بسعر 10500 ريال" },
+      { label: "8 فتحات", price: "9000", quote: "6 فتحات بسعر 9000 ريال" },
+    ] } }];
+    response = await post(endpoint, { variants: ["6 فتحات"] });
+    assert.equal(response.status, 422);
+    assert.equal(fixture.inserted.length, 0);
+    response = await post(endpoint, {});
+    assert.equal(response.status, 422);
+    assert.equal((await response.json()).code, "VARIANT_UNVERIFIED");
+
+    // A merchant can still explicitly correct the offer in the editor.
+    response = await post(endpoint, { product: { name: "حقيبة", price: "9000", currency: "SAR", availability: "out_of_stock", mediaUrls: [] }, useProvidedMedia: true });
+    assert.equal(response.status, 201);
+    assert.equal((await response.json()).product.availability, "out_of_stock");
   });
 });

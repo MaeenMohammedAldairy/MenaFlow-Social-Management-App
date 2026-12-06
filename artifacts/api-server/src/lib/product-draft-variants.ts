@@ -13,6 +13,8 @@
  * Pure: no database, no model, no side effects.
  */
 
+import { supportedVariantQuote } from "./product-extraction-evidence.ts";
+
 import {
   foldArabicLetters,
   stripArabicDiacritics,
@@ -43,7 +45,7 @@ export function storedProductVariants(value: unknown): StoredProductVariant[] {
     const record = entry as Record<string, unknown>;
     const label = text(record.label);
     const price = text(record.price);
-    if (!label || !price) continue;
+    if (!label || !price || !supportedVariantQuote(label, price, record.quote)) continue;
     if (variants.some((variant) => variant.label === label)) continue;
     variants.push({
       label,
