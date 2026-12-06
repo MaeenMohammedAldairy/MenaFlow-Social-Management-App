@@ -2343,6 +2343,73 @@ export const GetProductPublicMediaResponse = zod.unknown()
 
 
 /**
+ * The catalog list omits publication history from single-product reads because it only loads it for a page. A detail screen is exactly the place that needs it, so this returns the same product shape as the list item, publication history included, rather than making the screen re-derive it or read a list it may not have loaded.
+ * Readable by any workspace member: the list is, and a member who can see a product in the catalog must be able to open it. Writes are a separate gate (`PUT` requires an owner or admin).
+ * @summary One product, with everything a detail screen needs
+ */
+export const GetCatalogProductParams = zod.object({
+  "id": zod.coerce.string().describe('Identifier of the product')
+})
+
+export const getCatalogProductResponseProductMediaUrlsMax = 20;
+
+
+
+export const GetCatalogProductResponse = zod.object({
+  "product": zod.object({
+  "id": zod.string(),
+  "ownerId": zod.string().describe('The user who created the product; the workspace is the tenant'),
+  "workspaceId": zod.string(),
+  "sku": zod.string().nullable(),
+  "name": zod.string(),
+  "normalizedName": zod.string().nullable().describe('Match key used to spot duplicates'),
+  "sourceTrust": zod.enum(['merchant', 'customer', 'unknown']).describe('Who supplied the data, so the UI can flag customer-sourced prices'),
+  "lastExtractionSuggestionId": zod.string().nullable(),
+  "updatedBy": zod.string().nullable(),
+  "updatedReason": zod.string().nullable(),
+  "aliases": zod.array(zod.string()),
+  "description": zod.string(),
+  "price": zod.string().nullable().describe('Decimal as a string, to keep exact money arithmetic on the client'),
+  "currency": zod.string().nullable(),
+  "availability": zod.enum(['unknown', 'in_stock', 'out_of_stock', 'preorder']),
+  "inventoryTracked": zod.boolean(),
+  "stockOnHand": zod.number().int(),
+  "stockReserved": zod.number().int(),
+  "lowStockThreshold": zod.number().int(),
+  "status": zod.enum(['draft', 'active', 'archived']),
+  "mediaUrls": zod.array(zod.string()).max(getCatalogProductResponseProductMediaUrlsMax).describe('Deduplicated and capped, not the raw column'),
+  "verifiedAt": zod.string().datetime({"offset":true}).nullable(),
+  "createdAt": zod.string().datetime({"offset":true}),
+  "updatedAt": zod.string().datetime({"offset":true}),
+  "mediaPreviews": zod.array(zod.object({
+  "id": zod.string(),
+  "url": zod.string(),
+  "mediaType": zod.string()
+})),
+  "postIds": zod.array(zod.string()).describe('Posts this product is linked to'),
+  "missingFields": zod.array(zod.enum(['name', 'description', 'price', 'currency', 'availability', 'media']).describe('A product field the merchant may still need to fill. `price`, `currency`, `availability`, `media` and `name` block publication; `description` is advisory.')).describe('Every empty field, so the catalog can badge an incomplete product'),
+  "missingFieldMessages": zod.array(zod.string()).describe('Arabic labels for the empty fields, ready to show'),
+  "publicationBlockers": zod.array(zod.enum(['name', 'description', 'price', 'currency', 'availability', 'media']).describe('A product field the merchant may still need to fill. `price`, `currency`, `availability`, `media` and `name` block publication; `description` is advisory.')).describe('Missing fields that stop publication'),
+  "publicationBlockerMessages": zod.array(zod.string()),
+  "publicationBlocked": zod.boolean(),
+  "advisoryFields": zod.array(zod.enum(['name', 'description', 'price', 'currency', 'availability', 'media']).describe('A product field the merchant may still need to fill. `price`, `currency`, `availability`, `media` and `name` block publication; `description` is advisory.')).describe('Worth completing, but not enforced'),
+  "priceLabel": zod.string().nullable().describe('The price as a merchant reads it, e.g. `9,000 ريال يمني`. Written by the server so every screen formats the same price the same way. Null when there is no price; a price without a currency is still shown as a number.'),
+  "postText": zod.string().nullish().describe('The text the merchant wrote or accepted for this product\'s posts, or null when the server composes one. `publicationText` already resolves it, so a screen reads that and never branches.'),
+  "postTextSource": zod.string().nullish().describe('Who wrote the stored text: `ai` for a generated draft the merchant kept, `manual` for his own words, null for the composed text.'),
+  "postTextUpdatedAt": zod.string().datetime({"offset":true}).nullish(),
+  "publicationText": zod.string().describe('The exact text a post of this product will carry, composed by the server: the name, the description, the price and the availability, each said once. The publish dialog and the share action show this instead of composing their own copy.'),
+  "publicationHistory": zod.array(zod.object({
+  "channel": zod.enum(['facebook', 'instagram']),
+  "accountId": zod.string(),
+  "permalink": zod.string().nullable(),
+  "createdAt": zod.string().datetime({"offset":true}),
+  "completedAt": zod.string().datetime({"offset":true}).nullable()
+}).describe('One channel+account the product was actually published to')).optional().describe('Newest completed publication per channel+account, only for jobs that actually reached "published". Returned by the catalog list; omitted by single-product reads.')
+}).describe('A product plus everything derived from it: media previews, the fields it is missing, and whether those omissions block publication.')
+}).describe('One product with the publication history the list also carries. Same item shape as the catalog list, so a detail screen can seed itself from a cached list entry and replace it with this without knowing two types.')
+
+
+/**
  * A full replace, not a patch: omitted optional fields go back to their defaults, which is why `ProductInput` marks the merchant's fields required. Stock is checked against reservations before anything is written, and a stock change is recorded as an inventory movement. Editing verified fact fields clears `verifiedAt` unless `verify: true` is sent.
  * @summary Replace a product's editable fields
  */

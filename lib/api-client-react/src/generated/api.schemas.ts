@@ -2514,6 +2514,13 @@ export type CreateCatalogProductInput = ProductInput & ({
 });
 
 /**
+ * One product with the publication history the list also carries. Same item shape as the catalog list, so a detail screen can seed itself from a cached list entry and replace it with this without knowing two types.
+ */
+export interface ProductDetailResponse {
+  product: CatalogProduct;
+}
+
+/**
  * The product as the server stored it, with the posts it is linked to.
  */
 export interface ProductWriteResponse {

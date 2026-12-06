@@ -111,3 +111,25 @@ test("sso-callback is reachable while signed out (Clerk redirects here mid-OAuth
   assert.equal(signedOutOnly.includes("sso-callback"), false);
   assert.match(layoutSource, /<Stack\.Screen[^>]*?name="sso-callback"/);
 });
+
+test("the per-product detail screen is reachable only while signed in", () => {
+  // The catalog's read API is member-readable, but the screen shows a single
+  // workspace's product; a signed-out visitor opening it has no workspace to
+  // read and would land on an error instead of the sign-in screen.
+  assert.ok(
+    signedInOnly.includes("product/[id]"),
+    "product/[id] must be registered under guard={isSignedIn}"
+  );
+  assert.equal(
+    signedOutOnly.includes("product/[id]"),
+    false,
+    "product/[id] must not be registered for signed-out visitors"
+  );
+});
+
+test("the product detail route's file exists where it is registered", () => {
+  assert.ok(
+    existsSync(new URL("product/[id].tsx", import.meta.url)),
+    "product/[id] is registered in _layout.tsx but the file is missing"
+  );
+});

@@ -15,6 +15,8 @@ import {
   parseProductCatalogQuery,
 } from "../lib/product-catalog-query";
 
+import { GetCatalogProductResponse } from "@workspace/api-zod";
+import { metaString } from "../lib/meta-inbox-utils";
 import { requireWorkspace, requestWorkspaceId } from "../lib/workspace-context";
 
 const router = Router();
@@ -241,5 +243,114 @@ router.get(
     });
   },
 );
+
+/**
+ * One product, with the publication history the catalog list only loads for a
+ * page of items.
+ *
+ * A detail screen reached by deep link has no list to read, and the list's
+ * single-item shape deliberately omits `publicationHistory` — so without this
+ * the screen would either fetch the whole catalog or show a product with no
+ * history of what actually went live.
+ *
+ * Readable by any member: the list is, and a product a member can see in the
+ * catalog is a product they must be able to open. Writes stay behind
+ * `requireProductWriter` (owner or admin) on `PUT`.
+ *
+ * The path is a regular expression rather than `/:id`, and that is load-bearing.
+ * Express matches in registration order, and this router is mounted before
+ * `product-extractions` and `product-publishing`: a plain `/:id` here swallowed
+ * `change-proposals`, `extraction-metrics`, `whatsapp-extractions` and
+ * `publish-jobs` — four GETs that are not ids at all, answered 404. Listing the
+ * literal siblings is what lets this route keep its place beside the list it
+ * belongs to instead of being moved to a file whose mount order it cannot state.
+ * (`path-to-regexp@8` rejects `:id(<regex>)`, and `req.params` keys a bare
+ * regex by index, hence `req.params[0]`.)
+ */
+const productIdPath =
+  /^\/social\/products\/(?!(?:post-candidates|change-proposals|extraction-metrics|whatsapp-extractions|publish-jobs)$)([^/]+)$/;
+
+router.get(productIdPath, requireWorkspace, async (req, res) => {
+  if (!requireOwnerId(req, res)) return;
+  const workspaceId = requestWorkspaceId(req);
+  const productId = metaString(req.params[0]);
+  if (!productId) {
+    res.status(400).json({ error: "معرّف المنتج غير صالح." });
+    return;
+  }
+
+  const [product] = await db
+    .select()
+    .from(products)
+    .where(and(eq(products.id, productId), eq(products.workspaceId, workspaceId)))
+    .limit(1);
+  if (!product) {
+    res.status(404).json({ error: "المنتج غير موجود." });
+    return;
+  }
+
+  const [linkedPostRows, publicationRows] = await Promise.all([
+    db
+      .select({ postId: productPosts.postId })
+      .from(productPosts)
+      .where(
+        and(
+          eq(productPosts.workspaceId, workspaceId),
+          eq(productPosts.productId, productId)
+        )
+      ),
+    db
+      .selectDistinctOn(
+        [
+          productPublicationJobs.channel,
+          productPublicationJobs.accountId
+        ],
+        {
+          productId: productPublicationJobs.productId,
+          channel: productPublicationJobs.channel,
+          accountId: productPublicationJobs.accountId,
+          permalink: productPublicationJobs.permalink,
+          createdAt: productPublicationJobs.createdAt,
+          completedAt: productPublicationJobs.completedAt
+        }
+      )
+      .from(productPublicationJobs)
+      .where(
+        and(
+          eq(productPublicationJobs.workspaceId, workspaceId),
+          eq(productPublicationJobs.productId, productId),
+          eq(productPublicationJobs.status, "published")
+        )
+      )
+      .orderBy(
+        productPublicationJobs.channel,
+        productPublicationJobs.accountId,
+        desc(productPublicationJobs.createdAt)
+      )
+  ]);
+
+  // Same newest-first ordering the list applies, so a screen that seeds from a
+  // cached list entry and replaces it with this never reorders under the user.
+  const publicationHistory = [...publicationRows].sort(
+    (a, b) =>
+      (b.completedAt ?? b.createdAt).getTime() -
+      (a.completedAt ?? a.createdAt).getTime()
+  );
+
+  res.json(
+    GetCatalogProductResponse.parse({
+      product: {
+        ...(await catalogProductResponse(
+          product,
+          workspaceId,
+          linkedPostRows.map((row) => row.postId),
+          mediaRequestOrigin(req)
+        )),
+        publicationHistory
+      }
+    })
+  );
+});
+
 
 export default router;
