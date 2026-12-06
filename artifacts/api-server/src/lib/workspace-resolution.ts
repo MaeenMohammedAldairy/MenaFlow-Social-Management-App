@@ -27,7 +27,6 @@ export interface WorkspaceTransaction {
     userId: string;
     currentStep: number;
     completed: boolean;
-    socialAccountsCompleted: boolean;
   }): Promise<void>;
   createOwnerMembership(input: {
     id: string;
@@ -38,7 +37,7 @@ export interface WorkspaceTransaction {
 
 export interface WorkspaceRepository {
   transaction<T>(
-    operation: (transaction: WorkspaceTransaction) => Promise<T>,
+    operation: (transaction: WorkspaceTransaction) => Promise<T>
   ): Promise<T>;
 }
 
@@ -48,7 +47,7 @@ export class WorkspaceContextError extends Error {
 
   constructor(
     statusCode: number,
-    code: "WORKSPACE_SELECTION_REQUIRED" | "WORKSPACE_ACCESS_DENIED",
+    code: "WORKSPACE_SELECTION_REQUIRED" | "WORKSPACE_ACCESS_DENIED"
   ) {
     super(code);
     this.statusCode = statusCode;
@@ -59,7 +58,7 @@ export class WorkspaceContextError extends Error {
 export async function resolveWorkspaceContext(
   repository: WorkspaceRepository,
   userId: string,
-  requestedWorkspaceId?: string,
+  requestedWorkspaceId?: string
 ): Promise<WorkspaceContext> {
   if (!userId.trim()) {
     throw new WorkspaceContextError(401, "WORKSPACE_ACCESS_DENIED");
@@ -77,20 +76,23 @@ export async function resolveWorkspaceContext(
       await transaction.createWorkspace({
         id: workspaceId,
         name: "مساحة العمل",
-        createdBy: userId,
+        createdBy: userId
       });
       await transaction.createOwnerMembership({
         id: randomUUID(),
         workspaceId,
-        userId,
+        userId
       });
+      // No `socialAccountsCompleted` here: the column was dropped in migration
+      // `20261125002000` because it was only ever written `true`. Passing it
+      // meant the created row's shape no longer matched `mena_workspace_onboarding`
+      // — the fake-db tests hid this because they accept any object.
       await transaction.createOnboardingProgress({
         id: randomUUID(),
         workspaceId,
         userId,
         currentStep: 0,
-        completed: false,
-        socialAccountsCompleted: false,
+        completed: false
       });
       memberships = await transaction.listMemberships(userId);
     }
@@ -105,7 +107,7 @@ export async function resolveWorkspaceContext(
         requestedWorkspaceId ? 403 : 409,
         requestedWorkspaceId
           ? "WORKSPACE_ACCESS_DENIED"
-          : "WORKSPACE_SELECTION_REQUIRED",
+          : "WORKSPACE_SELECTION_REQUIRED"
       );
     }
 
@@ -113,7 +115,7 @@ export async function resolveWorkspaceContext(
       userId,
       workspaceId: membership.workspaceId,
       workspaceName: membership.workspaceName,
-      role: membership.role,
+      role: membership.role
     };
   });
 }

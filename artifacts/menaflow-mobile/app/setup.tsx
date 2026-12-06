@@ -6,7 +6,7 @@ import {
   getOnboardingStatusQueryKey,
   saveOnboardingProgress,
   updateWorkspaceCurrent,
-  type OnboardingStatus,
+  type OnboardingStatus
 } from "@workspace/api-client-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Redirect, router, useLocalSearchParams } from "expo-router";
@@ -17,31 +17,38 @@ import {
   ChevronDown,
   Info,
   LayoutDashboard,
-  Radio,
-  Store,
-  X,
+  X
 } from "lucide-react-native";
 import React from "react";
 import {
   ActivityIndicator,
   Image,
   Pressable,
-  ScrollView,
   StyleSheet,
   View,
-  useWindowDimensions,
+  useWindowDimensions
 } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import { BrandMark } from "@/components/BrandMark";
 import { OfflineBanner } from "@/components/OfflineBanner";
 import { OnboardingStepper } from "@/components/OnboardingStepper";
+import { KeyboardAwareScrollViewCompat } from "@/components/KeyboardAwareScrollViewCompat";
 import { hasEligibleSocialConnection } from "@workspace/api-zod";
-import { CairoText as Text, CairoTextInput as TextInput } from "@/components/CairoTypography";
+import {
+  CairoText as Text,
+  CairoTextInput as TextInput
+} from "@/components/CairoTypography";
 import { useAuthTheme } from "@/hooks/useAuthTheme";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { isLocalAuthDisabled } from "@/constants/auth";
 import { useWorkspace } from "@/context/WorkspaceContext";
-import { canEditBusinessInfo } from "@/lib/setup-flow";
+import {
+  BOOTSTRAP_WORKSPACE_NAME,
+  canEditBusinessInfo,
+  canSaveBusinessInfo,
+  initialBusinessNameDraft,
+  isBootstrapWorkspaceName
+} from "@/lib/setup-flow";
 import { formatUserErrorMessage } from "@/lib/user-error-message";
 import { CountryPickerModal } from "@/components/sources/CountryPickerModal";
 import { getCountries, type CountryCode } from "libphonenumber-js";
@@ -57,7 +64,7 @@ const BUSINESS_TYPES = [
   "تعليم",
   "صحة",
   "سياحة وسفر",
-  "أخرى",
+  "أخرى"
 ] as const;
 
 type StepKey = "business" | "channel" | "automation" | "success";
@@ -74,17 +81,25 @@ function AuthenticatedSetup() {
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
   const { isLoaded, userId } = useAuth();
-  const { result, edit } = useLocalSearchParams<{ result?: string; edit?: string }>();
+  const { result, edit } = useLocalSearchParams<{
+    result?: string;
+    edit?: string;
+  }>();
   const queryClient = useQueryClient();
-  const { workspaces, activeWorkspaceId, isLoading: workspaceLoading } = useWorkspace();
-  const activeWorkspace = workspaces.find((workspace) => workspace.id === activeWorkspaceId) ?? null;
+  const {
+    workspaces,
+    activeWorkspaceId,
+    isLoading: workspaceLoading
+  } = useWorkspace();
+  const activeWorkspace =
+    workspaces.find((workspace) => workspace.id === activeWorkspaceId) ?? null;
 
   const onboardingKey = getOnboardingStatusQueryKey(userId ?? null);
   const status = useQuery({
     queryKey: onboardingKey,
     queryFn: () => getOnboardingStatus({ timeoutMs: 20000 }),
     enabled: Boolean(userId && activeWorkspaceId),
-    retry: false,
+    retry: false
   });
   const completed = status.data?.completed === true;
 
@@ -108,47 +123,91 @@ function AuthenticatedSetup() {
   // navigating back to edit the form is not overridden by the server status.
   const restoredWorkspace = React.useRef<string | null>(null);
   React.useEffect(() => {
-    if (!activeWorkspaceId || !status.data || restoredWorkspace.current === activeWorkspaceId) return;
+    if (
+      !activeWorkspaceId ||
+      !status.data ||
+      restoredWorkspace.current === activeWorkspaceId
+    )
+      return;
     restoredWorkspace.current = activeWorkspaceId;
-    if (!status.data.completed && status.data.currentStep === 1 && edit !== "business") {
+    if (
+      !status.data.completed &&
+      status.data.currentStep === 1 &&
+      edit !== "business"
+    ) {
       setStep("channel");
       router.replace("/connect-accounts");
       return;
     }
-    setStep(status.data.completed ? (result === "success" ? "success" : "business") : edit === "business" ? "business" : status.data.currentStep >= 2 ? "automation" : "business");
+    setStep(
+      status.data.completed
+        ? result === "success"
+          ? "success"
+          : "business"
+        : edit === "business"
+          ? "business"
+          : status.data.currentStep >= 2
+            ? "automation"
+            : "business"
+    );
   }, [activeWorkspaceId, status.data, result, edit]);
 
   // Prefill from the workspace once the list arrives; never overwrite input
-  // the merchant already typed.
+  // the merchant already typed. The bootstrap name ("مساحة العمل") is treated
+  // as empty on purpose — see `initialBusinessNameDraft` in lib/setup-flow.ts.
   React.useEffect(() => {
     if (!activeWorkspace) return;
-    if (!nameTouched) setName(activeWorkspace.name ?? "");
-    setBusinessType((current) => current ?? activeWorkspace.businessType ?? null);
-    if (!countryTouched && activeWorkspace.country && getCountries().includes(activeWorkspace.country as CountryCode)) {
+    if (!nameTouched) setName(initialBusinessNameDraft(activeWorkspace.name));
+    setBusinessType(
+      (current) => current ?? activeWorkspace.businessType ?? null
+    );
+    if (
+      !countryTouched &&
+      activeWorkspace.country &&
+      getCountries().includes(activeWorkspace.country as CountryCode)
+    ) {
       setCountry(activeWorkspace.country as CountryCode);
     }
   }, [activeWorkspace, nameTouched, countryTouched]);
 
   const invalidateWorkspaceList = React.useCallback(() => {
     void queryClient.invalidateQueries({
-      queryKey: ["workspace-list", userId ?? null],
+      queryKey: ["workspace-list", userId ?? null]
     });
   }, [queryClient, userId]);
 
+  /**
+   * The retry on "تعذر تحميل مساحة العمل".
+   *
+   * It used to invalidate only the workspace list. When the list request is
+   * what failed, that is enough; but the visible error also covers a workspace
+   * whose cached entry is stale, and the onboarding query is what decides which
+   * step to show. Retrying both means one tap actually retries, instead of
+   * repainting the same error from an untouched cache.
+   */
+  const retrySetupLoad = React.useCallback(() => {
+    invalidateWorkspaceList();
+    void status.refetch();
+  }, [invalidateWorkspaceList, status]);
+
   const save = useMutation({
     mutationFn: async () => {
-      await updateWorkspaceCurrent({
-        name: name.trim(),
-        country,
-        ...(businessType ? { businessType } : {}),
-      }, { timeoutMs: 20000 });
+      await updateWorkspaceCurrent(
+        {
+          name: name.trim(),
+          country,
+          ...(businessType ? { businessType } : {})
+        },
+        { timeoutMs: 20000 }
+      );
       if (!completed) {
         // Re-read before advancing: a previous request may have succeeded even
         // if its response was lost. Never advance twice on a retry.
         const current = await getOnboardingStatus({ timeoutMs: 20000 });
-        const next = !current.completed && current.currentStep === 0
-          ? await saveOnboardingProgress("advance", { timeoutMs: 20000 }, 0)
-          : current;
+        const next =
+          !current.completed && current.currentStep === 0
+            ? await saveOnboardingProgress("advance", { timeoutMs: 20000 }, 0)
+            : current;
         queryClient.setQueryData(onboardingKey, next);
       }
     },
@@ -164,17 +223,19 @@ function AuthenticatedSetup() {
       setStep("channel");
       router.replace("/connect-accounts");
     },
-    onSettled: () => { actionLock.current = false; },
+    onSettled: () => {
+      actionLock.current = false;
+    },
     onError: (error) => {
       setFormError(
         error instanceof Error && error.name === "TimeoutError"
           ? "استغرق الطلب وقتًا أطول من المتوقع. قد تكون البيانات حُفظت؛ أعد المحاولة للتحقق."
           : formatUserErrorMessage(
               error,
-              "تعذّر تأكيد حفظ البيانات أو التقدم. تحقق من اتصالك ثم أعد المحاولة.",
-            ),
+              "تعذّر تأكيد حفظ البيانات أو التقدم. تحقق من اتصالك ثم أعد المحاولة."
+            )
       );
-    },
+    }
   });
 
   const finishSetup = useMutation({
@@ -186,15 +247,17 @@ function AuthenticatedSetup() {
       setPendingExit(null);
       router.replace(exit === "connect" ? "/connect-accounts" : "/(tabs)");
     },
-    onSettled: () => { actionLock.current = false; },
+    onSettled: () => {
+      actionLock.current = false;
+    },
     onError: (error) => {
       setPendingExit(null);
       setFormError(
         error instanceof Error && error.name === "TimeoutError"
           ? "استغرق الطلب وقتًا أطول من المتوقع. أعد المحاولة للتحقق من حالة الإعداد."
-          : "تعذّر تأكيد إنهاء الإعداد. تحقق من اتصالك ثم أعد المحاولة.",
+          : "تعذّر تأكيد إنهاء الإعداد. تحقق من اتصالك ثم أعد المحاولة."
       );
-    },
+    }
   });
 
   const finishAutomation = useMutation({
@@ -202,14 +265,19 @@ function AuthenticatedSetup() {
       let current = await getOnboardingStatus({ timeoutMs: 20000 });
       if (!current.completed) {
         if (current.currentStep < 2) throw new Error("Setup step is not ready");
-        current = await saveOnboardingProgress("advance", { timeoutMs: 20000 }, 2);
+        current = await saveOnboardingProgress(
+          "advance",
+          { timeoutMs: 20000 },
+          2
+        );
       }
       if (!current.completed) throw new Error("Setup progress changed");
       // Preserve the existing server-side eligible-account check. A connection
       // may have expired while the user was on this screen.
       if (!current.socialAccountsCompleted) {
         const connections = await getSocialConnections({ timeoutMs: 20000 });
-        if (hasEligibleSocialConnection(connections)) current = await markSocialAccountsSetupComplete({ timeoutMs: 20000 });
+        if (hasEligibleSocialConnection(connections))
+          current = await markSocialAccountsSetupComplete({ timeoutMs: 20000 });
       }
       return current;
     },
@@ -219,22 +287,38 @@ function AuthenticatedSetup() {
       setStep("success");
       router.setParams({ result: "success" });
     },
-    onSettled: () => { actionLock.current = false; },
-    onError: () => setFormError("تعذّر تأكيد إكمال الإعداد. تحقق من اتصالك ثم أعد المحاولة."),
+    onSettled: () => {
+      actionLock.current = false;
+    },
+    onError: () =>
+      setFormError("تعذّر تأكيد إكمال الإعداد. تحقق من اتصالك ثم أعد المحاولة.")
   });
 
-  if (!isLoaded || workspaceLoading || (!activeWorkspaceId && workspaces.length > 0) || (activeWorkspaceId && status.isLoading)) return <LoadingScreen />;
+  if (
+    !isLoaded ||
+    workspaceLoading ||
+    (!activeWorkspaceId && workspaces.length > 0) ||
+    (activeWorkspaceId && status.isLoading)
+  )
+    return <LoadingScreen />;
   if (!activeWorkspace) {
     return (
       <View style={[styles.loadingRoot, { backgroundColor: theme.background }]}>
         <OfflineBanner />
-        <Text accessibilityRole="alert" style={[styles.loadingText, { color: theme.foreground }]}>تعذّر تحميل مساحة العمل. تحقق من اتصالك ثم أعد المحاولة.</Text>
+        <Text
+          accessibilityRole="alert"
+          style={[styles.loadingText, { color: theme.foreground }]}
+        >
+          تعذّر تحميل مساحة العمل. تحقق من اتصالك ثم أعد المحاولة.
+        </Text>
         <Pressable
           accessibilityRole="button"
-          onPress={() => invalidateWorkspaceList()}
+          onPress={retrySetupLoad}
           style={styles.retryInlineButton}
         >
-          <Text style={[styles.retryInlineLabel, { color: theme.primary }]}>إعادة المحاولة</Text>
+          <Text style={[styles.retryInlineLabel, { color: theme.primary }]}>
+            إعادة المحاولة
+          </Text>
         </Pressable>
       </View>
     );
@@ -243,7 +327,10 @@ function AuthenticatedSetup() {
     return (
       <View style={[styles.loadingRoot, { backgroundColor: theme.background }]}>
         <OfflineBanner />
-        <Text accessibilityRole="alert" style={[styles.loadingText, { color: theme.foreground }]}>
+        <Text
+          accessibilityRole="alert"
+          style={[styles.loadingText, { color: theme.foreground }]}
+        >
           تعذّر تحميل حالة الإعداد. تحقق من اتصالك ثم أعد المحاولة.
         </Text>
         <Pressable
@@ -251,7 +338,9 @@ function AuthenticatedSetup() {
           onPress={() => void status.refetch()}
           style={styles.retryInlineButton}
         >
-          <Text style={[styles.retryInlineLabel, { color: theme.primary }]}>إعادة المحاولة</Text>
+          <Text style={[styles.retryInlineLabel, { color: theme.primary }]}>
+            إعادة المحاولة
+          </Text>
         </Pressable>
       </View>
     );
@@ -263,10 +352,37 @@ function AuthenticatedSetup() {
   // from members, but `/setup` is reachable by path too — say so plainly
   // instead of letting the save fail with a generic server error.
   const readOnly = !canEditBusinessInfo(activeWorkspace);
-  const canSave = trimmedName.length > 0 && trimmedName.length <= 80 && !save.isPending && !finishSetup.isPending && !readOnly;
+  const busy =
+    save.isPending || finishSetup.isPending || finishAutomation.isPending;
+  // The rule itself lives in lib/setup-flow.ts and is tested there. The part
+  // that matters here is `isBootstrapWorkspaceName`: the workspace is created
+  // with «مساحة العمل», that value prefilled the field, and the button was
+  // enabled from the first render — so "save and continue" published the
+  // placeholder as the merchant's business name.
+  const canSave = canSaveBusinessInfo({
+    name,
+    editable: !readOnly,
+    busy
+  });
+  // The message, not just the disabled button: the bootstrap placeholder used
+  // to be silent here, so the only way to learn why "حفظ ومتابعة" was disabled
+  // was to guess.
+  const nameError = !nameTouched
+    ? null
+    : !trimmedName
+      ? "يرجى إدخال اسم النشاط."
+      : isBootstrapWorkspaceName(trimmedName)
+        ? `«${BOOTSTRAP_WORKSPACE_NAME}» اسم مؤقت للنظام — استبدله باسم نشاطك الحقيقي.`
+        : null;
   // In edit mode (onboarding already completed) only the form is shown.
-  const activeIndex = step === "business" ? 0 : step === "channel" ? 1 : step === "automation" ? 2 : 3;
-  const busy = save.isPending || finishSetup.isPending || finishAutomation.isPending;
+  const activeIndex =
+    step === "business"
+      ? 0
+      : step === "channel"
+        ? 1
+        : step === "automation"
+          ? 2
+          : 3;
 
   const handleExit = (exit: "connect" | "dashboard") => {
     if (busy || actionLock.current) return;
@@ -284,19 +400,32 @@ function AuthenticatedSetup() {
     <LinearGradient colors={[theme.card, theme.background]} style={styles.root}>
       <View
         pointerEvents="none"
-        style={[styles.blob, styles.blobTop, { backgroundColor: theme.waveSoft }]}
+        style={[
+          styles.blob,
+          styles.blobTop,
+          { backgroundColor: theme.waveSoft }
+        ]}
       />
       <View
         pointerEvents="none"
-        style={[styles.blob, styles.blobBottom, { backgroundColor: theme.wave }]}
+        style={[
+          styles.blob,
+          styles.blobBottom,
+          { backgroundColor: theme.wave }
+        ]}
       />
-      <ScrollView
+      {/* Keyboard-aware on purpose. This is the longest form in the app — name,
+          business type, country, then the channel and automation steps — and a
+          plain ScrollView does not scroll the focused field above the keyboard
+          on either platform, so the merchant typed the country into a field
+          they could not see. `AuthFrame` already uses this wrapper. */}
+      <KeyboardAwareScrollViewCompat
         contentContainerStyle={[
           styles.scrollContent,
           {
             paddingTop: Math.max(insets.top, 16) + 8,
-            paddingBottom: Math.max(insets.bottom, 16) + 16,
-          },
+            paddingBottom: Math.max(insets.bottom, 16) + 16
+          }
         ]}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
@@ -325,8 +454,8 @@ function AuthenticatedSetup() {
                 styles.closeRow,
                 {
                   backgroundColor: pressed ? theme.background : theme.card,
-                  borderColor: theme.border,
-                },
+                  borderColor: theme.border
+                }
               ]}
             >
               <X size={15} color={theme.icon} />
@@ -337,11 +466,18 @@ function AuthenticatedSetup() {
           ) : null}
 
           <View style={styles.stepContent}>
-            {(!completed || step === "success" || step === "automation") ? <OnboardingStepper activeIndex={activeIndex} /> : null}
+            {!completed || step === "success" || step === "automation" ? (
+              <OnboardingStepper activeIndex={activeIndex} />
+            ) : null}
 
             {activeIndex === 0 ? (
               <View style={styles.formStep}>
-                <Image source={require("@/assets/images/setup-business.png")} style={styles.hero} resizeMode="contain" accessibilityIgnoresInvertColors />
+                <Image
+                  source={require("@/assets/images/setup-business.png")}
+                  style={styles.hero}
+                  resizeMode="contain"
+                  accessibilityIgnoresInvertColors
+                />
                 <Text
                   accessibilityRole="header"
                   style={[styles.title, { color: theme.foreground }]}
@@ -359,15 +495,26 @@ function AuthenticatedSetup() {
                 {readOnly ? (
                   <Text
                     accessibilityRole="alert"
-                    style={[styles.readOnlyNote, { color: theme.mutedForeground }]}
+                    style={[
+                      styles.readOnlyNote,
+                      { color: theme.mutedForeground }
+                    ]}
                   >
                     تعديل بيانات النشاط متاح لمالك المساحة فقط.
                   </Text>
                 ) : null}
 
                 <View style={styles.field}>
-                  <Text style={[styles.fieldLabel, { color: theme.foreground }]}>
-                    اسم النشاط <Text accessibilityLabel="حقل إلزامي" style={{ color: theme.destructive }}>*</Text>
+                  <Text
+                    style={[styles.fieldLabel, { color: theme.foreground }]}
+                  >
+                    اسم النشاط{" "}
+                    <Text
+                      accessibilityLabel="حقل إلزامي"
+                      style={{ color: theme.destructive }}
+                    >
+                      *
+                    </Text>
                   </Text>
                   <TextInput
                     value={name}
@@ -377,51 +524,125 @@ function AuthenticatedSetup() {
                     }}
                     maxLength={80}
                     returnKeyType="done"
-                    placeholder="مثال: متجر النخيل أو مطعم الأصالة"
+                    placeholder={
+                      isBootstrapWorkspaceName(activeWorkspace.name)
+                        ? "اكتب اسم نشاطك الحقيقي (الاسم الحالي مؤقت)"
+                        : "مثال: متجر النخيل أو مطعم الأصالة"
+                    }
                     placeholderTextColor={theme.mutedForeground}
                     editable={!busy && !readOnly}
                     accessibilityLabel="اسم النشاط التجاري"
+                    accessibilityHint={
+                      isBootstrapWorkspaceName(activeWorkspace.name)
+                        ? `الاسم الحالي هو الاسم المؤقت «${BOOTSTRAP_WORKSPACE_NAME}»؛ استبدله باسم نشاطك.`
+                        : "هذا الاسم يظهر في لوحة التحكم وفي ملخص الإعداد."
+                    }
                     style={[
                       styles.input,
                       {
                         color: theme.foreground,
                         backgroundColor: theme.background,
-                        borderColor: theme.border,
-                      },
+                        // Non-text control outline: needs 3:1 (WCAG 1.4.11).
+                        borderColor: theme.controlBorder
+                      }
                     ]}
                   />
-                  {nameTouched && !trimmedName ? <Text accessibilityRole="alert" style={[styles.error, { color: theme.destructive, textAlign: "right" }]}>يرجى إدخال اسم النشاط.</Text> : null}
+                  {nameError ? (
+                    <Text
+                      accessibilityRole="alert"
+                      style={[
+                        styles.error,
+                        { color: theme.destructive, textAlign: "right" }
+                      ]}
+                    >
+                      {nameError}
+                    </Text>
+                  ) : null}
                 </View>
 
                 <View style={styles.field}>
-                  <Text style={[styles.fieldLabel, { color: theme.foreground }]}>
-                    نوع النشاط <Text style={{ color: theme.mutedForeground, fontWeight: "600" }}>(اختياري)</Text>
+                  <Text
+                    style={[styles.fieldLabel, { color: theme.foreground }]}
+                  >
+                    نوع النشاط{" "}
+                    <Text
+                      style={{
+                        color: theme.mutedForeground,
+                        fontWeight: "600"
+                      }}
+                    >
+                      (اختياري)
+                    </Text>
                   </Text>
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel="نوع النشاط"
-                    accessibilityState={{ expanded: typeOpen, disabled: busy || readOnly }}
+                    accessibilityState={{
+                      expanded: typeOpen,
+                      disabled: busy || readOnly
+                    }}
                     disabled={busy || readOnly}
                     onPress={() => setTypeOpen((open) => !open)}
-                    style={[styles.select, { backgroundColor: theme.inputSurface, borderColor: theme.border }]}
+                    style={[
+                      styles.select,
+                      {
+                        backgroundColor: theme.inputSurface,
+                        borderColor: theme.controlBorder
+                      }
+                    ]}
                   >
                     <ChevronDown size={19} color={theme.icon} />
-                    <Text style={[styles.selectText, { color: businessType ? theme.foreground : theme.mutedForeground }]}>
+                    <Text
+                      style={[
+                        styles.selectText,
+                        {
+                          color: businessType
+                            ? theme.foreground
+                            : theme.mutedForeground
+                        }
+                      ]}
+                    >
                       {businessType ?? "اختر مجال نشاطك"}
                     </Text>
                   </Pressable>
                   {typeOpen ? (
-                    <View style={[styles.typeList, { backgroundColor: theme.inputSurface, borderColor: theme.border }]}>
+                    <View
+                      style={[
+                        styles.typeList,
+                        {
+                          backgroundColor: theme.inputSurface,
+                          borderColor: theme.controlBorder
+                        }
+                      ]}
+                    >
                       {BUSINESS_TYPES.map((type) => (
                         <Pressable
                           key={type}
                           accessibilityRole="button"
-                          accessibilityState={{ selected: businessType === type, disabled: busy || readOnly }}
+                          accessibilityState={{
+                            selected: businessType === type,
+                            disabled: busy || readOnly
+                          }}
                           disabled={busy || readOnly}
-                          onPress={() => { setBusinessType(type); setTypeOpen(false); }}
+                          onPress={() => {
+                            setBusinessType(type);
+                            setTypeOpen(false);
+                          }}
                           style={styles.typeOption}
                         >
-                          <Text style={[styles.selectText, { color: businessType === type ? theme.primary : theme.foreground }]}>{type}</Text>
+                          <Text
+                            style={[
+                              styles.selectText,
+                              {
+                                color:
+                                  businessType === type
+                                    ? theme.primary
+                                    : theme.foreground
+                              }
+                            ]}
+                          >
+                            {type}
+                          </Text>
                         </Pressable>
                       ))}
                     </View>
@@ -429,23 +650,60 @@ function AuthenticatedSetup() {
                 </View>
 
                 <View style={styles.field}>
-                  <Text style={[styles.fieldLabel, { color: theme.foreground }]}>البلد</Text>
-                  <Pressable accessibilityRole="button" accessibilityLabel="اختر بلد النشاط" disabled={busy || readOnly}
+                  <Text
+                    style={[styles.fieldLabel, { color: theme.foreground }]}
+                  >
+                    البلد
+                  </Text>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="اختر بلد النشاط"
+                    disabled={busy || readOnly}
                     onPress={() => setCountryOpen(true)}
-                    style={[styles.select, { backgroundColor: theme.inputSurface, borderColor: theme.border }]}>
+                    style={[
+                      styles.select,
+                      {
+                        backgroundColor: theme.inputSurface,
+                        borderColor: theme.controlBorder
+                      }
+                    ]}
+                  >
                     <ChevronDown size={19} color={theme.icon} />
-                    <Text style={[styles.selectText, { color: theme.foreground }]}>
-                      {typeof Intl.DisplayNames === "function" ? new Intl.DisplayNames(["ar"], { type: "region" }).of(country) : country} {String.fromCodePoint(...[...country].map((c) => 127397 + c.charCodeAt(0)))}
+                    <Text
+                      style={[styles.selectText, { color: theme.foreground }]}
+                    >
+                      {typeof Intl.DisplayNames === "function"
+                        ? new Intl.DisplayNames(["ar"], { type: "region" }).of(
+                            country
+                          )
+                        : country}{" "}
+                      {String.fromCodePoint(
+                        ...[...country].map((c) => 127397 + c.charCodeAt(0))
+                      )}
                     </Text>
                   </Pressable>
                 </View>
-                <CountryPickerModal visible={countryOpen} selectedCountry={country} businessCountry
-                  onSelectCountry={(value) => { setCountryTouched(true); setCountry(value); }}
-                  onClose={() => setCountryOpen(false)} />
+                <CountryPickerModal
+                  visible={countryOpen}
+                  selectedCountry={country}
+                  businessCountry
+                  onSelectCountry={(value) => {
+                    setCountryTouched(true);
+                    setCountry(value);
+                  }}
+                  onClose={() => setCountryOpen(false)}
+                />
 
-                <View style={[styles.infoBanner, { backgroundColor: theme.primarySoft }]}>
+                <View
+                  style={[
+                    styles.infoBanner,
+                    { backgroundColor: theme.primarySoft }
+                  ]}
+                >
                   <Info size={18} color={theme.primary} />
-                  <Text style={[styles.infoText, { color: theme.foreground }]}>يمكنك تعديل هذه المعلومات لاحقًا من الإعدادات.</Text>
+                  <Text style={[styles.infoText, { color: theme.foreground }]}>
+                    يمكنك تعديل هذه المعلومات لاحقًا من الإعدادات.
+                  </Text>
                 </View>
 
                 {formError ? (
@@ -459,7 +717,10 @@ function AuthenticatedSetup() {
 
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityState={{ busy: save.isPending, disabled: !canSave }}
+                  accessibilityState={{
+                    busy: save.isPending,
+                    disabled: !canSave
+                  }}
                   disabled={!canSave}
                   onPress={() => {
                     if (actionLock.current) return;
@@ -470,12 +731,14 @@ function AuthenticatedSetup() {
                   style={({ pressed }) => [
                     styles.primaryButton,
                     {
-                      backgroundColor: !canSave ? theme.disabled : theme.primary,
+                      backgroundColor: !canSave
+                        ? theme.disabled
+                        : theme.primary,
                       opacity: canSave && pressed ? 0.88 : 1,
                       shadowColor: theme.primary,
                       shadowOpacity: !canSave ? 0 : 0.28,
-                      elevation: !canSave ? 0 : 5,
-                    },
+                      elevation: !canSave ? 0 : 5
+                    }
                   ]}
                 >
                   <Text
@@ -484,8 +747,8 @@ function AuthenticatedSetup() {
                       {
                         color: !canSave
                           ? theme.disabledForeground
-                          : theme.primaryForeground,
-                      },
+                          : theme.primaryForeground
+                      }
                     ]}
                   >
                     {save.isPending
@@ -496,27 +759,38 @@ function AuthenticatedSetup() {
                   </Text>
                   <ArrowLeft
                     size={18}
-                    color={!canSave ? theme.disabledForeground : theme.primaryForeground}
+                    color={
+                      !canSave
+                        ? theme.disabledForeground
+                        : theme.primaryForeground
+                    }
                   />
                 </Pressable>
                 {!completed ? (
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityState={{ disabled: busy, busy: finishSetup.isPending }}
+                    accessibilityState={{
+                      disabled: busy,
+                      busy: finishSetup.isPending
+                    }}
                     disabled={busy}
                     onPress={() => handleExit("dashboard")}
                     style={[
                       styles.secondaryButton,
                       {
                         borderColor: theme.border,
-                        backgroundColor: busy ? theme.disabled : theme.card,
-                      },
+                        backgroundColor: busy ? theme.disabled : theme.card
+                      }
                     ]}
                   >
                     <Text
                       style={[
                         styles.secondaryButtonText,
-                        { color: busy ? theme.disabledForeground : theme.foreground },
+                        {
+                          color: busy
+                            ? theme.disabledForeground
+                            : theme.foreground
+                        }
                       ]}
                     >
                       إكمال لاحقًا
@@ -526,7 +800,11 @@ function AuthenticatedSetup() {
               </View>
             ) : step === "channel" ? (
               <View style={styles.formStep}>
-                <Image source={require("@/assets/images/setup-accounts.png")} style={styles.hero} resizeMode="contain" />
+                <Image
+                  source={require("@/assets/images/setup-accounts.png")}
+                  style={styles.hero}
+                  resizeMode="contain"
+                />
                 <Text
                   accessibilityRole="header"
                   style={[styles.title, { color: theme.foreground }]}
@@ -561,19 +839,28 @@ function AuthenticatedSetup() {
                       opacity: !busy && pressed ? 0.88 : 1,
                       shadowColor: theme.primary,
                       shadowOpacity: busy ? 0 : 0.28,
-                      elevation: busy ? 0 : 5,
-                    },
+                      elevation: busy ? 0 : 5
+                    }
                   ]}
                 >
                   <Text
                     style={[
                       styles.primaryButtonText,
-                      { color: busy ? theme.disabledForeground : theme.primaryForeground },
+                      {
+                        color: busy
+                          ? theme.disabledForeground
+                          : theme.primaryForeground
+                      }
                     ]}
                   >
                     ربط الآن
                   </Text>
-                  <ArrowLeft size={18} color={busy ? theme.disabledForeground : theme.primaryForeground} />
+                  <ArrowLeft
+                    size={18}
+                    color={
+                      busy ? theme.disabledForeground : theme.primaryForeground
+                    }
+                  />
                 </Pressable>
 
                 <Pressable
@@ -586,12 +873,24 @@ function AuthenticatedSetup() {
                     {
                       backgroundColor: busy ? theme.disabled : theme.card,
                       borderColor: theme.border,
-                      opacity: !busy && pressed ? 0.72 : 1,
-                    },
+                      opacity: !busy && pressed ? 0.72 : 1
+                    }
                   ]}
                 >
-                  <LayoutDashboard size={17} color={busy ? theme.disabledForeground : theme.foreground} />
-                  <Text style={[styles.secondaryButtonText, { color: busy ? theme.disabledForeground : theme.foreground }]}>
+                  <LayoutDashboard
+                    size={17}
+                    color={busy ? theme.disabledForeground : theme.foreground}
+                  />
+                  <Text
+                    style={[
+                      styles.secondaryButtonText,
+                      {
+                        color: busy
+                          ? theme.disabledForeground
+                          : theme.foreground
+                      }
+                    ]}
+                  >
                     ادخل لوحة التحكم
                   </Text>
                 </Pressable>
@@ -605,53 +904,238 @@ function AuthenticatedSetup() {
                   hitSlop={6}
                 >
                   <ArrowRight size={16} color={theme.mutedForeground} />
-                  <Text style={[styles.backText, { color: theme.mutedForeground }]}>
+                  <Text
+                    style={[styles.backText, { color: theme.mutedForeground }]}
+                  >
                     السابق
                   </Text>
                 </Pressable>
               </View>
             ) : step === "automation" ? (
               <View style={styles.formStep}>
-                <Image source={require("@/assets/images/setup-automation.png")} style={styles.hero} resizeMode="contain" />
-                <Text accessibilityRole="header" style={[styles.title, { color: theme.foreground }]}>الأتمتة والردود</Text>
-                <Text style={[styles.description, { color: theme.mutedForeground }]}>يمكنك تخصيص إعدادات الردود من صفحة إعدادات المحادثات في أي وقت.</Text>
-                {["الأسئلة الشائعة", "الردود الذكية", "إعدادات المحادثات"].map((label) => (
-                  <Pressable key={label} accessibilityRole="button" onPress={() => router.push("/inbox/reply-settings")}
-                    style={[styles.select, { width: "100%", borderColor: theme.border, backgroundColor: theme.inputSurface }]}>
-                    <ArrowLeft size={17} color={theme.primary} />
-                    <Text style={[styles.selectText, { color: theme.foreground }]}>{label}</Text>
-                  </Pressable>
-                ))}
-                <View style={[styles.infoBanner, { backgroundColor: theme.primarySoft }]}><Info size={18} color={theme.primary} /><Text style={[styles.infoText, { color: theme.foreground }]}>يمكنك تخصيص الردود حسب المنصة المستخدمة.</Text></View>
-                {formError ? <Text accessibilityRole="alert" style={[styles.error, { color: theme.destructive }]}>{formError}</Text> : null}
-                <Pressable accessibilityRole="button" disabled={busy} accessibilityState={{ disabled: busy, busy: finishAutomation.isPending }} onPress={() => { if (actionLock.current) return; actionLock.current = true; setFormError(null); finishAutomation.mutate(); }}
-                  style={[styles.primaryButton, { backgroundColor: busy ? theme.disabled : theme.primary, shadowColor: theme.primary, shadowOpacity: busy ? 0 : 0.28, elevation: busy ? 0 : 5 }]}>
-                  <Text style={[styles.primaryButtonText, { color: busy ? theme.disabledForeground : theme.primaryForeground }]}>{finishAutomation.isPending ? "جارٍ الحفظ…" : "متابعة"}</Text><ArrowLeft size={18} color={busy ? theme.disabledForeground : theme.primaryForeground} />
+                <Image
+                  source={require("@/assets/images/setup-automation.png")}
+                  style={styles.hero}
+                  resizeMode="contain"
+                />
+                <Text
+                  accessibilityRole="header"
+                  style={[styles.title, { color: theme.foreground }]}
+                >
+                  الأتمتة والردود
+                </Text>
+                <Text
+                  style={[styles.description, { color: theme.mutedForeground }]}
+                >
+                  يمكنك تخصيص إعدادات الردود من صفحة إعدادات المحادثات في أي
+                  وقت.
+                </Text>
+                {["الأسئلة الشائعة", "الردود الذكية", "إعدادات المحادثات"].map(
+                  (label) => (
+                    <Pressable
+                      key={label}
+                      accessibilityRole="button"
+                      onPress={() => router.push("/inbox/reply-settings")}
+                      style={[
+                        styles.select,
+                        {
+                          width: "100%",
+                          borderColor: theme.controlBorder,
+                          backgroundColor: theme.inputSurface
+                        }
+                      ]}
+                    >
+                      <ArrowLeft size={17} color={theme.primary} />
+                      <Text
+                        style={[styles.selectText, { color: theme.foreground }]}
+                      >
+                        {label}
+                      </Text>
+                    </Pressable>
+                  )
+                )}
+                <View
+                  style={[
+                    styles.infoBanner,
+                    { backgroundColor: theme.primarySoft }
+                  ]}
+                >
+                  <Info size={18} color={theme.primary} />
+                  <Text style={[styles.infoText, { color: theme.foreground }]}>
+                    يمكنك تخصيص الردود حسب المنصة المستخدمة.
+                  </Text>
+                </View>
+                {formError ? (
+                  <Text
+                    accessibilityRole="alert"
+                    style={[styles.error, { color: theme.destructive }]}
+                  >
+                    {formError}
+                  </Text>
+                ) : null}
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={busy}
+                  accessibilityState={{
+                    disabled: busy,
+                    busy: finishAutomation.isPending
+                  }}
+                  onPress={() => {
+                    if (actionLock.current) return;
+                    actionLock.current = true;
+                    setFormError(null);
+                    finishAutomation.mutate();
+                  }}
+                  style={[
+                    styles.primaryButton,
+                    {
+                      backgroundColor: busy ? theme.disabled : theme.primary,
+                      shadowColor: theme.primary,
+                      shadowOpacity: busy ? 0 : 0.28,
+                      elevation: busy ? 0 : 5
+                    }
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.primaryButtonText,
+                      {
+                        color: busy
+                          ? theme.disabledForeground
+                          : theme.primaryForeground
+                      }
+                    ]}
+                  >
+                    {finishAutomation.isPending ? "جارٍ الحفظ…" : "متابعة"}
+                  </Text>
+                  <ArrowLeft
+                    size={18}
+                    color={
+                      busy ? theme.disabledForeground : theme.primaryForeground
+                    }
+                  />
                 </Pressable>
-                <Pressable accessibilityRole="button" disabled={busy} onPress={() => handleExit("dashboard")} style={[styles.secondaryButton, { borderColor: theme.border }]}>
-                  <Text style={[styles.secondaryButtonText, { color: theme.foreground }]}>إكمال لاحقًا</Text>
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={busy}
+                  onPress={() => handleExit("dashboard")}
+                  style={[
+                    styles.secondaryButton,
+                    { borderColor: theme.border }
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.secondaryButtonText,
+                      { color: theme.foreground }
+                    ]}
+                  >
+                    إكمال لاحقًا
+                  </Text>
                 </Pressable>
-                <Pressable accessibilityRole="button" disabled={busy} onPress={() => router.replace("/connect-accounts")} style={styles.backRow}>
-                  <ArrowRight size={16} color={theme.mutedForeground} /><Text style={[styles.backText, { color: theme.mutedForeground }]}>السابق</Text>
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={busy}
+                  onPress={() => router.replace("/connect-accounts")}
+                  style={styles.backRow}
+                >
+                  <ArrowRight size={16} color={theme.mutedForeground} />
+                  <Text
+                    style={[styles.backText, { color: theme.mutedForeground }]}
+                  >
+                    السابق
+                  </Text>
                 </Pressable>
               </View>
             ) : (
               <View style={styles.formStep}>
-                <Image source={require("@/assets/images/setup-launch.png")} style={styles.hero} resizeMode="contain" />
-                <Text accessibilityRole="header" style={[styles.title, { color: theme.foreground }]}>جاهز للانطلاق!</Text>
-                <View style={[styles.infoBanner, { backgroundColor: theme.primarySoft }]}><Check size={20} color={theme.primary} /><Text style={[styles.infoText, { color: theme.foreground }]}>تم اكتمال الإعداد بنجاح</Text></View>
-                {!status.data?.socialAccountsCompleted ? <Text style={[styles.description, { color: theme.mutedForeground }]}>يمكنك إكمال ربط حساب مؤهل لاحقًا من لوحة التحكم.</Text> : null}
-                <Pressable accessibilityRole="button" onPress={() => router.replace("/(tabs)")} style={[styles.primaryButton, { backgroundColor: theme.primary }]}><Text style={[styles.primaryButtonText, { color: theme.primaryForeground }]}>الانتقال إلى لوحة التحكم</Text></Pressable>
-                <Pressable accessibilityRole="button" accessibilityState={{ expanded: summaryOpen }} onPress={() => setSummaryOpen((open) => !open)} style={[styles.secondaryButton, { borderColor: theme.border }]}><Text style={[styles.secondaryButtonText, { color: theme.foreground }]}>مشاهدة ملخص الإعداد</Text></Pressable>
-                {summaryOpen ? <View style={[styles.infoBanner, { backgroundColor: theme.inputSurface }]}><Text style={[styles.infoText, { color: theme.foreground }]}>{`النشاط: ${activeWorkspace?.name ?? name}
+                <Image
+                  source={require("@/assets/images/setup-launch.png")}
+                  style={styles.hero}
+                  resizeMode="contain"
+                />
+                <Text
+                  accessibilityRole="header"
+                  style={[styles.title, { color: theme.foreground }]}
+                >
+                  جاهز للانطلاق!
+                </Text>
+                <View
+                  style={[
+                    styles.infoBanner,
+                    { backgroundColor: theme.primarySoft }
+                  ]}
+                >
+                  <Check size={20} color={theme.primary} />
+                  <Text style={[styles.infoText, { color: theme.foreground }]}>
+                    تم اكتمال الإعداد بنجاح
+                  </Text>
+                </View>
+                {!status.data?.socialAccountsCompleted ? (
+                  <Text
+                    style={[
+                      styles.description,
+                      { color: theme.mutedForeground }
+                    ]}
+                  >
+                    يمكنك إكمال ربط حساب مؤهل لاحقًا من لوحة التحكم.
+                  </Text>
+                ) : null}
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => router.replace("/(tabs)")}
+                  style={[
+                    styles.primaryButton,
+                    { backgroundColor: theme.primary }
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.primaryButtonText,
+                      { color: theme.primaryForeground }
+                    ]}
+                  >
+                    الانتقال إلى لوحة التحكم
+                  </Text>
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityState={{ expanded: summaryOpen }}
+                  onPress={() => setSummaryOpen((open) => !open)}
+                  style={[
+                    styles.secondaryButton,
+                    { borderColor: theme.border }
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.secondaryButtonText,
+                      { color: theme.foreground }
+                    ]}
+                  >
+                    مشاهدة ملخص الإعداد
+                  </Text>
+                </Pressable>
+                {summaryOpen ? (
+                  <View
+                    style={[
+                      styles.infoBanner,
+                      { backgroundColor: theme.inputSurface }
+                    ]}
+                  >
+                    <Text
+                      style={[styles.infoText, { color: theme.foreground }]}
+                    >{`النشاط: ${activeWorkspace?.name ?? name}
 نوع النشاط: ${activeWorkspace?.businessType ?? businessType ?? "لم يُحدد"}
 البلد: ${typeof Intl.DisplayNames === "function" ? new Intl.DisplayNames(["ar"], { type: "region" }).of(activeWorkspace?.country ?? country) : (activeWorkspace?.country ?? country)}
-الحسابات: ${status.data?.socialAccountsCompleted ? "مكتمل" : "يمكن إكمال الربط لاحقًا"}`}</Text></View> : null}
+الحسابات: ${status.data?.socialAccountsCompleted ? "مكتمل" : "يمكن إكمال الربط لاحقًا"}`}</Text>
+                  </View>
+                ) : null}
               </View>
             )}
           </View>
         </View>
-      </ScrollView>
+      </KeyboardAwareScrollViewCompat>
     </LinearGradient>
   );
 }
@@ -675,14 +1159,14 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     gap: 14,
-    padding: 24,
+    padding: 24
   },
   loadingText: { fontSize: 15, lineHeight: 24, textAlign: "center" },
   retryInlineButton: {
     minHeight: 44,
     justifyContent: "center",
     alignItems: "center",
-    paddingHorizontal: 14,
+    paddingHorizontal: 14
   },
   retryInlineLabel: { fontSize: 14, fontWeight: "700" },
   closeRow: {
@@ -695,7 +1179,7 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     paddingVertical: 7,
     paddingHorizontal: 14,
-    marginBottom: 12,
+    marginBottom: 12
   },
   closeRowText: { fontSize: 13, fontWeight: "700" },
   readOnlyNote: { fontSize: 13, lineHeight: 21, fontWeight: "600" },
@@ -707,67 +1191,45 @@ const styles = StyleSheet.create({
     bottom: -190,
     start: -180,
     opacity: 0.55,
-    transform: [{ rotate: "-8deg" }],
+    transform: [{ rotate: "-8deg" }]
   },
   scrollContent: {
     flexGrow: 1,
     justifyContent: "center",
     alignItems: "center",
-    paddingHorizontal: 16,
+    paddingHorizontal: 16
   },
   column: { width: "100%", gap: 14 },
   brand: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    gap: 9,
+    gap: 9
   },
   stepContent: {
     width: "100%",
     alignItems: "center",
     gap: 12,
     paddingHorizontal: 4,
-    paddingTop: 8,
+    paddingTop: 8
   },
   formStep: { width: "100%", alignItems: "center", gap: 12 },
-  stepper: {
-    width: "100%",
-    flexDirection: "row",
-    alignItems: "flex-start",
-    justifyContent: "center",
-    paddingHorizontal: 2,
-  },
-  stepItem: { alignItems: "center", gap: 5, width: 92 },
-  stepCircle: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
-    borderWidth: 1.5,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  stepNumber: { fontSize: 13, fontWeight: "800" },
-  stepLabel: { fontSize: 12, lineHeight: 17, textAlign: "center" },
-  connector: {
-    flex: 1,
-    minWidth: 24,
-    height: 2,
-    marginTop: 14,
-    borderRadius: 1,
-  },
+  // The stepper's own styles lived here and were dead: the visual stepper is
+  // `OnboardingStepper`, which carries its own. Six unused styles are easy to
+  // copy from when the next screen needs "a stepper".
   hero: { width: 112, height: 92 },
   title: {
     fontSize: 23,
     lineHeight: 34,
     fontWeight: "800",
     textAlign: "center",
-    marginTop: 2,
+    marginTop: 2
   },
   description: {
     fontSize: 14,
     lineHeight: 23,
     textAlign: "center",
-    maxWidth: 360,
+    maxWidth: 360
   },
   field: { width: "100%", gap: 8 },
   fieldLabel: { fontSize: 14, fontWeight: "800" },
@@ -779,13 +1241,32 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     fontSize: 15,
     fontWeight: "600",
-    textAlign: "right",
+    textAlign: "right"
   },
-  select: { minHeight: 50, borderRadius: 14, borderWidth: 1, paddingHorizontal: 14, flexDirection: "row", alignItems: "center", gap: 10 },
+  select: {
+    minHeight: 50,
+    borderRadius: 14,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10
+  },
   selectText: { flex: 1, fontSize: 14, textAlign: "right" },
   typeList: { borderWidth: 1, borderRadius: 14, overflow: "hidden" },
-  typeOption: { minHeight: 44, justifyContent: "center", paddingHorizontal: 14 },
-  infoBanner: { width: "100%", borderRadius: 12, padding: 12, flexDirection: "row-reverse", alignItems: "center", gap: 8 },
+  typeOption: {
+    minHeight: 44,
+    justifyContent: "center",
+    paddingHorizontal: 14
+  },
+  infoBanner: {
+    width: "100%",
+    borderRadius: 12,
+    padding: 12,
+    flexDirection: "row-reverse",
+    alignItems: "center",
+    gap: 8
+  },
   infoText: { flex: 1, fontSize: 14, lineHeight: 21, textAlign: "right" },
   error: { fontSize: 13.5, lineHeight: 20, textAlign: "center" },
   primaryButton: {
@@ -800,7 +1281,7 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 10 },
     shadowOpacity: 0.28,
     shadowRadius: 18,
-    elevation: 5,
+    elevation: 5
   },
   primaryButtonText: { fontSize: 15.5, fontWeight: "800" },
   secondaryButton: {
@@ -811,7 +1292,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     flexDirection: "row",
-    gap: 8,
+    gap: 8
   },
   secondaryButtonText: { fontSize: 14.5, fontWeight: "800" },
   backRow: {
@@ -819,7 +1300,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 6,
     paddingVertical: 10,
-    paddingHorizontal: 14,
+    paddingHorizontal: 14
   },
-  backText: { fontSize: 14, fontWeight: "700" },
+  backText: { fontSize: 14, fontWeight: "700" }
 });

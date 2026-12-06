@@ -1,19 +1,52 @@
+import { PasswordVisibilityToggle } from "@/components/PasswordVisibilityToggle";
 import { Link } from "expo-router";
 import React from "react";
+import { useClerk, useSignUp } from "@clerk/expo";
 import { Pressable, StyleSheet, View } from "react-native";
-import { Check, Eye, EyeOff, LockKeyhole, Mail, ArrowLeft } from "lucide-react-native";
-import { CairoText as Text, CairoTextInput as TextInput } from "@/components/CairoTypography";
+import { Check, LockKeyhole, Mail, ArrowLeft } from "lucide-react-native";
+import {
+  CairoText as Text,
+  CairoTextInput as TextInput
+} from "@/components/CairoTypography";
 import { AuthFrame, authStyles } from "@/components/AuthFrame";
 import { GoogleLogo } from "@/components/GoogleLogo";
 import { SocialPlatformIcon } from "@/components/SocialPlatformIcon";
-import { PasswordResetForm, SecondFactorForm } from "@/components/SignInAdditionalForms";
+import {
+  PasswordResetForm,
+  SecondFactorForm
+} from "@/components/SignInAdditionalForms";
 import { AuthAlert } from "@/components/AuthAlert";
 import { useAuthTheme } from "@/hooks/useAuthTheme";
 import { useSignInFlow } from "@/hooks/use-sign-in-flow";
-import { readRememberedEmail, syncRememberedEmail } from "@/lib/remembered-email";
+import {
+  type ClerkEnvironmentLike,
+  resolveSignUpRequirements
+} from "@/lib/sign-up-requirements";
+import {
+  readRememberedEmail,
+  syncRememberedEmail
+} from "@/lib/remembered-email";
 
 export default function SignInScreen() {
   const theme = useAuthTheme();
+  // `returnKeyType="next"` on the email field promised a jump to the password
+  // field and did nothing: pressing return closed the keyboard and left the
+  // merchant to find the next field themselves. The ref makes the label true.
+  // `TextInput` here is the styled Cairo wrapper, so the ref type is the
+  // React Native component's instance type rather than the wrapper's props.
+  const passwordInputRef =
+    React.useRef<React.ComponentRef<typeof TextInput>>(null);
+  // The reset form needs the instance's minimum password length, which the
+  // sign-up screen already reads from Clerk's environment. Without it the form
+  // guessed 8 and an instance configured for more rejected a password the
+  // button had just let through.
+  const clerk = useClerk();
+  const { signUp } = useSignUp();
+  const requirements = resolveSignUpRequirements(
+    (clerk as unknown as { environment?: ClerkEnvironmentLike | null })
+      .environment,
+    signUp
+  );
   const {
     signIn,
     emailAddress,
@@ -27,6 +60,7 @@ export default function SignInScreen() {
     secondFactor,
     resetStep,
     setResetStep,
+    resetCodeSentAt,
     newPassword,
     setNewPassword,
     showNewPassword,
@@ -48,13 +82,14 @@ export default function SignInScreen() {
     restartSignIn,
     verifySecondFactor,
     startPasswordReset,
+    leavePasswordReset,
     resendPasswordResetCode,
     verifyPasswordResetCode,
     finishPasswordReset,
     signInWithProvider,
     secondFactorLabel,
     title,
-    subtitle,
+    subtitle
   } = useSignInFlow();
 
   const [remember, setRemember] = React.useState(true);
@@ -63,7 +98,9 @@ export default function SignInScreen() {
     let active = true;
     void readRememberedEmail().then((stored) => {
       if (!active || !stored) return;
-      setEmailAddress((current) => (current.trim().length > 0 ? current : stored));
+      setEmailAddress((current) =>
+        current.trim().length > 0 ? current : stored
+      );
     });
     return () => {
       active = false;
@@ -109,9 +146,12 @@ export default function SignInScreen() {
             setNewPassword={setNewPassword}
             showNewPassword={showNewPassword}
             setShowNewPassword={setShowNewPassword}
-            setResetStep={setResetStep}
+            leavePasswordReset={leavePasswordReset}
             setErrorMessage={setErrorMessage}
             setSuccessMessage={setSuccessMessage}
+            successMessage={successMessage}
+            resetCodeSentAt={resetCodeSentAt}
+            passwordMinLength={requirements.passwordMinLength}
             startPasswordReset={startPasswordReset}
             resendPasswordResetCode={resendPasswordResetCode}
             verifyPasswordResetCode={verifyPasswordResetCode}
@@ -122,7 +162,9 @@ export default function SignInScreen() {
           />
         ) : (
           <>
-            <Text style={[authStyles.label, { color: theme.foreground }]}>البريد الإلكتروني</Text>
+            <Text style={[authStyles.label, { color: theme.foreground }]}>
+              البريد الإلكتروني
+            </Text>
             <View style={inputRowStyle("email")}>
               <Mail size={18} color={theme.icon} />
               <TextInput
@@ -133,19 +175,23 @@ export default function SignInScreen() {
                 keyboardType="email-address"
                 textContentType="emailAddress"
                 returnKeyType="next"
+                onSubmitEditing={() => passwordInputRef.current?.focus()}
+                submitBehavior="submit"
                 placeholder="example@domain.com"
                 placeholderTextColor={theme.mutedForeground}
                 style={[
                   authStyles.input,
                   authStyles.ltrInput,
                   !emailAddress && { textAlign: "right" },
-                  { color: theme.foreground },
+                  { color: theme.foreground }
                 ]}
                 accessibilityLabel="البريد الإلكتروني"
                 {...inputFocusProps("email")}
               />
             </View>
-            <Text style={[authStyles.label, { color: theme.foreground }]}>كلمة المرور</Text>
+            <Text style={[authStyles.label, { color: theme.foreground }]}>
+              كلمة المرور
+            </Text>
             <View style={inputRowStyle("password")}>
               <LockKeyhole size={18} color={theme.icon} />
               <TextInput
@@ -161,25 +207,19 @@ export default function SignInScreen() {
                   authStyles.input,
                   authStyles.ltrInput,
                   !password && { textAlign: "right" },
-                  { color: theme.foreground },
+                  { color: theme.foreground }
                 ]}
+                ref={passwordInputRef}
                 accessibilityLabel="كلمة المرور"
                 {...inputFocusProps("password")}
                 onSubmitEditing={handleSubmit}
                 returnKeyType="go"
               />
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={showPassword ? "إخفاء كلمة المرور" : "إظهار كلمة المرور"}
-                onPress={() => setShowPassword((visible) => !visible)}
-                hitSlop={12}
-              >
-                {showPassword ? (
-                  <EyeOff size={18} color={theme.mutedForeground} />
-                ) : (
-                  <Eye size={18} color={theme.mutedForeground} />
-                )}
-              </Pressable>
+              <PasswordVisibilityToggle
+                visible={showPassword}
+                onToggle={() => setShowPassword((visible) => !visible)}
+                size={18}
+              />
             </View>
 
             <View style={styles.optionsRow}>
@@ -195,16 +235,28 @@ export default function SignInScreen() {
                   style={[
                     styles.checkbox,
                     {
-                      borderColor: remember ? theme.primary : theme.border,
-                      backgroundColor: remember ? theme.primary : theme.inputSurface,
-                    },
+                      borderColor: remember
+                        ? theme.primary
+                        : theme.controlBorder,
+                      backgroundColor: remember
+                        ? theme.primary
+                        : theme.inputSurface
+                    }
                   ]}
                 >
                   {remember ? (
-                    <Check size={12} color={theme.primaryForeground} strokeWidth={3} />
+                    <Check
+                      size={12}
+                      color={theme.primaryForeground}
+                      strokeWidth={3}
+                    />
                   ) : null}
                 </View>
-                <Text style={[styles.rememberLabel, { color: theme.foreground }]}>تذكرني</Text>
+                <Text
+                  style={[styles.rememberLabel, { color: theme.foreground }]}
+                >
+                  تذكرني
+                </Text>
               </Pressable>
               <Pressable
                 accessibilityRole="button"
@@ -215,7 +267,9 @@ export default function SignInScreen() {
                 style={styles.inlineLinkButton}
                 hitSlop={8}
               >
-                <Text style={[styles.forgotLink, { color: theme.link }]}>نسيت كلمة المرور؟</Text>
+                <Text style={[styles.forgotLink, { color: theme.link }]}>
+                  نسيت كلمة المرور؟
+                </Text>
               </Pressable>
             </View>
 
@@ -225,7 +279,9 @@ export default function SignInScreen() {
 
             {(() => {
               const submitDisabled = !emailAddress.trim() || !password || busy;
-              const submitFg = submitDisabled ? theme.disabledForeground : theme.primaryForeground;
+              const submitFg = submitDisabled
+                ? theme.disabledForeground
+                : theme.primaryForeground;
               return (
                 <Pressable
                   accessibilityRole="button"
@@ -235,8 +291,10 @@ export default function SignInScreen() {
                   style={[
                     authStyles.button,
                     {
-                      backgroundColor: submitDisabled ? theme.disabled : theme.primary,
-                    },
+                      backgroundColor: submitDisabled
+                        ? theme.disabled
+                        : theme.primary
+                    }
                   ]}
                 >
                   <Text style={[authStyles.buttonText, { color: submitFg }]}>
@@ -248,11 +306,17 @@ export default function SignInScreen() {
             })()}
 
             <View style={styles.divider}>
-              <View style={[styles.dividerLine, { backgroundColor: theme.border }]} />
-              <Text style={[styles.dividerText, { color: theme.mutedForeground }]}>
+              <View
+                style={[styles.dividerLine, { backgroundColor: theme.border }]}
+              />
+              <Text
+                style={[styles.dividerText, { color: theme.mutedForeground }]}
+              >
                 أو سجل الدخول عبر
               </Text>
-              <View style={[styles.dividerLine, { backgroundColor: theme.border }]} />
+              <View
+                style={[styles.dividerLine, { backgroundColor: theme.border }]}
+              />
             </View>
 
             <View style={styles.socialRow}>
@@ -261,7 +325,10 @@ export default function SignInScreen() {
                 accessibilityLabel="المتابعة عبر فيسبوك"
                 onPress={() => void signInWithProvider("oauth_facebook")}
                 testID="sign-in-facebook"
-                accessibilityState={{ disabled: busy, busy: socialLoading === "facebook" }}
+                accessibilityState={{
+                  disabled: busy,
+                  busy: socialLoading === "facebook"
+                }}
                 disabled={busy}
                 style={[
                   authStyles.secondaryButton,
@@ -269,8 +336,10 @@ export default function SignInScreen() {
                   {
                     borderColor: theme.border,
                     backgroundColor:
-                      busy && socialLoading !== "facebook" ? theme.disabled : theme.card,
-                  },
+                      busy && socialLoading !== "facebook"
+                        ? theme.disabled
+                        : theme.card
+                  }
                 ]}
               >
                 <SocialPlatformIcon platform="facebook" size={19} />
@@ -281,8 +350,8 @@ export default function SignInScreen() {
                       color:
                         busy && socialLoading !== "facebook"
                           ? theme.disabledForeground
-                          : theme.foreground,
-                    },
+                          : theme.foreground
+                    }
                   ]}
                 >
                   {socialLoading === "facebook" ? "جارٍ المتابعة…" : "فيسبوك"}
@@ -293,7 +362,10 @@ export default function SignInScreen() {
                 accessibilityLabel="المتابعة عبر جوجل"
                 onPress={() => void signInWithProvider("oauth_google")}
                 testID="sign-in-google"
-                accessibilityState={{ disabled: busy, busy: socialLoading === "google" }}
+                accessibilityState={{
+                  disabled: busy,
+                  busy: socialLoading === "google"
+                }}
                 disabled={busy}
                 style={[
                   authStyles.secondaryButton,
@@ -301,8 +373,10 @@ export default function SignInScreen() {
                   {
                     borderColor: theme.border,
                     backgroundColor:
-                      busy && socialLoading !== "google" ? theme.disabled : theme.card,
-                  },
+                      busy && socialLoading !== "google"
+                        ? theme.disabled
+                        : theme.card
+                  }
                 ]}
               >
                 <GoogleLogo size={19} />
@@ -313,8 +387,8 @@ export default function SignInScreen() {
                       color:
                         busy && socialLoading !== "google"
                           ? theme.disabledForeground
-                          : theme.foreground,
-                    },
+                          : theme.foreground
+                    }
                   ]}
                 >
                   {socialLoading === "google" ? "جارٍ المتابعة…" : "جوجل"}
@@ -324,15 +398,19 @@ export default function SignInScreen() {
           </>
         )}
 
-        {/* The main step shows the alert above its button; the second-factor and
-            reset steps keep it here because their button lives inside the form. */}
-        {errorMessage && (requiresSecondFactor || resetStep) ? (
+        {/* The main and reset steps render their own alert above their fields;
+            the second-factor form keeps it here because its button lives inside
+            the form and the message is about the code it just verified. */}
+        {errorMessage && requiresSecondFactor ? (
           <AuthAlert message={errorMessage} />
         ) : null}
         {successMessage && !resetStep && requiresSecondFactor ? (
           <Text
             accessibilityRole="alert"
-            style={[authStyles.hint, { color: theme.primary, textAlign: "center" }]}
+            style={[
+              authStyles.hint,
+              { color: theme.primary, textAlign: "center" }
+            ]}
           >
             {successMessage}
           </Text>
@@ -348,17 +426,23 @@ export default function SignInScreen() {
               style={styles.inlineLinkButton}
             >
               <Text style={[authStyles.linkText, { color: theme.link }]}>
-                {loading ? "جارٍ الرجوع…" : "العودة لاختيار حساب أو طريقة دخول أخرى"}
+                {loading
+                  ? "جارٍ الرجوع…"
+                  : "العودة لاختيار حساب أو طريقة دخول أخرى"}
               </Text>
             </Pressable>
           ) : resetStep ? null : (
             <>
-              <Text style={[styles.footerHint, { color: theme.mutedForeground }]}>
+              <Text
+                style={[styles.footerHint, { color: theme.mutedForeground }]}
+              >
                 ليس لديك حساب؟
               </Text>
               <Link href="/(auth)/sign-up" asChild>
                 <Pressable style={styles.inlineLinkButton}>
-                  <Text style={[styles.footerLink, { color: theme.link }]}>إنشاء حساب جديد</Text>
+                  <Text style={[styles.footerLink, { color: theme.link }]}>
+                    إنشاء حساب جديد
+                  </Text>
                 </Pressable>
               </Link>
             </>
@@ -376,18 +460,18 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
     marginTop: 2,
-    marginBottom: 2,
+    marginBottom: 2
   },
   rememberButton: {
     minHeight: 44,
     flexDirection: "row",
     alignItems: "center",
-    gap: 7,
+    gap: 7
   },
   inlineLinkButton: {
     minHeight: 44,
     justifyContent: "center",
-    paddingHorizontal: 4,
+    paddingHorizontal: 4
   },
   checkbox: {
     width: 19,
@@ -395,17 +479,22 @@ const styles = StyleSheet.create({
     borderRadius: 5,
     borderWidth: 1.5,
     alignItems: "center",
-    justifyContent: "center",
+    justifyContent: "center"
   },
   rememberLabel: { fontSize: 13.5, fontWeight: "600" },
   forgotLink: { fontSize: 13.5, fontWeight: "800" },
-  divider: { flexDirection: "row", alignItems: "center", gap: 10, marginVertical: 3 },
+  divider: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    marginVertical: 3
+  },
   dividerLine: { flex: 1, height: 1 },
   dividerText: { fontSize: 12.5 },
   socialRow: { flexDirection: "row", gap: 10 },
   // The brand names are Latin, so the mark sits to the left of the label even
   // inside the RTL row — exactly like the reference artwork.
-  socialButton: { flex: 1, flexDirection: 'row-reverse' },
+  socialButton: { flex: 1, flexDirection: "row-reverse" },
   footerHint: { fontSize: 13.5 },
-  footerLink: { fontSize: 13.5, fontWeight: "800" },
+  footerLink: { fontSize: 13.5, fontWeight: "800" }
 });

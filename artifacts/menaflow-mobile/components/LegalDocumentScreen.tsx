@@ -10,11 +10,11 @@ import {
   LEGAL_DOCUMENTS,
   OPERATOR,
   legalTextsComplete,
-  type LegalDocumentKey,
+  type LegalDocumentKey
 } from "@workspace/legal";
 
 export function LegalDocumentScreen({
-  document,
+  document
 }: {
   document: LegalDocumentKey;
 }) {
@@ -30,8 +30,8 @@ export function LegalDocumentScreen({
           styles.content,
           {
             paddingTop: Math.max(insets.top, 16) + 12,
-            paddingBottom: Math.max(insets.bottom, 24) + 16,
-          },
+            paddingBottom: Math.max(insets.bottom, 24) + 16
+          }
         ]}
         showsVerticalScrollIndicator={false}
       >
@@ -46,8 +46,8 @@ export function LegalDocumentScreen({
             styles.backButton,
             {
               backgroundColor: pressed ? colors.secondary : colors.card,
-              borderColor: colors.border,
-            },
+              borderColor: colors.border
+            }
           ]}
         >
           <ArrowRight size={18} color={colors.primary} />
@@ -63,21 +63,30 @@ export function LegalDocumentScreen({
           آخر تحديث: {OPERATOR.updatedOn}
         </Text>
 
-        {__DEV__ && !complete ? (
+        {/*
+          Shown in every build, not just development. The point of an unfilled
+          operator field is that the document is not publishable yet, and the
+          person who most needs to see that is the one doing a production or
+          store build — the only audience `__DEV__` excluded. The inline
+          `[[…]]` markers alone are too easy to skim past.
+        */}
+        {!complete ? (
           <View
             accessibilityRole="alert"
             style={[
               styles.notice,
-              { backgroundColor: colors.accent, borderColor: colors.border },
+              { backgroundColor: colors.accent, borderColor: colors.border }
             ]}
           >
             <Text style={[styles.noticeTitle, { color: colors.foreground }]}>
               مسودة — تنقصها بيانات المشغّل
             </Text>
-            <Text style={[styles.noticeText, { color: colors.mutedForeground }]}>
-              النص يصف ما يفعله النظام فعلاً، لكنه يبقى غير مكتمل حتى تُعبّأ
-              بيانات المشغّل القانونية (الاسم والعنوان والبريد) في
-              lib/legal-texts.ts.
+            <Text
+              style={[styles.noticeText, { color: colors.mutedForeground }]}
+            >
+              النص يصف ما يفعله النظام فعلاً، لكنه يبقى غير مكتمل حتى تُعبّأ بيانات
+              المشغّل القانونية (الاسم والعنوان والبريد) في
+              lib/legal/src/documents.ts (ثابت OPERATOR).
             </Text>
           </View>
         ) : null}
@@ -91,7 +100,7 @@ export function LegalDocumentScreen({
             key={section.title}
             style={[
               styles.section,
-              { backgroundColor: colors.card, borderColor: colors.border },
+              { backgroundColor: colors.card, borderColor: colors.border }
             ]}
           >
             <Text style={[styles.sectionTitle, { color: colors.foreground }]}>
@@ -121,7 +130,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingTop: 24,
     paddingBottom: 36,
-    gap: 14,
+    gap: 14
   },
   backButton: {
     minHeight: 44,
@@ -132,14 +141,14 @@ const styles = StyleSheet.create({
     gap: 8,
     borderWidth: 1,
     borderRadius: 14,
-    paddingHorizontal: 12,
+    paddingHorizontal: 12
   },
   backText: { fontSize: 14, fontWeight: "700" },
   title: {
     fontSize: 24,
     lineHeight: 34,
     fontWeight: "900",
-    textAlign: "right",
+    textAlign: "right"
   },
   notice: { borderWidth: 1, borderRadius: 16, padding: 16, gap: 8 },
   noticeTitle: { fontSize: 16, fontWeight: "800", textAlign: "right" },
@@ -148,5 +157,10 @@ const styles = StyleSheet.create({
   sectionTitle: { fontSize: 16, fontWeight: "800", textAlign: "right" },
   sectionText: { fontSize: 14, lineHeight: 22, textAlign: "right" },
   updated: { fontSize: 13, textAlign: "right" },
-  summary: { fontSize: 15, lineHeight: 24, fontWeight: "700", textAlign: "right" },
+  summary: {
+    fontSize: 15,
+    lineHeight: 24,
+    fontWeight: "700",
+    textAlign: "right"
+  }
 });

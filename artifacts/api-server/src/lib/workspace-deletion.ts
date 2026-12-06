@@ -45,9 +45,13 @@ import {
   workspaceOnboarding,
   workspaceSubscriptionUsage,
   workspaceSubscriptions,
-  workspaces,
+  workspaces
 } from "@workspace/db";
-import { EvolutionApiError, clearConnectionStateCache, evolutionRequest } from "./whatsapp-evolution";
+import {
+  EvolutionApiError,
+  clearConnectionStateCache,
+  evolutionRequest
+} from "./whatsapp-evolution";
 import { deleteMediaObjectsByPrefixes } from "./whatsapp-media-storage";
 import { decryptMetaToken } from "./meta-token-crypto";
 import { getMetaGraphVersion } from "./meta-graph-config";
@@ -55,9 +59,10 @@ import {
   DELETION_GRACE_MS,
   DELETION_MAX_ATTEMPTS,
   deletionDueCutoff,
-  workspaceStoragePrefixes,
+  workspaceStoragePrefixes
 } from "./workspace-deletion-policy";
 import { logger } from "./logger";
+import { clerkClient } from "@clerk/express";
 
 /**
  * The workspace-deletion worker (§3.4 of the audit).
@@ -93,14 +98,14 @@ export {
   DELETION_MAX_ATTEMPTS,
   deletionDueCutoff,
   isDeletionRequestDue,
-  workspaceStoragePrefixes,
+  workspaceStoragePrefixes
 } from "./workspace-deletion-policy";
 
 async function unsubscribeMetaWebhooks(workspaceId: string): Promise<void> {
   const connections = await db
     .select({
       pageId: menaMetaConnections.pageId,
-      encryptedPageAccessToken: menaMetaConnections.encryptedPageAccessToken,
+      encryptedPageAccessToken: menaMetaConnections.encryptedPageAccessToken
     })
     .from(menaMetaConnections)
     .where(eq(menaMetaConnections.workspaceId, workspaceId));
@@ -109,17 +114,17 @@ async function unsubscribeMetaWebhooks(workspaceId: string): Promise<void> {
     try {
       const accessToken = decryptMetaToken(connection.encryptedPageAccessToken);
       const url = new URL(
-        `https://graph.facebook.com/${getMetaGraphVersion()}/${encodeURIComponent(connection.pageId)}/subscribed_apps`,
+        `https://graph.facebook.com/${getMetaGraphVersion()}/${encodeURIComponent(connection.pageId)}/subscribed_apps`
       );
       url.searchParams.set("access_token", accessToken);
       const response = await fetch(url, {
         method: "DELETE",
-        signal: AbortSignal.timeout(15_000),
+        signal: AbortSignal.timeout(15_000)
       });
       if (!response.ok) {
         logger.warn(
           { workspaceId, pageId: connection.pageId, status: response.status },
-          "Meta webhook unsubscribe failed during workspace deletion",
+          "Meta webhook unsubscribe failed during workspace deletion"
         );
       }
     } catch (error) {
@@ -128,7 +133,7 @@ async function unsubscribeMetaWebhooks(workspaceId: string): Promise<void> {
       // auto-unsubscribes pages whose webhook keeps failing.
       logger.warn(
         { err: error, workspaceId, pageId: connection.pageId },
-        "Meta webhook unsubscribe errored during workspace deletion",
+        "Meta webhook unsubscribe errored during workspace deletion"
       );
     }
   }
@@ -140,7 +145,7 @@ async function deleteEvolutionInstances(workspaceId: string): Promise<void> {
     .from(menaWhatsAppConnections)
     .where(eq(menaWhatsAppConnections.workspaceId, workspaceId));
   const instanceNames = [
-    ...new Set(connections.map((row) => row.instanceName)),
+    ...new Set(connections.map((row) => row.instanceName))
   ];
 
   for (const instanceName of instanceNames) {
@@ -150,20 +155,20 @@ async function deleteEvolutionInstances(workspaceId: string): Promise<void> {
       .where(
         and(
           eq(menaWhatsAppConnections.instanceName, instanceName),
-          ne(menaWhatsAppConnections.workspaceId, workspaceId),
-        ),
+          ne(menaWhatsAppConnections.workspaceId, workspaceId)
+        )
       );
     if ((sharedElsewhere?.total ?? 0) > 0) {
       logger.info(
         { workspaceId, instanceName },
-        "Evolution instance shared with another workspace; not deleting it",
+        "Evolution instance shared with another workspace; not deleting it"
       );
       continue;
     }
     try {
       await evolutionRequest(
         `instance/delete/${encodeURIComponent(instanceName)}`,
-        { method: "DELETE" },
+        { method: "DELETE" }
       );
     } catch (error) {
       if (error instanceof EvolutionApiError && error.statusCode === 404) {
@@ -176,7 +181,7 @@ async function deleteEvolutionInstances(workspaceId: string): Promise<void> {
       ) {
         logger.info(
           { workspaceId },
-          "Evolution API not configured; skipping instance deletion",
+          "Evolution API not configured; skipping instance deletion"
         );
         return;
       }
@@ -186,12 +191,20 @@ async function deleteEvolutionInstances(workspaceId: string): Promise<void> {
   clearConnectionStateCache();
 }
 
+/** @returns the user ids whose membership died with the workspace. */
 async function deleteWorkspaceRows(
   requestId: string,
   workspaceId: string,
-  now: Date,
-): Promise<void> {
-  await db.transaction(async (transaction) => {
+  now: Date
+): Promise<string[]> {
+  return db.transaction(async (transaction) => {
+    // Read first: `workspaceMembers` is one of the tables deleted below, and
+    // these ids are the input to the Clerk cleanup that runs after commit.
+    const members = await transaction
+      .select({ userId: workspaceMembers.userId })
+      .from(workspaceMembers)
+      .where(eq(workspaceMembers.workspaceId, workspaceId));
+
     // Transient 'completed' mark inside the same transaction that erases the
     // workspace: the row cannot outlive its workspace (restrict FK), so the
     // state exists for correctness of the lifecycle, not as a persisted audit
@@ -206,10 +219,10 @@ async function deleteWorkspaceRows(
       menaWhatsAppContentAssociations,
       menaPostActivityEvents,
       posts,
-          menaContentSettings,
+      menaContentSettings,
       // What a model read off a photo: erased with the photo it describes.
       menaWhatsAppImageFingerprints,
-  menaWhatsAppLinkCandidates,
+      menaWhatsAppLinkCandidates,
       menaWhatsAppMessageMedia,
       productExtractionSources,
       productExtractionSuggestions,
@@ -237,7 +250,7 @@ async function deleteWorkspaceRows(
       menaWhatsAppDirectMessageMedia,
       menaWhatsAppDirectMessages,
       menaWhatsAppAutoReplyEvents,
-  menaWhatsAppBundleMemberOverrides,
+      menaWhatsAppBundleMemberOverrides,
       menaWhatsAppOptOuts,
       menaWhatsAppSyncStates,
       menaWhatsAppLinkCandidates,
@@ -251,11 +264,9 @@ async function deleteWorkspaceRows(
       menaMetaConnections,
       workspaceOnboarding,
       workspaceMembers,
-      workspaceDeletionRequests,
+      workspaceDeletionRequests
     ] as const) {
-      await transaction
-        .delete(table)
-        .where(eq(table.workspaceId, workspaceId));
+      await transaction.delete(table).where(eq(table.workspaceId, workspaceId));
     }
 
     // `mena_whatsapp_group_identity_migration_issues` is an operational table
@@ -267,24 +278,85 @@ async function deleteWorkspaceRows(
     // the erasure the merchant was promised.
     await transaction.execute(
       sql`DELETE FROM public.mena_whatsapp_group_identity_migration_issues
-          WHERE workspace_id = ${workspaceId}`,
+          WHERE workspace_id = ${workspaceId}`
     );
 
-    await transaction
-      .delete(workspaces)
-      .where(eq(workspaces.id, workspaceId));
+    await transaction.delete(workspaces).where(eq(workspaces.id, workspaceId));
+
+    return members.map((member) => member.userId);
   });
+}
+
+/**
+ * Deletes the Clerk accounts that belonged to the erased workspace.
+ *
+ * `lib/legal/src/documents.ts` promises exactly this — "يُحذف حساب Clerk نفسه
+ * في الخطوة الأخيرة" — and nothing ever did it: the worker erased every row and
+ * left the merchant able to sign in again, into an empty workspace that the
+ * first request would recreate. That is a compliance gap, not a cosmetic one.
+ *
+ * Rules, and why:
+ * - **After** the database erasure, never before. A Clerk deletion that
+ *   succeeded while a row deletion then failed would leave a merchant whose
+ *   account is gone but whose data is not, and no client to retry from.
+ * - **Best effort.** A Clerk outage must not resurrect the workspace or mark
+ *   the request failed and re-run the erasure; the promise is that the account
+ *   goes, and an outage is retried by the merchant's next deletion request, not
+ *   by replaying destructive steps.
+ * - **Only members of this workspace.** The list is read inside the erasure
+ *   transaction, so it is the same membership set that just lost its rows, and
+ *   a user who also belongs elsewhere is skipped: deleting their Clerk account
+ *   would erase their access to a workspace they did not ask to leave.
+ * - **`not_found` is success.** The account may already be gone (deleted from
+ *   Clerk's dashboard, or a previous attempt got this far), and a retry must be
+ *   idempotent.
+ */
+async function deleteClerkAccounts(
+  members: string[],
+  workspaceId: string
+): Promise<void> {
+  const unique = [...new Set(members.filter((id) => id.trim()))];
+  for (const userId of unique) {
+    try {
+      const [memberships] = await db
+        .select({ total: sql<number>`count(*)::int` })
+        .from(workspaceMembers)
+        .where(eq(workspaceMembers.userId, userId));
+      // `workspaceMembers` rows for this workspace are already gone, so any
+      // remaining row belongs to another workspace this user must keep.
+      if ((memberships?.total ?? 0) > 0) {
+        logger.info(
+          { workspaceId, userId },
+          "Clerk account belongs to another workspace; not deleting it"
+        );
+        continue;
+      }
+      await clerkClient.users.deleteUser(userId);
+      logger.info({ workspaceId }, "Clerk account deleted with its workspace");
+    } catch (error) {
+      const status = (error as { status?: number }).status;
+      if (status === 404) {
+        continue; // already gone — idempotent
+      }
+      logger.warn(
+        { err: error, workspaceId },
+        "Clerk account deletion failed; workspace data is already erased"
+      );
+    }
+  }
 }
 
 async function teardownWorkspace(
   requestId: string,
   workspaceId: string,
-  now: Date,
+  now: Date
 ): Promise<void> {
   await unsubscribeMetaWebhooks(workspaceId);
   await deleteEvolutionInstances(workspaceId);
   await deleteMediaObjectsByPrefixes(workspaceStoragePrefixes(workspaceId));
-  await deleteWorkspaceRows(requestId, workspaceId, now);
+  const members = await deleteWorkspaceRows(requestId, workspaceId, now);
+  // See `deleteClerkAccounts`: after the rows, and never fatal.
+  await deleteClerkAccounts(members, workspaceId);
 }
 
 export async function processWorkspaceDeletionQueue(): Promise<{
@@ -295,15 +367,15 @@ export async function processWorkspaceDeletionQueue(): Promise<{
     .select({
       id: workspaceDeletionRequests.id,
       workspaceId: workspaceDeletionRequests.workspaceId,
-      attempts: workspaceDeletionRequests.attempts,
+      attempts: workspaceDeletionRequests.attempts
     })
     .from(workspaceDeletionRequests)
     .where(
       and(
         eq(workspaceDeletionRequests.status, "pending"),
         lt(workspaceDeletionRequests.requestedAt, deletionDueCutoff(now)),
-        lt(workspaceDeletionRequests.attempts, DELETION_MAX_ATTEMPTS),
-      ),
+        lt(workspaceDeletionRequests.attempts, DELETION_MAX_ATTEMPTS)
+      )
     )
     .orderBy(asc(workspaceDeletionRequests.requestedAt))
     .limit(BATCH_LIMIT);
@@ -315,7 +387,7 @@ export async function processWorkspaceDeletionQueue(): Promise<{
       processed += 1;
       logger.info(
         { workspaceId: request.workspaceId },
-        "Workspace deletion completed after grace period",
+        "Workspace deletion completed after grace period"
       );
     } catch (error) {
       const attempts = request.attempts + 1;
@@ -327,12 +399,12 @@ export async function processWorkspaceDeletionQueue(): Promise<{
         .set({
           attempts,
           lastError: message.slice(0, 500),
-          ...(exhausted ? { status: "failed" as const } : {}),
+          ...(exhausted ? { status: "failed" as const } : {})
         })
         .where(eq(workspaceDeletionRequests.id, request.id));
       logger.error(
         { err: error, workspaceId: request.workspaceId, attempts, exhausted },
-        "Workspace deletion attempt failed",
+        "Workspace deletion attempt failed"
       );
     }
   }

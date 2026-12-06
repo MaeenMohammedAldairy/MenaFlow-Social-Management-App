@@ -1,15 +1,10 @@
 import React, { useEffect, useRef, useState } from "react";
-import {
-  ActivityIndicator,
-  Pressable,
-  StyleSheet,
-  View,
-} from "react-native";
+import { ActivityIndicator, Pressable, StyleSheet, View } from "react-native";
 import { AppAlert as Alert, showAppNotice } from "@/components/AppFeedback";
 import { CairoText as Text } from "@/components/CairoTypography";
 import {
   LucideIcon as Icon,
-  type LucideIconName,
+  type LucideIconName
 } from "@/components/LucideIcon";
 import { AppSwitch, BrandHeader, Page, Panel } from "@/components/Ui";
 import { useStudio } from "@/context/StudioContext";
@@ -27,14 +22,14 @@ import {
   getGetSubscriptionQueryKey,
   getWorkspaceDeletionRequest,
   updateWorkspaceCurrent,
-  useGetSubscription,
+  useGetSubscription
 } from "@workspace/api-client-react";
 import { CountryPickerModal } from "@/components/sources/CountryPickerModal";
 import type { CountryCode } from "libphonenumber-js";
 import {
   readAppearanceMode,
   saveAppearanceMode,
-  type AppearanceMode,
+  type AppearanceMode
 } from "@/lib/appearance";
 import { formatArabicNumber } from "@/lib/formatting";
 
@@ -78,7 +73,7 @@ function SettingRow({
   danger = false,
   busy = false,
   showChevron = false,
-  last = false,
+  last = false
 }: {
   icon: LucideIconName;
   title: string;
@@ -95,7 +90,7 @@ function SettingRow({
     <View
       style={[
         styles.settingIcon,
-        { backgroundColor: danger ? colors.secondary : colors.accent },
+        { backgroundColor: danger ? colors.secondary : colors.accent }
       ]}
     >
       <Icon
@@ -110,7 +105,7 @@ function SettingRow({
       style={[
         styles.settingRow,
         { borderBottomColor: colors.border },
-        last && styles.settingRowLast,
+        last && styles.settingRowLast
       ]}
     >
       {settingIcon}
@@ -118,7 +113,7 @@ function SettingRow({
         <Text
           style={[
             styles.settingTitle,
-            { color: danger ? colors.destructive : colors.foreground },
+            { color: danger ? colors.destructive : colors.foreground }
           ]}
         >
           {title}
@@ -149,7 +144,7 @@ function SettingRow({
 
 function SettingsSectionTitle({
   icon,
-  title,
+  title
 }: {
   icon: LucideIconName;
   title: string;
@@ -194,7 +189,11 @@ function AuthenticatedSettingsScreen() {
       userName={user?.fullName || profileDisplayName || "الملف الشخصي"}
       userEmail={user?.primaryEmailAddress?.emailAddress || "حساب مالك النشاط"}
       onSignOut={async () => {
-        await signOutAndClearQueryCache(queryClient, signOut, unregisterDeviceForPush);
+        await signOutAndClearQueryCache(
+          queryClient,
+          signOut,
+          unregisterDeviceForPush
+        );
         router.replace("/(auth)/sign-in");
       }}
     />
@@ -205,7 +204,7 @@ function SettingsContent({
   userId,
   userName,
   userEmail,
-  onSignOut,
+  onSignOut
 }: {
   userId?: string | null;
   userName: string;
@@ -217,7 +216,7 @@ function SettingsContent({
   const { workspaces, activeWorkspaceId, isLoading, isError, selectWorkspace } =
     useWorkspace();
   const activeWorkspace = workspaces.find(
-    (workspace) => workspace.id === activeWorkspaceId,
+    (workspace) => workspace.id === activeWorkspaceId
   );
   const canRequestWorkspaceDeletion =
     Boolean(onSignOut) && activeWorkspace?.role === "owner";
@@ -240,7 +239,9 @@ function SettingsContent({
     if (!code) return null;
     try {
       if (typeof Intl.DisplayNames === "function") {
-        return new Intl.DisplayNames(["ar"], { type: "region" }).of(code) ?? code;
+        return (
+          new Intl.DisplayNames(["ar"], { type: "region" }).of(code) ?? code
+        );
       }
     } catch {
       // Fallback to ISO code
@@ -255,19 +256,20 @@ function SettingsContent({
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["workspace-list"] }),
         queryClient.invalidateQueries({
-          queryKey: ["whatsapp-product-extractions"],
-        }),
+          queryKey: ["whatsapp-product-extractions"]
+        })
       ]);
       showAppNotice({
         title: "تم حفظ دولة المتجر",
-        message: "ستُستخدم العملة الافتراضية لهذه الدولة عند استخراج الأسعار تلقائيًا.",
-        tone: "success",
+        message:
+          "ستُستخدم العملة الافتراضية لهذه الدولة عند استخراج الأسعار تلقائيًا.",
+        tone: "success"
       });
     } catch {
       showAppNotice({
         title: "تعذر حفظ دولة المتجر",
         message: "تحقق من اتصالك ثم حاول مرة أخرى.",
-        tone: "error",
+        tone: "error"
       });
     } finally {
       setSavingCountry(false);
@@ -277,20 +279,20 @@ function SettingsContent({
     query: {
       queryKey: [...getGetSubscriptionQueryKey(), userId ?? "local"],
       enabled: Boolean(onSignOut),
-      retry: false,
-    },
+      retry: false
+    }
   });
   const subscription = subscriptionQuery.data;
   const currentPlan = subscription?.plans.find(
-    (plan) => plan.id === subscription.planId,
+    (plan) => plan.id === subscription.planId
   );
   const trialDaysLeft = subscription?.trialEndsAt
     ? Math.max(
         0,
         Math.ceil(
           (new Date(subscription.trialEndsAt).getTime() - Date.now()) /
-            (24 * 60 * 60 * 1000),
-        ),
+            (24 * 60 * 60 * 1000)
+        )
       )
     : 0;
   const signOutInFlightRef = useRef(false);
@@ -337,8 +339,9 @@ function SettingsContent({
       console.error("Unable to save appearance preference:", error);
       showAppNotice({
         title: "تعذر تغيير المظهر",
-        message: "لم نتمكن من حفظ إعداد المظهر. تحقق من مساحة التخزين وحاول مرة أخرى.",
-        tone: "error",
+        message:
+          "لم نتمكن من حفظ إعداد المظهر. تحقق من مساحة التخزين وحاول مرة أخرى.",
+        tone: "error"
       });
     }
   };
@@ -365,8 +368,8 @@ function SettingsContent({
       {
         text: "تسجيل الخروج",
         style: "destructive",
-        onPress: () => void performSignOut(),
-      },
+        onPress: () => void performSignOut()
+      }
     ]);
   };
   const submitWorkspaceDeletionRequest = async () => {
@@ -374,21 +377,21 @@ function SettingsContent({
     setSubmittingDeletionRequest(true);
     try {
       const exists = await hasWorkspaceDeletionRequest(
-        await createWorkspaceDeletionRequest(),
+        await createWorkspaceDeletionRequest()
       );
       if (!exists) throw new Error("WORKSPACE_DELETION_REQUEST_NOT_RECORDED");
       setDeletionRequestStatus("pending");
       showAppNotice({
         title: "تم تسجيل الطلب",
         message: `سُجل طلب حذف مساحة العمل. سيُنفَّذ الحذف النهائي للبيانات والوسائط بعد ${formatArabicNumber(30)} يومًا.`,
-        tone: "success",
+        tone: "success"
       });
     } catch (error) {
       console.error("Unable to submit workspace deletion request:", error);
       showAppNotice({
         title: "تعذر تسجيل الطلب",
         message: "تحقق من اتصالك ثم حاول مرة أخرى.",
-        tone: "error",
+        tone: "error"
       });
     } finally {
       setSubmittingDeletionRequest(false);
@@ -402,8 +405,8 @@ function SettingsContent({
       {
         text: "تسجيل الطلب",
         style: "destructive",
-        onPress: () => void submitWorkspaceDeletionRequest(),
-      },
+        onPress: () => void submitWorkspaceDeletionRequest()
+      }
     ]);
   };
   const [exportingWorkspaceData, setExportingWorkspaceData] = useState(false);
@@ -418,7 +421,7 @@ function SettingsContent({
       showAppNotice({
         title: "تعذر تصدير البيانات",
         message: "تحقق من اتصالك ثم حاول مرة أخرى.",
-        tone: "error",
+        tone: "error"
       });
     } finally {
       setExportingWorkspaceData(false);
@@ -452,7 +455,7 @@ function SettingsContent({
                 accessibilityRole="button"
                 onPress={() =>
                   void queryClient.invalidateQueries({
-                    queryKey: ["workspace-list", userId ?? null],
+                    queryKey: ["workspace-list", userId ?? null]
                   })
                 }
               >
@@ -467,7 +470,7 @@ function SettingsContent({
             <Text
               style={[
                 styles.settingSubtitle,
-                { color: colors.mutedForeground },
+                { color: colors.mutedForeground }
               ]}
             >
               لا توجد مساحات مرتبطة بهذا الحساب.
@@ -493,7 +496,7 @@ function SettingsContent({
                         showAppNotice({
                           title: "تعذر تبديل مساحة العمل",
                           message: "تحقق من اتصالك ثم حاول مرة أخرى.",
-                          tone: "error",
+                          tone: "error"
                         });
                       });
                     }}
@@ -504,17 +507,17 @@ function SettingsContent({
                         backgroundColor: selected
                           ? colors.accent
                           : "transparent",
-                        opacity: pressed ? 0.72 : 1,
+                        opacity: pressed ? 0.72 : 1
                       },
                       index === workspaces.length - 1 &&
-                        styles.workspaceOptionLast,
+                        styles.workspaceOptionLast
                     ]}
                   >
                     <View style={styles.workspaceCopy}>
                       <Text
                         style={[
                           styles.settingTitle,
-                          { color: colors.foreground },
+                          { color: colors.foreground }
                         ]}
                       >
                         {workspace.name}
@@ -522,7 +525,7 @@ function SettingsContent({
                       <Text
                         style={[
                           styles.settingSubtitle,
-                          { color: colors.mutedForeground },
+                          { color: colors.mutedForeground }
                         ]}
                       >
                         {roleLabel}
@@ -543,7 +546,7 @@ function SettingsContent({
               disabled={savingCountry}
               onPress={() => setCountryPickerOpen(true)}
               style={({ pressed }) => ({
-                opacity: savingCountry ? 0.6 : pressed ? 0.72 : 1,
+                opacity: savingCountry ? 0.6 : pressed ? 0.72 : 1
               })}
             >
               <SettingRow
@@ -570,14 +573,12 @@ function SettingsContent({
                   expanded:
                     workspaceDataControlsOpen ||
                     deletionRequestStatus === "pending" ||
-                    deletionRequestStatus === "error",
+                    deletionRequestStatus === "error"
                 }}
                 accessibilityLabel="إدارة بيانات مساحة العمل والحذف"
-                onPress={() =>
-                  setWorkspaceDataControlsOpen((open) => !open)
-                }
+                onPress={() => setWorkspaceDataControlsOpen((open) => !open)}
                 style={({ pressed }) => ({
-                  opacity: pressed ? 0.72 : 1,
+                  opacity: pressed ? 0.72 : 1
                 })}
               >
                 <SettingRow
@@ -612,8 +613,8 @@ function SettingsContent({
                         color:
                           deletionRequestStatus === "error"
                             ? colors.destructive
-                            : colors.mutedForeground,
-                      },
+                            : colors.mutedForeground
+                      }
                     ]}
                   >
                     {deletionRequestStatus === "pending"
@@ -629,7 +630,7 @@ function SettingsContent({
                     accessibilityLabel="تصدير نسخة JSON من بيانات مساحة العمل"
                     accessibilityState={{
                       disabled: exportingWorkspaceData,
-                      busy: exportingWorkspaceData,
+                      busy: exportingWorkspaceData
                     }}
                     hitSlop={8}
                     disabled={exportingWorkspaceData}
@@ -641,13 +642,13 @@ function SettingsContent({
                         ? 0.55
                         : pressed
                           ? 0.72
-                          : 1,
+                          : 1
                     })}
                   >
                     <Text
                       style={[
                         styles.deletionRequestAction,
-                        { color: colors.primary },
+                        { color: colors.primary }
                       ]}
                     >
                       {exportingWorkspaceData
@@ -662,7 +663,7 @@ function SettingsContent({
                         disabled:
                           submittingDeletionRequest ||
                           deletionRequestStatus === "loading",
-                        busy: submittingDeletionRequest,
+                        busy: submittingDeletionRequest
                       }}
                       hitSlop={8}
                       disabled={
@@ -680,13 +681,13 @@ function SettingsContent({
                             ? 0.55
                             : pressed
                               ? 0.72
-                              : 1,
+                              : 1
                       })}
                     >
                       <Text
                         style={[
                           styles.deletionRequestAction,
-                          { color: colors.destructive },
+                          { color: colors.destructive }
                         ]}
                       >
                         {submittingDeletionRequest
@@ -712,6 +713,36 @@ function SettingsContent({
             icon="user"
             title={userName}
             subtitle={`${userEmail} · تعديل الملف الشخصي`}
+            showChevron
+          />
+        </Pressable>
+        {/*
+          The setup screen tells the merchant "يمكنك تعديل هذه المعلومات
+          لاحقًا من الإعدادات", and the dashboard checklist repeats it for
+          «أكمل بيانات النشاط». Until this row existed, neither was true: the
+          only way back to the business name, country and type was to finish
+          onboarding first, and then there was no entry at all. `/setup` in edit
+          mode is the same form, so this is a door onto an existing screen, not
+          a new one.
+        */}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="تعديل بيانات النشاط"
+          accessibilityHint={
+            activeWorkspace?.role === "owner"
+              ? "الاسم والبلد ونوع النشاط."
+              : "يعدّل بيانات النشاط مالك المساحة فقط؛ ستفتح الشاشة للعرض."
+          }
+          onPress={() => router.push("/setup?edit=1")}
+        >
+          <SettingRow
+            icon="settings"
+            title="بيانات النشاط"
+            subtitle={
+              activeWorkspace
+                ? `${activeWorkspace.name}${activeWorkspace.country ? ` · ${activeWorkspace.country}` : ""}`
+                : "الاسم والبلد ونوع النشاط"
+            }
             showChevron
           />
         </Pressable>
@@ -753,15 +784,15 @@ function SettingsContent({
                   styles.subscriptionSummary,
                   {
                     borderColor: colors.border,
-                    backgroundColor: colors.accent,
-                  },
+                    backgroundColor: colors.accent
+                  }
                 ]}
               >
                 <View style={styles.subscriptionCopy}>
                   <Text
                     style={[
                       styles.subscriptionPlan,
-                      { color: colors.foreground },
+                      { color: colors.foreground }
                     ]}
                   >
                     {subscription.planName}
@@ -769,7 +800,7 @@ function SettingsContent({
                   <Text
                     style={[
                       styles.settingSubtitle,
-                      { color: colors.mutedForeground },
+                      { color: colors.mutedForeground }
                     ]}
                   >
                     {subscription.status === "trialing"
@@ -785,7 +816,7 @@ function SettingsContent({
                   <Text
                     style={[
                       styles.subscriptionPrice,
-                      { color: colors.primary },
+                      { color: colors.primary }
                     ]}
                   >
                     {currentPlan.monthlyPriceUsd === 0
@@ -800,30 +831,30 @@ function SettingsContent({
                     {
                       label: "المنشورات هذا الشهر",
                       used: subscription.usage.postsCreated,
-                      limit: currentPlan.limits.postsCreated,
+                      limit: currentPlan.limits.postsCreated
                     },
                     {
                       label: "توليدات الذكاء الاصطناعي",
                       used: subscription.usage.aiGenerations,
-                      limit: currentPlan.limits.aiGenerations,
+                      limit: currentPlan.limits.aiGenerations
                     },
                     {
                       label: "القنوات المرتبطة",
                       used: subscription.usage.channels,
-                      limit: currentPlan.limits.channels,
-                    },
+                      limit: currentPlan.limits.channels
+                    }
                   ].map((item) => (
                     <View
                       key={item.label}
                       style={[
                         styles.subscriptionUsageRow,
-                        { borderBottomColor: colors.border },
+                        { borderBottomColor: colors.border }
                       ]}
                     >
                       <Text
                         style={[
                           styles.settingSubtitle,
-                          { color: colors.mutedForeground },
+                          { color: colors.mutedForeground }
                         ]}
                       >
                         {item.label}
@@ -831,7 +862,7 @@ function SettingsContent({
                       <Text
                         style={[
                           styles.settingSubtitle,
-                          { color: colors.foreground },
+                          { color: colors.foreground }
                         ]}
                       >
                         {item.used} / {item.limit}
@@ -852,8 +883,8 @@ function SettingsContent({
                     styles.planOption,
                     {
                       borderColor: colors.border,
-                      backgroundColor: colors.background,
-                    },
+                      backgroundColor: colors.background
+                    }
                   ]}
                 >
                   <Text
@@ -864,7 +895,7 @@ function SettingsContent({
                   <Text
                     style={[
                       styles.settingSubtitle,
-                      { color: colors.mutedForeground },
+                      { color: colors.mutedForeground }
                     ]}
                   >
                     {plan.monthlyPriceUsd === 0
@@ -880,7 +911,7 @@ function SettingsContent({
               <Text
                 style={[
                   styles.subscriptionNotice,
-                  { color: colors.mutedForeground },
+                  { color: colors.mutedForeground }
                 ]}
               >
                 الترقية والتحصيل غير متاحين حاليًا؛ سيتم تفعيلهما بعد ربط بوابة
@@ -941,7 +972,7 @@ function SettingsContent({
               [
                 ["system", "يتبع إعداد الجهاز"],
                 ["light", "فاتح"],
-                ["dark", "داكن"],
+                ["dark", "داكن"]
               ] as const
             ).map(([mode, label]) => (
               <Pressable
@@ -951,7 +982,7 @@ function SettingsContent({
                 onPress={() => void selectAppearanceMode(mode)}
                 style={[
                   styles.appearanceOption,
-                  { borderColor: colors.border },
+                  { borderColor: colors.border }
                 ]}
               >
                 <Text style={{ color: colors.foreground }}>{label}</Text>
@@ -970,7 +1001,7 @@ function SettingsContent({
           onPress={() =>
             Alert.alert(
               "مركز المساعدة",
-              "تواصل مع فريق MenaFlow عبر البريد المخصص للدعم في إعدادات حسابك.",
+              "تواصل مع فريق MenaFlow عبر البريد المخصص للدعم في إعدادات حسابك."
             )
           }
         >
@@ -978,19 +1009,19 @@ function SettingsContent({
         </Pressable>
         <Pressable
           accessibilityRole="button"
-          onPress={() => router.push("/(auth)/privacy")}
+          onPress={() => router.push("/legal/privacy")}
         >
           <SettingRow icon="shield" title="سياسة الخصوصية" showChevron />
         </Pressable>
         <Pressable
           accessibilityRole="button"
-          onPress={() => router.push("/(auth)/terms")}
+          onPress={() => router.push("/legal/terms")}
         >
           <SettingRow icon="file-text" title="الشروط والأحكام" showChevron />
         </Pressable>
         <Pressable
           accessibilityRole="button"
-          onPress={() => router.push("/(auth)/data-deletion")}
+          onPress={() => router.push("/legal/data-deletion")}
         >
           <SettingRow
             icon="trash-2"
@@ -1004,7 +1035,7 @@ function SettingsContent({
           onPress={() =>
             Alert.alert(
               "حول التطبيق",
-              "MenaFlow — مساحة عربية لإدارة المحتوى والحسابات الاجتماعية.",
+              "MenaFlow — مساحة عربية لإدارة المحتوى والحسابات الاجتماعية."
             )
           }
         >
@@ -1039,7 +1070,8 @@ function SettingsContent({
       <CountryPickerModal
         visible={countryPickerOpen}
         selectedCountry={
-          ((activeWorkspace?.country?.trim().toUpperCase() || "YE") as CountryCode)
+          (activeWorkspace?.country?.trim().toUpperCase() ||
+            "YE") as CountryCode
         }
         businessCountry
         onSelectCountry={(country) => void saveWorkspaceCountry(country)}
@@ -1063,7 +1095,7 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderRadius: 6,
     paddingHorizontal: 8,
-    paddingVertical: 8,
+    paddingVertical: 8
   },
   workspaceOptionLast: { borderBottomWidth: 0 },
   workspaceCopy: { flex: 1, minWidth: 0, gap: 3 },
@@ -1074,14 +1106,14 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 10,
-    marginBottom: 2,
+    marginBottom: 2
   },
   sectionIcon: {
     width: 36,
     height: 36,
     borderRadius: 12,
     alignItems: "center",
-    justifyContent: "center",
+    justifyContent: "center"
   },
   sectionTitle: { fontSize: 15, fontWeight: "800", textAlign: "right" },
   settingRow: {
@@ -1090,7 +1122,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 12,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    paddingVertical: 10,
+    paddingVertical: 10
   },
   settingRowLast: { borderBottomWidth: 0 },
   settingCopy: { flex: 1, minWidth: 0, alignItems: "flex-start", gap: 4 },
@@ -1101,14 +1133,14 @@ const styles = StyleSheet.create({
     height: 38,
     borderRadius: 12,
     alignItems: "center",
-    justifyContent: "center",
+    justifyContent: "center"
   },
   version: { textAlign: "center", fontSize: 12.5 },
   appearanceOptions: {
     gap: 2,
     borderTopWidth: StyleSheet.hairlineWidth,
     marginTop: 4,
-    paddingTop: 4,
+    paddingTop: 4
   },
   appearanceOption: {
     minHeight: 44,
@@ -1116,7 +1148,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
     borderBottomWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: 6,
+    paddingHorizontal: 6
   },
   subscriptionLoading: { paddingVertical: 18 },
   subscriptionMessage: { gap: 10, paddingVertical: 8 },
@@ -1129,7 +1161,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderRadius: 16,
     paddingHorizontal: 14,
-    paddingVertical: 12,
+    paddingVertical: 12
   },
   subscriptionCopy: { flex: 1, gap: 4 },
   subscriptionPlan: { fontSize: 16, fontWeight: "800", textAlign: "right" },
@@ -1141,13 +1173,13 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
     gap: 12,
-    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomWidth: StyleSheet.hairlineWidth
   },
   plansHeading: {
     fontSize: 13.5,
     fontWeight: "700",
     textAlign: "right",
-    paddingTop: 4,
+    paddingTop: 4
   },
   planOption: {
     minHeight: 60,
@@ -1156,13 +1188,13 @@ const styles = StyleSheet.create({
     borderRadius: 13,
     paddingHorizontal: 12,
     paddingVertical: 10,
-    marginTop: 7,
+    marginTop: 7
   },
   subscriptionNotice: { fontSize: 13.5, lineHeight: 20, paddingTop: 8 },
   subscriptionRetryButton: {
     minHeight: 44,
     justifyContent: "center",
-    alignSelf: "flex-start",
+    alignSelf: "flex-start"
   },
-  subscriptionLink: { fontSize: 13.5, fontWeight: "700" },
+  subscriptionLink: { fontSize: 13.5, fontWeight: "700" }
 });

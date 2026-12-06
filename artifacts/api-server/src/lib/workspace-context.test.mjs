@@ -81,7 +81,11 @@ test("initializes exactly one workspace and owner membership for a new user", as
   );
   assert.equal(progress.currentStep, 0);
   assert.equal(progress.completed, false);
-  assert.equal(progress.socialAccountsCompleted, false);
+  // No `socialAccountsCompleted`: the column was dropped in migration
+  // `20261125002000` because it was only ever written `true`. Asserting it here
+  // kept the row shape wrong — the insert would have failed against the real
+  // table while this fake accepted any object.
+  assert.equal("socialAccountsCompleted" in progress, false);
 });
 
 test("creates isolated default workspaces for different users", async () => {

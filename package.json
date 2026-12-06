@@ -7,6 +7,8 @@
     "dev": "node scripts/dev.mjs",
     "build": "pnpm run typecheck && pnpm -r --if-present run build",
     "lint": "eslint .",
+    "format": "prettier --write \"artifacts/**/*.{ts,tsx}\" \"lib/**/*.{ts,tsx}\"",
+    "format:check": "prettier --check \"artifacts/**/*.{ts,tsx}\" \"lib/**/*.{ts,tsx}\"",
     "test": "node --experimental-strip-types --experimental-test-module-mocks --test",
     "test:post-readiness": "node --experimental-strip-types --test artifacts/api-server/src/lib/post-readiness.test.mjs",
     "test:whatsapp-auto-reply": "node --experimental-strip-types --test artifacts/api-server/src/lib/whatsapp-auto-reply.test.mjs",
