@@ -713,13 +713,14 @@ export const GetWhatsAppProductExtractionsResponse = zod.object({
 })).optional(),
   "currencyDerivedFromCountry": zod.boolean().optional(),
   "priceLabel": zod.string().nullish().describe('The extracted price as a merchant reads it, e.g. `9,000 ريال يمني`, written by the server. Null when there is no price; a price without a currency is still shown as a number.'),
+  "vision_media_ids": zod.array(zod.string()).optional().describe('Source media the model attributed to this candidate, not independent verification.'),
   "vision_images": zod.object({
   "sent": zod.number().int().optional(),
   "stored": zod.number().int().optional(),
   "used": zod.number().int().optional(),
   "folded": zod.number().int().optional(),
   "pending": zod.number().int().optional()
-}).optional().describe('What happened to the group\'s photos, as counts: `sent` arrived with the messages, `stored` reached storage, `used` were read by the model, `folded` were represented by a sampled sibling, `pending` are still downloading.'),
+}).optional().describe('What happened to the group\'s photos, as counts: `sent` arrived with the messages, `stored` reached storage, `used` were read by the model, `folded` were attached by inference and not read, `pending` are still downloading.'),
   "createdProductIds": zod.array(zod.string().uuid()).optional().describe('Every product created from this suggestion, in creation order. `productId` is the first of them; one size is one product.')
 }).passthrough().describe('The extracted values, plus the extraction\'s own bookkeeping written in snake_case alongside them. Those extras are not a stable API — read the camelCase fields, and treat the rest as diagnostic.'),
   "evidence": zod.record(zod.string(), zod.string().nullable()),
@@ -728,7 +729,7 @@ export const GetWhatsAppProductExtractionsResponse = zod.object({
   "missingFields": zod.array(zod.enum(['name', 'description', 'price', 'currency', 'availability', 'media']).describe('A product field the merchant may still need to fill. `price`, `currency`, `availability`, `media` and `name` block publication; `description` is advisory.')).optional(),
   "missingFieldMessages": zod.array(zod.string()).optional(),
   "reviewReasons": zod.array(zod.object({
-  "code": zod.enum(['possible_duplicate', 'missing_name', 'missing_price', 'price_unquoted', 'price_ambiguous', 'choose_variant', 'missing_currency', 'currency_from_country', 'missing_availability', 'media_unreadable', 'media_partial', 'media_pending', 'media_lost', 'missing_description', 'customer_sender', 'generated_sku']),
+  "code": zod.enum(['possible_duplicate', 'missing_name', 'missing_price', 'price_unquoted', 'price_ambiguous', 'choose_variant', 'variant_unverified', 'missing_currency', 'currency_from_country', 'missing_availability', 'vision_unverified', 'media_unreadable', 'media_partial', 'media_pending', 'media_lost', 'missing_description', 'customer_sender', 'generated_sku']),
   "message": zod.string().describe('The sentence to show, written by the server.'),
   "field": zod.string().nullable().describe('Which answer the reason asks for, or null when there is nothing to fill.'),
   "blocking": zod.boolean().describe('True while a draft cannot be created with one tap until this is answered.')

@@ -318,7 +318,7 @@ test("wardrobe ad: a fact the model spaced differently is still the merchant's f
     candidate.facts.specifications.map((fact) => fact.value),
     ["6 فتحات", "8 فتحات", "111cm", "42 inch"],
   );
-  assert.ok(candidate.facts.specifications.every((fact) => fact.verified));
+  assert.deepEqual(candidate.facts.specifications.map((fact) => fact.verified), [true, true, false, false]);
   assert.deepEqual(candidate.facts.accessories, []);
 });
 

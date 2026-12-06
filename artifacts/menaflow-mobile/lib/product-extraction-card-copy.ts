@@ -30,22 +30,20 @@ export type ProductExtractionVisionCounts = {
 /**
  * «قُرئت 4 من 4 صور», or `null` when there were no photos to read.
  *
- * `stored` is the denominator, not `sent`: a photo WhatsApp never delivered was
- * never there to be read, and the reason the server sends for it says so. What
- * the merchant needs from this line is whether a size or a number he expected
- * might be on a photo nobody opened.
+ * The denominator includes images that never arrived, so a partial download is
+ * not presented as a complete reading.
  */
 export function productExtractionVisionLine(
   counts: ProductExtractionVisionCounts | null | undefined,
 ): string | null {
   if (!counts) return null;
-  const stored = Math.max(0, counts.stored ?? 0);
-  const used = Math.min(stored, Math.max(0, counts.used ?? 0));
-  if (stored === 0) return null;
-  if (used >= stored) {
-    return stored === 1 ? "قُرئت الصورة مع النص." : `قُرئت ${stored} من ${stored} صور مع النص.`;
+  const total = Math.max(0, counts.sent ?? 0, counts.stored ?? 0);
+  const used = Math.min(total, Math.max(0, counts.used ?? 0));
+  if (total === 0) return null;
+  if (used >= total) {
+    return total === 1 ? "قُرئت الصورة مع النص." : `قُرئت ${total} من ${total} صور مع النص.`;
   }
-  return `قُرئت ${used} من ${stored} صورة — قد تنقص معلومة مكتوبة في الباقي.`;
+  return `قُرئت ${used} من ${total} صورة — قد تنقص معلومة مكتوبة في الباقي.`;
 }
 
 /** One size of an advertisement that lists several, as the card shows it. */

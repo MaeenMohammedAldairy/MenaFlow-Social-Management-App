@@ -70,14 +70,21 @@ import {
 import { ACTIVE_GROUP_REPROCESS_STATUSES, GROUP_REOPEN_MEMBER_LIMIT } from "../lib/whatsapp-product-group-reopen.ts";
 import { requestWhatsAppProductGroupReview } from "../lib/whatsapp-product-group-request.ts";
 import { extractionReasonMessage } from "../lib/product-extraction-reasons.ts";
+import { supportedAvailability } from "../lib/product-extraction-evidence.ts";
 import { productExtractionMediaStateMessage } from "../lib/product-extraction-media-policy.ts";
-import type { ProductFact } from "../lib/product-facts.ts";
+import { markLegacyVisionFactsUnverified, type ProductFact } from "../lib/product-facts.ts";
 
 import { WHATSAPP_EXTRACTION_BATCH_LIMIT } from "../lib/whatsapp-extraction-batch.ts";
 
 import { whatsappGroupJobDisplay } from "../lib/whatsapp-extraction-coverage.ts";
 
 const router = Router();
+
+/** Prompt versions before v7 did not distinguish image-grounded facts. */
+function legacyVisionPrompt(version: string | null | undefined): boolean {
+  const match = /^v(\d+)$/.exec(version ?? "");
+  return !match || Number(match[1]) < 7;
+}
 
 /**
  * What the batch just queued will cost in AI quota.
@@ -474,16 +481,26 @@ router.get(
           priceStatus?: string | null;
           priceOptions?: unknown;
           variants?: unknown;
+          unverifiedVariants?: boolean;
           currencyDerivedFromCountry?: boolean | null;
           generated_sku?: boolean | null;
+          vision_images?: { sent?: number; stored?: number; used?: number; folded?: number } | null;
         };
         const sourceMediaIds = suggestionSources.flatMap((source) =>
           source.mediaPreviews.map((preview) => preview.id),
         );
         // The price as the merchant reads it, written by the same formatter the
         // catalog and the published text use — including each size's price.
+        const legacyVision = legacyVisionPrompt(suggestion.promptVersion) &&
+          ((storedExtracted.vision_images?.used ?? 0) > 0 || (!storedExtracted.vision_images && suggestion.mediaState === "included"));
         const extracted = {
           ...storedExtracted,
+          ...markLegacyVisionFactsUnverified(suggestion.extractedData as Record<string, unknown>, legacyVision),
+          unverifiedVariants: storedExtracted.unverifiedVariants === true || (Array.isArray(storedExtracted.variants) &&
+            storedProductVariants(storedExtracted.variants).length !== storedExtracted.variants.length),
+          // Older suggestions predate semantic availability validation.
+          availability: supportedAvailability(storedExtracted.availability, (suggestion.evidence as Record<string, unknown> | null)?.availability)
+            ? storedExtracted.availability : null,
           priceLabel: formatProductPrice(
             storedExtracted.price,
             storedExtracted.currency,
@@ -515,17 +532,28 @@ router.get(
         );
         // Why this row is waiting, and whether one tap may create the draft.
         // The server decides both so the card and the server cannot disagree.
+        const counts = storedExtracted.vision_images;
+        // Correct older rows whose folded siblings were reported as read.
+        const effectiveMediaState = suggestion.mediaState === "included" && counts &&
+          (counts.used ?? 0) < (counts.stored ?? 0)
+          ? "partial"
+          : suggestion.mediaState === "not_applicable" && sourceMediaIds.length > 0
+            ? "partial"
+            : suggestion.mediaState;
         const reviewInput = {
           classification: suggestion.classification,
           status: suggestion.status,
           extractedData: extracted,
           senderRole: suggestion.senderRole,
-          mediaState: suggestion.mediaState,
+          mediaState: effectiveMediaState,
+          visionUsed: (counts?.used ?? 0) > 0 || (!counts && suggestion.mediaState === "included"),
           sourceMediaPreviewsComplete,
           sourceMediaCount: sourceMediaIds.length,
         };
         return {
           ...suggestion,
+          mediaState: effectiveMediaState,
+          extractedData: extracted,
           sources: suggestionSources,
           sourceMediaPreviewsComplete,
           missingFields,
@@ -535,8 +563,8 @@ router.get(
           canBulkApprove: canBulkApproveProductSuggestion(reviewInput),
           // What the group's photos did, in words: `partial` and `lost` are
           // different problems with different fixes, and the card has to show it.
-          mediaStateMessage: suggestion.mediaState
-            ? productExtractionMediaStateMessage(suggestion.mediaState)
+          mediaStateMessage: effectiveMediaState
+            ? productExtractionMediaStateMessage(effectiveMediaState)
             : null,
           ...(suggestion.status === "possible_duplicate"
             ? {
@@ -732,6 +760,10 @@ router.post(
       if (suggestion.classification === "not_product" && !hasManualProduct) {
         return { status: "incomplete" as const };
       }
+      const visionCounts = (suggestion.extractedData as { vision_images?: { used?: number } } | null)?.vision_images;
+      const imageReadingUsed = (visionCounts?.used ?? 0) > 0 ||
+        (!visionCounts && suggestion.mediaState === "included");
+      if (!hasManualProduct && imageReadingUsed) return { status: "review_required" as const };
       const candidate = suggestion.extractedData as Partial<{
         name: string | null;
         sku: string | null;
@@ -746,15 +778,27 @@ router.post(
         specifications: ProductFact[];
         accessories: ProductFact[];
         variants: unknown;
+        unverifiedVariants: boolean;
       }>;
+      if (!hasManualProduct && candidate.availability &&
+          !supportedAvailability(candidate.availability, (suggestion.evidence as Record<string, unknown> | null)?.availability)) {
+        return { status: "review_required" as const };
+      }
       // One product per size. The sizes the advertisement lists are stored on
       // the suggestion; the request names which of them to create.
+      const legacyFacts = markLegacyVisionFactsUnverified(
+        (suggestion.extractedData ?? {}) as Record<string, unknown>,
+        imageReadingUsed && legacyVisionPrompt(suggestion.promptVersion),
+      );
       const storedVariants = storedProductVariants(candidate.variants);
       const sizes = requestedVariants.map((label) =>
         storedVariants.find((variant) => variant.label === label),
       );
       if (sizes.some((variant) => !variant)) {
         return { status: "unknown_variant" as const };
+      }
+      if ((candidate.unverifiedVariants || (Array.isArray(candidate.variants) && candidate.variants.length !== storedVariants.length)) && !hasManualProduct && sizes.length === 0) {
+        return { status: "variant_unverified" as const };
       }
       if (storedVariants.length > 1 && sizes.length === 0 && !hasManualProduct) {
         // No single product to accept: the server asks which size instead of
@@ -781,7 +825,8 @@ router.post(
             description: candidate.description ?? "",
             price: acceptedPrice.price,
             currency: acceptedPrice.currency,
-            availability: candidate.availability ?? "unknown",
+            availability: supportedAvailability(candidate.availability, (suggestion.evidence as Record<string, unknown> | null)?.availability)
+              ? candidate.availability : "unknown",
             status: "draft",
             mediaUrls: [],
           };
@@ -873,9 +918,9 @@ router.post(
             // price: a merchant accepting a card should land the same product the
             // automatic path would have written, not a thinner one. Facts keep
             // their quotes, so the editor can show where each line came from.
-            features: candidate.features ?? [],
-            specifications: candidate.specifications ?? [],
-            accessories: candidate.accessories ?? [],
+            features: legacyFacts.features ?? candidate.features ?? [],
+            specifications: legacyFacts.specifications ?? candidate.specifications ?? [],
+            accessories: legacyFacts.accessories ?? candidate.accessories ?? [],
             ...priceMetadata,
             verifiedAt: null,
             updatedAt: new Date(),
@@ -943,6 +988,14 @@ router.post(
     }
     if (result.status === "unknown_variant") {
       res.status(422).json({ error: "أحد الأحجام المختارة غير موجود في هذا الاقتراح." });
+      return;
+    }
+    if (result.status === "review_required") {
+      res.status(422).json({ code: "REVIEW_REQUIRED", error: "افتح المحرر وراجع الصور وحالة التوفر قبل حفظ المسودة." });
+      return;
+    }
+    if (result.status === "variant_unverified") {
+      res.status(422).json({ code: "VARIANT_UNVERIFIED", error: "تعذّر إثبات سعر الحجم من الاقتباس. راجع المصدر واكتب بيانات المنتج في المحرر." });
       return;
     }
     if (result.status === "variant_required") {
@@ -1336,7 +1389,7 @@ router.post(
         currency:
           typeof candidate.currency === "string" ? candidate.currency : product.currency,
         availability:
-          typeof candidate.availability === "string"
+          supportedAvailability(candidate.availability, (suggestion.evidence as Record<string, unknown> | null)?.availability)
             ? candidate.availability
             : product.availability,
         aliases: Array.isArray(candidate.aliases) ? candidate.aliases : product.aliases,
@@ -1727,6 +1780,16 @@ router.get(
         whatsappProductExtractionJobs.status,
       )
       .orderBy(sql`count(*)::int desc`);
+    // No raw model output or SQL error text in metrics: just an actionable,
+    // privacy-preserving count for this known rejection class.
+    const [sharedSourceFailures] = await db.select({ total: sql<number>`count(*)::int` })
+      .from(whatsappProductExtractionJobs)
+      .where(and(
+        eq(whatsappProductExtractionJobs.workspaceId, workspaceId),
+        eq(whatsappProductExtractionJobs.status, "failed"),
+        eq(whatsappProductExtractionJobs.lastError, "PRODUCT_EXTRACTION_SHARED_SOURCE_NEEDS_EVIDENCE"),
+        gte(whatsappProductExtractionJobs.updatedAt, since),
+      ));
     const promptVersions = await db
       .select({
         promptVersion: productExtractionSuggestions.promptVersion,
@@ -1770,6 +1833,7 @@ router.get(
           : "لم يُسجَّل سبب لهذا التشغيل.",
       })),
       promptVersions,
+      sharedSourceEvidenceFailures: sharedSourceFailures?.total ?? 0,
       daily,
     });
   },

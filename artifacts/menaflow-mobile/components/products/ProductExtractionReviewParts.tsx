@@ -672,6 +672,8 @@ export function ProductExtractionCard({
       }>;
     }
   ).priceOptions;
+  const attributedMediaIds = suggestion.extractedData.vision_media_ids;
+  const showImageAttribution = Array.isArray(attributedMediaIds) && (suggestion.extractedData.vision_images?.used ?? 0) > 0;
   const seenMediaIds = new Set<string>();
   const combinedMedia = suggestion.sources
     .flatMap((source) => source.mediaPreviews)
@@ -755,6 +757,12 @@ export function ProductExtractionCard({
         </Text>
       ) : null}
 
+      {combinedMedia.length > 0 && suggestion.status === "review" ? (
+        <Text style={[styles.evidence, { color: colors.mutedForeground }]}>
+          الصور الجديدة لا تُضاف تلقائياً بعد حفظ المسودة؛ يمكنك إضافتها من محرر المنتج.
+        </Text>
+      ) : null}
+
       {combinedMedia.length > 0 ? (
         <ScrollView
           horizontal
@@ -764,11 +772,19 @@ export function ProductExtractionCard({
         >
           {combinedMedia.map((media) =>
             media.mediaType === "image" ? (
-              <ProductMediaThumbnail
-                key={media.id}
-                uri={media.url}
-                label="معاينة وسيط الرسالة"
-              />
+              <View key={media.id}>
+                <ProductMediaThumbnail
+                  uri={media.url}
+                  label={showImageAttribution
+                    ? attributedMediaIds.includes(media.id) ? "صورة نسبها النموذج للاقتراح" : "صورة لم ينسبها النموذج للاقتراح"
+                    : "معاينة وسيط الرسالة"}
+                />
+                {showImageAttribution ? (
+                  <Text style={[styles.evidence, { color: colors.mutedForeground }]}>
+                    {attributedMediaIds.includes(media.id) ? "نسبها النموذج" : "لم ينسبها النموذج"}
+                  </Text>
+                ) : null}
+              </View>
             ) : (
               <View
                 key={media.id}

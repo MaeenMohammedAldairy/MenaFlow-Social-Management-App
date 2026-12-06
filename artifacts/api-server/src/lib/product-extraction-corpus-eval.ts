@@ -287,7 +287,9 @@ export function scorePredictionsAgainstCorpus(
       const candidate = productCandidates[i];
       totalFields += 6;
       const fieldFailures = compareCandidateToTarget(candidate, target, benchmarkCase.caseId);
-      matchedFields += 6 - fieldFailures.length;
+      // A missing candidate fails all six checks, not just the single summary
+      // message returned by the comparator.
+      if (candidate) matchedFields += Math.max(0, 6 - fieldFailures.length);
       caseFailures.push(...fieldFailures);
     }
     if (caseFailures.length > 0) failures.push({ caseId: benchmarkCase.caseId, failures: caseFailures });

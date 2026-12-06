@@ -7,9 +7,8 @@
  *
  * A fixture is a case in the same shape as
  * `product-extraction.synthetic.jsonl`, so the existing benchmark harness can
- * replay it through `normalizeProductExtractionResponse` after any prompt or
- * model change and show whether the fields a merchant corrected still come out
- * wrong.
+ * replay the recorded prediction through the normalizer. Verdicts do not include
+ * corrected ground truth; use independently labeled data to measure accuracy.
  *
  * Identifiers are hashed: a committed fixture must not carry a workspace or
  * message id from production.

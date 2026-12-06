@@ -518,19 +518,15 @@ test("rejects unknown sources and shared sources without evidence spans", () => 
     /PRODUCT_EXTRACTION_SHARED_SOURCE_NEEDS_EVIDENCE/,
   );
 
-  duplicateSource.products[1].evidence_spans = {
-    name: { source_id: source.id, start: 0, end: 4 },
-  };
-  const shared = normalizeProductExtractionResponse(
-    JSON.stringify(duplicateSource),
-    [source],
-  );
+  const extended = { ...source, text: `${source.text}، معطف صوف` };
+  const second = duplicateSource.products[1];
+  second.data = { ...second.data, name: "معطف صوف", description: null, price: null, currency: null, availability: null };
+  second.evidence = { ...second.evidence, name: "معطف صوف", description: null, price: null, currency: null, availability: null };
+  const start = extended.text.indexOf("معطف صوف");
+  second.evidence_spans = { name: { source_id: source.id, start, end: start + "معطف صوف".length } };
+  const shared = normalizeProductExtractionResponse(JSON.stringify(duplicateSource), [extended]);
   assert.equal(shared.candidates.length, 2);
-  assert.deepEqual(shared.candidates[1].evidenceSpans.name, {
-    sourceId: source.id,
-    start: 0,
-    end: 4,
-  });
+  assert.deepEqual(shared.candidates[1].evidenceSpans.name, { sourceId: source.id, start, end: start + "معطف صوف".length });
 });
 
 test("rejects omitted messages and cross-group product clusters", () => {
@@ -560,4 +556,67 @@ test("uses a stable, order-independent source key", () => {
     productExtractionSourceKey(["message-1", "message-2"]),
     productExtractionSourceKey(["message-2", "message-1"]),
   );
+});
+
+test("contradictory availability cannot become a quick-approvable extracted value", async () => {
+  const { productReviewReasons, canQuickApproveProductSuggestion } = await import("./product-extraction-review.ts");
+  const input = { ...source, text: "حقيبة سفر كبيرة، السعر ١٢٥ ريال سعودي، غير متوفرة" };
+  const payload = extraction({ evidence: { availability: "غير متوفرة" } });
+  const [candidate] = normalizeProductExtractionResponse(JSON.stringify(payload), [input]).candidates;
+  assert.equal(candidate.data.availability, null);
+  const review = { classification: "product", status: "review", extractedData: candidate.data, sourceMediaPreviewsComplete: true };
+  assert.ok(productReviewReasons(review).some((reason) => reason.code === "missing_availability"));
+  assert.equal(canQuickApproveProductSuggestion(review), false);
+});
+
+test("size prices must be tied to the right size in a single quote", () => {
+  const input = { ...source, text: "حقيبة سفر كبيرة 6 فتحات بسعر 9000 ريال يمني و8 فتحات بسعر 10500 ريال يمني" };
+  const payload = extraction({ data: { price: null, currency: "YER", availability: null, variants: [
+    { label: "6 فتحات", price: "10500", evidence: "8 فتحات بسعر 10500 ريال يمني" },
+    { label: "8 فتحات", price: "9000", evidence: "6 فتحات بسعر 9000 ريال يمني" },
+  ] }, evidence: { price: null, currency: "ريال يمني", availability: null } });
+  const [candidate] = normalizeProductExtractionResponse(JSON.stringify(payload), [input]).candidates;
+  assert.equal(candidate.data.variants, undefined);
+  assert.equal(candidate.data.unverifiedVariants, true);
+});
+
+test("shared-source spans must match quoted evidence, not just valid-looking offsets", () => {
+  const payload = extraction();
+  const second = structuredClone(payload.products[0]);
+  payload.products.push(second);
+  for (const span of [{ start: 0, end: 4 }, { start: 500, end: 501 }, { start: 0, end: 15 }]) {
+    second.evidence_spans = { [span.end === 15 ? "name" : "price"]: { source_id: source.id, ...span } };
+    assert.throws(() => normalizeProductExtractionResponse(JSON.stringify(payload), [source]), /SHARED_SOURCE_NEEDS_EVIDENCE/);
+  }
+});
+
+test("image transcription only grounds candidates citing that image's source", () => {
+  const sources = [
+    { ...source, id: "a", text: "" },
+    { ...source, id: "b", text: "" },
+  ];
+  const payload = extraction({ data: { name: "Blue coat", description: null, price: null, currency: null, availability: null }, evidence: { name: "Blue coat", description: null, price: null, currency: null, availability: null } });
+  payload.products[0].sourceMessageIds = ["a"];
+  payload.nonProductMessageIds = ["b"];
+  payload.visibleTextByImage = [{ image: 1, text: "Red shoe" }, { image: 2, text: "Blue coat" }];
+  const [candidate] = normalizeProductExtractionResponse(JSON.stringify(payload), sources, { imageSourceIds: ["a", "b"] }).candidates;
+  assert.equal(candidate.classification, "not_product");
+  payload.visibleTextByImage[0].text = "Blue coat";
+  assert.equal(normalizeProductExtractionResponse(JSON.stringify(payload), sources, { imageSourceIds: ["a", "b"] }).candidates[0].data.name, "Blue coat");
+});
+
+test("image indexes distinguish multiple attachments on one message", () => {
+  const photoMessage = { ...source, id: "photo", text: "" };
+  const payload = extraction({ data: { name: "Blue coat", description: null, price: null, currency: null, availability: null }, evidence: { name: "Blue coat", description: null, price: null, currency: null, availability: null } });
+  payload.products[0].sourceMessageIds = ["photo"];
+  payload.products[0].imageIndexes = [1];
+  payload.visibleTextByImage = [{ image: 1, text: "Red shoe" }, { image: 2, text: "Blue coat" }];
+  const context = { imageSourceIds: ["photo", "photo"] };
+  assert.equal(normalizeProductExtractionResponse(JSON.stringify(payload), [photoMessage], context).candidates[0].classification, "not_product");
+  payload.products[0].imageIndexes = [2];
+  const [matched] = normalizeProductExtractionResponse(JSON.stringify(payload), [photoMessage], context).candidates;
+  assert.equal(matched.data.name, "Blue coat");
+  assert.deepEqual(matched.imageIndexes, [2]);
+  payload.products[0].imageIndexes = [3];
+  assert.throws(() => normalizeProductExtractionResponse(JSON.stringify(payload), [photoMessage], context), /IMAGE_SOURCE_MISMATCH/);
 });
