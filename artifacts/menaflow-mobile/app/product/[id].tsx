@@ -57,6 +57,7 @@ import { isLocalAuthDisabled } from "@/constants/auth";
 import { formatArabicDateTime, formatArabicNumber } from "@/lib/formatting";
 import { formatUserErrorMessage } from "@/lib/user-error-message";
 import { productAvailabilityLabel } from "@/lib/product-comparison";
+import { availableStock, isLowStock } from "@/lib/product-stock";
 import { formatProductShareText } from "@/lib/product-share-export";
 import { shareTextContent } from "@/lib/export-delivery";
 import {
@@ -258,14 +259,8 @@ function ProductDetailScreen({ userId }: { userId: string | null }) {
   const publicationHistory = publicationRows(product.publicationHistory);
   const changes = changeRows(changesQuery.data ?? []);
   const movements = movementRows(movementsQuery.data ?? []);
-  const availableStock = Math.max(
-    0,
-    product.stockOnHand - product.stockReserved,
-  );
-  const lowStock =
-    product.inventoryTracked &&
-    product.lowStockThreshold > 0 &&
-    availableStock <= product.lowStockThreshold;
+  const available = availableStock(product);
+  const lowStock = isLowStock(product, available);
 
   const copyPublicationText = () => {
     void shareTextContent(
@@ -659,7 +654,7 @@ function ProductDetailScreen({ userId }: { userId: string | null }) {
                     { color: lowStock ? colors.warning : colors.foreground },
                   ]}
                 >
-                  {formatArabicNumber(availableStock)}
+                  {formatArabicNumber(available)}
                 </Text>
                 <Text
                   style={[styles.helper, { color: colors.mutedForeground }]}

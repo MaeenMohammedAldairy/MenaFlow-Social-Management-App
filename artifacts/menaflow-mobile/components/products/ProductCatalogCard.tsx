@@ -13,6 +13,7 @@ import {
   type CatalogCompletionField,
 } from "@/lib/catalog-card";
 import { arabicCountPhrase, formatArabicNumber } from "@/lib/formatting";
+import { availableStock, isLowStock } from "@/lib/product-stock";
 import { productAvailabilityLabel } from "@/lib/product-comparison";
 import type {
   CatalogProduct,
@@ -56,14 +57,8 @@ export const ProductCard = React.memo(function ProductCard({
     product.availability,
     "التوفر غير محدد",
   );
-  const availableStock = Math.max(
-    0,
-    product.stockOnHand - product.stockReserved,
-  );
-  const lowStock =
-    product.inventoryTracked &&
-    product.lowStockThreshold > 0 &&
-    availableStock <= product.lowStockThreshold;
+  const available = availableStock(product);
+  const lowStock = isLowStock(product, available);
   const hasExtraDetails = Boolean(
     product.description.trim() ||
       product.sku ||
@@ -214,7 +209,7 @@ export const ProductCard = React.memo(function ProductCard({
         >
           <Icon name="alert-circle" size={14} color={colors.warning} />
           <Text style={[styles.helper, { color: colors.warning }]}>
-            مخزون منخفض · المتاح {formatArabicNumber(availableStock)}
+            مخزون منخفض · المتاح {formatArabicNumber(available)}
           </Text>
         </View>
       ) : null}
@@ -310,7 +305,7 @@ export const ProductCard = React.memo(function ProductCard({
               ) : null}
               {product.inventoryTracked ? (
                 <Text style={[styles.helper, { color: colors.mutedForeground }]}>
-                  المخزون المتاح: {formatArabicNumber(availableStock)}
+                  المخزون المتاح: {formatArabicNumber(available)}
                   {product.stockReserved > 0
                     ? ` · محجوز: ${formatArabicNumber(product.stockReserved)}`
                     : ""}

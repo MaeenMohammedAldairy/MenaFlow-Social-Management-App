@@ -47,6 +47,7 @@ import {
   formatArabicDateTime,
   formatArabicNumber,
 } from "@/lib/formatting";
+import { availableStock } from "@/lib/product-stock";
 import {
   createOrder,
   getOrders,
@@ -513,7 +514,7 @@ function OrderManagementContent({
     const product = availableProducts.find((item) => item.id === productId);
     if (!product) return;
     const maxQuantity = product.inventoryTracked
-      ? product.stockOnHand - product.stockReserved
+      ? availableStock(product)
       : 999;
     if ((quantities[productId] ?? 0) + delta > Math.min(999, maxQuantity)) {
       setFormError("الكمية المطلوبة تتجاوز المخزون المتاح.");
@@ -1195,7 +1196,7 @@ function OrderManagementContent({
                             product.currency ?? "",
                           )}
                           {product.inventoryTracked
-                            ? ` · متاح ${formatArabicNumber(product.stockOnHand - product.stockReserved)}`
+                            ? ` · متاح ${formatArabicNumber(availableStock(product))}`
                             : ""}
                         </Text>
                       </View>
