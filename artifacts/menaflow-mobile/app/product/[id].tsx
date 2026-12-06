@@ -251,6 +251,9 @@ function ProductDetailScreen({ userId }: { userId: string | null }) {
   }
 
   const gate = productPublicationDisabledReason(product);
+  // Signed on the wire so a loss cannot be mistaken for a small profit; the chip
+  // only needs to know which way the sign went.
+  const marginIsLoss = (product.marginPercent ?? 0) < 0;
   const notes = detailNotes(product);
   const publicationHistory = publicationRows(product.publicationHistory);
   const changes = changeRows(changesQuery.data ?? []);
@@ -403,9 +406,41 @@ function ProductDetailScreen({ userId }: { userId: string | null }) {
             <StatusPill label="لم يُتحقق منه" tone="amber" />
           )}
         </View>
-        <Text style={[styles.price, { color: colors.foreground }]}>
-          {product.priceLabel ?? "السعر غير محدد"}
-        </Text>
+        <View style={styles.priceLine}>
+          <Text style={[styles.price, { color: colors.foreground }]}>
+            {product.priceLabel ?? "السعر غير محدد"}
+          </Text>
+          {product.marginLabel ? (
+            <Text
+              style={[
+                styles.marginChip,
+                {
+                  color: marginIsLoss ? colors.destructive : colors.primary,
+                  backgroundColor: colors.accent,
+                },
+              ]}
+            >
+              {product.marginLabel}
+            </Text>
+          ) : null}
+        </View>
+        {/*
+          One hint, only when it can actually be acted on: a priced product with
+          no cost. Telling a merchant with no price either to add a cost would be
+          advice he cannot take, because a cost without a price is refused.
+        */}
+        {product.price && !product.costPrice ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="أضف تكلفة الوحدة لمعرفة هامش الربح"
+            hitSlop={8}
+            onPress={openEditor}
+          >
+            <Text style={[styles.helper, { color: colors.primary }]}>
+              أضف تكلفة الوحدة لمعرفة هامش الربح.
+            </Text>
+          </Pressable>
+        ) : null}
         {product.description.trim() ? (
           <Text style={[styles.body, { color: colors.foreground }]}>
             {product.description.trim()}
@@ -773,6 +808,20 @@ const styles = StyleSheet.create({
   loading: { alignItems: "center", paddingVertical: 24 },
   helper: { fontSize: 12, lineHeight: 18 },
   body: { fontSize: 14, lineHeight: 22 },
+  priceLine: {
+    flexDirection: "row",
+    alignItems: "center",
+    flexWrap: "wrap",
+    gap: 10,
+  },
+  marginChip: {
+    fontSize: 12,
+    fontWeight: "800",
+    borderRadius: 8,
+    overflow: "hidden",
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+  },
   price: { fontSize: 20, fontWeight: "800" },
   mediaRow: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   mediaItem: { width: 84 },

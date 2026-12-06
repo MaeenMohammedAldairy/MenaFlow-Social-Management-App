@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { and, eq } from "drizzle-orm";
 
-import { db, products, workspaces } from "@workspace/db";
+import { db, products, workspaces, type ProductFactRecord } from "@workspace/db";
 
 import { requireWorkspace, requestWorkspaceId } from "../lib/workspace-context";
 import { requireOwnerId } from "../lib/owner-access";
@@ -101,6 +101,21 @@ function buildPrompt(input: {
         : product.availability === "preorder"
           ? "متاح للطلب المسبق"
           : null;
+  // Features, specifications and accessories are the facts the merchant
+  // actually verified, and they were the one part of the product the prompt
+  // never saw: the model was asked to describe a product from its name and a
+  // paragraph while the details sat unread in three jsonb columns. Verified
+  // facts only — an unverified extraction is a guess, and a guess in an
+  // advertisement is a claim the shop has to honour.
+  const verifiedValues = (records: readonly ProductFactRecord[], limit: number) =>
+    records
+      .filter((record) => record.verified && record.value.trim())
+      .map((record) => record.value.trim())
+      .slice(0, limit);
+  const features = verifiedValues(product.features, 6);
+  const specifications = verifiedValues(product.specifications, 6);
+  const accessories = verifiedValues(product.accessories, 4);
+
   const facts = [
     `اسم المنتج: ${product.name}`,
     product.description.trim()
@@ -108,6 +123,11 @@ function buildPrompt(input: {
       : "",
     priceLabel ? `السعر: ${priceLabel}` : "",
     availability ? `التوفر: ${availability}` : "",
+    features.length > 0 ? `المزايا: ${features.join(" · ")}` : "",
+    specifications.length > 0
+      ? `المواصفات: ${specifications.join(" · ")}`
+      : "",
+    accessories.length > 0 ? `الملحقات: ${accessories.join(" · ")}` : "",
     input.businessName?.trim() ? `اسم النشاط: ${input.businessName.trim()}` : "",
   ].filter(Boolean);
 
@@ -116,6 +136,10 @@ function buildPrompt(input: {
     "ابدأ بفائدة يلمسها العميل في سطر واحد، ثم سطر إلى سطرين من التفاصيل المذكورة فقط.",
     "اذكر السعر والتوفر إن ذُكرا هنا، كما هما حرفياً، مرة واحدة.",
     "لا تختلق خصماً أو شحناً أو ضماناً أو رابطاً أو رقم تواصل أو مواصفات غير مذكورة.",
+    // Without this the model lists every specification it is given, and the post
+    // reads as a spec sheet. Three or four details sell; twelve read like a
+    // manual, and Instagram truncates the caption before the price.
+    "اختر من المزايا والمواصفات والملحقات أهم ما يهم العميل — ثلاثة تفاصيل على الأكثر — واترك الباقي.",
     "اختم بدعوة قصيرة للطلب عبر الرسائل.",
     "اكتب النص فقط، بلا عناوين ولا مقدمات ولا علامات تنسيق، وبأقل من 600 حرف.",
     `النبرة: ${TONE_LABELS[input.tone] ?? TONE_LABELS.promotional}.`,

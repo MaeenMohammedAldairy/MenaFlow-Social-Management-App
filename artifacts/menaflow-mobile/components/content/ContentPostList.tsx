@@ -33,6 +33,13 @@ import {
   formatArabicNumber,
 } from "@/lib/formatting";
 import { formatUserErrorMessage } from "@/lib/user-error-message";
+import {
+  engagementChipText,
+  engagementItems,
+  engagementSummary,
+  metricsFreshness,
+  primaryMetric,
+} from "@/lib/post-engagement";
 import type { Post, PostStatus } from "@/context/StudioContext";
 import {
   displayPostTitle,
@@ -294,6 +301,15 @@ const PostCard = memo(function PostCard({
         : null;
     const showsFailureState =
       post.status === "failed" && !allChannelsPublished;
+    // Engagement lives in `post.metrics`, stored by the background refresh. One
+    // strip shows the channel doing the most; the rest are one tap away in the
+    // preview, because four chips per platform turns a card into a dashboard.
+    const leadMetric = primaryMetric(post.metrics ?? []);
+    const leadItems = engagementItems(leadMetric);
+    const leadFreshness = leadMetric ? metricsFreshness(leadMetric) : null;
+    const otherChannelsWithMetrics = (post.metrics ?? []).filter(
+      (metric) => metric !== leadMetric && engagementItems(metric).length > 0,
+    );
     return (
       <View
         key={post.id}
@@ -750,6 +766,57 @@ const PostCard = memo(function PostCard({
                 )}
               </Text>
             ) : null}
+          </View>
+        ) : null}
+
+        {leadMetric && leadItems.length > 0 ? (
+          <View
+            accessibilityRole="text"
+            accessibilityLabel={engagementSummary(
+              leadItems,
+              platformLabel(leadMetric.channel),
+            )}
+            style={[
+              styles.engagementStrip,
+              { backgroundColor: colors.accent, borderColor: colors.border },
+            ]}
+          >
+            <View style={styles.engagementChips}>
+              <SocialPlatformIcon platform={leadMetric.channel} size={15} />
+              {leadItems.map((item) => (
+                <View key={item.key} style={styles.engagementChip}>
+                  <Text
+                    style={[styles.engagementChipValue, { color: colors.foreground }]}
+                  >
+                    {engagementChipText(item)}
+                  </Text>
+                </View>
+              ))}
+            </View>
+            <View style={styles.engagementMeta}>
+              {otherChannelsWithMetrics.length > 0 ? (
+                <Text style={[styles.engagementMetaText, { color: colors.mutedForeground }]}>
+                  {otherChannelsWithMetrics.map((metric) =>
+                    platformLabel(metric.channel),
+                  ).join(" · ")}{" "}
+                  أيضاً
+                </Text>
+              ) : null}
+              {leadFreshness?.label ? (
+                <Text
+                  style={[
+                    styles.engagementMetaText,
+                    {
+                      color: leadFreshness.stale
+                        ? colors.warning
+                        : colors.mutedForeground,
+                    },
+                  ]}
+                >
+                  {leadFreshness.label}
+                </Text>
+              ) : null}
+            </View>
           </View>
         ) : null}
 

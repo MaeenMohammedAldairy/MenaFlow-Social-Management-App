@@ -217,6 +217,9 @@ test("the documented catalog product shape is what the route actually spreads", 
     "publicationHistory",
     // The price as the merchant reads it, and the exact text a post will carry.
     "priceLabel",
+    // Margin, computed on the server so no surface can disagree about it.
+    "marginLabel",
+    "marginPercent",
     "publicationText",
   ]);
 });

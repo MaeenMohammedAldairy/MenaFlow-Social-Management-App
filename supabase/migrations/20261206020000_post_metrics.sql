@@ -75,3 +75,10 @@ END $$;
 
 COMMENT ON TABLE public.mena_post_metrics IS
   'Latest engagement snapshot per published post, channel and account.';
+
+-- Supabase grants anon/authenticated on every table in public by default. The API
+-- reaches this table with its own database role, so the grants serve nothing
+-- except the door: RLS with no policies plus a revoked grant is the same
+-- lockdown every other table here carries.
+ALTER TABLE public.mena_post_metrics ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.mena_post_metrics FROM anon, authenticated;
