@@ -96,6 +96,7 @@ import type {
   ProductChangeDecisionResponse,
   ProductChangeListResponse,
   ProductChangeProposalListResponse,
+  ProductDetailResponse,
   ProductDraftResponse,
   ProductExtractionDismissResponse,
   ProductExtractionListResponse,
@@ -4943,6 +4944,86 @@ export function useGetProductPublicMedia<TData = Awaited<ReturnType<typeof getPr
  ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
 
   const queryOptions = getGetProductPublicMediaQueryOptions(mediaId,params,options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getGetCatalogProductUrl = (id: string,) => {
+
+
+
+
+  return `/api/social/products/${id}`
+}
+
+/**
+ * The catalog list omits publication history from single-product reads because it only loads it for a page. A detail screen is exactly the place that needs it, so this returns the same product shape as the list item, publication history included, rather than making the screen re-derive it or read a list it may not have loaded.
+ * Readable by any workspace member: the list is, and a member who can see a product in the catalog must be able to open it. Writes are a separate gate (`PUT` requires an owner or admin).
+ * @summary One product, with everything a detail screen needs
+ */
+export const getCatalogProduct = async (id: string, options?: Parameters<typeof customFetch>[1]): Promise<ProductDetailResponse> => {
+
+  return customFetch<ProductDetailResponse>(getGetCatalogProductUrl(id),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetCatalogProductQueryKey = (id: string,) => {
+    return [
+    `/api/social/products/${id}`
+    ] as const;
+    }
+
+
+export const getGetCatalogProductQueryOptions = <TData = Awaited<ReturnType<typeof getCatalogProduct>>, TError = ErrorType<ApiError>>(id: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getCatalogProduct>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetCatalogProductQueryKey(id);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getCatalogProduct>>> = ({ signal }) => getCatalogProduct(id, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getCatalogProduct>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetCatalogProductQueryResult = NonNullable<Awaited<ReturnType<typeof getCatalogProduct>>>
+export type GetCatalogProductQueryError = ErrorType<ApiError>
+
+
+/**
+ * The catalog list omits publication history from single-product reads because it only loads it for a page. A detail screen is exactly the place that needs it, so this returns the same product shape as the list item, publication history included, rather than making the screen re-derive it or read a list it may not have loaded.
+ * Readable by any workspace member: the list is, and a member who can see a product in the catalog must be able to open it. Writes are a separate gate (`PUT` requires an owner or admin).
+ * @summary One product, with everything a detail screen needs
+ */
+export function useGetCatalogProduct<TData = Awaited<ReturnType<typeof getCatalogProduct>>, TError = ErrorType<ApiError>>(
+ id: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getCatalogProduct>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetCatalogProductQueryOptions(id,options)
 
   const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
 

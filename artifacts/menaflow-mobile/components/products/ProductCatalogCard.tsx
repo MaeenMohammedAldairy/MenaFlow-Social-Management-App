@@ -27,6 +27,7 @@ export const ProductCard = React.memo(function ProductCard({
   onToggleSelection,
   onShare,
   onEdit,
+  onOpen,
 }: {
   product: CatalogProduct;
   selected: boolean;
@@ -35,6 +36,8 @@ export const ProductCard = React.memo(function ProductCard({
   onToggleSelection: () => void;
   onShare: () => void;
   onEdit: (field: CatalogCompletionField | null) => void;
+  /** Opens the full detail screen: history, publication text, stock ledger. */
+  onOpen: () => void;
 }) {
   const colors = useColors();
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -124,7 +127,15 @@ export const ProductCard = React.memo(function ProductCard({
             <Icon name="image" size={18} color={colors.mutedForeground} />
           </View>
         )}
-        <View style={styles.productHeadingCopy}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`تفاصيل المنتج ${product.name.trim() || "بدون اسم"}`}
+          onPress={onOpen}
+          style={({ pressed }) => [
+            styles.productHeadingCopy,
+            { opacity: pressed ? 0.7 : 1 },
+          ]}
+        >
           <Text
             numberOfLines={2}
             style={[styles.productName, { color: colors.foreground }]}
@@ -147,7 +158,7 @@ export const ProductCard = React.memo(function ProductCard({
               {statusLabel}
             </Text>
           </View>
-        </View>
+        </Pressable>
       </View>
       <View style={styles.productMetaRow}>
         <Text style={[styles.productName, { color: colors.foreground }]}>

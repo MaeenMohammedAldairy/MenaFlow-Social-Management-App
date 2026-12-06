@@ -211,7 +211,7 @@ function ProductCatalogContent({ userId, reviewScreen }: { userId: string | null
   const { activeWorkspaceId, scopeReady } = useWorkspace();
   const colors = useColors();
   const isFocused = useIsFocused();
-  const { returnTo, tab, sourceMessageId, groupSourceMessageIds, filter, proposalStatus, reviewRequestId } =
+  const { returnTo, tab, sourceMessageId, groupSourceMessageIds, filter, proposalStatus, reviewRequestId, editProductId, editProductField, publishProductId } =
     useLocalSearchParams<{
       returnTo?: string;
       tab?: string;
@@ -220,6 +220,11 @@ function ProductCatalogContent({ userId, reviewScreen }: { userId: string | null
       filter?: string;
       proposalStatus?: string;
       reviewRequestId?: string;
+      /** Set by the product detail screen: open that product in the editor. */
+      editProductId?: string;
+      editProductField?: string;
+      /** Set by the product detail screen: open the review with it selected. */
+      publishProductId?: string;
     }>();
   const insets = useSafeAreaInsets();
   const queryClient = useQueryClient();
@@ -734,6 +739,58 @@ function ProductCatalogContent({ userId, reviewScreen }: { userId: string | null
       ),
   });
   const allProducts = useMemo(() => catalog.data ?? [], [catalog.data]);
+  /**
+   * Two intents the product detail screen sends back here, because the editor
+   * and the publisher both live on this screen and are not being duplicated.
+   *
+   * They must consume the parameters: leaving them in the URL re-opened the
+   * editor on every remount — closing it and navigating away came back to it.
+   */
+  const handledEditIntent = useRef<string | null>(null);
+  const editIntentProduct = useMemo(
+    () => (editProductId ? allProducts.find((item) => item.id === editProductId) ?? null : null),
+    [allProducts, editProductId],
+  );
+  useEffect(() => {
+    if (!editProductId || !editIntentProduct || editor) return;
+    const intentKey = `${editProductId}:${editProductField ?? ""}`;
+    if (handledEditIntent.current === intentKey) return;
+    handledEditIntent.current = intentKey;
+    router.setParams({ editProductId: "", editProductField: "" });
+    setCompletionTarget(
+      editProductField
+        ? { productId: editProductId, field: editProductField as CatalogCompletionField }
+        : null,
+    );
+    openEditor({
+      id: editIntentProduct.id,
+      value: draftFromProduct(editIntentProduct),
+      mediaPreviews: editIntentProduct.mediaPreviews,
+    });
+  }, [editProductId, editIntentProduct, editProductField, editor, openEditor]);
+  const handledPublishIntent = useRef<string | null>(null);
+  useEffect(() => {
+    if (!publishProductId || handledPublishIntent.current === publishProductId) return;
+    const publishIntentProduct = allProducts.find((item) => item.id === publishProductId);
+    if (!publishIntentProduct) return;
+    handledPublishIntent.current = publishProductId;
+    router.setParams({ publishProductId: "" });
+    // The detail screen disables its publish button from the same rule, but that
+    // copy can be stale. Opening the review with nothing selected would show an
+    // empty dialog and a dead button, so say what is missing instead.
+    const refusal = productPublicationDisabledReason(publishIntentProduct);
+    if (refusal) {
+      setError(refusal);
+      return;
+    }
+    setSelectedProductIds(new Set([publishProductId]));
+    setPublicationPhase("review");
+    setPublishedInDialog(false);
+    setPendingRequestKey(randomUUID());
+    setDraftPostTexts({});
+    setPostTextError(null);
+    setPublishModalVisible(true);
+  }, [publishProductId, allProducts, setError]);
   const productsForTab = useMemo(
     () =>
       activeTab === "drafts"
@@ -2795,6 +2852,12 @@ function ProductCatalogContent({ userId, reviewScreen }: { userId: string | null
                     product,
                   )}
                   onToggleSelection={() => toggleProductSelection(product.id)}
+                  onOpen={() =>
+                    router.push({
+                      pathname: "/product/[id]",
+                      params: { id: product.id },
+                    })
+                  }
                   onShare={() => {
                     const text = formatProductShareText(product);
                     void shareTextContent(text, product.name.trim() || "منتج")

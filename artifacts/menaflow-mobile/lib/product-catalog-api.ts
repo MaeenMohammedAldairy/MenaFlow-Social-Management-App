@@ -25,6 +25,7 @@ import {
   extractScannedPostProduct as generatedExtractScannedPostProduct,
   generateProductPostText as generatedGenerateProductPostText,
   extractWhatsAppProductMessages,
+  getCatalogProduct as generatedGetCatalogProduct,
   getProductExtractionMetrics as generatedGetProductExtractionMetrics,
   getProductPublicationJobs as generatedGetProductPublicationJobs,
   getWhatsAppProductExtractions as generatedGetWhatsAppProductExtractions,
@@ -183,6 +184,20 @@ export async function getProductCatalog(
   includeArchived = false,
 ): Promise<CatalogProduct[]> {
   return (await listCatalogProducts({ includeArchived })).products;
+}
+
+/**
+ * One product, with publication history — what a detail screen needs.
+ *
+ * The catalog list's single-item reads omit `publicationHistory`, so a screen
+ * opened by deep link (no list in memory) had no way to show what actually went
+ * live. This returns the list's item shape with that history included, so the
+ * screen can seed from a cached list entry and replace it with the same type.
+ */
+export async function getCatalogProduct(
+  productId: string,
+): Promise<CatalogProduct> {
+  return (await generatedGetCatalogProduct(productId)).product;
 }
 
 export async function getInventoryMovements(

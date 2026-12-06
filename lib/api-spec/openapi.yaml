@@ -2478,6 +2478,49 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
   /social/products/{id}:
+    get:
+      operationId: getCatalogProduct
+      tags: [products]
+      security:
+        - bearerAuth: []
+      summary: One product, with everything a detail screen needs
+      description: >-
+        The catalog list omits publication history from single-product reads
+        because it only loads it for a page. A detail screen is exactly the
+        place that needs it, so this returns the same product shape as the list
+        item, publication history included, rather than making the screen
+        re-derive it or read a list it may not have loaded.
+
+        Readable by any workspace member: the list is, and a member who can see
+        a product in the catalog must be able to open it. Writes are a separate
+        gate (`PUT` requires an owner or admin).
+      parameters:
+        - $ref: "#/components/parameters/ProductId"
+      responses:
+        "200":
+          description: The product
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProductDetailResponse"
+        "400":
+          description: Invalid product identifier
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: No such product in this workspace
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
     put:
       operationId: updateCatalogProduct
       tags: [products]
@@ -7586,6 +7629,16 @@ components:
               oneOf:
                 - $ref: "#/components/schemas/ImportedMetaPost"
                 - type: "null"
+    ProductDetailResponse:
+      type: object
+      description: >-
+        One product with the publication history the list also carries. Same
+        item shape as the catalog list, so a detail screen can seed itself from
+        a cached list entry and replace it with this without knowing two types.
+      required: [product]
+      properties:
+        product:
+          $ref: "#/components/schemas/CatalogProduct"
     ProductWriteResponse:
       type: object
       description: The product as the server stored it, with the posts it is linked to.
