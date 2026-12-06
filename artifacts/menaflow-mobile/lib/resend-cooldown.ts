@@ -26,7 +26,7 @@ export const RESEND_COOLDOWN_MS = 30_000;
 export function canResendAt(
   lastSentAt: number | null,
   now: number,
-  cooldownMs: number = RESEND_COOLDOWN_MS
+  cooldownMs: number = RESEND_COOLDOWN_MS,
 ): boolean {
   if (lastSentAt === null) return true;
   if (!Number.isFinite(lastSentAt)) return true;
@@ -37,7 +37,7 @@ export function canResendAt(
 export function resendSecondsRemaining(
   lastSentAt: number | null,
   now: number,
-  cooldownMs: number = RESEND_COOLDOWN_MS
+  cooldownMs: number = RESEND_COOLDOWN_MS,
 ): number {
   if (canResendAt(lastSentAt, now, cooldownMs)) return 0;
   return Math.ceil(((lastSentAt as number) + cooldownMs - now) / 1000);
@@ -46,7 +46,7 @@ export function resendSecondsRemaining(
 /** Arabic label for the resend button, shared so the wording stays identical. */
 export function resendButtonLabel(
   remainingSeconds: number,
-  base: string = "إرسال رمز جديد"
+  base: string = "إرسال رمز جديد",
 ): string {
   return remainingSeconds > 0
     ? `إعادة الإرسال بعد ${remainingSeconds} ثانية`

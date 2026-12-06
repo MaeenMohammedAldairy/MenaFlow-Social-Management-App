@@ -6,14 +6,14 @@ import {
   ScrollView,
   StyleSheet,
   useWindowDimensions,
-  View
+  View,
 } from "react-native";
 import { CairoText as Text } from "@/components/CairoTypography";
 import { Skeleton } from "@/components/Skeleton";
 import { AppImage } from "@/components/AppImage";
 import {
   LucideIcon as Icon,
-  type LucideIconName
+  type LucideIconName,
 } from "@/components/LucideIcon";
 import { useColors } from "@/hooks/useColors";
 import { useStudio, type Post, type PostStatus } from "@/context/StudioContext";
@@ -22,18 +22,18 @@ import {
   canEditBusinessInfo as canEditBusinessInfoFor,
   isBusinessInfoStepDone,
   setupChecklistProgress,
-  type SetupStepKey
+  type SetupStepKey,
 } from "@/lib/setup-flow";
 import {
   channelSignals,
   homeChannels,
-  pickPendingPost
+  pickPendingPost,
 } from "@/lib/home-channels";
 import { homeHero } from "@/lib/home-hero";
 import {
   consumeSetupCompleted,
   dismissSetupChecklist,
-  isSetupChecklistDismissed
+  isSetupChecklistDismissed,
 } from "@/lib/setup-reminders";
 import {
   ActionButton,
@@ -42,13 +42,13 @@ import {
   Page,
   Panel,
   SectionTitle,
-  StatusPill
+  StatusPill,
 } from "@/components/Ui";
 import {
   getGetSocialConnectionsQueryKey,
   getOnboardingStatus,
   getOnboardingStatusQueryKey,
-  getSocialConnections
+  getSocialConnections,
 } from "@workspace/api-client-react";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "@clerk/expo";
@@ -58,13 +58,13 @@ import {
   arabicCountPhrase,
   formatArabicDate,
   formatArabicDateTime,
-  formatArabicNumber
+  formatArabicNumber,
 } from "@/lib/formatting";
 import {
   getActivityPostMeta,
   getActivityPostStatusLabel,
   getActivityPostStatusTone,
-  getActivityPostTitle
+  getActivityPostTitle,
 } from "@/lib/activity-formatting";
 import { getMetaInbox, metaInboxPersonId } from "@/lib/meta-inbox-api";
 import { getOrderSummary } from "@/lib/orders-api";
@@ -84,7 +84,7 @@ function AuthenticatedHomeScreen() {
 
 function postThumbnailUrl(post: Post): string | null {
   const mediaIndex = (post.mediaUrls ?? []).findIndex(
-    (mediaUrl) => postMediaType(post, mediaUrl) === "image"
+    (mediaUrl) => postMediaType(post, mediaUrl) === "image",
   );
   return mediaIndex < 0
     ? null
@@ -119,7 +119,7 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
     ready,
     storageError,
     autoPublishSettings,
-    hasMorePosts
+    hasMorePosts,
   } = useStudio();
   const { workspaces, activeWorkspaceId, scopeReady } = useWorkspace();
   const activeWorkspace =
@@ -158,10 +158,10 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
   const connectionsQuery = useQuery({
     queryKey: [
       ...getGetSocialConnectionsQueryKey(),
-      userId ?? "local"
+      userId ?? "local",
     ] as const,
     queryFn: getSocialConnections,
-    enabled: scopeReady
+    enabled: scopeReady,
   });
   const connections = connectionsQuery.data;
 
@@ -173,7 +173,7 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
     queryKey: getOnboardingStatusQueryKey(userId ?? null),
     queryFn: () => getOnboardingStatus(),
     enabled: scopeReady,
-    retry: false
+    retry: false,
   });
 
   const inboxQuery = useQuery({
@@ -182,7 +182,7 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
     enabled: scopeReady,
     retry: false,
     refetchInterval: POLL_LIST_MS,
-    refetchOnWindowFocus: true
+    refetchOnWindowFocus: true,
   });
   const catalogQuery = useQuery({
     queryKey: ["product-catalog", userId ?? "local"],
@@ -190,7 +190,7 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
     enabled: scopeReady,
     retry: false,
     staleTime: 60_000,
-    refetchOnWindowFocus: true
+    refetchOnWindowFocus: true,
   });
   const orderSummaryQuery = useQuery({
     queryKey: ["order-summary", userId ?? "local"],
@@ -198,7 +198,7 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
     enabled: scopeReady,
     staleTime: 30_000,
     refetchInterval: POLL_AGGREGATE_MS,
-    refetchOnWindowFocus: true
+    refetchOnWindowFocus: true,
   });
   // Distinct people in the *first* page only. The inbox endpoint caps a page at
   // 50 (100 max), so this figure is a floor, never a total: a merchant with 120
@@ -207,8 +207,8 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
   const conversationCount = inboxQuery.data
     ? new Set(
         inboxQuery.data.items.map(
-          (item) => `${item.platform}:person:${metaInboxPersonId(item)}`
-        )
+          (item) => `${item.platform}:person:${metaInboxPersonId(item)}`,
+        ),
       ).size
     : null;
   const conversationCountIsFloor = inboxQuery.data?.hasMore ?? false;
@@ -224,7 +224,7 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
         connectionsQuery.refetch(),
         inboxQuery.refetch(),
         catalogQuery.refetch(),
-        orderSummaryQuery.refetch()
+        orderSummaryQuery.refetch(),
       ]);
     } finally {
       setRefreshing(false);
@@ -238,7 +238,7 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
    * claiming work that a single request is doing.
    */
   const retryConnections = async (
-    platform: "facebook" | "instagram" | "whatsapp"
+    platform: "facebook" | "instagram" | "whatsapp",
   ) => {
     setRetryingConnectionsFor((current) => ({ ...current, [platform]: true }));
     try {
@@ -246,7 +246,7 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
     } finally {
       setRetryingConnectionsFor((current) => ({
         ...current,
-        [platform]: false
+        [platform]: false,
       }));
     }
   };
@@ -267,7 +267,7 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
     whatsappUnavailable,
     whatsappConnecting,
     whatsappNeedsReconnection,
-    accountNeedingReauthorization
+    accountNeedingReauthorization,
   } = channelSignals(channelsData, connectionsUnavailable);
   const pendingPost = pickPendingPost(posts);
   const recentActivities = useMemo(() => {
@@ -279,7 +279,7 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
           id: post.id,
           timestamp,
           sortTime: Date.parse(timestamp) || 0,
-          post
+          post,
         };
       }),
       ...(catalogQuery.data ?? []).map((product) => ({
@@ -287,15 +287,15 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
         id: product.id,
         timestamp: product.createdAt,
         sortTime: Date.parse(product.createdAt) || 0,
-        product
+        product,
       })),
       ...(inboxQuery.data?.items ?? []).map((item) => ({
         type: "inbox" as const,
         id: item.id,
         timestamp: item.occurredAt,
         sortTime: Date.parse(item.occurredAt) || 0,
-        item
-      }))
+        item,
+      })),
     ];
     combined.sort((a, b) => b.sortTime - a.sortTime);
     return combined.slice(0, 4);
@@ -304,7 +304,7 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
   const openPublishing = () => router.push("/(tabs)/more/accounts");
   const openReconnect = (
     platform: "facebook" | "instagram" | "whatsapp",
-    reconnect = false
+    reconnect = false,
   ) =>
     router.push({
       pathname:
@@ -313,8 +313,8 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
           : "/(tabs)/more/accounts",
       params: {
         connect: platform,
-        ...(reconnect ? { reconnect: "true" } : {})
-      }
+        ...(reconnect ? { reconnect: "true" } : {}),
+      },
     });
   const createContent = () => router.push("/compose");
   // The key union comes from `lib/setup-flow.ts` so that a step renamed or added
@@ -339,21 +339,21 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
       done: isBusinessInfoStepDone({
         onboardingCompleted: onboardingQuery.data?.completed === true,
         workspaceName: activeWorkspace?.name,
-        isLocalAuthDisabled
+        isLocalAuthDisabled,
       }),
-      onPress: () => router.push("/setup")
+      onPress: () => router.push("/setup"),
     },
     {
       key: "accounts",
       label: "اربط حساب نشر",
       done: hasAnyConnection,
-      onPress: openPublishing
+      onPress: openPublishing,
     },
     {
       key: "first-post",
       label: "أنشئ أول منشور",
       done: posts.length > 0,
-      onPress: createContent
+      onPress: createContent,
     },
     {
       key: "auto-publish",
@@ -361,8 +361,8 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
       done:
         Boolean(autoPublishSettings?.enabled) &&
         (autoPublishSettings?.channels?.length ?? 0) > 0,
-      onPress: () => router.push("/publishing-settings")
-    }
+      onPress: () => router.push("/publishing-settings"),
+    },
   ];
   // `PATCH /workspaces/current` is owner-only, so a member opening the
   // business-info form would hit a 403 and never be able to complete the step —
@@ -372,7 +372,7 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
   // Today every member is the owner (invitations are deferred to audit item
   // 7ب), which makes this a guard for that work rather than a live fix.
   const canEditBusinessInfo = canEditBusinessInfoFor(activeWorkspace, {
-    isLocalAuthDisabled
+    isLocalAuthDisabled,
   });
   // Which steps to show and what progress to claim. See `lib/setup-flow.ts`, where
   // the rule that an *unknown* step is not an *outstanding* step is written down and
@@ -383,14 +383,14 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
     setupSteps.map(({ key, done }) => ({ key, done })),
     {
       canEditBusinessInfo,
-      connectionsStateKnown: !(connectionsLoading || connectionsUnavailable)
-    }
+      connectionsStateKnown: !(connectionsLoading || connectionsUnavailable),
+    },
   );
   const visibleSetupSteps = setupSteps.filter((step) =>
-    checklist.visibleKeys.includes(step.key)
+    checklist.visibleKeys.includes(step.key),
   );
   const requiredSetupSteps = setupSteps.filter((step) =>
-    checklist.requiredKeys.includes(step.key)
+    checklist.requiredKeys.includes(step.key),
   );
   const completedSetupSteps = checklist.completed;
   const showSetupChecklist =
@@ -411,7 +411,7 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
     hasAnyConnection,
     postsReady: ready,
     postCount: posts.length,
-    pendingPostStatus: pendingPost?.status ?? null
+    pendingPostStatus: pendingPost?.status ?? null,
   });
   const heroPrimary = {
     ...hero.primary,
@@ -439,13 +439,13 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
           // drafts instead of navigating with a value the screen cannot render.
           router.push({
             pathname: "/(tabs)/content",
-            params: { status: postQueueStatus(hero.primary.postStatus) }
+            params: { status: postQueueStatus(hero.primary.postStatus) },
           });
           return;
         default:
           createContent();
       }
-    }
+    },
   };
   const heroEyebrow = hero.eyebrow;
   const heroTitle = hero.title;
@@ -469,7 +469,7 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
           accessibilityLiveRegion="polite"
           style={[
             styles.setupBanner,
-            { backgroundColor: colors.accent, borderColor: colors.primary }
+            { backgroundColor: colors.accent, borderColor: colors.primary },
           ]}
         >
           <Icon name="check" size={18} color={colors.primary} />
@@ -482,7 +482,7 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
             <Text
               style={[
                 styles.setupBannerBody,
-                { color: colors.mutedForeground }
+                { color: colors.mutedForeground },
               ]}
             >
               يمكنك البدء بأول منشور الآن، أو استكشاف باقي الأقسام.
@@ -497,13 +497,13 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
             }}
             style={[
               styles.setupBannerAction,
-              { backgroundColor: colors.primary }
+              { backgroundColor: colors.primary },
             ]}
           >
             <Text
               style={[
                 styles.setupBannerActionText,
-                { color: colors.primaryForeground }
+                { color: colors.primaryForeground },
               ]}
             >
               ابدأ
@@ -532,7 +532,7 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
               <Text
                 style={[
                   styles.setupCardProgress,
-                  { color: colors.mutedForeground }
+                  { color: colors.mutedForeground },
                 ]}
               >
                 {`${formatArabicNumber(completedSetupSteps)} من ${formatArabicNumber(requiredSetupSteps.length)}`}
@@ -573,8 +573,8 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
                   {
                     color: step.done
                       ? colors.mutedForeground
-                      : colors.foreground
-                  }
+                      : colors.foreground,
+                  },
                 ]}
               >
                 {step.label}
@@ -592,7 +592,7 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
           metaDrafts > 0 ? `ميتا: ${formatArabicNumber(metaDrafts)}` : null,
           whatsappDrafts > 0
             ? `واتساب: ${formatArabicNumber(whatsappDrafts)}`
-            : null
+            : null,
         ]
           .filter(Boolean)
           .join(" · ");
@@ -606,14 +606,14 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
               {
                 backgroundColor: colors.accent,
                 borderColor: colors.primary,
-                opacity: pressed ? 0.78 : 1
-              }
+                opacity: pressed ? 0.78 : 1,
+              },
             ]}
           >
             <View
               style={[
                 styles.orderNotificationIcon,
-                { backgroundColor: colors.card }
+                { backgroundColor: colors.card },
               ]}
             >
               <Icon name="shopping-bag" size={18} color={colors.primary} />
@@ -622,20 +622,20 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
               <Text
                 style={[
                   styles.orderNotificationTitle,
-                  { color: colors.foreground }
+                  { color: colors.foreground },
                 ]}
               >
                 {arabicCountPhrase(totalPendingDrafts, {
                   one: "طلب واحد بانتظار المراجعة",
                   two: "طلبان بانتظار المراجعة",
                   few: "طلبات بانتظار المراجعة",
-                  many: "طلبًا بانتظار المراجعة"
+                  many: "طلبًا بانتظار المراجعة",
                 })}
               </Text>
               <Text
                 style={[
                   styles.orderNotificationText,
-                  { color: colors.mutedForeground }
+                  { color: colors.mutedForeground },
                 ]}
               >
                 {channelBreakdown} · راجع التفاصيل وأكّد الطلبات من صفحة الطلبات.
@@ -651,15 +651,15 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
           width < 420 && styles.heroPhone,
           {
             backgroundColor: colors.card,
-            borderColor: colors.border
-          }
+            borderColor: colors.border,
+          },
         ]}
       >
         <View
           style={[
             styles.heroContent,
             width < 420 && styles.heroContentPhone,
-            width < 360 && styles.heroContentCompact
+            width < 360 && styles.heroContentCompact,
           ]}
         >
           <View style={styles.heroText}>
@@ -671,7 +671,7 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
                 styles.heroTitle,
                 width >= 360 && width < 420 && styles.heroTitlePhone,
                 width < 360 && styles.heroTitleCompact,
-                { color: colors.foreground }
+                { color: colors.foreground },
               ]}
             >
               {heroTitle}
@@ -707,7 +707,7 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
                   : formatArabicNumber(conversationCount),
             loading: conversationCount === null && !inboxQuery.isError,
             href: "/(tabs)/inbox" as const,
-            disabled: false
+            disabled: false,
           },
           {
             label: "المنشورات",
@@ -720,7 +720,7 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
               : "…",
             loading: !ready,
             href: "/(tabs)/content" as const,
-            disabled: false
+            disabled: false,
           },
           {
             label: "منتجات فعّالة",
@@ -738,7 +738,7 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
                 : formatArabicNumber(activeProductCount),
             loading: activeProductCount === null && !catalogQuery.isError,
             href: "/(tabs)/products" as const,
-            disabled: false
+            disabled: false,
           },
           {
             label: "الطلبات",
@@ -755,8 +755,8 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
                 : formatArabicNumber(orderSummaryQuery.data?.total ?? 0),
             loading: orderSummaryQuery.isLoading,
             href: "/(tabs)/more/orders" as const,
-            disabled: false
-          }
+            disabled: false,
+          },
         ].map((metric) => (
           <Pressable
             key={metric.label}
@@ -770,7 +770,7 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
             style={({ pressed }) => [
               styles.metricPressable,
               width >= 520 && styles.metricPressableWide,
-              { opacity: pressed && !metric.disabled ? 0.78 : 1 }
+              { opacity: pressed && !metric.disabled ? 0.78 : 1 },
             ]}
           >
             <View
@@ -778,8 +778,8 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
                 styles.metricCard,
                 {
                   backgroundColor: colors.card,
-                  borderColor: colors.border
-                }
+                  borderColor: colors.border,
+                },
               ]}
             >
               <View style={styles.metricHeading}>
@@ -792,7 +792,7 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
                 <View
                   style={[
                     styles.metricIcon,
-                    { backgroundColor: colors.accent }
+                    { backgroundColor: colors.accent },
                   ]}
                 >
                   <Icon name={metric.icon} size={17} color={colors.primary} />
@@ -814,7 +814,7 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
                     numberOfLines={2}
                     style={[
                       styles.metricDescription,
-                      { color: colors.mutedForeground }
+                      { color: colors.mutedForeground },
                     ]}
                   >
                     {metric.description}
@@ -836,19 +836,19 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
             {
               label: "مصادر واتساب",
               icon: "whatsapp",
-              href: "/(tabs)/more/sources"
+              href: "/(tabs)/more/sources",
             },
             { label: "الرد الآلي", icon: "zap", href: "/inbox/reply-settings" },
             {
               label: "النشر التلقائي",
               icon: "send",
-              href: "/publishing-settings"
+              href: "/publishing-settings",
             },
             {
               label: "التقارير",
               icon: "bar-chart-2",
-              href: "/(tabs)/more/reports"
-            }
+              href: "/(tabs)/more/reports",
+            },
           ] as Array<{ label: string; icon: LucideIconName; href: Href }>
         ).map((shortcut) => (
           <Pressable
@@ -861,8 +861,8 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
               {
                 backgroundColor: colors.card,
                 borderColor: colors.border,
-                opacity: pressed ? 0.76 : 1
-              }
+                opacity: pressed ? 0.76 : 1,
+              },
             ]}
           >
             <Icon name={shortcut.icon} size={15} color={colors.primary} />
@@ -879,13 +879,13 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
         style={[
           styles.contentGrid,
           width < 480 && styles.contentGridPhone,
-          isWideScreen && styles.contentGridWide
+          isWideScreen && styles.contentGridWide,
         ]}
       >
         <View
           style={[
             styles.contentColumn,
-            isWideScreen && styles.contentColumnWide
+            isWideScreen && styles.contentColumnWide,
           ]}
         >
           <Panel>
@@ -897,7 +897,7 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
                     accessibilityRole="button"
                     onPress={() => router.push("/(tabs)/more/accounts")}
                     style={({ pressed }) => ({
-                      opacity: pressed ? 0.7 : 1
+                      opacity: pressed ? 0.7 : 1,
                     })}
                   >
                     <Text style={[styles.link, { color: colors.primary }]}>
@@ -909,7 +909,7 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
               <Text
                 style={[
                   styles.channelSectionSubtitle,
-                  { color: colors.mutedForeground }
+                  { color: colors.mutedForeground },
                 ]}
               >
                 حالة ربط منصاتك في لمحة واحدة
@@ -926,7 +926,7 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
                       label: "جارٍ التحقق",
                       icon: "clock" as const,
                       color: colors.mutedForeground,
-                      background: colors.secondary
+                      background: colors.secondary,
                     }
                   : connectionsUnavailable
                     ? {
@@ -935,48 +935,48 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
                           ? ("clock" as const)
                           : ("refresh-cw" as const),
                         color: colors.blue,
-                        background: colors.blueSoft
+                        background: colors.blueSoft,
                       }
                     : channel.isConnecting
                       ? {
                           label: "جارٍ الاتصال",
                           icon: "clock" as const,
                           color: colors.primary,
-                          background: colors.accent
+                          background: colors.accent,
                         }
                       : channel.isUnavailable
                         ? {
                             label: "الخدمة غير متاحة",
                             icon: "alert-circle" as const,
                             color: colors.warning,
-                            background: colors.secondary
+                            background: colors.secondary,
                           }
                         : channel.connected
                           ? {
                               label: "متصل",
                               icon: "check-circle" as const,
                               color: colors.green,
-                              background: colors.accent
+                              background: colors.accent,
                             }
                           : channel.needsReauthorization
                             ? {
                                 label: "أعد التفويض",
                                 icon: "refresh-cw" as const,
                                 color: colors.warning,
-                                background: colors.secondary
+                                background: colors.secondary,
                               }
                             : channel.needsReconnection
                               ? {
                                   label: "أعد الاتصال",
                                   icon: "link-2" as const,
                                   color: colors.primary,
-                                  background: colors.accent
+                                  background: colors.accent,
                                 }
                               : {
                                   label: "ربط الحساب",
                                   icon: "plus" as const,
                                   color: colors.primary,
-                                  background: colors.accent
+                                  background: colors.accent,
                                 };
 
                 return (
@@ -1011,7 +1011,7 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
                       disabled: connectionsLoading || isRetrying,
                       busy:
                         connectionsLoading ||
-                        retryingConnectionsFor[channel.platform] === true
+                        retryingConnectionsFor[channel.platform] === true,
                     }}
                     disabled={connectionsLoading || isRetrying}
                     onPress={() => {
@@ -1026,7 +1026,7 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
                       if (channel.connected) {
                         router.push({
                           pathname: "/account/[platform]",
-                          params: { platform: channel.platform }
+                          params: { platform: channel.platform },
                         });
                         return;
                       }
@@ -1039,9 +1039,9 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
                                 connect: channel.platform,
                                 ...(channel.needsReauthorization
                                   ? { reconnect: "true" }
-                                  : {})
-                              }
-                            })
+                                  : {}),
+                              },
+                            }),
                       });
                     }}
                     style={({ pressed }) => [
@@ -1058,14 +1058,14 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
                               : colors.border,
                         backgroundColor: colors.card,
                         opacity: pressed ? 0.82 : 1,
-                        transform: [{ scale: pressed ? 0.99 : 1 }]
-                      }
+                        transform: [{ scale: pressed ? 0.99 : 1 }],
+                      },
                     ]}
                   >
                     <View
                       style={[
                         styles.channelIdentity,
-                        width < 480 && styles.channelIdentityPhone
+                        width < 480 && styles.channelIdentityPhone,
                       ]}
                     >
                       <View style={styles.channelIdentityTitle}>
@@ -1076,7 +1076,7 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
                         <Text
                           style={[
                             styles.channelName,
-                            { color: colors.foreground }
+                            { color: colors.foreground },
                           ]}
                         >
                           {channel.name}
@@ -1087,7 +1087,7 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
                           numberOfLines={1}
                           style={[
                             styles.channelAccount,
-                            { color: colors.mutedForeground }
+                            { color: colors.mutedForeground },
                           ]}
                         >
                           {channel.accountName}
@@ -1098,7 +1098,7 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
                       style={[
                         styles.channelDetails,
                         width < 480 && styles.channelDetailsPhone,
-                        { backgroundColor: status.background }
+                        { backgroundColor: status.background },
                       ]}
                     >
                       <Icon name={status.icon} size={13} color={status.color} />
@@ -1117,7 +1117,7 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
               <View
                 style={[
                   styles.channelHint,
-                  { backgroundColor: colors.blueSoft }
+                  { backgroundColor: colors.blueSoft },
                 ]}
               >
                 <Icon name="info" size={16} color={colors.blue} />
@@ -1129,14 +1129,14 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
               <View
                 style={[
                   styles.channelHint,
-                  { backgroundColor: colors.secondary }
+                  { backgroundColor: colors.secondary },
                 ]}
               >
                 <Icon name="alert-circle" size={16} color={colors.warning} />
                 <Text
                   style={[
                     styles.channelHintText,
-                    { color: colors.mutedForeground }
+                    { color: colors.mutedForeground },
                   ]}
                 >
                   راجع إعدادات واتساب من إدارة حسابات النشر.
@@ -1149,7 +1149,7 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
         <View
           style={[
             styles.contentColumn,
-            isWideScreen && styles.contentColumnWide
+            isWideScreen && styles.contentColumnWide,
           ]}
         >
           <Panel>
@@ -1172,7 +1172,7 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
                 <Text
                   style={[
                     styles.activityErrorText,
-                    { color: colors.mutedForeground }
+                    { color: colors.mutedForeground },
                   ]}
                 >
                   تعذّر تحميل {inboxQuery.isError ? "الرسائل والتعليقات" : null}
@@ -1192,7 +1192,7 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
                   onPress={() => {
                     void Promise.all([
                       inboxQuery.isError ? inboxQuery.refetch() : undefined,
-                      catalogQuery.isError ? catalogQuery.refetch() : undefined
+                      catalogQuery.isError ? catalogQuery.refetch() : undefined,
                     ]);
                   }}
                 />
@@ -1221,8 +1221,8 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
                       styles.activityRow,
                       {
                         backgroundColor: colors.card,
-                        borderColor: colors.border
-                      }
+                        borderColor: colors.border,
+                      },
                     ]}
                   >
                     <Skeleton width={38} height={38} radius={13} />
@@ -1258,7 +1258,8 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
                   if (activity.type === "inbox") {
                     const media = activity.item.media.find(
                       (item) =>
-                        item.thumbnailUrl || (item.type === "image" && item.url)
+                        item.thumbnailUrl ||
+                        (item.type === "image" && item.url),
                     );
                     const thumbnailUrl = media?.thumbnailUrl ?? media?.url;
                     const label =
@@ -1271,7 +1272,7 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
                         : "إنستغرام";
                     const actorName = activity.item.actorName || "اسم غير متاح";
                     const itemDate = formatArabicDateTime(
-                      activity.item.occurredAt
+                      activity.item.occurredAt,
                     );
                     return (
                       <Pressable
@@ -1284,8 +1285,8 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
                             pathname: "/inbox/[conversationId]",
                             params: {
                               conversationId: metaInboxPersonId(activity.item),
-                              platform: activity.item.platform
-                            }
+                              platform: activity.item.platform,
+                            },
                           })
                         }
                         style={({ pressed }) => [
@@ -1293,8 +1294,8 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
                           {
                             backgroundColor: colors.card,
                             borderColor: colors.border,
-                            opacity: pressed ? 0.72 : 1
-                          }
+                            opacity: pressed ? 0.72 : 1,
+                          },
                         ]}
                       >
                         {thumbnailUrl ? (
@@ -1303,7 +1304,7 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
                           <View
                             style={[
                               styles.activityIcon,
-                              { backgroundColor: colors.blueSoft }
+                              { backgroundColor: colors.blueSoft },
                             ]}
                           >
                             <Icon
@@ -1329,7 +1330,7 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
                                 numberOfLines={1}
                                 style={[
                                   styles.activityDate,
-                                  { color: colors.mutedForeground }
+                                  { color: colors.mutedForeground },
                                 ]}
                               >
                                 {itemDate}
@@ -1340,7 +1341,7 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
                             numberOfLines={1}
                             style={[
                               styles.activityTitle,
-                              { color: colors.foreground }
+                              { color: colors.foreground },
                             ]}
                           >
                             {actorName}
@@ -1349,7 +1350,7 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
                             numberOfLines={1}
                             style={[
                               styles.activityDescription,
-                              { color: colors.mutedForeground }
+                              { color: colors.mutedForeground },
                             ]}
                           >
                             {activity.item.text || "عنصر بدون نص"}
@@ -1362,7 +1363,7 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
                             <Text
                               style={[
                                 styles.activityDate,
-                                { color: colors.mutedForeground }
+                                { color: colors.mutedForeground },
                               ]}
                             >
                               {platformLabel}
@@ -1375,10 +1376,10 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
 
                   if (activity.type === "product") {
                     const thumbnailUrl = activity.product.mediaPreviews.find(
-                      (media) => media.mediaType === "image"
+                      (media) => media.mediaType === "image",
                     )?.url;
                     const productDate = formatArabicDateTime(
-                      activity.product.createdAt
+                      activity.product.createdAt,
                     );
                     return (
                       <Pressable
@@ -1392,8 +1393,8 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
                           {
                             backgroundColor: colors.card,
                             borderColor: colors.border,
-                            opacity: pressed ? 0.72 : 1
-                          }
+                            opacity: pressed ? 0.72 : 1,
+                          },
                         ]}
                       >
                         {thumbnailUrl ? (
@@ -1402,7 +1403,7 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
                           <View
                             style={[
                               styles.activityIcon,
-                              { backgroundColor: colors.greenSoft }
+                              { backgroundColor: colors.greenSoft },
                             ]}
                           >
                             <Icon
@@ -1424,7 +1425,7 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
                                 numberOfLines={1}
                                 style={[
                                   styles.activityDate,
-                                  { color: colors.mutedForeground }
+                                  { color: colors.mutedForeground },
                                 ]}
                               >
                                 {productDate}
@@ -1435,7 +1436,7 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
                             numberOfLines={2}
                             style={[
                               styles.activityTitle,
-                              { color: colors.foreground }
+                              { color: colors.foreground },
                             ]}
                           >
                             {activity.product.name}
@@ -1443,7 +1444,7 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
                           <Text
                             style={[
                               styles.activityDescription,
-                              { color: colors.mutedForeground }
+                              { color: colors.mutedForeground },
                             ]}
                           >
                             أُضيف إلى كتالوج المنتجات
@@ -1481,7 +1482,7 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
                       onPress={() =>
                         router.push({
                           pathname: "/(tabs)/content",
-                          params: { status: post.status }
+                          params: { status: post.status },
                         })
                       }
                       style={({ pressed }) => [
@@ -1489,8 +1490,8 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
                         {
                           backgroundColor: colors.card,
                           borderColor: colors.border,
-                          opacity: pressed ? 0.72 : 1
-                        }
+                          opacity: pressed ? 0.72 : 1,
+                        },
                       ]}
                     >
                       {thumbnailUrl ? (
@@ -1499,7 +1500,7 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
                         <View
                           style={[
                             styles.activityIcon,
-                            { backgroundColor: statusBackground }
+                            { backgroundColor: statusBackground },
                           ]}
                         >
                           <Icon
@@ -1521,7 +1522,7 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
                           numberOfLines={2}
                           style={[
                             styles.activityTitle,
-                            { color: colors.foreground }
+                            { color: colors.foreground },
                           ]}
                         >
                           {displayTitle}
@@ -1529,7 +1530,7 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
                         <Text
                           style={[
                             styles.activityDescription,
-                            { color: colors.mutedForeground }
+                            { color: colors.mutedForeground },
                           ]}
                         >
                           {getActivityPostMeta(post)}
@@ -1562,7 +1563,7 @@ const styles = StyleSheet.create({
     gap: 10,
     borderWidth: 1,
     borderRadius: 16,
-    padding: 12
+    padding: 12,
   },
   setupBannerCopy: { flex: 1, gap: 2 },
   setupBannerTitle: { fontSize: 15, fontWeight: "800" },
@@ -1571,7 +1572,7 @@ const styles = StyleSheet.create({
     minHeight: 44,
     justifyContent: "center",
     borderRadius: 10,
-    paddingHorizontal: 14
+    paddingHorizontal: 14,
   },
   setupBannerActionText: { fontSize: 13.5, fontWeight: "700" },
   setupBannerDismiss: {
@@ -1579,14 +1580,14 @@ const styles = StyleSheet.create({
     minHeight: 44,
     alignItems: "center",
     justifyContent: "center",
-    padding: 4
+    padding: 4,
   },
   setupCard: { gap: 10 },
   setupCardHeader: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    gap: 8
+    gap: 8,
   },
   setupCardTitleGroup: { flexDirection: "row", alignItems: "center", gap: 8 },
   setupCardTitle: { fontSize: 15, fontWeight: "800" },
@@ -1596,7 +1597,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
-    paddingVertical: 6
+    paddingVertical: 6,
   },
   setupStepLabel: { fontSize: 14, fontWeight: "600" },
   orderNotification: {
@@ -1606,41 +1607,41 @@ const styles = StyleSheet.create({
     gap: 11,
     borderWidth: 1,
     borderRadius: 16,
-    padding: 12
+    padding: 12,
   },
   orderNotificationIcon: {
     width: 40,
     height: 40,
     alignItems: "center",
     justifyContent: "center",
-    borderRadius: 13
+    borderRadius: 13,
   },
   orderNotificationCopy: { flex: 1, minWidth: 0, gap: 4 },
   orderNotificationTitle: {
     fontSize: 14,
     fontWeight: "800",
-    textAlign: "right"
+    textAlign: "right",
   },
   orderNotificationText: { fontSize: 13.5, lineHeight: 20, textAlign: "right" },
   hero: {
     borderRadius: 20,
     borderWidth: 1,
-    padding: 20
+    padding: 20,
   },
   heroPhone: { padding: 12 },
   heroContent: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    gap: 16
+    gap: 16,
   },
   heroContentPhone: {
     flexDirection: "column",
     alignItems: "stretch",
-    gap: 12
+    gap: 12,
   },
   heroContentCompact: {
-    gap: 8
+    gap: 8,
   },
   heroText: { flex: 1, minWidth: 0, alignItems: "flex-start", gap: 4 },
   heroEyebrow: { fontSize: 13, fontWeight: "700" },
@@ -1652,7 +1653,7 @@ const styles = StyleSheet.create({
     fontSize: 14,
     lineHeight: 21,
     textAlign: "right",
-    maxWidth: 560
+    maxWidth: 560,
   },
   metricsRow: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
   contentGrid: { gap: 18 },
@@ -1668,20 +1669,20 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderRadius: 18,
     padding: 12,
-    gap: 4
+    gap: 4,
   },
   metricHeading: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    gap: 8
+    gap: 8,
   },
   metricIcon: {
     width: 32,
     height: 32,
     borderRadius: 11,
     alignItems: "center",
-    justifyContent: "center"
+    justifyContent: "center",
   },
   metricNumber: { fontSize: 27, fontWeight: "800", textAlign: "right" },
   metricLabel: {
@@ -1689,7 +1690,7 @@ const styles = StyleSheet.create({
     minWidth: 0,
     fontSize: 14,
     textAlign: "right",
-    fontWeight: "700"
+    fontWeight: "700",
   },
   metricDescription: { fontSize: 13, lineHeight: 18, textAlign: "right" },
   link: { fontSize: 13.5, fontWeight: "700" },
@@ -1697,17 +1698,17 @@ const styles = StyleSheet.create({
   channelSectionSubtitle: {
     fontSize: 13.5,
     lineHeight: 20,
-    textAlign: "right"
+    textAlign: "right",
   },
   channelRow: {
     flexDirection: "row",
     flexWrap: "wrap",
     gap: 10,
-    alignItems: "stretch"
+    alignItems: "stretch",
   },
   channelRowPhone: {
     flexDirection: "column",
-    rowGap: 6
+    rowGap: 6,
   },
   channelTile: {
     flexGrow: 1,
@@ -1721,7 +1722,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     gap: 8,
     paddingHorizontal: 11,
-    paddingVertical: 10
+    paddingVertical: 10,
   },
   channelTilePhone: {
     flexGrow: 0,
@@ -1729,21 +1730,21 @@ const styles = StyleSheet.create({
     flexBasis: "auto",
     width: "100%",
     minHeight: 56,
-    paddingVertical: 7
+    paddingVertical: 7,
   },
   channelIdentity: {
     flex: 1,
     minWidth: 0,
     alignItems: "flex-start",
-    gap: 4
+    gap: 4,
   },
   channelIdentityPhone: {
-    flexShrink: 1
+    flexShrink: 1,
   },
   channelIdentityTitle: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 8
+    gap: 8,
   },
   channelDetails: {
     minHeight: 32,
@@ -1753,17 +1754,17 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     borderRadius: 10,
     paddingHorizontal: 9,
-    gap: 5
+    gap: 5,
   },
   channelDetailsPhone: {
-    flexShrink: 1
+    flexShrink: 1,
   },
   channelName: { fontSize: 14, fontWeight: "700", flexShrink: 1 },
   channelState: {
     fontSize: 12.5,
     lineHeight: 16,
     textAlign: "center",
-    flexShrink: 1
+    flexShrink: 1,
   },
   channelHint: {
     minHeight: 40,
@@ -1773,19 +1774,19 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     paddingHorizontal: 12,
     paddingVertical: 9,
-    marginTop: 10
+    marginTop: 10,
   },
   channelHintText: {
     flex: 1,
     fontSize: 13.5,
     lineHeight: 20,
-    textAlign: "right"
+    textAlign: "right",
   },
   channelAccount: {
     maxWidth: "100%",
     fontSize: 12.5,
     lineHeight: 16,
-    textAlign: "center"
+    textAlign: "center",
   },
   activityRow: {
     flexDirection: "row",
@@ -1793,7 +1794,7 @@ const styles = StyleSheet.create({
     gap: 12,
     padding: 12,
     borderWidth: 1,
-    borderRadius: 16
+    borderRadius: 16,
   },
   activityList: { gap: 10 },
   activityIcon: {
@@ -1801,20 +1802,20 @@ const styles = StyleSheet.create({
     height: 38,
     borderRadius: 13,
     alignItems: "center",
-    justifyContent: "center"
+    justifyContent: "center",
   },
   activityThumbnail: {
     width: 54,
     height: 54,
     borderRadius: 13,
-    overflow: "hidden"
+    overflow: "hidden",
   },
   activityCopy: { flex: 1, minWidth: 0, alignItems: "stretch", gap: 5 },
   activityTopline: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    gap: 8
+    gap: 8,
   },
   activityStatus: { alignSelf: "flex-start" },
   activityTitle: { fontSize: 14, fontWeight: "700", textAlign: "right" },
@@ -1822,7 +1823,7 @@ const styles = StyleSheet.create({
   activityPlatform: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 5
+    gap: 5,
   },
   activityDate: { fontSize: 12, lineHeight: 17, textAlign: "right" },
   activityError: { gap: 8, paddingVertical: 10 },
@@ -1831,13 +1832,13 @@ const styles = StyleSheet.create({
     minHeight: 44,
     justifyContent: "center",
     borderRadius: 10,
-    paddingHorizontal: 14
+    paddingHorizontal: 14,
   },
   reviewButtonLabel: { fontSize: 13, fontWeight: "700" },
   quickShortcutsRow: {
     flexDirection: "row",
     gap: 8,
-    paddingVertical: 2
+    paddingVertical: 2,
   },
   quickShortcutChip: {
     minHeight: 44,
@@ -1846,10 +1847,10 @@ const styles = StyleSheet.create({
     gap: 7,
     borderWidth: 1,
     borderRadius: 999,
-    paddingHorizontal: 14
+    paddingHorizontal: 14,
   },
   quickShortcutLabel: {
     fontSize: 13,
-    fontWeight: "700"
-  }
+    fontWeight: "700",
+  },
 });

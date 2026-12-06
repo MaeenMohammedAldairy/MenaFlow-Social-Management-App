@@ -6,19 +6,19 @@ import {
   QueryCache,
   QueryClientProvider,
   focusManager,
-  useQuery
+  useQuery,
 } from "@tanstack/react-query";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 import { Pressable, StyleSheet, View } from "react-native";
 import {
   SafeAreaProvider,
-  useSafeAreaInsets
+  useSafeAreaInsets,
 } from "react-native-safe-area-context";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import {
   SetupProblemScreen,
-  type SetupProblem
+  type SetupProblem,
 } from "@/components/SetupProblemScreen";
 import { describeError } from "@/lib/error-diagnostics";
 import { AppFeedbackProvider } from "@/components/AppFeedback";
@@ -31,7 +31,7 @@ import {
   Cairo_600SemiBold,
   Cairo_700Bold,
   Cairo_800ExtraBold,
-  Cairo_900Black
+  Cairo_900Black,
 } from "@expo-google-fonts/cairo";
 import { router, Stack, usePathname } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
@@ -45,12 +45,12 @@ import {
   listWorkspaces,
   setAuthTokenGetter,
   setBaseUrl,
-  setWorkspaceIdGetter
+  setWorkspaceIdGetter,
 } from "@workspace/api-client-react";
 import { StudioProvider } from "@/context/StudioContext";
 import {
   WorkspaceContext,
-  type WorkspaceSummary
+  type WorkspaceSummary,
 } from "@/context/WorkspaceContext";
 import { AppState, Platform, I18nManager } from "react-native";
 import { isLocalAuthDisabled } from "@/constants/auth";
@@ -61,13 +61,13 @@ import {
   installAlertNavigation,
   installForegroundAlertBehaviour,
   registerDeviceForPush,
-  unregisterDeviceForPush
+  unregisterDeviceForPush,
 } from "@/lib/push-notifications";
 import { installQueryFocusTracking } from "@/lib/query-focus";
 import { onboardingRedirectTarget } from "@/lib/onboarding-guard";
 import {
   postsSyncForAlertData,
-  queryPrefixesForAlertData
+  queryPrefixesForAlertData,
 } from "@/lib/alert-invalidation";
 import { requestPostsSync } from "@/lib/posts-sync-signal";
 import { workspaceStorageNamespace } from "@/lib/studio-storage-key";
@@ -79,7 +79,7 @@ import { installWebStyleSafety } from "@/lib/web-style-safety";
 import { useNetworkStatus } from "@/hooks/useNetworkStatus";
 import {
   markNetworkAvailable,
-  markNetworkUnavailable
+  markNetworkUnavailable,
 } from "@/lib/network-status";
 
 if (Platform.OS === "web" && typeof document !== "undefined") {
@@ -151,14 +151,14 @@ queryClient = new QueryClient({
       reportApiError(error, () =>
         queryClient.refetchQueries({
           queryKey: query.queryKey,
-          exact: true
-        })
+          exact: true,
+        }),
       );
-    }
+    },
   }),
   mutationCache: new MutationCache({
     onSuccess: () => markNetworkAvailable(),
-    onError: (error) => reportApiError(error)
+    onError: (error) => reportApiError(error),
   }),
   defaultOptions: {
     queries: {
@@ -173,16 +173,16 @@ queryClient = new QueryClient({
           return failureCount < 1;
         }
         return failureCount < 2;
-      }
-    }
-  }
+      },
+    },
+  },
 });
 queryClient.setQueryDefaults(getGetSocialConnectionsQueryKey(), {
-  staleTime: 30_000
+  staleTime: 30_000,
 });
 queryClient.setQueryDefaults(getGetOnboardingStatusQueryKey(), {
   staleTime: 5 * 60_000,
-  refetchOnWindowFocus: false
+  refetchOnWindowFocus: false,
 });
 // Configuration problems are captured instead of thrown: a throw at module
 // scope is not caught by our ErrorBoundary, so the app used to die with a blank
@@ -195,7 +195,7 @@ if (!__DEV__ && !configuredPublicDomain) {
     title: "إعداد الاتصال بالخادم غير مكتمل",
     detail:
       "هذا البناء لا يعرف عنوان خادم MenaFlow، لذلك لا يستطيع التطبيق تحميل أي بيانات.",
-    hints: ["EXPO_PUBLIC_DOMAIN — العنوان العام (HTTPS) لواجهة الـAPI"]
+    hints: ["EXPO_PUBLIC_DOMAIN — العنوان العام (HTTPS) لواجهة الـAPI"],
   };
 }
 const publicDomain = configuredPublicDomain || "localhost:5000";
@@ -203,7 +203,7 @@ if (publicDomain && !configProblem) {
   const hasProtocol = /^https?:\/\//i.test(publicDomain);
   try {
     const apiUrl = new URL(
-      hasProtocol ? publicDomain : `https://${publicDomain}`
+      hasProtocol ? publicDomain : `https://${publicDomain}`,
     );
     if (
       !__DEV__ &&
@@ -216,8 +216,8 @@ if (publicDomain && !configProblem) {
         detail:
           "بناء الإنتاج يحتاج عنوان API عامًا عبر HTTPS، والعنوان الحالي يشير إلى localhost أو إلى بروتوكول غير مشفّر.",
         hints: [
-          "EXPO_PUBLIC_DOMAIN — يجب أن يبدأ بـ https:// ويشير إلى نطاق عام"
-        ]
+          "EXPO_PUBLIC_DOMAIN — يجب أن يبدأ بـ https:// ويشير إلى نطاق عام",
+        ],
       };
     }
 
@@ -235,7 +235,7 @@ if (publicDomain && !configProblem) {
       title: "تعذّر قراءة عنوان الخادم",
       detail:
         "قيمة EXPO_PUBLIC_DOMAIN ليست عنوانًا صالحًا، لذلك لا يمكن بناء روابط الـAPI.",
-      hints: ["EXPO_PUBLIC_DOMAIN — مثال: https://api.example.com"]
+      hints: ["EXPO_PUBLIC_DOMAIN — مثال: https://api.example.com"],
     };
   }
 }
@@ -310,7 +310,7 @@ function AuthenticatedAppNavigator() {
   const getTokenRef = React.useRef(getToken);
   const [authTokenGetterReady, setAuthTokenGetterReady] = useState(false);
   const [apiErrorNotice, setApiErrorNotice] = useState<ApiErrorNotice | null>(
-    null
+    null,
   );
   const [workspaceSelection, setWorkspaceSelection] = useState<{
     userId: string;
@@ -339,20 +339,20 @@ function AuthenticatedAppNavigator() {
     queryFn: async (): Promise<WorkspaceSummary[]> =>
       (await listWorkspaces()).workspaces.filter(isWorkspaceSummary),
     enabled: Boolean(isSignedIn && userId && authTokenGetterReady),
-    retry: false
+    retry: false,
   });
 
   const onboarding = useQuery({
     queryKey: getOnboardingStatusQueryKey(userId ?? null),
     queryFn: () => getOnboardingStatus(),
     enabled: Boolean(isSignedIn && userId && authTokenGetterReady),
-    retry: false
+    retry: false,
   });
 
   useEffect(() => {
     if (!userId || !onboarding.data) return;
     void queryClient.invalidateQueries({
-      queryKey: ["workspace-list", userId]
+      queryKey: ["workspace-list", userId],
     });
   }, [onboarding.data, userId]);
 
@@ -391,7 +391,7 @@ function AuthenticatedAppNavigator() {
       if (workspaceSelection.workspaceId !== null) {
         setWorkspaceSelection({ userId, workspaceId: null });
         void AsyncStorage.removeItem(
-          `menaflow.active-workspace:${userId}`
+          `menaflow.active-workspace:${userId}`,
         ).catch((error) => {
           console.error("Unable to clear active workspace:", error);
         });
@@ -399,7 +399,7 @@ function AuthenticatedAppNavigator() {
       return;
     }
     const savedWorkspaceExists = workspaceListQuery.data.some(
-      (workspace) => workspace.id === workspaceSelection.workspaceId
+      (workspace) => workspace.id === workspaceSelection.workspaceId,
     );
     if (savedWorkspaceExists) return;
 
@@ -409,7 +409,7 @@ function AuthenticatedAppNavigator() {
     if (firstWorkspaceId) {
       void AsyncStorage.setItem(
         `menaflow.active-workspace:${userId}`,
-        firstWorkspaceId
+        firstWorkspaceId,
       ).catch((error) => {
         console.error("Unable to save active workspace:", error);
       });
@@ -423,7 +423,7 @@ function AuthenticatedAppNavigator() {
     activeWorkspaceId,
     selectionApplied: Boolean(userId) && workspaceSelection?.userId === userId,
     workspaceListSettled: workspaceListQuery.isFetched,
-    workspaceListFailed: workspaceListQuery.isError
+    workspaceListFailed: workspaceListQuery.isError,
   });
 
   const previousWorkspaceIdRef = React.useRef<string | null>(null);
@@ -442,14 +442,14 @@ function AuthenticatedAppNavigator() {
     if (
       !userId ||
       !workspaceListQuery.data?.some(
-        (workspace) => workspace.id === workspaceId
+        (workspace) => workspace.id === workspaceId,
       )
     ) {
       return;
     }
     await AsyncStorage.setItem(
       `menaflow.active-workspace:${userId}`,
-      workspaceId
+      workspaceId,
     );
     queryClient.clear();
     setWorkspaceSelection({ userId, workspaceId });
@@ -497,7 +497,7 @@ function AuthenticatedAppNavigator() {
         const subscription = AppState.addEventListener("change", listener);
         return () => subscription.remove();
       },
-      getCurrentStatus: () => AppState.currentState
+      getCurrentStatus: () => AppState.currentState,
     });
   }, []);
 
@@ -556,7 +556,7 @@ function AuthenticatedAppNavigator() {
       await signOutAndClearQueryCache(
         queryClient,
         signOut,
-        unregisterDeviceForPush
+        unregisterDeviceForPush,
       );
       router.replace("/(auth)/sign-in");
     } catch (error) {
@@ -564,7 +564,7 @@ function AuthenticatedAppNavigator() {
       setApiErrorNotice((current) =>
         current?.kind === "unauthorized"
           ? { ...current, signOutFailed: true }
-          : current
+          : current,
       );
     }
   };
@@ -579,7 +579,7 @@ function AuthenticatedAppNavigator() {
         isLoading: workspaceListQuery.isLoading,
         isError: workspaceListQuery.isError,
         scopeReady: workspaceScopeReady,
-        selectWorkspace
+        selectWorkspace,
       }}
     >
       <StudioProvider
@@ -607,8 +607,8 @@ function AuthenticatedAppNavigator() {
                     top: insets.top + 12,
                     backgroundColor: colors.card,
                     borderColor: colors.border,
-                    shadowColor: colors.shadow
-                  }
+                    shadowColor: colors.shadow,
+                  },
                 ]}
               >
                 <Text
@@ -629,13 +629,13 @@ function AuthenticatedAppNavigator() {
                       onPress={() => void reauthenticate()}
                       style={[
                         styles.apiErrorButton,
-                        { backgroundColor: colors.primary }
+                        { backgroundColor: colors.primary },
                       ]}
                     >
                       <Text
                         style={[
                           styles.apiErrorButtonText,
-                          { color: colors.primaryForeground }
+                          { color: colors.primaryForeground },
                         ]}
                       >
                         تسجيل الدخول مجددًا
@@ -652,13 +652,13 @@ function AuthenticatedAppNavigator() {
                       }}
                       style={[
                         styles.apiErrorButton,
-                        { backgroundColor: colors.primary }
+                        { backgroundColor: colors.primary },
                       ]}
                     >
                       <Text
                         style={[
                           styles.apiErrorButtonText,
-                          { color: colors.primaryForeground }
+                          { color: colors.primaryForeground },
                         ]}
                       >
                         إعادة المحاولة
@@ -692,7 +692,7 @@ export default function RootLayout() {
     Cairo_600SemiBold,
     Cairo_700Bold,
     Cairo_800ExtraBold,
-    Cairo_900Black
+    Cairo_900Black,
   });
 
   useEffect(() => {
@@ -735,8 +735,8 @@ export default function RootLayout() {
           detail:
             "لا يستطيع التطبيق عرض شاشة الدخول لأن مفتاح Clerk العام غير موجود في بيئة هذا البناء.",
           hints: [
-            "EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY — المفتاح العام من لوحة Clerk"
-          ]
+            "EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY — المفتاح العام من لوحة Clerk",
+          ],
         }
       : null);
 
@@ -799,33 +799,33 @@ const styles = StyleSheet.create({
     elevation: 8,
     shadowOpacity: 0.16,
     shadowRadius: 12,
-    shadowOffset: { width: 0, height: 4 }
+    shadowOffset: { width: 0, height: 4 },
   },
   apiErrorText: {
     fontSize: 14,
     lineHeight: 21,
-    textAlign: "right"
+    textAlign: "right",
   },
   apiErrorActions: {
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
-    flexWrap: "wrap"
+    flexWrap: "wrap",
   },
   apiErrorButton: {
     minHeight: 44,
     borderRadius: 11,
     paddingHorizontal: 14,
     alignItems: "center",
-    justifyContent: "center"
+    justifyContent: "center",
   },
   apiErrorButtonText: {
     fontSize: 13.5,
-    fontWeight: "700"
+    fontWeight: "700",
   },
   apiErrorDismiss: {
     minHeight: 44,
     paddingHorizontal: 12,
-    justifyContent: "center"
-  }
+    justifyContent: "center",
+  },
 });

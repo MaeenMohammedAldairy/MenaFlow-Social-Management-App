@@ -46,7 +46,7 @@ export const UNEXPECTED_SIGN_IN_STATUS_MESSAGE =
  * problem (the screen says so), not a sign-in failure.
  */
 export function signInOutcome(
-  status: SignInStatus | null | undefined
+  status: SignInStatus | null | undefined,
 ): SignInOutcome {
   if (!status) return { kind: "ignore" };
   // `abandoned` is a real Clerk status: the attempt was torn down (the user
@@ -76,7 +76,7 @@ export function signInOutcome(
  * Committed sign-in flows (`complete`) also have no factor to choose.
  */
 export function requiresSecondFactor(
-  status: SignInStatus | null | undefined
+  status: SignInStatus | null | undefined,
 ): boolean {
   return status === "needs_second_factor" || status === "needs_client_trust";
 }

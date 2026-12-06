@@ -77,7 +77,7 @@ const clerkErrorMessages: Record<string, string> = {
   captcha_unavailable: "خدمة التحقق الأمني غير متاحة الآن. حاول بعد قليل.",
   captcha_failed: "فشل التحقق الأمني. أعد تحميل الصفحة ثم حاول مرة أخرى.",
   captcha_verification_failed:
-    "فشل التحقق الأمني. أعد تحميل الصفحة ثم حاول مرة أخرى."
+    "فشل التحقق الأمني. أعد تحميل الصفحة ثم حاول مرة أخرى.",
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {

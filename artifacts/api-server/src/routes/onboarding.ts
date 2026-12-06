@@ -5,28 +5,28 @@ import {
   UpdateOnboardingProgressBody,
   UpdateOnboardingProgressResponse,
   hasEligibleSocialConnection,
-  type EligibleSocialConnections
+  type EligibleSocialConnections,
 } from "@workspace/api-zod";
 import {
   db,
   menaMetaConnections,
   menaWhatsAppConnections,
-  workspaceOnboarding
+  workspaceOnboarding,
 } from "@workspace/db";
 import { metaAuthorizationStatus } from "../lib/meta-oauth";
 import {
   applyOnboardingAction,
   getWorkspaceOnboardingStatus,
-  socialAccountsCompletedForWorkspace
+  socialAccountsCompletedForWorkspace,
 } from "../lib/onboarding-status";
 import {
   EvolutionApiError,
-  evolutionConnectionState
+  evolutionConnectionState,
 } from "../lib/whatsapp-evolution";
 import {
   requireWorkspace,
   requestWorkspaceId,
-  requestWorkspaceUserId
+  requestWorkspaceUserId,
 } from "../lib/workspace-context";
 import { logger } from "../lib/logger.ts";
 
@@ -37,8 +37,8 @@ router.get("/onboarding", requireWorkspace, async (req, res, next) => {
     res.json(
       await getWorkspaceOnboardingStatus(
         requestWorkspaceId(req),
-        requestWorkspaceUserId(req)
-      )
+        requestWorkspaceUserId(req),
+      ),
     );
   } catch (error) {
     next(error);
@@ -62,7 +62,7 @@ router.post(
         workspaceId,
         userId: requestWorkspaceUserId(req),
         action,
-        expectedStep
+        expectedStep,
       });
 
       if (!progress) {
@@ -79,9 +79,9 @@ router.post(
             event: "onboarding_progress",
             action,
             step: progress.step,
-            completed: progress.completed
+            completed: progress.completed,
           },
-          "Onboarding progress changed"
+          "Onboarding progress changed",
         );
       }
       res.json(
@@ -90,13 +90,13 @@ router.post(
           currentStep: progress.step,
           completed: progress.completed,
           socialAccountsCompleted:
-            await socialAccountsCompletedForWorkspace(workspaceId)
-        })
+            await socialAccountsCompletedForWorkspace(workspaceId),
+        }),
       );
     } catch (error) {
       next(error);
     }
-  }
+  },
 );
 
 router.post(
@@ -117,8 +117,8 @@ router.post(
             authorizationStatus: metaAuthorizationStatus(
               metaConnection,
               "facebook",
-              now
-            ).authorizationStatus
+              now,
+            ).authorizationStatus,
           }
         : null;
       const instagram =
@@ -127,14 +127,14 @@ router.post(
               authorizationStatus: metaAuthorizationStatus(
                 metaConnection,
                 "instagram",
-                now
-              ).authorizationStatus
+                now,
+              ).authorizationStatus,
             }
           : null;
       let eligibleConnections: EligibleSocialConnections = {
         facebook,
         instagram,
-        whatsapp: null
+        whatsapp: null,
       };
       if (!hasEligibleSocialConnection(eligibleConnections)) {
         const [whatsappConnection] = await db
@@ -146,7 +146,7 @@ router.post(
           let whatsappState: string;
           try {
             whatsappState = await evolutionConnectionState(
-              whatsappConnection.instanceName
+              whatsappConnection.instanceName,
             );
           } catch (error) {
             if (
@@ -159,13 +159,15 @@ router.post(
                 {
                   workspaceId,
                   statusCode:
-                    error instanceof EvolutionApiError ? error.statusCode : null
+                    error instanceof EvolutionApiError
+                      ? error.statusCode
+                      : null,
                 },
-                "Unable to verify WhatsApp for onboarding completion"
+                "Unable to verify WhatsApp for onboarding completion",
               );
               res.status(503).json({
                 error:
-                  "تعذر التحقق من اتصال WhatsApp الآن. حاول مرة أخرى بعد استقرار الخدمة."
+                  "تعذر التحقق من اتصال WhatsApp الآن. حاول مرة أخرى بعد استقرار الخدمة.",
               });
               return;
             }
@@ -183,15 +185,15 @@ router.post(
             ...eligibleConnections,
             whatsapp: {
               connectionState:
-                whatsappState === "open" ? "connected" : whatsappState
-            }
+                whatsappState === "open" ? "connected" : whatsappState,
+            },
           };
         }
       }
       if (!hasEligibleSocialConnection(eligibleConnections)) {
         res.status(409).json({
           error:
-            "اربط حساب Facebook أو Instagram بصلاحيات صالحة، أو حساب WhatsApp متصلًا، قبل إكمال الإعداد."
+            "اربط حساب Facebook أو Instagram بصلاحيات صالحة، أو حساب WhatsApp متصلًا، قبل إكمال الإعداد.",
         });
         return;
       }
@@ -203,15 +205,15 @@ router.post(
       const [progress] = await db
         .select({
           step: workspaceOnboarding.currentStep,
-          completed: workspaceOnboarding.completed
+          completed: workspaceOnboarding.completed,
         })
         .from(workspaceOnboarding)
         .where(
           and(
             eq(workspaceOnboarding.workspaceId, workspaceId),
             eq(workspaceOnboarding.userId, userId),
-            eq(workspaceOnboarding.completed, true)
-          )
+            eq(workspaceOnboarding.completed, true),
+          ),
         )
         .limit(1);
 
@@ -226,13 +228,13 @@ router.post(
           currentStep: progress.step,
           completed: progress.completed,
           socialAccountsCompleted:
-            await socialAccountsCompletedForWorkspace(workspaceId)
-        })
+            await socialAccountsCompletedForWorkspace(workspaceId),
+        }),
       );
     } catch (error) {
       next(error);
     }
-  }
+  },
 );
 
 export default router;

@@ -25,7 +25,7 @@ export type WorkspaceRole = { role: string } | null;
  */
 export function canEditBusinessInfo(
   activeWorkspace: WorkspaceRole,
-  options: { isLocalAuthDisabled?: boolean } = {}
+  options: { isLocalAuthDisabled?: boolean } = {},
 ): boolean {
   if (options.isLocalAuthDisabled) return true;
   if (!activeWorkspace) return true; // role not loaded yet
@@ -56,7 +56,7 @@ export const BOOTSTRAP_WORKSPACE_NAME = "مساحة العمل";
 
 /** Whether a stored workspace name is still the untouched bootstrap default. */
 export function isBootstrapWorkspaceName(
-  name: string | null | undefined
+  name: string | null | undefined,
 ): boolean {
   return (name ?? "").trim() === BOOTSTRAP_WORKSPACE_NAME;
 }
@@ -68,7 +68,7 @@ export function isBootstrapWorkspaceName(
  * and delete.
  */
 export function initialBusinessNameDraft(
-  name: string | null | undefined
+  name: string | null | undefined,
 ): string {
   return isBootstrapWorkspaceName(name) ? "" : (name ?? "").trim();
 }
@@ -149,7 +149,7 @@ export type SetupChecklistProgress = {
 
 /** A recommendation rather than a requirement: shown, never counted. */
 const OPTIONAL_STEPS: ReadonlySet<SetupStepKey> = new Set<SetupStepKey>([
-  "auto-publish"
+  "auto-publish",
 ]);
 
 /**
@@ -170,7 +170,7 @@ const OPTIONAL_STEPS: ReadonlySet<SetupStepKey> = new Set<SetupStepKey>([
  */
 export function setupChecklistProgress(
   steps: ReadonlyArray<SetupStepStatus>,
-  context: SetupChecklistContext
+  context: SetupChecklistContext,
 ): SetupChecklistProgress {
   const visibleKeys: SetupStepKey[] = [];
   const requiredKeys: SetupStepKey[] = [];
@@ -190,6 +190,6 @@ export function setupChecklistProgress(
     requiredKeys,
     completed,
     total: requiredKeys.length,
-    isComplete: completed === requiredKeys.length
+    isComplete: completed === requiredKeys.length,
   };
 }

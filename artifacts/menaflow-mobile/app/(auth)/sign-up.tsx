@@ -13,11 +13,11 @@ import {
   LockKeyhole,
   Mail,
   Phone,
-  UserRound
+  UserRound,
 } from "lucide-react-native";
 import {
   CairoText as Text,
-  CairoTextInput as TextInput
+  CairoTextInput as TextInput,
 } from "@/components/CairoTypography";
 import { AuthFrame, authStyles } from "@/components/AuthFrame";
 import { GoogleLogo } from "@/components/GoogleLogo";
@@ -27,24 +27,24 @@ import { getAuthErrorMessage } from "@/lib/auth-error-message";
 import {
   isOAuthSignUpMissingRequirements,
   resolveNativeSsoOutcome,
-  suggestUsernameFromProfile
+  suggestUsernameFromProfile,
 } from "@/lib/oauth-flow";
 import {
   buildPasswordSignUpParams,
   type ClerkEnvironmentLike,
   resolveSignUpRequirements,
-  validateClerkUsername
+  validateClerkUsername,
 } from "@/lib/sign-up-requirements";
 import {
   nameFieldError,
   resolveSignUpIdentityMode,
-  signUpNameCopy
+  signUpNameCopy,
 } from "@/lib/signup-identity";
 import {
   RESEND_COOLDOWN_MS,
   canResendAt,
   resendButtonLabel,
-  resendSecondsRemaining
+  resendSecondsRemaining,
 } from "@/lib/resend-cooldown";
 
 export default function SignUpScreen() {
@@ -57,7 +57,7 @@ export default function SignUpScreen() {
   const [lastName, setLastName] = useState("");
   const [phoneNumber, setPhoneNumber] = useState("");
   const [phoneCountry, setPhoneCountry] = useState<CountryCode>(
-    () => deviceCountry
+    () => deviceCountry,
   );
   const [phoneError, setPhoneError] = useState("");
   const [emailAddress, setEmailAddress] = useState("");
@@ -106,7 +106,7 @@ export default function SignUpScreen() {
   const identityMode = resolveSignUpIdentityMode(requirements.usernameRequired);
   const nameLimits = {
     minLength: requirements.usernameMinLength,
-    maxLength: requirements.usernameMaxLength
+    maxLength: requirements.usernameMaxLength,
   };
   const nameCopy = signUpNameCopy(identityMode, nameLimits);
   const nameError = nameFieldError(identityMode, username, nameLimits);
@@ -127,21 +127,21 @@ export default function SignUpScreen() {
       username: signUp.username,
       emailAddress: signUp.emailAddress,
       firstName: signUp.firstName,
-      lastName: signUp.lastName
+      lastName: signUp.lastName,
     });
     if (suggested) {
       setUsername((current) =>
-        current.trim().length > 0 ? current : suggested
+        current.trim().length > 0 ? current : suggested,
       );
     }
     if (signUp.firstName) {
       setFirstName((current) =>
-        current.trim().length > 0 ? current : (signUp.firstName ?? "")
+        current.trim().length > 0 ? current : (signUp.firstName ?? ""),
       );
     }
     if (signUp.lastName) {
       setLastName((current) =>
-        current.trim().length > 0 ? current : (signUp.lastName ?? "")
+        current.trim().length > 0 ? current : (signUp.lastName ?? ""),
       );
     }
   }, [
@@ -149,7 +149,7 @@ export default function SignUpScreen() {
     signUp.emailAddress,
     signUp.firstName,
     signUp.lastName,
-    signUp.username
+    signUp.username,
   ]);
 
   const passwordMismatch =
@@ -180,15 +180,15 @@ export default function SignUpScreen() {
     authStyles.inputRow,
     {
       borderColor: focusedField === field ? theme.primary : borderColor,
-      backgroundColor: theme.inputSurface
+      backgroundColor: theme.inputSurface,
     },
-    focusedField === field && authStyles.inputFocused
+    focusedField === field && authStyles.inputFocused,
   ];
   const inputFocusProps = (field: string) => ({
     onFocus: () => setFocusedField(field),
     onBlur: () =>
       setFocusedField((current) => (current === field ? null : current)),
-    selectionColor: theme.primary
+    selectionColor: theme.primary,
   });
 
   /**
@@ -202,29 +202,29 @@ export default function SignUpScreen() {
     if (signUp.status !== "complete") {
       setVerificationSent(false);
       setErrorMessage(
-        "تم تأكيد البريد الإلكتروني. يرجى استكمال البيانات المتبقية لإتمام الحساب."
+        "تم تأكيد البريد الإلكتروني. يرجى استكمال البيانات المتبقية لإتمام الحساب.",
       );
       return;
     }
 
     try {
       const { error } = await signUp.finalize({
-        navigate: () => router.replace("/")
+        navigate: () => router.replace("/"),
       });
       if (error) {
         setErrorMessage(
           getAuthErrorMessage(
             error,
-            "تم تأكيد بريدك لكن تعذر فتح الجلسة. سجّل الدخول بحسابك الجديد للمتابعة."
-          )
+            "تم تأكيد بريدك لكن تعذر فتح الجلسة. سجّل الدخول بحسابك الجديد للمتابعة.",
+          ),
         );
       }
     } catch (error) {
       setErrorMessage(
         getAuthErrorMessage(
           error,
-          "تم تأكيد بريدك لكن تعذر فتح الجلسة. تحقق من اتصالك ثم سجّل الدخول."
-        )
+          "تم تأكيد بريدك لكن تعذر فتح الجلسة. تحقق من اتصالك ثم سجّل الدخول.",
+        ),
       );
     }
   };
@@ -256,7 +256,7 @@ export default function SignUpScreen() {
     const parsed = parseWhatsAppPhoneNumber(typed, phoneCountry);
     if (!parsed) {
       setPhoneError(
-        "تعذر قراءة هذا الرقم. تحقق من عدد الأرقام أو غيّر مفتاح الدولة."
+        "تعذر قراءة هذا الرقم. تحقق من عدد الأرقام أو غيّر مفتاح الدولة.",
       );
       return false;
     }
@@ -285,7 +285,7 @@ export default function SignUpScreen() {
       lastName,
       // E.164, not the raw keystrokes: see `resolvedPhoneNumber`.
       phoneNumber: resolvedPhoneNumber() ?? "",
-      requirements
+      requirements,
     });
     if (!validatePhoneNumber()) {
       setErrorMessage("");
@@ -294,7 +294,7 @@ export default function SignUpScreen() {
     if (built.validationError || !built.params) {
       setErrorMessage(
         built.validationError ??
-          "يرجى مراجعة البيانات المطلوبة والمحاولة مرة أخرى."
+          "يرجى مراجعة البيانات المطلوبة والمحاولة مرة أخرى.",
       );
       return;
     }
@@ -304,8 +304,8 @@ export default function SignUpScreen() {
         setErrorMessage(
           getAuthErrorMessage(
             error,
-            "تعذر إنشاء الحساب. تحقق من البيانات وحاول مرة أخرى."
-          )
+            "تعذر إنشاء الحساب. تحقق من البيانات وحاول مرة أخرى.",
+          ),
         );
         return;
       }
@@ -324,8 +324,8 @@ export default function SignUpScreen() {
         setErrorMessage(
           getAuthErrorMessage(
             sent.error,
-            "تم إنشاء الحساب، لكن تعذر إرسال رمز التحقق. اضغط «إرسال رمز جديد» للمحاولة."
-          )
+            "تم إنشاء الحساب، لكن تعذر إرسال رمز التحقق. اضغط «إرسال رمز جديد» للمحاولة.",
+          ),
         );
         return;
       }
@@ -336,8 +336,8 @@ export default function SignUpScreen() {
       setErrorMessage(
         getAuthErrorMessage(
           error,
-          "تعذر إنشاء الحساب الآن. تحقق من اتصالك وحاول مجدداً."
-        )
+          "تعذر إنشاء الحساب الآن. تحقق من اتصالك وحاول مجدداً.",
+        ),
       );
     }
   };
@@ -352,7 +352,7 @@ export default function SignUpScreen() {
       const usernameError = validateClerkUsername(
         username,
         requirements.usernameMinLength,
-        requirements.usernameMaxLength
+        requirements.usernameMaxLength,
       );
       if (usernameError) {
         setErrorMessage(usernameError);
@@ -378,14 +378,14 @@ export default function SignUpScreen() {
           : {}),
         ...(trimmedUsername
           ? { unsafeMetadata: { displayName: trimmedUsername } }
-          : {})
+          : {}),
       });
       if (error) {
         setErrorMessage(
           getAuthErrorMessage(
             error,
-            "تعذر إكمال بيانات الحساب. راجع الحقول المطلوبة وحاول مرة أخرى."
-          )
+            "تعذر إكمال بيانات الحساب. راجع الحقول المطلوبة وحاول مرة أخرى.",
+          ),
         );
         return;
       }
@@ -399,14 +399,14 @@ export default function SignUpScreen() {
             : {}),
           ...(requirements.clerkLegalConsentEnabled
             ? { legalAccepted: true }
-            : {})
+            : {}),
         });
         if (pwResult.error) {
           setErrorMessage(
             getAuthErrorMessage(
               pwResult.error,
-              "تعذر حفظ كلمة المرور. اختر كلمة مرور أقوى وحاول مجدداً."
-            )
+              "تعذر حفظ كلمة المرور. اختر كلمة مرور أقوى وحاول مجدداً.",
+            ),
           );
           return;
         }
@@ -414,28 +414,28 @@ export default function SignUpScreen() {
 
       if (signUp.status === "complete") {
         const finalized = await signUp.finalize({
-          navigate: () => router.replace("/")
+          navigate: () => router.replace("/"),
         });
         if (finalized.error) {
           setErrorMessage(
             getAuthErrorMessage(
               finalized.error,
-              "تعذر تفعيل الجلسة الجديدة. حاول مرة أخرى."
-            )
+              "تعذر تفعيل الجلسة الجديدة. حاول مرة أخرى.",
+            ),
           );
         }
         return;
       }
 
       setErrorMessage(
-        "لا تزال هناك متطلبات إضافية لإكمال الحساب. راجع البيانات وحاول مرة أخرى."
+        "لا تزال هناك متطلبات إضافية لإكمال الحساب. راجع البيانات وحاول مرة أخرى.",
       );
     } catch (error) {
       setErrorMessage(
         getAuthErrorMessage(
           error,
-          "تعذر إكمال الحساب الآن. تحقق من اتصالك وحاول مجدداً."
-        )
+          "تعذر إكمال الحساب الآن. تحقق من اتصالك وحاول مجدداً.",
+        ),
       );
     }
   };
@@ -453,13 +453,13 @@ export default function SignUpScreen() {
       setConfirmPassword("");
     } catch (error) {
       setErrorMessage(
-        getAuthErrorMessage(error, "تعذر إعادة تعيين المحاولة الحالية.")
+        getAuthErrorMessage(error, "تعذر إعادة تعيين المحاولة الحالية."),
       );
     }
   };
 
   const signUpWithProvider = async (
-    strategy: "oauth_google" | "oauth_facebook"
+    strategy: "oauth_google" | "oauth_facebook",
   ) => {
     setErrorMessage("");
     setSuccessMessage("");
@@ -478,14 +478,14 @@ export default function SignUpScreen() {
             : {}),
           ...(username.trim()
             ? { unsafeMetadata: { displayName: username.trim() } }
-            : {})
+            : {}),
         });
         if (error) {
           setErrorMessage(
             getAuthErrorMessage(
               error,
-              "تعذر المتابعة عبر مزود الخدمة. تحقق من اتصالك وحاول مرة أخرى."
-            )
+              "تعذر المتابعة عبر مزود الخدمة. تحقق من اتصالك وحاول مرة أخرى.",
+            ),
           );
           setSocialLoading(null);
           return;
@@ -498,8 +498,8 @@ export default function SignUpScreen() {
         setErrorMessage(
           getAuthErrorMessage(
             error,
-            "تعذر المتابعة عبر مزود الخدمة. تحقق من اتصالك وحاول مرة أخرى."
-          )
+            "تعذر المتابعة عبر مزود الخدمة. تحقق من اتصالك وحاول مرة أخرى.",
+          ),
         );
         setSocialLoading(null);
       }
@@ -511,23 +511,23 @@ export default function SignUpScreen() {
       const outcome = await resolveNativeSsoOutcome(ssoResult, {
         navigateToApp: () => router.replace("/"),
         navigateToSignUp: () => {},
-        navigateToSignIn: () => router.replace("/(auth)/sign-in")
+        navigateToSignIn: () => router.replace("/(auth)/sign-in"),
       });
       if (outcome.kind === "not_ready") {
         setErrorMessage(
-          "خدمة إنشاء الحساب لم تجهز بعد. انتظر لحظة ثم حاول مجدداً."
+          "خدمة إنشاء الحساب لم تجهز بعد. انتظر لحظة ثم حاول مجدداً.",
         );
       } else if (outcome.kind === "incomplete") {
         setErrorMessage(
-          "تعذر إكمال إنشاء الحساب عبر مزود الخدمة. حاول مرة أخرى."
+          "تعذر إكمال إنشاء الحساب عبر مزود الخدمة. حاول مرة أخرى.",
         );
       }
     } catch (error) {
       setErrorMessage(
         getAuthErrorMessage(
           error,
-          "تعذر المتابعة عبر مزود الخدمة. تحقق من اتصالك وحاول مرة أخرى."
-        )
+          "تعذر المتابعة عبر مزود الخدمة. تحقق من اتصالك وحاول مرة أخرى.",
+        ),
       );
     } finally {
       setSocialLoading(null);
@@ -542,14 +542,14 @@ export default function SignUpScreen() {
         return;
       }
       const { error } = await signUp.verifications.verifyEmailCode({
-        code: code.trim()
+        code: code.trim(),
       });
       if (error) {
         setErrorMessage(
           getAuthErrorMessage(
             error,
-            "رمز التحقق غير صحيح أو انتهت صلاحيته. تحقق منه أو اطلب رمزاً جديداً."
-          )
+            "رمز التحقق غير صحيح أو انتهت صلاحيته. تحقق منه أو اطلب رمزاً جديداً.",
+          ),
         );
         return;
       }
@@ -558,14 +558,14 @@ export default function SignUpScreen() {
         return;
       }
       setErrorMessage(
-        "لم يتم تأكيد البريد الإلكتروني بعد. تحقق من الرمز ثم حاول مرة أخرى."
+        "لم يتم تأكيد البريد الإلكتروني بعد. تحقق من الرمز ثم حاول مرة أخرى.",
       );
     } catch (error) {
       setErrorMessage(
         getAuthErrorMessage(
           error,
-          "تعذر تأكيد البريد الآن. تحقق من اتصالك وحاول مجدداً."
-        )
+          "تعذر تأكيد البريد الآن. تحقق من اتصالك وحاول مجدداً.",
+        ),
       );
     }
   };
@@ -586,8 +586,8 @@ export default function SignUpScreen() {
         setErrorMessage(
           getAuthErrorMessage(
             result.error,
-            "تعذر إرسال رمز جديد. حاول مرة أخرى بعد قليل."
-          )
+            "تعذر إرسال رمز جديد. حاول مرة أخرى بعد قليل.",
+          ),
         );
       } else {
         setCodeSentAt(Date.now());
@@ -598,8 +598,8 @@ export default function SignUpScreen() {
       setErrorMessage(
         getAuthErrorMessage(
           error,
-          "تعذر إرسال رمز جديد الآن. تحقق من اتصالك وحاول مجدداً."
-        )
+          "تعذر إرسال رمز جديد الآن. تحقق من اتصالك وحاول مجدداً.",
+        ),
       );
     } finally {
       setIsResendingCode(false);
@@ -623,8 +623,8 @@ export default function SignUpScreen() {
               borderColor: acceptedTerms ? theme.primary : theme.controlBorder,
               backgroundColor: acceptedTerms
                 ? theme.primary
-                : theme.inputSurface
-            }
+                : theme.inputSurface,
+            },
           ]}
         >
           {acceptedTerms ? (
@@ -690,8 +690,8 @@ export default function SignUpScreen() {
                 styles.emailNotice,
                 {
                   backgroundColor: theme.primarySoft,
-                  borderColor: theme.border
-                }
+                  borderColor: theme.border,
+                },
               ]}
             >
               <View style={[styles.emailIcon, { backgroundColor: theme.card }]}>
@@ -701,7 +701,7 @@ export default function SignUpScreen() {
                 <Text
                   style={[
                     styles.emailCaption,
-                    { color: theme.mutedForeground }
+                    { color: theme.mutedForeground },
                   ]}
                 >
                   رمز التفعيل مرسل إلى
@@ -731,7 +731,7 @@ export default function SignUpScreen() {
                   authStyles.input,
                   authStyles.ltrInput,
                   !code && { textAlign: "right" },
-                  { color: theme.foreground }
+                  { color: theme.foreground },
                 ]}
                 accessibilityLabel="رمز التحقق"
                 {...inputFocusProps("verification-code")}
@@ -757,8 +757,8 @@ export default function SignUpScreen() {
                     {
                       backgroundColor: verifyDisabled
                         ? theme.disabled
-                        : theme.primary
-                    }
+                        : theme.primary,
+                    },
                   ]}
                 >
                   <Text style={[authStyles.buttonText, { color: verifyFg }]}>
@@ -784,7 +784,7 @@ export default function SignUpScreen() {
                   accessibilityRole="button"
                   accessibilityState={{
                     disabled: resendDisabled,
-                    busy: loading || isResendingCode
+                    busy: loading || isResendingCode,
                   }}
                   accessibilityHint={
                     cooling
@@ -799,8 +799,8 @@ export default function SignUpScreen() {
                       borderColor: theme.border,
                       backgroundColor: resendDisabled
                         ? theme.disabled
-                        : theme.card
-                    }
+                        : theme.card,
+                    },
                   ]}
                 >
                   <Mail
@@ -815,8 +815,8 @@ export default function SignUpScreen() {
                       {
                         color: resendDisabled
                           ? theme.disabledForeground
-                          : theme.primary
-                      }
+                          : theme.primary,
+                      },
                     ]}
                   >
                     {resendLabel}
@@ -830,7 +830,7 @@ export default function SignUpScreen() {
                 accessibilityLiveRegion="polite"
                 style={[
                   authStyles.hint,
-                  { color: theme.primary, textAlign: "center" }
+                  { color: theme.primary, textAlign: "center" },
                 ]}
               >
                 {successMessage}
@@ -839,7 +839,7 @@ export default function SignUpScreen() {
             <Text
               style={[
                 authStyles.hint,
-                { color: theme.mutedForeground, textAlign: "center" }
+                { color: theme.mutedForeground, textAlign: "center" },
               ]}
             >
               لم يصلك الرمز؟ تحقق من مجلد البريد غير الهام ثم أعد الإرسال.
@@ -865,7 +865,7 @@ export default function SignUpScreen() {
               <Text
                 style={[
                   styles.footerLink,
-                  { color: theme.link, textAlign: "center" }
+                  { color: theme.link, textAlign: "center" },
                 ]}
               >
                 أخطأت في البريد؟ عدّل العنوان
@@ -880,8 +880,8 @@ export default function SignUpScreen() {
                   styles.emailNotice,
                   {
                     backgroundColor: theme.primarySoft,
-                    borderColor: theme.border
-                  }
+                    borderColor: theme.border,
+                  },
                 ]}
               >
                 <View
@@ -893,7 +893,7 @@ export default function SignUpScreen() {
                   <Text
                     style={[
                       styles.emailCaption,
-                      { color: theme.mutedForeground }
+                      { color: theme.mutedForeground },
                     ]}
                   >
                     الحساب الموثق
@@ -926,7 +926,7 @@ export default function SignUpScreen() {
                       authStyles.input,
                       authStyles.ltrInput,
                       !username && { textAlign: "right" },
-                      { color: theme.foreground }
+                      { color: theme.foreground },
                     ]}
                     accessibilityLabel="اسم المستخدم"
                     {...inputFocusProps("oauth-username")}
@@ -1025,7 +1025,7 @@ export default function SignUpScreen() {
                       authStyles.input,
                       authStyles.ltrInput,
                       !password && { textAlign: "right" },
-                      { color: theme.foreground }
+                      { color: theme.foreground },
                     ]}
                     accessibilityLabel="كلمة المرور"
                     {...inputFocusProps("oauth-password")}
@@ -1043,8 +1043,8 @@ export default function SignUpScreen() {
                   style={[
                     ...inputRowStyle(
                       "oauth-confirm-password",
-                      passwordMismatch ? theme.destructive : theme.border
-                    )
+                      passwordMismatch ? theme.destructive : theme.border,
+                    ),
                   ]}
                 >
                   <LockKeyhole size={18} color={theme.icon} />
@@ -1061,7 +1061,7 @@ export default function SignUpScreen() {
                       authStyles.input,
                       authStyles.ltrInput,
                       !confirmPassword && { textAlign: "right" },
-                      { color: theme.foreground }
+                      { color: theme.foreground },
                     ]}
                     accessibilityLabel="إعادة إدخال كلمة المرور"
                     {...inputFocusProps("oauth-confirm-password")}
@@ -1098,8 +1098,8 @@ export default function SignUpScreen() {
                 {
                   backgroundColor: canCompleteOAuth
                     ? theme.primary
-                    : theme.disabled
-                }
+                    : theme.disabled,
+                },
               ]}
             >
               <Text
@@ -1108,8 +1108,8 @@ export default function SignUpScreen() {
                   {
                     color: canCompleteOAuth
                       ? theme.primaryForeground
-                      : theme.disabledForeground
-                  }
+                      : theme.disabledForeground,
+                  },
                 ]}
               >
                 {loading ? "جارٍ إكمال الحساب…" : "إكمال إنشاء الحساب"}
@@ -1133,7 +1133,7 @@ export default function SignUpScreen() {
               <Text
                 style={[
                   styles.footerLink,
-                  { color: theme.link, textAlign: "center" }
+                  { color: theme.link, textAlign: "center" },
                 ]}
               >
                 استخدام حساب آخر
@@ -1149,8 +1149,8 @@ export default function SignUpScreen() {
               style={[
                 ...inputRowStyle(
                   "username",
-                  nameError ? theme.destructive : theme.border
-                )
+                  nameError ? theme.destructive : theme.border,
+                ),
               ]}
             >
               <UserRound size={18} color={theme.icon} />
@@ -1169,7 +1169,7 @@ export default function SignUpScreen() {
                   identityMode === "username" && authStyles.ltrInput,
                   identityMode === "username" &&
                     !username && { textAlign: "right" },
-                  { color: theme.foreground }
+                  { color: theme.foreground },
                 ]}
                 accessibilityLabel={nameCopy.accessibilityLabel}
                 accessibilityHint={nameCopy.hint}
@@ -1204,7 +1204,7 @@ export default function SignUpScreen() {
                   authStyles.input,
                   authStyles.ltrInput,
                   !emailAddress && { textAlign: "right" },
-                  { color: theme.foreground }
+                  { color: theme.foreground },
                 ]}
                 accessibilityLabel="البريد الإلكتروني"
                 {...inputFocusProps("email")}
@@ -1249,7 +1249,7 @@ export default function SignUpScreen() {
                   authStyles.input,
                   authStyles.ltrInput,
                   !password && { textAlign: "right" },
-                  { color: theme.foreground }
+                  { color: theme.foreground },
                 ]}
                 accessibilityLabel="كلمة المرور"
                 {...inputFocusProps("password")}
@@ -1268,8 +1268,8 @@ export default function SignUpScreen() {
               style={[
                 ...inputRowStyle(
                   "confirm-password",
-                  passwordMismatch ? theme.destructive : theme.border
-                )
+                  passwordMismatch ? theme.destructive : theme.border,
+                ),
               ]}
             >
               <LockKeyhole size={18} color={theme.icon} />
@@ -1286,7 +1286,7 @@ export default function SignUpScreen() {
                   authStyles.input,
                   authStyles.ltrInput,
                   !confirmPassword && { textAlign: "right" },
-                  { color: theme.foreground }
+                  { color: theme.foreground },
                 ]}
                 accessibilityLabel="إعادة إدخال كلمة المرور"
                 {...inputFocusProps("confirm-password")}
@@ -1318,7 +1318,7 @@ export default function SignUpScreen() {
               disabled={!canCreate}
               style={[
                 authStyles.button,
-                { backgroundColor: canCreate ? theme.primary : theme.disabled }
+                { backgroundColor: canCreate ? theme.primary : theme.disabled },
               ]}
             >
               <Text
@@ -1327,8 +1327,8 @@ export default function SignUpScreen() {
                   {
                     color: canCreate
                       ? theme.primaryForeground
-                      : theme.disabledForeground
-                  }
+                      : theme.disabledForeground,
+                  },
                 ]}
               >
                 {loading ? "جارٍ إنشاء الحساب…" : "إنشاء حساب"}
@@ -1362,7 +1362,7 @@ export default function SignUpScreen() {
                 onPress={() => void signUpWithProvider("oauth_facebook")}
                 accessibilityState={{
                   disabled: busy,
-                  busy: socialLoading === "facebook"
+                  busy: socialLoading === "facebook",
                 }}
                 disabled={busy}
                 style={[
@@ -1373,8 +1373,8 @@ export default function SignUpScreen() {
                     backgroundColor:
                       busy && socialLoading !== "facebook"
                         ? theme.disabled
-                        : theme.card
-                  }
+                        : theme.card,
+                  },
                 ]}
               >
                 <SocialPlatformIcon platform="facebook" size={19} />
@@ -1385,8 +1385,8 @@ export default function SignUpScreen() {
                       color:
                         busy && socialLoading !== "facebook"
                           ? theme.disabledForeground
-                          : theme.foreground
-                    }
+                          : theme.foreground,
+                    },
                   ]}
                 >
                   {socialLoading === "facebook" ? "جارٍ المتابعة…" : "فيسبوك"}
@@ -1398,7 +1398,7 @@ export default function SignUpScreen() {
                 onPress={() => void signUpWithProvider("oauth_google")}
                 accessibilityState={{
                   disabled: busy,
-                  busy: socialLoading === "google"
+                  busy: socialLoading === "google",
                 }}
                 disabled={busy}
                 style={[
@@ -1409,8 +1409,8 @@ export default function SignUpScreen() {
                     backgroundColor:
                       busy && socialLoading !== "google"
                         ? theme.disabled
-                        : theme.card
-                  }
+                        : theme.card,
+                  },
                 ]}
               >
                 <GoogleLogo size={19} />
@@ -1421,8 +1421,8 @@ export default function SignUpScreen() {
                       color:
                         busy && socialLoading !== "google"
                           ? theme.disabledForeground
-                          : theme.foreground
-                    }
+                          : theme.foreground,
+                    },
                   ]}
                 >
                   {socialLoading === "google" ? "جارٍ المتابعة…" : "جوجل"}
@@ -1459,14 +1459,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 9,
     borderRadius: 14,
-    borderWidth: 1
+    borderWidth: 1,
   },
   emailIcon: {
     width: 38,
     height: 38,
     borderRadius: 12,
     alignItems: "center",
-    justifyContent: "center"
+    justifyContent: "center",
   },
   emailCopy: { flex: 1, gap: 2 },
   emailCaption: { fontSize: 13.5, lineHeight: 20 },
@@ -1474,25 +1474,25 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: "700",
     textAlign: "right",
-    writingDirection: "ltr"
+    writingDirection: "ltr",
   },
   termsRow: {
     flexDirection: "row",
     alignItems: "center",
     gap: 4,
     marginTop: 2,
-    marginBottom: 2
+    marginBottom: 2,
   },
   checkboxButton: {
     minWidth: 44,
     minHeight: 44,
     alignItems: "center",
-    justifyContent: "center"
+    justifyContent: "center",
   },
   footerLinkButton: {
     minHeight: 44,
     justifyContent: "center",
-    paddingHorizontal: 4
+    paddingHorizontal: 4,
   },
   checkbox: {
     width: 19,
@@ -1500,7 +1500,7 @@ const styles = StyleSheet.create({
     borderRadius: 5,
     borderWidth: 1.5,
     alignItems: "center",
-    justifyContent: "center"
+    justifyContent: "center",
   },
   termsText: { flex: 1, fontSize: 13.5, lineHeight: 21, textAlign: "right" },
   legalLink: { fontWeight: "800" },
@@ -1508,12 +1508,12 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 10,
-    marginVertical: 3
+    marginVertical: 3,
   },
   dividerLine: { flex: 1, height: 1 },
   dividerText: { fontSize: 12.5 },
   socialRow: { flexDirection: "row", gap: 10 },
   socialButton: { flex: 1, flexDirection: "row-reverse" },
   footerHint: { fontSize: 13.5 },
-  footerLink: { fontSize: 13.5, fontWeight: "800" }
+  footerLink: { fontSize: 13.5, fontWeight: "800" },
 });

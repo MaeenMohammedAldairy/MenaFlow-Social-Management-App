@@ -6,7 +6,7 @@ import {
   getOnboardingStatusQueryKey,
   saveOnboardingProgress,
   updateWorkspaceCurrent,
-  type OnboardingStatus
+  type OnboardingStatus,
 } from "@workspace/api-client-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Redirect, router, useLocalSearchParams } from "expo-router";
@@ -17,7 +17,7 @@ import {
   ChevronDown,
   Info,
   LayoutDashboard,
-  X
+  X,
 } from "lucide-react-native";
 import React from "react";
 import {
@@ -26,7 +26,7 @@ import {
   Pressable,
   StyleSheet,
   View,
-  useWindowDimensions
+  useWindowDimensions,
 } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import { BrandMark } from "@/components/BrandMark";
@@ -36,7 +36,7 @@ import { KeyboardAwareScrollViewCompat } from "@/components/KeyboardAwareScrollV
 import { hasEligibleSocialConnection } from "@workspace/api-zod";
 import {
   CairoText as Text,
-  CairoTextInput as TextInput
+  CairoTextInput as TextInput,
 } from "@/components/CairoTypography";
 import { useAuthTheme } from "@/hooks/useAuthTheme";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -47,7 +47,7 @@ import {
   canEditBusinessInfo,
   canSaveBusinessInfo,
   initialBusinessNameDraft,
-  isBootstrapWorkspaceName
+  isBootstrapWorkspaceName,
 } from "@/lib/setup-flow";
 import { formatUserErrorMessage } from "@/lib/user-error-message";
 import { CountryPickerModal } from "@/components/sources/CountryPickerModal";
@@ -64,7 +64,7 @@ const BUSINESS_TYPES = [
   "تعليم",
   "صحة",
   "سياحة وسفر",
-  "أخرى"
+  "أخرى",
 ] as const;
 
 type StepKey = "business" | "channel" | "automation" | "success";
@@ -89,7 +89,7 @@ function AuthenticatedSetup() {
   const {
     workspaces,
     activeWorkspaceId,
-    isLoading: workspaceLoading
+    isLoading: workspaceLoading,
   } = useWorkspace();
   const activeWorkspace =
     workspaces.find((workspace) => workspace.id === activeWorkspaceId) ?? null;
@@ -99,7 +99,7 @@ function AuthenticatedSetup() {
     queryKey: onboardingKey,
     queryFn: () => getOnboardingStatus({ timeoutMs: 20000 }),
     enabled: Boolean(userId && activeWorkspaceId),
-    retry: false
+    retry: false,
   });
   const completed = status.data?.completed === true;
 
@@ -148,7 +148,7 @@ function AuthenticatedSetup() {
           ? "business"
           : status.data.currentStep >= 2
             ? "automation"
-            : "business"
+            : "business",
     );
   }, [activeWorkspaceId, status.data, result, edit]);
 
@@ -159,7 +159,7 @@ function AuthenticatedSetup() {
     if (!activeWorkspace) return;
     if (!nameTouched) setName(initialBusinessNameDraft(activeWorkspace.name));
     setBusinessType(
-      (current) => current ?? activeWorkspace.businessType ?? null
+      (current) => current ?? activeWorkspace.businessType ?? null,
     );
     if (
       !countryTouched &&
@@ -172,7 +172,7 @@ function AuthenticatedSetup() {
 
   const invalidateWorkspaceList = React.useCallback(() => {
     void queryClient.invalidateQueries({
-      queryKey: ["workspace-list", userId ?? null]
+      queryKey: ["workspace-list", userId ?? null],
     });
   }, [queryClient, userId]);
 
@@ -196,9 +196,9 @@ function AuthenticatedSetup() {
         {
           name: name.trim(),
           country,
-          ...(businessType ? { businessType } : {})
+          ...(businessType ? { businessType } : {}),
         },
-        { timeoutMs: 20000 }
+        { timeoutMs: 20000 },
       );
       if (!completed) {
         // Re-read before advancing: a previous request may have succeeded even
@@ -232,10 +232,10 @@ function AuthenticatedSetup() {
           ? "استغرق الطلب وقتًا أطول من المتوقع. قد تكون البيانات حُفظت؛ أعد المحاولة للتحقق."
           : formatUserErrorMessage(
               error,
-              "تعذّر تأكيد حفظ البيانات أو التقدم. تحقق من اتصالك ثم أعد المحاولة."
-            )
+              "تعذّر تأكيد حفظ البيانات أو التقدم. تحقق من اتصالك ثم أعد المحاولة.",
+            ),
       );
-    }
+    },
   });
 
   const finishSetup = useMutation({
@@ -255,9 +255,9 @@ function AuthenticatedSetup() {
       setFormError(
         error instanceof Error && error.name === "TimeoutError"
           ? "استغرق الطلب وقتًا أطول من المتوقع. أعد المحاولة للتحقق من حالة الإعداد."
-          : "تعذّر تأكيد إنهاء الإعداد. تحقق من اتصالك ثم أعد المحاولة."
+          : "تعذّر تأكيد إنهاء الإعداد. تحقق من اتصالك ثم أعد المحاولة.",
       );
-    }
+    },
   });
 
   const finishAutomation = useMutation({
@@ -268,7 +268,7 @@ function AuthenticatedSetup() {
         current = await saveOnboardingProgress(
           "advance",
           { timeoutMs: 20000 },
-          2
+          2,
         );
       }
       if (!current.completed) throw new Error("Setup progress changed");
@@ -291,7 +291,7 @@ function AuthenticatedSetup() {
       actionLock.current = false;
     },
     onError: () =>
-      setFormError("تعذّر تأكيد إكمال الإعداد. تحقق من اتصالك ثم أعد المحاولة.")
+      setFormError("تعذّر تأكيد إكمال الإعداد. تحقق من اتصالك ثم أعد المحاولة."),
   });
 
   if (
@@ -362,7 +362,7 @@ function AuthenticatedSetup() {
   const canSave = canSaveBusinessInfo({
     name,
     editable: !readOnly,
-    busy
+    busy,
   });
   // The message, not just the disabled button: the bootstrap placeholder used
   // to be silent here, so the only way to learn why "حفظ ومتابعة" was disabled
@@ -403,7 +403,7 @@ function AuthenticatedSetup() {
         style={[
           styles.blob,
           styles.blobTop,
-          { backgroundColor: theme.waveSoft }
+          { backgroundColor: theme.waveSoft },
         ]}
       />
       <View
@@ -411,7 +411,7 @@ function AuthenticatedSetup() {
         style={[
           styles.blob,
           styles.blobBottom,
-          { backgroundColor: theme.wave }
+          { backgroundColor: theme.wave },
         ]}
       />
       {/* Keyboard-aware on purpose. This is the longest form in the app — name,
@@ -424,8 +424,8 @@ function AuthenticatedSetup() {
           styles.scrollContent,
           {
             paddingTop: Math.max(insets.top, 16) + 8,
-            paddingBottom: Math.max(insets.bottom, 16) + 16
-          }
+            paddingBottom: Math.max(insets.bottom, 16) + 16,
+          },
         ]}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
@@ -454,8 +454,8 @@ function AuthenticatedSetup() {
                 styles.closeRow,
                 {
                   backgroundColor: pressed ? theme.background : theme.card,
-                  borderColor: theme.border
-                }
+                  borderColor: theme.border,
+                },
               ]}
             >
               <X size={15} color={theme.icon} />
@@ -497,7 +497,7 @@ function AuthenticatedSetup() {
                     accessibilityRole="alert"
                     style={[
                       styles.readOnlyNote,
-                      { color: theme.mutedForeground }
+                      { color: theme.mutedForeground },
                     ]}
                   >
                     تعديل بيانات النشاط متاح لمالك المساحة فقط.
@@ -543,8 +543,8 @@ function AuthenticatedSetup() {
                         color: theme.foreground,
                         backgroundColor: theme.background,
                         // Non-text control outline: needs 3:1 (WCAG 1.4.11).
-                        borderColor: theme.controlBorder
-                      }
+                        borderColor: theme.controlBorder,
+                      },
                     ]}
                   />
                   {nameError ? (
@@ -552,7 +552,7 @@ function AuthenticatedSetup() {
                       accessibilityRole="alert"
                       style={[
                         styles.error,
-                        { color: theme.destructive, textAlign: "right" }
+                        { color: theme.destructive, textAlign: "right" },
                       ]}
                     >
                       {nameError}
@@ -568,7 +568,7 @@ function AuthenticatedSetup() {
                     <Text
                       style={{
                         color: theme.mutedForeground,
-                        fontWeight: "600"
+                        fontWeight: "600",
                       }}
                     >
                       (اختياري)
@@ -579,7 +579,7 @@ function AuthenticatedSetup() {
                     accessibilityLabel="نوع النشاط"
                     accessibilityState={{
                       expanded: typeOpen,
-                      disabled: busy || readOnly
+                      disabled: busy || readOnly,
                     }}
                     disabled={busy || readOnly}
                     onPress={() => setTypeOpen((open) => !open)}
@@ -587,8 +587,8 @@ function AuthenticatedSetup() {
                       styles.select,
                       {
                         backgroundColor: theme.inputSurface,
-                        borderColor: theme.controlBorder
-                      }
+                        borderColor: theme.controlBorder,
+                      },
                     ]}
                   >
                     <ChevronDown size={19} color={theme.icon} />
@@ -598,8 +598,8 @@ function AuthenticatedSetup() {
                         {
                           color: businessType
                             ? theme.foreground
-                            : theme.mutedForeground
-                        }
+                            : theme.mutedForeground,
+                        },
                       ]}
                     >
                       {businessType ?? "اختر مجال نشاطك"}
@@ -611,8 +611,8 @@ function AuthenticatedSetup() {
                         styles.typeList,
                         {
                           backgroundColor: theme.inputSurface,
-                          borderColor: theme.controlBorder
-                        }
+                          borderColor: theme.controlBorder,
+                        },
                       ]}
                     >
                       {BUSINESS_TYPES.map((type) => (
@@ -621,7 +621,7 @@ function AuthenticatedSetup() {
                           accessibilityRole="button"
                           accessibilityState={{
                             selected: businessType === type,
-                            disabled: busy || readOnly
+                            disabled: busy || readOnly,
                           }}
                           disabled={busy || readOnly}
                           onPress={() => {
@@ -637,8 +637,8 @@ function AuthenticatedSetup() {
                                 color:
                                   businessType === type
                                     ? theme.primary
-                                    : theme.foreground
-                              }
+                                    : theme.foreground,
+                              },
                             ]}
                           >
                             {type}
@@ -664,8 +664,8 @@ function AuthenticatedSetup() {
                       styles.select,
                       {
                         backgroundColor: theme.inputSurface,
-                        borderColor: theme.controlBorder
-                      }
+                        borderColor: theme.controlBorder,
+                      },
                     ]}
                   >
                     <ChevronDown size={19} color={theme.icon} />
@@ -674,11 +674,11 @@ function AuthenticatedSetup() {
                     >
                       {typeof Intl.DisplayNames === "function"
                         ? new Intl.DisplayNames(["ar"], { type: "region" }).of(
-                            country
+                            country,
                           )
                         : country}{" "}
                       {String.fromCodePoint(
-                        ...[...country].map((c) => 127397 + c.charCodeAt(0))
+                        ...[...country].map((c) => 127397 + c.charCodeAt(0)),
                       )}
                     </Text>
                   </Pressable>
@@ -697,7 +697,7 @@ function AuthenticatedSetup() {
                 <View
                   style={[
                     styles.infoBanner,
-                    { backgroundColor: theme.primarySoft }
+                    { backgroundColor: theme.primarySoft },
                   ]}
                 >
                   <Info size={18} color={theme.primary} />
@@ -719,7 +719,7 @@ function AuthenticatedSetup() {
                   accessibilityRole="button"
                   accessibilityState={{
                     busy: save.isPending,
-                    disabled: !canSave
+                    disabled: !canSave,
                   }}
                   disabled={!canSave}
                   onPress={() => {
@@ -737,8 +737,8 @@ function AuthenticatedSetup() {
                       opacity: canSave && pressed ? 0.88 : 1,
                       shadowColor: theme.primary,
                       shadowOpacity: !canSave ? 0 : 0.28,
-                      elevation: !canSave ? 0 : 5
-                    }
+                      elevation: !canSave ? 0 : 5,
+                    },
                   ]}
                 >
                   <Text
@@ -747,8 +747,8 @@ function AuthenticatedSetup() {
                       {
                         color: !canSave
                           ? theme.disabledForeground
-                          : theme.primaryForeground
-                      }
+                          : theme.primaryForeground,
+                      },
                     ]}
                   >
                     {save.isPending
@@ -771,7 +771,7 @@ function AuthenticatedSetup() {
                     accessibilityRole="button"
                     accessibilityState={{
                       disabled: busy,
-                      busy: finishSetup.isPending
+                      busy: finishSetup.isPending,
                     }}
                     disabled={busy}
                     onPress={() => handleExit("dashboard")}
@@ -779,8 +779,8 @@ function AuthenticatedSetup() {
                       styles.secondaryButton,
                       {
                         borderColor: theme.border,
-                        backgroundColor: busy ? theme.disabled : theme.card
-                      }
+                        backgroundColor: busy ? theme.disabled : theme.card,
+                      },
                     ]}
                   >
                     <Text
@@ -789,8 +789,8 @@ function AuthenticatedSetup() {
                         {
                           color: busy
                             ? theme.disabledForeground
-                            : theme.foreground
-                        }
+                            : theme.foreground,
+                        },
                       ]}
                     >
                       إكمال لاحقًا
@@ -839,8 +839,8 @@ function AuthenticatedSetup() {
                       opacity: !busy && pressed ? 0.88 : 1,
                       shadowColor: theme.primary,
                       shadowOpacity: busy ? 0 : 0.28,
-                      elevation: busy ? 0 : 5
-                    }
+                      elevation: busy ? 0 : 5,
+                    },
                   ]}
                 >
                   <Text
@@ -849,8 +849,8 @@ function AuthenticatedSetup() {
                       {
                         color: busy
                           ? theme.disabledForeground
-                          : theme.primaryForeground
-                      }
+                          : theme.primaryForeground,
+                      },
                     ]}
                   >
                     ربط الآن
@@ -873,8 +873,8 @@ function AuthenticatedSetup() {
                     {
                       backgroundColor: busy ? theme.disabled : theme.card,
                       borderColor: theme.border,
-                      opacity: !busy && pressed ? 0.72 : 1
-                    }
+                      opacity: !busy && pressed ? 0.72 : 1,
+                    },
                   ]}
                 >
                   <LayoutDashboard
@@ -887,8 +887,8 @@ function AuthenticatedSetup() {
                       {
                         color: busy
                           ? theme.disabledForeground
-                          : theme.foreground
-                      }
+                          : theme.foreground,
+                      },
                     ]}
                   >
                     ادخل لوحة التحكم
@@ -941,8 +941,8 @@ function AuthenticatedSetup() {
                         {
                           width: "100%",
                           borderColor: theme.controlBorder,
-                          backgroundColor: theme.inputSurface
-                        }
+                          backgroundColor: theme.inputSurface,
+                        },
                       ]}
                     >
                       <ArrowLeft size={17} color={theme.primary} />
@@ -952,12 +952,12 @@ function AuthenticatedSetup() {
                         {label}
                       </Text>
                     </Pressable>
-                  )
+                  ),
                 )}
                 <View
                   style={[
                     styles.infoBanner,
-                    { backgroundColor: theme.primarySoft }
+                    { backgroundColor: theme.primarySoft },
                   ]}
                 >
                   <Info size={18} color={theme.primary} />
@@ -978,7 +978,7 @@ function AuthenticatedSetup() {
                   disabled={busy}
                   accessibilityState={{
                     disabled: busy,
-                    busy: finishAutomation.isPending
+                    busy: finishAutomation.isPending,
                   }}
                   onPress={() => {
                     if (actionLock.current) return;
@@ -992,8 +992,8 @@ function AuthenticatedSetup() {
                       backgroundColor: busy ? theme.disabled : theme.primary,
                       shadowColor: theme.primary,
                       shadowOpacity: busy ? 0 : 0.28,
-                      elevation: busy ? 0 : 5
-                    }
+                      elevation: busy ? 0 : 5,
+                    },
                   ]}
                 >
                   <Text
@@ -1002,8 +1002,8 @@ function AuthenticatedSetup() {
                       {
                         color: busy
                           ? theme.disabledForeground
-                          : theme.primaryForeground
-                      }
+                          : theme.primaryForeground,
+                      },
                     ]}
                   >
                     {finishAutomation.isPending ? "جارٍ الحفظ…" : "متابعة"}
@@ -1021,13 +1021,13 @@ function AuthenticatedSetup() {
                   onPress={() => handleExit("dashboard")}
                   style={[
                     styles.secondaryButton,
-                    { borderColor: theme.border }
+                    { borderColor: theme.border },
                   ]}
                 >
                   <Text
                     style={[
                       styles.secondaryButtonText,
-                      { color: theme.foreground }
+                      { color: theme.foreground },
                     ]}
                   >
                     إكمال لاحقًا
@@ -1063,7 +1063,7 @@ function AuthenticatedSetup() {
                 <View
                   style={[
                     styles.infoBanner,
-                    { backgroundColor: theme.primarySoft }
+                    { backgroundColor: theme.primarySoft },
                   ]}
                 >
                   <Check size={20} color={theme.primary} />
@@ -1075,7 +1075,7 @@ function AuthenticatedSetup() {
                   <Text
                     style={[
                       styles.description,
-                      { color: theme.mutedForeground }
+                      { color: theme.mutedForeground },
                     ]}
                   >
                     يمكنك إكمال ربط حساب مؤهل لاحقًا من لوحة التحكم.
@@ -1086,13 +1086,13 @@ function AuthenticatedSetup() {
                   onPress={() => router.replace("/(tabs)")}
                   style={[
                     styles.primaryButton,
-                    { backgroundColor: theme.primary }
+                    { backgroundColor: theme.primary },
                   ]}
                 >
                   <Text
                     style={[
                       styles.primaryButtonText,
-                      { color: theme.primaryForeground }
+                      { color: theme.primaryForeground },
                     ]}
                   >
                     الانتقال إلى لوحة التحكم
@@ -1104,13 +1104,13 @@ function AuthenticatedSetup() {
                   onPress={() => setSummaryOpen((open) => !open)}
                   style={[
                     styles.secondaryButton,
-                    { borderColor: theme.border }
+                    { borderColor: theme.border },
                   ]}
                 >
                   <Text
                     style={[
                       styles.secondaryButtonText,
-                      { color: theme.foreground }
+                      { color: theme.foreground },
                     ]}
                   >
                     مشاهدة ملخص الإعداد
@@ -1120,7 +1120,7 @@ function AuthenticatedSetup() {
                   <View
                     style={[
                       styles.infoBanner,
-                      { backgroundColor: theme.inputSurface }
+                      { backgroundColor: theme.inputSurface },
                     ]}
                   >
                     <Text
@@ -1159,14 +1159,14 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     gap: 14,
-    padding: 24
+    padding: 24,
   },
   loadingText: { fontSize: 15, lineHeight: 24, textAlign: "center" },
   retryInlineButton: {
     minHeight: 44,
     justifyContent: "center",
     alignItems: "center",
-    paddingHorizontal: 14
+    paddingHorizontal: 14,
   },
   retryInlineLabel: { fontSize: 14, fontWeight: "700" },
   closeRow: {
@@ -1179,7 +1179,7 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     paddingVertical: 7,
     paddingHorizontal: 14,
-    marginBottom: 12
+    marginBottom: 12,
   },
   closeRowText: { fontSize: 13, fontWeight: "700" },
   readOnlyNote: { fontSize: 13, lineHeight: 21, fontWeight: "600" },
@@ -1191,27 +1191,27 @@ const styles = StyleSheet.create({
     bottom: -190,
     start: -180,
     opacity: 0.55,
-    transform: [{ rotate: "-8deg" }]
+    transform: [{ rotate: "-8deg" }],
   },
   scrollContent: {
     flexGrow: 1,
     justifyContent: "center",
     alignItems: "center",
-    paddingHorizontal: 16
+    paddingHorizontal: 16,
   },
   column: { width: "100%", gap: 14 },
   brand: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    gap: 9
+    gap: 9,
   },
   stepContent: {
     width: "100%",
     alignItems: "center",
     gap: 12,
     paddingHorizontal: 4,
-    paddingTop: 8
+    paddingTop: 8,
   },
   formStep: { width: "100%", alignItems: "center", gap: 12 },
   // The stepper's own styles lived here and were dead: the visual stepper is
@@ -1223,13 +1223,13 @@ const styles = StyleSheet.create({
     lineHeight: 34,
     fontWeight: "800",
     textAlign: "center",
-    marginTop: 2
+    marginTop: 2,
   },
   description: {
     fontSize: 14,
     lineHeight: 23,
     textAlign: "center",
-    maxWidth: 360
+    maxWidth: 360,
   },
   field: { width: "100%", gap: 8 },
   fieldLabel: { fontSize: 14, fontWeight: "800" },
@@ -1241,7 +1241,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     fontSize: 15,
     fontWeight: "600",
-    textAlign: "right"
+    textAlign: "right",
   },
   select: {
     minHeight: 50,
@@ -1250,14 +1250,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     flexDirection: "row",
     alignItems: "center",
-    gap: 10
+    gap: 10,
   },
   selectText: { flex: 1, fontSize: 14, textAlign: "right" },
   typeList: { borderWidth: 1, borderRadius: 14, overflow: "hidden" },
   typeOption: {
     minHeight: 44,
     justifyContent: "center",
-    paddingHorizontal: 14
+    paddingHorizontal: 14,
   },
   infoBanner: {
     width: "100%",
@@ -1265,7 +1265,7 @@ const styles = StyleSheet.create({
     padding: 12,
     flexDirection: "row-reverse",
     alignItems: "center",
-    gap: 8
+    gap: 8,
   },
   infoText: { flex: 1, fontSize: 14, lineHeight: 21, textAlign: "right" },
   error: { fontSize: 13.5, lineHeight: 20, textAlign: "center" },
@@ -1281,7 +1281,7 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 10 },
     shadowOpacity: 0.28,
     shadowRadius: 18,
-    elevation: 5
+    elevation: 5,
   },
   primaryButtonText: { fontSize: 15.5, fontWeight: "800" },
   secondaryButton: {
@@ -1292,7 +1292,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     flexDirection: "row",
-    gap: 8
+    gap: 8,
   },
   secondaryButtonText: { fontSize: 14.5, fontWeight: "800" },
   backRow: {
@@ -1300,7 +1300,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 6,
     paddingVertical: 10,
-    paddingHorizontal: 14
+    paddingHorizontal: 14,
   },
-  backText: { fontSize: 14, fontWeight: "700" }
+  backText: { fontSize: 14, fontWeight: "700" },
 });

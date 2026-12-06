@@ -19,7 +19,7 @@ import { useAuthTheme } from "@/hooks/useAuthTheme";
 export function PasswordVisibilityToggle({
   visible,
   onToggle,
-  size = 18
+  size = 18,
 }: {
   visible: boolean;
   onToggle: () => void;

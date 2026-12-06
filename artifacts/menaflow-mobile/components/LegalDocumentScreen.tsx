@@ -10,11 +10,11 @@ import {
   LEGAL_DOCUMENTS,
   OPERATOR,
   legalTextsComplete,
-  type LegalDocumentKey
+  type LegalDocumentKey,
 } from "@workspace/legal";
 
 export function LegalDocumentScreen({
-  document
+  document,
 }: {
   document: LegalDocumentKey;
 }) {
@@ -30,8 +30,8 @@ export function LegalDocumentScreen({
           styles.content,
           {
             paddingTop: Math.max(insets.top, 16) + 12,
-            paddingBottom: Math.max(insets.bottom, 24) + 16
-          }
+            paddingBottom: Math.max(insets.bottom, 24) + 16,
+          },
         ]}
         showsVerticalScrollIndicator={false}
       >
@@ -46,8 +46,8 @@ export function LegalDocumentScreen({
             styles.backButton,
             {
               backgroundColor: pressed ? colors.secondary : colors.card,
-              borderColor: colors.border
-            }
+              borderColor: colors.border,
+            },
           ]}
         >
           <ArrowRight size={18} color={colors.primary} />
@@ -75,7 +75,7 @@ export function LegalDocumentScreen({
             accessibilityRole="alert"
             style={[
               styles.notice,
-              { backgroundColor: colors.accent, borderColor: colors.border }
+              { backgroundColor: colors.accent, borderColor: colors.border },
             ]}
           >
             <Text style={[styles.noticeTitle, { color: colors.foreground }]}>
@@ -100,7 +100,7 @@ export function LegalDocumentScreen({
             key={section.title}
             style={[
               styles.section,
-              { backgroundColor: colors.card, borderColor: colors.border }
+              { backgroundColor: colors.card, borderColor: colors.border },
             ]}
           >
             <Text style={[styles.sectionTitle, { color: colors.foreground }]}>
@@ -130,7 +130,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingTop: 24,
     paddingBottom: 36,
-    gap: 14
+    gap: 14,
   },
   backButton: {
     minHeight: 44,
@@ -141,14 +141,14 @@ const styles = StyleSheet.create({
     gap: 8,
     borderWidth: 1,
     borderRadius: 14,
-    paddingHorizontal: 12
+    paddingHorizontal: 12,
   },
   backText: { fontSize: 14, fontWeight: "700" },
   title: {
     fontSize: 24,
     lineHeight: 34,
     fontWeight: "900",
-    textAlign: "right"
+    textAlign: "right",
   },
   notice: { borderWidth: 1, borderRadius: 16, padding: 16, gap: 8 },
   noticeTitle: { fontSize: 16, fontWeight: "800", textAlign: "right" },
@@ -161,6 +161,6 @@ const styles = StyleSheet.create({
     fontSize: 15,
     lineHeight: 24,
     fontWeight: "700",
-    textAlign: "right"
-  }
+    textAlign: "right",
+  },
 });

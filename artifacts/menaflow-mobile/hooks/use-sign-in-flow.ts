@@ -9,7 +9,7 @@ import { resolveNativeSsoOutcome } from "@/lib/oauth-flow";
 import { canResendAt } from "@/lib/resend-cooldown";
 import {
   requiresSecondFactor as statusNeedsSecondFactor,
-  signInOutcome
+  signInOutcome,
 } from "@/lib/sign-in-outcome";
 
 export type SecondFactorStrategy =
@@ -31,7 +31,7 @@ function isUnknownIdentifier(error: unknown): boolean {
         typeof item === "object" &&
         item !== null &&
         "code" in item &&
-        item.code === "form_identifier_not_found"
+        item.code === "form_identifier_not_found",
     )
   );
 }
@@ -45,7 +45,7 @@ export function useSignInFlow() {
   const [showPassword, setShowPassword] = useState(false);
   const [verificationCode, setVerificationCode] = useState("");
   const [secondFactor, setSecondFactor] = useState<SecondFactorStrategy | null>(
-    null
+    null,
   );
   const [resetStep, setResetStep] = useState<ResetStep>(null);
   const [newPassword, setNewPassword] = useState("");
@@ -76,15 +76,15 @@ export function useSignInFlow() {
       // auth screens were missed.
       borderColor:
         focusedField === field ? colors.primary : colors.controlBorder,
-      backgroundColor: colors.inputSurface
+      backgroundColor: colors.inputSurface,
     },
-    focusedField === field && authStyles.inputFocused
+    focusedField === field && authStyles.inputFocused,
   ];
   const inputFocusProps = (field: string) => ({
     onFocus: () => setFocusedField(field),
     onBlur: () =>
       setFocusedField((current) => (current === field ? null : current)),
-    selectionColor: colors.primary
+    selectionColor: colors.primary,
   });
   const requiresSecondFactor = statusNeedsSecondFactor(signIn.status);
   const availableFactors = signIn.supportedSecondFactors.filter(
@@ -92,7 +92,7 @@ export function useSignInFlow() {
       factor.strategy === "totp" ||
       factor.strategy === "backup_code" ||
       factor.strategy === "email_code" ||
-      factor.strategy === "phone_code"
+      factor.strategy === "phone_code",
   );
 
   /**
@@ -103,14 +103,14 @@ export function useSignInFlow() {
   const finalizeSignIn = async (): Promise<boolean> => {
     try {
       const { error } = await signIn.finalize({
-        navigate: () => router.replace("/")
+        navigate: () => router.replace("/"),
       });
       if (error) {
         setErrorMessage(
           getAuthErrorMessage(
             error,
-            "تم التحقق من بياناتك لكن تعذر فتح الجلسة. حاول تسجيل الدخول مرة أخرى."
-          )
+            "تم التحقق من بياناتك لكن تعذر فتح الجلسة. حاول تسجيل الدخول مرة أخرى.",
+          ),
         );
         return false;
       }
@@ -119,8 +119,8 @@ export function useSignInFlow() {
       setErrorMessage(
         getAuthErrorMessage(
           error,
-          "تم التحقق من بياناتك لكن تعذر فتح الجلسة. تحقق من اتصالك وحاول مجدداً."
-        )
+          "تم التحقق من بياناتك لكن تعذر فتح الجلسة. تحقق من اتصالك وحاول مجدداً.",
+        ),
       );
       return false;
     }
@@ -131,14 +131,14 @@ export function useSignInFlow() {
     try {
       const { error } = await signIn.password({
         emailAddress: emailAddress.trim(),
-        password
+        password,
       });
       if (error) {
         setErrorMessage(
           getAuthErrorMessage(
             error,
-            "تعذر تسجيل الدخول. تحقق من البريد الإلكتروني وكلمة المرور."
-          )
+            "تعذر تسجيل الدخول. تحقق من البريد الإلكتروني وكلمة المرور.",
+          ),
         );
         return;
       }
@@ -169,7 +169,7 @@ export function useSignInFlow() {
       }
     } catch (error) {
       setErrorMessage(
-        getAuthErrorMessage(error, "تعذر تسجيل الدخول الآن. حاول مرة أخرى.")
+        getAuthErrorMessage(error, "تعذر تسجيل الدخول الآن. حاول مرة أخرى."),
       );
     }
   };
@@ -192,16 +192,16 @@ export function useSignInFlow() {
         setErrorMessage(
           getAuthErrorMessage(
             result.error,
-            "تعذر إرسال رمز التحقق. حاول مرة أخرى."
-          )
+            "تعذر إرسال رمز التحقق. حاول مرة أخرى.",
+          ),
         );
       }
     } catch (error) {
       setErrorMessage(
         getAuthErrorMessage(
           error,
-          "تعذر إرسال رمز التحقق. تحقق من اتصالك وحاول مجدداً."
-        )
+          "تعذر إرسال رمز التحقق. تحقق من اتصالك وحاول مجدداً.",
+        ),
       );
     }
   };
@@ -220,8 +220,8 @@ export function useSignInFlow() {
         setErrorMessage(
           getAuthErrorMessage(
             result.error,
-            "تعذر إرسال رمز جديد. حاول مرة أخرى."
-          )
+            "تعذر إرسال رمز جديد. حاول مرة أخرى.",
+          ),
         );
       } else {
         setSuccessMessage("تم إرسال رمز تحقق جديد.");
@@ -230,8 +230,8 @@ export function useSignInFlow() {
       setErrorMessage(
         getAuthErrorMessage(
           error,
-          "تعذر إرسال رمز جديد الآن. تحقق من اتصالك وحاول مجدداً."
-        )
+          "تعذر إرسال رمز جديد الآن. تحقق من اتصالك وحاول مجدداً.",
+        ),
       );
     }
   };
@@ -246,8 +246,8 @@ export function useSignInFlow() {
         setErrorMessage(
           getAuthErrorMessage(
             result.error,
-            "تعذر بدء محاولة تسجيل دخول جديدة. حاول مرة أخرى."
-          )
+            "تعذر بدء محاولة تسجيل دخول جديدة. حاول مرة أخرى.",
+          ),
         );
         return;
       }
@@ -258,8 +258,8 @@ export function useSignInFlow() {
       setErrorMessage(
         getAuthErrorMessage(
           error,
-          "تعذر بدء محاولة تسجيل دخول جديدة. تحقق من اتصالك وحاول مجدداً."
-        )
+          "تعذر بدء محاولة تسجيل دخول جديدة. تحقق من اتصالك وحاول مجدداً.",
+        ),
       );
     }
   };
@@ -284,8 +284,8 @@ export function useSignInFlow() {
         setErrorMessage(
           getAuthErrorMessage(
             result.error,
-            "رمز التحقق غير صحيح أو انتهت صلاحيته. تحقق منه أو اطلب رمزاً جديداً."
-          )
+            "رمز التحقق غير صحيح أو انتهت صلاحيته. تحقق منه أو اطلب رمزاً جديداً.",
+          ),
         );
         return;
       }
@@ -296,7 +296,7 @@ export function useSignInFlow() {
       setErrorMessage("لم يكتمل التحقق. تأكد من الرمز ثم حاول مرة أخرى.");
     } catch (error) {
       setErrorMessage(
-        getAuthErrorMessage(error, "تعذر التحقق من الرمز الآن. حاول مرة أخرى.")
+        getAuthErrorMessage(error, "تعذر التحقق من الرمز الآن. حاول مرة أخرى."),
       );
     }
   };
@@ -312,7 +312,7 @@ export function useSignInFlow() {
   const startPasswordReset = async () => {
     if (!emailAddress.trim()) {
       setErrorMessage(
-        "أدخل بريدك الإلكتروني أولاً لإرسال رمز إعادة تعيين كلمة المرور."
+        "أدخل بريدك الإلكتروني أولاً لإرسال رمز إعادة تعيين كلمة المرور.",
       );
       return;
     }
@@ -331,8 +331,8 @@ export function useSignInFlow() {
         setErrorMessage(
           getAuthErrorMessage(
             created.error,
-            "تعذر بدء استعادة كلمة المرور. تحقق من البريد الإلكتروني."
-          )
+            "تعذر بدء استعادة كلمة المرور. تحقق من البريد الإلكتروني.",
+          ),
         );
         return;
       }
@@ -348,8 +348,8 @@ export function useSignInFlow() {
         setErrorMessage(
           getAuthErrorMessage(
             sent.error,
-            "تعذر إرسال رمز الاستعادة. حاول مرة أخرى."
-          )
+            "تعذر إرسال رمز الاستعادة. حاول مرة أخرى.",
+          ),
         );
         return;
       }
@@ -367,8 +367,8 @@ export function useSignInFlow() {
         setErrorMessage(
           getAuthErrorMessage(
             error,
-            "تعذر إرسال رمز الاستعادة الآن. تحقق من اتصالك وحاول مجدداً."
-          )
+            "تعذر إرسال رمز الاستعادة الآن. تحقق من اتصالك وحاول مجدداً.",
+          ),
         );
       }
     }
@@ -388,8 +388,8 @@ export function useSignInFlow() {
           setErrorMessage(
             getAuthErrorMessage(
               result.error,
-              "تعذر إرسال رمز استعادة جديد. حاول مرة أخرى."
-            )
+              "تعذر إرسال رمز استعادة جديد. حاول مرة أخرى.",
+            ),
           );
         }
       } else {
@@ -404,8 +404,8 @@ export function useSignInFlow() {
         setErrorMessage(
           getAuthErrorMessage(
             error,
-            "تعذر إرسال رمز الاستعادة الآن. تحقق من اتصالك وحاول مجدداً."
-          )
+            "تعذر إرسال رمز الاستعادة الآن. تحقق من اتصالك وحاول مجدداً.",
+          ),
         );
       }
     }
@@ -416,11 +416,11 @@ export function useSignInFlow() {
     setSuccessMessage("");
     try {
       const result = await signIn.resetPasswordEmailCode.verifyCode({
-        code: verificationCode.trim()
+        code: verificationCode.trim(),
       });
       if (result.error) {
         setErrorMessage(
-          "تعذر تأكيد الرمز. تحقق منه أو اطلب رمزاً جديداً ثم حاول مرة أخرى."
+          "تعذر تأكيد الرمز. تحقق منه أو اطلب رمزاً جديداً ثم حاول مرة أخرى.",
         );
         return;
       }
@@ -429,12 +429,12 @@ export function useSignInFlow() {
         setResetStep("new-password");
       } else {
         setErrorMessage(
-          "تعذر التحقق من الرمز. اطلب رمزاً جديداً وحاول مرة أخرى."
+          "تعذر التحقق من الرمز. اطلب رمزاً جديداً وحاول مرة أخرى.",
         );
       }
     } catch {
       setErrorMessage(
-        "تعذر تأكيد الرمز. تحقق منه أو اطلب رمزاً جديداً ثم حاول مرة أخرى."
+        "تعذر تأكيد الرمز. تحقق منه أو اطلب رمزاً جديداً ثم حاول مرة أخرى.",
       );
     }
   };
@@ -444,7 +444,7 @@ export function useSignInFlow() {
     setSuccessMessage("");
     try {
       const result = await signIn.resetPasswordEmailCode.submitPassword({
-        password: newPassword
+        password: newPassword,
       });
       if (result.error) {
         setErrorMessage(
@@ -452,8 +452,8 @@ export function useSignInFlow() {
             ? "تعذر إكمال استعادة كلمة المرور. راجع البيانات وحاول مرة أخرى."
             : getAuthErrorMessage(
                 result.error,
-                "تعذر إكمال استعادة كلمة المرور. راجع البيانات وحاول مرة أخرى."
-              )
+                "تعذر إكمال استعادة كلمة المرور. راجع البيانات وحاول مرة أخرى.",
+              ),
         );
         return;
       }
@@ -461,7 +461,7 @@ export function useSignInFlow() {
         await finalizeSignIn();
       } else {
         setErrorMessage(
-          "تم تحديث كلمة المرور، لكن تعذر إكمال تسجيل الدخول. ارجع وسجّل الدخول مجدداً."
+          "تم تحديث كلمة المرور، لكن تعذر إكمال تسجيل الدخول. ارجع وسجّل الدخول مجدداً.",
         );
       }
     } catch (error) {
@@ -470,14 +470,14 @@ export function useSignInFlow() {
           ? "تعذر إكمال استعادة كلمة المرور. راجع البيانات وحاول مرة أخرى."
           : getAuthErrorMessage(
               error,
-              "تعذر إكمال استعادة كلمة المرور. راجع البيانات وحاول مرة أخرى."
-            )
+              "تعذر إكمال استعادة كلمة المرور. راجع البيانات وحاول مرة أخرى.",
+            ),
       );
     }
   };
 
   const signInWithProvider = async (
-    strategy: "oauth_google" | "oauth_facebook"
+    strategy: "oauth_google" | "oauth_facebook",
   ) => {
     setErrorMessage("");
     setSuccessMessage("");
@@ -490,14 +490,14 @@ export function useSignInFlow() {
         const { error } = await signIn.sso({
           strategy,
           redirectUrl: `${origin}/`,
-          redirectCallbackUrl: `${origin}/sso-callback`
+          redirectCallbackUrl: `${origin}/sso-callback`,
         });
         if (error) {
           setErrorMessage(
             getAuthErrorMessage(
               error,
-              "تعذر تسجيل الدخول عبر مزود الخدمة. تحقق من اتصالك وحاول مرة أخرى."
-            )
+              "تعذر تسجيل الدخول عبر مزود الخدمة. تحقق من اتصالك وحاول مرة أخرى.",
+            ),
           );
           setSocialLoading(null);
           return;
@@ -510,8 +510,8 @@ export function useSignInFlow() {
         setErrorMessage(
           getAuthErrorMessage(
             error,
-            "تعذر تسجيل الدخول عبر مزود الخدمة. تحقق من اتصالك وحاول مرة أخرى."
-          )
+            "تعذر تسجيل الدخول عبر مزود الخدمة. تحقق من اتصالك وحاول مرة أخرى.",
+          ),
         );
         setSocialLoading(null);
       }
@@ -522,11 +522,11 @@ export function useSignInFlow() {
       const ssoResult = await startSSOFlow({ strategy });
       const outcome = await resolveNativeSsoOutcome(ssoResult, {
         navigateToApp: () => router.replace("/"),
-        navigateToSignUp: () => router.replace("/(auth)/sign-up")
+        navigateToSignUp: () => router.replace("/(auth)/sign-up"),
       });
       if (outcome.kind === "not_ready") {
         setErrorMessage(
-          "خدمة تسجيل الدخول لم تجهز بعد. انتظر لحظة ثم حاول مجدداً."
+          "خدمة تسجيل الدخول لم تجهز بعد. انتظر لحظة ثم حاول مجدداً.",
         );
       } else if (outcome.kind === "needs_second_factor") {
         setVerificationCode("");
@@ -535,15 +535,15 @@ export function useSignInFlow() {
         setResetStep("new-password");
       } else if (outcome.kind === "incomplete") {
         setErrorMessage(
-          "تعذر إكمال تسجيل الدخول عبر مزود الخدمة. حاول مرة أخرى."
+          "تعذر إكمال تسجيل الدخول عبر مزود الخدمة. حاول مرة أخرى.",
         );
       }
     } catch (error) {
       setErrorMessage(
         getAuthErrorMessage(
           error,
-          "تعذر تسجيل الدخول عبر مزود الخدمة. تحقق من اتصالك وحاول مرة أخرى."
-        )
+          "تعذر تسجيل الدخول عبر مزود الخدمة. تحقق من اتصالك وحاول مرة أخرى.",
+        ),
       );
     } finally {
       setSocialLoading(null);
@@ -620,6 +620,6 @@ export function useSignInFlow() {
     signInWithProvider,
     secondFactorLabel,
     title,
-    subtitle
+    subtitle,
   };
 }

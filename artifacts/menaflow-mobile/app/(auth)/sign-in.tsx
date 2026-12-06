@@ -6,25 +6,25 @@ import { Pressable, StyleSheet, View } from "react-native";
 import { Check, LockKeyhole, Mail, ArrowLeft } from "lucide-react-native";
 import {
   CairoText as Text,
-  CairoTextInput as TextInput
+  CairoTextInput as TextInput,
 } from "@/components/CairoTypography";
 import { AuthFrame, authStyles } from "@/components/AuthFrame";
 import { GoogleLogo } from "@/components/GoogleLogo";
 import { SocialPlatformIcon } from "@/components/SocialPlatformIcon";
 import {
   PasswordResetForm,
-  SecondFactorForm
+  SecondFactorForm,
 } from "@/components/SignInAdditionalForms";
 import { AuthAlert } from "@/components/AuthAlert";
 import { useAuthTheme } from "@/hooks/useAuthTheme";
 import { useSignInFlow } from "@/hooks/use-sign-in-flow";
 import {
   type ClerkEnvironmentLike,
-  resolveSignUpRequirements
+  resolveSignUpRequirements,
 } from "@/lib/sign-up-requirements";
 import {
   readRememberedEmail,
-  syncRememberedEmail
+  syncRememberedEmail,
 } from "@/lib/remembered-email";
 
 export default function SignInScreen() {
@@ -45,7 +45,7 @@ export default function SignInScreen() {
   const requirements = resolveSignUpRequirements(
     (clerk as unknown as { environment?: ClerkEnvironmentLike | null })
       .environment,
-    signUp
+    signUp,
   );
   const {
     signIn,
@@ -89,7 +89,7 @@ export default function SignInScreen() {
     signInWithProvider,
     secondFactorLabel,
     title,
-    subtitle
+    subtitle,
   } = useSignInFlow();
 
   const [remember, setRemember] = React.useState(true);
@@ -99,7 +99,7 @@ export default function SignInScreen() {
     void readRememberedEmail().then((stored) => {
       if (!active || !stored) return;
       setEmailAddress((current) =>
-        current.trim().length > 0 ? current : stored
+        current.trim().length > 0 ? current : stored,
       );
     });
     return () => {
@@ -192,7 +192,7 @@ export default function SignInScreen() {
                   authStyles.input,
                   authStyles.ltrInput,
                   !emailAddress && { textAlign: "right" },
-                  { color: theme.foreground }
+                  { color: theme.foreground },
                 ]}
                 accessibilityLabel="البريد الإلكتروني"
                 {...inputFocusProps("email")}
@@ -216,7 +216,7 @@ export default function SignInScreen() {
                   authStyles.input,
                   authStyles.ltrInput,
                   !password && { textAlign: "right" },
-                  { color: theme.foreground }
+                  { color: theme.foreground },
                 ]}
                 ref={passwordInputRef}
                 accessibilityLabel="كلمة المرور"
@@ -249,8 +249,8 @@ export default function SignInScreen() {
                         : theme.controlBorder,
                       backgroundColor: remember
                         ? theme.primary
-                        : theme.inputSurface
-                    }
+                        : theme.inputSurface,
+                    },
                   ]}
                 >
                   {remember ? (
@@ -300,8 +300,8 @@ export default function SignInScreen() {
                     {
                       backgroundColor: submitDisabled
                         ? theme.disabled
-                        : theme.primary
-                    }
+                        : theme.primary,
+                    },
                   ]}
                 >
                   <Text style={[authStyles.buttonText, { color: submitFg }]}>
@@ -334,7 +334,7 @@ export default function SignInScreen() {
                 testID="sign-in-facebook"
                 accessibilityState={{
                   disabled: busy,
-                  busy: socialLoading === "facebook"
+                  busy: socialLoading === "facebook",
                 }}
                 disabled={busy}
                 style={[
@@ -345,8 +345,8 @@ export default function SignInScreen() {
                     backgroundColor:
                       busy && socialLoading !== "facebook"
                         ? theme.disabled
-                        : theme.card
-                  }
+                        : theme.card,
+                  },
                 ]}
               >
                 <SocialPlatformIcon platform="facebook" size={19} />
@@ -357,8 +357,8 @@ export default function SignInScreen() {
                       color:
                         busy && socialLoading !== "facebook"
                           ? theme.disabledForeground
-                          : theme.foreground
-                    }
+                          : theme.foreground,
+                    },
                   ]}
                 >
                   {socialLoading === "facebook" ? "جارٍ المتابعة…" : "فيسبوك"}
@@ -371,7 +371,7 @@ export default function SignInScreen() {
                 testID="sign-in-google"
                 accessibilityState={{
                   disabled: busy,
-                  busy: socialLoading === "google"
+                  busy: socialLoading === "google",
                 }}
                 disabled={busy}
                 style={[
@@ -382,8 +382,8 @@ export default function SignInScreen() {
                     backgroundColor:
                       busy && socialLoading !== "google"
                         ? theme.disabled
-                        : theme.card
-                  }
+                        : theme.card,
+                  },
                 ]}
               >
                 <GoogleLogo size={19} />
@@ -394,8 +394,8 @@ export default function SignInScreen() {
                       color:
                         busy && socialLoading !== "google"
                           ? theme.disabledForeground
-                          : theme.foreground
-                    }
+                          : theme.foreground,
+                    },
                   ]}
                 >
                   {socialLoading === "google" ? "جارٍ المتابعة…" : "جوجل"}
@@ -416,7 +416,7 @@ export default function SignInScreen() {
             accessibilityRole="alert"
             style={[
               authStyles.hint,
-              { color: theme.primary, textAlign: "center" }
+              { color: theme.primary, textAlign: "center" },
             ]}
           >
             {successMessage}
@@ -467,18 +467,18 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
     marginTop: 2,
-    marginBottom: 2
+    marginBottom: 2,
   },
   rememberButton: {
     minHeight: 44,
     flexDirection: "row",
     alignItems: "center",
-    gap: 7
+    gap: 7,
   },
   inlineLinkButton: {
     minHeight: 44,
     justifyContent: "center",
-    paddingHorizontal: 4
+    paddingHorizontal: 4,
   },
   checkbox: {
     width: 19,
@@ -486,7 +486,7 @@ const styles = StyleSheet.create({
     borderRadius: 5,
     borderWidth: 1.5,
     alignItems: "center",
-    justifyContent: "center"
+    justifyContent: "center",
   },
   rememberLabel: { fontSize: 13.5, fontWeight: "600" },
   forgotLink: { fontSize: 13.5, fontWeight: "800" },
@@ -494,7 +494,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 10,
-    marginVertical: 3
+    marginVertical: 3,
   },
   dividerLine: { flex: 1, height: 1 },
   dividerText: { fontSize: 12.5 },
@@ -503,5 +503,5 @@ const styles = StyleSheet.create({
   // inside the RTL row — exactly like the reference artwork.
   socialButton: { flex: 1, flexDirection: "row-reverse" },
   footerHint: { fontSize: 13.5 },
-  footerLink: { fontSize: 13.5, fontWeight: "800" }
+  footerLink: { fontSize: 13.5, fontWeight: "800" },
 });

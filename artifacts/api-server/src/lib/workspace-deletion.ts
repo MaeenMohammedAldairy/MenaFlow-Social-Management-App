@@ -45,12 +45,12 @@ import {
   workspaceOnboarding,
   workspaceSubscriptionUsage,
   workspaceSubscriptions,
-  workspaces
+  workspaces,
 } from "@workspace/db";
 import {
   EvolutionApiError,
   clearConnectionStateCache,
-  evolutionRequest
+  evolutionRequest,
 } from "./whatsapp-evolution";
 import { deleteMediaObjectsByPrefixes } from "./whatsapp-media-storage";
 import { decryptMetaToken } from "./meta-token-crypto";
@@ -59,7 +59,7 @@ import {
   DELETION_GRACE_MS,
   DELETION_MAX_ATTEMPTS,
   deletionDueCutoff,
-  workspaceStoragePrefixes
+  workspaceStoragePrefixes,
 } from "./workspace-deletion-policy";
 import { logger } from "./logger";
 import { clerkClient } from "@clerk/express";
@@ -98,14 +98,14 @@ export {
   DELETION_MAX_ATTEMPTS,
   deletionDueCutoff,
   isDeletionRequestDue,
-  workspaceStoragePrefixes
+  workspaceStoragePrefixes,
 } from "./workspace-deletion-policy";
 
 async function unsubscribeMetaWebhooks(workspaceId: string): Promise<void> {
   const connections = await db
     .select({
       pageId: menaMetaConnections.pageId,
-      encryptedPageAccessToken: menaMetaConnections.encryptedPageAccessToken
+      encryptedPageAccessToken: menaMetaConnections.encryptedPageAccessToken,
     })
     .from(menaMetaConnections)
     .where(eq(menaMetaConnections.workspaceId, workspaceId));
@@ -114,17 +114,17 @@ async function unsubscribeMetaWebhooks(workspaceId: string): Promise<void> {
     try {
       const accessToken = decryptMetaToken(connection.encryptedPageAccessToken);
       const url = new URL(
-        `https://graph.facebook.com/${getMetaGraphVersion()}/${encodeURIComponent(connection.pageId)}/subscribed_apps`
+        `https://graph.facebook.com/${getMetaGraphVersion()}/${encodeURIComponent(connection.pageId)}/subscribed_apps`,
       );
       url.searchParams.set("access_token", accessToken);
       const response = await fetch(url, {
         method: "DELETE",
-        signal: AbortSignal.timeout(15_000)
+        signal: AbortSignal.timeout(15_000),
       });
       if (!response.ok) {
         logger.warn(
           { workspaceId, pageId: connection.pageId, status: response.status },
-          "Meta webhook unsubscribe failed during workspace deletion"
+          "Meta webhook unsubscribe failed during workspace deletion",
         );
       }
     } catch (error) {
@@ -133,7 +133,7 @@ async function unsubscribeMetaWebhooks(workspaceId: string): Promise<void> {
       // auto-unsubscribes pages whose webhook keeps failing.
       logger.warn(
         { err: error, workspaceId, pageId: connection.pageId },
-        "Meta webhook unsubscribe errored during workspace deletion"
+        "Meta webhook unsubscribe errored during workspace deletion",
       );
     }
   }
@@ -145,7 +145,7 @@ async function deleteEvolutionInstances(workspaceId: string): Promise<void> {
     .from(menaWhatsAppConnections)
     .where(eq(menaWhatsAppConnections.workspaceId, workspaceId));
   const instanceNames = [
-    ...new Set(connections.map((row) => row.instanceName))
+    ...new Set(connections.map((row) => row.instanceName)),
   ];
 
   for (const instanceName of instanceNames) {
@@ -155,20 +155,20 @@ async function deleteEvolutionInstances(workspaceId: string): Promise<void> {
       .where(
         and(
           eq(menaWhatsAppConnections.instanceName, instanceName),
-          ne(menaWhatsAppConnections.workspaceId, workspaceId)
-        )
+          ne(menaWhatsAppConnections.workspaceId, workspaceId),
+        ),
       );
     if ((sharedElsewhere?.total ?? 0) > 0) {
       logger.info(
         { workspaceId, instanceName },
-        "Evolution instance shared with another workspace; not deleting it"
+        "Evolution instance shared with another workspace; not deleting it",
       );
       continue;
     }
     try {
       await evolutionRequest(
         `instance/delete/${encodeURIComponent(instanceName)}`,
-        { method: "DELETE" }
+        { method: "DELETE" },
       );
     } catch (error) {
       if (error instanceof EvolutionApiError && error.statusCode === 404) {
@@ -181,7 +181,7 @@ async function deleteEvolutionInstances(workspaceId: string): Promise<void> {
       ) {
         logger.info(
           { workspaceId },
-          "Evolution API not configured; skipping instance deletion"
+          "Evolution API not configured; skipping instance deletion",
         );
         return;
       }
@@ -195,7 +195,7 @@ async function deleteEvolutionInstances(workspaceId: string): Promise<void> {
 async function deleteWorkspaceRows(
   requestId: string,
   workspaceId: string,
-  now: Date
+  now: Date,
 ): Promise<string[]> {
   return db.transaction(async (transaction) => {
     // Read first: `workspaceMembers` is one of the tables deleted below, and
@@ -264,7 +264,7 @@ async function deleteWorkspaceRows(
       menaMetaConnections,
       workspaceOnboarding,
       workspaceMembers,
-      workspaceDeletionRequests
+      workspaceDeletionRequests,
     ] as const) {
       await transaction.delete(table).where(eq(table.workspaceId, workspaceId));
     }
@@ -278,7 +278,7 @@ async function deleteWorkspaceRows(
     // the erasure the merchant was promised.
     await transaction.execute(
       sql`DELETE FROM public.mena_whatsapp_group_identity_migration_issues
-          WHERE workspace_id = ${workspaceId}`
+          WHERE workspace_id = ${workspaceId}`,
     );
 
     await transaction.delete(workspaces).where(eq(workspaces.id, workspaceId));
@@ -313,7 +313,7 @@ async function deleteWorkspaceRows(
  */
 async function deleteClerkAccounts(
   members: string[],
-  workspaceId: string
+  workspaceId: string,
 ): Promise<void> {
   const unique = [...new Set(members.filter((id) => id.trim()))];
   for (const userId of unique) {
@@ -327,7 +327,7 @@ async function deleteClerkAccounts(
       if ((memberships?.total ?? 0) > 0) {
         logger.info(
           { workspaceId, userId },
-          "Clerk account belongs to another workspace; not deleting it"
+          "Clerk account belongs to another workspace; not deleting it",
         );
         continue;
       }
@@ -340,7 +340,7 @@ async function deleteClerkAccounts(
       }
       logger.warn(
         { err: error, workspaceId },
-        "Clerk account deletion failed; workspace data is already erased"
+        "Clerk account deletion failed; workspace data is already erased",
       );
     }
   }
@@ -349,7 +349,7 @@ async function deleteClerkAccounts(
 async function teardownWorkspace(
   requestId: string,
   workspaceId: string,
-  now: Date
+  now: Date,
 ): Promise<void> {
   await unsubscribeMetaWebhooks(workspaceId);
   await deleteEvolutionInstances(workspaceId);
@@ -367,15 +367,15 @@ export async function processWorkspaceDeletionQueue(): Promise<{
     .select({
       id: workspaceDeletionRequests.id,
       workspaceId: workspaceDeletionRequests.workspaceId,
-      attempts: workspaceDeletionRequests.attempts
+      attempts: workspaceDeletionRequests.attempts,
     })
     .from(workspaceDeletionRequests)
     .where(
       and(
         eq(workspaceDeletionRequests.status, "pending"),
         lt(workspaceDeletionRequests.requestedAt, deletionDueCutoff(now)),
-        lt(workspaceDeletionRequests.attempts, DELETION_MAX_ATTEMPTS)
-      )
+        lt(workspaceDeletionRequests.attempts, DELETION_MAX_ATTEMPTS),
+      ),
     )
     .orderBy(asc(workspaceDeletionRequests.requestedAt))
     .limit(BATCH_LIMIT);
@@ -387,7 +387,7 @@ export async function processWorkspaceDeletionQueue(): Promise<{
       processed += 1;
       logger.info(
         { workspaceId: request.workspaceId },
-        "Workspace deletion completed after grace period"
+        "Workspace deletion completed after grace period",
       );
     } catch (error) {
       const attempts = request.attempts + 1;
@@ -399,12 +399,12 @@ export async function processWorkspaceDeletionQueue(): Promise<{
         .set({
           attempts,
           lastError: message.slice(0, 500),
-          ...(exhausted ? { status: "failed" as const } : {})
+          ...(exhausted ? { status: "failed" as const } : {}),
         })
         .where(eq(workspaceDeletionRequests.id, request.id));
       logger.error(
         { err: error, workspaceId: request.workspaceId, attempts, exhausted },
-        "Workspace deletion attempt failed"
+        "Workspace deletion attempt failed",
       );
     }
   }

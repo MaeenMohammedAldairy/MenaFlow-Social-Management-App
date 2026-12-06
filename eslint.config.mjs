@@ -79,7 +79,7 @@ const CORE_CORRECTNESS_RULES = {
   "no-with": "error",
   "require-yield": "error",
   "use-isnan": "error",
-  "valid-typeof": ["error", { requireStringLiterals: true }]
+  "valid-typeof": ["error", { requireStringLiterals: true }],
 };
 
 const TS_CORRECTNESS_RULES = {
@@ -100,12 +100,12 @@ const TS_CORRECTNESS_RULES = {
   "@typescript-eslint/no-unsafe-declaration-merging": "error",
   "@typescript-eslint/no-unsafe-function-type": "error",
   "@typescript-eslint/no-wrapper-object-types": "error",
-  "@typescript-eslint/prefer-namespace-keyword": "error"
+  "@typescript-eslint/prefer-namespace-keyword": "error",
 };
 
 const AI_PROVIDER_ALLOWED = [
   "artifacts/api-server/src/lib/ai-provider.ts",
-  "artifacts/api-server/src/lib/metered-ai-provider.ts"
+  "artifacts/api-server/src/lib/metered-ai-provider.ts",
 ];
 
 const restrictedAiProviderMessage =
@@ -118,17 +118,17 @@ const noDirectAiProvider = {
     "./ai-provider.ts",
     "./ai-provider",
     "../lib/ai-provider.ts",
-    "../lib/ai-provider"
+    "../lib/ai-provider",
   ].map((name) => ({
     name,
     message: restrictedAiProviderMessage,
-    allowTypeImports: true
-  }))
+    allowTypeImports: true,
+  })),
 };
 
 const FRONTEND_FILES = [
   "artifacts/menaflow-mobile/**/*.{ts,tsx}",
-  "artifacts/owner-console/**/*.{ts,tsx}"
+  "artifacts/owner-console/**/*.{ts,tsx}",
 ];
 
 const SCRIPT_FILES = [
@@ -136,7 +136,7 @@ const SCRIPT_FILES = [
   "artifacts/api-server/scripts/**/*.{js,mjs,cjs}",
   "artifacts/menaflow-mobile/scripts/**/*.{js,mjs,cjs}",
   "artifacts/menaflow-mobile/server/**/*.{js,mjs,cjs}",
-  "artifacts/api-server/build.mjs"
+  "artifacts/api-server/build.mjs",
 ];
 
 export default tseslint.config(
@@ -148,8 +148,8 @@ export default tseslint.config(
       "**/.expo/**",
       "**/coverage/**",
       "lib/api-zod/src/generated/**",
-      "lib/api-client-react/src/generated/**"
-    ]
+      "lib/api-client-react/src/generated/**",
+    ],
   },
 
   // Supplies the TypeScript parser for .ts/.tsx files. `configs.base` is a
@@ -159,17 +159,17 @@ export default tseslint.config(
   {
     files: ["**/*.{js,mjs,cjs,ts,tsx}"],
     languageOptions: {
-      globals: { ...globals.node }
+      globals: { ...globals.node },
     },
-    rules: CORE_CORRECTNESS_RULES
+    rules: CORE_CORRECTNESS_RULES,
   },
 
   {
     files: ["**/*.ts", "**/*.tsx"],
     plugins: {
-      "@typescript-eslint": tseslint.plugin
+      "@typescript-eslint": tseslint.plugin,
     },
-    rules: TS_CORRECTNESS_RULES
+    rules: TS_CORRECTNESS_RULES,
   },
 
   {
@@ -179,16 +179,16 @@ export default tseslint.config(
     ignores: FRONTEND_FILES,
     rules: {
       "no-console": "error",
-      "no-restricted-imports": ["error", noDirectAiProvider]
-    }
+      "no-restricted-imports": ["error", noDirectAiProvider],
+    },
   },
 
   {
     // The provider and its metering wrapper must reference each other.
     files: AI_PROVIDER_ALLOWED,
     rules: {
-      "no-restricted-imports": "off"
-    }
+      "no-restricted-imports": "off",
+    },
   },
 
   {
@@ -199,11 +199,11 @@ export default tseslint.config(
     languageOptions: {
       globals: {
         ...globals.browser,
-        __DEV__: "readonly"
-      }
+        __DEV__: "readonly",
+      },
     },
     plugins: {
-      "react-hooks": reactHooks
+      "react-hooks": reactHooks,
     },
     rules: {
       "no-console": "off",
@@ -213,31 +213,30 @@ export default tseslint.config(
       // (~2.5k) are already oversized; new features must extract components or
       // hooks rather than grow a screen past this ceiling.
       //
-      // The ceiling moved from 3800 to 4200 when the repository was first
-      // formatted with Prettier: wrapping at 80 columns added lines to the file
-      // without adding any code. The ratchet's purpose is to stop *growth*, so
-      // it is re-baselined once to the formatted file rather than relaxed to a
-      // round number that would leave room to add features.
+      // The ceiling moved from 3800 to 4200 when this file was first run through
+      // Prettier: wrapping at 80 columns added lines without adding code. The
+      // ratchet exists to stop *growth*, so it is re-baselined once to the
+      // formatted file rather than relaxed to a round number with room to spare.
       "max-lines": [
         "error",
-        { max: 4200, skipBlankLines: true, skipComments: true }
-      ]
-    }
+        { max: 4200, skipBlankLines: true, skipComments: true },
+      ],
+    },
   },
 
   {
     // jsdom-backed component/hook tests install browser globals on globalThis.
     files: ["artifacts/owner-console/**/*.test.mjs"],
     languageOptions: {
-      globals: { ...globals.node, ...globals.browser }
-    }
+      globals: { ...globals.node, ...globals.browser },
+    },
   },
 
   {
     // Operational CLIs and dev servers print to stdout on purpose.
     files: SCRIPT_FILES,
     rules: {
-      "no-console": "off"
-    }
-  }
+      "no-console": "off",
+    },
+  },
 );

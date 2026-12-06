@@ -1,13 +1,13 @@
 import { and, eq } from "drizzle-orm";
 import {
   GetOnboardingStatusResponse,
-  hasEligibleSocialConnection
+  hasEligibleSocialConnection,
 } from "@workspace/api-zod";
 import {
   db,
   menaMetaConnections,
   menaWhatsAppConnections,
-  workspaceOnboarding
+  workspaceOnboarding,
 } from "@workspace/db";
 // Explicit `.ts`: Node's type-stripping loader does not resolve
 // extensionless ESM imports, and this module is imported by
@@ -15,7 +15,7 @@ import {
 import { metaAuthorizationStatus } from "./meta-oauth.ts";
 import {
   type OnboardingAction,
-  transitionOnboardingProgress
+  transitionOnboardingProgress,
 } from "./onboarding-progress.ts";
 
 /**
@@ -32,7 +32,7 @@ import {
  * status is `connected`, which is the same signal the rest of the app reads.
  */
 export async function socialAccountsCompletedForWorkspace(
-  workspaceId: string
+  workspaceId: string,
 ): Promise<boolean> {
   const [meta] = await db
     .select({
@@ -40,7 +40,7 @@ export async function socialAccountsCompletedForWorkspace(
       accessTokenExpiresAt: menaMetaConnections.accessTokenExpiresAt,
       grantedPermissions: menaMetaConnections.grantedPermissions,
       instagramUserId: menaMetaConnections.instagramUserId,
-      instagramUsername: menaMetaConnections.instagramUsername
+      instagramUsername: menaMetaConnections.instagramUsername,
     })
     .from(menaMetaConnections)
     .where(eq(menaMetaConnections.workspaceId, workspaceId))
@@ -57,18 +57,20 @@ export async function socialAccountsCompletedForWorkspace(
     facebook: meta
       ? {
           authorizationStatus: metaAuthorizationStatus(meta, "facebook", now)
-            .authorizationStatus
+            .authorizationStatus,
         }
       : null,
     instagram:
       meta?.instagramUserId && meta.instagramUsername
         ? {
             authorizationStatus: metaAuthorizationStatus(meta, "instagram", now)
-              .authorizationStatus
+              .authorizationStatus,
           }
         : null,
     whatsapp:
-      whatsapp?.status === "connected" ? { connectionState: "connected" } : null
+      whatsapp?.status === "connected"
+        ? { connectionState: "connected" }
+        : null,
   });
 }
 
@@ -88,7 +90,7 @@ export async function socialAccountsCompletedForWorkspace(
 export const MISSING_ONBOARDING_STATUS = {
   started: false,
   currentStep: 0,
-  completed: false
+  completed: false,
 } as const;
 
 /**
@@ -113,14 +115,14 @@ export async function applyOnboardingAction(input: {
     const [current] = await transaction
       .select({
         step: workspaceOnboarding.currentStep,
-        completed: workspaceOnboarding.completed
+        completed: workspaceOnboarding.completed,
       })
       .from(workspaceOnboarding)
       .where(
         and(
           eq(workspaceOnboarding.workspaceId, workspaceId),
-          eq(workspaceOnboarding.userId, userId)
-        )
+          eq(workspaceOnboarding.userId, userId),
+        ),
       )
       .for("update")
       .limit(1);
@@ -135,7 +137,7 @@ export async function applyOnboardingAction(input: {
       return {
         step: MISSING_ONBOARDING_STATUS.currentStep,
         completed: MISSING_ONBOARDING_STATUS.completed,
-        changed: false
+        changed: false,
       };
     }
 
@@ -149,17 +151,17 @@ export async function applyOnboardingAction(input: {
       .set({
         currentStep: next.step,
         completed: next.completed,
-        updatedAt: new Date()
+        updatedAt: new Date(),
       })
       .where(
         and(
           eq(workspaceOnboarding.workspaceId, workspaceId),
-          eq(workspaceOnboarding.userId, userId)
-        )
+          eq(workspaceOnboarding.userId, userId),
+        ),
       )
       .returning({
         step: workspaceOnboarding.currentStep,
-        completed: workspaceOnboarding.completed
+        completed: workspaceOnboarding.completed,
       });
 
     return updated ? { ...updated, changed: true } : null;
@@ -168,19 +170,19 @@ export async function applyOnboardingAction(input: {
 
 export async function getWorkspaceOnboardingStatus(
   workspaceId: string,
-  userId: string
+  userId: string,
 ) {
   const [progress] = await db
     .select({
       step: workspaceOnboarding.currentStep,
-      completed: workspaceOnboarding.completed
+      completed: workspaceOnboarding.completed,
     })
     .from(workspaceOnboarding)
     .where(
       and(
         eq(workspaceOnboarding.workspaceId, workspaceId),
-        eq(workspaceOnboarding.userId, userId)
-      )
+        eq(workspaceOnboarding.userId, userId),
+      ),
     )
     .limit(1);
   const socialAccountsCompleted =
@@ -190,6 +192,6 @@ export async function getWorkspaceOnboardingStatus(
     started: progress ? !progress.completed : MISSING_ONBOARDING_STATUS.started,
     currentStep: progress?.step ?? MISSING_ONBOARDING_STATUS.currentStep,
     completed: progress?.completed ?? MISSING_ONBOARDING_STATUS.completed,
-    socialAccountsCompleted
+    socialAccountsCompleted,
   });
 }

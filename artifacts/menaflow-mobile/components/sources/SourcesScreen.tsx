@@ -23,19 +23,19 @@ import {
   reconfigureWhatsAppWebhook,
   saveWhatsAppGroupSelections,
   triggerWhatsAppSyncNow,
-  updateWhatsAppSyncSettings
+  updateWhatsAppSyncSettings,
 } from "@workspace/api-client-react";
 import { hasEligibleSocialConnection } from "@workspace/api-zod";
 import { useWorkspace } from "@/context/WorkspaceContext";
 import { formatUserErrorMessage } from "@/lib/user-error-message";
 import {
   orphanCleanupSentence,
-  type OrphanCleanupSummary
+  type OrphanCleanupSummary,
 } from "@/lib/whatsapp-orphan-cleanup-copy";
 import {
   isSourceConnected,
   sourceDetail as sourceDetailFor,
-  sourceStatus as sourceStatusFor
+  sourceStatus as sourceStatusFor,
 } from "@/lib/sources-status";
 import { deviceCountry, parseWhatsAppPhoneNumber } from "@/lib/whatsapp-phone";
 import { POLL_AGGREGATE_MS } from "@/lib/poll-intervals";
@@ -44,7 +44,7 @@ import {
   isCancelledError,
   useMutation,
   useQuery,
-  useQueryClient
+  useQueryClient,
 } from "@tanstack/react-query";
 import * as WebBrowser from "expo-web-browser";
 import React, { useEffect, useMemo, useRef, useState } from "react";
@@ -52,7 +52,7 @@ import { useAuth } from "@clerk/expo";
 import {
   getCountries,
   getCountryCallingCode,
-  type CountryCode
+  type CountryCode,
 } from "libphonenumber-js";
 import {
   ActivityIndicator,
@@ -61,7 +61,7 @@ import {
   RefreshControl,
   StyleSheet,
   View,
-  useWindowDimensions
+  useWindowDimensions,
 } from "react-native";
 import { showAppNotice } from "@/components/AppFeedback";
 import { CairoText as Text } from "@/components/CairoTypography";
@@ -74,7 +74,7 @@ import {
   EmptyState,
   Page,
   Panel,
-  StatusPill
+  StatusPill,
 } from "@/components/Ui";
 import { useColors } from "@/hooks/useColors";
 import { markSetupCompleted } from "@/lib/setup-reminders";
@@ -83,22 +83,22 @@ import {
   router,
   useIsFocused,
   useLocalSearchParams,
-  type Href
+  type Href,
 } from "expo-router";
 import {
   META_OAUTH_RETURN_CONTEXT_KEY,
-  metaOAuthErrorMessage
+  metaOAuthErrorMessage,
 } from "@/constants/meta-oauth";
 import {
   groupWhatsAppMessages,
   mergeLoadedWhatsAppMessages,
-  sortDisplayedWhatsAppMessageGroupsByRecency
+  sortDisplayedWhatsAppMessageGroupsByRecency,
 } from "@/lib/source-message-groups";
 import {
   formatArabicGroupsCount,
   formatArabicGroupsGenitive,
   formatArabicMessagesCount,
-  formatArabicNumber
+  formatArabicNumber,
 } from "@/lib/formatting";
 import { analyzeWhatsAppProductMessages } from "@/lib/product-catalog-api";
 import { WhatsAppExtractionBatchError } from "@/lib/whatsapp-extraction-batches";
@@ -111,7 +111,7 @@ import {
   whatsappGroupMessagesCacheScope,
   whatsappGroupMessagesQueryFamilyKey,
   whatsappGroupMessagesQueryKey,
-  WHATSAPP_GROUP_MESSAGES_CACHE_STALE_MS
+  WHATSAPP_GROUP_MESSAGES_CACHE_STALE_MS,
 } from "@/lib/whatsapp-group-messages-cache";
 import {
   CountryPickerModal,
@@ -129,12 +129,12 @@ import {
   type SourceKey,
   type WhatsAppConnectionCheckResult,
   type WhatsAppSyncSettingKey,
-  type WorkspaceViewMode
+  type WorkspaceViewMode,
 } from "@/components/sources";
 import { isLocalAuthDisabled } from "@/constants/auth";
 import {
   useWhatsAppPairingPoll,
-  type WhatsAppPairingInput
+  type WhatsAppPairingInput,
 } from "@/hooks/use-whatsapp-pairing-poll";
 
 WebBrowser.maybeCompleteAuthSession();
@@ -182,7 +182,7 @@ type DisconnectDialogState = {
 
 export function SourcesScreen({
   initialView,
-  back
+  back,
 }: {
   initialView?: "publishing" | "onboarding";
   back?: { href: Href; label: string };
@@ -211,7 +211,7 @@ export function SourcesScreen({
 function AuthenticatedSourcesScreen({
   forcePublishing,
   includeWhatsApp,
-  back
+  back,
 }: {
   forcePublishing: boolean;
   includeWhatsApp: boolean;
@@ -232,7 +232,7 @@ function SourcesContent({
   userId,
   forcePublishing,
   includeWhatsApp,
-  back
+  back,
 }: {
   userId: string | null;
   forcePublishing: boolean;
@@ -246,11 +246,11 @@ function SourcesContent({
   const queryClient = useQueryClient();
   const connectionsQueryKey = [
     ...getGetSocialConnectionsQueryKey(),
-    userId ?? "local"
+    userId ?? "local",
   ] as const;
   const whatsappSyncStatusQueryKey = [
     "whatsappSyncStatus",
-    userId ?? "local"
+    userId ?? "local",
   ] as const;
   const { refreshPosts } = useStudioActions();
   const { activeWorkspaceId, scopeReady } = useWorkspace();
@@ -263,7 +263,7 @@ function SourcesContent({
     reviewGroupJid,
     reviewGroupFilter,
     reviewRequestId,
-    reviewMode
+    reviewMode,
   } = useLocalSearchParams<{
     connect?: string;
     reconnect?: string;
@@ -284,7 +284,7 @@ function SourcesContent({
   const [busySources, setBusySources] = useState<Record<SourceKey, boolean>>({
     facebook: false,
     instagram: false,
-    whatsapp: false
+    whatsapp: false,
   });
   const setSourceBusy = (source: SourceKey, isBusy: boolean) => {
     setBusySources((current) => ({ ...current, [source]: isBusy }));
@@ -295,7 +295,7 @@ function SourcesContent({
     autoSyncEnabled: false,
     syncMessagesEnabled: false,
     syncImagesEnabled: false,
-    syncVideosEnabled: false
+    syncVideosEnabled: false,
   });
   const [syncingWhatsApp, setSyncingWhatsApp] = useState(false);
   const [repairingWebhook, setRepairingWebhook] = useState(false);
@@ -319,7 +319,7 @@ function SourcesContent({
     useState<WhatsAppPairingInput | null>(null);
   const whatsappConnectInFlight = useRef(false);
   const [whatsappPhoneCountry, setWhatsappPhoneCountry] = useState<CountryCode>(
-    deviceCountry ?? "SA"
+    deviceCountry ?? "SA",
   );
   const [countryPickerOpen, setCountryPickerOpen] = useState(false);
   const [countrySearch, setCountrySearch] = useState("");
@@ -337,14 +337,14 @@ function SourcesContent({
     setInput: setWhatsappInput,
     setTimedOut: setWhatsappPairingTimedOut,
     setError: setWhatsappError,
-    setSetupInitialized: setWhatsappSetupInitialized
+    setSetupInitialized: setWhatsappSetupInitialized,
   });
   const [whatsappConnectionSheetOpen, setWhatsappConnectionSheetOpen] =
     useState(false);
   const [connectionCheckResult, setConnectionCheckResult] =
     useState<WhatsAppConnectionCheckResult | null>(null);
   const sheetHandoffTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
-    null
+    null,
   );
   const [groupsFetchEnabled, setGroupsFetchEnabled] = useState(true);
   const [whatsappSetupError, setWhatsappSetupError] = useState("");
@@ -391,7 +391,7 @@ function SourcesContent({
       typeof Intl.DisplayNames === "function"
         ? new Intl.DisplayNames(["ar"], { type: "region" })
         : null,
-    []
+    [],
   );
   const phoneCountries = useMemo(
     () =>
@@ -399,10 +399,10 @@ function SourcesContent({
         .map((country) => ({
           country,
           name: countryNames?.of(country) ?? country,
-          callingCode: getCountryCallingCode(country)
+          callingCode: getCountryCallingCode(country),
         }))
         .sort((left, right) => left.name.localeCompare(right.name, "ar")),
-    [countryNames]
+    [countryNames],
   );
   const visiblePhoneCountries = useMemo(() => {
     const search = countrySearch.trim().toLocaleLowerCase("ar");
@@ -411,7 +411,7 @@ function SourcesContent({
       ({ country, name, callingCode }) =>
         name.toLocaleLowerCase("ar").includes(search) ||
         country.toLowerCase().includes(search) ||
-        `+${callingCode}`.includes(search)
+        `+${callingCode}`.includes(search),
     );
   }, [countrySearch, phoneCountries]);
 
@@ -428,46 +428,46 @@ function SourcesContent({
     refetchInterval: (query) =>
       query.state.data?.whatsapp?.connectionState === "connecting"
         ? 3000
-        : false
+        : false,
   });
   const connections = connectionsQuery.data;
   const invalidateGroupMessagesCache = (groupJid?: string) => {
     const scope = whatsappGroupMessagesCacheScope({
       workspaceId: activeWorkspaceId,
       userId,
-      connectionInstanceName: connections?.whatsapp?.instanceName ?? null
+      connectionInstanceName: connections?.whatsapp?.instanceName ?? null,
     });
     return queryClient.invalidateQueries({
       queryKey: groupJid ? [...scope, groupJid] : scope,
-      refetchType: "none"
+      refetchType: "none",
     });
   };
   const eligibleSocialAccount =
     connections?.facebook?.authorizationStatus === "ready"
       ? {
           platform: "Facebook",
-          accountName: connections.facebook.accountName
+          accountName: connections.facebook.accountName,
         }
       : connections?.instagram?.authorizationStatus === "ready"
         ? {
             platform: "Instagram",
-            accountName: `@${connections.instagram.accountName}`
+            accountName: `@${connections.instagram.accountName}`,
           }
         : connections?.whatsapp?.connectionState === "connected"
           ? {
               platform: "WhatsApp",
-              accountName: connections.whatsapp.accountName
+              accountName: connections.whatsapp.accountName,
             }
           : null;
   const whatsappGroupSelectionsQueryKey = [
     "whatsappGroupSelections",
     userId ?? "local",
-    connections?.whatsapp?.instanceName ?? "no-connection"
+    connections?.whatsapp?.instanceName ?? "no-connection",
   ] as const;
   const whatsappGroupsQueryKey = [
     "whatsappGroups",
     userId ?? "local",
-    connections?.whatsapp?.instanceName ?? "no-connection"
+    connections?.whatsapp?.instanceName ?? "no-connection",
   ] as const;
   const hasConnectedSocialAccount = connections
     ? hasEligibleSocialConnection(connections)
@@ -476,7 +476,7 @@ function SourcesContent({
     queryKey: getOnboardingStatusQueryKey(userId),
     queryFn: () => getOnboardingStatus({ timeoutMs: 20000 }),
     enabled: isFocused && Boolean(userId),
-    retry: false
+    retry: false,
   });
   const inOnboarding =
     includeWhatsApp && onboardingQuery.data?.completed === false;
@@ -496,7 +496,7 @@ function SourcesContent({
       const next = await saveOnboardingProgress(
         action,
         { timeoutMs: 20000 },
-        action === "advance" ? 1 : undefined
+        action === "advance" ? 1 : undefined,
       );
       if (action === "advance" && !next.completed && next.currentStep < 2)
         throw new Error("Setup progress changed");
@@ -508,7 +508,7 @@ function SourcesContent({
     },
     onSettled: () => {
       progressLock.current = false;
-    }
+    },
   });
   const startProgress = (action: "advance" | "skip") => {
     if (progressLock.current) return;
@@ -522,7 +522,7 @@ function SourcesContent({
       // The dashboard shows a one-time confirmation for this flag.
       void markSetupCompleted();
       router.replace("/(tabs)");
-    }
+    },
   });
   const groupSelectionsQuery = useQuery({
     queryKey: whatsappGroupSelectionsQueryKey,
@@ -531,7 +531,7 @@ function SourcesContent({
     // them), so keep them fresh whenever a WhatsApp connection exists —
     // not only while the setup sheet happens to be open.
     enabled: isFocused && scopeReady && Boolean(connections?.whatsapp),
-    retry: false
+    retry: false,
   });
   const groupsQuery = useQuery({
     queryKey: whatsappGroupsQueryKey,
@@ -555,14 +555,14 @@ function SourcesContent({
     refetchOnMount: false,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
-    staleTime: 5 * 60 * 1000
+    staleTime: 5 * 60 * 1000,
   });
   const displayedMessageGroups = useMemo(
     () =>
       sortDisplayedWhatsAppMessageGroupsByRecency(
-        groupWhatsAppMessages(loadedGroupMessages)
+        groupWhatsAppMessages(loadedGroupMessages),
       ),
-    [loadedGroupMessages]
+    [loadedGroupMessages],
   );
 
   useEffect(() => {
@@ -580,14 +580,14 @@ function SourcesContent({
       if (request) {
         void queryClient.cancelQueries({
           queryKey: request.queryKey,
-          exact: true
+          exact: true,
         });
       }
       if (sheetHandoffTimerRef.current) {
         clearTimeout(sheetHandoffTimerRef.current);
       }
     },
-    [queryClient]
+    [queryClient],
   );
 
   const scheduleModalHandoff = (action: () => void) => {
@@ -620,7 +620,7 @@ function SourcesContent({
         matched.groupJid,
         matched.groupName || "مجموعة واتساب",
         "all",
-        "links_pending"
+        "links_pending",
       );
       return;
     }
@@ -653,17 +653,17 @@ function SourcesContent({
         setConnectionCheckResult({
           tone: "error",
           message:
-            "تعذّر الوصول للخادم للتحقق من الجلسة. تحقق من الاتصال ثم حاول مجددًا."
+            "تعذّر الوصول للخادم للتحقق من الجلسة. تحقق من الاتصال ثم حاول مجددًا.",
         });
       } else if (result.data?.whatsapp?.connectionState === "connected") {
         setConnectionCheckResult({
           tone: "success",
-          message: "الجلسة متصلة وتعمل بشكل سليم · تم الفحص الآن."
+          message: "الجلسة متصلة وتعمل بشكل سليم · تم الفحص الآن.",
         });
       } else {
         setConnectionCheckResult({
           tone: "error",
-          message: "جلسة واتساب غير نشطة حاليًا وتحتاج إلى إعادة ربط."
+          message: "جلسة واتساب غير نشطة حاليًا وتحتاج إلى إعادة ربط.",
         });
       }
     } finally {
@@ -684,7 +684,7 @@ function SourcesContent({
             ? "onboarding"
             : isPublishingAccounts
               ? "publishing"
-              : "sources"
+              : "sources",
         );
         window.location.assign(setup.authorizationUrl);
         return;
@@ -692,11 +692,11 @@ function SourcesContent({
 
       const result = await WebBrowser.openAuthSessionAsync(
         setup.authorizationUrl,
-        metaReturnUrl
+        metaReturnUrl,
       );
       if (result.type === "success") {
         await queryClient.invalidateQueries({
-          queryKey: getGetSocialConnectionsQueryKey()
+          queryKey: getGetSocialConnectionsQueryKey(),
         });
         const status = new URL(result.url).searchParams.get("status");
         if (
@@ -712,7 +712,7 @@ function SourcesContent({
               (platform === "instagram"
                 ? "تم ربط حساب إنستغرام الاحترافي وصفحة فيسبوك المرتبطة به."
                 : "تم تحديث اتصال صفحة فيسبوك وحساب إنستغرام المهني المرتبط بها إن وُجد."),
-            tone: "success"
+            tone: "success",
           });
         } else if (status === "error") {
           const resultUrl = new URL(result.url);
@@ -721,14 +721,14 @@ function SourcesContent({
           showAppNotice({
             title: "فشل الربط",
             message: metaOAuthErrorMessage(reason, detail),
-            tone: "error"
+            tone: "error",
           });
         } else {
           showAppNotice({
             title: "تعذر تأكيد الربط",
             message:
               "لم يصل تأكيد من الخادم. تحقق من حالة الحساب ثم أعد المحاولة.",
-            tone: "error"
+            tone: "error",
           });
         }
       } else if (result.type === "cancel" || result.type === "dismiss") {
@@ -736,14 +736,14 @@ function SourcesContent({
           title: "تم إلغاء الربط",
           message:
             "لم يتم ربط الحساب. يمكنك المحاولة مرة أخرى أو متابعة الإعداد لاحقًا.",
-          tone: "info"
+          tone: "info",
         });
       }
     } catch {
       showAppNotice({
         title: "تعذّر فتح صفحة الربط",
         message: "تحقق من اتصالك بالإنترنت ثم أعد محاولة الربط.",
-        tone: "error"
+        tone: "error",
       });
     } finally {
       setSourceBusy(platform, false);
@@ -752,13 +752,13 @@ function SourcesContent({
 
   const disconnectMeta = (
     platform: "facebook" | "instagram",
-    accountName: string
+    accountName: string,
   ) => {
     setDisconnectDialog({ platform, accountName, status: "confirm" });
   };
 
   const disconnectMetaNow = async (
-    platform: "facebook" | "instagram"
+    platform: "facebook" | "instagram",
   ): Promise<void> => {
     const result = await deleteMetaConnectionForPlatform(platform);
     if (result.disconnected !== true) {
@@ -771,12 +771,12 @@ function SourcesContent({
           ? {
               ...current,
               facebook: platform === "facebook" ? null : current.facebook,
-              instagram: null
+              instagram: null,
             }
-          : current
+          : current,
     );
     await queryClient.invalidateQueries({
-      queryKey: getGetSocialConnectionsQueryKey()
+      queryKey: getGetSocialConnectionsQueryKey(),
     });
     setDisconnectDialog((current) =>
       current
@@ -786,9 +786,9 @@ function SourcesContent({
             message:
               platform === "facebook"
                 ? "تم فصل فيسبوك من مساحة العمل. لم تُلغَ صلاحية التطبيق لدى ميتا؛ أزل MenaFlow من إعدادات التطبيقات في حساب ميتا إذا رغبت."
-                : "تم فصل إنستغرام من مساحة العمل. لم تُلغَ صلاحية التطبيق لدى ميتا؛ أزل MenaFlow من إعدادات التطبيقات في حساب ميتا إذا رغبت."
+                : "تم فصل إنستغرام من مساحة العمل. لم تُلغَ صلاحية التطبيق لدى ميتا؛ أزل MenaFlow من إعدادات التطبيقات في حساب ميتا إذا رغبت.",
           }
-        : current
+        : current,
     );
   };
 
@@ -799,13 +799,13 @@ function SourcesContent({
     const savedPhone = connections?.whatsapp?.phoneNumber
       ? parseWhatsAppPhoneNumber(
           connections.whatsapp.phoneNumber,
-          whatsappPhoneCountry
+          whatsappPhoneCountry,
         )
       : undefined;
     if (savedPhone?.country) setWhatsappPhoneCountry(savedPhone.country);
     setWhatsappInput({
       instanceName: connections?.whatsapp?.instanceName,
-      phoneNumber: connections?.whatsapp?.phoneNumber ?? ""
+      phoneNumber: connections?.whatsapp?.phoneNumber ?? "",
     });
   };
 
@@ -819,20 +819,20 @@ function SourcesContent({
 
     const parsedPhoneNumber = parseWhatsAppPhoneNumber(
       whatsappInput.phoneNumber,
-      whatsappPhoneCountry
+      whatsappPhoneCountry,
     );
     if (!parsedPhoneNumber?.isValid()) {
       setWhatsappError(
         deviceCountry
           ? "تحقق من رقم الهاتف وحاول مرة أخرى. يمكنك إدخاله بصيغته المحلية من دون مفتاح الدولة."
-          : "تعذر تحديد بلد الرقم تلقائيًا. تحقق من إعدادات البلد في جهازك ثم حاول مرة أخرى."
+          : "تعذر تحديد بلد الرقم تلقائيًا. تحقق من إعدادات البلد في جهازك ثم حاول مرة أخرى.",
       );
       return;
     }
     const savedPhoneNumber = connections?.whatsapp?.phoneNumber
       ? parseWhatsAppPhoneNumber(
           connections.whatsapp.phoneNumber,
-          whatsappPhoneCountry
+          whatsappPhoneCountry,
         )
       : undefined;
     if (
@@ -849,14 +849,14 @@ function SourcesContent({
     try {
       const pairing = await postWhatsAppPairingCode({
         phoneNumber: parsedPhoneNumber.number,
-        refreshCode
+        refreshCode,
       });
       setWhatsappInput({
         phoneNumber: pairing.phoneNumber,
         instanceName: pairing.instanceName,
         pairingCode: pairing.pairingCode,
         qrCodeBase64: pairing.qrCodeBase64,
-        showQrCode: !pairing.pairingCode && Boolean(pairing.qrCodeBase64)
+        showQrCode: !pairing.pairingCode && Boolean(pairing.qrCodeBase64),
       });
       setWhatsappPollingRestart((current) => current + 1);
     } catch (err: unknown) {
@@ -889,36 +889,36 @@ function SourcesContent({
         // elsewhere and the merchant needs only this one simple sentence.
         setWhatsappInput({ phoneNumber: whatsappInput.phoneNumber });
         setWhatsappError(
-          "هذا الرقم مرتبط حاليًا بمساحة عمل أخرى ولا يمكن استخدامه هنا."
+          "هذا الرقم مرتبط حاليًا بمساحة عمل أخرى ولا يمكن استخدامه هنا.",
         );
       } else if (status === 409 && apiMessage) {
         setWhatsappError(apiMessage);
       } else if (status === 400) {
         setWhatsappError(
-          "رقم الهاتف غير صالح. راجع البلد ومفتاح الاتصال ثم حاول مجددًا."
+          "رقم الهاتف غير صالح. راجع البلد ومفتاح الاتصال ثم حاول مجددًا.",
         );
       } else if (status === 401) {
         setWhatsappError(
-          "انتهت جلسة تسجيل الدخول. سجّل الدخول مجددًا ثم أعد المحاولة."
+          "انتهت جلسة تسجيل الدخول. سجّل الدخول مجددًا ثم أعد المحاولة.",
         );
       } else if (status === 422 && apiMessage) {
         setWhatsappError(apiMessage);
       } else if (status === 502) {
         setWhatsappError(
-          "خدمة واتساب لا تستجيب للخادم الآن. حاول مرة أخرى لاحقًا أو تواصل مع الدعم."
+          "خدمة واتساب لا تستجيب للخادم الآن. حاول مرة أخرى لاحقًا أو تواصل مع الدعم.",
         );
       } else if (status === 503) {
         setWhatsappError(
-          "خدمة ربط واتساب غير مهيأة على الخادم. تواصل مع الدعم لإكمال إعدادها."
+          "خدمة ربط واتساب غير مهيأة على الخادم. تواصل مع الدعم لإكمال إعدادها.",
         );
       } else if (status === 504) {
         setWhatsappError(
-          "تأخر رد خدمة واتساب. انتظر قليلًا ثم حاول الحصول على رمز جديد."
+          "تأخر رد خدمة واتساب. انتظر قليلًا ثم حاول الحصول على رمز جديد.",
         );
       } else {
         setWhatsappError(
           apiMessage ??
-            "تعذّر تجهيز رمز الربط. تحقق من اتصالك بالإنترنت ثم حاول مرة أخرى."
+            "تعذّر تجهيز رمز الربط. تحقق من اتصالك بالإنترنت ثم حاول مرة أخرى.",
         );
       }
     } finally {
@@ -940,14 +940,14 @@ function SourcesContent({
     try {
       await deleteWhatsAppConnection({ cancelPairing: true });
       await queryClient.invalidateQueries({
-        queryKey: getGetSocialConnectionsQueryKey()
+        queryKey: getGetSocialConnectionsQueryKey(),
       });
       setWhatsappInput(null);
     } catch (error) {
       setWhatsappError(
         error instanceof Error && error.message.includes("تم تأكيد")
           ? error.message
-          : "تعذر إلغاء محاولة الربط. تحقق من الاتصال وحاول مرة أخرى."
+          : "تعذر إلغاء محاولة الربط. تحقق من الاتصال وحاول مرة أخرى.",
       );
     } finally {
       whatsappConnectInFlight.current = false;
@@ -959,7 +959,7 @@ function SourcesContent({
     setDisconnectDialog({
       platform: "whatsapp",
       accountName: connections?.whatsapp?.accountName ?? "واتساب",
-      status: "confirm"
+      status: "confirm",
     });
   };
 
@@ -989,13 +989,13 @@ function SourcesContent({
       queryClient.setQueryData(
         connectionsQueryKey,
         (current: typeof connections) =>
-          current ? { ...current, whatsapp: null } : current
+          current ? { ...current, whatsapp: null } : current,
       );
       queryClient.removeQueries({
-        queryKey: ["whatsappGroupSelections", userId ?? "local"]
+        queryKey: ["whatsappGroupSelections", userId ?? "local"],
       });
       queryClient.removeQueries({
-        queryKey: ["whatsappGroups", userId ?? "local"]
+        queryKey: ["whatsappGroups", userId ?? "local"],
       });
       queryClient.removeQueries({ queryKey: whatsappSyncStatusQueryKey });
       setGroupMessagesData(null);
@@ -1007,14 +1007,14 @@ function SourcesContent({
       if (groupMessagesRequest) {
         void queryClient.cancelQueries({
           queryKey: groupMessagesRequest.queryKey,
-          exact: true
+          exact: true,
         });
       }
       queryClient.removeQueries({
         queryKey: whatsappGroupMessagesCacheOwnerScope({
           workspaceId: activeWorkspaceId,
-          userId
-        })
+          userId,
+        }),
       });
       setGroupMessagesLoading(false);
       setGroupMessagesLoadingMore(false);
@@ -1027,7 +1027,7 @@ function SourcesContent({
       setWhatsappSetupOpen(false);
       setWhatsappSetupInitialized(false);
       await queryClient.invalidateQueries({
-        queryKey: getGetSocialConnectionsQueryKey()
+        queryKey: getGetSocialConnectionsQueryKey(),
       });
       setDisconnectDialog((current) =>
         current
@@ -1037,9 +1037,9 @@ function SourcesContent({
               message:
                 result.evolutionInstanceDeleted === false
                   ? "أُزيل ربط واتساب المحفوظ لهذا الحساب. لم تُحذف الرسائل أو البيانات المحفوظة."
-                  : "تم فصل واتساب من مساحة العمل. لم تُحذف الرسائل أو البيانات المحفوظة."
+                  : "تم فصل واتساب من مساحة العمل. لم تُحذف الرسائل أو البيانات المحفوظة.",
             }
-          : current
+          : current,
       );
     } catch {
       setDisconnectDialog((current) =>
@@ -1050,9 +1050,9 @@ function SourcesContent({
               message:
                 dialog.platform === "whatsapp"
                   ? "لم يؤكد الخادم إلغاء الربط، لذلك بقي الاتصال محفوظًا. حاول مرة أخرى."
-                  : "لم يؤكد الخادم فصل الحساب، لذلك بقي محفوظًا. تحقق من الاتصال وحاول مرة أخرى."
+                  : "لم يؤكد الخادم فصل الحساب، لذلك بقي محفوظًا. تحقق من الاتصال وحاول مرة أخرى.",
             }
-          : current
+          : current,
       );
     } finally {
       setDisconnectingSource(null);
@@ -1069,7 +1069,7 @@ function SourcesContent({
   };
 
   const saveManagedWhatsAppGroups = async (
-    drafts: ManagedWhatsAppGroupDraft[]
+    drafts: ManagedWhatsAppGroupDraft[],
   ) => {
     setSourceBusy("whatsapp", true);
     setWhatsappSetupError("");
@@ -1078,19 +1078,19 @@ function SourcesContent({
         groupJids: drafts.map((group) => group.groupJid),
         productAutoExtractGroupJids: drafts
           .filter((group) => group.productAutoExtract)
-          .map((group) => group.groupJid)
+          .map((group) => group.groupJid),
       });
       queryClient.setQueryData(whatsappGroupSelectionsQueryKey, response);
       await Promise.all([
         queryClient.invalidateQueries({
-          queryKey: whatsappGroupSelectionsQueryKey
+          queryKey: whatsappGroupSelectionsQueryKey,
         }),
         queryClient.invalidateQueries({
-          queryKey: whatsappGroupsQueryKey
+          queryKey: whatsappGroupsQueryKey,
         }),
         queryClient.invalidateQueries({
-          queryKey: whatsappSyncStatusQueryKey
-        })
+          queryKey: whatsappSyncStatusQueryKey,
+        }),
       ]);
       setWhatsappSetupOpen(false);
       showAppNotice({
@@ -1099,11 +1099,11 @@ function SourcesContent({
           drafts.length > 0
             ? `تم حفظ ${formatArabicGroupsCount(drafts.length)}. يمكنك الضغط على «مزامنة الكل» أو «بدء المزامنة» لاستيراد الرسائل متى شئت.`
             : "تم حفظ القائمة بدون مجموعات محددة.",
-        tone: "success"
+        tone: "success",
       });
     } catch (error: unknown) {
       setWhatsappSetupError(
-        formatUserErrorMessage(error, "تعذّر حفظ إعدادات مجموعات واتساب.")
+        formatUserErrorMessage(error, "تعذّر حفظ إعدادات مجموعات واتساب."),
       );
     } finally {
       setSourceBusy("whatsapp", false);
@@ -1123,7 +1123,7 @@ function SourcesContent({
         query.state.data?.groups.some((group) => group.status === "running");
       if (runningAny && groupMessagesOpen) return 5_000;
       return runningAny ? 15_000 : 60_000;
-    }
+    },
   });
   useEffect(() => {
     const groups = syncStatusQuery.data?.groups;
@@ -1147,31 +1147,31 @@ function SourcesContent({
   }, [syncStatusQuery.data, syncStatusQuery.dataUpdatedAt]);
   const syncRunningOnServer = Boolean(
     Object.keys(clientTrackedSyncs).length > 0 ||
-    syncStatusQuery.data?.groups.some((group) => group.status === "running")
+    syncStatusQuery.data?.groups.some((group) => group.status === "running"),
   );
   const syncInProgress = syncingWhatsApp || syncRunningOnServer;
   // Show ALL selected groups — including newly added `idle` groups — so the
   // merchant sees them immediately and can sync any group individually.
   const allSyncGroups = useMemo(
     () => syncStatusQuery.data?.groups ?? [],
-    [syncStatusQuery.data?.groups]
+    [syncStatusQuery.data?.groups],
   );
   const hasSyncGroups = allSyncGroups.length > 0;
   const linkReviewSummaryQuery = useQuery({
     queryKey: [
       ...getListWhatsAppLinkReviewsQueryKey({ status: "pending", limit: 1 }),
       "sources-badge",
-      activeWorkspaceId
+      activeWorkspaceId,
     ],
     queryFn: () => listWhatsAppLinkReviews({ status: "pending", limit: 1 }),
     enabled: Boolean(
       !isPublishingAccounts &&
       activeWorkspaceId &&
       connections &&
-      isSourceConnected(connections, "whatsapp")
+      isSourceConnected(connections, "whatsapp"),
     ),
     staleTime: 30_000,
-    refetchInterval: POLL_AGGREGATE_MS
+    refetchInterval: POLL_AGGREGATE_MS,
   });
   const pendingLinkReviewCount =
     linkReviewSummaryQuery.data?.summary.pendingCount ?? 0;
@@ -1180,8 +1180,8 @@ function SourcesContent({
     (Boolean(clientTrackedSyncs[activeGroupJid]) ||
       allSyncGroups.some(
         (group) =>
-          group.groupJid === activeGroupJid && group.status === "running"
-      ))
+          group.groupJid === activeGroupJid && group.status === "running",
+      )),
   );
   const previousGroupSyncStatusesRef = useRef<{
     scopeKey: string;
@@ -1193,13 +1193,13 @@ function SourcesContent({
     const cacheScope = whatsappGroupMessagesCacheScope({
       workspaceId: activeWorkspaceId,
       userId,
-      connectionInstanceName: connections?.whatsapp?.instanceName ?? null
+      connectionInstanceName: connections?.whatsapp?.instanceName ?? null,
     });
     const scopeKey = JSON.stringify(cacheScope);
     if (previousGroupSyncStatusesRef.current.scopeKey !== scopeKey) {
       previousGroupSyncStatusesRef.current = {
         scopeKey,
-        statuses: new Map()
+        statuses: new Map(),
       };
     }
     const previousStatuses = previousGroupSyncStatusesRef.current.statuses;
@@ -1207,12 +1207,12 @@ function SourcesContent({
       const previous = previousStatuses.get(group.groupJid);
       const current = {
         status: group.status,
-        lastSyncedAt: group.lastSyncedAt ?? null
+        lastSyncedAt: group.lastSyncedAt ?? null,
       };
       if (didWhatsAppGroupSyncChange(previous, current)) {
         void queryClient.invalidateQueries({
           queryKey: [...cacheScope, group.groupJid],
-          refetchType: "none"
+          refetchType: "none",
         });
       }
       previousStatuses.set(group.groupJid, current);
@@ -1222,7 +1222,7 @@ function SourcesContent({
     connections?.whatsapp?.instanceName,
     queryClient,
     syncStatusQuery.data,
-    userId
+    userId,
   ]);
 
   // Deep-link support: `?section=connections` opens the WhatsApp connection sheet when connected
@@ -1257,7 +1257,7 @@ function SourcesContent({
 
   const runWhatsAppSync = async (
     targetGroupJid?: string,
-    options?: { inMessagesModal?: boolean }
+    options?: { inMessagesModal?: boolean },
   ) => {
     if (syncRequestInFlightRef.current || syncRunningOnServer) return;
     const inModal = Boolean(options?.inMessagesModal);
@@ -1271,18 +1271,18 @@ function SourcesContent({
         setGroupMessagesNotice({
           id: Date.now(),
           tone: payload.tone,
-          message: payload.message
+          message: payload.message,
         });
       } else {
         showAppNotice({
           title: payload.title,
           message: payload.message,
-          tone: payload.tone === "warning" ? "info" : payload.tone
+          tone: payload.tone === "warning" ? "info" : payload.tone,
         });
       }
     };
     const syncSettings = queryClient.getQueryData<WhatsAppSyncStatusResponse>(
-      whatsappSyncStatusQueryKey
+      whatsappSyncStatusQueryKey,
     );
     if (
       syncSettings &&
@@ -1311,7 +1311,7 @@ function SourcesContent({
         notifySync({
           title: "عدد الرسائل غير صالح",
           message: msg,
-          tone: "warning"
+          tone: "warning",
         });
       }
       return;
@@ -1325,7 +1325,7 @@ function SourcesContent({
         syncPreviousMessages,
         undefined,
         syncPreviousMessages ? parsedHistoryLimit : undefined,
-        targetGroupJid
+        targetGroupJid,
       );
       if (result.status === "no_sync_options") {
         const msg =
@@ -1335,7 +1335,7 @@ function SourcesContent({
           notifySync({
             title: "فعّل خيار مزامنة",
             message: msg,
-            tone: "warning"
+            tone: "warning",
           });
         }
       } else if (result.status === "no_selected_groups") {
@@ -1343,28 +1343,28 @@ function SourcesContent({
           title: "لا توجد مجموعات محددة",
           message:
             "اختر مجموعة واتساب واحدة على الأقل من «إدارة المجموعات» قبل بدء المزامنة.",
-          tone: "info"
+          tone: "info",
         });
       } else if (result.status === "no_linked_announcement_groups") {
         notifySync({
           title: "لا توجد مجموعات قابلة للمزامنة",
           message: "لم يُعثر على مجموعات إعلانات مرتبطة ضمن المجموعات المحددة.",
-          tone: "info"
+          tone: "info",
         });
       } else {
         void invalidateGroupMessagesCache(targetGroupJid);
         setClientTrackedSyncs((current) => ({
           ...current,
           ...Object.fromEntries(
-            result.groups.map(({ groupJid }) => [groupJid, submittedAt])
-          )
+            result.groups.map(({ groupJid }) => [groupJid, submittedAt]),
+          ),
         }));
         const groupsByJid = new Map(
           (
             queryClient.getQueryData<WhatsAppSyncStatusResponse>(
-              whatsappSyncStatusQueryKey
+              whatsappSyncStatusQueryKey,
             )?.groups ?? []
-          ).map((group) => [group.groupJid, group])
+          ).map((group) => [group.groupJid, group]),
         );
         for (const group of result.groups) {
           const current = groupsByJid.get(group.groupJid);
@@ -1381,7 +1381,7 @@ function SourcesContent({
             lastError: null,
             startedAt: new Date().toISOString(),
             completedAt: null,
-            productAutoExtract: current?.productAutoExtract
+            productAutoExtract: current?.productAutoExtract,
           });
         }
         queryClient.setQueryData<WhatsAppSyncStatusResponse>(
@@ -1391,18 +1391,18 @@ function SourcesContent({
             syncMessagesEnabled: current?.syncMessagesEnabled ?? true,
             syncImagesEnabled: current?.syncImagesEnabled ?? true,
             syncVideosEnabled: current?.syncVideosEnabled ?? true,
-            groups: [...groupsByJid.values()]
-          })
+            groups: [...groupsByJid.values()],
+          }),
         );
         void queryClient.invalidateQueries({
-          queryKey: whatsappSyncStatusQueryKey
+          queryKey: whatsappSyncStatusQueryKey,
         });
         if (result.status === "already_running") {
           notifySync({
             title: "المزامنة قيد التنفيذ",
             message:
               "هناك عملية استيراد سابقة لم تنتهِ بعد. انتظر حتى تكتمل قبل بدء مزامنة أخرى.",
-            tone: "info"
+            tone: "info",
           });
         } else {
           const targetLabel =
@@ -1414,7 +1414,7 @@ function SourcesContent({
             message: syncPreviousMessages
               ? `بدأ استيراد ما يصل إلى ${formatArabicMessagesCount(parsedHistoryLimit)} من السجل لكل مجموعة من ${targetLabel}.`
               : `بدأ استيراد أحدث الرسائل حسب إعداداتك من ${targetLabel}.`,
-            tone: "success"
+            tone: "success",
           });
         }
       }
@@ -1422,7 +1422,7 @@ function SourcesContent({
       notifySync({
         title: "تعذرت المزامنة",
         message: formatUserErrorMessage(error, "تعذّر بدء مزامنة واتساب."),
-        tone: "error"
+        tone: "error",
       });
     } finally {
       syncRequestInFlightRef.current = false;
@@ -1440,26 +1440,26 @@ function SourcesContent({
         orphanCleanup?: OrphanCleanupSummary | null;
       };
       const cleanupDetail = orphanCleanupSentence(result.orphanCleanup, {
-        formatNumber: formatArabicNumber
+        formatNumber: formatArabicNumber,
       });
       void queryClient.invalidateQueries({
-        queryKey: whatsappSyncStatusQueryKey
+        queryKey: whatsappSyncStatusQueryKey,
       });
       showAppNotice({
         title: "تم تحديث قناة استقبال واتساب",
         message: cleanupDetail
           ? `أُعيد تسجيل قناة استقبال الرسائل بنجاح. ${cleanupDetail}`
           : "أُعيد تسجيل قناة استقبال الرسائل الفورية بنجاح.",
-        tone: "success"
+        tone: "success",
       });
     } catch (error: unknown) {
       showAppNotice({
         title: "تعذّر إصلاح قناة الاستقبال",
         message: formatUserErrorMessage(
           error,
-          "تعذّرت إعادة تسجيل قناة استقبال رسائل واتساب حاليًا."
+          "تعذّرت إعادة تسجيل قناة استقبال رسائل واتساب حاليًا.",
         ),
-        tone: "error"
+        tone: "error",
       });
     } finally {
       setRepairingWebhook(false);
@@ -1468,30 +1468,30 @@ function SourcesContent({
 
   const updateSyncSetting = async (
     setting: WhatsAppSyncSettingKey,
-    enabled: boolean
+    enabled: boolean,
   ) => {
     setSyncNotice(null);
     const previous = queryClient.getQueryData<WhatsAppSyncStatusResponse>(
-      whatsappSyncStatusQueryKey
+      whatsappSyncStatusQueryKey,
     );
     const current = previous ?? {
       autoSyncEnabled: true,
       syncMessagesEnabled: true,
       syncImagesEnabled: true,
       syncVideosEnabled: true,
-      groups: []
+      groups: [],
     };
     const settings: WhatsAppSyncSettings = {
       autoSyncEnabled: Boolean(current.autoSyncEnabled ?? true),
       syncMessagesEnabled: Boolean(current.syncMessagesEnabled ?? true),
       syncImagesEnabled: Boolean(current.syncImagesEnabled ?? true),
-      syncVideosEnabled: Boolean(current.syncVideosEnabled ?? true)
+      syncVideosEnabled: Boolean(current.syncVideosEnabled ?? true),
     };
     settings[setting] = enabled;
     setAutoSyncSaving((current) => ({ ...current, [setting]: true }));
     queryClient.setQueryData<WhatsAppSyncStatusResponse>(
       whatsappSyncStatusQueryKey,
-      { ...current, ...settings }
+      { ...current, ...settings },
     );
     try {
       const result = await updateWhatsAppSyncSettings({ [setting]: enabled });
@@ -1502,20 +1502,20 @@ function SourcesContent({
             ? { ...latest, [setting]: result[setting] }
             : previous
               ? { ...previous, [setting]: result[setting] }
-              : latest
+              : latest,
       );
     } catch (error: unknown) {
       if (previous) {
         queryClient.setQueryData<WhatsAppSyncStatusResponse>(
           whatsappSyncStatusQueryKey,
           (latest) =>
-            latest ? { ...latest, [setting]: previous[setting] } : latest
+            latest ? { ...latest, [setting]: previous[setting] } : latest,
         );
       }
       showAppNotice({
         title: "تعذر تحديث إعداد المزامنة",
         message: formatUserErrorMessage(error, "تعذّر حفظ إعدادات المزامنة."),
-        tone: "error"
+        tone: "error",
       });
     } finally {
       setAutoSyncSaving((current) => ({ ...current, [setting]: false }));
@@ -1532,7 +1532,7 @@ function SourcesContent({
       q?: string;
       filter?: GroupMessagesFilter;
       sender?: GroupMessagesSenderFilter;
-    } = {}
+    } = {},
   ) => {
     const q = options.q ?? debouncedGroupSearch;
     const filter = options.filter ?? groupMessagesFilter;
@@ -1544,7 +1544,7 @@ function SourcesContent({
       groupJid,
       q,
       filter,
-      sender
+      sender,
     };
     const queryFamilyKey = whatsappGroupMessagesQueryFamilyKey(queryInput);
     const queryKey = whatsappGroupMessagesQueryKey({ ...queryInput, page });
@@ -1557,7 +1557,7 @@ function SourcesContent({
         requestSession,
         currentRequestKey: currentRequest?.key,
         currentRequestSession: currentRequest?.session,
-        replaceCached: options.replaceCached === true
+        replaceCached: options.replaceCached === true,
       })
     ) {
       return;
@@ -1568,12 +1568,12 @@ function SourcesContent({
       key: requestKey,
       queryKey,
       requestId,
-      session: requestSession
+      session: requestSession,
     };
     if (currentRequest) {
       await queryClient.cancelQueries({
         queryKey: currentRequest.queryKey,
-        exact: true
+        exact: true,
       });
     }
     if (
@@ -1588,7 +1588,7 @@ function SourcesContent({
     if (forceRefresh) {
       await queryClient.invalidateQueries({
         queryKey: queryFamilyKey,
-        refetchType: "none"
+        refetchType: "none",
       });
       if (
         groupMessagesRequestIdRef.current !== requestId ||
@@ -1606,7 +1606,7 @@ function SourcesContent({
       isFetching: cachedState?.fetchStatus === "fetching",
       forceRefresh,
       dataUpdatedAt: cachedState?.dataUpdatedAt ?? 0,
-      isInvalidated: cachedState?.isInvalidated ?? false
+      isInvalidated: cachedState?.isInvalidated ?? false,
     });
 
     if (useFreshCache && cachedResponse) {
@@ -1616,8 +1616,8 @@ function SourcesContent({
         mergeLoadedWhatsAppMessages(
           current,
           cachedResponse.messages,
-          options.replaceCached === true
-        )
+          options.replaceCached === true,
+        ),
       );
       setGroupMessagesError("");
       setGroupMessagesLoading(false);
@@ -1652,12 +1652,12 @@ function SourcesContent({
               sort: "desc",
               ...(q ? { q } : {}),
               ...(filter !== "all" ? { filter } : {}),
-              ...(sender !== "all" ? { sender } : {})
+              ...(sender !== "all" ? { sender } : {}),
             },
-            { signal }
+            { signal },
           ),
         staleTime: forceRefresh ? 0 : WHATSAPP_GROUP_MESSAGES_CACHE_STALE_MS,
-        retry: false
+        retry: false,
       });
       if (
         groupMessagesRequestRef.current?.requestId !== requestId ||
@@ -1671,8 +1671,8 @@ function SourcesContent({
         mergeLoadedWhatsAppMessages(
           current,
           response.messages,
-          options.replaceCached === true
-        )
+          options.replaceCached === true,
+        ),
       );
     } catch (error: unknown) {
       if (
@@ -1683,7 +1683,7 @@ function SourcesContent({
         return;
       }
       setGroupMessagesError(
-        formatUserErrorMessage(error, "تعذّر جلب رسائل المجموعة.")
+        formatUserErrorMessage(error, "تعذّر جلب رسائل المجموعة."),
       );
     } finally {
       if (groupMessagesRequestRef.current?.requestId === requestId) {
@@ -1718,7 +1718,7 @@ function SourcesContent({
       replaceCached: true,
       q: debouncedGroupSearch,
       filter: groupMessagesFilter,
-      sender: groupMessagesSender
+      sender: groupMessagesSender,
     });
   }, [
     activeGroupJid,
@@ -1728,13 +1728,13 @@ function SourcesContent({
     groupMessagesFilter,
     groupMessagesOpen,
     groupMessagesSender,
-    userId
+    userId,
   ]);
 
   // Silent background refresh while group messages modal is open (never flickers)
   const hasPendingGroupMedia = useMemo(
     () => displayedMessageGroups.some((group) => group.mediaPending),
-    [displayedMessageGroups]
+    [displayedMessageGroups],
   );
   useEffect(() => {
     if (!groupMessagesOpen || !activeGroupJid) return;
@@ -1744,7 +1744,7 @@ function SourcesContent({
         silent: true,
         q: debouncedGroupSearch,
         filter: groupMessagesFilter,
-        sender: groupMessagesSender
+        sender: groupMessagesSender,
       });
 
     const refreshInterval = hasPendingGroupMedia ? 6000 : 30000;
@@ -1768,7 +1768,7 @@ function SourcesContent({
     groupMessagesOpen,
     groupMessagesSender,
     hasPendingGroupMedia,
-    userId
+    userId,
   ]);
 
   // Live auto-reload inside Screen 3 the moment the SAME active group finishes syncing
@@ -1783,27 +1783,27 @@ function SourcesContent({
       !activeGroupIsSyncing
     ) {
       const finishedGroup = allSyncGroups.find(
-        (group) => group.groupJid === activeGroupJid
+        (group) => group.groupJid === activeGroupJid,
       );
       void loadGroupMessagesRef.current(activeGroupJid, 1, {
         replaceCached: true,
         silent: true,
         q: debouncedGroupSearch,
         filter: groupMessagesFilter,
-        sender: groupMessagesSender
+        sender: groupMessagesSender,
       });
       setGroupMessagesNotice(
         finishedGroup?.status === "failed"
           ? {
               id: Date.now(),
               tone: "error",
-              message: "تعذّرت مزامنة المجموعة؛ يمكنك إعادة المحاولة لاحقًا."
+              message: "تعذّرت مزامنة المجموعة؛ يمكنك إعادة المحاولة لاحقًا.",
             }
           : {
               id: Date.now(),
               tone: "success",
-              message: "اكتملت مزامنة المجموعة وتم تحديث الرسائل."
-            }
+              message: "اكتملت مزامنة المجموعة وتم تحديث الرسائل.",
+            },
       );
     }
     wasSyncingGroupJidRef.current = activeGroupIsSyncing
@@ -1816,7 +1816,7 @@ function SourcesContent({
     debouncedGroupSearch,
     groupMessagesFilter,
     groupMessagesOpen,
-    groupMessagesSender
+    groupMessagesSender,
   ]);
 
   const closeGroupMessages = () => {
@@ -1827,7 +1827,7 @@ function SourcesContent({
     if (request) {
       void queryClient.cancelQueries({
         queryKey: request.queryKey,
-        exact: true
+        exact: true,
       });
     }
     setGroupMessagesLoading(false);
@@ -1844,7 +1844,7 @@ function SourcesContent({
 
   const openProductsForMessage = (
     messageId: string,
-    groupSourceMessageIds?: string[]
+    groupSourceMessageIds?: string[],
   ) => {
     closeGroupMessages();
     router.push({
@@ -1854,8 +1854,8 @@ function SourcesContent({
         sourceMessageId: messageId,
         ...(groupSourceMessageIds?.length
           ? { groupSourceMessageIds: JSON.stringify(groupSourceMessageIds) }
-          : {})
-      }
+          : {}),
+      },
     });
   };
 
@@ -1867,7 +1867,7 @@ function SourcesContent({
       tone: "success" | "info" | "warning" | "error";
       actionLabel?: string;
       onAction?: () => void;
-    }
+    },
   ) => {
     // While the full-screen messages <Modal> is still open, render feedback inside
     // the modal so it appears ON TOP (never behind RN Modal portals!). If the user
@@ -1878,12 +1878,12 @@ function SourcesContent({
         tone: payload.tone,
         message: payload.message,
         actionLabel: payload.actionLabel,
-        onAction: payload.onAction
+        onAction: payload.onAction,
       });
     } else {
       showAppNotice({
         ...payload,
-        tone: payload.tone === "warning" ? "info" : payload.tone
+        tone: payload.tone === "warning" ? "info" : payload.tone,
       });
     }
   };
@@ -1894,7 +1894,7 @@ function SourcesContent({
       includeSenders?: boolean;
       includeSyncStatus?: boolean;
       includeProducts?: boolean;
-    }
+    },
   ) => {
     if (groupJid) {
       void invalidateGroupMessagesCache(groupJid);
@@ -1902,7 +1902,7 @@ function SourcesContent({
     return invalidateWhatsAppWorkflowCaches(queryClient, {
       includeSyncStatus: options?.includeSyncStatus ?? true,
       includeSenders: options?.includeSenders ?? false,
-      includeProducts: options?.includeProducts ?? true
+      includeProducts: options?.includeProducts ?? true,
     });
   };
 
@@ -1914,7 +1914,7 @@ function SourcesContent({
     if (pagesToReload === 1) {
       await loadGroupMessagesRef.current(groupJid, 1, {
         silent: true,
-        replaceCached: true
+        replaceCached: true,
       });
       return;
     }
@@ -1934,7 +1934,7 @@ function SourcesContent({
             q,
             filter,
             sender,
-            page: targetPage
+            page: targetPage,
           });
           return queryClient.fetchQuery({
             queryKey,
@@ -1947,14 +1947,14 @@ function SourcesContent({
                   sort: "desc",
                   ...(q ? { q } : {}),
                   ...(filter !== "all" ? { filter } : {}),
-                  ...(sender !== "all" ? { sender } : {})
+                  ...(sender !== "all" ? { sender } : {}),
                 },
-                { signal }
+                { signal },
               ),
             staleTime: 0,
-            retry: false
+            retry: false,
           });
-        })
+        }),
       );
       if (session !== groupMessagesSessionRef.current) return;
       let merged: WhatsAppMessage[] = [];
@@ -1970,7 +1970,7 @@ function SourcesContent({
       if (session === groupMessagesSessionRef.current) {
         await loadGroupMessagesRef.current(groupJid, 1, {
           silent: true,
-          replaceCached: true
+          replaceCached: true,
         });
       }
     } finally {
@@ -1985,13 +1985,13 @@ function SourcesContent({
     const groupJid = activeGroupJid;
     setConvertingWhatsAppGroups((current) => ({
       ...current,
-      [messageId]: true
+      [messageId]: true,
     }));
     try {
       const result = await analyzeWhatsAppProductMessages(messageId);
       void invalidateAllWhatsAppCaches(groupJid, {
         includeSyncStatus: true,
-        includeProducts: true
+        includeProducts: true,
       });
       if (groupJid && session === groupMessagesSessionRef.current) {
         void reloadLoadedGroupPagesInPlace(groupJid);
@@ -2007,16 +2007,16 @@ function SourcesContent({
             : "هذه الرسالة قيد التحليل حاليًا أو سبقت مراجعتها.",
         tone: "success",
         actionLabel: "عرض في المنتجات",
-        onAction: () => openProductsForMessage(messageId)
+        onAction: () => openProductsForMessage(messageId),
       });
     } catch (error: unknown) {
       showGroupMessagesFeedback(session, {
         title: "تعذّرت الإضافة إلى المراجعة",
         message: formatUserErrorMessage(
           error,
-          "تعذّرت إضافة الرسالة إلى مراجعة المنتجات."
+          "تعذّرت إضافة الرسالة إلى مراجعة المنتجات.",
         ),
-        tone: "error"
+        tone: "error",
       });
     } finally {
       setConvertingWhatsAppGroups((current) => {
@@ -2028,7 +2028,7 @@ function SourcesContent({
   };
 
   const batchAddWhatsAppGroupsToProductReview = async (
-    messageIds: string[]
+    messageIds: string[],
   ) => {
     if (!messageIds.length || batchConvertingWhatsApp) return;
     const session = groupMessagesSessionRef.current;
@@ -2039,7 +2039,7 @@ function SourcesContent({
         await analyzeWhatsAppProductMessages(messageIds);
       void invalidateAllWhatsAppCaches(groupJid, {
         includeSyncStatus: true,
-        includeProducts: true
+        includeProducts: true,
       });
       if (groupJid && session === groupMessagesSessionRef.current) {
         void reloadLoadedGroupPagesInPlace(groupJid);
@@ -2059,30 +2059,30 @@ function SourcesContent({
           if (groupSourceMessageIds?.length) {
             openProductsForMessage(
               groupSourceMessageIds[0],
-              groupSourceMessageIds
+              groupSourceMessageIds,
             );
           } else {
             closeGroupMessages();
             router.push({
               pathname: "/(tabs)/products",
-              params: { tab: "extractions" }
+              params: { tab: "extractions" },
             });
           }
-        }
+        },
       });
     } catch (error: unknown) {
       if (error instanceof WhatsAppExtractionBatchError) {
         const partialResult = error.partialResult;
         void invalidateAllWhatsAppCaches(groupJid, {
           includeSyncStatus: true,
-          includeProducts: true
+          includeProducts: true,
         });
         if (groupJid && session === groupMessagesSessionRef.current) {
           void reloadLoadedGroupPagesInPlace(groupJid);
         }
         const errorCopy = formatUserErrorMessage(
           error.originalError,
-          "تعذّر إكمال بقية الدفعات."
+          "تعذّر إكمال بقية الدفعات.",
         );
         showGroupMessagesFeedback(session, {
           title: "تمت معالجة جزء من الدفعة",
@@ -2101,10 +2101,10 @@ function SourcesContent({
               closeGroupMessages();
               router.push({
                 pathname: "/(tabs)/products",
-                params: { tab: "extractions" }
+                params: { tab: "extractions" },
               });
             }
-          }
+          },
         });
         return;
       }
@@ -2112,9 +2112,9 @@ function SourcesContent({
         title: "تعذّرت الإضافة الجماعية",
         message: formatUserErrorMessage(
           error,
-          "تعذّر إرسال الرسائل المحددة للمراجعة."
+          "تعذّر إرسال الرسائل المحددة للمراجعة.",
         ),
-        tone: "error"
+        tone: "error",
       });
     } finally {
       setBatchConvertingWhatsApp(false);
@@ -2123,7 +2123,7 @@ function SourcesContent({
 
   const undoWhatsAppAssociation = async (
     firstMessageId: string,
-    secondMessageId: string
+    secondMessageId: string,
   ) => {
     const actionKey = `undo:${firstMessageId}:${secondMessageId}`;
     const session = groupMessagesSessionRef.current;
@@ -2132,11 +2132,11 @@ function SourcesContent({
     try {
       const result = await undoWhatsAppContentAssociation({
         firstMessageId,
-        secondMessageId
+        secondMessageId,
       });
       await invalidateAllWhatsAppCaches(groupJid, {
         includeSyncStatus: true,
-        includeProducts: true
+        includeProducts: true,
       });
       if (session !== groupMessagesSessionRef.current) return;
       if (groupJid) {
@@ -2149,14 +2149,14 @@ function SourcesContent({
           : result.undone
             ? "أُلغي هذا الرابط، لكن قد تبقى الرسائل ضمن الحزمة عبر روابط أخرى محفوظة."
             : "هذا الزوج محفوظ بالفعل كرسالتين منفصلتين.",
-        tone: "success"
+        tone: "success",
       });
     } catch (error) {
       if (session !== groupMessagesSessionRef.current) return;
       showGroupMessagesFeedback(session, {
         title: "تعذّر إلغاء الربط",
         message: formatUserErrorMessage(error, "تعذّر إلغاء ارتباط الرسائل."),
-        tone: "error"
+        tone: "error",
       });
     } finally {
       setAssociationDecisionPending(null);
@@ -2167,7 +2167,7 @@ function SourcesContent({
     groupJid: string,
     groupName: string,
     initialFilter: GroupMessagesFilter = "all",
-    initialViewMode?: WorkspaceViewMode
+    initialViewMode?: WorkspaceViewMode,
   ) => {
     groupMessagesSessionRef.current += 1;
     groupMessagesQueryInitRef.current = false;
@@ -2186,7 +2186,7 @@ function SourcesContent({
     await loadGroupMessagesRef.current(groupJid, 1, {
       q: "",
       filter: initialFilter,
-      sender: "all"
+      sender: "all",
     });
   };
 
@@ -2210,24 +2210,24 @@ function SourcesContent({
       if (!syncStatusQuery.data && allSyncGroups.length === 0) return;
       openedReviewRequest.current = reviewRequestId;
       const groupName = allSyncGroups.find(
-        (group) => group.groupJid === reviewGroupJid
+        (group) => group.groupJid === reviewGroupJid,
       )?.groupName;
       void openGroupMessagesRef.current(
         reviewGroupJid,
         groupName || "مجموعة واتساب",
         "all",
-        "links_pending"
+        "links_pending",
       );
       return;
     }
     openedReviewRequest.current = reviewRequestId;
     const groupName = allSyncGroups.find(
-      (group) => group.groupJid === reviewGroupJid
+      (group) => group.groupJid === reviewGroupJid,
     )?.groupName;
     void openGroupMessagesRef.current(
       reviewGroupJid,
       groupName || "مجموعة واتساب",
-      reviewGroupFilter === "issues" ? "issues" : "all"
+      reviewGroupFilter === "issues" ? "issues" : "all",
     );
   }, [
     scopeReady,
@@ -2237,7 +2237,7 @@ function SourcesContent({
     reviewRequestId,
     reviewMode,
     allSyncGroups,
-    syncStatusQuery.data
+    syncStatusQuery.data,
   ]);
 
   // ─── Status helpers ──────────────────────────────────────────────────────────
@@ -2249,14 +2249,14 @@ function SourcesContent({
 
   const sourceStatus = (key: SourceKey): string =>
     sourceStatusFor(connections, key, {
-      isLoading: connectionsQuery.isLoading
+      isLoading: connectionsQuery.isLoading,
     });
 
   // Secondary line shown under the source name: account identity or the
   // reason a connection needs attention. Keeps the status pill short.
   const sourceDetail = (key: SourceKey): string | null =>
     sourceDetailFor(connections, key, {
-      isLoading: connectionsQuery.isLoading
+      isLoading: connectionsQuery.isLoading,
     });
 
   const handlePress = (key: SourceKey) => {
@@ -2297,8 +2297,8 @@ function SourcesContent({
         pathname: "/account/[platform]",
         params: {
           platform: key,
-          ...(includeWhatsApp ? { returnTo: "onboarding" } : {})
-        }
+          ...(includeWhatsApp ? { returnTo: "onboarding" } : {}),
+        },
       });
       return;
     }
@@ -2333,14 +2333,14 @@ function SourcesContent({
     connectMeta,
     connectWhatsApp,
     handlePress,
-    isConnected
+    isConnected,
   });
   useEffect(() => {
     connectActionsRef.current = {
       connectMeta,
       connectWhatsApp,
       handlePress,
-      isConnected
+      isConnected,
     };
   });
 
@@ -2368,8 +2368,8 @@ function SourcesContent({
         pathname: "/account/[platform]",
         params: {
           platform,
-          ...(includeWhatsApp ? { returnTo: "onboarding" } : {})
-        }
+          ...(includeWhatsApp ? { returnTo: "onboarding" } : {}),
+        },
       });
     } else {
       actions.handlePress(platform);
@@ -2380,7 +2380,7 @@ function SourcesContent({
     connectionsQuery.isLoading,
     busySources,
     connections,
-    includeWhatsApp
+    includeWhatsApp,
   ]);
 
   return (
@@ -2408,7 +2408,7 @@ function SourcesContent({
           <Text
             style={[
               styles.setupHeroSubtitle,
-              { color: colors.mutedForeground }
+              { color: colors.mutedForeground },
             ]}
           >
             اربط حساباتك على منصات التواصل الاجتماعي لتتمكن من النشر والردود
@@ -2420,7 +2420,7 @@ function SourcesContent({
             onPress={() =>
               router.replace({
                 pathname: "/setup",
-                params: { edit: "business" }
+                params: { edit: "business" },
               })
             }
             style={styles.setupBack}
@@ -2443,7 +2443,7 @@ function SourcesContent({
             (returnTo === "settings"
               ? {
                   href: "/(tabs)/more/settings",
-                  label: "العودة إلى الإعدادات"
+                  label: "العودة إلى الإعدادات",
                 }
               : { href: "/(tabs)", label: "العودة إلى الرئيسية" })
           }
@@ -2467,14 +2467,14 @@ function SourcesContent({
                 : colors.card,
               borderColor: hasConnectedSocialAccount
                 ? colors.primary
-                : colors.border
-            }
+                : colors.border,
+            },
           ]}
         >
           <View
             style={[
               styles.requirementIcon,
-              { backgroundColor: colors.background }
+              { backgroundColor: colors.background },
             ]}
           >
             {connectionsQuery.isPending ? (
@@ -2522,7 +2522,7 @@ function SourcesContent({
                   <Text
                     style={[
                       styles.error,
-                      { color: colors.destructive, textAlign: "center" }
+                      { color: colors.destructive, textAlign: "center" },
                     ]}
                   >
                     تعذر حفظ حالة الإعداد. تحقق من اتصال الإنترنت ثم أعد
@@ -2534,7 +2534,8 @@ function SourcesContent({
                     accessibilityRole="button"
                     accessibilityState={{
                       busy:
-                        completeSocialSetup.isPending || progressSetup.isPending
+                        completeSocialSetup.isPending ||
+                        progressSetup.isPending,
                     }}
                     disabled={
                       completeSocialSetup.isPending || progressSetup.isPending
@@ -2550,8 +2551,8 @@ function SourcesContent({
                         backgroundColor: colors.primary,
                         alignSelf: "stretch",
                         marginTop: 6,
-                        opacity: completeSocialSetup.isPending ? 0.7 : 1
-                      }
+                        opacity: completeSocialSetup.isPending ? 0.7 : 1,
+                      },
                     ]}
                   >
                     {completeSocialSetup.isPending ||
@@ -2561,7 +2562,7 @@ function SourcesContent({
                       <Text
                         style={[
                           styles.onboardingContinueText,
-                          { color: colors.primaryForeground }
+                          { color: colors.primaryForeground },
                         ]}
                       >
                         {inOnboarding ? "متابعة" : "المتابعة إلى لوحة التحكم"}
@@ -2579,9 +2580,9 @@ function SourcesContent({
                     includeWhatsApp
                       ? {
                           pathname: "/connect-accounts",
-                          params: { view: "publishing" }
+                          params: { view: "publishing" },
                         }
-                      : "/(tabs)/more/accounts"
+                      : "/(tabs)/more/accounts",
                   )
                 }
                 style={[
@@ -2589,14 +2590,14 @@ function SourcesContent({
                   {
                     backgroundColor: colors.primary,
                     alignSelf: "flex-start",
-                    marginTop: 12
-                  }
+                    marginTop: 12,
+                  },
                 ]}
               >
                 <Text
                   style={[
                     styles.onboardingContinueText,
-                    { color: colors.primaryForeground }
+                    { color: colors.primaryForeground },
                   ]}
                 >
                   فتح حسابات النشر
@@ -2621,14 +2622,14 @@ function SourcesContent({
               styles.onboardingContinue,
               {
                 backgroundColor: colors.primary,
-                opacity: onboardingQuery.isFetching ? 0.7 : 1
-              }
+                opacity: onboardingQuery.isFetching ? 0.7 : 1,
+              },
             ]}
           >
             <Text
               style={[
                 styles.onboardingContinueText,
-                { color: colors.primaryForeground }
+                { color: colors.primaryForeground },
               ]}
             >
               {onboardingQuery.isFetching ? "جارٍ التحقق…" : "إعادة المحاولة"}
@@ -2651,7 +2652,7 @@ function SourcesContent({
             connectionsQuery.isError
               ? formatUserErrorMessage(
                   connectionsQuery.error,
-                  "تعذر تحميل حالة المصادر. تحقق من اتصالك وحاول التحديث."
+                  "تعذر تحميل حالة المصادر. تحقق من اتصالك وحاول التحديث.",
                 )
               : null
           }
@@ -2692,7 +2693,7 @@ function SourcesContent({
                 <Text
                   style={[
                     styles.setupHintText,
-                    { color: colors.accentForeground }
+                    { color: colors.accentForeground },
                   ]}
                 >
                   {connectionsQuery.isPending
@@ -2709,7 +2710,7 @@ function SourcesContent({
                   accessibilityRole="alert"
                   style={[
                     styles.error,
-                    { color: colors.destructive, textAlign: "center" }
+                    { color: colors.destructive, textAlign: "center" },
                   ]}
                 >
                   تعذر حفظ حالة الإعداد. تحقق من اتصال الإنترنت ثم أعد المحاولة.
@@ -2722,7 +2723,7 @@ function SourcesContent({
                   accessibilityState={{
                     disabled: continueDisabled,
                     busy:
-                      completeSocialSetup.isPending || progressSetup.isPending
+                      completeSocialSetup.isPending || progressSetup.isPending,
                   }}
                   disabled={continueDisabled}
                   onPress={() =>
@@ -2735,8 +2736,8 @@ function SourcesContent({
                     {
                       backgroundColor: continueDisabled
                         ? colors.disabled
-                        : colors.primary
-                    }
+                        : colors.primary,
+                    },
                   ]}
                 >
                   {completeSocialSetup.isPending || progressSetup.isPending ? (
@@ -2754,8 +2755,8 @@ function SourcesContent({
                         {
                           color: continueDisabled
                             ? colors.disabledForeground
-                            : colors.primaryForeground
-                        }
+                            : colors.primaryForeground,
+                        },
                       ]}
                     >
                       متابعة ←
@@ -2778,8 +2779,8 @@ function SourcesContent({
                     borderColor: colors.border,
                     backgroundColor: skipDisabled
                       ? colors.disabled
-                      : colors.card
-                  }
+                      : colors.card,
+                  },
                 ]}
               >
                 <Text
@@ -2788,8 +2789,8 @@ function SourcesContent({
                     {
                       color: skipDisabled
                         ? colors.disabledForeground
-                        : colors.foreground
-                    }
+                        : colors.foreground,
+                    },
                   ]}
                 >
                   إكمال لاحقًا ←
@@ -2809,7 +2810,7 @@ function SourcesContent({
               <Text
                 style={[
                   styles.requirementBody,
-                  { color: colors.mutedForeground, textAlign: "center" }
+                  { color: colors.mutedForeground, textAlign: "center" },
                 ]}
               >
                 جارٍ التحقق من حالة ربط واتساب…
@@ -2963,14 +2964,14 @@ function SourcesContent({
           whatsappInput?.phoneNumber
             ? parseWhatsAppPhoneNumber(
                 whatsappInput.phoneNumber,
-                whatsappPhoneCountry
+                whatsappPhoneCountry,
               )?.formatInternational()
             : undefined
         }
         parsedCallingCode={(() => {
           const parsed = parseWhatsAppPhoneNumber(
             whatsappInput?.phoneNumber ?? "",
-            whatsappPhoneCountry
+            whatsappPhoneCountry,
           );
           return parsed?.isValid()
             ? `+${parsed.countryCallingCode}`
@@ -3005,7 +3006,7 @@ function SourcesContent({
           groupSelectionsQuery.isError
             ? formatUserErrorMessage(
                 groupSelectionsQuery.error,
-                "تعذّر تحميل المجموعات المحفوظة."
+                "تعذّر تحميل المجموعات المحفوظة.",
               )
             : undefined
         }
@@ -3016,7 +3017,7 @@ function SourcesContent({
           groupsQuery.isError
             ? formatUserErrorMessage(
                 groupsQuery.error,
-                "تعذّر جلب قائمة المجموعات من واتساب."
+                "تعذّر جلب قائمة المجموعات من واتساب.",
               )
             : undefined
         }
@@ -3044,7 +3045,7 @@ function SourcesContent({
           actionableMessageCount: g.actionableMessageCount ?? 0,
           status: g.status,
           linkAutomation: g.linkAutomation,
-          productAutoExtract: g.productAutoExtract
+          productAutoExtract: g.productAutoExtract,
         }))}
         onSelectGroup={(nextGroup) => {
           const nextMode =
@@ -3057,7 +3058,7 @@ function SourcesContent({
             nextGroup.groupJid,
             nextGroup.groupName,
             groupMessagesFilter,
-            nextMode
+            nextMode,
           );
         }}
         onSelectAllGroups={() => {
@@ -3112,7 +3113,7 @@ function SourcesContent({
         onLoadMore={() => {
           if (!activeGroupJid || !groupMessagesData?.hasNextPage) return;
           void loadGroupMessages(activeGroupJid, (groupMessagesPage || 1) + 1, {
-            append: true
+            append: true,
           });
         }}
         convertingMessageIds={convertingWhatsAppGroups}
@@ -3130,7 +3131,7 @@ function SourcesContent({
           await invalidateAllWhatsAppCaches(activeGroupJid, {
             includeSenders: options?.includeSenders,
             includeSyncStatus: options?.includeSyncStatus ?? true,
-            includeProducts: options?.includeProducts ?? true
+            includeProducts: options?.includeProducts ?? true,
           });
           if (options?.reloadMessages && activeGroupJid) {
             await reloadLoadedGroupPagesInPlace(activeGroupJid);
@@ -3159,14 +3160,14 @@ const styles = StyleSheet.create({
     alignItems: "flex-start",
     gap: 12,
     borderWidth: 1,
-    padding: 16
+    padding: 16,
   },
   requirementIcon: {
     width: 42,
     height: 42,
     borderRadius: 14,
     alignItems: "center",
-    justifyContent: "center"
+    justifyContent: "center",
   },
   requirementCopy: { flex: 1, alignItems: "flex-start", gap: 7 },
   requirementTitleRow: {
@@ -3175,7 +3176,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
     flexWrap: "wrap",
-    gap: 8
+    gap: 8,
   },
   requirementTitle: { fontSize: 14, fontWeight: "800", textAlign: "right" },
   requirementBody: {
@@ -3183,19 +3184,19 @@ const styles = StyleSheet.create({
     fontSize: 14,
     lineHeight: 22,
     fontWeight: "700",
-    textAlign: "right"
+    textAlign: "right",
   },
   requirementHint: {
     width: "100%",
     fontSize: 13,
     lineHeight: 20,
-    textAlign: "right"
+    textAlign: "right",
   },
   syncEmptyPanel: { gap: 12, alignItems: "stretch" },
   disconnectedTop: {
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "center"
+    justifyContent: "center",
   },
   setupHero: { alignItems: "center", gap: 8 },
   setupHeroTitle: { fontSize: 27, fontWeight: "800", textAlign: "center" },
@@ -3203,7 +3204,7 @@ const styles = StyleSheet.create({
     fontSize: 15,
     lineHeight: 25,
     textAlign: "center",
-    maxWidth: 360
+    maxWidth: 360,
   },
   setupBack: {
     minHeight: 44,
@@ -3211,7 +3212,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 4,
     paddingHorizontal: 10,
-    paddingVertical: 8
+    paddingVertical: 8,
   },
   setupFooter: { gap: 12 },
   setupHint: {
@@ -3220,19 +3221,19 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    gap: 8
+    gap: 8,
   },
   setupHintText: {
     fontSize: 14,
     fontWeight: "700",
     textAlign: "center",
-    flexShrink: 1
+    flexShrink: 1,
   },
   setupPrimary: {
     minHeight: 54,
     borderRadius: 30,
     alignItems: "center",
-    justifyContent: "center"
+    justifyContent: "center",
   },
   setupPrimaryText: { fontSize: 18, fontWeight: "800" },
   setupSecondary: {
@@ -3240,7 +3241,7 @@ const styles = StyleSheet.create({
     borderRadius: 30,
     borderWidth: 1,
     alignItems: "center",
-    justifyContent: "center"
+    justifyContent: "center",
   },
   setupSecondaryText: { fontSize: 16, fontWeight: "800" },
   onboardingActions: { alignItems: "stretch", gap: 12, paddingTop: 2 },
@@ -3249,7 +3250,7 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     paddingHorizontal: 12,
     minHeight: 44,
-    justifyContent: "center"
+    justifyContent: "center",
   },
   onboardingSkipText: { fontSize: 14, fontWeight: "600" },
   onboardingContinue: {
@@ -3257,8 +3258,8 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     alignItems: "center",
     justifyContent: "center",
-    paddingHorizontal: 16
+    paddingHorizontal: 16,
   },
   onboardingContinueText: { fontSize: 14, fontWeight: "800" },
-  error: { fontSize: 13.5, lineHeight: 20, textAlign: "right" }
+  error: { fontSize: 13.5, lineHeight: 20, textAlign: "right" },
 });

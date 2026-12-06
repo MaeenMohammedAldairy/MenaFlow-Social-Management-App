@@ -4,7 +4,7 @@ import { Phone } from "lucide-react-native";
 import { getCountryCallingCode, type CountryCode } from "libphonenumber-js";
 import {
   CairoText as Text,
-  CairoTextInput as TextInput
+  CairoTextInput as TextInput,
 } from "@/components/CairoTypography";
 import { CountryPickerModal } from "@/components/sources/CountryPickerModal";
 import { useAuthTheme } from "@/hooks/useAuthTheme";
@@ -34,7 +34,7 @@ export function AuthPhoneField({
   field = "phone",
   label = "رقم الهاتف",
   /** Set by the parent when the submit button was pressed with a bad number. */
-  errorText
+  errorText,
 }: {
   value: string;
   onChangeText: (value: string) => void;
@@ -51,7 +51,7 @@ export function AuthPhoneField({
 
   const parsed = useMemo(
     () => parseWhatsAppPhoneNumber(value, country),
-    [value, country]
+    [value, country],
   );
   const callingCode = getCountryCallingCode(country);
   const showError = Boolean(errorText);
@@ -70,9 +70,9 @@ export function AuthPhoneField({
               : focused
                 ? theme.primary
                 : theme.controlBorder,
-            backgroundColor: theme.inputSurface
+            backgroundColor: theme.inputSurface,
           },
-          focused && authStyles.inputFocused
+          focused && authStyles.inputFocused,
         ]}
       >
         <Pressable
@@ -104,7 +104,7 @@ export function AuthPhoneField({
             authStyles.input,
             authStyles.ltrInput,
             !value && { textAlign: "right" },
-            { color: theme.foreground }
+            { color: theme.foreground },
           ]}
           accessibilityLabel={label}
           accessibilityHint="أدخل الرقم دون مفتاح الدولة؛ مفتاح الدولة ظاهر على اليسار."
@@ -147,13 +147,13 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 4,
-    paddingHorizontal: 2
+    paddingHorizontal: 2,
   },
   countryCode: { fontSize: 15, fontWeight: "800" },
   countryChevron: { fontSize: 12, fontWeight: "700" },
   divider: {
     width: StyleSheet.hairlineWidth,
     alignSelf: "stretch",
-    marginVertical: 8
-  }
+    marginVertical: 8,
+  },
 });

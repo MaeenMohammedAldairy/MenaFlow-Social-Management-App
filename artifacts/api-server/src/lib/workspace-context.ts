@@ -5,27 +5,27 @@ import {
   workspaceMembers,
   workspaceOnboarding,
   workspaceSubscriptions,
-  workspaces
+  workspaces,
 } from "@workspace/db";
 import {
   createRequireWorkspace,
-  requestWorkspaceContext
+  requestWorkspaceContext,
 } from "./workspace-middleware";
 import { type WorkspaceRepository } from "./workspace-resolution";
 
 export {
   resolveWorkspaceContext,
-  WorkspaceContextError
+  WorkspaceContextError,
 } from "./workspace-resolution";
 export {
   createRequireWorkspace,
-  requestWorkspaceContext
+  requestWorkspaceContext,
 } from "./workspace-middleware";
 export type {
   WorkspaceContext,
   WorkspaceMembership,
   WorkspaceRepository,
-  WorkspaceTransaction
+  WorkspaceTransaction,
 } from "./workspace-resolution";
 
 const databaseRepository: WorkspaceRepository = {
@@ -35,7 +35,7 @@ const databaseRepository: WorkspaceRepository = {
         lockUser: async (userId) => {
           await transaction.execute(
             // Transaction-scoped lock serializes first-workspace creation per Clerk user.
-            sql`SELECT pg_advisory_xact_lock(hashtextextended(${userId}, 0))`
+            sql`SELECT pg_advisory_xact_lock(hashtextextended(${userId}, 0))`,
           );
         },
         listMemberships: async (userId) =>
@@ -43,12 +43,12 @@ const databaseRepository: WorkspaceRepository = {
             .select({
               workspaceId: workspaceMembers.workspaceId,
               workspaceName: workspaces.name,
-              role: workspaceMembers.role
+              role: workspaceMembers.role,
             })
             .from(workspaceMembers)
             .innerJoin(
               workspaces,
-              eq(workspaceMembers.workspaceId, workspaces.id)
+              eq(workspaceMembers.workspaceId, workspaces.id),
             )
             .where(eq(workspaceMembers.userId, userId)),
         createWorkspace: async (input) => {
@@ -65,7 +65,7 @@ const databaseRepository: WorkspaceRepository = {
             // on the old length while the pricing page advertised the new one.
             trialEndsAt: trialEndsAt(now),
             createdAt: now,
-            updatedAt: now
+            updatedAt: now,
           });
         },
         createOnboardingProgress: async (input) => {
@@ -74,11 +74,11 @@ const databaseRepository: WorkspaceRepository = {
         createOwnerMembership: async (input) => {
           await transaction.insert(workspaceMembers).values({
             ...input,
-            role: "owner"
+            role: "owner",
           });
-        }
-      })
-    )
+        },
+      }),
+    ),
 };
 
 export function requestWorkspaceId(req: import("express").Request): string {

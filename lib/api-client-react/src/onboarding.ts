@@ -1,11 +1,11 @@
 import {
   completeSocialAccountsSetup,
   getGetOnboardingStatusQueryKey,
-  updateOnboardingProgress as sendOnboardingProgress
+  updateOnboardingProgress as sendOnboardingProgress,
 } from "./generated/api";
 import type {
   OnboardingProgressInputAction,
-  OnboardingStatus
+  OnboardingStatus,
 } from "./generated/api.schemas";
 
 export type OnboardingAction = OnboardingProgressInputAction;
@@ -17,11 +17,11 @@ export function getOnboardingStatusQueryKey(userId: string | null) {
 export function saveOnboardingProgress(
   action: OnboardingAction,
   options?: Parameters<typeof sendOnboardingProgress>[1],
-  expectedStep?: number
+  expectedStep?: number,
 ): Promise<OnboardingStatus> {
   return sendOnboardingProgress(
     { action, ...(expectedStep === undefined ? {} : { expectedStep }) },
-    options
+    options,
   );
 }
 
@@ -36,7 +36,7 @@ export function saveOnboardingProgress(
  * a flag — and one of them, on the sources screen, only ever wanted the check.
  */
 export function confirmSocialAccountsSetup(
-  options?: Parameters<typeof completeSocialAccountsSetup>[0]
+  options?: Parameters<typeof completeSocialAccountsSetup>[0],
 ): Promise<OnboardingStatus> {
   return completeSocialAccountsSetup(options);
 }

@@ -5,13 +5,13 @@ import {
   ScrollView,
   StyleSheet,
   View,
-  useWindowDimensions
+  useWindowDimensions,
 } from "react-native";
 import { Link } from "expo-router";
 import { CairoText as Text } from "@/components/CairoTypography";
 import {
   LucideIcon as Icon,
-  type LucideIconName
+  type LucideIconName,
 } from "@/components/LucideIcon";
 import colors from "@/constants/colors";
 import { channelNote, marketingPlans } from "@/constants/pricing";
@@ -42,7 +42,7 @@ const palette = {
   phoneRowText: colors.dark.foreground,
   phoneRowMuted: colors.dark.mutedForeground,
   ctaGlow: colors.light.accentForeground,
-  ctaSubtext: colors.light.accent
+  ctaSubtext: colors.light.accent,
 };
 
 const features: Array<{
@@ -53,39 +53,39 @@ const features: Array<{
   {
     icon: "message-circle",
     title: "ردود ذكية\nوتفاعل أفضل",
-    description: "ردود مقترحة بلغة عميلك من محادثات واتساب وفيسبوك وإنستغرام."
+    description: "ردود مقترحة بلغة عميلك من محادثات واتساب وفيسبوك وإنستغرام.",
   },
   {
     icon: "truck",
     title: "إدارة الطلبات\nوالتوصيل",
-    description: "طلبات تُنشأ من المحادثات وتُتابع حتى التسليم."
+    description: "طلبات تُنشأ من المحادثات وتُتابع حتى التسليم.",
   },
   {
     icon: "bar-chart-2",
     title: "تحليلات\nمتقدمة",
-    description: "أرقام النشر والمحادثات والطلبات في تقرير واحد."
+    description: "أرقام النشر والمحادثات والطلبات في تقرير واحد.",
   },
   {
     icon: "shield",
     title: "أمان عالٍ\nوحماية لبياناتك",
-    description: "تشفير للرموز والرسائل الخاصة وفصل كامل للمساحات."
+    description: "تشفير للرموز والرسائل الخاصة وفصل كامل للمساحات.",
   },
   {
     icon: "share-2",
     title: "ربط جميع\nقنواتك",
-    description: "فيسبوك وإنستغرام وواتساب في مساحة عمل واحدة."
+    description: "فيسبوك وإنستغرام وواتساب في مساحة عمل واحدة.",
   },
   {
     icon: "clock",
     title: "جدولة المنشورات\nوإدارة المحتوى",
-    description: "اعتماد بشري قبل كل نشر، وسجل لما نُشر فعلًا."
-  }
+    description: "اعتماد بشري قبل كل نشر، وسجل لما نُشر فعلًا.",
+  },
 ];
 
 const dashboardPoints = [
   "إدارة متعددة الأنشطة داخل مساحة عمل واحدة",
   "متابعة المبيعات والأداء من شاشة واحدة",
-  "تنبيهات فورية للمهام التي تحتاج إجراءً"
+  "تنبيهات فورية للمهام التي تحتاج إجراءً",
 ];
 
 const trustItems: Array<{ icon: LucideIconName; title: string; note: string }> =
@@ -93,36 +93,36 @@ const trustItems: Array<{ icon: LucideIconName; title: string; note: string }> =
     {
       icon: "message-circle",
       title: "دعم عبر واتساب",
-      note: "فريق يرد على أسئلتك"
+      note: "فريق يرد على أسئلتك",
     },
     {
       icon: "globe",
       title: "مصمّم للمتاجر اليمنية",
-      note: "بالعربية ومن اليمين لليسار"
+      note: "بالعربية ومن اليمين لليسار",
     },
     {
       icon: "shield",
       title: "بيانات معزولة ومشفّرة",
-      note: "لكل مساحة عمل مفاتيحها"
-    }
+      note: "لكل مساحة عمل مفاتيحها",
+    },
   ];
 
 const steps = [
   {
     number: "1",
     title: "أنشئ حسابك",
-    description: "سجّل بياناتك وأنشئ مساحة العمل الخاصة بنشاطك."
+    description: "سجّل بياناتك وأنشئ مساحة العمل الخاصة بنشاطك.",
   },
   {
     number: "2",
     title: "اربط قنواتك",
-    description: "اختر الحسابات ومصادر الرسائل التي تريد إدارتها."
+    description: "اختر الحسابات ومصادر الرسائل التي تريد إدارتها.",
   },
   {
     number: "3",
     title: "ابدأ التنظيم",
-    description: "تابع المحتوى والمحادثات والمنتجات والطلبات من لوحة واحدة."
-  }
+    description: "تابع المحتوى والمحادثات والمنتجات والطلبات من لوحة واحدة.",
+  },
 ];
 
 const faqs = [
@@ -130,32 +130,32 @@ const faqs = [
     id: "whatsapp",
     question: "هل يعمل مع واتساب أعمال؟",
     answer:
-      "نعم. تربط واتساب أعمال بمساحة العمل من قسم المصادر، فتصل الرسائل الواردة وتظهر بجانب محادثات فيسبوك وإنستغرام."
+      "نعم. تربط واتساب أعمال بمساحة العمل من قسم المصادر، فتصل الرسائل الواردة وتظهر بجانب محادثات فيسبوك وإنستغرام.",
   },
   {
     id: "start",
     question: "هل أحتاج بطاقة بنكية للبدء؟",
     answer:
-      "لا. الخطة المجانية تكفي لتجربة النشر وتنظيم الطلبات، والباقات المدفوعة اختيارية ومعروضة حاليًا للتعريف بحدودها."
+      "لا. الخطة المجانية تكفي لتجربة النشر وتنظيم الطلبات، والباقات المدفوعة اختيارية ومعروضة حاليًا للتعريف بحدودها.",
   },
   {
     id: "platforms",
     question: "أي المنصات مدعومة؟",
     answer:
-      "فيسبوك وإنستغرام عبر ميتا، وواتساب أعمال. يتم ربط الحسابات من قسم الحسابات داخل التطبيق."
+      "فيسبوك وإنستغرام عبر ميتا، وواتساب أعمال. يتم ربط الحسابات من قسم الحسابات داخل التطبيق.",
   },
   {
     id: "arabic",
     question: "هل الواجهة عربية بالكامل؟",
     answer:
-      "نعم، على تطبيق الجوال ونسخة الويب من اليمين إلى اليسار مع دعم كامل للأرقام العربية والإنجليزية في الإدخال والأسعار."
+      "نعم، على تطبيق الجوال ونسخة الويب من اليمين إلى اليسار مع دعم كامل للأرقام العربية والإنجليزية في الإدخال والأسعار.",
   },
   {
     id: "data",
     question: "أين تُخزَّن بياناتي؟",
     answer:
-      "بيانات كل مساحة عمل معزولة عن غيرها، وتفاصيل المعالجة والحذف موضّحة في سياسة الخصوصية."
-  }
+      "بيانات كل مساحة عمل معزولة عن غيرها، وتفاصيل المعالجة والحذف موضّحة في سياسة الخصوصية.",
+  },
 ];
 
 const dashboardActivity: Array<{
@@ -164,7 +164,7 @@ const dashboardActivity: Array<{
   time: string;
 }> = [
   { icon: "message-circle", label: "رسالة واتساب جديدة", time: "الآن" },
-  { icon: "file-text", label: "مسودة منشور جاهزة", time: "قبل ٥ د" }
+  { icon: "file-text", label: "مسودة منشور جاهزة", time: "قبل ٥ د" },
 ];
 
 /** Ascending heights: in RTL the first bar sits on the right, so the chart
@@ -175,7 +175,7 @@ const navLinks = [
   { key: "features", label: "المزايا" },
   { key: "dashboard", label: "لوحة التحكم" },
   { key: "pricing", label: "الأسعار" },
-  { key: "faq", label: "الأسئلة" }
+  { key: "faq", label: "الأسئلة" },
 ];
 
 export function MarketingLandingPage() {
@@ -193,7 +193,7 @@ export function MarketingLandingPage() {
     if (offset === undefined) return;
     scrollRef.current?.scrollTo({
       y: Math.max(0, offset - 16),
-      animated: true
+      animated: true,
     });
   };
   const trackSection =
@@ -211,7 +211,7 @@ export function MarketingLandingPage() {
         <View
           style={[
             styles.content,
-            { width: contentWidth, maxWidth: contentWidth }
+            { width: contentWidth, maxWidth: contentWidth },
           ]}
         >
           {/* Top bar */}
@@ -258,7 +258,7 @@ export function MarketingLandingPage() {
                 style={[
                   styles.mascot,
                   narrow ? styles.mascotNarrow : null,
-                  wide ? styles.mascotWide : null
+                  wide ? styles.mascotWide : null,
                 ]}
                 resizeMode="contain"
                 accessibilityLabel="شخصية MenaFlow مع أيقونات فيسبوك وإنستغرام وواتساب"
@@ -321,13 +321,13 @@ export function MarketingLandingPage() {
                   style={[
                     styles.featureCard,
                     narrow ? styles.featureCardNarrow : null,
-                    narrow ? styles.featureCardRow : null
+                    narrow ? styles.featureCardRow : null,
                   ]}
                 >
                   <View
                     style={[
                       styles.featureIcon,
-                      narrow && styles.featureIconNarrow
+                      narrow && styles.featureIconNarrow,
                     ]}
                   >
                     <Icon
@@ -339,7 +339,7 @@ export function MarketingLandingPage() {
                   <Text
                     style={[
                       styles.featureTitle,
-                      narrow && styles.featureTitleRow
+                      narrow && styles.featureTitleRow,
                     ]}
                   >
                     {feature.title}
@@ -409,7 +409,7 @@ export function MarketingLandingPage() {
                   {[
                     { value: "24", label: "محادثة" },
                     { value: "8", label: "طلب" },
-                    { value: "12", label: "منشور" }
+                    { value: "12", label: "منشور" },
                   ].map((stat) => (
                     <View key={stat.label} style={styles.phoneStat}>
                       <Text style={styles.phoneStatValue}>{stat.value}</Text>
@@ -439,8 +439,8 @@ export function MarketingLandingPage() {
                             backgroundColor:
                               index >= chartBars.length - 3
                                 ? palette.green
-                                : palette.greenSoft
-                          }
+                                : palette.greenSoft,
+                          },
                         ]}
                       />
                     ))}
@@ -481,7 +481,7 @@ export function MarketingLandingPage() {
                   <View
                     style={[
                       styles.trustDivider,
-                      compact && styles.trustDividerStacked
+                      compact && styles.trustDividerStacked,
                     ]}
                   />
                 ) : null}
@@ -559,7 +559,7 @@ export function MarketingLandingPage() {
                   key={plan.id}
                   style={[
                     styles.planCard,
-                    plan.id === "starter" && styles.planCardHighlight
+                    plan.id === "starter" && styles.planCardHighlight,
                   ]}
                 >
                   <Text style={styles.planName}>{plan.name}</Text>
@@ -591,7 +591,7 @@ export function MarketingLandingPage() {
                         styles.planButton,
                         plan.id === "starter"
                           ? styles.planButtonPrimary
-                          : styles.planButtonSecondary
+                          : styles.planButtonSecondary,
                       ])}
                     >
                       <Text
@@ -705,7 +705,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    gap: 12
+    gap: 12,
   },
   languagePill: {
     minHeight: 44,
@@ -717,7 +717,7 @@ const styles = StyleSheet.create({
     borderColor: palette.border,
     borderRadius: 999,
     paddingHorizontal: 14,
-    paddingVertical: 8
+    paddingVertical: 8,
   },
   languageText: { fontSize: 13, fontWeight: "700", color: palette.ink },
   brand: { flexDirection: "row", alignItems: "center", gap: 8 },
@@ -726,7 +726,7 @@ const styles = StyleSheet.create({
     fontSize: 20,
     fontWeight: "800",
     color: palette.ink,
-    letterSpacing: -0.4
+    letterSpacing: -0.4,
   },
 
   navRow: {
@@ -734,7 +734,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "flex-end",
     gap: 18,
-    paddingVertical: 4
+    paddingVertical: 4,
   },
   navLink: { minHeight: 44, justifyContent: "center", paddingVertical: 6 },
   navText: { fontSize: 14, fontWeight: "700", color: palette.inkSoft },
@@ -746,7 +746,7 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     paddingHorizontal: 16,
     paddingVertical: 8,
-    backgroundColor: palette.white
+    backgroundColor: palette.white,
   },
   navSignInText: { fontSize: 14, fontWeight: "800", color: palette.ink },
 
@@ -756,13 +756,13 @@ const styles = StyleSheet.create({
     borderColor: palette.border,
     borderRadius: 28,
     padding: 18,
-    gap: 10
+    gap: 10,
   },
   heroWide: {
     flexDirection: "row",
     alignItems: "center",
     gap: 24,
-    padding: 28
+    padding: 28,
   },
   heroArt: { alignItems: "center", justifyContent: "center" },
   heroArtWide: { width: "44%" },
@@ -775,26 +775,26 @@ const styles = StyleSheet.create({
     lineHeight: 40,
     fontWeight: "800",
     color: palette.ink,
-    textAlign: "right"
+    textAlign: "right",
   },
   heroTitleAccent: {
     fontSize: 28,
     lineHeight: 40,
     fontWeight: "800",
     color: palette.green,
-    textAlign: "right"
+    textAlign: "right",
   },
   heroBody: {
     fontSize: 15,
     lineHeight: 24,
     color: palette.inkSoft,
-    textAlign: "right"
+    textAlign: "right",
   },
   heroActions: {
     flexDirection: "row",
     alignItems: "center",
     gap: 10,
-    marginTop: 4
+    marginTop: 4,
   },
   heroActionsNarrow: { flexDirection: "column", alignItems: "stretch" },
   primaryCta: {
@@ -805,7 +805,7 @@ const styles = StyleSheet.create({
     gap: 8,
     backgroundColor: palette.green,
     borderRadius: 999,
-    paddingHorizontal: 22
+    paddingHorizontal: 22,
   },
   primaryCtaText: { fontSize: 15, fontWeight: "800", color: palette.white },
   secondaryCta: {
@@ -818,7 +818,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: palette.border,
     borderRadius: 999,
-    paddingHorizontal: 20
+    paddingHorizontal: 20,
   },
   secondaryCtaText: { fontSize: 14, fontWeight: "800", color: palette.ink },
 
@@ -828,7 +828,7 @@ const styles = StyleSheet.create({
     borderColor: palette.border,
     borderRadius: 28,
     padding: 18,
-    gap: 16
+    gap: 16,
   },
   sectionRuleRow: { flexDirection: "row", alignItems: "center", gap: 10 },
   sectionRule: { flex: 1, height: 1, backgroundColor: palette.border },
@@ -836,7 +836,7 @@ const styles = StyleSheet.create({
     fontSize: 18,
     fontWeight: "800",
     color: palette.ink,
-    textAlign: "center"
+    textAlign: "center",
   },
   featureGrid: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
   featureCard: {
@@ -851,7 +851,7 @@ const styles = StyleSheet.create({
     borderColor: palette.border,
     borderRadius: 18,
     paddingVertical: 16,
-    paddingHorizontal: 10
+    paddingHorizontal: 10,
   },
   featureCardNarrow: { flexBasis: "45%", minWidth: 130, minHeight: 72 },
   // Phones get a compact row card (icon beside the label): the stacked card ate
@@ -863,14 +863,14 @@ const styles = StyleSheet.create({
     gap: 8,
     paddingHorizontal: 11,
     paddingVertical: 12,
-    borderRadius: 16
+    borderRadius: 16,
   },
   featureIconNarrow: { width: 32, height: 32, borderRadius: 10 },
   featureTitleRow: {
     flex: 1,
     fontSize: 14,
     lineHeight: 20,
-    textAlign: "right"
+    textAlign: "right",
   },
   featureIcon: {
     width: 42,
@@ -878,20 +878,20 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: palette.greenSoft,
-    borderRadius: 13
+    borderRadius: 13,
   },
   featureTitle: {
     fontSize: 14,
     lineHeight: 21,
     fontWeight: "800",
     color: palette.ink,
-    textAlign: "center"
+    textAlign: "center",
   },
   featureDescription: {
     fontSize: 13,
     lineHeight: 19,
     color: palette.inkSoft,
-    textAlign: "center"
+    textAlign: "center",
   },
 
   dashboard: { gap: 20, paddingVertical: 14 },
@@ -901,7 +901,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 40,
-    paddingVertical: 18
+    paddingVertical: 18,
   },
   phoneWrap: { alignItems: "center", justifyContent: "center" },
   phoneWrapWide: { flex: 1 },
@@ -917,7 +917,7 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.2,
     shadowRadius: 22,
     shadowOffset: { width: 0, height: 12 },
-    elevation: 8
+    elevation: 8,
   },
   phoneNotch: {
     alignSelf: "center",
@@ -925,12 +925,12 @@ const styles = StyleSheet.create({
     height: 4,
     borderRadius: 2,
     backgroundColor: palette.phoneNotch,
-    marginBottom: 1
+    marginBottom: 1,
   },
   phoneHeader: {
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "space-between"
+    justifyContent: "space-between",
   },
   phoneBrandGroup: { flexDirection: "row", alignItems: "center", gap: 5 },
   phoneBrandIcon: { width: 15, height: 15, borderRadius: 4 },
@@ -938,7 +938,7 @@ const styles = StyleSheet.create({
     fontSize: 10.5,
     fontWeight: "800",
     color: palette.white,
-    letterSpacing: 0.2
+    letterSpacing: 0.2,
   },
   phoneLive: {
     flexDirection: "row",
@@ -947,18 +947,18 @@ const styles = StyleSheet.create({
     backgroundColor: palette.phoneBadgeSurface,
     borderRadius: 999,
     paddingHorizontal: 6,
-    paddingVertical: 2
+    paddingVertical: 2,
   },
   phoneLiveDot: {
     width: 5,
     height: 5,
     borderRadius: 3,
-    backgroundColor: palette.green
+    backgroundColor: palette.green,
   },
   phoneLiveText: {
     fontSize: 7.5,
     fontWeight: "700",
-    color: palette.phoneBadgeText
+    color: palette.phoneBadgeText,
   },
   phoneStats: { flexDirection: "row", gap: 6 },
   phoneStat: {
@@ -967,7 +967,7 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     paddingVertical: 8,
     alignItems: "center",
-    gap: 2
+    gap: 2,
   },
   phoneStatValue: { fontSize: 15, fontWeight: "800", color: palette.ink },
   phoneStatLabel: { fontSize: 8, fontWeight: "600", color: palette.inkSoft },
@@ -975,13 +975,13 @@ const styles = StyleSheet.create({
     backgroundColor: palette.white,
     borderRadius: 14,
     padding: 10,
-    gap: 8
+    gap: 8,
   },
   phoneCardHead: {
     flexDirection: "row",
     alignItems: "flex-start",
     justifyContent: "space-between",
-    gap: 6
+    gap: 6,
   },
   phoneCardTitleGroup: { flexShrink: 1, gap: 1 },
   phoneCardTitle: { fontSize: 9.5, fontWeight: "800", color: palette.ink },
@@ -993,13 +993,13 @@ const styles = StyleSheet.create({
     backgroundColor: palette.greenSoft,
     borderRadius: 7,
     paddingHorizontal: 5,
-    paddingVertical: 2
+    paddingVertical: 2,
   },
   chart: {
     height: 74,
     flexDirection: "row",
     alignItems: "flex-end",
-    gap: 5
+    gap: 5,
   },
   chartBar: { flex: 1, borderTopLeftRadius: 4, borderTopRightRadius: 4 },
   chartAxis: { flexDirection: "row", alignItems: "center", gap: 6 },
@@ -1013,7 +1013,7 @@ const styles = StyleSheet.create({
     backgroundColor: palette.phoneRowSurface,
     borderRadius: 10,
     paddingHorizontal: 8,
-    paddingVertical: 7
+    paddingVertical: 7,
   },
   phoneRowIcon: {
     width: 18,
@@ -1021,13 +1021,13 @@ const styles = StyleSheet.create({
     borderRadius: 6,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: palette.phoneBadgeSurface
+    backgroundColor: palette.phoneBadgeSurface,
   },
   phoneRowText: {
     flex: 1,
     fontSize: 8.5,
     fontWeight: "600",
-    color: palette.phoneRowText
+    color: palette.phoneRowText,
   },
   phoneRowTime: { fontSize: 7, color: palette.phoneRowMuted },
 
@@ -1038,19 +1038,19 @@ const styles = StyleSheet.create({
     lineHeight: 34,
     fontWeight: "800",
     color: palette.ink,
-    textAlign: "right"
+    textAlign: "right",
   },
   dashboardBody: {
     fontSize: 15,
     lineHeight: 24,
     color: palette.inkSoft,
-    textAlign: "right"
+    textAlign: "right",
   },
   dashboardPoints: {
     gap: 8,
     backgroundColor: palette.greenSoft,
     borderRadius: 18,
-    padding: 14
+    padding: 14,
   },
   dashboardPoint: { flexDirection: "row", alignItems: "center", gap: 8 },
   dashboardPointText: {
@@ -1059,7 +1059,7 @@ const styles = StyleSheet.create({
     lineHeight: 21,
     fontWeight: "700",
     color: palette.ink,
-    textAlign: "right"
+    textAlign: "right",
   },
 
   trustBar: {
@@ -1070,7 +1070,7 @@ const styles = StyleSheet.create({
     borderColor: palette.border,
     borderRadius: 24,
     paddingVertical: 14,
-    paddingHorizontal: 10
+    paddingHorizontal: 10,
   },
   trustBarStacked: {
     flexDirection: "column",
@@ -1078,12 +1078,12 @@ const styles = StyleSheet.create({
     gap: 12,
     borderRadius: 20,
     paddingVertical: 16,
-    paddingHorizontal: 16
+    paddingHorizontal: 16,
   },
   trustDivider: {
     width: 1,
     alignSelf: "stretch",
-    backgroundColor: palette.border
+    backgroundColor: palette.border,
   },
   trustDividerStacked: { width: "100%", height: 1 },
   trustItem: {
@@ -1096,7 +1096,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     gap: 6,
-    paddingHorizontal: 4
+    paddingHorizontal: 4,
   },
   trustItemStacked: {
     // A `0%` basis collapses the row to zero height whenever the card has a
@@ -1106,7 +1106,7 @@ const styles = StyleSheet.create({
     flexBasis: "auto",
     justifyContent: "flex-start",
     paddingHorizontal: 0,
-    gap: 10
+    gap: 10,
   },
   trustIcon: {
     width: 30,
@@ -1114,14 +1114,14 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: palette.mintSoft,
-    borderRadius: 10
+    borderRadius: 10,
   },
   trustCopy: { flexShrink: 1, gap: 2 },
   trustTitle: {
     fontSize: 13,
     fontWeight: "800",
     color: palette.ink,
-    textAlign: "right"
+    textAlign: "right",
   },
   trustNote: { fontSize: 12, color: palette.inkSoft, textAlign: "right" },
 
@@ -1133,7 +1133,7 @@ const styles = StyleSheet.create({
     backgroundColor: palette.green,
     borderRadius: 26,
     padding: 20,
-    overflow: "hidden"
+    overflow: "hidden",
   },
   ctaGlow: {
     position: "absolute",
@@ -1143,20 +1143,20 @@ const styles = StyleSheet.create({
     backgroundColor: palette.ctaGlow,
     opacity: 0.35,
     top: -90,
-    right: -60
+    right: -60,
   },
   ctaCopy: { flex: 1, minWidth: 220, gap: 4 },
   ctaTitle: {
     fontSize: 19,
     fontWeight: "800",
     color: palette.white,
-    textAlign: "right"
+    textAlign: "right",
   },
   ctaBody: {
     fontSize: 14,
     lineHeight: 21,
     color: palette.ctaSubtext,
-    textAlign: "right"
+    textAlign: "right",
   },
   ctaButton: {
     minHeight: 46,
@@ -1165,7 +1165,7 @@ const styles = StyleSheet.create({
     gap: 8,
     backgroundColor: palette.white,
     borderRadius: 999,
-    paddingHorizontal: 22
+    paddingHorizontal: 22,
   },
   ctaButtonText: { fontSize: 14, fontWeight: "800", color: palette.greenDark },
 
@@ -1174,21 +1174,21 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: "800",
     color: palette.green,
-    textAlign: "right"
+    textAlign: "right",
   },
   sectionTitle: {
     fontSize: 21,
     lineHeight: 32,
     fontWeight: "800",
     color: palette.ink,
-    textAlign: "right"
+    textAlign: "right",
   },
   sectionBody: {
     fontSize: 14,
     lineHeight: 22,
     color: palette.inkSoft,
     textAlign: "right",
-    marginBottom: 6
+    marginBottom: 6,
   },
 
   stepGrid: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
@@ -1201,7 +1201,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: palette.border,
     borderRadius: 20,
-    padding: 16
+    padding: 16,
   },
   stepBadge: {
     width: 28,
@@ -1209,20 +1209,20 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: palette.greenSoft,
-    borderRadius: 9
+    borderRadius: 9,
   },
   stepBadgeText: { fontSize: 14, fontWeight: "800", color: palette.greenDark },
   stepTitle: {
     fontSize: 15,
     fontWeight: "800",
     color: palette.ink,
-    textAlign: "right"
+    textAlign: "right",
   },
   stepBody: {
     fontSize: 14,
     lineHeight: 21,
     color: palette.inkSoft,
-    textAlign: "right"
+    textAlign: "right",
   },
 
   planGrid: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
@@ -1235,14 +1235,14 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: palette.border,
     borderRadius: 22,
-    padding: 16
+    padding: 16,
   },
   planCardHighlight: { borderColor: palette.green, borderWidth: 2 },
   planName: {
     fontSize: 15,
     fontWeight: "800",
     color: palette.ink,
-    textAlign: "right"
+    textAlign: "right",
   },
   planPriceRow: { flexDirection: "row", alignItems: "flex-end", gap: 4 },
   planPrice: { fontSize: 26, fontWeight: "800", color: palette.ink },
@@ -1251,7 +1251,7 @@ const styles = StyleSheet.create({
     fontSize: 14,
     lineHeight: 21,
     color: palette.inkSoft,
-    textAlign: "right"
+    textAlign: "right",
   },
   planLimits: { gap: 6, marginTop: 2 },
   planLimit: { flexDirection: "row", alignItems: "center", gap: 6 },
@@ -1259,37 +1259,37 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: palette.ink,
     textAlign: "right",
-    flex: 1
+    flex: 1,
   },
   planButton: {
     minHeight: 44,
     alignItems: "center",
     justifyContent: "center",
     borderRadius: 999,
-    marginTop: 4
+    marginTop: 4,
   },
   planButtonPrimary: { backgroundColor: palette.green },
   planButtonSecondary: {
     backgroundColor: palette.white,
     borderWidth: 1,
-    borderColor: palette.border
+    borderColor: palette.border,
   },
   planButtonPrimaryText: {
     fontSize: 14,
     fontWeight: "800",
-    color: palette.white
+    color: palette.white,
   },
   planButtonSecondaryText: {
     fontSize: 14,
     fontWeight: "800",
-    color: palette.ink
+    color: palette.ink,
   },
   channelNote: {
     fontSize: 13,
     lineHeight: 20,
     color: palette.inkSoft,
     textAlign: "right",
-    marginTop: 4
+    marginTop: 4,
   },
 
   faqList: { gap: 8 },
@@ -1300,27 +1300,27 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     paddingHorizontal: 14,
     paddingVertical: 12,
-    gap: 8
+    gap: 8,
   },
   faqHeading: {
     minHeight: 44,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    gap: 10
+    gap: 10,
   },
   faqQuestion: {
     flex: 1,
     fontSize: 14,
     fontWeight: "800",
     color: palette.ink,
-    textAlign: "right"
+    textAlign: "right",
   },
   faqAnswer: {
     fontSize: 14,
     lineHeight: 22,
     color: palette.inkSoft,
-    textAlign: "right"
+    textAlign: "right",
   },
 
   footer: {
@@ -1328,7 +1328,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     paddingVertical: 20,
     borderTopWidth: 1,
-    borderTopColor: palette.border
+    borderTopColor: palette.border,
   },
   footerBrand: { flexDirection: "row", alignItems: "center", gap: 6 },
   footerIcon: { width: 24, height: 24, borderRadius: 8 },
@@ -1338,13 +1338,17 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     flexWrap: "wrap",
     gap: 6,
-    justifyContent: "center"
+    justifyContent: "center",
   },
   footerLinkButton: {
     minHeight: 44,
     justifyContent: "center",
-    paddingHorizontal: 8
+    paddingHorizontal: 8,
   },
   footerLink: { fontSize: 13, fontWeight: "700", color: palette.greenDark },
-  footerCopyright: { fontSize: 12, color: palette.inkSoft, textAlign: "center" }
+  footerCopyright: {
+    fontSize: 12,
+    color: palette.inkSoft,
+    textAlign: "center",
+  },
 });

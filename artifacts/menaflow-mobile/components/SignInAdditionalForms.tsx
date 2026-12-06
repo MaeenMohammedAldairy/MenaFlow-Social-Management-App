@@ -6,12 +6,12 @@ import {
   type StyleProp,
   type TextInputProps,
   type ViewStyle,
-  View
+  View,
 } from "react-native";
 import { KeyRound, LockKeyhole, Mail, RefreshCw } from "lucide-react-native";
 import {
   CairoText as Text,
-  CairoTextInput as TextInput
+  CairoTextInput as TextInput,
 } from "@/components/CairoTypography";
 import { authStyles } from "@/components/AuthFrame";
 import { AuthAlert } from "@/components/AuthAlert";
@@ -19,7 +19,7 @@ import { useAuthTheme } from "@/hooks/useAuthTheme";
 import type { ResetStep, SecondFactorStrategy } from "@/hooks/use-sign-in-flow";
 import {
   resendButtonLabel,
-  resendSecondsRemaining
+  resendSecondsRemaining,
 } from "@/lib/resend-cooldown";
 
 type InputFocusProps = Pick<
@@ -45,7 +45,7 @@ export function SecondFactorForm({
   secondFactorLabel,
   inputRowStyle,
   inputFocusProps,
-  loading
+  loading,
 }: SharedFormProps & {
   signInStatus: string;
   availableFactors: Array<{
@@ -84,8 +84,8 @@ export function SecondFactorForm({
                   : colors.border,
               backgroundColor:
                 secondFactor === factor.strategy ? colors.accent : colors.card,
-              opacity: loading ? 0.55 : 1
-            }
+              opacity: loading ? 0.55 : 1,
+            },
           ]}
         >
           <Text style={[authStyles.secondaryText, { color: colors.primary }]}>
@@ -123,7 +123,7 @@ export function SecondFactorForm({
                 authStyles.input,
                 authStyles.ltrInput,
                 !verificationCode && { textAlign: "right" },
-                { color: colors.foreground }
+                { color: colors.foreground },
               ]}
               accessibilityLabel="رمز التحقق"
               {...inputFocusProps("second-factor")}
@@ -141,8 +141,10 @@ export function SecondFactorForm({
                 style={[
                   authStyles.button,
                   {
-                    backgroundColor: disabled ? colors.disabled : colors.primary
-                  }
+                    backgroundColor: disabled
+                      ? colors.disabled
+                      : colors.primary,
+                  },
                 ]}
               >
                 <Text
@@ -151,8 +153,8 @@ export function SecondFactorForm({
                     {
                       color: disabled
                         ? colors.disabledForeground
-                        : colors.primaryForeground
-                    }
+                        : colors.primaryForeground,
+                    },
                   ]}
                 >
                   {loading ? "جارٍ التحقق…" : "تأكيد الرمز"}
@@ -171,7 +173,7 @@ export function SecondFactorForm({
               <Text
                 style={[
                   authStyles.linkText,
-                  { color: colors.primary, textAlign: "center" }
+                  { color: colors.primary, textAlign: "center" },
                 ]}
               >
                 {loading ? "جارٍ إرسال الرمز…" : "إعادة إرسال رمز التحقق"}
@@ -206,7 +208,7 @@ export function PasswordResetForm({
   finishPasswordReset,
   inputRowStyle,
   inputFocusProps,
-  loading
+  loading,
 }: SharedFormProps & {
   resetStep: Exclude<ResetStep, null>;
   emailAddress: string;
@@ -217,7 +219,7 @@ export function PasswordResetForm({
   setNewPassword: (value: string) => void;
   showNewPassword: boolean;
   setShowNewPassword: (
-    value: boolean | ((current: boolean) => boolean)
+    value: boolean | ((current: boolean) => boolean),
   ) => void;
   /** Returns to the sign-in form and clears the reset step's local state. */
   leavePasswordReset: () => void;
@@ -264,7 +266,7 @@ export function PasswordResetForm({
           <View
             style={[
               styles.resetInfo,
-              { backgroundColor: colors.accent, borderColor: colors.border }
+              { backgroundColor: colors.accent, borderColor: colors.border },
             ]}
           >
             <View style={[styles.resetIcon, { backgroundColor: colors.card }]}>
@@ -277,7 +279,7 @@ export function PasswordResetForm({
               <Text
                 style={[
                   styles.resetDescription,
-                  { color: colors.mutedForeground }
+                  { color: colors.mutedForeground },
                 ]}
               >
                 إذا كان البريد مسجلاً، فسيصلك رمز لإكمال الاستعادة.
@@ -302,7 +304,7 @@ export function PasswordResetForm({
                 authStyles.input,
                 authStyles.ltrInput,
                 styles.resetCodeInput,
-                { color: colors.foreground }
+                { color: colors.foreground },
               ]}
               accessibilityLabel="رمز استعادة كلمة المرور"
               {...inputFocusProps("reset-code")}
@@ -320,8 +322,10 @@ export function PasswordResetForm({
                 style={[
                   authStyles.button,
                   {
-                    backgroundColor: disabled ? colors.disabled : colors.primary
-                  }
+                    backgroundColor: disabled
+                      ? colors.disabled
+                      : colors.primary,
+                  },
                 ]}
               >
                 <Text
@@ -330,8 +334,8 @@ export function PasswordResetForm({
                     {
                       color: disabled
                         ? colors.disabledForeground
-                        : colors.primaryForeground
-                    }
+                        : colors.primaryForeground,
+                    },
                   ]}
                 >
                   {loading ? "جارٍ التحقق…" : "التحقق من الرمز"}
@@ -359,8 +363,8 @@ export function PasswordResetForm({
                       ? colors.disabled
                       : colors.card,
                     borderColor: colors.controlBorder,
-                    opacity: !resendDisabled && pressed ? 0.75 : 1
-                  }
+                    opacity: !resendDisabled && pressed ? 0.75 : 1,
+                  },
                 ]}
               >
                 <RefreshCw
@@ -375,15 +379,15 @@ export function PasswordResetForm({
                     {
                       color: resendDisabled
                         ? colors.disabledForeground
-                        : colors.primary
-                    }
+                        : colors.primary,
+                    },
                   ]}
                 >
                   {loading
                     ? "جارٍ إرسال الرمز…"
                     : resendButtonLabel(
                         resetResendSeconds,
-                        "إعادة إرسال رمز الاستعادة"
+                        "إعادة إرسال رمز الاستعادة",
                       )}
                 </Text>
               </Pressable>
@@ -410,7 +414,7 @@ export function PasswordResetForm({
                 authStyles.input,
                 authStyles.ltrInput,
                 !newPassword && { textAlign: "right" },
-                { color: colors.foreground }
+                { color: colors.foreground },
               ]}
               accessibilityLabel="كلمة المرور الجديدة"
               {...inputFocusProps("new-password")}
@@ -435,8 +439,10 @@ export function PasswordResetForm({
                 style={[
                   authStyles.button,
                   {
-                    backgroundColor: disabled ? colors.disabled : colors.primary
-                  }
+                    backgroundColor: disabled
+                      ? colors.disabled
+                      : colors.primary,
+                  },
                 ]}
               >
                 <Text
@@ -445,8 +451,8 @@ export function PasswordResetForm({
                     {
                       color: disabled
                         ? colors.disabledForeground
-                        : colors.primaryForeground
-                    }
+                        : colors.primaryForeground,
+                    },
                   ]}
                 >
                   {loading ? "جارٍ الحفظ…" : "حفظ كلمة المرور"}
@@ -460,7 +466,7 @@ export function PasswordResetForm({
           <View
             style={[
               styles.resetInfo,
-              { backgroundColor: colors.accent, borderColor: colors.border }
+              { backgroundColor: colors.accent, borderColor: colors.border },
             ]}
           >
             <View style={[styles.resetIcon, { backgroundColor: colors.card }]}>
@@ -473,7 +479,7 @@ export function PasswordResetForm({
               <Text
                 style={[
                   styles.resetDescription,
-                  { color: colors.mutedForeground }
+                  { color: colors.mutedForeground },
                 ]}
               >
                 أرسل رمز تحقق لإعادة تعيين كلمة المرور.
@@ -498,7 +504,7 @@ export function PasswordResetForm({
                 authStyles.input,
                 authStyles.ltrInput,
                 !emailAddress && { textAlign: "right" },
-                { color: colors.foreground }
+                { color: colors.foreground },
               ]}
               accessibilityLabel="البريد الإلكتروني"
               {...inputFocusProps("reset-email")}
@@ -514,8 +520,10 @@ export function PasswordResetForm({
                 style={[
                   authStyles.button,
                   {
-                    backgroundColor: disabled ? colors.disabled : colors.primary
-                  }
+                    backgroundColor: disabled
+                      ? colors.disabled
+                      : colors.primary,
+                  },
                 ]}
               >
                 <Text
@@ -524,8 +532,8 @@ export function PasswordResetForm({
                     {
                       color: disabled
                         ? colors.disabledForeground
-                        : colors.primaryForeground
-                    }
+                        : colors.primaryForeground,
+                    },
                   ]}
                 >
                   {loading ? "جارٍ الإرسال…" : "إرسال رمز الاستعادة"}
@@ -544,7 +552,7 @@ export function PasswordResetForm({
         <Text
           style={[
             authStyles.linkText,
-            { color: colors.primary, textAlign: "center" }
+            { color: colors.primary, textAlign: "center" },
           ]}
         >
           العودة لتسجيل الدخول
@@ -558,7 +566,7 @@ const styles = StyleSheet.create({
   inlineLinkButton: {
     minHeight: 44,
     justifyContent: "center",
-    paddingHorizontal: 8
+    paddingHorizontal: 8,
   },
   resetInfo: {
     flexDirection: "row",
@@ -567,14 +575,14 @@ const styles = StyleSheet.create({
     padding: 12,
     borderRadius: 14,
     borderWidth: 1,
-    marginBottom: 4
+    marginBottom: 4,
   },
   resetIcon: {
     width: 42,
     height: 42,
     borderRadius: 13,
     alignItems: "center",
-    justifyContent: "center"
+    justifyContent: "center",
   },
   resetCopy: { flex: 1, gap: 2 },
   resetTitle: { fontSize: 14.5, fontWeight: "800", textAlign: "right" },
@@ -583,7 +591,7 @@ const styles = StyleSheet.create({
     fontSize: 20,
     fontWeight: "700",
     letterSpacing: 5,
-    textAlign: "center"
+    textAlign: "center",
   },
   resendButton: {
     minHeight: 44,
@@ -593,6 +601,6 @@ const styles = StyleSheet.create({
     gap: 8,
     borderWidth: 1,
     borderRadius: 12,
-    paddingHorizontal: 12
-  }
+    paddingHorizontal: 12,
+  },
 });
