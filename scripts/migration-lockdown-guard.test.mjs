@@ -310,18 +310,33 @@ test("the schema the migrations build is the schema the live database holds", ()
   // plus the direct-message attachment table added by the DM media fix (50),
   // minus the dead content-job queue dropped with the automatic message-to-post
   // pipeline on 2026-11-30 (49), plus the durable WhatsApp webhook inbox (50),
-  // plus the WhatsApp image-fingerprint table for content-based grouping (51).
+  // plus the WhatsApp image-fingerprint table for content-based grouping (51),
+  // plus the sender registry, persisted link candidates, and bundle-member split
+  // overrides for the link-review pipeline on 2026-12-04 (54).
   // Changing it means a migration added or removed a table, which is exactly the
   // moment the lockdown requirement applies, so it should be updated by hand
   // with the guard's verdict in front of you.
   assert.equal(
     repo.existing.length,
-    51,
+    54,
     `surviving tables: ${repo.existing.map((entry) => entry.table).join(", ")}`,
   );
   // The 13 WhatsApp Cloud tables were removed a day after they were added, and
   // mena_content_jobs on 2026-11-30.
   assert.equal(repo.dropped.length, 14, "tables created and later dropped");
+});
+
+test("the link-review pipeline tables are locked down in their own migration", () => {
+  for (const name of [
+    "mena_whatsapp_senders",
+    "mena_whatsapp_link_candidates",
+    "mena_whatsapp_bundle_member_overrides",
+  ]) {
+    const entry = repo.existing.find((table) => table.table === name);
+    assert.ok(entry, `${name} should survive the migrations`);
+    assert.equal(entry.enableRls, "20261204130000_whatsapp_link_review_pipeline.sql");
+    assert.equal(entry.revoke, "20261204130000_whatsapp_link_review_pipeline.sql");
+  }
 });
 
 test("the delivery log table is locked down", () => {

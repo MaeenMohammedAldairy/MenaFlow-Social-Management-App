@@ -24,6 +24,8 @@ import {
   menaWhatsAppMessages,
 } from "@workspace/db";
 import type { WhatsAppSuggestionMessage } from "./whatsapp-association-suggestions.ts";
+import { resolveWhatsAppSenderWithAliases } from "./whatsapp-message-sender.ts";
+import { getWhatsAppSenderAliasMap } from "./whatsapp-sender-registry.ts";
 import {
   EMPTY_WHATSAPP_ASSOCIATION_MEDIA_SUMMARY,
   summarizeWhatsAppAssociationMediaRows,
@@ -92,11 +94,12 @@ export async function summarizeWhatsAppMediaByMessage(
 export function toWhatsAppSuggestionMessage(
   message: WhatsAppSuggestionContextSource,
   mediaSummary: WhatsAppAssociationMediaSummary = EMPTY_WHATSAPP_ASSOCIATION_MEDIA_SUMMARY,
+  senderAliases?: ReadonlyMap<string, string>,
 ): WhatsAppSuggestionMessage {
   return {
     id: message.id,
     remoteMessageId: message.remoteMessageId,
-    senderId: message.senderId,
+    senderId: resolveWhatsAppSenderWithAliases(message.senderId, senderAliases),
     textBody: message.textBody,
     caption: message.caption,
     mediaAvailable: message.mediaAvailable,
@@ -117,6 +120,48 @@ export function toWhatsAppSuggestionMessage(
   };
 }
 
+const SUGGESTION_CONTEXT_PROJECTION = {
+  id: menaWhatsAppMessages.id,
+  workspaceId: menaWhatsAppMessages.workspaceId,
+  instanceName: menaWhatsAppMessages.instanceName,
+  groupId: menaWhatsAppMessages.groupId,
+  groupJid: menaWhatsAppMessages.groupJid,
+  remoteMessageId: menaWhatsAppMessages.remoteMessageId,
+  senderId: menaWhatsAppMessages.senderId,
+  textBody: menaWhatsAppMessages.textBody,
+  caption: menaWhatsAppMessages.caption,
+  mediaAvailable: menaWhatsAppMessages.mediaAvailable,
+  mediaGroupId: menaWhatsAppMessages.mediaGroupId,
+  mediaGroupSource: menaWhatsAppMessages.mediaGroupSource,
+  messageTimestamp: menaWhatsAppMessages.messageTimestamp,
+  createdAt: menaWhatsAppMessages.createdAt,
+  replyToRemoteId: menaWhatsAppMessages.replyToRemoteId,
+};
+
+async function hydrateSuggestionContextRows(
+  scope: { workspaceId: string; instanceName: string; groupId: string },
+  rows: readonly WhatsAppSuggestionContextSource[],
+  preloadedSenderAliases?: ReadonlyMap<string, string>,
+): Promise<WhatsAppSuggestionMessage[]> {
+  if (rows.length === 0) return [];
+  const [mediaSummaries, senderAliases] = await Promise.all([
+    summarizeWhatsAppMediaByMessage(
+      scope.workspaceId,
+      scope.instanceName,
+      scope.groupId,
+      rows.map((row) => ({ id: row.id, messageTimestamp: row.messageTimestamp })),
+    ),
+    preloadedSenderAliases !== undefined
+      ? Promise.resolve(preloadedSenderAliases)
+      : getWhatsAppSenderAliasMap(scope.workspaceId, scope.instanceName, scope.groupId),
+  ]);
+  return rows.map((row) => toWhatsAppSuggestionMessage(
+    row,
+    mediaSummaries.get(row.id) ?? EMPTY_WHATSAPP_ASSOCIATION_MEDIA_SUMMARY,
+    senderAliases,
+  ));
+}
+
 /**
  * Explicit reply peers regardless of age. Exact parent rows named by the seeds
  * are fetched separately from child replies, so high reply volume cannot evict
@@ -129,29 +174,13 @@ export function toWhatsAppSuggestionMessage(
 export async function loadExplicitReplyPeerRows(
   scope: { workspaceId: string; instanceName: string; groupId: string },
   seedMessages: readonly { remoteMessageId: string; replyToRemoteId: string | null }[],
+  preloadedSenderAliases?: ReadonlyMap<string, string>,
 ): Promise<WhatsAppSuggestionMessage[]> {
   const referencedParentIds = [...new Set(seedMessages.flatMap((message) =>
     message.replyToRemoteId ? [message.replyToRemoteId] : [],
   ))];
   const referencedLocalIds = [...new Set(seedMessages.map((message) => message.remoteMessageId))];
   if (referencedParentIds.length === 0 && referencedLocalIds.length === 0) return [];
-  const peerProjection = {
-    id: menaWhatsAppMessages.id,
-    workspaceId: menaWhatsAppMessages.workspaceId,
-    instanceName: menaWhatsAppMessages.instanceName,
-    groupId: menaWhatsAppMessages.groupId,
-    groupJid: menaWhatsAppMessages.groupJid,
-    remoteMessageId: menaWhatsAppMessages.remoteMessageId,
-    senderId: menaWhatsAppMessages.senderId,
-    textBody: menaWhatsAppMessages.textBody,
-    caption: menaWhatsAppMessages.caption,
-    mediaAvailable: menaWhatsAppMessages.mediaAvailable,
-    mediaGroupId: menaWhatsAppMessages.mediaGroupId,
-    mediaGroupSource: menaWhatsAppMessages.mediaGroupSource,
-    messageTimestamp: menaWhatsAppMessages.messageTimestamp,
-    createdAt: menaWhatsAppMessages.createdAt,
-    replyToRemoteId: menaWhatsAppMessages.replyToRemoteId,
-  };
   const peerScope = and(
     eq(menaWhatsAppMessages.workspaceId, scope.workspaceId),
     eq(menaWhatsAppMessages.instanceName, scope.instanceName),
@@ -162,7 +191,7 @@ export async function loadExplicitReplyPeerRows(
   const [parents, replies] = await Promise.all([
     referencedParentIds.length > 0
       ? db
-          .select(peerProjection)
+          .select(SUGGESTION_CONTEXT_PROJECTION)
           .from(menaWhatsAppMessages)
           .where(and(
             peerScope,
@@ -171,7 +200,7 @@ export async function loadExplicitReplyPeerRows(
       : Promise.resolve([]),
     referencedLocalIds.length > 0
       ? db
-          .select(peerProjection)
+          .select(SUGGESTION_CONTEXT_PROJECTION)
           .from(menaWhatsAppMessages)
           .where(and(
             peerScope,
@@ -192,17 +221,7 @@ export async function loadExplicitReplyPeerRows(
   const rows = [...new Map(
     [...parents, ...replies].map((row) => [row.id, row]),
   ).values()];
-  if (rows.length === 0) return [];
-  const mediaSummaries = await summarizeWhatsAppMediaByMessage(
-    scope.workspaceId,
-    scope.instanceName,
-    scope.groupId,
-    rows.map((row) => ({ id: row.id, messageTimestamp: row.messageTimestamp })),
-  );
-  return rows.map((row) => toWhatsAppSuggestionMessage(
-    row,
-    mediaSummaries.get(row.id) ?? EMPTY_WHATSAPP_ASSOCIATION_MEDIA_SUMMARY,
-  ));
+  return hydrateSuggestionContextRows(scope, rows, preloadedSenderAliases);
 }
 
 export type AssociationAnchor = {
@@ -226,29 +245,14 @@ export type AssociationAnchor = {
 export async function loadAssociationContextRows(
   anchor: AssociationAnchor,
   windowMs: number,
+  preloadedSenderAliases?: ReadonlyMap<string, string>,
 ): Promise<WhatsAppSuggestionMessage[]> {
   if (!anchor.groupId) return [];
   const timestamp = anchor.messageTimestamp ?? anchor.createdAt;
   const start = new Date(timestamp.getTime() - windowMs);
   const end = new Date(timestamp.getTime() + windowMs);
   const rows = await db
-    .select({
-      id: menaWhatsAppMessages.id,
-      workspaceId: menaWhatsAppMessages.workspaceId,
-      instanceName: menaWhatsAppMessages.instanceName,
-      groupId: menaWhatsAppMessages.groupId,
-      groupJid: menaWhatsAppMessages.groupJid,
-      remoteMessageId: menaWhatsAppMessages.remoteMessageId,
-      senderId: menaWhatsAppMessages.senderId,
-      textBody: menaWhatsAppMessages.textBody,
-      caption: menaWhatsAppMessages.caption,
-      mediaAvailable: menaWhatsAppMessages.mediaAvailable,
-      mediaGroupId: menaWhatsAppMessages.mediaGroupId,
-      mediaGroupSource: menaWhatsAppMessages.mediaGroupSource,
-      messageTimestamp: menaWhatsAppMessages.messageTimestamp,
-      createdAt: menaWhatsAppMessages.createdAt,
-      replyToRemoteId: menaWhatsAppMessages.replyToRemoteId,
-    })
+    .select(SUGGESTION_CONTEXT_PROJECTION)
     .from(menaWhatsAppMessages)
     .where(and(
       eq(menaWhatsAppMessages.workspaceId, anchor.workspaceId),
@@ -266,14 +270,9 @@ export async function loadAssociationContextRows(
       ),
     ))
     .orderBy(asc(menaWhatsAppMessages.messageTimestamp));
-  const mediaSummaries = await summarizeWhatsAppMediaByMessage(
-    anchor.workspaceId,
-    anchor.instanceName,
-    anchor.groupId,
-    rows.map((row) => ({ id: row.id, messageTimestamp: row.messageTimestamp })),
+  return hydrateSuggestionContextRows(
+    { workspaceId: anchor.workspaceId, instanceName: anchor.instanceName, groupId: anchor.groupId },
+    rows,
+    preloadedSenderAliases,
   );
-  return rows.map((row) => toWhatsAppSuggestionMessage(
-    row,
-    mediaSummaries.get(row.id) ?? EMPTY_WHATSAPP_ASSOCIATION_MEDIA_SUMMARY,
-  ));
 }

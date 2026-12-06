@@ -27,7 +27,12 @@ import {
   parseDeliveryUpdate,
   parseCreateOrderInput,
   parseOrderStatus,
+  planDeliveryOrderUpdate,
 } from "../lib/order-validation";
+import {
+  applyOrderInventoryChanges,
+  type OrderInventoryChange,
+} from "../lib/order-inventory";
 import {
   createWorkspaceOrder,
   type CreateOrderError,
@@ -370,6 +375,7 @@ router.patch(
             eq(menaOrders.workspaceId, workspaceId),
           ),
         )
+        .for("update")
         .limit(1);
       if (!current) return { error: "NOT_FOUND" as const };
       if (!canTransitionOrderStatus(current.status, status)) {
@@ -415,12 +421,7 @@ router.patch(
       const productById = new Map(
         lockedProducts.map((product) => [product.id, product]),
       );
-      const inventoryChanges: Array<{
-        productId: string;
-        stockDelta: number;
-        reservedDelta: number;
-        type: "reservation" | "release" | "shipment";
-      }> = [];
+      const inventoryChanges: OrderInventoryChange[] = [];
       if (status === "confirmed") {
         for (const item of items) {
           if (!item.productId) continue;
@@ -613,58 +614,15 @@ router.patch(
         )
         .returning();
       if (!updated) return { error: "CONCURRENT_CHANGE" as const };
-      for (const product of productById.values()) {
-        const changes = inventoryChanges.filter(
-          (entry) => entry.productId === product.id,
-        );
-        if (!changes.length) continue;
-        const stockDelta = changes.reduce(
-          (total, entry) => total + entry.stockDelta,
-          0,
-        );
-        const reservedDelta = changes.reduce(
-          (total, entry) => total + entry.reservedDelta,
-          0,
-        );
-        await transaction
-          .update(products)
-          .set({
-            stockOnHand: product.stockOnHand,
-            stockReserved: product.stockReserved,
-            ...(product.inventoryTracked
-              ? {
-                  availability:
-                    product.stockOnHand - product.stockReserved > 0
-                      ? "in_stock" as const
-                      : "out_of_stock" as const,
-                }
-              : {}),
-            updatedAt: now,
-          })
-          .where(
-            and(
-              eq(products.id, product.id),
-              eq(products.workspaceId, workspaceId),
-            ),
-          );
-        await transaction.insert(menaInventoryMovements).values({
-          id: randomUUID(),
-          workspaceId,
-          productId: product.id,
-          orderId,
-          actorId: ownerId,
-          type: changes[0].type,
-          stockDelta,
-          reservedDelta,
-          reason:
-            changes[0].type === "reservation"
-              ? `حجز لطلب ${current.orderNumber}`
-              : changes[0].type === "release"
-                ? `تحرير حجز الطلب ${current.orderNumber}`
-                : `شحن الطلب ${current.orderNumber}`,
-          createdAt: now,
-        });
-      }
+      await applyOrderInventoryChanges(transaction, {
+        workspaceId,
+        orderId,
+        orderNumber: current.orderNumber,
+        ownerId,
+        productById,
+        inventoryChanges,
+        now,
+      });
       const [event] = await transaction
         .insert(menaOrderEvents)
         .values({
@@ -797,7 +755,14 @@ router.patch(
         .for("update")
         .limit(1);
       if (!current) return { error: "NOT_FOUND" as const };
-      if (current.status === "draft" || current.status === "cancelled") {
+      const isReturnRedispatch =
+        current.status === "cancelled" &&
+        current.deliveryStatus === "returned" &&
+        input.deliveryStatus === "ready";
+      if (
+        current.status === "draft" ||
+        (current.status === "cancelled" && !isReturnRedispatch)
+      ) {
         return { error: "ORDER_NOT_DELIVERABLE" as const };
       }
       const deliveryStatus = input.deliveryStatus ?? current.deliveryStatus;
@@ -840,11 +805,128 @@ router.patch(
       ) {
         return { error: "UNEXPECTED_COLLECTION_AMOUNT" as const };
       }
+      const [priorReturn] = await transaction
+        .select({ id: menaInventoryMovements.id })
+        .from(menaInventoryMovements)
+        .where(
+          and(
+            eq(menaInventoryMovements.workspaceId, workspaceId),
+            eq(menaInventoryMovements.orderId, orderId),
+            eq(menaInventoryMovements.type, "return"),
+          ),
+        )
+        .limit(1);
+      const plan = planDeliveryOrderUpdate({
+        orderStatus: current.status,
+        inventoryReserved: current.inventoryReserved,
+        currentDeliveryStatus: current.deliveryStatus,
+        nextDeliveryStatus: deliveryStatus,
+        wasRestockedOnReturn: Boolean(priorReturn),
+      });
+      if (plan.kind === "error") return { error: plan.error };
+
       const now = new Date();
+      if (plan.kind !== "none" && plan.kind !== "complete" && plan.movement) {
+        const items = await transaction
+          .select()
+          .from(menaOrderItems)
+          .where(
+            and(
+              eq(menaOrderItems.workspaceId, workspaceId),
+              eq(menaOrderItems.orderId, orderId),
+            ),
+          )
+          .orderBy(menaOrderItems.productId);
+        const productIds = [
+          ...new Set(
+            items
+              .map((item) => item.productId)
+              .filter((id): id is string => id !== null),
+          ),
+        ];
+        const lockedProducts = productIds.length
+          ? await transaction
+              .select()
+              .from(products)
+              .where(
+                and(
+                  eq(products.workspaceId, workspaceId),
+                  inArray(products.id, productIds),
+                ),
+              )
+              .orderBy(products.id)
+              .for("update")
+          : [];
+        const productById = new Map(
+          lockedProducts.map((product) => [product.id, product]),
+        );
+        const inventoryChanges: OrderInventoryChange[] = [];
+        for (const item of items) {
+          if (!item.productId) continue;
+          const product = productById.get(item.productId);
+          if (!product?.inventoryTracked) continue;
+          if (plan.movement === "return") {
+            product.stockOnHand += item.quantity;
+            inventoryChanges.push({
+              productId: product.id,
+              stockDelta: item.quantity,
+              reservedDelta: 0,
+              type: "return",
+            });
+          } else if (plan.movement === "release") {
+            if (product.stockReserved < item.quantity) {
+              return { error: "INVENTORY_RESERVATION_MISSING" as const };
+            }
+            product.stockReserved -= item.quantity;
+            inventoryChanges.push({
+              productId: product.id,
+              stockDelta: 0,
+              reservedDelta: -item.quantity,
+              type: "release",
+            });
+          } else if (
+            plan.movement === "shipment" ||
+            plan.movement === "reservation"
+          ) {
+            if (product.stockOnHand - product.stockReserved < item.quantity) {
+              return { error: "INSUFFICIENT_STOCK" as const };
+            }
+            if (plan.movement === "shipment") {
+              product.stockOnHand -= item.quantity;
+            } else {
+              product.stockReserved += item.quantity;
+            }
+            inventoryChanges.push({
+              productId: product.id,
+              stockDelta: plan.movement === "shipment" ? -item.quantity : 0,
+              reservedDelta: plan.movement === "reservation" ? item.quantity : 0,
+              type: plan.movement,
+            });
+          }
+        }
+        await applyOrderInventoryChanges(transaction, {
+          workspaceId,
+          orderId,
+          orderNumber: current.orderNumber,
+          ownerId,
+          productById,
+          inventoryChanges,
+          now,
+        });
+      }
+
       const [updated] = await transaction
         .update(menaOrders)
         .set({
           deliveryStatus,
+          ...(plan.kind !== "none" &&
+          (plan.nextOrderStatus !== current.status ||
+            plan.inventoryReserved !== current.inventoryReserved)
+            ? {
+                status: plan.nextOrderStatus,
+                inventoryReserved: plan.inventoryReserved,
+              }
+            : {}),
           ...(input.deliveryProvider !== undefined
             ? { deliveryProvider: input.deliveryProvider }
             : {}),
@@ -878,6 +960,17 @@ router.patch(
           actorId: ownerId,
           fromStatus: current.deliveryStatus,
           toStatus: deliveryStatus,
+          createdAt: now,
+        });
+      }
+      if (plan.kind !== "none" && plan.nextOrderStatus !== current.status) {
+        await transaction.insert(menaOrderEvents).values({
+          id: randomUUID(),
+          workspaceId,
+          orderId,
+          actorId: ownerId,
+          fromStatus: current.status,
+          toStatus: plan.nextOrderStatus,
           createdAt: now,
         });
       }
@@ -946,6 +1039,22 @@ router.patch(
         UNEXPECTED_COLLECTION_AMOUNT: [
           400,
           "سجّل حالة التحصيل قبل حفظ المبلغ المحصّل.",
+        ],
+        ORDER_NOT_RETURNABLE: [
+          409,
+          "لا يمكن تسجيل مرتجع لطلب غير مؤكد أو غير مشحون.",
+        ],
+        ORDER_NOT_REDISPATCHABLE: [
+          409,
+          "لا يمكن إعادة تجهيز هذا الطلب من حالته الحالية.",
+        ],
+        INVENTORY_RESERVATION_MISSING: [
+          409,
+          "رصيد الحجز لا يطابق كمية الطلب؛ راجع المخزون.",
+        ],
+        INSUFFICIENT_STOCK: [
+          409,
+          "المخزون المتاح لا يكفي لإعادة شحن المرتجع.",
         ],
       } as const;
       const [statusCode, error] = errors[result.error];

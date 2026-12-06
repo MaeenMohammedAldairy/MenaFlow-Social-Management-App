@@ -1,4 +1,10 @@
 import type { ReactNode } from "react";
+import {
+  formatNumber,
+  formatStatus,
+  statusTone,
+  type StatusBadgeTone,
+} from "../lib/format";
 
 export function Card({
   title,
@@ -73,7 +79,7 @@ export function Badge({
   tone = "neutral",
 }: {
   children: ReactNode;
-  tone?: "neutral" | "good" | "warn" | "bad" | "info";
+  tone?: StatusBadgeTone;
 }) {
   const tones: Record<string, string> = {
     neutral: "border-white/15 bg-white/5 text-slate-300",
@@ -128,6 +134,27 @@ export function BarList({
 
 export function Empty({ children }: { children: ReactNode }) {
   return <p className="text-sm text-slate-500">{children}</p>;
+}
+
+export function StatusBadgeList({
+  rows,
+  emptyLabel,
+}: {
+  rows: ReadonlyArray<{ status: string; total: number }>;
+  emptyLabel: string;
+}) {
+  if (rows.length === 0) return <Empty>{emptyLabel}</Empty>;
+  return (
+    <ul className="flex flex-wrap gap-2">
+      {rows.map((row) => (
+        <li key={row.status}>
+          <Badge tone={statusTone(row.status)}>
+            {formatStatus(row.status)}: {formatNumber(row.total)}
+          </Badge>
+        </li>
+      ))}
+    </ul>
+  );
 }
 
 export function StateNote({

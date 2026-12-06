@@ -197,6 +197,7 @@ export const inventoryMovementTypes = [
   "reservation",
   "release",
   "shipment",
+  "return",
 ] as const;
 
 export type InventoryMovementType = (typeof inventoryMovementTypes)[number];
@@ -232,7 +233,7 @@ export const menaInventoryMovements = pgTable(
     }),
     check(
       "mena_inventory_movements_type_check",
-      sql`${table.type} IN ('opening_balance', 'adjustment', 'reservation', 'release', 'shipment')`,
+      sql`${table.type} IN ('opening_balance', 'adjustment', 'reservation', 'release', 'shipment', 'return')`,
     ),
     check(
       "mena_inventory_movements_delta_check",

@@ -74,15 +74,6 @@ const platforms: Array<{
     },
   ];
 
-const tones: Array<{
-  value: MetaAutoReplySettings["tone"];
-  label: string;
-}> = [
-    { value: "friendly_professional", label: "ودود ومهني" },
-    { value: "concise", label: "مختصر" },
-    { value: "formal", label: "رسمي" },
-  ];
-
 function readinessMessage(
   readiness: {
     connected: boolean;

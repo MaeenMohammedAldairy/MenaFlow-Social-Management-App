@@ -15,16 +15,16 @@ import {
   type MetaInboxPlatform,
 } from "@/lib/meta-inbox-api";
 import { MetaAutoReplySettingsPanel } from "@/components/inbox/MetaAutoReplySettingsPanel";
-import { whatsAppFunctionalStatus } from "@/lib/whatsapp-functional-status";
+import { platformLabel } from "@/lib/content-utils";
+import {
+  WHATSAPP_WORKING_MESSAGE,
+  whatsAppFunctionalStatus,
+} from "@/lib/whatsapp-functional-status";
 import { WhatsAppReplyPanel } from "../whatsapp-setup";
 
 type ReplyChannel = MetaInboxPlatform | "whatsapp";
 type ChannelStatus = { label: string; tone: "green" | "amber" | "muted" };
 type ChannelCardState = { status: ChannelStatus; hint: string };
-
-function platformLabel(platform: MetaInboxPlatform): string {
-  return platform === "facebook" ? "فيسبوك" : "إنستغرام";
-}
 
 const channelOrder: ReplyChannel[] = ["facebook", "instagram", "whatsapp"];
 
@@ -162,7 +162,7 @@ function ReplySettingsContent({ userId }: { userId: string | null }) {
               }
             : {
                 status: { label: "مفعّل", tone: "green" },
-                hint: "واتساب يعمل بشكل طبيعي.",
+                hint: `${WHATSAPP_WORKING_MESSAGE}.`,
               }
           : {
               status: { label: "متوقف", tone: "muted" },
@@ -225,7 +225,7 @@ function ReplySettingsContent({ userId }: { userId: string | null }) {
               connectHref={card.connectHref}
             >
               {channel === "whatsapp" ? (
-                <WhatsAppReplyPanel returnTo={params.returnTo} />
+                <WhatsAppReplyPanel returnTo={params.returnTo} embedded />
               ) : (
                 <MetaAutoReplySettingsPanel userId={userId} platform={channel} />
               )}

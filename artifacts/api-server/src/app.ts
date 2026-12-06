@@ -12,6 +12,7 @@ import healthRouter from "./routes/health";
 import workerTickRouter from "./routes/worker-tick";
 import legalPagesRouter from "./routes/legal-pages";
 import { logger } from "./lib/logger";
+import { processSchemaGate } from "./lib/schema-readiness";
 import { apiNotFoundHandler } from "./lib/api-not-found";
 import { resolveTrustProxy } from "./lib/trust-proxy";
 import {
@@ -314,6 +315,19 @@ app.use(
       res.status(400).json({
         error: "تنسيق البيانات المرسلة غير صالح.",
         code: "INVALID_JSON",
+        ...(requestId !== undefined ? { requestId: String(requestId) } : {}),
+      });
+      return;
+    }
+
+    if (processSchemaGate.noteError(error)) {
+      // Unapplied migration, not an application bug: trigger the single
+      // rate-limited SCHEMA_BEHIND_MIGRATIONS log naming the missing columns
+      // instead of dumping one stack trace per request.
+      void processSchemaGate.shouldRun();
+      res.status(503).json({
+        error: "يجري تحديث قاعدة البيانات حاليًا. حاول مرة أخرى بعد قليل.",
+        code: "SCHEMA_BEHIND_MIGRATIONS",
         ...(requestId !== undefined ? { requestId: String(requestId) } : {}),
       });
       return;

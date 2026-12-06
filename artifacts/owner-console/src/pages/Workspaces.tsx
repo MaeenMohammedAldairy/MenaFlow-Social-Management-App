@@ -4,11 +4,16 @@ import {
   formatDateTime,
   formatNumber,
   formatPlan,
-  formatStatus,
   formatSubscriptionStatus,
 } from "../lib/format";
 import type { WorkspaceDetailResponse, WorkspacesResponse } from "../lib/types";
-import { Badge, Card, Empty, StateNote } from "../components/ui";
+import {
+  Badge,
+  Card,
+  Empty,
+  StateNote,
+  StatusBadgeList,
+} from "../components/ui";
 
 export function Workspaces({ token }: { token: string }) {
   const [search, setSearch] = useState("");
@@ -30,7 +35,7 @@ export function Workspaces({ token }: { token: string }) {
     <div className="grid gap-5 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
       <Card
         title="المساحات"
-        hint="الأحدث أولًا • بلا أرقام عملاء أو نصوص محادثات"
+        hint="الأحدث أولًا"
         action={
           <input
             value={search}
@@ -133,21 +138,6 @@ function WorkspaceDetail({
   );
 
   if (!data) return <Card title="تفاصيل مساحة"><StateNote loading={loading} error={error} /></Card>;
-
-  const statuses = (rows: { status: string; total: number }[]) =>
-    rows.length === 0 ? (
-      <Empty>لا نشاط</Empty>
-    ) : (
-      <ul className="flex flex-wrap gap-2">
-        {rows.map((row) => (
-          <li key={row.status}>
-            <Badge tone={row.status === "sent" ? "good" : row.status === "failed" ? "bad" : "neutral"}>
-              {formatStatus(row.status)}: {formatNumber(row.total)}
-            </Badge>
-          </li>
-        ))}
-      </ul>
-    );
 
   return (
     <div className="space-y-5">
@@ -257,11 +247,17 @@ function WorkspaceDetail({
         <div className="space-y-4">
           <div>
             <p className="mb-2 text-xs text-slate-400">واتساب</p>
-            {statuses(data.autoReplies7d.whatsapp)}
+            <StatusBadgeList
+              rows={data.autoReplies7d.whatsapp}
+              emptyLabel="لا نشاط"
+            />
           </div>
           <div>
             <p className="mb-2 text-xs text-slate-400">ميتا</p>
-            {statuses(data.autoReplies7d.meta)}
+            <StatusBadgeList
+              rows={data.autoReplies7d.meta}
+              emptyLabel="لا نشاط"
+            />
           </div>
         </div>
       </Card>

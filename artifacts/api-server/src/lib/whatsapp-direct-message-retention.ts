@@ -4,6 +4,10 @@ import {
   menaWhatsAppDirectMessages,
   menaWhatsAppOrderIntakes,
 } from "@workspace/db";
+import {
+  collectDirectMessageMediaRefs,
+  deleteUnreferencedMediaObjects,
+} from "./whatsapp-media-retention.ts";
 
 const retentionDeleteBatchSize = 1000;
 const maximumRetentionBatches = 10;
@@ -20,9 +24,14 @@ export async function purgeExpiredWhatsAppDirectMessages(
       .orderBy(asc(menaWhatsAppDirectMessages.expiresAt))
       .limit(retentionDeleteBatchSize);
     if (expired.length === 0) break;
+    const ids = expired.map(({ id }) => id);
+    // Snapshot media object paths BEFORE the cascade removes the media rows so
+    // unreferenced Supabase/local objects do not leak forever (Finding 12).
+    const mediaRefs = await collectDirectMessageMediaRefs(ids);
     await db
       .delete(menaWhatsAppDirectMessages)
-      .where(inArray(menaWhatsAppDirectMessages.id, expired.map(({ id }) => id)));
+      .where(inArray(menaWhatsAppDirectMessages.id, ids));
+    await deleteUnreferencedMediaObjects(mediaRefs);
     deletedCount += expired.length;
   }
   for (let batch = 0; batch < maximumRetentionBatches; batch += 1) {

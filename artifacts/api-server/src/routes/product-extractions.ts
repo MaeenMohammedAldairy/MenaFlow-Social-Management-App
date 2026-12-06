@@ -812,18 +812,29 @@ router.post(
         }
         parsed.push({ input, variant: entry.variant });
       }
+      // Per-variant photo selection (no variant bleed): share-lock the union of
+      // requested media, then resolve each size variant against its own list
+      // rather than copying variant[0]'s photos onto every sibling size.
+      const requestedMediaUnion = useProvidedMedia
+        ? [...new Set(parsed.flatMap((entry) => entry.input.mediaUrls))]
+        : undefined;
       const sourceMedia = await resolveWhatsAppSourceMediaIds({
         workspaceId,
         suggestionId,
         transaction,
-        ...(useProvidedMedia ? { candidateMediaIds: parsed[0].input.mediaUrls } : {}),
+        ...(requestedMediaUnion ? { candidateMediaIds: requestedMediaUnion } : {}),
       });
-      const selectedMedia = useProvidedMedia
-        ? selectedReviewMedia(parsed[0].input.mediaUrls, sourceMedia, existingUploads)
-        : sourceMedia;
-      if (!selectedMedia) return { status: "invalid_media" as const };
+      const selectedMediaPerVariant = parsed.map((entry) =>
+        useProvidedMedia
+          ? selectedReviewMedia(entry.input.mediaUrls, sourceMedia, existingUploads)
+          : sourceMedia,
+      );
+      if (selectedMediaPerVariant.some((media) => !media)) {
+        return { status: "invalid_media" as const };
+      }
       const createdProducts = [];
-      for (const entry of parsed) {
+      for (const [variantIndex, entry] of parsed.entries()) {
+        const selectedMedia = selectedMediaPerVariant[variantIndex]!;
         const { inventoryReason, ...productInput } = entry.input;
         const priceMetadata = reviewedProductPriceMetadata(
           entry.variant

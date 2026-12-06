@@ -58,12 +58,15 @@ export function parseMetaOrderLabeledValue(
 
 export function buildMetaOrderDataPrompt(input: {
   productName: string | null;
+  productSku?: string | null;
   missingFields: OrderIntakeField[];
   includeDeliveryPreference: boolean;
 }): string {
-  const productLabel = input.productName
-    ? `طلب «${input.productName}»`
-    : "الطلب";
+  const displayName =
+    input.productName && input.productSku?.trim()
+      ? `${input.productName} (كود: ${input.productSku.trim()})`
+      : input.productName;
+  const productLabel = displayName ? `طلب «${displayName}»` : "الطلب";
   const fields = input.missingFields.map((field) => `• ${fieldLabels[field]}:`);
   if (input.includeDeliveryPreference) {
     fields.push(
@@ -112,6 +115,7 @@ export function formatMetaOrderAmount(
 export function formatMetaOrderDraftReply(input: {
   orderNumber: string;
   productName: string;
+  productSku?: string | null;
   quantity: number;
   unitPrice: string;
   customerPhone: string;
@@ -125,7 +129,7 @@ export function formatMetaOrderDraftReply(input: {
     : "موعد التوصيل المفضّل: لم تحدد موعدًا؛ سينسّق المتجر معك أقرب وقت متاح.";
   return [
     "شكرًا لك، استلمنا بيانات طلبك المبدئي:",
-    `المنتج: ${input.productName}`,
+    `المنتج: ${input.productName}${input.productSku?.trim() ? ` (كود: ${input.productSku.trim()})` : ""}`,
     `الكمية: ${input.quantity}`,
     `سعر الوحدة: ${formatMetaOrderAmount(input.unitPrice, input.currency)}`,
     `إجمالي المنتجات: ${formatMetaOrderAmount(input.total, input.currency)}`,

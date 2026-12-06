@@ -594,8 +594,25 @@ test("shared generic words cannot auto-link a tent photo to an oven ad", () => {
     compatibleInputs.texts,
     compatibleInputs.images,
   )[0];
-  assert.equal(compatibleDecision.decision, "auto", "category-aligned, distinctive evidence remains automatic");
+  assert.equal(compatibleDecision.decision, "review", "lexical-only evidence 17 minutes later stays in review");
   assert.ok(compatibleDecision.lexical >= 2);
+
+  const sameTurnPhoto = suggestionMessage({
+    id: "tent-photo-same-turn",
+    mediaAvailable: true,
+    mediaCount: 1,
+    storedMediaCount: 1,
+    seconds: 60,
+  });
+  const sameTurnInputs = buildVisionMatchInputs(
+    [compatibleAd, sameTurnPhoto],
+    [{ messageId: sameTurnPhoto.id, fingerprint: fingerprints[0].fingerprint }],
+  );
+  assert.equal(
+    matchWhatsAppImagesToTexts(sameTurnInputs.texts, sameTurnInputs.images)[0].decision,
+    "auto",
+    "category-aligned distinctive evidence inside one posting turn remains automatic",
+  );
 });
 
 test("a vision review keeps a confirmed album together as one candidate", () => {

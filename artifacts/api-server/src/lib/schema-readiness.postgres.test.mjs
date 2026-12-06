@@ -1,0 +1,212 @@
+/**
+ * Reproduces the 2026-12-05 Render/Supabase drift incident against real DDL:
+ * 1. Database is migrated only through `20261204010000_product_post_text` (the
+ *    exact state production was in while `1c40e76` ran).
+ * 2. `/api/readyz` returns 503 naming the missing columns/tables + quota function.
+ * 3. Background loops hold without running and emit ONE rate-limited
+ *    `SCHEMA_BEHIND_MIGRATIONS` error — zero `Failed query` stack storms.
+ * 4. Applying migrations #56–#58 flips `/api/readyz` to 200 and the SAME running
+ *    loops resume on their next recheck without a process restart.
+ */
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import express from "express";
+import { mock, test } from "node:test";
+import pg from "pg";
+import { drizzle } from "drizzle-orm/node-postgres";
+import "./test-support/ts-extension-hooks.mjs";
+import {
+  ensureVanillaPgShims,
+  pgConnectionOptions,
+  pgTestOptions,
+  readMigrationFiles,
+} from "./test-support/pg-test-harness.mjs";
+
+const CUTOFF = "20261204010000_product_post_text.sql";
+
+async function applyFiles(client, schemaName, files) {
+  for (const { name, sql } of files) {
+    const scoped = sql
+      .replaceAll("storage.buckets", `"${schemaName}".storage_buckets`)
+      .replace(
+        /\bREVOKE\s+ALL\s+[\s\S]*?FROM\s+(?:anon\s*,\s*authenticated|authenticated\s*,\s*anon)\s*;/gi,
+        "",
+      )
+      .replaceAll('"public".', `"${schemaName}".`)
+      .replaceAll("public.", `"${schemaName}".`);
+    await client.query(scoped);
+  }
+}
+
+test(
+  "schema gate + /readyz pause queues before migrations #56-#58 and self-heal after applying them",
+  pgTestOptions({ timeout: 60_000 }),
+  async (t) => {
+    const schemaName = `schema_gate_${randomUUID().replaceAll("-", "")}`;
+    const admin = new pg.Client(pgConnectionOptions());
+    await admin.connect();
+    const pool = new pg.Pool(
+      pgConnectionOptions({
+        application_name: schemaName,
+        options: `-c search_path=${schemaName}`,
+      }),
+    );
+    let server;
+
+    t.after(async () => {
+      if (server) {
+        server.close();
+        await once(server, "close");
+      }
+      await pool.end();
+      await admin.query(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`);
+      await admin.end();
+    });
+
+    await ensureVanillaPgShims(admin);
+    await admin.query(`CREATE SCHEMA "${schemaName}"`);
+    await admin.query(
+      `CREATE TABLE "${schemaName}".storage_buckets (id text PRIMARY KEY, name text NOT NULL, public boolean NOT NULL DEFAULT false)`,
+    );
+    await admin.query(`SET search_path TO "${schemaName}"`);
+    const allFiles = readMigrationFiles();
+    const pre56 = allFiles.filter(({ name }) => name <= CUTOFF);
+    const post55 = allFiles.filter(({ name }) => name > CUTOFF);
+    assert.deepEqual(
+      post55.map(({ name }) => name),
+      [
+        "20261204120000_align_post_subscription_usage_period.sql",
+        "20261204130000_whatsapp_link_review_pipeline.sql",
+        "20261204140000_order_return_media_dlq.sql",
+      ],
+    );
+    await applyFiles(admin, schemaName, pre56);
+    await admin.query("SET search_path TO public");
+
+    const realDbSchema = await import("@workspace/db/schema");
+    const dbMock = mock.module("@workspace/db", {
+      namedExports: {
+        ...realDbSchema,
+        db: drizzle(pool),
+        pool,
+      },
+    });
+    t.after(() => {
+      dbMock.restore();
+    });
+
+    const {
+      createSchemaGate,
+      findMissingSchemaRequirements,
+      processSchemaGate,
+    } = await import("./schema-readiness.ts");
+    const { runAppWorkersOnce } = await import("./app-workers.ts");
+    const { startBackgroundWorkerLoop } = await import(
+      "./background-worker-loop.ts"
+    );
+    const { default: healthRouter } = await import("../routes/health.ts");
+
+    const app = express();
+    app.use("/api", healthRouter);
+    server = app.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const baseUrl = `http://127.0.0.1:${server.address().port}`;
+
+    // --- Phase 1: database behind by #56, #57, #58 ---
+    const missingBefore = await findMissingSchemaRequirements();
+    for (const expected of [
+      "mena_whatsapp_webhook_inbox.dead_lettered_at",
+      "mena_whatsapp_group_selections.link_automation",
+      "mena_whatsapp_message_media.thumbnail_lease_expires_at",
+      "mena_whatsapp_direct_message_media.thumbnail_lease_expires_at",
+      "mena_order_events.buyer_notify_next_attempt_at",
+      "mena_order_delivery_events.buyer_notify_next_attempt_at",
+      "mena_whatsapp_senders.id",
+      "mena_whatsapp_link_candidates.id",
+      "mena_whatsapp_bundle_member_overrides.id",
+      "function:mena_enforce_post_subscription_limit(billing-period)",
+    ]) {
+      assert.ok(
+        missingBefore.includes(expected),
+        `expected ${expected} in missing list; got ${missingBefore.join(", ")}`,
+      );
+    }
+
+    processSchemaGate.invalidate();
+    const notReady = await fetch(`${baseUrl}/api/readyz`);
+    assert.equal(notReady.status, 503);
+    // Repeated probes within the recheck window answer from cache (503).
+    const notReadyAgain = await fetch(`${baseUrl}/api/readyz`);
+    assert.equal(notReadyAgain.status, 503);
+    const notReadyBody = await notReady.json();
+    assert.equal(notReadyBody.status, "error");
+    assert.ok(notReadyBody.missingSchema.includes("mena_whatsapp_webhook_inbox.dead_lettered_at"));
+    assert.match(notReadyBody.action, /supabase db push/);
+
+    let clock = Date.now();
+    let runCount = 0;
+    let workerErrorLogs = 0;
+    const gateErrors = [];
+    const gateInfos = [];
+    const gate = createSchemaGate({
+      probe: findMissingSchemaRequirements,
+      now: () => clock,
+      recheckMs: 50,
+      logIntervalMs: 60_000,
+      logError: (fields) => gateErrors.push(fields),
+      logInfo: (fields) => gateInfos.push(fields),
+    });
+
+    const loops = ["whatsapp-webhook-inbox", "media-thumbnails", "order-buyer-notifications"].map(
+      (name) =>
+        startBackgroundWorkerLoop(
+          `gate-pg-${name}`,
+          async () => {
+            runCount += 1;
+            return 0;
+          },
+          () => {
+            workerErrorLogs += 1;
+          },
+          20,
+          false,
+          {
+            beforeRun: () => gate.shouldRun(),
+            holdRetryMs: 20,
+          },
+        ),
+    );
+    t.after(async () => {
+      await Promise.all(loops.map((loop) => loop.stop()));
+    });
+
+    // A manual/cron pass is also refused cleanly instead of throwing 24 errors.
+    const heldPass = await runAppWorkersOnce({ only: ["scheduled-posts"] });
+    assert.deepEqual(heldPass.ran, []);
+    assert.deepEqual(heldPass.failed, []);
+    assert.ok(heldPass.schemaBehind.includes("mena_whatsapp_webhook_inbox.dead_lettered_at"));
+
+    await new Promise((resolve) => { setTimeout(resolve, 120); });
+    assert.equal(runCount, 0, "no queue pass may run while migrations are missing");
+    assert.equal(workerErrorLogs, 0, "no per-worker Failed query logs");
+    assert.equal(gateErrors.length, 1, "one shared SCHEMA_BEHIND_MIGRATIONS log");
+    assert.equal(gateErrors[0].event, "SCHEMA_BEHIND_MIGRATIONS");
+
+    // --- Phase 2: DBA applies #56, #57, #58 while the process stays up ---
+    await applyFiles(admin, schemaName, post55);
+    clock += 60;
+    await new Promise((resolve) => { setTimeout(resolve, 100); });
+    assert.ok(runCount >= 3, "all three loops resumed without restart");
+    assert.equal(gateInfos.length, 1);
+    assert.equal(gateInfos[0].event, "SCHEMA_READY_RESUMING_WORKERS");
+
+    assert.deepEqual(await findMissingSchemaRequirements(), []);
+    processSchemaGate.invalidate();
+    const ready = await fetch(`${baseUrl}/api/readyz`);
+    assert.equal(ready.status, 200);
+    const readyBody = await ready.json();
+    assert.equal(readyBody.status, "ok");
+    assert.ok(Array.isArray(readyBody.workers));
+  },
+);

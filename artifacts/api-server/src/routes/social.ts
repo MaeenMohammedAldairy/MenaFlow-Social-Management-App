@@ -743,6 +743,7 @@ router.get(
           name: menaWhatsAppGroupSelections.groupName,
           selected: menaWhatsAppGroupSelections.selected,
           productAutoExtract: menaWhatsAppGroupSelections.productAutoExtract,
+          linkAutomation: menaWhatsAppGroupSelections.linkAutomation,
           verifiedAt: menaWhatsAppGroupSelections.verifiedAt,
         })
         .from(menaWhatsAppGroupSelections)
@@ -776,6 +777,7 @@ router.get(
           name: group.name,
           selected: group.selected,
           productAutoExtract: group.productAutoExtract,
+          linkAutomation: group.linkAutomation,
           verifiedAt: group.verifiedAt.toISOString(),
         })),
       });

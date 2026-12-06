@@ -1712,6 +1712,7 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
                     onPress={() => router.push({ pathname: "/(tabs)/more/sources", params: targetJob.groupJid ? {
                       reviewGroupJid: targetJob.groupJid,
                       reviewGroupFilter: "issues",
+                      reviewMode: targetJob.status === "waiting_association" ? "link_reviews" : "messages",
                       reviewRequestId: randomUUID(),
                     } : {} })} />
                 ) : null}
@@ -2937,7 +2938,16 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
               </Text>
             ) : candidates.data?.length ? (
               candidates.data.slice(0, 20).map((post) => (
-                <Panel key={post.id} style={styles.candidate}>
+                <View
+                  key={post.id}
+                  style={[
+                    styles.candidate,
+                    {
+                      backgroundColor: colors.background,
+                      borderColor: colors.border,
+                    },
+                  ]}
+                >
                   <Text
                     style={[styles.productName, { color: colors.foreground }]}
                   >
@@ -2995,7 +3005,7 @@ function ProductCatalogContent({ userId }: { userId: string | null }) {
                     disabled={importPost.isPending}
                     onPress={() => importPost.mutate(post.id)}
                   />
-                </Panel>
+                </View>
               ))
             ) : (
               <Text

@@ -31,6 +31,7 @@ import {
   normalizeArabicDigits,
 } from "@/lib/formatting";
 import { whatsappSyncGroupPage } from "@/lib/whatsapp-sync-group-page";
+import { linkAutomationLabelAr } from "@/lib/whatsapp-link-review-copy";
 
 export type WhatsAppSyncSettingKey =
   | "autoSyncEnabled"
@@ -54,6 +55,8 @@ interface WhatsAppSyncStatusPanelProps {
   onHistoryMessageLimitChange: (value: string) => void;
   onUpdateSetting: (setting: WhatsAppSyncSettingKey, enabled: boolean) => void;
   onManageGroups: () => void;
+  pendingLinkReviewCount?: number;
+  onOpenLinkReviews: (groupId?: string) => void;
   onOpenConnectionSheet?: () => void;
   onRefresh: () => void;
   onOpenGroupMessages: (
@@ -88,6 +91,8 @@ export function WhatsAppSyncStatusPanel({
   onHistoryMessageLimitChange,
   onUpdateSetting,
   onManageGroups,
+  pendingLinkReviewCount = 0,
+  onOpenLinkReviews,
   onOpenConnectionSheet,
   onRefresh,
   onOpenGroupMessages,
@@ -404,6 +409,34 @@ export function WhatsAppSyncStatusPanel({
               ? "المجموعات المتزامنة"
               : `المجموعات المتزامنة (${formatArabicNumber(groups.length)})`}
           </Text>
+          <View style={styles.groupsHeaderActions}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`مراجعة الربط${pendingLinkReviewCount > 0 ? `، ${pendingLinkReviewCount} بانتظار المراجعة` : ""}`}
+            onPress={() => onOpenLinkReviews()}
+            style={({ pressed }) => [
+              styles.manageGroupsButton,
+              {
+                backgroundColor: pendingLinkReviewCount > 0 ? colors.warningSoft : colors.background,
+                borderColor: pendingLinkReviewCount > 0 ? colors.warning : colors.controlBorder,
+                opacity: pressed ? 0.82 : 1,
+              },
+            ]}
+          >
+            <Icon
+              name="link-2"
+              size={14}
+              color={pendingLinkReviewCount > 0 ? colors.warning : colors.primary}
+            />
+            <Text
+              style={[
+                styles.secondaryActionLabel,
+                { color: pendingLinkReviewCount > 0 ? colors.warning : colors.primary },
+              ]}
+            >
+              مراجعة الربط{pendingLinkReviewCount > 0 ? ` (${formatArabicNumber(pendingLinkReviewCount)})` : ""}
+            </Text>
+          </Pressable>
           <Pressable
             accessibilityRole="button"
             onPress={onManageGroups}
@@ -423,6 +456,7 @@ export function WhatsAppSyncStatusPanel({
               إدارة المجموعات
             </Text>
           </Pressable>
+          </View>
         </View>
 
         {loading ? (
@@ -546,9 +580,16 @@ export function WhatsAppSyncStatusPanel({
                         ]}
                         numberOfLines={1}
                       >
-                        {`${formatArabicMessagesCount(group.savedMessageCount)} · ${syncedTimeLabel} · ${
-                          group.productAutoExtract ? "تحليل تلقائي" : "يدوي"
-                        }`}
+                        {[
+                          formatArabicMessagesCount(group.savedMessageCount),
+                          syncedTimeLabel,
+                          group.productAutoExtract ? "تحليل تلقائي" : "يدوي",
+                          group.linkAutomation && group.linkAutomation !== "auto"
+                            ? linkAutomationLabelAr(group.linkAutomation)
+                            : null,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
                       </Text>
                     </View>
                     <Icon
@@ -1118,6 +1159,14 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: "800",
     textAlign: "right",
+    flexShrink: 1,
+  },
+  groupsHeaderActions: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    justifyContent: "flex-end",
+    gap: 6,
     flexShrink: 1,
   },
   manageGroupsButton: {

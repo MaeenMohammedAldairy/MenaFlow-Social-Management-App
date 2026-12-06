@@ -32,3 +32,45 @@ export const META_CONFIRMATION_LEASE_MS = 90_000;
 export function confirmationAttemptsExhausted(attempts: number): boolean {
   return attempts >= ORDER_CONFIRMATION_MAX_ATTEMPTS;
 }
+
+/** Backoff after attempt 1, 2, 3 for a retryable transient send failure. */
+export function orderConfirmationRetryDelayMs(attempts: number): number {
+  return attempts <= 1 ? 10_000 : attempts === 2 ? 30_000 : 60_000;
+}
+
+/**
+ * WhatsApp (Evolution API) failure that happened on the transport/server side
+ * (429, 408, 5xx, network/timeout before any HTTP status) rather than a
+ * permanent 4xx rejection such as an invalid recipient.
+ */
+export function isTransientWhatsAppSendError(error: unknown): boolean {
+  const statusCode = (error as { statusCode?: unknown } | null)?.statusCode;
+  if (typeof statusCode === "number") {
+    return statusCode === 408 || statusCode === 429 || statusCode >= 500;
+  }
+  const name = (error as { name?: unknown } | null)?.name;
+  if (name === "AbortError" || name === "TimeoutError") return true;
+  return error instanceof TypeError;
+}
+
+/** Graph codes that mean "try again later", not "fix permissions/recipient". */
+const META_TRANSIENT_CODES = new Set([1, 2, 4, 17, 32, 613]);
+
+export function isMetaPermissionSendError(error: {
+  code?: number | undefined;
+}): boolean {
+  return error.code === 10 || error.code === 200;
+}
+
+export function isTransientMetaSendError(error: {
+  status?: number | undefined;
+  code?: number | undefined;
+  networkFailure?: boolean;
+}): boolean {
+  if (isMetaPermissionSendError(error) || error.code === 190) return false;
+  if (error.networkFailure) return true;
+  if (error.status === 408 || error.status === 429 || (error.status !== undefined && error.status >= 500)) {
+    return true;
+  }
+  return error.code !== undefined && META_TRANSIENT_CODES.has(error.code);
+}

@@ -57,7 +57,7 @@ export type OrderConfirmationColumns = {
  * "the worker that held this row is gone" write.
  */
 export type OrderConfirmationPatches = {
-  sweep: (to: "unknown" | "failed", error: string, now: Date) => OrderPatch;
+  sweep: (to: "unknown" | "failed" | "queued", error: string, now: Date) => OrderPatch;
   exhausted: (now: Date) => OrderPatch;
   claim: (leaseExpiresAt: Date, now: Date) => OrderPatch;
 };
@@ -65,7 +65,7 @@ export type OrderConfirmationPatches = {
 /** A stale row: still `from` although the lease it was held under has expired. */
 export type OrderConfirmationSweep = {
   from: "sending" | "processing";
-  to: "unknown" | "failed";
+  to: "unknown" | "failed" | "queued";
   error: string;
   /** Only rows whose attempts have reached the ceiling. */
   exhaustedOnly?: boolean;
