@@ -134,3 +134,21 @@ export function whatsappGroupJobDisplay(
   if (latest?.status === "failed") return { status: "failed", outcome: null };
   return { status: null, outcome: latest?.lastError === "PRODUCT_TEXT_REQUIRED" ? "needs_text" : null };
 }
+
+/** Metadata snapshot for deciding whether an already queued job may be skipped.
+ * A storage hash detects changed bytes when available; without one this is only
+ * a metadata fingerprint, not proof that the object bytes are unchanged. */
+export function mediaSnapshotFingerprint(
+  media: readonly { id: string; messageId: string; mediaIndex: number; mediaType: string; mimeType: string | null; downloadStatus: string; sha256: string | null; sizeBytes: number | null; storageProvider: string; storageKey: string; storagePath: string }[],
+  visionEnabled: boolean,
+): string {
+  const rows = media.map((row) => [row.id, row.messageId, row.mediaIndex, row.mediaType, row.mimeType,
+    row.downloadStatus, row.sha256, row.sizeBytes, row.storageProvider, row.storageKey, row.storagePath])
+    .sort((a, b) => String(a[0]).localeCompare(String(b[0])));
+  return createHash("sha256").update(JSON.stringify([visionEnabled, rows])).digest("hex");
+}
+
+/** Legacy rows have no media snapshot and require explicit re-analysis. */
+export function mediaSnapshotChanged(data: Record<string, unknown> | null | undefined, current: string): boolean {
+  return typeof data?.analyzed_media_fingerprint === "string" && data.analyzed_media_fingerprint !== current;
+}

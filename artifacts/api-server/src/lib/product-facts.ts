@@ -98,8 +98,8 @@ function spanOf(sourceText: string, quote: string): { start: number; end: number
  *
  * `sourceText` is the joined text of the messages the item claims, and
  * `visibleText` (when present) is the model's own transcription of the images
- * — a fact read off a photo is as grounded as a fact read off a message, so
- * both corpora count, and which one did it is recorded in `sourceId`.
+ * — image text is model-supplied and may only be retained as an unverified lead,
+ * not independent proof. Written text still requires a quote containing the value.
  */
 export function normalizeProductFacts(
   raw: unknown,
@@ -167,7 +167,7 @@ export function normalizeProductFacts(
       start: span?.start ?? null,
       end: span?.end ?? null,
       // A value with no quote at all is a lead, never catalog truth.
-      verified: Boolean(quote),
+      verified: Boolean(quote && containsValue(quote, value)) && !fromImage,
     });
     if (facts.length >= MAX_FACTS_PER_KIND) break;
   }
@@ -230,4 +230,23 @@ export function unverifiedFactCount(facts: ProductFactMap): number {
 
 export function totalFactCount(facts: ProductFactMap): number {
   return PRODUCT_FACT_KINDS.reduce((total, kind) => total + facts[kind].length, 0);
+}
+
+/** Older image readings did not distinguish image facts from written facts.
+ * Keep their leads, but do not silently promote them to verified catalog truth. */
+export function markLegacyVisionFactsUnverified(
+  data: Record<string, unknown> | null | undefined,
+  legacyVision: boolean,
+): Partial<Record<ProductFactKind, ProductFact[]>> {
+  if (!legacyVision || !data) return {};
+  const result: Partial<Record<ProductFactKind, ProductFact[]>> = {};
+  for (const kind of PRODUCT_FACT_KINDS) {
+    if (!Array.isArray(data[kind])) continue;
+    result[kind] = data[kind].flatMap((fact: unknown) =>
+      fact && typeof fact === "object" && !Array.isArray(fact)
+        ? [{ ...(fact as ProductFact), verified: false }]
+        : [],
+    );
+  }
+  return result;
 }

@@ -187,8 +187,8 @@ export function decideWhatsAppExtractionMediaState(input: {
   if (input.stored === 0) {
     return (input.pending ?? 0) > 0 ? "pending" : "lost";
   }
-  const covered = input.used + Math.max(0, input.folded ?? 0);
-  if (input.stored < input.sent || covered < input.stored) return "partial";
+  // Attached or inferred siblings are not images the model actually read.
+  if (input.stored < input.sent || input.used < input.stored) return "partial";
   return "included";
 }
 
@@ -203,11 +203,11 @@ export function productExtractionMediaStateMessage(
 ): string {
   switch (state) {
     case "not_applicable":
-      return "لا صور لهذه المجموعة.";
+      return "لم تُقرأ صور في هذا التحليل، أو لا توجد صور للمجموعة.";
     case "included":
       return "قُرئت كل صور المجموعة مع النص.";
     case "partial":
-      return "قُرئت بعض الصور فقط؛ قد ينقص المنتج صورة أو معلومة مكتوبة فيها.";
+      return "لم تُقرأ كل الصور؛ راجع الصور والنص وأكّد بيانات المنتج قبل الحفظ.";
     case "pending":
       return "التنزيل لم يكتمل بعد؛ ستُقرأ الصور تلقائيًا عند وصولها.";
     case "lost":

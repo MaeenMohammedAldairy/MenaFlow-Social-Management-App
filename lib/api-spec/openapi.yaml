@@ -7705,9 +7705,11 @@ components:
             - price_unquoted
             - price_ambiguous
             - choose_variant
+            - variant_unverified
             - missing_currency
             - currency_from_country
             - missing_availability
+            - vision_unverified
             - media_unreadable
             - media_partial
             - media_pending
@@ -8281,12 +8283,17 @@ components:
                 The extracted price as a merchant reads it, e.g.
                 `9,000 ريال يمني`, written by the server. Null when there is no
                 price; a price without a currency is still shown as a number.
+            vision_media_ids:
+              type: array
+              description: Source media the model attributed to this candidate, not independent verification.
+              items:
+                type: string
             vision_images:
               type: object
               description: >-
                 What happened to the group's photos, as counts: `sent` arrived
                 with the messages, `stored` reached storage, `used` were read by
-                the model, `folded` were represented by a sampled sibling,
+                the model, `folded` were attached by inference and not read,
                 `pending` are still downloading.
               properties:
                 sent:

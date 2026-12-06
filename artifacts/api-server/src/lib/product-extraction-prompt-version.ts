@@ -23,4 +23,5 @@
 // decorative-vs-product vision guidance, multi-price options, and album-wide visual grouping.
 // v6 asks for a display name built from the literal title, a cleaned description
 // beside the literal offer text, and per-size variants with their own prices.
-export const PRODUCT_EXTRACTION_PROMPT_VERSION = "v6";
+// v7 attributes transcribed image text to the attachment that was actually read.
+export const PRODUCT_EXTRACTION_PROMPT_VERSION = "v7";

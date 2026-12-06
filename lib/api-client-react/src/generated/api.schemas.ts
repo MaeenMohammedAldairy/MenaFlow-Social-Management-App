@@ -2628,9 +2628,11 @@ export const ProductReviewReasonCode = {
   price_unquoted: 'price_unquoted',
   price_ambiguous: 'price_ambiguous',
   choose_variant: 'choose_variant',
+  variant_unverified: 'variant_unverified',
   missing_currency: 'missing_currency',
   currency_from_country: 'currency_from_country',
   missing_availability: 'missing_availability',
+  vision_unverified: 'vision_unverified',
   media_unreadable: 'media_unreadable',
   media_partial: 'media_partial',
   media_pending: 'media_pending',
@@ -3036,7 +3038,7 @@ export type ProductExtractionSuggestionExtractedDataEvidenceSpans = {[key: strin
 }};
 
 /**
- * What happened to the group's photos, as counts: `sent` arrived with the messages, `stored` reached storage, `used` were read by the model, `folded` were represented by a sampled sibling, `pending` are still downloading.
+ * What happened to the group's photos, as counts: `sent` arrived with the messages, `stored` reached storage, `used` were read by the model, `folded` were attached by inference and not read, `pending` are still downloading.
  */
 export type ProductExtractionSuggestionExtractedDataVisionImages = {
   sent?: number;
@@ -3103,7 +3105,9 @@ export type ProductExtractionSuggestionExtractedData = {
      * @nullable
      */
   priceLabel?: string | null;
-  /** What happened to the group's photos, as counts: `sent` arrived with the messages, `stored` reached storage, `used` were read by the model, `folded` were represented by a sampled sibling, `pending` are still downloading. */
+  /** Source media the model attributed to this candidate, not independent verification. */
+  vision_media_ids?: string[];
+  /** What happened to the group's photos, as counts: `sent` arrived with the messages, `stored` reached storage, `used` were read by the model, `folded` were attached by inference and not read, `pending` are still downloading. */
   vision_images?: ProductExtractionSuggestionExtractedDataVisionImages;
   /** Every product created from this suggestion, in creation order. `productId` is the first of them; one size is one product. */
   createdProductIds?: string[];

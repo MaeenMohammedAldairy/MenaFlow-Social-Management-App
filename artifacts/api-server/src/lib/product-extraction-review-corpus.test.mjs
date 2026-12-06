@@ -16,8 +16,8 @@ import {
  * Replays PII-redacted merchant review fixtures exported by
  * `pnpm run db:export:product-review-fixtures` (default output lives in the
  * gitignored `var/review-fixtures/` directory; override with
- * `MENAFLOW_REVIEW_CORPUS_PATH`). Unlike the old count-only check, every
- * corrected field is compared against ground truth through grounding.
+ * `MENAFLOW_REVIEW_CORPUS_PATH`). This is a normalization replay, not an
+ * accuracy measure: the export contains original predictions, not corrections.
  */
 const corpusPath =
   process.env.MENAFLOW_REVIEW_CORPUS_PATH?.trim() ||
@@ -33,7 +33,7 @@ try {
   if (error.code !== "ENOENT") throw error;
 }
 
-test("exported merchant review fixtures replay field-by-field without PII", (context) => {
+test("exported merchant review fixtures replay recorded predictions without PII", (context) => {
   if (cases.length === 0) {
     context.skip("no exported merchant review fixtures (run db:export:product-review-fixtures)");
     return;

@@ -51,7 +51,6 @@ test("the sizes of an advertisement are read from its stored variants", () => {
     ]),
     [
       { label: "6 فتحات", price: "9000", rawPriceText: "9000", quote: "ابو 6 خانات ب 9000 رياال" },
-      { label: "8 فتحات", price: "10500", rawPriceText: null, quote: null },
     ],
   );
   assert.deepEqual(storedProductVariants(undefined), []);
@@ -225,4 +224,24 @@ test("review reasons: a message with no product has nothing to answer", () => {
   assert.equal(canBulkApproveProductSuggestion(notProduct), false);
   // Nor does a suggestion that already became a draft.
   assert.equal(canQuickApproveProductSuggestion({ ...ready, status: "draft_created" }), false);
+});
+
+test("model-read images and unverified variants require opening the editor", () => {
+  for (const change of [{ visionUsed: true }, { extractedData: { ...ready.extractedData, unverifiedVariants: true } }]) {
+    const input = { ...ready, ...change };
+    assert.equal(canQuickApproveProductSuggestion(input), false);
+    assert.ok(productReviewReasons(input).some((reason) => reason.blocking));
+  }
+});
+
+test("availability evidence rejects negation and mixed or unknown statements", async () => {
+  const { supportedAvailability } = await import("./product-extraction-evidence.ts");
+  for (const quote of ["غير متوفرة", "not in stock", "not available", "sold out", "مو متوفر"]) {
+    assert.equal(supportedAvailability("in_stock", quote), false, quote);
+    assert.equal(supportedAvailability("out_of_stock", quote), true, quote);
+  }
+  assert.equal(supportedAvailability("in_stock", "متوفرة الآن"), true);
+  assert.equal(supportedAvailability("preorder", "طلب مسبق"), true);
+  assert.equal(supportedAvailability("in_stock", "غير متوفر سابقاً ومتوفر الآن"), false);
+  assert.equal(supportedAvailability("in_stock", "السعر 125 ريال"), false);
 });

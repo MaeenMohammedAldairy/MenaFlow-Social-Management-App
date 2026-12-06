@@ -510,7 +510,7 @@ test("currencyCodeFromEvidence rejects non-ISO 3-letter words like DSP/LED/USB a
 });
 
 test("WhatsApp markdown/emoji description grounds cleanly, preserves Yemeni priceOptions, resolves YER, and remaps spans/facts to real UUIDs", () => {
-  assert.equal(PRODUCT_EXTRACTION_PROMPT_VERSION, "v6");
+  assert.equal(PRODUCT_EXTRACTION_PROMPT_VERSION, "v7");
 
   const realSources = [
     {

@@ -465,6 +465,23 @@ test("approval HTTP with PostgreSQL uses scoped sources, stored uploads and pric
     const body = { name: "Watch", price: "15", currency: "YER", availability: "unknown", status: "draft", mediaUrls: [uploaded, "source-b"] };
     await withRoutes(async (url) => {
       const endpoint = (id) => `${url}/social/products/whatsapp-extractions/${id}/create-draft`;
+      await pool.query(`UPDATE mena_product_extraction_suggestions SET
+        extracted_data = '{"name":"Watch","price":"10","currency":"YER","priceStatus":"confirmed","availability":"in_stock","vision_images":{"sent":6,"stored":6,"used":4,"folded":2}}'::jsonb,
+        evidence = '{"availability":"غير متوفرة"}'::jsonb, media_state='included', prompt_version='v6'
+        WHERE id='s5';
+        INSERT INTO mena_whatsapp_product_extraction_jobs (id, owner_id, workspace_id, message_id, status, stage, attempts, reason_code, last_error)
+        VALUES ('metrics-job','owner','ws','m1','failed','extraction',5,'FAILED_MODEL_RESPONSE','PRODUCT_EXTRACTION_SHARED_SOURCE_NEEDS_EVIDENCE'),
+          ('metrics-other','other-owner','other','m2','failed','extraction',5,'FAILED_MODEL_RESPONSE','PRODUCT_EXTRACTION_SHARED_SOURCE_NEEDS_EVIDENCE');`);
+      const metrics = await fetch(`${url}/social/products/extraction-metrics`, { headers: { "x-workspace": "ws", "x-owner": "owner" } });
+      assert.equal(metrics.status, 200);
+      assert.equal((await metrics.json()).sharedSourceEvidenceFailures, 1);
+      const listing = await fetch(`${url}/social/products/whatsapp-extractions`, { headers: { "x-workspace": "ws", "x-owner": "owner" } });
+      assert.equal(listing.status, 200);
+      const review = (await listing.json()).suggestions.find((item) => item.id === 's5');
+      assert.equal(review.extractedData.availability, null);
+      assert.equal(review.mediaState, 'partial');
+      assert.ok(review.reviewReasons.some((reason) => reason.code === 'vision_unverified'));
+      assert.equal(review.canQuickApprove, false);
       let response = await post(endpoint("s1"), { product: { ...body, mediaUrls: ["foreign"] }, useProvidedMedia: true });
       assert.equal(response.status, 422);
       response = await post(endpoint("s1"), { product: { ...body, mediaUrls: ["pending"] }, useProvidedMedia: true });
@@ -570,5 +587,38 @@ test("multi-size draft creation validates the full requested media union and nev
     for (const product of body.products) {
       assert.deepEqual(product.mediaUrls, ["upload-1", "source-b"]);
     }
+  });
+});
+
+test("legacy contradictions and image readings require the editor; unsafe stored variant prices cannot be selected", async () => {
+  await withRoutes(async (url) => {
+    const endpoint = `${url}/social/products/whatsapp-extractions/s/create-draft`;
+    const base = { id: "s", workspaceId: "ws", status: "review", classification: "product", senderRole: "merchant", extractedData: { name: "حقيبة", price: "125", currency: "SAR", priceStatus: "confirmed", availability: "in_stock" }, evidence: { availability: "غير متوفرة" } };
+    fixture.rows.productExtractionSuggestions = [structuredClone(base)];
+    let response = await post(endpoint, {});
+    assert.equal(response.status, 422);
+    assert.equal((await response.json()).code, "REVIEW_REQUIRED");
+    assert.equal(fixture.inserted.length, 0);
+
+    fixture.rows.productExtractionSuggestions = [{ ...structuredClone(base), evidence: { availability: "متوفرة" }, extractedData: { ...base.extractedData, vision_images: { used: 1 } } }];
+    response = await post(endpoint, {});
+    assert.equal(response.status, 422);
+    assert.equal((await response.json()).code, "REVIEW_REQUIRED");
+
+    fixture.rows.productExtractionSuggestions = [{ ...structuredClone(base), extractedData: { ...base.extractedData, availability: null, variants: [
+      { label: "6 فتحات", price: "10500", quote: "8 فتحات بسعر 10500 ريال" },
+      { label: "8 فتحات", price: "9000", quote: "6 فتحات بسعر 9000 ريال" },
+    ] } }];
+    response = await post(endpoint, { variants: ["6 فتحات"] });
+    assert.equal(response.status, 422);
+    assert.equal(fixture.inserted.length, 0);
+    response = await post(endpoint, {});
+    assert.equal(response.status, 422);
+    assert.equal((await response.json()).code, "VARIANT_UNVERIFIED");
+
+    // A merchant can still explicitly correct the offer in the editor.
+    response = await post(endpoint, { product: { name: "حقيبة", price: "9000", currency: "SAR", availability: "out_of_stock", mediaUrls: [] }, useProvidedMedia: true });
+    assert.equal(response.status, 201);
+    assert.equal((await response.json()).product.availability, "out_of_stock");
   });
 });

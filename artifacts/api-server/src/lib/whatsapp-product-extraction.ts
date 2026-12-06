@@ -131,7 +131,7 @@ import { resolveWhatsAppSourceMediaIds } from "./product-source-media.ts";
 import { whatsappProductJobClaimCondition } from "./whatsapp-product-job-claim.ts";
 import { GROUP_REOPEN_MEMBER_LIMIT } from "./whatsapp-product-group-reopen.ts";
 import { requestWhatsAppProductGroupsReview } from "./whatsapp-product-group-request.ts";
-import { analyzedMessageIds, contentFingerprintForMessages, contentFingerprintState, messageTextForExtraction as messageText } from "./whatsapp-extraction-coverage.ts";
+import { analyzedMessageIds, contentFingerprintForMessages, contentFingerprintState, mediaSnapshotFingerprint, mediaSnapshotChanged, messageTextForExtraction as messageText } from "./whatsapp-extraction-coverage.ts";
 import { resolveWhatsAppExtractionBatch } from "./whatsapp-extraction-batch.ts";
 import { claimWhatsAppProductGroupExtraction } from "./whatsapp-product-group-claim.ts";
 
@@ -957,6 +957,7 @@ async function collectStoredVisionImages(
   images: AiImage[];
   /** One message id per image, in the same order, including repeated ids. */
   sourceIds: string[];
+  mediaIds: string[];
   sent: number;
   stored: number;
   used: number;
@@ -965,6 +966,7 @@ async function collectStoredVisionImages(
   const empty = {
     images: [] as AiImage[],
     sourceIds: [] as string[],
+    mediaIds: [] as string[],
     sent: 0,
     stored: 0,
     used: 0,
@@ -1014,6 +1016,7 @@ async function collectStoredVisionImages(
   }
   const images: AiImage[] = [];
   const sourceIds: string[] = [];
+  const mediaIds: string[] = [];
   for (const row of selectVisionMedia(storedRows)) {
     // An image that cannot be traced to a message cannot be quoted either, so it
     // is not sent: every fact of the reading has to name a source.
@@ -1022,6 +1025,7 @@ async function collectStoredVisionImages(
       const buffer = await readStoredVisionMedia(row, readStoredVisionObject);
       images.push(await prepareVisionImage(buffer, row.mimeType));
       sourceIds.push(row.messageId);
+      mediaIds.push(row.id);
     } catch (error) {
       logger.warn(
         {
@@ -1039,6 +1043,7 @@ async function collectStoredVisionImages(
   return {
     images,
     sourceIds,
+    mediaIds,
     sent: visualRows.length,
     stored: storedRows.length,
     used: images.length,
@@ -1137,6 +1142,26 @@ export async function processProductExtractionJob(
     return;
   }
 
+  // Include media identity/status and the vision setting in future coverage
+  // comparisons. Do not re-read historical rows solely because they predate it.
+  const mediaSnapshot = await db.select({
+    id: menaWhatsAppMessageMedia.id,
+    messageId: menaWhatsAppMessageMedia.messageId,
+    mediaIndex: menaWhatsAppMessageMedia.mediaIndex,
+    mediaType: menaWhatsAppMessageMedia.mediaType,
+    mimeType: menaWhatsAppMessageMedia.mimeType,
+    downloadStatus: menaWhatsAppMessageMedia.downloadStatus,
+    sha256: menaWhatsAppMessageMedia.sha256,
+    sizeBytes: menaWhatsAppMessageMedia.sizeBytes,
+    storageProvider: menaWhatsAppMessageMedia.storageProvider,
+    storageKey: menaWhatsAppMessageMedia.storageKey,
+    storagePath: menaWhatsAppMessageMedia.storagePath,
+  }).from(menaWhatsAppMessageMedia).where(and(
+    eq(menaWhatsAppMessageMedia.workspaceId, job.workspaceId),
+    inArray(menaWhatsAppMessageMedia.messageId, sourceMessageIds),
+  ));
+  const currentMediaFingerprint = mediaSnapshotFingerprint(mediaSnapshot, visionProductExtractionEnabled());
+
   // A job can be carried by any member, so check replies touching every member
   // of the confirmed group before paying for a reading.
   const confirmedMembers = new Set(sourceMessageIds);
@@ -1228,7 +1253,8 @@ export async function processProductExtractionJob(
   const uncoveredMessages = sourceMessages.filter((item) => !coveredMessageIds.has(item.id));
   const sameMembership = uncoveredMessages.length === 0 &&
     (!snapshot || snapshot.size === sourceMessages.length) &&
-    contentState.changed.length === 0;
+    contentState.changed.length === 0 &&
+    !mediaSnapshotChanged(priorGroupSuggestion?.extractedData, currentMediaFingerprint);
   if (sameMembership &&
       priorGroupSuggestion &&
       priorGroupSuggestion.rulesetVersion === job.rulesetVersion) {
@@ -1479,7 +1505,8 @@ export async function processProductExtractionJob(
   if (freshLatest?.rulesetVersion === job.rulesetVersion &&
     sourceMessageIds.every((id) => freshMembers.has(id)) &&
     (!freshSnapshot || freshSnapshot.size === sourceMessageIds.length) &&
-    freshContent.changed.length === 0) {
+    freshContent.changed.length === 0 &&
+    !mediaSnapshotChanged(freshLatest?.extractedData, currentMediaFingerprint)) {
     await updateJob(job, {
       status: "complete", stage: "persistence", reasonCode: "SKIPPED_ALREADY_COVERED", lastError: null,
       event: { event: extractionEventForReason("SKIPPED_ALREADY_COVERED"), suggestionId: freshLatest.id,
@@ -1579,9 +1606,8 @@ export async function processProductExtractionJob(
   const requiresManualReview = visionUsed ||
     currencyDerivedFromCountry ||
     disagreement.mixedGroup;
-  // Count stored sibling photos that were intentionally folded inside confirmed
-  // albums (sampled via representative photos and re-attached to the winning
-  // candidate) so healthy >6-photo albums are marked `included`, not `partial`.
+  // Count stored unseen siblings separately for diagnostics. They are attached
+  // by inference, not read by the model, and therefore remain partial coverage.
   const storedByMessageId = new Map(
     sourceMessages.map((item) => [item.id, item.mediaDownloadStatus === "stored"]),
   );
@@ -1604,7 +1630,9 @@ export async function processProductExtractionJob(
         })
       : mediaGate.outcome === "ready" && mediaGate.failedMediaSkipped.length > 0
         ? "lost"
-        : "not_applicable";
+        : sourceMessages.some((item) => item.mediaAvailable)
+          ? "partial"
+          : "not_applicable";
   // Vision off (or no image rows at all) while photos of the group died: the
   // offer was written without them, and the row has to say which of the two
   // happened. `not_applicable` means "this deployment does not read images";
@@ -1687,8 +1715,17 @@ export async function processProductExtractionJob(
           (row) => row.extractionInputHash === job.idempotencyKey,
         )
       : [];
-    if (replayed.length > 0) {
-      // The same run, twice: a retried job must not create a second version.
+    const latestGroupVersion = Math.max(0, ...groupState.map((row) => row.version));
+    if (replayed.some((row) => {
+      if (row.version !== latestGroupVersion) return false;
+      const members = analyzedMessageIds(row.extractedData);
+      return members && members.size === sourceMessageIds.length &&
+        sourceMessageIds.every((id) => members.has(id)) &&
+        contentFingerprintState(row, currentContentFingerprints).changed.length === 0 &&
+        !mediaSnapshotChanged(row.extractedData, currentMediaFingerprint);
+    })) {
+      // An identical run must not create a second version. A reused job key with
+      // changed input is not a replay and must not suppress the newer reading.
       return { outcome: "replayed" as const, suggestionIds: [] as string[] };
     }
     const priorGroupSuggestion = groupState.reduce(
@@ -1703,6 +1740,7 @@ export async function processProductExtractionJob(
       sourceMessageIds.every((id) => priorMembers.has(id)) &&
       (!storedSnapshot || storedSnapshot.size === sourceMessageIds.length) &&
       storedContent.changed.length === 0 &&
+      !mediaSnapshotChanged(priorGroupSuggestion?.extractedData, currentMediaFingerprint) &&
       priorGroupSuggestion?.rulesetVersion === job.rulesetVersion
     ) {
       // Another member wrote the same complete input at this version while we
@@ -1919,6 +1957,8 @@ export async function processProductExtractionJob(
           // How many photos the group carried, reached storage, and were read —
           // so the card can say «قُرئت 4 من 4 صور» instead of leaving the
           // merchant to guess whether a missing size was on a photo nobody opened.
+          vision_media_ids: (candidate.imageIndexes ?? []).flatMap((index) =>
+            visionImages.mediaIds[index - 1] ? [visionImages.mediaIds[index - 1]!] : []),
           vision_images: {
             sent: visionImages.sent,
             stored: visionImages.stored,
@@ -1936,6 +1976,7 @@ export async function processProductExtractionJob(
           // answers or silently guessing for older suggestions.
           analyzed_message_ids: sourceMessageIds,
           analyzed_content_fingerprints: currentContentFingerprints,
+          analyzed_media_fingerprint: currentMediaFingerprint,
           re_extracted: isReprocess,
           disagreement: disagreement.reasons,
           mixed_group: disagreement.mixedGroup,
@@ -2431,7 +2472,7 @@ export async function processWhatsAppProductExtractionQueue(): Promise<void> {
               : reasonCodeFromLastError(reason);
           const updated = await updateJob(job, {
             status: plan.status,
-            stage: "extraction",
+            stage: failureReason === "FAILED_PERSISTENCE" ? "persistence" : "extraction",
             reasonCode: failureReason,
             promptVersion: PRODUCT_EXTRACTION_PROMPT_VERSION,
             lastError: reason,
@@ -2514,6 +2555,7 @@ export async function relinkCompletedExtractionMedia(): Promise<number> {
       id: productExtractionSuggestions.id,
       workspaceId: productExtractionSuggestions.workspaceId,
       productId: productExtractionSuggestions.productId,
+      extractedData: productExtractionSuggestions.extractedData,
     })
     .from(productExtractionSuggestions)
     .where(and(
@@ -2533,6 +2575,7 @@ export async function relinkCompletedExtractionMedia(): Promise<number> {
           id: productExtractionSuggestions.id,
           workspaceId: productExtractionSuggestions.workspaceId,
           productId: productExtractionSuggestions.productId,
+          extractedData: productExtractionSuggestions.extractedData,
         })
         .from(productExtractionSuggestions)
         .where(and(
@@ -2551,7 +2594,10 @@ export async function relinkCompletedExtractionMedia(): Promise<number> {
 
   const byProduct = new Map<string, { workspaceId: string; mediaIds: Set<string> }>();
   for (const suggestion of suggestions) {
-    if (!suggestion.productId) continue;
+    // Legacy approvals do not record which photos were deliberately removed.
+    // Never mutate a reviewed catalog product without explicit relink consent.
+    if (!suggestion.productId ||
+        (suggestion.extractedData as Record<string, unknown> | null)?.media_relink_consent !== true) continue;
     let mediaIds = await resolveWhatsAppSourceMediaIds({
       workspaceId: suggestion.workspaceId,
       suggestionId: suggestion.id,

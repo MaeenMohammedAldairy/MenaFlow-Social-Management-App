@@ -10,8 +10,8 @@
  *
  * The output is replayed by
  * artifacts/api-server/src/lib/product-extraction-review-corpus.test.mjs, so a
- * prompt or model change can be measured against what merchants actually
- * corrected instead of against synthetic cases only. Identifiers are hashed by
+ * normalizer can be replayed on recorded examples. A verdict is not a corrected
+ * value; independently labeled targets are needed to measure model accuracy. Identifiers are hashed by
  * the fixture builder; message text is included because a fixture without the
  * source text cannot be replayed.
  */
