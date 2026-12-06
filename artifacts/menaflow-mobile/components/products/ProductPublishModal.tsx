@@ -41,6 +41,21 @@ import type {
   PublishableAccount,
 } from "@/lib/product-catalog-api";
 import { productAvailabilityLabel } from "@/lib/product-comparison";
+import type { ProductPostTone } from "@/lib/product-catalog-api";
+
+/**
+ * The four voices the generation endpoint accepts, worded the way a merchant
+ * would describe them rather than the way the API names them.
+ *
+ * The values must stay in step with the server's `TONE_LABELS` — a tone the
+ * server does not know is a 400 the merchant cannot act on.
+ */
+const POST_TEXT_TONES: ReadonlyArray<{ value: ProductPostTone; label: string }> = [
+  { value: "promotional", label: "تسويقية" },
+  { value: "friendly", label: "ودّية" },
+  { value: "professional", label: "رسمية" },
+  { value: "concise", label: "مختصرة" },
+];
 import { formatUserErrorMessage } from "@/lib/user-error-message";
 
 /**
@@ -252,7 +267,16 @@ export const ProductPublishModal = React.memo(function ProductPublishModal({
   generatingPostTextId: string | null;
   postTextError: { productId: string; message: string } | null;
   onChangePostText: (productId: string, text: string) => void;
-  onGeneratePostText: (product: CatalogProduct) => void;
+  /**
+   * `tone` is the merchant's choice from the picker beside the generate link.
+   * It used to be hardcoded to «تسويقية» in the caller, which meant the
+   * server's three other voices were unreachable from the only screen that
+   * generates copy.
+   */
+  onGeneratePostText: (
+    product: CatalogProduct,
+    tone: ProductPostTone,
+  ) => void;
   onResetPostText: (productId: string) => void;
   renderThumbnail: (
     media: { id: string; url: string },
@@ -266,6 +290,13 @@ export const ProductPublishModal = React.memo(function ProductPublishModal({
   // Which product's editor is open. A single product is always open — reviewing
   // it is the reason the dialog exists; a batch opens its first row only.
   const [expandedProductId, setExpandedProductId] = useState<string | null>(null);
+  /**
+   * One tone for the whole dialog rather than one per product: a batch going to
+   * the same audience should sound like one shop, and a picker per product
+   * would be a second decision per row for a setting most merchants never
+   * touch twice.
+   */
+  const [postTextTone, setPostTextTone] = useState<ProductPostTone>("promotional");
   const firstProductId = selectedProducts[0]?.id ?? null;
 
   /**
@@ -359,7 +390,7 @@ export const ProductPublishModal = React.memo(function ProductPublishModal({
       const product = selectedProducts.find(
         (candidate) => candidate.id === pending.productId,
       );
-      if (product) onGeneratePostText(product);
+      if (product) onGeneratePostText(product, postTextTone);
       return;
     }
     onResetPostText(pending.productId);
@@ -576,6 +607,60 @@ export const ProductPublishModal = React.memo(function ProductPublishModal({
                             },
                           ]}
                         />
+                        {/*
+                          The tone picker sits above the toolbar and only while
+                          the text is not the merchant's own: once he has written
+                          it, the picker would generate over his work, and the
+                          link that does that already asks first.
+                        */}
+                        <View style={styles.toneRow}>
+                          <Text
+                            style={[
+                              styles.helper,
+                              { color: colors.mutedForeground },
+                            ]}
+                          >
+                            نبرة التوليد:
+                          </Text>
+                          {POST_TEXT_TONES.map((option) => {
+                            const selectedTone = postTextTone === option.value;
+                            return (
+                              <Pressable
+                                key={option.value}
+                                accessibilityRole="radio"
+                                accessibilityState={{ selected: selectedTone }}
+                                accessibilityLabel={`نبرة ${option.label}`}
+                                disabled={isPending || textActionsPending}
+                                hitSlop={6}
+                                onPress={() => setPostTextTone(option.value)}
+                                style={[
+                                  styles.toneChip,
+                                  {
+                                    borderColor: selectedTone
+                                      ? colors.primary
+                                      : colors.border,
+                                    backgroundColor: selectedTone
+                                      ? colors.accent
+                                      : "transparent",
+                                  },
+                                ]}
+                              >
+                                <Text
+                                  style={[
+                                    styles.toneChipText,
+                                    {
+                                      color: selectedTone
+                                        ? colors.primary
+                                        : colors.mutedForeground,
+                                    },
+                                  ]}
+                                >
+                                  {option.label}
+                                </Text>
+                              </Pressable>
+                            );
+                          })}
+                        </View>
                         <View style={styles.postTextToolbar}>
                           <Text
                             style={[
@@ -601,7 +686,7 @@ export const ProductPublishModal = React.memo(function ProductPublishModal({
                                 });
                                 return;
                               }
-                              onGeneratePostText(product);
+                              onGeneratePostText(product, postTextTone);
                             }}
                             hitSlop={8}
                           >
@@ -1159,6 +1244,19 @@ const styles = StyleSheet.create({
     lineHeight: 22,
     textAlignVertical: "top",
   },
+  toneRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    flexWrap: "wrap",
+    gap: 6,
+  },
+  toneChip: {
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  toneChipText: { fontSize: 12, fontWeight: "700" },
   postTextToolbar: {
     flexDirection: "row",
     alignItems: "center",

@@ -238,10 +238,16 @@ export async function publishCatalogProducts(input: {
  * price and availability back if the model dropped them, and stores the result
  * on the product — so this call both generates and saves.
  */
+export type ProductPostTone =
+  | "professional"
+  | "friendly"
+  | "promotional"
+  | "concise";
+
 export async function generateProductPostText(input: {
   productId: string;
   channels: Array<PublishableAccount["channel"]>;
-  tone?: "professional" | "friendly" | "promotional" | "concise";
+  tone?: ProductPostTone;
 }): Promise<{ text: string; source: "ai"; provider?: string; model?: string; generatedAt?: string }> {
   return generatedGenerateProductPostText(input.productId, {
     channels: input.channels,

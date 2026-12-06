@@ -3934,12 +3934,12 @@ function ProductCatalogContent({ userId, reviewScreen }: { userId: string | null
           setDraftPostTexts((current) => ({ ...current, [productId]: text }));
           if (postTextError?.productId === productId) setPostTextError(null);
         }}
-        onGeneratePostText={(product) => {
+        onGeneratePostText={(product, tone) => {
           if (generatingPostTextId) return;
           generatePostTextFor.mutate({
             productId: product.id,
             channels: selectedTargets.map((target) => target.channel),
-            tone: "promotional",
+            tone,
           });
         }}
         onResetPostText={(productId) => {
