@@ -1308,6 +1308,18 @@ export const GetPostsResponseItem = zod.object({
   "reason": zod.string().optional(),
   "attemptedAt": zod.string().datetime({"offset":true}).optional()
 })).describe('The last publish attempt per channel.'),
+  "metrics": zod.array(zod.object({
+  "channel": zod.enum(['facebook', 'instagram']),
+  "impressions": zod.number().nullable(),
+  "reach": zod.number().nullable(),
+  "likes": zod.number().nullable(),
+  "comments": zod.number().nullable(),
+  "shares": zod.number().nullable(),
+  "saves": zod.number().nullable(),
+  "clicks": zod.number().nullable(),
+  "fetchedAt": zod.string().datetime({"offset":true}).nullable().describe('When these numbers were read from Meta. Null when the last refresh failed, because a failed read cannot vouch for when the stored numbers are from.'),
+  "error": zod.string().nullable().describe('The last refresh\'s failure, if it failed.')
+}).describe('One channel\'s engagement for a published post, as last stored by the background refresh. Read from the database, never fetched while the list renders. A null counter means the platform does not report it (saves on Facebook) or the read did not return it — never that the count is zero.')).describe('Per-channel engagement, stored by the background refresh. Empty until a published post has been measured once.'),
   "scheduledAt": zod.string().datetime({"offset":true}).nullable().describe('Due time for posts with status "scheduled"; null otherwise.'),
   "error": zod.string().nullable().describe('Why the last publish failed, already worded for the merchant.'),
   "createdAt": zod.string().datetime({"offset":true}),
@@ -1354,6 +1366,18 @@ export const CreatePostResponse = zod.object({
   "reason": zod.string().optional(),
   "attemptedAt": zod.string().datetime({"offset":true}).optional()
 })).describe('The last publish attempt per channel.'),
+  "metrics": zod.array(zod.object({
+  "channel": zod.enum(['facebook', 'instagram']),
+  "impressions": zod.number().nullable(),
+  "reach": zod.number().nullable(),
+  "likes": zod.number().nullable(),
+  "comments": zod.number().nullable(),
+  "shares": zod.number().nullable(),
+  "saves": zod.number().nullable(),
+  "clicks": zod.number().nullable(),
+  "fetchedAt": zod.string().datetime({"offset":true}).nullable().describe('When these numbers were read from Meta. Null when the last refresh failed, because a failed read cannot vouch for when the stored numbers are from.'),
+  "error": zod.string().nullable().describe('The last refresh\'s failure, if it failed.')
+}).describe('One channel\'s engagement for a published post, as last stored by the background refresh. Read from the database, never fetched while the list renders. A null counter means the platform does not report it (saves on Facebook) or the read did not return it — never that the count is zero.')).describe('Per-channel engagement, stored by the background refresh. Empty until a published post has been measured once.'),
   "scheduledAt": zod.string().datetime({"offset":true}).nullable().describe('Due time for posts with status "scheduled"; null otherwise.'),
   "error": zod.string().nullable().describe('Why the last publish failed, already worded for the merchant.'),
   "createdAt": zod.string().datetime({"offset":true}),
@@ -1400,6 +1424,18 @@ export const GetPostsPageResponse = zod.object({
   "reason": zod.string().optional(),
   "attemptedAt": zod.string().datetime({"offset":true}).optional()
 })).describe('The last publish attempt per channel.'),
+  "metrics": zod.array(zod.object({
+  "channel": zod.enum(['facebook', 'instagram']),
+  "impressions": zod.number().nullable(),
+  "reach": zod.number().nullable(),
+  "likes": zod.number().nullable(),
+  "comments": zod.number().nullable(),
+  "shares": zod.number().nullable(),
+  "saves": zod.number().nullable(),
+  "clicks": zod.number().nullable(),
+  "fetchedAt": zod.string().datetime({"offset":true}).nullable().describe('When these numbers were read from Meta. Null when the last refresh failed, because a failed read cannot vouch for when the stored numbers are from.'),
+  "error": zod.string().nullable().describe('The last refresh\'s failure, if it failed.')
+}).describe('One channel\'s engagement for a published post, as last stored by the background refresh. Read from the database, never fetched while the list renders. A null counter means the platform does not report it (saves on Facebook) or the read did not return it — never that the count is zero.')).describe('Per-channel engagement, stored by the background refresh. Empty until a published post has been measured once.'),
   "scheduledAt": zod.string().datetime({"offset":true}).nullable().describe('Due time for posts with status "scheduled"; null otherwise.'),
   "error": zod.string().nullable().describe('Why the last publish failed, already worded for the merchant.'),
   "createdAt": zod.string().datetime({"offset":true}),
@@ -1493,6 +1529,18 @@ export const UpdatePostResponse = zod.object({
   "reason": zod.string().optional(),
   "attemptedAt": zod.string().datetime({"offset":true}).optional()
 })).describe('The last publish attempt per channel.'),
+  "metrics": zod.array(zod.object({
+  "channel": zod.enum(['facebook', 'instagram']),
+  "impressions": zod.number().nullable(),
+  "reach": zod.number().nullable(),
+  "likes": zod.number().nullable(),
+  "comments": zod.number().nullable(),
+  "shares": zod.number().nullable(),
+  "saves": zod.number().nullable(),
+  "clicks": zod.number().nullable(),
+  "fetchedAt": zod.string().datetime({"offset":true}).nullable().describe('When these numbers were read from Meta. Null when the last refresh failed, because a failed read cannot vouch for when the stored numbers are from.'),
+  "error": zod.string().nullable().describe('The last refresh\'s failure, if it failed.')
+}).describe('One channel\'s engagement for a published post, as last stored by the background refresh. Read from the database, never fetched while the list renders. A null counter means the platform does not report it (saves on Facebook) or the read did not return it — never that the count is zero.')).describe('Per-channel engagement, stored by the background refresh. Empty until a published post has been measured once.'),
   "scheduledAt": zod.string().datetime({"offset":true}).nullable().describe('Due time for posts with status "scheduled"; null otherwise.'),
   "error": zod.string().nullable().describe('Why the last publish failed, already worded for the merchant.'),
   "createdAt": zod.string().datetime({"offset":true}),
@@ -3936,6 +3984,18 @@ export const PublishPostResponse = zod.object({
   "reason": zod.string().optional(),
   "attemptedAt": zod.string().datetime({"offset":true}).optional()
 })).describe('The last publish attempt per channel.'),
+  "metrics": zod.array(zod.object({
+  "channel": zod.enum(['facebook', 'instagram']),
+  "impressions": zod.number().nullable(),
+  "reach": zod.number().nullable(),
+  "likes": zod.number().nullable(),
+  "comments": zod.number().nullable(),
+  "shares": zod.number().nullable(),
+  "saves": zod.number().nullable(),
+  "clicks": zod.number().nullable(),
+  "fetchedAt": zod.string().datetime({"offset":true}).nullable().describe('When these numbers were read from Meta. Null when the last refresh failed, because a failed read cannot vouch for when the stored numbers are from.'),
+  "error": zod.string().nullable().describe('The last refresh\'s failure, if it failed.')
+}).describe('One channel\'s engagement for a published post, as last stored by the background refresh. Read from the database, never fetched while the list renders. A null counter means the platform does not report it (saves on Facebook) or the read did not return it — never that the count is zero.')).describe('Per-channel engagement, stored by the background refresh. Empty until a published post has been measured once.'),
   "scheduledAt": zod.string().datetime({"offset":true}).nullable().describe('Due time for posts with status "scheduled"; null otherwise.'),
   "error": zod.string().nullable().describe('Why the last publish failed, already worded for the merchant.'),
   "createdAt": zod.string().datetime({"offset":true}),
@@ -3979,6 +4039,18 @@ export const VerifyFacebookPostResponse = zod.object({
   "reason": zod.string().optional(),
   "attemptedAt": zod.string().datetime({"offset":true}).optional()
 })).describe('The last publish attempt per channel.'),
+  "metrics": zod.array(zod.object({
+  "channel": zod.enum(['facebook', 'instagram']),
+  "impressions": zod.number().nullable(),
+  "reach": zod.number().nullable(),
+  "likes": zod.number().nullable(),
+  "comments": zod.number().nullable(),
+  "shares": zod.number().nullable(),
+  "saves": zod.number().nullable(),
+  "clicks": zod.number().nullable(),
+  "fetchedAt": zod.string().datetime({"offset":true}).nullable().describe('When these numbers were read from Meta. Null when the last refresh failed, because a failed read cannot vouch for when the stored numbers are from.'),
+  "error": zod.string().nullable().describe('The last refresh\'s failure, if it failed.')
+}).describe('One channel\'s engagement for a published post, as last stored by the background refresh. Read from the database, never fetched while the list renders. A null counter means the platform does not report it (saves on Facebook) or the read did not return it — never that the count is zero.')).describe('Per-channel engagement, stored by the background refresh. Empty until a published post has been measured once.'),
   "scheduledAt": zod.string().datetime({"offset":true}).nullable().describe('Due time for posts with status "scheduled"; null otherwise.'),
   "error": zod.string().nullable().describe('Why the last publish failed, already worded for the merchant.'),
   "createdAt": zod.string().datetime({"offset":true}),

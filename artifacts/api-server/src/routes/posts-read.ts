@@ -7,6 +7,7 @@ import { requireWorkspace, requestWorkspaceId } from "../lib/workspace-context";
 
 import { subscribeToPostChanges } from "../lib/post-events";
 import { retainPostChangePoller } from "../lib/post-change-poller";
+import { postMetricsForPostIds } from "../lib/post-metrics.ts";
 import { logger } from "../lib/logger";
 import {
   normalizePostReportSummary,
@@ -52,10 +53,10 @@ router.get("/posts", requireWorkspace, async (req, res) => {
     const allMediaIds = list.flatMap((row) =>
       normalizePostMediaUrls(row.mediaUrls),
     );
-    const authorizedMediaIds = await workspaceMediaIds(
-      workspaceId,
-      allMediaIds,
-    );
+    const [authorizedMediaIds, metrics] = await Promise.all([
+      workspaceMediaIds(workspaceId, allMediaIds),
+      postMetricsForPostIds(list.map((row) => row.id)),
+    ]);
 
     res.json(
       await Promise.all(
@@ -66,6 +67,7 @@ router.get("/posts", requireWorkspace, async (req, res) => {
             row.sourceGroupJid ? groupNames.get(row.sourceGroupJid) : undefined,
             authorizedMediaIds,
             requestOrigin,
+            metrics.get(row.id),
           ),
         ),
       ),
@@ -229,7 +231,10 @@ router.get("/posts/page", requireWorkspace, async (req, res) => {
     const mediaIds = pageRows.flatMap((row) =>
       normalizePostMediaUrls(row.mediaUrls),
     );
-    const authorizedMediaIds = await workspaceMediaIds(workspaceId, mediaIds);
+    const [authorizedMediaIds, metrics] = await Promise.all([
+      workspaceMediaIds(workspaceId, mediaIds),
+      postMetricsForPostIds(pageRows.map((row) => row.id)),
+    ]);
     const items = await Promise.all(
       pageRows.map((row) =>
         responseForRow(
@@ -238,6 +243,7 @@ router.get("/posts/page", requireWorkspace, async (req, res) => {
           row.sourceGroupJid ? groupNames.get(row.sourceGroupJid) : undefined,
           authorizedMediaIds,
           requestOrigin,
+          metrics.get(row.id),
         ),
       ),
     );

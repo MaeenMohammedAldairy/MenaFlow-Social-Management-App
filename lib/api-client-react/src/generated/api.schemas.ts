@@ -1135,6 +1135,45 @@ export interface ChannelPublishResult {
   attemptedAt?: string;
 }
 
+export type PostMetricsChannel = typeof PostMetricsChannel[keyof typeof PostMetricsChannel];
+
+
+export const PostMetricsChannel = {
+  facebook: 'facebook',
+  instagram: 'instagram',
+} as const;
+
+/**
+ * One channel's engagement for a published post, as last stored by the background refresh. Read from the database, never fetched while the list renders. A null counter means the platform does not report it (saves on Facebook) or the read did not return it — never that the count is zero.
+ */
+export interface PostMetrics {
+  channel: PostMetricsChannel;
+  /** @nullable */
+  impressions: number | null;
+  /** @nullable */
+  reach: number | null;
+  /** @nullable */
+  likes: number | null;
+  /** @nullable */
+  comments: number | null;
+  /** @nullable */
+  shares: number | null;
+  /** @nullable */
+  saves: number | null;
+  /** @nullable */
+  clicks: number | null;
+  /**
+     * When these numbers were read from Meta. Null when the last refresh failed, because a failed read cannot vouch for when the stored numbers are from.
+     * @nullable
+     */
+  fetchedAt: string | null;
+  /**
+     * The last refresh's failure, if it failed.
+     * @nullable
+     */
+  error: string | null;
+}
+
 export type PostItemMetadata = { [key: string]: unknown };
 
 /**
@@ -1169,6 +1208,8 @@ export interface PostItem {
   autoPublishChannels: PostItemAutoPublishChannelsItem[];
   /** The last publish attempt per channel. */
   publishResults: PostItemPublishResults;
+  /** Per-channel engagement, stored by the background refresh. Empty until a published post has been measured once. */
+  metrics: PostMetrics[];
   /**
      * Due time for posts with status "scheduled"; null otherwise.
      * @nullable
