@@ -145,7 +145,13 @@ export type ProductInput = Omit<
   | "advisoryFields"
   | "publicationHistory"
   | "priceLabel"
+  | "marginLabel"
+  | "marginPercent"
   | "publicationText"
+  // Optional on the wire: sending it is a deliberate write, omitting it leaves
+  // the stored cost alone. Re-typed below for the same reason as the stock
+  // fields, whose defaults a product save must not reset either.
+  | "costPrice"
   | "createdAt"
   | "updatedAt"
   | "verifiedAt"
@@ -161,6 +167,7 @@ export type ProductInput = Omit<
   | "stockReserved"
   | "lowStockThreshold"
 > & {
+  costPrice?: string | null;
   inventoryTracked?: boolean;
   stockOnHand?: number;
   lowStockThreshold?: number;

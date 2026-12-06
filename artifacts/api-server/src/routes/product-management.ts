@@ -573,6 +573,7 @@ router.put(
         "description",
         "price",
         "currency",
+        "costPrice",
         "availability",
         "status",
         "mediaUrls",

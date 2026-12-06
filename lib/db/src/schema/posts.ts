@@ -75,5 +75,70 @@ export const menaPostActivityEvents = pgTable("mena_post_activity_events", {
   ),
 ]);
 
+/**
+ * Engagement for one published post, on one channel, as the platform last
+ * reported it.
+ *
+ * Stored rather than fetched live because a card list renders dozens of posts:
+ * a Graph call per card would be slow, rate-limited, and useless the moment Meta
+ * is unreachable. A row here is a *snapshot* — `fetched_at` is what the UI reads
+ * to say how old the numbers are, and it is never shown as a live figure.
+ *
+ * One row per post+channel+account. `(workspace_id, post_id, channel,
+ * account_id)` is unique so the refresh is an upsert and a repeated refresh
+ * cannot double-count a post.
+ *
+ * Every metric is nullable: Facebook gives impressions and reach, Instagram
+ * gives likes and saves, and a channel that does not report a metric must be
+ * distinguishable from one that reported zero.
+ */
+export const menaPostMetrics = pgTable(
+  "mena_post_metrics",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    postId: text("post_id")
+      .notNull()
+      .references(() => posts.id, { onDelete: "cascade" }),
+    channel: text("channel").notNull(),
+    /** The platform's page/account id the post was published as. */
+    accountId: text("account_id").notNull(),
+    /** The platform's own post id, so a refresh can ask for this exact object. */
+    platformPostId: text("platform_post_id"),
+    impressions: integer("impressions"),
+    reach: integer("reach"),
+    likes: integer("likes"),
+    comments: integer("comments"),
+    shares: integer("shares"),
+    saves: integer("saves"),
+    clicks: integer("clicks"),
+    /** Pulled from the platform; `fetched_at` is when. */
+    fetchedAt: timestamp("fetched_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    /** Why the last refresh failed, when it did. Cleared on success. */
+    error: text("error"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("mena_post_metrics_post_channel_key").on(
+      table.postId,
+      table.channel,
+      table.accountId,
+    ),
+    index("mena_post_metrics_workspace_fetched_idx").on(
+      table.workspaceId,
+      table.fetchedAt,
+    ),
+  ],
+);
+
 export type DbPost = typeof posts.$inferSelect;
 export type InsertPost = typeof posts.$inferInsert;

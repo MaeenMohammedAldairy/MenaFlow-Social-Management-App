@@ -5569,6 +5569,7 @@ components:
         - description
         - price
         - currency
+        - costPrice
         - availability
         - inventoryTracked
         - stockOnHand
@@ -5588,6 +5589,8 @@ components:
         - publicationBlocked
         - advisoryFields
         - priceLabel
+        - marginLabel
+        - marginPercent
         - publicationText
       properties:
         id:
@@ -5632,6 +5635,13 @@ components:
         currency:
           type: string
           nullable: true
+        costPrice:
+          type: string
+          nullable: true
+          description: >-
+            Unit cost in the same currency as `price`, as a decimal string.
+            Null means the merchant has not costed the product yet — distinct
+            from a free product, and never treated as zero.
         availability:
           type: string
           enum: [unknown, in_stock, out_of_stock, preorder]
@@ -5697,6 +5707,18 @@ components:
           description: Worth completing, but not enforced
           items:
             $ref: "#/components/schemas/ProductFieldKey"
+        marginLabel:
+          type: [string, "null"]
+          description: >-
+            The margin as one line, e.g. `هامش 35%`, or null when it cannot be
+            computed. Written by the server so the card, the detail screen and
+            any export agree, and so the "no cost" case is one decision rather
+            than one per surface.
+        marginPercent:
+          type: [number, "null"]
+          description: >-
+            The margin as a signed whole percent (35, -12). Null when unknown.
+            Signed on purpose: a loss must not read as profit.
         priceLabel:
           type: [string, "null"]
           description: >-
@@ -8730,6 +8752,12 @@ components:
           type: [string, "null"]
         currency:
           type: [string, "null"]
+        costPrice:
+          type: [string, "null"]
+          description: >-
+            Unit cost, decimal string. Null clears it. Refused when there is no
+            price, because a cost with nothing to subtract it from can never
+            produce a margin.
         availability:
           type: string
           enum: [unknown, in_stock, out_of_stock, preorder]

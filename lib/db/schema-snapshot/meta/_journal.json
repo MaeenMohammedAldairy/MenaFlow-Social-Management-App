@@ -169,6 +169,20 @@
       "when": 1796590208001,
       "tag": "0023_closed_agent_zero",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1796598623966,
+      "tag": "0024_grey_fabian_cortez",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1796598653219,
+      "tag": "0025_foamy_george_stacy",
+      "breakpoints": true
     }
   ]
 }

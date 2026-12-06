@@ -774,6 +774,11 @@ export interface CatalogProduct {
   price: string | null;
   /** @nullable */
   currency: string | null;
+  /**
+     * Unit cost in the same currency as `price`, as a decimal string. Null means the merchant has not costed the product yet — distinct from a free product, and never treated as zero.
+     * @nullable
+     */
+  costPrice: string | null;
   availability: CatalogProductAvailability;
   inventoryTracked: boolean;
   stockOnHand: number;
@@ -802,6 +807,16 @@ export interface CatalogProduct {
   publicationBlocked: boolean;
   /** Worth completing, but not enforced */
   advisoryFields: ProductFieldKey[];
+  /**
+     * The margin as one line, e.g. `هامش 35%`, or null when it cannot be computed. Written by the server so the card, the detail screen and any export agree, and so the "no cost" case is one decision rather than one per surface.
+     * @nullable
+     */
+  marginLabel: string | null;
+  /**
+     * The margin as a signed whole percent (35, -12). Null when unknown. Signed on purpose: a loss must not read as profit.
+     * @nullable
+     */
+  marginPercent: number | null;
   /**
      * The price as a merchant reads it, e.g. `9,000 ريال يمني`. Written by the server so every screen formats the same price the same way. Null when there is no price; a price without a currency is still shown as a number.
      * @nullable
@@ -2497,6 +2512,11 @@ export interface ProductInput {
   price?: string | null;
   /** @nullable */
   currency?: string | null;
+  /**
+     * Unit cost, decimal string. Null clears it. Refused when there is no price, because a cost with nothing to subtract it from can never produce a margin.
+     * @nullable
+     */
+  costPrice?: string | null;
   availability: ProductInputAvailability;
   status: ProductInputStatus;
   mediaUrls: string[];

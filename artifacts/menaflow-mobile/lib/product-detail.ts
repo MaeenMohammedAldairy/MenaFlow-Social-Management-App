@@ -92,6 +92,7 @@ const FIELD_LABELS: Readonly<Record<string, string>> = {
   description: "الوصف",
   price: "السعر",
   currency: "العملة",
+  costPrice: "تكلفة الوحدة",
   availability: "التوفر",
   mediaUrls: "الوسائط",
   media: "الوسائط",
