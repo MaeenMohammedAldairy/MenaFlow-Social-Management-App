@@ -259,20 +259,17 @@ test("the status values the app sends are the ones the server accepts", () => {
     "accepted_update",
     "rejected_update",
     "superseded",
+    "dismissed",
   ]);
   assert.deepEqual([...client].sort(), [...server].sort());
 });
 
-test("dismissed is not something a client can ask for", () => {
-  assert.ok(
-    serverPolicy.includes('return { ok: false, error: "حالة الاقتراح غير صالحة." }'),
-    "the server must reject an unknown or dismissed status",
-  );
+test("dismissed can be explicitly requested for recovery", () => {
   const statusParam = pathBlock("/social/products/whatsapp-extractions")
     .split("- name: status")[1]
     .split("- name:")[0];
-  const clientStatuses = listItems(statusParam, "enum");
-  assert.ok(!clientStatuses.includes("dismissed"));
+  assert.ok(listItems(statusParam, "enum").includes("dismissed"));
+  assert.ok(serverRoute.includes('listQuery.statuses.includes("dismissed")'));
 });
 
 test("an unknown filter is rejected, not silently widened", () => {
@@ -292,7 +289,8 @@ test("each slice asks the server for exactly its own rows", () => {
     .split(/\n  \},\n/)
     .map((chunk) => chunk.trim())
     .filter((chunk) => chunk.includes("id: "));
-  assert.equal(slices.length, 4, "the review queue has four slices");
+  assert.equal(slices.length, 5, "the review queue includes recoverable dismissed items");
+  assert.ok(slices.find((slice) => slice.includes('id: "dismissed"'))?.includes('statuses: ["dismissed"]'));
 
   const pending = slices.find((slice) => slice.includes('"pending"'));
   assert.ok(pending, "a pending slice");
@@ -324,8 +322,8 @@ test("each slice asks the server for exactly its own rows", () => {
 
 test("the badge counts review work, not every row the queue holds", () => {
   assert.ok(
-    mobileScreen.includes("extractionCounts.pendingProductReview"),
-    "the tab badge must come from the server's own count",
+    mobileScreen.includes("badgeCounts.pendingProductReview") && mobileScreen.includes("badgeCounts.possibleDuplicate") && mobileScreen.includes("badgeCounts.updateProposed"),
+    "the button badge must come from the server's actionable counts",
   );
   assert.ok(
     !mobileScreen.includes("extractionSuggestions.length + (candidates.data?.length ?? 0)"),
@@ -413,4 +411,44 @@ test("refresh errors preserve loaded catalog and review lists", () => {
     assert.match(screen, new RegExp(`${query}\\.isRefetchError && ${query}\\.data !== undefined`));
     assert.match(screen, new RegExp(`${query}\\.isError && ${query}\\.data === undefined`));
   }
+});
+
+
+test("catalog review entry uses a separate workspace-scoped badge and dedicated route", () => {
+  assert.match(mobileScreen, /queryKey: \["product-review-badge", userId \?\? "local", activeWorkspaceId\]/);
+  assert.match(mobileScreen, /!reviewScreen && scopeReady/);
+  assert.match(mobileScreen, /router\.push\("\/product-review"\)/);
+  assert.match(mobileScreen, /router\.replace\("\/\(tabs\)\/products"\)/);
+  assert.doesNotMatch(mobileScreen, /<CatalogTabs\s+primary/);
+  assert.match(read("../app/product-review.tsx"), /reviewScreen/);
+});
+
+test("message and report entry points pass context to the review screen", () => {
+  const sources = read("../components/sources/SourcesScreen.tsx");
+  const reports = read("../components/reports/ReportsScreen.tsx");
+  assert.match(sources, /pathname: "\/product-review"/);
+  assert.match(sources, /sourceMessageId: messageId/);
+  assert.match(sources, /reviewRequestId: randomUUID\(\)/);
+  assert.match(reports, /pathname: "\/product-review"/);
+  assert.match(reports, /proposalStatus: "accepted"/);
+  assert.match(mobileScreen, /\[reviewScreen, filter, sourceMessageId, groupSourceMessageIds, reviewRequestId\]/);
+});
+
+test("bulk dismissal retains individual results and failed selections", () => {
+  assert.match(mobileScreen, /Promise\.allSettled\(suggestionIds\.map/);
+  assert.match(mobileScreen, /setSelectedSuggestionIds\(new Set\(failed\)\)/);
+  assert.match(mobileScreen, /bulkDismissResults\.map/);
+});
+
+
+test("editing an extraction opens the editor without creating a draft first", () => {
+  assert.match(mobileScreen, /onCreateDraft=\{\(\) => openExtractionEditor\(suggestion, null, true\)\}/);
+  assert.doesNotMatch(mobileScreen, /createExtractionDraft\.mutate/);
+  assert.match(read("../components/products/ProductExtractionReviewParts.tsx"), /مراجعة وتعديل المسودة/);
+});
+
+test("review filter counts are hidden when the first load fails", () => {
+  const tabs = read("../components/products/ProductCatalogTabs.tsx");
+  assert.match(mobileScreen, /unavailable=\{extractions\.data === undefined && extractions\.isError\}/);
+  assert.match(tabs, /!unavailable && filter\.id !== "dismissed"/);
 });

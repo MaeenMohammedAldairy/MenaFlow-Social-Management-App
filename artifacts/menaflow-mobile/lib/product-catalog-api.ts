@@ -105,7 +105,7 @@ export type {
   ProductExtractionReviewInputField,
 };
 
-/** The statuses the review queue can be filtered by. `dismissed` is not one. */
+/** The statuses the review queue can be filtered by. */
 export type ProductExtractionListStatus = GetWhatsAppProductExtractionsStatusItem;
 
 /**
@@ -260,8 +260,8 @@ export async function retryProductPublicationJobs(
   return generatedRetryProductPublicationJobs({ jobIds });
 }
 
-export async function getProductCandidates(): Promise<ProductCandidate[]> {
-  return (await listProductCandidates()).candidates;
+export async function getProductCandidates(offset = 0, q = "") {
+  return listProductCandidates({ limit: 50, offset, ...(q ? { q } : {}) });
 }
 
 export const emptyProductExtractionQueueCounts: ProductExtractionQueueCounts = {
@@ -447,11 +447,9 @@ export async function restoreProductExtraction(
 }
 
 export async function getProductChangeProposals(
-  query: { status?: ProductChangeProposal["status"] } = {},
-): Promise<{ proposals: ProductChangeProposal[] }> {
-  return listProductChangeProposals(
-    query.status ? { status: query.status } : undefined,
-  );
+  query: { status?: ProductChangeProposal["status"]; offset?: number } = {},
+) {
+  return listProductChangeProposals({ ...query, limit: 50 });
 }
 
 export async function createCatalogProduct(

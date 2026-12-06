@@ -255,6 +255,7 @@ function AppNavigator({ isSignedIn }: { isSignedIn: boolean }) {
       <Stack.Protected guard={isSignedIn} redirectTo="/(auth)/sign-in">
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
         <Stack.Screen name="product-catalog" options={{ headerShown: false }} />
+        <Stack.Screen name="product-review" options={{ headerShown: false }} />
         <Stack.Screen name="activities" options={{ headerShown: false }} />
         <Stack.Screen name="setup" options={{ headerShown: false }} />
         <Stack.Screen name="connect-accounts" options={{ headerShown: false }} />

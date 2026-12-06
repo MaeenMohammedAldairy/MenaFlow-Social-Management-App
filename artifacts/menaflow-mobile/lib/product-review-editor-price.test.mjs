@@ -6,7 +6,6 @@ import {
   canBulkApproveProductSuggestion,
   canQuickApproveProductSuggestion,
   extractionEditorPrice,
-  extractionRequiresEditor,
   productReviewSummary,
 } from "./product-review-editor-price.ts";
 
@@ -16,14 +15,6 @@ test("review editor preserves extracted price without currency for merchant revi
   assert.deepEqual(extractionEditorPrice({}), { price: null, currency: null });
 });
 
-test("incomplete prices and duplicates open the editor before approval", () => {
-  const suggestion = {status: "review", extractedData: {name: "Watch", price: "2500", currency: null}};
-  assert.equal(extractionRequiresEditor(suggestion), true);
-  assert.equal(extractionRequiresEditor({...suggestion, extractedData: {...suggestion.extractedData, currency: "YER"}}), false);
-  assert.equal(extractionRequiresEditor({...suggestion, extractedData: {...suggestion.extractedData, price: null}}), false);
-  assert.equal(extractionRequiresEditor({...suggestion, status: "possible_duplicate"}), true);
-  assert.equal(extractionRequiresEditor({...suggestion, extractedData: {...suggestion.extractedData, name: " "}}), true);
-});
 
 const extractedData = { name: "ساعة", price: "2500", currency: "YER", priceLabel: "2,500 ريال يمني" };
 
