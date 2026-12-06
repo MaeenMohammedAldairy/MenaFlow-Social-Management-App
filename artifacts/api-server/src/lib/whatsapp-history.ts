@@ -176,3 +176,61 @@ export function extractWhatsAppHistoryRecords(value: unknown): unknown[] | null 
   }
   return null;
 }
+
+/**
+ * Evolution `chat/findMessages` returns pages newest-first, and WhatsApp group
+ * timestamps have one-second resolution so a seller's caption bubble and its
+ * photo bubbles frequently share the same second.
+ *
+ * Persisting in response order inverts `created_at` relative to send order AND
+ * advances `latestCursor` to the newest message on the very first loop
+ * iteration: if the run deadline then expires mid-batch, every un-persisted
+ * older message sits before the saved cursor and is skipped forever.
+ *
+ * Sorting oldest-first (with text-only bubbles ahead of media-only bubbles on
+ * equal-second ties) keeps text before its photos and guarantees the saved
+ * cursor only ever advances as far as messages actually persisted.
+ */
+export function sortWhatsAppHistoryChronologically(
+  records: readonly unknown[],
+): unknown[] {
+  const textBubbleRank = (value: unknown): number => {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return 1;
+    const record = value as Record<string, unknown>;
+    const message =
+      record.message && typeof record.message === "object"
+        ? (record.message as Record<string, unknown>)
+        : record;
+    const hasMedia = Boolean(
+      message.imageMessage ||
+        message.videoMessage ||
+        message.documentMessage ||
+        message.documentWithCaptionMessage ||
+        message.albumMessage,
+    );
+    if (hasMedia) return 1;
+    const hasText = Boolean(
+      (typeof message.conversation === "string" && message.conversation.trim()) ||
+        (message.extendedTextMessage &&
+          typeof message.extendedTextMessage === "object" &&
+          typeof (message.extendedTextMessage as Record<string, unknown>).text === "string" &&
+          ((message.extendedTextMessage as Record<string, unknown>).text as string).trim()),
+    );
+    return hasText ? 0 : 1;
+  };
+
+  return records
+    .map((record, index) => ({
+      record,
+      index,
+      timestamp: getWhatsAppHistoryTimestamp(record)?.getTime() ?? 0,
+      rank: textBubbleRank(record),
+    }))
+    .sort(
+      (a, b) =>
+        a.timestamp - b.timestamp ||
+        a.rank - b.rank ||
+        a.index - b.index,
+    )
+    .map((entry) => entry.record);
+}

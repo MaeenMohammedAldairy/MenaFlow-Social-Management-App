@@ -10,7 +10,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 // and the database are replaced so no real tenant data can be touched.
 const here = path.dirname(fileURLToPath(import.meta.url));
 const tables = ["menaWhatsAppConnections", "menaWhatsAppGroupJids", "menaWhatsAppGroups", "menaWhatsAppGroupSelections",
-  "menaWhatsAppMessageMedia", "menaWhatsAppMessages", "menaWhatsAppContentAssociations", "whatsappProductExtractionJobs", "productExtractionSources", "productExtractionSuggestions", "posts"];
+  "menaWhatsAppMessageMedia", "menaWhatsAppMessages", "menaWhatsAppContentAssociations", "whatsappProductExtractionJobs", "productExtractionSources", "productExtractionSuggestions", "posts",
+  "menaWhatsAppSenders", "menaWhatsAppLinkCandidates", "menaWhatsAppBundleMemberOverrides", "menaProductExtractionEvents"];
 const column = (field) => (row) => row[field];
 const count = Symbol("count");
 const order = (field, descending) => ({ field, descending });
@@ -21,6 +22,7 @@ const sql = (parts, ...values) => {
 };
 const operators = {
   eq: (field, value) => (row) => field(row) === value,
+  lt: (field, value) => (row) => field(row) != null && field(row) < value,
   inArray: (field, values) => (row) => values.includes(field(row)),
   notInArray: (field, values) => (row) => !values.includes(field(row)),
   ilike: (field, pattern) => (row) => {
@@ -35,6 +37,10 @@ const operators = {
   lte: (field, value) => (row) => field(row) <= value,
   asc: (field) => order(field, false),
   desc: (field) => order(field, true),
+  ne: (field, value) => (row) => field(row) !== value,
+  isNotNull: (field) => (row) => field(row) !== null && field(row) !== undefined,
+  isNull: (field) => (row) => field(row) === null || field(row) === undefined,
+  not: (item) => (row) => !item(row),
   sql,
 };
 
@@ -92,7 +98,7 @@ class Query {
 const fakeTables = Object.fromEntries(tables.map((name) => [name, new Proxy({ __name: name }, {
   get: (target, key) => key === "__name" ? target.__name : column(key),
 })]));
-const fixture = { operators, tables: fakeTables, errors: [], visionSuggestions: [] };
+const fixture = { operators, tables: fakeTables, errors: [] };
 function dbFor(rows) {
   const db = { rows, reads: [], writes: 0 };
   db.select = (projection) => new Query(db, projection);
@@ -104,15 +110,15 @@ function dbFor(rows) {
 }
 
 const mockSources = {
-  "drizzle-orm": `const x=globalThis.__whatsappRouteTest.operators; export const {eq,inArray,notInArray,ilike,and,or,gte,lte,asc,desc,sql}=x;`,
+  "drizzle-orm": `const x=globalThis.__whatsappRouteTest.operators; export const {eq,lt,inArray,notInArray,ilike,and,or,gte,lte,asc,desc,sql,isNotNull,isNull,not,ne}=x;`,
   "@workspace/db": `const x=globalThis.__whatsappRouteTest; export const db=x.db; export const {${tables.join(",")}}=x.tables;`,
+  "@workspace/db/schema": `const x=globalThis.__whatsappRouteTest; export const {${tables.join(",")}}=x.tables;`,
   "owner-access": `export const requestOwnerId=()=>"owner";`,
   "workspace-context": `export const requestWorkspaceId=(req)=>req.get("x-workspace"); export const requireWorkspace=(req,res,next)=>req.get("x-workspace") ? next() : res.status(401).json({error:"workspace required"});`,
-  "public-media-url": `export class PublicMediaUrlError extends Error {} export const signedWhatsAppMediaUrl=(id)=>"https://media.example/"+id; export const verifySignedMediaRequest=()=>true;`,
+  "public-media-url": `export class PublicMediaUrlError extends Error {} export const signedWhatsAppMediaUrl=(id)=>"https://media.example/"+id; export const hasReadyWhatsAppThumbnail=(p)=>Boolean(p && p!=="failed" && p!=="unavailable"); export const resolveSignedWhatsAppMediaUrl=(id)=>({url:"https://media.example/"+id,accessError:null}); export const verifySignedMediaRequest=()=>true;`,
   "whatsapp-media-storage": `export const resolveWhatsAppMediaStorageRoot=()=>"/tmp"; export const assertMediaObjectPath=()=>{}; export const createMediaJpeg=()=>{}; export const hasMediaObject=()=>{}; export const readMediaObject=()=>{}; export const streamMediaObject=()=>{};`,
   "whatsapp-direct-media-serving": `export const findStoredDirectAttachmentForServing=()=>null;`,
   "whatsapp-product-group-reopen": `export const GROUP_REOPEN_MEMBER_LIMIT=50; export const reopenWhatsAppProductExtractionGroup=()=>{throw new Error("GET must not reopen jobs")};`,
-  "whatsapp-vision-review-suggestions": `export const loadWhatsAppVisionReviewSuggestions=async()=>globalThis.__whatsappRouteTest.visionSuggestions;`,
   "logger": `export const logger={error:(context,message)=>globalThis.__whatsappRouteTest.errors.push([context.error?.stack ?? context,message]),warn:()=>{},info:()=>{}};`,
 };
 
@@ -153,7 +159,6 @@ function rowsForScenario() {
 async function withRoute(rows, run) {
   fixture.db = dbFor(rows);
   fixture.errors = [];
-  fixture.visionSuggestions = [];
   globalThis.__whatsappRouteTest = fixture;
   const dir = await mkdtemp(path.join(here, ".whatsapp-route-test-"));
   const outfile = path.join(dir, "route.mjs");
@@ -216,22 +221,30 @@ test("group GET expands an accepted album bundle across pages without writes or 
   });
 });
 
-test("group GET merges vision review suggestions onto the visible album card", async () => {
+test("group GET reads persisted vision review suggestions onto the visible album card", async () => {
   const rows = rowsForScenario();
   rows.menaWhatsAppContentAssociations = [];
   rows.posts = [];
+  rows.menaWhatsAppLinkCandidates = [{
+    id: "cand-vision-1",
+    workspaceId: "workspace-a",
+    instanceName: "instance-a",
+    groupId: "group-a",
+    sourceMessageId: "caption",
+    candidateMessageId: "photo-a",
+    candidateGroupKey: "album:album-a",
+    candidateMediaGroupId: "album-a",
+    reason: "WHATSAPP_VISION_MATCH_REQUIRES_REVIEW",
+    rule: "vision",
+    confidence: 0.7,
+    autoAcceptable: false,
+    evidence: { rule: "vision", candidateMediaCount: 2, candidateMessageIds: ["photo-a", "photo-b"] },
+    status: "pending",
+    engineVersion: "v2",
+    updatedAt: new Date("2026-10-27T00:01:00Z"),
+  }];
 
   await withRoute(rows, async (url) => {
-    fixture.visionSuggestions = [{
-      sourceMessageId: "caption",
-      candidateMessageId: "photo-a",
-      candidateGroupKey: "album:album-a",
-      candidateMediaGroupId: "album-a",
-      sourceText: "وصف المنتج",
-      candidateText: null,
-      candidateMediaCount: 2,
-      reason: "WHATSAPP_VISION_MATCH_REQUIRES_REVIEW",
-    }];
     const response = await fetch(url, { headers: { "x-workspace": "workspace-a" } });
     assert.equal(response.status, 200, JSON.stringify(fixture.errors));
     const body = await response.json();
@@ -276,11 +289,57 @@ test("group GET carries off-page source text so the visible candidate does not p
     messageTimestamp: new Date(baseTime + offset),
     createdAt: new Date(baseTime + offset),
   });
+  // Page 1 shows an unlabelled photo; its product text anchor is off-page (older).
   rows.menaWhatsAppMessages = [
     textMessage("source-text", 0, "Galaxy projector model X500"),
-    textMessage("visible-candidate", 1000, "Galaxy projector model X500 edition two"),
+    {
+      ...textMessage("visible-candidate", 1000, null),
+      mediaAvailable: true,
+      messageType: "imageMessage",
+    },
   ];
-  rows.menaWhatsAppMessageMedia = [];
+  rows.menaWhatsAppMessageMedia = [{
+    ...rowsForScenario().menaWhatsAppMessageMedia[0],
+    id: "media-visible-candidate",
+    messageId: "visible-candidate",
+    downloadStatus: "stored",
+  }];
+  rows.menaWhatsAppLinkCandidates = [{
+    id: "cand-offpage-1",
+    workspaceId: "workspace-a",
+    instanceName: "instance-a",
+    groupId: "group-a",
+    sourceMessageId: "source-text",
+    candidateMessageId: "visible-candidate",
+    candidateGroupKey: "message:visible-candidate",
+    candidateMediaGroupId: null,
+    reason: "WHATSAPP_MEDIA_FOLLOWS_PRODUCT_ANCHOR",
+    rule: "proximity",
+    confidence: 0.75,
+    autoAcceptable: false,
+    evidence: { rule: "proximity", candidateMediaCount: 1 },
+    status: "pending",
+    engineVersion: "v2",
+    updatedAt: new Date(baseTime + 2000),
+  }, {
+    // Legacy mirrored duplicate row in storage must collapse to one suggestion.
+    id: "cand-offpage-1-mirror",
+    workspaceId: "workspace-a",
+    instanceName: "instance-a",
+    groupId: "group-a",
+    sourceMessageId: "visible-candidate",
+    candidateMessageId: "source-text",
+    candidateGroupKey: "message:source-text",
+    candidateMediaGroupId: null,
+    reason: "SAME_GROUP_SENDER_AND_TIME_ONLY_REQUIRES_REVIEW",
+    rule: "proximity",
+    confidence: 0.4,
+    autoAcceptable: false,
+    evidence: { rule: "proximity", candidateMediaCount: 0 },
+    status: "pending",
+    engineVersion: "v2",
+    updatedAt: new Date(baseTime + 1500),
+  }];
   rows.menaWhatsAppContentAssociations = [];
   rows.posts = [];
 
@@ -333,6 +392,24 @@ test("group GET never suggests linking to a deleted message", async () => {
     id: "deleted-media",
     messageId: deletedMedia.id,
   }];
+  rows.menaWhatsAppLinkCandidates = [{
+    id: "cand-deleted-1",
+    workspaceId: "workspace-a",
+    instanceName: "instance-a",
+    groupId: "group-a",
+    sourceMessageId: "live-product-text",
+    candidateMessageId: "deleted-photo",
+    candidateGroupKey: "message:deleted-photo",
+    candidateMediaGroupId: null,
+    reason: "WHATSAPP_MEDIA_FOLLOWS_PRODUCT_ANCHOR",
+    rule: "proximity",
+    confidence: 0.7,
+    autoAcceptable: false,
+    evidence: { rule: "proximity", candidateMediaCount: 1 },
+    status: "pending",
+    engineVersion: "v2",
+    updatedAt: new Date(baseTime + 2000),
+  }];
   rows.menaWhatsAppContentAssociations = [];
   rows.posts = [];
 
@@ -348,7 +425,7 @@ test("group GET never suggests linking to a deleted message", async () => {
   });
 });
 
-test("group GET loads explicit reply peers across distant pages and differing senders", async () => {
+test("group GET loads same-sender reply peers across distant pages and vetoes cross-sender buyer replies", async () => {
   const rows = rowsForScenario();
   const template = rows.menaWhatsAppMessages.find((row) => row.id === "caption");
   const oldTime = new Date("2026-10-26T00:00:00.000Z");
@@ -373,8 +450,8 @@ test("group GET loads explicit reply peers across distant pages and differing se
     ...template,
     id: "recent-photo",
     remoteMessageId: "remote-recent-photo",
-    senderId: "buyer",
-    fromMe: false,
+    senderId: "seller",
+    fromMe: true,
     textBody: null,
     caption: null,
     mediaAvailable: true,
@@ -389,6 +466,24 @@ test("group GET loads explicit reply peers across distant pages and differing se
     ...rows.menaWhatsAppMessageMedia[0],
     id: "media-recent-photo",
     messageId: recentPhoto.id,
+  }];
+  rows.menaWhatsAppLinkCandidates = [{
+    id: "cand-reply-1",
+    workspaceId: "workspace-a",
+    instanceName: "instance-a",
+    groupId: "group-a",
+    sourceMessageId: "old-offer",
+    candidateMessageId: "recent-photo",
+    candidateGroupKey: "message:recent-photo",
+    candidateMediaGroupId: null,
+    reason: "WHATSAPP_REPLY_REFERENCE",
+    rule: "reply",
+    confidence: 0.95,
+    autoAcceptable: true,
+    evidence: { rule: "reply", candidateMediaCount: 1 },
+    status: "pending",
+    engineVersion: "v2",
+    updatedAt: recentTime,
   }];
   rows.menaWhatsAppContentAssociations = [];
   rows.posts = [];
@@ -416,6 +511,20 @@ test("group GET loads explicit reply peers across distant pages and differing se
         },
       );
     }
+
+    // Cross-sender veto (grouping audit): a buyer's photo replying to the
+    // seller's offer is a review/payment artifact, never an auto-linkable
+    // WHATSAPP_REPLY_REFERENCE product edge.
+    rows.menaWhatsAppMessages = [
+      oldOffer,
+      { ...recentPhoto, senderId: "buyer", fromMe: false },
+    ];
+    const crossSenderRes = await fetch(`${endpoint}?page=1&limit=1`, {
+      headers: { "x-workspace": "workspace-a" },
+    });
+    assert.equal(crossSenderRes.status, 200);
+    const crossSenderBody = await crossSenderRes.json();
+    assert.deepEqual(crossSenderBody.messages[0].associationSuggestions, []);
   });
 });
 
@@ -722,6 +831,24 @@ test("group GET suggests only stored media while keeping expired media separate 
     makeMedia("retryable-media", "retryable-photo", "failed", "EVOLUTION_API_REQUEST_FAILED"),
     makeMedia("stored-media", "stored-photo", "stored"),
   ];
+  rows.menaWhatsAppLinkCandidates = [{
+    id: "cand-stored-1",
+    workspaceId: "workspace-a",
+    instanceName: "instance-a",
+    groupId: "group-a",
+    sourceMessageId: "offer-text",
+    candidateMessageId: "stored-photo",
+    candidateGroupKey: "message:stored-photo",
+    candidateMediaGroupId: null,
+    reason: "WHATSAPP_MEDIA_FOLLOWS_PRODUCT_ANCHOR",
+    rule: "proximity",
+    confidence: 0.75,
+    autoAcceptable: false,
+    evidence: { rule: "proximity", candidateMediaCount: 1 },
+    status: "pending",
+    engineVersion: "v2",
+    updatedAt: new Date(time + 5000),
+  }];
   rows.menaWhatsAppContentAssociations = [];
 
   await withRoute(rows, async (url, db) => {
@@ -872,5 +999,124 @@ test("group GET serves messages for a child announcement group whose parent comm
     assert.equal(body.groupName, "إعلانات المجتمع");
     assert.deepEqual(body.messages.map((m) => m.id), ["child-msg-1"]);
     assert.equal(db.writes, 0);
+  });
+});
+
+test("group GET hides persisted link suggestions when linkAutomation is manual", async () => {
+  const rows = rowsForScenario();
+  rows.menaWhatsAppGroupSelections[0].linkAutomation = "manual";
+  rows.menaWhatsAppContentAssociations = [];
+  rows.posts = [];
+  rows.menaWhatsAppLinkCandidates = [{
+    id: "cand-manual-1",
+    workspaceId: "workspace-a",
+    instanceName: "instance-a",
+    groupId: "group-a",
+    sourceMessageId: "caption",
+    candidateMessageId: "photo-a",
+    candidateGroupKey: "album:album-a",
+    candidateMediaGroupId: "album-a",
+    reason: "WHATSAPP_MEDIA_FOLLOWS_PRODUCT_ANCHOR",
+    rule: "proximity",
+    confidence: 0.7,
+    autoAcceptable: false,
+    evidence: { rule: "proximity", candidateMediaCount: 2 },
+    status: "pending",
+    engineVersion: "v2",
+    updatedAt: new Date("2026-10-27T00:01:00Z"),
+  }];
+  await withRoute(rows, async (url, db) => {
+    const response = await fetch(url, { headers: { "x-workspace": "workspace-a" } });
+    assert.equal(response.status, 200, JSON.stringify(fixture.errors));
+    const body = await response.json();
+    assert.deepEqual(body.messages[0].associationSuggestions, []);
+    assert.equal(db.reads.filter((t) => t === "menaWhatsAppLinkCandidates").length, 0);
+  });
+});
+
+test("group GET excludes a photo detached by bundle member override (A7)", async () => {
+  const rows = rowsForScenario();
+  rows.menaWhatsAppBundleMemberOverrides = [{
+    workspaceId: "workspace-a",
+    bundleId: "bundle-a",
+    messageId: "photo-b",
+    included: false,
+  }];
+  await withRoute(rows, async (url, db) => {
+    const response = await fetch(url.replace("limit=1", "limit=10"), {
+      headers: { "x-workspace": "workspace-a" },
+    });
+    assert.equal(response.status, 200, JSON.stringify(fixture.errors));
+    const body = await response.json();
+    const photoB = body.messages.find((m) => m.id === "photo-b");
+    const caption = body.messages.find((m) => m.id === "caption");
+    const photoA = body.messages.find((m) => m.id === "photo-a");
+    assert.equal(photoB.contentBundleId, null);
+    assert.equal(photoB.detachedFromBundleId, "bundle-a");
+    assert.deepEqual(photoB.contentBundleMedia, []);
+    assert.equal(caption.contentBundleId, "bundle-a");
+    assert.equal(caption.detachedFromBundleId, null);
+    assert.equal(photoA.contentBundleId, "bundle-a");
+    assert.equal(photoA.detachedFromBundleId, null);
+    assert.deepEqual(
+      body.messages.flatMap((m) => m.contentBundleMedia.map((item) => item.id)),
+      ["media-a"],
+    );
+    assert.deepEqual(
+      body.messages.flatMap((m) => m.contentBundleMedia.map((item) => item.messageId)),
+      ["photo-a"],
+    );
+    assert.equal(db.writes, 0);
+  });
+});
+
+test("group GET suppresses persisted pending link suggestions for buyer or muted senders", async () => {
+  const rows = rowsForScenario();
+  rows.menaWhatsAppContentAssociations = [];
+  rows.menaWhatsAppContentBundles = [];
+  rows.menaWhatsAppLinkCandidates = [{
+    id: "cand-muted",
+    workspaceId: "workspace-a",
+    ownerId: "owner-a",
+    instanceName: "instance-a",
+    groupId: "group-1",
+    sourceMessageId: "caption",
+    candidateMessageId: "photo-a",
+    candidateGroupKey: "message:photo-a",
+    candidateMediaGroupId: null,
+    reason: "WHATSAPP_MEDIA_FOLLOWS_PRODUCT_ANCHOR",
+    evidence: { candidateMediaCount: 1 },
+    status: "pending",
+    engineVersion: "v2",
+    updatedAt: new Date("2026-10-27T00:01:00Z"),
+  }];
+  rows.menaWhatsAppSenders = [{
+    id: "sender-1",
+    workspaceId: "workspace-a",
+    ownerId: "owner-a",
+    instanceName: "instance-a",
+    groupId: "group-1",
+    senderKey: "phone:967700000001",
+    phoneDigits: "967700000001",
+    lidId: null,
+    displayName: "مشتري",
+    role: "buyer",
+    trust: "normal",
+    productMessageCount: 0,
+    lastSeenAt: new Date("2026-10-27T00:01:00Z"),
+  }];
+  for (const m of rows.menaWhatsAppMessages) {
+    m.senderId = "phone:967700000001";
+  }
+  await withRoute(rows, async (url) => {
+    const response = await fetch(url.replace("limit=1", "limit=10"), {
+      headers: { "x-workspace": "workspace-a" },
+    });
+    assert.equal(response.status, 200, JSON.stringify(fixture.errors));
+    const body = await response.json();
+    assert.deepEqual(
+      body.messages.flatMap((m) => m.associationSuggestions),
+      [],
+    );
   });
 });

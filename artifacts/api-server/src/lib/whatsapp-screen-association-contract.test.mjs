@@ -49,9 +49,9 @@ function message(overrides = {}) {
   };
 }
 
-test("an explicit reply pairs with its referenced message — even minutes later", () => {
+test("a buyer's explicit reply never pairs into a supplier's product offer", () => {
   const offer = message({ id: "offer", textBody: "ساعة NAVIFORCE بسعر 250 ريال", messageTimestamp: iso(0), createdAt: iso(0) });
-  const reply = message({
+  const buyerReply = message({
     id: "reply",
     senderId: "customer-1",
     textBody: "أكيدي التوصيل مجاني؟",
@@ -59,11 +59,31 @@ test("an explicit reply pairs with its referenced message — even minutes later
     messageTimestamp: iso(8 * 60_000),
     createdAt: iso(8 * 60_000),
   });
-  const suggestions = findWhatsAppProductBundleSuggestions([offer, reply]);
-  const pair = suggestions.get("offer")?.find((item) => item.candidateMessageId === "reply");
-  assert.ok(pair, "expected the reply pair to be suggested");
-  assert.equal(pair.reason, WHATSAPP_BUNDLE_REASON.reply);
-  assert.equal(pair.candidateText, "أكيدي التوصيل مجاني؟");
+  const buyerPhotoReply = message({
+    id: "buyer-photo",
+    senderId: "customer-1",
+    mediaAvailable: true,
+    mediaCount: 1,
+    replyToRemoteId: "remote-offer",
+    messageTimestamp: iso(8 * 60_000 + 1_000),
+    createdAt: iso(8 * 60_000 + 1_000),
+  });
+  const suggestions = findWhatsAppProductBundleSuggestions([offer, buyerReply, buyerPhotoReply]);
+  assert.equal(suggestions.get("offer"), undefined, "buyer replies/photos must never attach to the supplier offer");
+  assert.deepEqual(selectAutoAcceptableProductBundleSuggestions(suggestions), []);
+
+  // Same supplier replying to their own offer minutes later still pairs.
+  const supplierReply = message({
+    id: "supplier-reply",
+    senderId: "seller-1",
+    textBody: "أكيد التوصيل مجاني اليوم",
+    replyToRemoteId: "remote-offer",
+    messageTimestamp: iso(8 * 60_000),
+    createdAt: iso(8 * 60_000),
+  });
+  const sameSender = findWhatsAppProductBundleSuggestions([offer, supplierReply]);
+  const pair = sameSender.get("offer")?.find((item) => item.candidateMessageId === "supplier-reply");
+  assert.equal(pair?.reason, WHATSAPP_BUNDLE_REASON.reply);
 });
 
 test("an explicit reply keeps its pair no matter how old the referenced message is", () => {

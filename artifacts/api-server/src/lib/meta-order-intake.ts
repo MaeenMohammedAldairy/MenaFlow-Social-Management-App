@@ -32,6 +32,14 @@ import {
   parseMetaOrderLabeledValue,
   type OrderIntakeField,
 } from "./meta-order-messages";
+import {
+  availableProductQuantity,
+  loadOrderProductCandidates,
+} from "./order-product-lookup.ts";
+import {
+  planOrderCreationRecovery,
+  shouldMatchProductInMessage,
+} from "./order-intake-policy.ts";
 
 function parseAwaitedValue(
   field: OrderIntakeField,
@@ -100,6 +108,7 @@ export type MetaOrderIntakeResult =
       kind: "draft";
       orderNumber: string;
       productName: string;
+      productSku?: string | null;
       quantity: number;
       unitPrice: string;
       customerPhone: string;
@@ -196,25 +205,14 @@ export async function processMetaOrderIntake(input: {
     activeIntake?.status === "collecting" ||
     activeIntake?.status === "creating";
   const productsList = needsProductCandidates
-    ? await db
-        .select({
-          id: products.id,
-          sku: products.sku,
-          name: products.name,
-          aliases: products.aliases,
-          description: products.description,
-          mediaUrls: products.mediaUrls,
-        })
-        .from(products)
-        .where(
-          and(
-            eq(products.workspaceId, workspaceId),
-            eq(products.status, "active"),
-            isNotNull(products.verifiedAt),
-          ),
-        )
-        .orderBy(desc(products.updatedAt))
-        .limit(500)
+    ? await loadOrderProductCandidates({
+        workspaceId,
+        text:
+          isOrderConfirmation && previousItem?.text
+            ? `${currentText}\n${previousItem.text}`
+            : currentText,
+        productIds: activeIntake?.productId ? [activeIntake.productId] : [],
+      })
     : [];
 
   const result = await db.transaction(async (transaction) => {
@@ -383,10 +381,15 @@ export async function processMetaOrderIntake(input: {
       return { kind: "cancelled" as const };
     }
 
-    const explicitProduct = matchMetaAutoReplyProduct(
-      productsList,
-      currentText,
-    );
+    const allowExplicitProduct = shouldMatchProductInMessage({
+      awaitingField: existing.awaitingField,
+      isNewOrder: isNew,
+      text: currentText,
+      startsNewOrder,
+    });
+    const explicitProduct = allowExplicitProduct
+      ? matchMetaAutoReplyProduct(productsList, currentText)
+      : null;
     const offeredProduct = isOrderConfirmation
       ? matchMetaAutoReplyProduct(productsList, previousItem?.text ?? "")
       : null;
@@ -398,8 +401,8 @@ export async function processMetaOrderIntake(input: {
       (typeof parsedAwaited.product === "string"
         ? parsedAwaited.product
         : null) ??
-      base.productId ??
       explicitProduct?.id ??
+      base.productId ??
       offeredProduct?.id ??
       null;
     const quantity =
@@ -449,6 +452,16 @@ export async function processMetaOrderIntake(input: {
       deliveryAddress,
       desiredDeliveryTime,
     };
+    if (productId && !productsList.some((candidate) => candidate.id === productId)) {
+      productsList.push(
+        ...(await loadOrderProductCandidates({
+          workspaceId,
+          text: "",
+          productIds: [productId],
+          client: transaction,
+        })),
+      );
+    }
     const awaitingField = nextMissingField(values);
     const now = new Date();
     await transaction
@@ -524,13 +537,14 @@ export async function processMetaOrderIntake(input: {
     };
   }
   if (result.kind === "collecting") {
-    const productName =
-      productsList.find((candidate) => candidate.id === result.values.productId)
-        ?.name ?? null;
+    const matched = productsList.find(
+      (candidate) => candidate.id === result.values.productId,
+    );
     return {
       kind: "reply",
       text: buildMetaOrderDataPrompt({
-        productName,
+        productName: matched?.name ?? null,
+        productSku: matched?.sku ?? null,
         missingFields: [
           ...(!result.values.productId ? (["product"] as const) : []),
           ...(!result.values.quantity ? (["quantity"] as const) : []),
@@ -574,27 +588,23 @@ export async function processMetaOrderIntake(input: {
       workspaceId,
     );
     if ("error" in created) {
-      if (
-        created.error === "PRODUCT_UNAVAILABLE" ||
-        created.error === "PRODUCT_NOT_ORDERABLE" ||
-        created.error === "INSUFFICIENT_STOCK" ||
-        created.error === "PRODUCT_NOT_FOUND"
-      ) {
-        await db
-          .update(menaMetaOrderIntakes)
-          .set({
-            status: "collecting",
-            awaitingField: "product",
-            productId: null,
-            updatedAt: new Date(),
-          })
-          .where(eq(menaMetaOrderIntakes.id, intakeId));
-        return {
-          kind: "reply",
-          text: "تعذر تأكيد توفر المنتج أو الكمية المطلوبة حاليًا. اكتب اسم منتج آخر وسنتحقق منه.",
-        };
-      }
-      throw new Error(`META_ORDER_DRAFT_FAILED:${created.error}`);
+      const recovery = planOrderCreationRecovery(created.error, {
+        availableQuantity: availableProductQuantity(product),
+      });
+      await db
+        .update(menaMetaOrderIntakes)
+        .set({
+          status: "collecting",
+          awaitingField: recovery.awaitingField,
+          ...(recovery.clearProduct ? { productId: null } : {}),
+          ...(recovery.clearQuantity ? { quantity: null } : {}),
+          updatedAt: new Date(),
+        })
+        .where(eq(menaMetaOrderIntakes.id, intakeId));
+      return {
+        kind: "reply",
+        text: recovery.replyText,
+      };
     }
     const [createdItem] = created.items;
     if (!createdItem) {
@@ -620,6 +630,7 @@ export async function processMetaOrderIntake(input: {
       kind: "draft",
       orderNumber: created.order.orderNumber,
       productName: product.name,
+      productSku: createdItem.productSku,
       quantity: values.quantity,
       unitPrice: createdItem.unitPrice,
       customerPhone: values.customerPhone,

@@ -31,8 +31,12 @@ export type WhatsAppSyncStatusState = {
   completedAt: Date | null;
 };
 
+export type WhatsAppSyncLinkAutomation = "auto" | "suggest" | "manual";
+
 export type WhatsAppSyncStatusGroup = {
+  groupId: string;
   groupJid: string;
+  linkAutomation?: WhatsAppSyncLinkAutomation;
   groupName: string;
   status: string;
   savedMessageCount: number;
@@ -60,6 +64,7 @@ export function buildWhatsAppSyncStatusGroups(input: {
   savedMessageCountByGroupJid?: ReadonlyMap<string, number>;
   actionableMessageCountByGroupJid?: ReadonlyMap<string, number>;
   productAutoExtractByGroupId?: ReadonlyMap<string, boolean>;
+  linkAutomationByGroupId?: ReadonlyMap<string, WhatsAppSyncLinkAutomation>;
 }): WhatsAppSyncStatusGroup[] {
   const messageCounts =
     input.savedMessageCountByGroupJid ?? new Map<string, number>();
@@ -78,7 +83,9 @@ export function buildWhatsAppSyncStatusGroups(input: {
     // duplicated JID would render the same group twice.
     if (!groupJid || emittedJids.has(groupJid)) continue;
     emittedJids.add(groupJid);
+    const linkAutomation = input.linkAutomationByGroupId?.get(target.id);
     groups.push({
+      groupId: target.id,
       groupJid,
       groupName: target.name,
       status: state?.status ?? IDLE_WHATSAPP_SYNC_STATUS,
@@ -96,6 +103,7 @@ export function buildWhatsAppSyncStatusGroups(input: {
       ...(actionableCounts
         ? { actionableMessageCount: actionableCounts.get(groupJid) ?? 0 }
         : {}),
+      ...(linkAutomation ? { linkAutomation } : {}),
     });
   }
 

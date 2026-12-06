@@ -54,3 +54,6 @@ attached_assets/
 # `.env` and `.env.local`.
 !.env.example
 !.env.production.example
+
+# PII-redacted merchant review benchmark exports (Finding 11)
+/var/review-fixtures/

@@ -272,6 +272,87 @@ export function canTransitionOrderStatus(
   return transitions[current].includes(next);
 }
 
+/**
+ * Pure plan for keeping `mena_orders.status` and tracked stock consistent with
+ * a delivery transition:
+ * - `delivered` completes a `shipped` order (`shipped` -> `completed`).
+ * - `returned` cancels the order and, exactly once per entry into `returned`,
+ *   restocks `stockOnHand` when goods had shipped, or releases `stockReserved`
+ *   when the shipment failed before dispatch.
+ * - `returned` -> `ready` re-dispatches: re-ships (or re-reserves) the stock so
+ *   a returned order is not shipped twice from thin air.
+ */
+export function planDeliveryOrderUpdate(input: {
+  orderStatus: OrderStatus;
+  inventoryReserved: boolean;
+  currentDeliveryStatus: DeliveryStatus;
+  nextDeliveryStatus: DeliveryStatus;
+  wasRestockedOnReturn: boolean;
+}):
+  | { kind: "none" }
+  | {
+      kind: "complete" | "cancel_release" | "cancel_restock" | "reship" | "rereserve";
+      nextOrderStatus: OrderStatus;
+      inventoryReserved: boolean;
+      movement: "release" | "return" | "shipment" | "reservation" | null;
+    }
+  | { kind: "error"; error: "ORDER_NOT_RETURNABLE" | "ORDER_NOT_REDISPATCHABLE" } {
+  const {
+    orderStatus,
+    inventoryReserved,
+    currentDeliveryStatus,
+    nextDeliveryStatus,
+    wasRestockedOnReturn,
+  } = input;
+  if (nextDeliveryStatus === currentDeliveryStatus) return { kind: "none" };
+  if (nextDeliveryStatus === "delivered") {
+    return orderStatus === "shipped"
+      ? {
+          kind: "complete",
+          nextOrderStatus: "completed",
+          inventoryReserved: false,
+          movement: null,
+        }
+      : { kind: "none" };
+  }
+  if (nextDeliveryStatus === "returned") {
+    if (orderStatus === "shipped" || orderStatus === "completed") {
+      return {
+        kind: "cancel_restock",
+        nextOrderStatus: "cancelled",
+        inventoryReserved: false,
+        movement: "return",
+      };
+    }
+    if (orderStatus === "confirmed" || orderStatus === "preparing") {
+      return {
+        kind: "cancel_release",
+        nextOrderStatus: "cancelled",
+        inventoryReserved: false,
+        movement: inventoryReserved ? "release" : null,
+      };
+    }
+    return { kind: "error", error: "ORDER_NOT_RETURNABLE" };
+  }
+  if (currentDeliveryStatus === "returned" && nextDeliveryStatus === "ready") {
+    if (orderStatus !== "cancelled") return { kind: "none" };
+    return wasRestockedOnReturn
+      ? {
+          kind: "reship",
+          nextOrderStatus: "shipped",
+          inventoryReserved: false,
+          movement: "shipment",
+        }
+      : {
+          kind: "rereserve",
+          nextOrderStatus: "confirmed",
+          inventoryReserved: true,
+          movement: "reservation",
+        };
+  }
+  return { kind: "none" };
+}
+
 export function moneyToMinorUnits(value: string): number | null {
   if (!/^(?:0|[1-9]\d{0,9})(?:\.\d{1,2})?$/.test(value)) return null;
   const [whole, fraction = ""] = value.split(".");

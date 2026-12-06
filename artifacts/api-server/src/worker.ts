@@ -29,12 +29,15 @@ async function runOnceAndExit(): Promise<void> {
       busy: result.busy,
       deferred: result.deferred,
       disabled: result.disabled,
+      schemaBehind: result.schemaBehind,
       durationMs: Date.now() - started,
     },
     "MENA_WORKER_RUN_ONCE pass finished",
   );
   await pool.end();
-  process.exit(result.failed.length > 0 ? 1 : 0);
+  process.exit(
+    result.failed.length > 0 || (result.schemaBehind?.length ?? 0) > 0 ? 1 : 0,
+  );
 }
 
 if (tickOnly) {

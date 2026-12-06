@@ -282,11 +282,17 @@ export const menaOrderEvents = pgTable(
     actorId: text("actor_id").notNull(),
     fromStatus: text("from_status").$type<OrderStatus>(),
     toStatus: text("to_status").$type<OrderStatus>().notNull(),
+    buyerNotifiedAt: timestamp("buyer_notified_at", { withTimezone: true }),
+    buyerNotifyAttempts: integer("buyer_notify_attempts").notNull().default(0),
+    buyerNotifyNextAttemptAt: timestamp("buyer_notify_next_attempt_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
   },
   (table) => [
+    index("mena_order_events_buyer_notify_idx")
+      .on(sql`coalesce(${table.buyerNotifyNextAttemptAt}, ${table.createdAt})`)
+      .where(sql`${table.toStatus} = 'shipped' AND ${table.buyerNotifiedAt} IS NULL AND ${table.buyerNotifyAttempts} < 3`),
     index("mena_order_events_workspace_order_created_idx").on(
       table.workspaceId,
       table.orderId,
@@ -319,11 +325,17 @@ export const menaOrderDeliveryEvents = pgTable(
     actorId: text("actor_id").notNull(),
     fromStatus: text("from_status").$type<DeliveryStatus>(),
     toStatus: text("to_status").$type<DeliveryStatus>().notNull(),
+    buyerNotifiedAt: timestamp("buyer_notified_at", { withTimezone: true }),
+    buyerNotifyAttempts: integer("buyer_notify_attempts").notNull().default(0),
+    buyerNotifyNextAttemptAt: timestamp("buyer_notify_next_attempt_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
   },
   (table) => [
+    index("mena_order_delivery_events_buyer_notify_idx")
+      .on(sql`coalesce(${table.buyerNotifyNextAttemptAt}, ${table.createdAt})`)
+      .where(sql`${table.toStatus} IN ('delivered', 'returned') AND ${table.buyerNotifiedAt} IS NULL AND ${table.buyerNotifyAttempts} < 3`),
     index("mena_order_delivery_events_workspace_order_created_idx").on(
       table.workspaceId,
       table.orderId,

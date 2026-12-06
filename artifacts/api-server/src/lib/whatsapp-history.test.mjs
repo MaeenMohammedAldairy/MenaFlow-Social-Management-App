@@ -11,6 +11,7 @@ import {
   isWhatsAppHistoryPageBeforeCursor,
   parseWhatsAppHistoryTimestamp,
   resolveWhatsAppHistorySyncMode,
+  sortWhatsAppHistoryChronologically,
 } from "./whatsapp-history.ts";
 import { filterHistoryRecordsForGroup } from "./whatsapp-message-scope.ts";
 
@@ -230,4 +231,31 @@ test("runs bounded initial history import for brand-new groups even when include
       maxNewMessages: 250,
     },
   );
+});
+
+test("Finding 3 (WA sync): persists newest-first Evolution pages oldest-first with text before same-second photos", () => {
+  const photo = (id, ts) => ({
+    key: { id, fromMe: false },
+    messageTimestamp: ts,
+    message: { imageMessage: { mimetype: "image/jpeg" } },
+  });
+  const text = (id, ts, body) => ({
+    key: { id, fromMe: false },
+    messageTimestamp: ts,
+    message: { extendedTextMessage: { text: body } },
+  });
+  // Evolution returns newest-first: newer photo, then same-second caption + photo, then older text.
+  const newestFirst = [
+    photo("p3", 1_700_000_020),
+    photo("p2", 1_700_000_010),
+    text("t2", 1_700_000_010, "فستان كود 23505 - 15000 ريال"),
+    text("t1", 1_700_000_000, "وصل حديثاً"),
+  ];
+  const sorted = sortWhatsAppHistoryChronologically(newestFirst);
+  assert.deepEqual(
+    sorted.map((row) => row.key.id),
+    ["t1", "t2", "p2", "p3"],
+    "oldest timestamp first; on equal-second ties the text bubble precedes its photos",
+  );
+  assert.equal(newestFirst[0].key.id, "p3", "does not mutate the input array");
 });

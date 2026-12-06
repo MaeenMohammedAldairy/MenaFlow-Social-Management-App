@@ -33,7 +33,7 @@
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 
-import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, lte, sql } from "drizzle-orm";
 import {
   db,
   menaWhatsAppImageFingerprints,
@@ -52,12 +52,23 @@ import {
   readStoredVisionMedia,
   visionMediaStorageLocator,
 } from "./product-vision-extraction.ts";
-import type { WhatsAppSuggestionMessage } from "./whatsapp-association-suggestions.ts";
+import {
+  type WhatsAppAssociationSuggestion,
+  type WhatsAppSuggestionMessage,
+} from "./whatsapp-association-suggestions.ts";
+import { toWhatsAppSuggestionMessage } from "./whatsapp-association-context.ts";
+import { EMPTY_WHATSAPP_ASSOCIATION_MEDIA_SUMMARY } from "./whatsapp-association-media-summary.ts";
+import {
+  normalizeWhatsAppAssociationPair,
+  whatsappAssociationPairKey,
+  type WhatsAppContentAssociationDecision,
+} from "./whatsapp-content-association-logic.ts";
 import {
   decideWhatsAppContentAssociation,
   getWhatsAppContentAssociationDecisions,
   WhatsAppContentAssociationError,
 } from "./whatsapp-content-associations.ts";
+import { persistWhatsAppLinkCandidates } from "./whatsapp-link-candidates.ts";
 import {
   imageFingerprintKey,
   normalizeWhatsAppImageFingerprints,
@@ -71,12 +82,23 @@ import {
   type WhatsAppVisionGroupingMode,
 } from "./whatsapp-image-fingerprint.ts";
 import {
+  buildVisionMatchInputs,
   groupVisionMatchDecisions,
   matchWhatsAppImagesToTexts,
+  VISION_AUTO_LINK_MAX_AFTER_MS,
+  VISION_AUTO_LINK_MAX_BEFORE_MS,
   visionLinkBlockReason,
-  type VisionMatchImage,
+  visionReviewSuggestions,
   type VisionMatchText,
 } from "./whatsapp-vision-matching.ts";
+import {
+  resolveWhatsAppSenderWithAliases,
+  sameWhatsAppSender,
+} from "./whatsapp-message-sender.ts";
+import {
+  getWhatsAppSenderAliasMap,
+  type SenderPolicy,
+} from "./whatsapp-sender-registry.ts";
 import { readMediaObject } from "./whatsapp-media-storage.ts";
 
 /** `decidedBy` of every edge this pass writes. */
@@ -136,6 +158,8 @@ export type WhatsAppVisionGroupingResult = {
   orphan: number;
   /** Message ids of the edges written. Empty in shadow mode, always. */
   linked: string[];
+  /** Updated group association decisions map when loaded in live mode (reused by time rules). */
+  decisions?: Map<string, WhatsAppContentAssociationDecision>;
 };
 
 type MediaRow = {
@@ -170,25 +194,6 @@ async function readStoredObject(locator: {
   return locator.provider === "supabase"
     ? readMediaObject(locator.locator)
     : readFile(locator.locator);
-}
-
-function messageTimeMs(message: WhatsAppSuggestionMessage): number {
-  const original = message.messageTimestamp
-    ? Date.parse(message.messageTimestamp)
-    : Number.NaN;
-  if (Number.isFinite(original)) return original;
-  const created = Date.parse(message.createdAt);
-  return Number.isFinite(created) ? created : Number.NaN;
-}
-
-function hasStoredMedia(message: WhatsAppSuggestionMessage): boolean {
-  return message.storedMediaCount !== undefined
-    ? message.storedMediaCount > 0
-    : message.mediaAvailable || message.mediaCount > 0;
-}
-
-function messageText(message: WhatsAppSuggestionMessage): string {
-  return message.textBody?.trim() || message.caption?.trim() || "";
 }
 
 async function persistReading(
@@ -240,9 +245,15 @@ export async function runWhatsAppVisionGroupingForGroup(input: {
   groupId: string;
   messages: readonly WhatsAppSuggestionMessage[];
   mode?: WhatsAppVisionGroupingMode;
+  linkAutomation?: "auto" | "suggest";
   budget?: WhatsAppVisionGroupingBudget;
+  /** Optional preloaded group state from the worker pass. */
+  senderAliases?: ReadonlyMap<string, string>;
+  senderPolicies?: ReadonlyMap<string, SenderPolicy>;
+  decisions?: Map<string, WhatsAppContentAssociationDecision>;
 }): Promise<WhatsAppVisionGroupingResult> {
   const mode = input.mode ?? visionGroupingMode();
+  const linkAutomation = input.linkAutomation ?? "auto";
   const result: WhatsAppVisionGroupingResult = {
     mode,
     images: 0,
@@ -456,7 +467,12 @@ export async function runWhatsAppVisionGroupingForGroup(input: {
           maxTokens: 2000,
           timeoutMs: 60_000,
         } satisfies AiProviderOptions;
-        const response = await callMeteredAiProvider(input.workspaceId, providerOptions);
+        const response = await callMeteredAiProvider(
+          input.workspaceId,
+          providerOptions,
+          undefined,
+          { purpose: "vision_grouping" },
+        );
         const parsed = normalizeWhatsAppImageFingerprints(response.content, chunk.length);
         for (let index = 0; index < chunk.length; index++) {
           const fingerprint = parsed[index];
@@ -482,30 +498,21 @@ export async function runWhatsAppVisionGroupingForGroup(input: {
       }
     }
 
-    const hasPendingMedia = (message: WhatsAppSuggestionMessage) =>
-      (message.pendingMediaCount ?? 0) > 0 ||
-      (message.storedMediaCount !== undefined &&
-        message.mediaAvailable &&
-        message.storedMediaCount === 0 &&
-        (message.failedMediaCount ?? 0) === 0);
+    const senderAliases = input.senderAliases !== undefined
+      ? input.senderAliases
+      : input.groupId
+        ? await getWhatsAppSenderAliasMap(input.workspaceId, input.instanceName, input.groupId)
+        : undefined;
     const messageById = new Map(input.messages.map((message) => [message.id, message]));
-    const texts: VisionMatchText[] = input.messages
-      .filter((message) => !hasStoredMedia(message) && !hasPendingMedia(message) && messageText(message))
-      .map((message) => ({
-        id: message.id,
-        text: messageText(message),
-        timestampMs: messageTimeMs(message),
-      }))
-      .filter((text) => Number.isFinite(text.timestampMs));
-    const images: VisionMatchImage[] = rows.flatMap((row) => {
+    const fingerprintRows = rows.flatMap((row) => {
       const reading = readingByMediaId.get(row.id);
-      const message = messageById.get(row.messageId);
-      if (!reading || !message) return [];
-      const timestampMs = messageTimeMs(message);
-      return Number.isFinite(timestampMs)
-        ? [{ id: row.messageId, timestampMs, fingerprint: reading.fingerprint }]
-        : [];
+      return reading ? [{ messageId: row.messageId, fingerprint: reading.fingerprint }] : [];
     });
+    const { texts, images } = buildVisionMatchInputs(
+      input.messages,
+      fingerprintRows,
+      senderAliases,
+    );
     if (images.length === 0) return result;
 
     let allDecisions = matchWhatsAppImagesToTexts(texts, images);
@@ -516,7 +523,21 @@ export async function runWhatsAppVisionGroupingForGroup(input: {
     );
     if (orphanImageIds.size > 0) {
       // Second-chance lookup for orphan images whose product ad sits outside
-      // the 60-message recency window (no extra AI model calls).
+      // the recency window (no extra AI model calls). Bounded to the time range
+      // in which an ad could possibly match those orphan images, and filtered
+      // to the orphan images' OWN senders so another seller's older ad can
+      // never claim the photo.
+      const orphanImages = images.filter((image) => orphanImageIds.has(image.id));
+      const orphanSenderIds = [...new Set(
+        orphanImages
+          .map((image) => resolveWhatsAppSenderWithAliases(image.senderId, senderAliases))
+          .filter((id): id is string => Boolean(id)),
+      )];
+      if (orphanSenderIds.length === 0) return result;
+      const orphanTimes = orphanImages.map((image) => image.timestampMs);
+      const earliestAdMs = Math.min(...orphanTimes) - VISION_AUTO_LINK_MAX_AFTER_MS;
+      const latestAdMs = Math.max(...orphanTimes) + VISION_AUTO_LINK_MAX_BEFORE_MS;
+      const effectiveTs = sql<Date>`coalesce(${menaWhatsAppMessages.messageTimestamp}, ${menaWhatsAppMessages.createdAt})`;
       const olderRows = await db
         .select()
         .from(menaWhatsAppMessages)
@@ -526,9 +547,11 @@ export async function runWhatsAppVisionGroupingForGroup(input: {
           eq(menaWhatsAppMessages.groupId, input.groupId),
           eq(menaWhatsAppMessages.messageStatus, "received"),
           eq(menaWhatsAppMessages.mediaAvailable, false),
+          gte(effectiveTs, new Date(earliestAdMs)),
+          lte(effectiveTs, new Date(latestAdMs)),
         ))
         .orderBy(
-          desc(sql<Date>`coalesce(${menaWhatsAppMessages.messageTimestamp}, ${menaWhatsAppMessages.createdAt})`),
+          desc(effectiveTs),
           desc(menaWhatsAppMessages.createdAt),
           desc(menaWhatsAppMessages.id),
         )
@@ -536,45 +559,22 @@ export async function runWhatsAppVisionGroupingForGroup(input: {
       const olderTextMessages: WhatsAppSuggestionMessage[] = [];
       for (const row of olderRows) {
         if (messageById.has(row.id)) continue;
+        if (!orphanSenderIds.some((senderId) => sameWhatsAppSender(senderId, row.senderId, senderAliases))) continue;
         const text = row.textBody?.trim() || row.caption?.trim() || "";
         if (!text) continue;
-        const msg: WhatsAppSuggestionMessage = {
-          id: row.id,
-          remoteMessageId: row.remoteMessageId,
-          senderId: row.senderId,
-          textBody: row.textBody,
-          caption: row.caption,
-          mediaAvailable: row.mediaAvailable,
-          mediaGroupId: row.mediaGroupId,
-          mediaGroupSource: row.mediaGroupSource,
-          messageTimestamp: row.messageTimestamp?.toISOString() ?? null,
-          createdAt: row.createdAt.toISOString(),
-          replyToRemoteId: row.replyToRemoteId,
-          mediaCount: 0,
-          storedMediaCount: 0,
-          pendingMediaCount: 0,
-          failedMediaCount: 0,
-          expiredMediaCount: 0,
-          workspaceId: row.workspaceId,
-          instanceName: row.instanceName,
-          groupId: row.groupId,
-          groupJid: row.groupJid ?? null,
-        };
+        const msg = toWhatsAppSuggestionMessage(
+          { ...row, groupJid: row.groupJid ?? null },
+          EMPTY_WHATSAPP_ASSOCIATION_MEDIA_SUMMARY,
+          senderAliases,
+        );
         olderTextMessages.push(msg);
         messageById.set(msg.id, msg);
       }
       if (olderTextMessages.length > 0) {
         const extendedTexts: VisionMatchText[] = [
           ...texts,
-          ...olderTextMessages
-            .map((message) => ({
-              id: message.id,
-              text: messageText(message),
-              timestampMs: messageTimeMs(message),
-            }))
-            .filter((text) => Number.isFinite(text.timestampMs)),
+          ...buildVisionMatchInputs(olderTextMessages, [], senderAliases).texts,
         ];
-        const orphanImages = images.filter((image) => orphanImageIds.has(image.id));
         const retried = new Map(
           matchWhatsAppImagesToTexts(extendedTexts, orphanImages).map((decision) => [
             decision.imageId,
@@ -602,7 +602,8 @@ export async function runWhatsAppVisionGroupingForGroup(input: {
           "WHATSAPP_VISION_GROUPING_LINKS_SKIPPED_FINGERPRINT_STORAGE_UNAVAILABLE",
         );
       } else {
-        const decisions = await getWhatsAppContentAssociationDecisions(scope);
+        const decisions = input.decisions ?? await getWhatsAppContentAssociationDecisions(scope);
+        result.decisions = decisions;
         const edges = [...decisions].map(([pair, decision]) => {
           const [leftMessageId, rightMessageId] = pair.split("\u0000");
           return { leftMessageId, rightMessageId, decision };
@@ -636,56 +637,99 @@ export async function runWhatsAppVisionGroupingForGroup(input: {
             }
           }
         }
-        for (const group of groups) {
-          const textId = group.decision.textId;
-          if (group.decision.decision !== "auto" || !textId) continue;
-          const textMessage = messageById.get(textId);
-          const imageMessage = messageById.get(group.imageId);
-          if (!textMessage || !imageMessage) continue;
-          const blocked = visionLinkBlockReason({
-            textId,
-            textRemoteMessageId: textMessage.remoteMessageId,
-            imageId: group.imageId,
-            imageReplyToRemoteId: imageMessage.replyToRemoteId,
-            memberIds: group.memberIds,
-            edges,
-            textIds,
-          });
-          if (blocked) {
-            logger.info(
-              { ...scope, reason: blocked, textId, imageId: group.imageId },
-              "WHATSAPP_VISION_GROUPING_LINK_SKIPPED",
-            );
-            continue;
-          }
-          try {
-            await decideWhatsAppContentAssociation({
-              decidedBy: WHATSAPP_VISION_MATCH_DECIDED_BY,
-              workspaceId: input.workspaceId,
-              firstMessageId: textId,
-              secondMessageId: group.imageId,
-              decision: "accepted",
-            });
-            edges.push({
-              leftMessageId: textId < group.imageId ? textId : group.imageId,
-              rightMessageId: textId < group.imageId ? group.imageId : textId,
-              decision: "accepted",
-            });
-            written.add(group.key);
-            result.linked.push(textId, group.imageId);
-          } catch (error) {
-            if (error instanceof WhatsAppContentAssociationError) {
+        if (linkAutomation === "auto") {
+          for (const group of groups) {
+            const textId = group.decision.textId;
+            if (group.decision.decision !== "auto" || !textId) continue;
+            const textMessage = messageById.get(textId);
+            const imageMessage = messageById.get(group.imageId);
+            if (!textMessage || !imageMessage) continue;
+            // Defense in depth at the write boundary: never persist a vision edge
+            // across two different authors (or onto a mixed-sender album).
+            if (
+              !sameWhatsAppSender(textMessage.senderId, imageMessage.senderId) ||
+              group.memberIds.some((memberId) => {
+                const member = messageById.get(memberId);
+                return member ? !sameWhatsAppSender(member.senderId, textMessage.senderId) : false;
+              })
+            ) {
               logger.info(
-                { ...scope, code: error.code, textId, imageId: group.imageId },
-                "WHATSAPP_VISION_GROUPING_LINK_REFUSED",
+                { ...scope, reason: "different_sender", textId, imageId: group.imageId },
+                "WHATSAPP_VISION_GROUPING_LINK_SKIPPED",
               );
               continue;
             }
-            logger.warn(
-              { error, ...scope, textId, imageId: group.imageId },
-              "WHATSAPP_VISION_GROUPING_LINK_FAILED",
-            );
+            const blocked = visionLinkBlockReason({
+              textId,
+              textRemoteMessageId: textMessage.remoteMessageId,
+              imageId: group.imageId,
+              imageReplyToRemoteId: imageMessage.replyToRemoteId,
+              memberIds: group.memberIds,
+              edges,
+              textIds,
+            });
+            if (blocked) {
+              logger.info(
+                { ...scope, reason: blocked, textId, imageId: group.imageId },
+                "WHATSAPP_VISION_GROUPING_LINK_SKIPPED",
+              );
+              continue;
+            }
+            try {
+              await decideWhatsAppContentAssociation({
+                decidedBy: WHATSAPP_VISION_MATCH_DECIDED_BY,
+                workspaceId: input.workspaceId,
+                firstMessageId: textId,
+                secondMessageId: group.imageId,
+                decision: "accepted",
+                senderAliases,
+                senderPolicies: input.senderPolicies,
+              });
+              const [leftMessageId, rightMessageId] = normalizeWhatsAppAssociationPair(
+                textId,
+                group.imageId,
+              );
+              edges.push({ leftMessageId, rightMessageId, decision: "accepted" });
+              decisions.set(whatsappAssociationPairKey(textId, group.imageId), "accepted");
+              written.add(group.key);
+              result.linked.push(textId, group.imageId);
+            } catch (error) {
+              if (error instanceof WhatsAppContentAssociationError) {
+                logger.info(
+                  { ...scope, code: error.code, textId, imageId: group.imageId },
+                  "WHATSAPP_VISION_GROUPING_LINK_REFUSED",
+                );
+                continue;
+              }
+              logger.warn(
+                { error, ...scope, textId, imageId: group.imageId },
+                "WHATSAPP_VISION_GROUPING_LINK_FAILED",
+              );
+            }
           }
+        }
+        // Persist review-grade vision suggestions (and, in `suggest` mode, `auto`-scored
+        // matches as review-only candidates) into the single link-review inbox.
+        const reviewItems = visionReviewSuggestions({
+          groups,
+          messagesById: messageById,
+          edges,
+          includeAutoAsReview: linkAutomation === "suggest",
+        });
+        if (reviewItems.length > 0) {
+          const suggestionsByMessage = new Map<string, WhatsAppAssociationSuggestion[]>();
+          for (const item of reviewItems) {
+            const list = suggestionsByMessage.get(item.sourceMessageId) ?? [];
+            list.push(item);
+            suggestionsByMessage.set(item.sourceMessageId, list);
+          }
+          await persistWhatsAppLinkCandidates({
+            ...scope,
+            suggestionsByMessage,
+            messagesById: messageById,
+            decisions,
+            policies: input.senderPolicies,
+          });
         }
       }
     }

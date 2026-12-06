@@ -1087,6 +1087,28 @@ async function processJob(job: typeof menaMetaAutoReplyJobs.$inferSelect) {
     const pageAccessToken = await getAccessToken();
     externalSendStarted = true;
     const replyExternalIds: string[] = [];
+    // Finding 3: send the text bubble BEFORE attachment bubbles so the buyer
+    // reads the explanation first (and an image-attachment failure never leaves
+    // unexplained photos with no answer).
+    const replyText = reply;
+    if (replyText.trim() || replyImages.length === 0) {
+      externalSendStarted = true;
+      const result = await sendMetaInboxReply({
+        platform: item.platform,
+        kind: item.kind,
+        pageId: connection.pageId,
+        instagramUserId: connection.instagramUserId,
+        recipientId: item.conversationId,
+        externalId: item.externalId,
+        accessToken: pageAccessToken,
+        text: replyText,
+      });
+      const textReplyExternalId =
+        (typeof result.message_id === "string" && result.message_id) ||
+        (typeof result.id === "string" && result.id);
+      if (textReplyExternalId) replyExternalIds.push(textReplyExternalId);
+      externalSendSucceeded = true;
+    }
     for (const imageUrl of replyImages) {
       externalSendStarted = true;
       const imageResult = await sendMetaInboxReply({
@@ -1105,25 +1127,6 @@ async function processJob(job: typeof menaMetaAutoReplyJobs.$inferSelect) {
           imageResult.message_id) ||
         (typeof imageResult.id === "string" && imageResult.id);
       if (id) replyExternalIds.push(id);
-      externalSendSucceeded = true;
-    }
-    const replyText = reply;
-    if (replyText.trim() || replyImages.length === 0) {
-      externalSendStarted = true;
-      const result = await sendMetaInboxReply({
-        platform: item.platform,
-        kind: item.kind,
-        pageId: connection.pageId,
-        instagramUserId: connection.instagramUserId,
-        recipientId: item.conversationId,
-        externalId: item.externalId,
-        accessToken: pageAccessToken,
-        text: replyText,
-      });
-      const textReplyExternalId =
-        (typeof result.message_id === "string" && result.message_id) ||
-        (typeof result.id === "string" && result.id);
-      if (textReplyExternalId) replyExternalIds.push(textReplyExternalId);
       externalSendSucceeded = true;
     }
     const replyExternalId = replyExternalIds.join(",").slice(0, 1000) || null;

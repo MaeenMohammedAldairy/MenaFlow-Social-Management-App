@@ -47,7 +47,7 @@ import { queueEligibilityPolicy } from "./product-extraction-queue-eligibility.t
 import {
   isEmptyWhatsAppAlbumContainer,
   resolveAlbumArrivalQuietGate,
-  resolveInitialExtractionNextRunAt,
+  buildInitialWhatsAppProductExtractionJobValues,
   resolveProductBundleSettleMs,
   resolveWhatsAppAlbumSettleMs,
 } from "./whatsapp-product-bundle-settle.ts";
@@ -126,6 +126,7 @@ import {
 } from "./product-vision-extraction.ts";
 import { readMediaObject } from "./whatsapp-media-storage.ts";
 import { logger } from "./logger.ts";
+import { isMissingSchemaError } from "./schema-readiness.ts";
 import { resolveWhatsAppSourceMediaIds } from "./product-source-media.ts";
 import { whatsappProductJobClaimCondition } from "./whatsapp-product-job-claim.ts";
 import { GROUP_REOPEN_MEMBER_LIMIT } from "./whatsapp-product-group-reopen.ts";
@@ -162,15 +163,10 @@ function extractionProductInput(candidate: ProductExtractionCandidate) {
   };
 }
 
-function extractionJobId(workspaceId: string, messageId: string): string {
-  return createHash("sha256")
-    .update(`whatsapp-product:${workspaceId}:${messageId}`)
-    .digest("hex");
-}
-
 export async function requeueWhatsAppProductMessage(
   workspaceId: string,
   messageId: string,
+  resolvedGroup?: ProductGroupResolution | null,
 ): Promise<void> {
   const now = new Date();
   const [job] = await db
@@ -213,27 +209,14 @@ export async function requeueWhatsAppProductMessage(
     if (!automatic) return;
   }
   if (job) {
-    // A bundle accepted *after* a single-message suggestion was created has to
-    // produce a new version with every source, without touching the old row.
-    const [message] = await db
-      .select({
-        instanceName: menaWhatsAppMessages.instanceName,
-        groupId: menaWhatsAppMessages.groupId,
-      })
-      .from(menaWhatsAppMessages)
-      .where(and(
-        eq(menaWhatsAppMessages.id, messageId),
-        eq(menaWhatsAppMessages.workspaceId, workspaceId),
-      ))
-      .limit(1);
-    const bundle = message?.groupId
-      ? await getWhatsAppContentBundle({
-          workspaceId,
-          instanceName: message.instanceName,
-          groupId: message.groupId,
-        }, messageId)
-      : null;
-    if (bundle && bundle.messageIds.length > 1) {
+    // A bundle accepted (or split) *after* a single-message suggestion was
+    // created has to produce a new version with every current source, without
+    // touching the old row. Use the single grouping authority so detached
+    // album photos stay out of this bundle.
+    const bundle = resolvedGroup !== undefined
+      ? resolvedGroup
+      : await resolveProductGroup(workspaceId, messageId);
+    if (bundle && !bundle.conflict && bundle.memberIds.length > 1) {
       const priorSources = await db
         .select({ suggestionId: productExtractionSources.suggestionId })
         .from(productExtractionSources)
@@ -279,7 +262,7 @@ export async function requeueWhatsAppProductMessage(
             eq(productExtractionSources.suggestionId, prior.id),
           ));
         const known = new Set(priorSources.map((item) => item.messageId));
-        if (bundle.messageIds.some((id) => !known.has(id))) {
+        if (bundle.memberIds.some((id) => !known.has(id))) {
           const rulesetVersion = `v${prior.version + 1}`;
           // A group-level reopen may already have scheduled a newer version.
           // Do not downgrade that pending request to this message's history.
@@ -399,7 +382,7 @@ export async function requeueWhatsAppProductBundle(
       );
     }
   }
-  await requeueWhatsAppProductMessage(workspaceId, messageId);
+  await requeueWhatsAppProductMessage(workspaceId, messageId, bundle);
   return released + 1;
 }
 
@@ -571,34 +554,22 @@ export async function queueUnprocessedWhatsAppProductMessages(
   const albumSettleMs = resolveWhatsAppAlbumSettleMs();
   const inserted = await db
     .insert(whatsappProductExtractionJobs)
-    .values(eligibleMessages.map((message) => {
-      const hasText = Boolean(message.textBody?.trim() || message.caption?.trim());
-      const isAlbumMember = Boolean(message.mediaGroupId) &&
-        isConfirmedWhatsAppMediaGroupSource(message.mediaGroupSource);
-      return {
-        id: extractionJobId(workspaceId, message.id),
+    .values(eligibleMessages.map((message) =>
+      buildInitialWhatsAppProductExtractionJobValues({
         ownerId: message.ownerId,
         workspaceId,
         messageId: message.id,
-        status: "pending" as const,
-        stage: "received" as const,
-        attempts: 0,
-        dedupeKey: message.id,
-        idempotencyKey: extractionJobId(workspaceId, message.id),
-        nextRunAt: resolveInitialExtractionNextRunAt({
-          intent,
-          now,
-          messageTimestamp: message.messageTimestamp,
-          hasText,
-          mediaAvailable: Boolean(message.mediaAvailable),
-          isAlbumMember,
-          settleMs,
-          albumSettleMs,
-        }),
-        createdAt: now,
-        updatedAt: now,
-      };
-    }))
+        intent,
+        now,
+        messageTimestamp: message.messageTimestamp,
+        hasText: Boolean(message.textBody?.trim() || message.caption?.trim()),
+        mediaAvailable: Boolean(message.mediaAvailable),
+        mediaGroupId: message.mediaGroupId,
+        mediaGroupSource: message.mediaGroupSource,
+        settleMs,
+        albumSettleMs,
+      }),
+    ))
     .onConflictDoNothing()
     .returning({ id: whatsappProductExtractionJobs.id });
   let revivedCount = 0;
@@ -2238,6 +2209,10 @@ export async function autoQueueWhatsAppProductExtractions(): Promise<number> {
         if (result.quotaPaused) quotaPaused += 1;
         queued += result.queued;
       } catch (error) {
+        // A missing column/table affects every workspace identically: abort the
+        // fan-out so the shared schema gate pauses all queues with one log
+        // instead of emitting one stack trace per workspace every tick.
+        if (isMissingSchemaError(error)) throw error;
         errored += 1;
         logger.warn(
           { workspaceId, error },

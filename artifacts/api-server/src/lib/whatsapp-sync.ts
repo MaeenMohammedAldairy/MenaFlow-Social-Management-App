@@ -28,12 +28,12 @@ import {
   products,
   whatsappProductExtractionJobs,
 } from "@workspace/db";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { storeWhatsAppDirectMediaForMessage } from "./whatsapp-direct-media-store.ts";
 import { stripInlineMediaData } from "./whatsapp-direct-media.ts";
 import {
   isEmptyWhatsAppAlbumContainer,
-  resolveInitialExtractionNextRunAt,
+  buildInitialWhatsAppProductExtractionJobValues,
   resolveProductBundleSettleMs,
   resolveWhatsAppAlbumSettleMs,
 } from "./whatsapp-product-bundle-settle.ts";
@@ -115,6 +115,7 @@ import {
   filterWhatsAppHistoryFrom,
   getWhatsAppHistoryMessageId,
   getWhatsAppHistoryTimestamp,
+  sortWhatsAppHistoryChronologically,
   isWhatsAppHistoryPageBeforeCursor,
   isWhatsAppHistoryCandidate,
   isWhatsAppHistoryFilterIgnored,
@@ -157,6 +158,7 @@ import {
 } from "../lib/whatsapp-direct-messages";
 import { asRecord, queryString } from "./value-utils.ts";
 import { resolveMessageSenderId } from "./whatsapp-message-sender.ts";
+import { recordWhatsAppSenderObservation } from "./whatsapp-sender-registry.ts";
 import { logger } from "./logger.ts";
 
 export const WHATSAPP_SYNC_STALE_THRESHOLD_MS = 10 * 60 * 1000;
@@ -456,6 +458,7 @@ async function persistImportedMessage(
   prefetchedConnection?: typeof menaWhatsAppConnections.$inferSelect,
 ): Promise<{
   imported: boolean;
+  selected?: boolean;
   messageId?: string;
   relatedMessageIds?: string[];
   reason?: string;
@@ -541,14 +544,15 @@ async function persistImportedMessage(
   const mediaDetails = mediaItems[0] ?? null;
   const missingAlbumParentKey = hasAlbumAssociation && !albumAssociation;
   const fromBusiness = key?.fromMe === true || payload.fromMe === true;
-  let businessPhone: string | null = null;
-  if (fromBusiness) {
-    businessPhone = connection.phoneNumber ?? null;
-  }
+  // Always pass the linked line's phone: companion-device posts from the
+  // merchant sometimes arrive with fromMe=false but carry the same phone JID.
+  const businessPhone = connection.phoneNumber ?? null;
   const senderId = resolveMessageSenderId(
     {
       fromMe: fromBusiness,
       participant: key?.participant ?? payload.participant,
+      participantAlt: key?.participantAlt ?? payload.participantAlt,
+      senderPn: key?.senderPn ?? payload.senderPn,
       sender: payload.sender,
     },
     businessPhone,
@@ -736,13 +740,18 @@ async function persistImportedMessage(
         ),
       )
       .for("share");
-    if (selections.length === 0) return null;
-    sourceSelected = true;
-    const shouldAutoExtractProducts = selections.some(
-      (selection) => selection.productAutoExtract,
-    );
+    // Finding 1: retain messages from known groups even BEFORE the merchant
+    // selects them, so reply context, sender turns and album history survive.
+    // Media download and product extraction stay dormant until selection.
+    sourceSelected = selections.length > 0;
+    const shouldAutoExtractProducts =
+      sourceSelected &&
+      selections.some((selection) => selection.productAutoExtract);
 
     let effectiveRow = row;
+    if (!sourceSelected && mediaItems.length > 0) {
+      effectiveRow = { ...effectiveRow, mediaDownloadStatus: "not_required" };
+    }
 
     if (
       !effectiveRow.mediaGroupId &&
@@ -867,8 +876,23 @@ async function persistImportedMessage(
         mediaGroupSource: menaWhatsAppMessages.mediaGroupSource,
         mediaDownloadStatus: menaWhatsAppMessages.mediaDownloadStatus,
       });
+    await recordWhatsAppSenderObservation({
+      workspaceId,
+      ownerId,
+      instanceName,
+      groupId,
+      fromMe: fromBusiness,
+      participant: key?.participant ?? payload.participant,
+      participantAlt: key?.participantAlt ?? payload.participantAlt,
+      senderPn: key?.senderPn ?? payload.senderPn,
+      sender: payload.sender,
+      businessPhone,
+      displayName: senderName,
+      seenAt: effectiveRow.messageTimestamp ?? effectiveRow.updatedAt,
+    }, transaction);
     if (
       saved &&
+      sourceSelected &&
       effectiveRow.mediaAvailable &&
       saved.mediaDownloadStatus === "pending"
     ) {
@@ -954,50 +978,35 @@ async function persistImportedMessage(
       );
       const hasMedia = Boolean(effectiveRow.mediaAvailable);
       if (hasText || hasMedia) {
-        const now = new Date();
-        const isAlbumMember = Boolean(effectiveRow.mediaGroupId) &&
-          isConfirmedWhatsAppMediaGroupSource(effectiveRow.mediaGroupSource);
-        const nextRunAt = resolveInitialExtractionNextRunAt({
-          intent: "automatic",
-          now,
-          messageTimestamp: effectiveRow.messageTimestamp,
-          hasText,
-          mediaAvailable: hasMedia,
-          isAlbumMember,
-          settleMs: resolveProductBundleSettleMs(),
-          albumSettleMs: resolveWhatsAppAlbumSettleMs(),
-        });
-        const jobId = createHash("sha256")
-          .update(`whatsapp-product:${workspaceId}:${saved.id}`)
-          .digest("hex");
         await transaction
           .insert(whatsappProductExtractionJobs)
-          .values({
-            id: jobId,
-            ownerId,
-            workspaceId,
-            messageId: saved.id,
-            // The same deterministic identity the requeue path already writes,
-            // so a replayed delivery is a no-op instead of a second job.
-            idempotencyKey: jobId,
-            status: "pending" as const,
-            stage: "received" as const,
-            attempts: 0,
-            nextRunAt,
-            createdAt: now,
-            updatedAt: now,
-          })
+          .values(
+            buildInitialWhatsAppProductExtractionJobValues({
+              ownerId,
+              workspaceId,
+              messageId: saved.id,
+              intent: "automatic",
+              now: new Date(),
+              messageTimestamp: effectiveRow.messageTimestamp,
+              hasText,
+              mediaAvailable: hasMedia,
+              mediaGroupId: effectiveRow.mediaGroupId,
+              mediaGroupSource: effectiveRow.mediaGroupSource,
+              settleMs: resolveProductBundleSettleMs(),
+              albumSettleMs: resolveWhatsAppAlbumSettleMs(),
+            }),
+          )
           .onConflictDoNothing();
       }
     }
     return saved ?? null;
   });
 
-  if (!sourceSelected) return { imported: false, reason: "GROUP_NOT_SELECTED" };
-  if (!savedMessage) throw new Error("WHATSAPP_MESSAGE_SAVE_FAILED");
+  if (!savedMessage) return { imported: false, reason: "GROUP_NOT_FOUND" };
 
   return {
     imported: true,
+    selected: sourceSelected,
     messageId: savedMessage.id,
     relatedMessageIds: [...relatedMessageIds],
   };
@@ -1501,10 +1510,12 @@ export async function syncGroupHistory(
       messages = filterWhatsAppHistoryFrom(messages, historyCursor);
     }
     const candidateMessageCount = messages.length;
-    messages = messages.filter((message) => {
-      const messageId = getWhatsAppHistoryMessageId(message);
-      return !messageId || !fullyPersistedMessageIds.has(messageId);
-    });
+    messages = sortWhatsAppHistoryChronologically(
+      messages.filter((message) => {
+        const messageId = getWhatsAppHistoryMessageId(message);
+        return !messageId || !fullyPersistedMessageIds.has(messageId);
+      }),
+    );
     alreadyPersistedCount = candidateMessageCount - messages.length;
     if (await cancelIfAutoSyncDisabled()) return stats;
     if (whatsAppSyncShutdownRequested) {
@@ -2840,33 +2851,8 @@ export async function processAcceptedWhatsAppWebhookEvent(body: unknown): Promis
     .limit(1);
   if (!groupIdentity) return;
 
-  const [selectedGroup] = await db
-    .select({ id: menaWhatsAppGroupSelections.id })
-    .from(menaWhatsAppGroupSelections)
-    .innerJoin(
-      menaWhatsAppGroups,
-      and(
-        eq(menaWhatsAppGroups.id, groupIdentity.groupId),
-        eq(menaWhatsAppGroups.workspaceId, connection.workspaceId),
-        eq(menaWhatsAppGroups.instanceName, instanceName),
-      ),
-    )
-    .where(
-      and(
-        eq(menaWhatsAppGroupSelections.workspaceId, connection.workspaceId),
-        eq(menaWhatsAppGroupSelections.instanceName, instanceName),
-        eq(menaWhatsAppGroupSelections.selected, true),
-        or(
-          eq(menaWhatsAppGroupSelections.groupId, groupIdentity.groupId),
-          eq(
-            menaWhatsAppGroupSelections.groupId,
-            menaWhatsAppGroups.parentGroupId,
-          ),
-        ),
-      ),
-    )
-    .limit(1);
-  if (!selectedGroup) return;
+  // Messages from known workspace groups are persisted even before selection;
+  // `persistImportedMessage` keeps media/extraction dormant until selected.
 
   const messageCandidate = asRecord(eventPayload.message) ?? eventPayload;
   const isRevoke = isWhatsAppRevokeProtocolMessage(

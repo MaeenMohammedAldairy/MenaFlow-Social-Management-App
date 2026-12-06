@@ -2,6 +2,12 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { normalizeProductExtractionResponse } from "./product-extraction.ts";
+import {
+  assertCorpusCaseDiscriminating,
+  buildNoisyModelPayload,
+  evaluateNormalizedCorpusCase,
+  scorePredictionsAgainstCorpus,
+} from "./product-extraction-corpus-eval.ts";
 
 const benchmarkUrl = new URL(
   "./product-extraction.synthetic.jsonl",
@@ -12,21 +18,18 @@ const cases = (await readFile(benchmarkUrl, "utf8"))
   .filter(Boolean)
   .map((line) => JSON.parse(line));
 
-test("synthetic product extraction benchmark targets satisfy production normalization", () => {
-  assert.equal(cases.length, 6);
-
+test("synthetic golden corpus replays field-by-field through grounding and rejects mutations", () => {
+  assert.ok(cases.length >= 14, "golden corpus covers the 6 originals + grouping/SKU journey edge cases");
   for (const benchmarkCase of cases) {
-    const normalized = normalizeProductExtractionResponse(
-      JSON.stringify(benchmarkCase.target),
-      benchmarkCase.messages,
-    );
-    assert.equal(
-      normalized.candidates.length,
-      benchmarkCase.target.products.length +
-        benchmarkCase.target.nonProductMessageIds.length,
-      benchmarkCase.caseId,
-    );
+    assertCorpusCaseDiscriminating(benchmarkCase);
   }
+  const score = scorePredictionsAgainstCorpus(cases, (benchmarkCase) =>
+    normalizeProductExtractionResponse(
+      buildNoisyModelPayload(benchmarkCase),
+      benchmarkCase.messages,
+    ),
+  );
+  assert.equal(score.accuracy, 1, JSON.stringify(score.failures.slice(0, 3)));
 });
 
 test("synthetic benchmark keeps conflicting prices and incomplete products for review", () => {
@@ -39,13 +42,15 @@ test("synthetic benchmark keeps conflicting prices and incomplete products for r
 
   assert.ok(conflicting);
   assert.ok(incomplete);
+  assert.deepEqual(evaluateNormalizedCorpusCase(conflicting), []);
+  assert.deepEqual(evaluateNormalizedCorpusCase(incomplete), []);
 
   const conflictResult = normalizeProductExtractionResponse(
-    JSON.stringify(conflicting.target),
+    buildNoisyModelPayload(conflicting),
     conflicting.messages,
   ).candidates[0];
   const incompleteResult = normalizeProductExtractionResponse(
-    JSON.stringify(incomplete.target),
+    buildNoisyModelPayload(incomplete),
     incomplete.messages,
   ).candidates[0];
 

@@ -668,7 +668,23 @@ test("a dense batch of different ads never chains its texts into one run", () =>
     assert.equal(own[0].candidateGroupKey, `album:album-${ad.key}`);
     assert.equal(own[0].candidateMediaCount, ad.photos.length);
   }
-  // Two product texts in the same five minutes never auto-link.
+  // Sequential supplier turns (text A -> album A, then text B -> album B) each
+  // have a unique nearest album/text for the same sender: per-turn nearest-
+  // neighbour exclusivity auto-links each text to its OWN album only, never
+  // across turns even inside five minutes.
+  assert.deepEqual(
+    acceptedEdges(messages).map((edge) => [edge.sourceMessageId, edge.candidateMessageId]).sort(),
+    denseAds.filter((ad) => ad.photos.length > 0).map((ad) => [ad.key, ad.photos[0]]).sort(),
+  );
+});
+
+test("two competing complete text offers near one unlabelled album stay in manual review", () => {
+  const messages = [
+    message({ id: "text-a", offset: 0, textBody: "مشط حراري سيراميك 37 وات السعر 6300 ريال متوفر" }),
+    message({ id: "photo-1", offset: 10_000, mediaAvailable: true, mediaCount: 1, mediaGroupId: "alb-x", mediaGroupSource: "protocol_association" }),
+    message({ id: "photo-2", offset: 11_000, mediaAvailable: true, mediaCount: 1, mediaGroupId: "alb-x", mediaGroupSource: "protocol_association" }),
+    message({ id: "text-b", offset: 20_000, textBody: "طقم حافظات طعام استيل 3 حبات السعر 6500 ريال متوفر" }),
+  ];
   assert.deepEqual(acceptedEdges(messages), []);
 });
 
@@ -722,14 +738,22 @@ test("a second text about the same product still joins the first text's run", ()
     item.candidateMessageId === "photo" && item.reason === WHATSAPP_BUNDLE_REASON.mediaAfterProduct));
 });
 
-test("a shared brand or model code joins two texts that are worded differently", () => {
+test("a shared model code joins two texts that are worded differently", () => {
   const messages = [
-    message({ id: "first", offset: 0, textBody: "مشط كهربائي ماركة dSP بقدرة 37 وات" }),
-    message({ id: "second", offset: 60_000, textBody: "dSP متوفر الآن بلون جديد" }),
+    message({ id: "first", offset: 0, textBody: "مشط كهربائي ماركة dSP موديل DSP-450 بقدرة 37 وات" }),
+    message({ id: "second", offset: 60_000, textBody: "متوفر الآن بلون جديد كود DSP-450" }),
   ];
   const suggestions = findWhatsAppProductBundleSuggestions(messages).get("first") ?? [];
   assert.ok(suggestions.some((item) =>
     item.candidateMessageId === "second" && item.reason === WHATSAPP_BUNDLE_REASON.productName));
+});
+
+test("a shared brand word alone (dSP) does NOT join two differently worded offers", () => {
+  const messages = [
+    message({ id: "first", offset: 0, textBody: "مشط كهربائي ماركة dSP بقدرة 37 وات" }),
+    message({ id: "second", offset: 60_000, textBody: "dSP متوفر الآن بلون جديد" }),
+  ];
+  assert.deepEqual(suggestionPairs(messages), []);
 });
 
 test("a function word shared by two different products does not join their texts", () => {

@@ -1,7 +1,14 @@
 import { createHash } from "node:crypto";
 import { isConfirmedWhatsAppMediaGroupSource, whatsappScopedAlbumKey } from "./whatsapp-album-relations.ts";
 
-export type WhatsAppContentAssociationDecision = "accepted" | "rejected";
+/**
+ * `accepted`: confirmed bundle edge.
+ * `rejected`: hard exclusion between two components (blocks inferred merges).
+ * `dismissed`: reversible "hide this suggestion" — never suggested/auto-linked
+ * again, but does NOT poison transitive merges of otherwise valid components.
+ * Every non-accepted decision can be changed or cleared (`reset`) by a human.
+ */
+export type WhatsAppContentAssociationDecision = "accepted" | "rejected" | "dismissed";
 
 type AssociationEdge = {
   leftMessageId: string;
@@ -274,4 +281,15 @@ export function expandWhatsAppAlbumBundles(
     }
   }
   return expanded;
+}
+
+/**
+ * True when an optional WhatsApp link-review table (candidates, sender
+ * registry, member overrides, or telemetry events) has not been migrated yet
+ * (`42P01`) or a unit test supplies a minimal query fake (`TypeError`).
+ */
+export function isOptionalWhatsAppTableUnavailable(error: unknown): boolean {
+  const code = (error as { code?: string; cause?: { code?: string } } | null)?.code ??
+    (error as { cause?: { code?: string } } | null)?.cause?.code;
+  return code === "42P01" || error instanceof TypeError;
 }
