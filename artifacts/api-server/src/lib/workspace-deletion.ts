@@ -316,6 +316,19 @@ async function deleteClerkAccounts(
   workspaceId: string,
 ): Promise<void> {
   const unique = [...new Set(members.filter((id) => id.trim()))];
+  if (unique.length === 0) return;
+  // `clerkClient` is imported at module scope so that a missing key cannot stop
+  // the server from booting; without `CLERK_SECRET_KEY` (the local
+  // `MENA_AUTH_DISABLED` setup) there is no account to delete, and the call
+  // would only produce a rate-limited retry loop against an unauthenticated
+  // endpoint. Say so once per batch instead.
+  if (!process.env.CLERK_SECRET_KEY?.trim()) {
+    logger.warn(
+      { workspaceId, accounts: unique.length },
+      "CLERK_SECRET_KEY is unset; workspace data was erased but Clerk accounts were not",
+    );
+    return;
+  }
   for (const userId of unique) {
     try {
       const [memberships] = await db
