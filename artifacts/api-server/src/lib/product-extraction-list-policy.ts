@@ -42,6 +42,7 @@ export const PRODUCT_EXTRACTION_LIST_STATUSES = [
   "accepted_update",
   "rejected_update",
   "superseded",
+  "dismissed",
 ] as const;
 
 export type ProductExtractionClassification = (typeof CLASSIFICATIONS)[number];
@@ -54,7 +55,7 @@ export type ProductExtractionListStatus =
  * A group's version chain is history, not work: once a re-extraction supersedes
  * the older card, showing both is the duplicate the merchant was complaining
  * about — two cards for one offer, one of them already answered. `dismissed`
- * stays hidden unconditionally (it is a decision, not a state to review), while
+ * remains hidden by default but can be requested for recovery, while
  * `superseded` is listed on request, because «what did the new version change?»
  * is a fair question about a product the merchant already accepted or edited.
  */
@@ -116,8 +117,6 @@ export function parseProductExtractionListQuery(
   for (const raw of everyValue(query.status)) {
     const status = raw.toLowerCase();
     if (!isListStatus(status)) {
-      // Includes `dismissed`: a dismissed suggestion stays out of the review
-      // queue no matter what a client asks for.
       return { ok: false, error: "حالة الاقتراح غير صالحة." };
     }
     if (!statuses.includes(status)) statuses.push(status);

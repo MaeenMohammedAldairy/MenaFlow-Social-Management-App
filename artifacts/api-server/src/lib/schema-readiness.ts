@@ -63,7 +63,7 @@ export const REQUIRED_SCHEMA_COLUMNS: Readonly<Record<string, readonly string[]>
     "group_key", "version", "item_index", "previous_suggestion_id",
     "sender_role", "match_strategy", "matched_product_id", "match_score",
     "extraction_input_hash", "ruleset_version", "model_version", "prompt_version",
-    "media_state", "override_reason",
+    "media_state", "override_reason", "dismissed_from_status",
   ],
   "mena_product_match_candidates": [
     "id", "workspace_id", "suggestion_id", "product_id",

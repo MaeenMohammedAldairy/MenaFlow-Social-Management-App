@@ -358,6 +358,8 @@ export const productExtractionSuggestions = pgTable(
       >()
       .notNull()
       .default("review"),
+    /** Status retained when a suggestion is dismissed so recovery preserves duplicate/update safeguards. */
+    dismissedFromStatus: text("dismissed_from_status").$type<"review" | "possible_duplicate" | "superseded" | "update_proposed" | "accepted_update" | "rejected_update">(),
     fieldReview: jsonb("field_review")
       .$type<Record<string, boolean>>()
       .notNull()

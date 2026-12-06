@@ -47,6 +47,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import * as WebBrowser from "expo-web-browser";
+import { randomUUID } from "expo-crypto";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "@clerk/expo";
 import {
@@ -1812,9 +1813,9 @@ function SourcesContent({
   const openProductsForMessage = (messageId: string, groupSourceMessageIds?: string[]) => {
     closeGroupMessages();
     router.push({
-      pathname: "/(tabs)/products",
+      pathname: "/product-review",
       params: {
-        tab: "extractions",
+        reviewRequestId: randomUUID(),
         sourceMessageId: messageId,
         ...(groupSourceMessageIds?.length
           ? { groupSourceMessageIds: JSON.stringify(groupSourceMessageIds) }
@@ -2017,7 +2018,7 @@ function SourcesContent({
             openProductsForMessage(groupSourceMessageIds[0], groupSourceMessageIds);
           } else {
             closeGroupMessages();
-            router.push({ pathname: "/(tabs)/products", params: { tab: "extractions" } });
+            router.push({ pathname: "/product-review", params: { reviewRequestId: randomUUID() } });
           }
         },
       });
@@ -2050,7 +2051,7 @@ function SourcesContent({
               openProductsForMessage(sourceIds[0], sourceIds);
             } else {
               closeGroupMessages();
-              router.push({ pathname: "/(tabs)/products", params: { tab: "extractions" } });
+              router.push({ pathname: "/product-review", params: { reviewRequestId: randomUUID() } });
             }
           },
         });

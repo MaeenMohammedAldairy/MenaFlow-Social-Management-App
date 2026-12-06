@@ -2433,6 +2433,8 @@ export interface ProductCandidate {
 }
 
 export interface ProductCandidateListResponse {
+  /** @nullable */
+  nextOffset: number | null;
   candidates: ProductCandidate[];
 }
 
@@ -2819,6 +2821,8 @@ export interface ProductChangeProposal {
 }
 
 export interface ProductChangeProposalListResponse {
+  /** @nullable */
+  nextOffset: number | null;
   proposals: ProductChangeProposal[];
 }
 
@@ -4014,7 +4018,7 @@ export type GetWhatsAppProductExtractionsParams = {
   sourceMessageId?: string;
   /** Restrict the page to one classification. Omit it for both. A `not_product` suggestion is a message that turned out to be a post candidate, a greeting or an order: it explains where a message went but it is not review work. */
   classification?: GetWhatsAppProductExtractionsClassification;
-  /** Restrict the page to these statuses. Repeat the parameter or pass a comma separated list. Omit it for every status. `dismissed` is not selectable: a dismissed suggestion is not review work, and the list never returns one. */
+  /** Restrict the page to these statuses. Repeat the parameter or pass a comma separated list. Omit it for non-dismissed statuses. Request `dismissed` explicitly to recover dismissed suggestions. */
   status?: GetWhatsAppProductExtractionsStatusItem[];
   /** Restrict the page to who wrote the message. Useful for a merchant who only wants to review prices he himself quoted. Omit it for every role. */
   senderRole?: GetWhatsAppProductExtractionsSenderRole;
@@ -4051,6 +4055,7 @@ export const GetWhatsAppProductExtractionsStatusItem = {
   accepted_update: 'accepted_update',
   rejected_update: 'rejected_update',
   superseded: 'superseded',
+  dismissed: 'dismissed',
 } as const;
 
 export type GetWhatsAppProductExtractionsSenderRole = typeof GetWhatsAppProductExtractionsSenderRole[keyof typeof GetWhatsAppProductExtractionsSenderRole];
@@ -4130,6 +4135,21 @@ export type ListCatalogProductsParams = {
   includeArchived?: boolean;
 };
 
+export type ListProductCandidatesParams = {
+  /**
+   * @minimum 1
+   * @maximum 50
+   */
+  limit?: number;
+  /** @minimum 0 */
+  offset?: number;
+  /**
+   * Search title or body of an eligible post.
+   * @maxLength 200
+   */
+  q?: string;
+};
+
 export type UploadProductMediaParams = {
   /**
    * Required when the body is sent as `application/octet-stream`; otherwise it overrides the content type. One of `image/jpeg`, `image/png`, `image/webp`, `image/heic`, `image/heif`, `video/mp4`, `video/quicktime`.
@@ -4157,6 +4177,13 @@ export const GetProductPublicMediaVariant = {
 export type ListProductChangeProposalsParams = {
   /** Omit it for every status. An unknown value is ignored rather than rejected. */
   status?: ListProductChangeProposalsStatus;
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  limit?: number;
+  /** @minimum 0 */
+  offset?: number;
 };
 
 export type ListProductChangeProposalsStatus = typeof ListProductChangeProposalsStatus[keyof typeof ListProductChangeProposalsStatus];

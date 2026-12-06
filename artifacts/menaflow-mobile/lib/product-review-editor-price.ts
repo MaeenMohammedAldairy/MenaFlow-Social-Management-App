@@ -18,19 +18,6 @@ export function extractionEditorPrice(candidate: {
   return { price: candidate.price ?? null, currency: candidate.currency ?? null };
 }
 
-/**
- * Cases that need the editor before a draft can be created: a possible
- * duplicate (the server requires the merchant's stated reason) and a price
- * without a currency (the product table requires both).
- */
-export function extractionRequiresEditor(suggestion: {
-  status: string;
-  extractedData: { name: string | null; price: string | null; currency: string | null };
-}): boolean {
-  const { name, price, currency } = suggestion.extractedData;
-  return suggestion.status === "possible_duplicate" || !name?.trim() || Boolean(price && !currency?.trim());
-}
-
 export type ReviewReason = {
   code: string;
   message: string;

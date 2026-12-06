@@ -191,7 +191,8 @@ router.get(
     // duplication the merchant is being asked to look past.
     const hiddenStatuses = productExtractionHiddenStatuses(listQuery.statuses);
     const filteredWhere = and(
-      notDismissed,
+      eq(productExtractionSuggestions.workspaceId, workspaceId),
+      ...(listQuery.statuses.includes("dismissed") ? [] : [ne(productExtractionSuggestions.status, "dismissed")]),
       ...(sourceMessageId ? [exists(db.select({ id: productExtractionSources.messageId })
         .from(productExtractionSources).where(and(
           eq(productExtractionSources.workspaceId, workspaceId),
@@ -993,12 +994,13 @@ router.post(
     }
     const [updated] = await db
       .update(productExtractionSuggestions)
-      .set({ status: "dismissed", updatedAt: new Date() })
+      .set({ status: "dismissed", dismissedFromStatus: sql`${productExtractionSuggestions.status}`, updatedAt: new Date() })
       .where(
         and(
           eq(productExtractionSuggestions.id, suggestionId),
           eq(productExtractionSuggestions.workspaceId, workspaceId),
           ne(productExtractionSuggestions.status, "draft_created"),
+          ne(productExtractionSuggestions.status, "dismissed"),
         ),
       )
       .returning({ id: productExtractionSuggestions.id });
@@ -1030,6 +1032,8 @@ router.post(
         groupKey: productExtractionSuggestions.groupKey,
         version: productExtractionSuggestions.version,
         productId: productExtractionSuggestions.productId,
+        classification: productExtractionSuggestions.classification,
+        dismissedFromStatus: productExtractionSuggestions.dismissedFromStatus,
       })
       .from(productExtractionSuggestions)
       .where(and(
@@ -1041,8 +1045,8 @@ router.post(
       res.status(404).json({ error: "الاقتراح غير موجود أو ليس مستبعداً." });
       return;
     }
-    if (target.productId) {
-      res.status(409).json({ error: "هذا الاقتراح مرتبط بمنتج موجود بالفعل ولا يمكن استعادته كمسودة جديدة." });
+    if (target.productId && !target.dismissedFromStatus) {
+      res.status(409).json({ error: "تعذرت استعادة اقتراح قديم مرتبط بمنتج لأن حالته السابقة غير محفوظة." });
       return;
     }
     if (target.groupKey) {
@@ -1065,7 +1069,9 @@ router.post(
     }
     const [restored] = await db
       .update(productExtractionSuggestions)
-      .set({ status: "review", updatedAt: new Date() })
+      // Older rows have no saved state. Conservatively require duplicate review
+      // for products rather than bypassing the separate-product safeguard.
+      .set({ status: target.dismissedFromStatus ?? (target.classification === "product" ? "possible_duplicate" : "review"), dismissedFromStatus: null, updatedAt: new Date() })
       .where(and(
         eq(productExtractionSuggestions.id, suggestionId),
         eq(productExtractionSuggestions.workspaceId, workspaceId),
@@ -1441,6 +1447,7 @@ router.post(
           eq(products.id, proposal.productId),
           eq(products.workspaceId, workspaceId),
         ))
+        .for("update")
         .limit(1);
       if (!product) {
         throw new Error("PROPOSAL_PRODUCT_MISSING");
@@ -1450,6 +1457,12 @@ router.post(
         ([field]) => ALLOWED_PROPOSAL_PATCH_FIELDS.has(field) && field in product,
       );
       if (decision === "accepted" && allowedEntries.length > 0) {
+        // The proposal's comparison is only valid against the product it was
+        // based on. Lock first so a concurrent edit cannot slip between this
+        // check and the update; throwing also rolls back the claimed decision.
+        if (allowedEntries.some(([field, change]) =>
+          JSON.stringify((product as Record<string, unknown>)[field] ?? null) !== JSON.stringify(change.before ?? null),
+        )) throw new Error("PROPOSAL_STALE");
         const patch: Record<string, unknown> = {};
         for (const [field, change] of allowedEntries) {
           patch[field] = change.after;
@@ -1501,6 +1514,9 @@ router.post(
       if (error instanceof Error && error.message === "PROPOSAL_PRODUCT_MISSING") {
         return { kind: "product_missing" as const };
       }
+      if (error instanceof Error && error.message === "PROPOSAL_STALE") {
+        return { kind: "stale" as const };
+      }
       throw error;
     });
     if (outcome.kind === "not_found") {
@@ -1509,6 +1525,10 @@ router.post(
     }
     if (outcome.kind === "product_missing") {
       res.status(404).json({ error: "المنتج المرتبط بالمقترح غير موجود." });
+      return;
+    }
+    if (outcome.kind === "stale") {
+      res.status(409).json({ error: "تغيّر المنتج منذ إنشاء المقترح. راجع المنتج، ثم ارفض هذا المقترح وأنشئ مقترحًا جديدًا من الاقتراح المصدر إن لزم." });
       return;
     }
     await recordExtractionEvent({
@@ -1563,7 +1583,13 @@ router.get(
       ["proposed", "accepted", "rejected", "expired"].includes(req.query.status)
         ? (req.query.status as "proposed" | "accepted" | "rejected" | "expired")
         : null;
-    const proposals = await db
+    const offset = Number(req.query.offset ?? 0);
+    const limit = Number(req.query.limit ?? 100);
+    if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isInteger(limit) || limit < 1 || limit > 100) {
+      res.status(400).json({ error: "معلمات الصفحة غير صالحة." });
+      return;
+    }
+    const proposalRows = await db
       .select()
       .from(menaProductChangeProposals)
       .where(and(
@@ -1572,10 +1598,13 @@ router.get(
           ? [eq(menaProductChangeProposals.status, statusFilter)]
           : []),
       ))
-      .orderBy(desc(menaProductChangeProposals.createdAt))
-      .limit(100);
+      .orderBy(desc(menaProductChangeProposals.createdAt), desc(menaProductChangeProposals.id))
+      .limit(limit + 1)
+      .offset(offset);
+    const proposals = proposalRows.slice(0, limit);
+    const nextOffset = proposalRows.length > limit ? offset + limit : null;
     if (!proposals.length) {
-      res.json({ proposals: [] });
+      res.json({ proposals: [], nextOffset });
       return;
     }
     const productIds = [...new Set(proposals.map((item) => item.productId))];
@@ -1608,6 +1637,7 @@ router.get(
     const productById = new Map(productRows.map((item) => [item.id, item]));
     const suggestionById = new Map(suggestionRows.map((item) => [item.id, item]));
     res.json({
+      nextOffset,
       proposals: proposals.map((proposal) => ({
         id: proposal.id,
         productId: proposal.productId,

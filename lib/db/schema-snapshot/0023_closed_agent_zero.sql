@@ -1,0 +1,1 @@
+ALTER TABLE "mena_product_extraction_suggestions" ADD COLUMN "dismissed_from_status" text;
