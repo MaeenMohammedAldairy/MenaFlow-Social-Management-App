@@ -406,3 +406,51 @@ test("approval HTTP with PostgreSQL uses scoped sources, stored uploads and pric
     await rm(temp, { recursive: true, force: true });
   }
 });
+
+test("multi-size draft creation validates the full requested media union and never bleeds unauthorized photos", async () => {
+  await withRoutes(async (url) => {
+    fixture.sources = ["source-a", "source-b"];
+    fixture.uploads = ["upload-1"];
+    fixture.rows.productExtractionSuggestions = [{
+      id: "s", workspaceId: "ws", status: "review", classification: "product", senderRole: "merchant",
+      extractedData: {
+        name: "خزانة ملابس", price: null, currency: "YER", priceStatus: "ambiguous",
+        variants: [
+          { label: "6 فتحات", price: "9000", rawPriceText: "9000", quote: "6 خانات ب9000" },
+          { label: "8 فتحات", price: "10500", rawPriceText: "10500", quote: "8 خانات ب10500" },
+        ],
+      },
+    }];
+    const endpoint = `${url}/social/products/whatsapp-extractions/s/create-draft`;
+    const baseProduct = {
+      name: "خزانة ملابس", price: "9000", currency: "YER", status: "draft", availability: "in_stock",
+    };
+
+    // Any foreign media ID in an explicit selection rejects the whole batch atomically.
+    let response = await post(endpoint, {
+      variants: ["6 فتحات", "8 فتحات"],
+      useProvidedMedia: true,
+      product: { ...baseProduct, mediaUrls: ["source-a", "foreign-photo"] },
+    });
+    assert.notEqual(response.status, 201);
+    assert.equal(fixture.inserted.length, 0, "no size draft may be created when media validation fails");
+    assert.deepEqual(
+      fixture.sourceInput.candidateMediaIds,
+      ["source-a", "foreign-photo"],
+      "share-lock lookup receives the full union of requested media",
+    );
+
+    // Valid mixed source + merchant-upload subset applies cleanly to every chosen size.
+    response = await post(endpoint, {
+      variants: ["8 فتحات", "6 فتحات"],
+      useProvidedMedia: true,
+      product: { ...baseProduct, mediaUrls: ["upload-1", "source-b"] },
+    });
+    assert.equal(response.status, 201);
+    const body = await response.json();
+    assert.equal(body.products.length, 2);
+    for (const product of body.products) {
+      assert.deepEqual(product.mediaUrls, ["upload-1", "source-b"]);
+    }
+  });
+});

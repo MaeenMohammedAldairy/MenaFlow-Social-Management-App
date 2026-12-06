@@ -8,6 +8,7 @@ import {
   whatsAppGroupConversionBlocker,
   groupWhatsAppMessages,
   mergeLoadedWhatsAppMessages,
+  resolveWhatsAppMediaOwnerMessageId,
   sortDisplayedWhatsAppMessageGroupsByRecency,
 } from "./source-message-groups.ts";
 
@@ -963,5 +964,83 @@ test("deduplicates repeated external source suggestions when multiple photos ins
   assert.equal(grouped[0].associationSuggestions.length, 1);
   assert.equal(grouped[0].associationSuggestions[0].sourceMessageId, "external-offer");
   assert.equal(grouped[0].associationSuggestions[0].previewSide, "source");
+});
+
+test("collapses mirrored undirected suggestions across two visible message cards into one", () => {
+  const grouped = groupWhatsAppMessages([
+    message({
+      id: "offer",
+      textBody: "سماعة بلوتوث",
+      associationSuggestions: [{
+        sourceMessageId: "offer",
+        candidateMessageId: "photo",
+        candidateGroupKey: "message:photo",
+        sourceText: "سماعة بلوتوث",
+        candidateText: null,
+        candidateMediaCount: 1,
+        reason: "WHATSAPP_MEDIA_FOLLOWS_PRODUCT_ANCHOR",
+      }],
+    }),
+    message({
+      id: "photo",
+      mediaAvailable: true,
+      associationSuggestions: [{
+        sourceMessageId: "photo",
+        candidateMessageId: "offer",
+        candidateGroupKey: "message:offer",
+        sourceText: null,
+        candidateText: "سماعة بلوتوث",
+        candidateMediaCount: 0,
+        reason: "SAME_GROUP_SENDER_AND_TIME_ONLY_REQUIRES_REVIEW",
+      }],
+    }),
+  ]);
+  const totalSuggestions = grouped.reduce(
+    (sum, item) => sum + item.associationSuggestions.length,
+    0,
+  );
+  assert.equal(totalSuggestions, 1);
+});
+
+test("groupWhatsAppMessages exposes detachedFromBundleId only on detached cards and preserves off-page media owner messageId", () => {
+  const grouped = groupWhatsAppMessages([
+    message({
+      id: "caption",
+      textBody: "ساعة أصلية",
+      contentBundleId: "bundle-1",
+      detachedFromBundleId: "bundle-1",
+      contentBundleMedia: [{
+        id: "media-offpage",
+        messageId: "photo-offpage",
+        mediaType: "image",
+        downloadStatus: "stored",
+        url: "https://example.test/p.jpg",
+      }],
+    }),
+    message({
+      id: "photo-detached",
+      mediaAvailable: true,
+      contentBundleId: null,
+      detachedFromBundleId: "bundle-1",
+      media: [{
+        id: "media-detached",
+        mediaType: "image",
+        downloadStatus: "stored",
+        url: "https://example.test/d.jpg",
+      }],
+    }),
+  ]);
+  const bundleCard = grouped.find((g) => g.contentBundleId === "bundle-1");
+  const detachedCard = grouped.find((g) => g.messages.some((m) => m.id === "photo-detached"));
+  assert.equal(bundleCard?.detachedFromBundleId, null);
+  assert.equal(detachedCard?.detachedFromBundleId, "bundle-1");
+  assert.equal(
+    resolveWhatsAppMediaOwnerMessageId(bundleCard.media[0]),
+    "photo-offpage",
+  );
+  assert.equal(
+    resolveWhatsAppMediaOwnerMessageId(detachedCard.media[0]),
+    "photo-detached",
+  );
 });
 

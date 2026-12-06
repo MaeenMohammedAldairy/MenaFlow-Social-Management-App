@@ -332,9 +332,25 @@ export interface WhatsAppSyncSettings {
 }
 
 /**
+ * Per-group link automation mode (inherited from parent community selection).
+ */
+export type WhatsAppSyncStatusGroupLinkAutomation = typeof WhatsAppSyncStatusGroupLinkAutomation[keyof typeof WhatsAppSyncStatusGroupLinkAutomation];
+
+
+export const WhatsAppSyncStatusGroupLinkAutomation = {
+  auto: 'auto',
+  suggest: 'suggest',
+  manual: 'manual',
+} as const;
+
+/**
  * One selected group's sync state
  */
 export interface WhatsAppSyncStatusGroup {
+  /** Internal WhatsApp group identity ID used by link-review and sender APIs. */
+  groupId: string;
+  /** Per-group link automation mode (inherited from parent community selection). */
+  linkAutomation?: WhatsAppSyncStatusGroupLinkAutomation;
   groupJid: string;
   groupName: string;
   /** Provider-backed state, e.g. "idle" for a selected group that has never been synced, "running", "completed" or "failed". Open-ended because the value is persisted, not enumerated by this contract. */
@@ -409,6 +425,7 @@ export interface WhatsAppSyncTriggerResponse {
 
 export interface WhatsAppMessageMedia {
   id: string;
+  messageId?: string;
   /** @minimum 0 */
   mediaIndex?: number;
   mediaType: string;
@@ -585,6 +602,11 @@ export interface WhatsAppMessage {
   mediaGroupMemberCount: number | null;
   /** @nullable */
   contentBundleId?: string | null;
+  /**
+     * Accepted bundle id this message was explicitly detached from via per-photo override, enabling in-place re-inclusion.
+     * @nullable
+     */
+  detachedFromBundleId?: string | null;
   /** Membership coverage of the latest successful analysis; unknown for legacy snapshots or conflicting albums. */
   extractionCoverage?: WhatsAppMessageExtractionCoverage;
   /** @nullable */
@@ -960,14 +982,26 @@ export interface ReadinessResponse {
   workers?: ReadinessResponseWorkersItem[];
   /** Names of loops that have missed several cycles. Non-empty means a queue is not advancing even though the API answers fine — the state where media rows and extraction jobs quietly age. Alert on this; it is deliberately not a 503, because every resumed instance reads stale until its first pass lands. */
   staleWorkers?: string[];
-  /** `table.column` pairs the database is missing. */
+  /** `table.column` pairs (and required function markers) the database is missing. */
   missingSchema?: string[];
+  /** Remediation command shown when `missingSchema` is non-empty. */
+  action?: string;
 }
 
 export type WorkerTickResponseFailedItem = {
   name: string;
   error: string;
 };
+
+/**
+ * Present on the 503 response when the schema gate held the pass.
+ */
+export type WorkerTickResponseCode = typeof WorkerTickResponseCode[keyof typeof WorkerTickResponseCode];
+
+
+export const WorkerTickResponseCode = {
+  SCHEMA_BEHIND_MIGRATIONS: 'SCHEMA_BEHIND_MIGRATIONS',
+} as const;
 
 export interface WorkerTickResponse {
   /** Workers this pass ran to completion, in registration order. */
@@ -985,6 +1019,10 @@ export interface WorkerTickResponse {
   durationMs: number;
   /** The limit in force; `0` means the pass ran unrestricted. */
   budgetMs: number;
+  /** Present when pending database migrations paused the whole pass (HTTP 503, `code: SCHEMA_BEHIND_MIGRATIONS`): lists the missing `table.column` pairs / function markers. Workers resume automatically once the migrations are applied. */
+  schemaBehind?: string[];
+  /** Present on the 503 response when the schema gate held the pass. */
+  code?: WorkerTickResponseCode;
 }
 
 export type WorkerTickErrorCode = typeof WorkerTickErrorCode[keyof typeof WorkerTickErrorCode];
@@ -1758,6 +1796,18 @@ export interface WhatsAppAutoReplyTestInput {
   customerMessage: string;
 }
 
+/**
+ * Per-group link automation mode when returned from group-selections.
+ */
+export type WhatsAppGroupLinkAutomation = typeof WhatsAppGroupLinkAutomation[keyof typeof WhatsAppGroupLinkAutomation];
+
+
+export const WhatsAppGroupLinkAutomation = {
+  auto: 'auto',
+  suggest: 'suggest',
+  manual: 'manual',
+} as const;
+
 export type WhatsAppGroupKind = typeof WhatsAppGroupKind[keyof typeof WhatsAppGroupKind];
 
 
@@ -1766,6 +1816,8 @@ export const WhatsAppGroupKind = {
 } as const;
 
 export interface WhatsAppGroup {
+  /** Per-group link automation mode when returned from group-selections. */
+  linkAutomation?: WhatsAppGroupLinkAutomation;
   /** Whether product analysis is automatic for this selected group. */
   productAutoExtract?: boolean;
   groupJid: string;
@@ -2061,6 +2113,8 @@ export type WhatsAppContentAssociationInputDecision = typeof WhatsAppContentAsso
 export const WhatsAppContentAssociationInputDecision = {
   accepted: 'accepted',
   rejected: 'rejected',
+  dismissed: 'dismissed',
+  reset: 'reset',
 } as const;
 
 export interface WhatsAppContentAssociationInput {
@@ -2075,22 +2129,37 @@ export type WhatsAppContentAssociationDecisionDecision = typeof WhatsAppContentA
 export const WhatsAppContentAssociationDecisionDecision = {
   accepted: 'accepted',
   rejected: 'rejected',
+  dismissed: 'dismissed',
+  undecided: 'undecided',
 } as const;
 
 export interface WhatsAppContentAssociationDecision {
   decision: WhatsAppContentAssociationDecisionDecision;
   /**
-     * The bundle the pair was linked into. Null when rejected.
+     * The bundle the pair was linked into. Null when not accepted.
      * @nullable
      */
   contentBundleId: string | null;
 }
+
+/**
+ * auto retains a rejection; reset clears the decision entirely.
+ */
+export type WhatsAppContentAssociationUndoInputMode = typeof WhatsAppContentAssociationUndoInputMode[keyof typeof WhatsAppContentAssociationUndoInputMode];
+
+
+export const WhatsAppContentAssociationUndoInputMode = {
+  auto: 'auto',
+  reset: 'reset',
+} as const;
 
 export interface WhatsAppContentAssociationUndoInput {
   /** @minLength 1 */
   firstMessageId: string;
   /** @minLength 1 */
   secondMessageId: string;
+  /** auto retains a rejection; reset clears the decision entirely. */
+  mode?: WhatsAppContentAssociationUndoInputMode;
 }
 
 export interface WhatsAppContentAssociationUndoResult {
@@ -2098,6 +2167,246 @@ export interface WhatsAppContentAssociationUndoResult {
   undone: boolean;
   /** Whether the accepted-message component split as a result. */
   groupMembershipChanged: boolean;
+}
+
+export interface WhatsAppContentAssociationBatchInput {
+  /**
+     * @minItems 1
+     * @maxItems 25
+     */
+  decisions: WhatsAppContentAssociationInput[];
+}
+
+export type WhatsAppContentAssociationBatchItemResult = {
+  ok: true;
+  decision: 'accepted' | 'rejected' | 'dismissed' | 'undecided';
+  /** @nullable */
+  contentBundleId: string | null;
+} | {
+  ok: false;
+  code: 'GROUP_NOT_SELECTED' | 'MESSAGE_NOT_AVAILABLE' | 'ASSOCIATION_DECISION_CONFLICT' | 'ASSOCIATION_DECISION_NOT_FOUND' | 'ASSOCIATION_BUNDLE_TOO_LARGE' | 'CROSS_SENDER_AUTO_LINK_FORBIDDEN' | 'MESSAGE_SCOPE_MISMATCH' | 'INVALID_REQUEST';
+};
+
+export interface WhatsAppContentAssociationBatchResult {
+  results: WhatsAppContentAssociationBatchItemResult[];
+  applied: number;
+}
+
+export type WhatsAppLinkReviewMessagePreviewMediaItem = {
+  id: string;
+  messageId: string;
+  /** @nullable */
+  mimeType: string | null;
+  url: string;
+};
+
+export interface WhatsAppLinkReviewMessagePreview {
+  id: string;
+  /** @nullable */
+  text: string | null;
+  /** @nullable */
+  senderId: string | null;
+  /** @nullable */
+  senderName: string | null;
+  /** @nullable */
+  timestamp: string | null;
+  media: WhatsAppLinkReviewMessagePreviewMediaItem[];
+}
+
+export type WhatsAppLinkReviewItemEvidence = { [key: string]: unknown };
+
+export type WhatsAppLinkReviewItemStatus = typeof WhatsAppLinkReviewItemStatus[keyof typeof WhatsAppLinkReviewItemStatus];
+
+
+export const WhatsAppLinkReviewItemStatus = {
+  pending: 'pending',
+  accepted: 'accepted',
+  dismissed: 'dismissed',
+  superseded: 'superseded',
+} as const;
+
+export interface WhatsAppLinkReviewItem {
+  id: string;
+  instanceName: string;
+  groupId: string;
+  /** @nullable */
+  groupSubject: string | null;
+  sourceMessage: WhatsAppLinkReviewMessagePreview;
+  candidateMessage: WhatsAppLinkReviewMessagePreview | null;
+  candidateMessageIds: string[];
+  reason: string;
+  rule: string;
+  confidence: number;
+  autoAcceptable: boolean;
+  evidence: WhatsAppLinkReviewItemEvidence;
+  status: WhatsAppLinkReviewItemStatus;
+  updatedAt: string;
+}
+
+export type WhatsAppLinkReviewPageSummary = {
+  pendingCount: number;
+  /** KPI of automatic links undone by a human within 24h. */
+  autoLinksUndoneWithin24h: number;
+};
+
+export interface WhatsAppLinkReviewPage {
+  items: WhatsAppLinkReviewItem[];
+  /** @nullable */
+  nextCursor: string | null;
+  summary: WhatsAppLinkReviewPageSummary;
+}
+
+export type WhatsAppBundleMembersInputUpdatesItem = {
+  messageId: string;
+  included: boolean;
+};
+
+export interface WhatsAppBundleMembersInput {
+  /**
+     * @minItems 1
+     * @maxItems 50
+     */
+  updates: WhatsAppBundleMembersInputUpdatesItem[];
+}
+
+export interface WhatsAppBundleMembersResult {
+  updated: number;
+  detachedMessageIds: string[];
+  remainingMemberIds: string[];
+}
+
+export type WhatsAppLinkAutomationInputLinkAutomation = typeof WhatsAppLinkAutomationInputLinkAutomation[keyof typeof WhatsAppLinkAutomationInputLinkAutomation];
+
+
+export const WhatsAppLinkAutomationInputLinkAutomation = {
+  auto: 'auto',
+  suggest: 'suggest',
+  manual: 'manual',
+} as const;
+
+export interface WhatsAppLinkAutomationInput {
+  linkAutomation: WhatsAppLinkAutomationInputLinkAutomation;
+  instanceName?: string;
+}
+
+export type WhatsAppLinkAutomationResultLinkAutomation = typeof WhatsAppLinkAutomationResultLinkAutomation[keyof typeof WhatsAppLinkAutomationResultLinkAutomation];
+
+
+export const WhatsAppLinkAutomationResultLinkAutomation = {
+  auto: 'auto',
+  suggest: 'suggest',
+  manual: 'manual',
+} as const;
+
+export interface WhatsAppLinkAutomationResult {
+  groupId: string;
+  linkAutomation: WhatsAppLinkAutomationResultLinkAutomation;
+}
+
+export type WhatsAppGroupSenderRole = typeof WhatsAppGroupSenderRole[keyof typeof WhatsAppGroupSenderRole];
+
+
+export const WhatsAppGroupSenderRole = {
+  supplier: 'supplier',
+  buyer: 'buyer',
+  unknown: 'unknown',
+} as const;
+
+export type WhatsAppGroupSenderTrust = typeof WhatsAppGroupSenderTrust[keyof typeof WhatsAppGroupSenderTrust];
+
+
+export const WhatsAppGroupSenderTrust = {
+  trusted: 'trusted',
+  normal: 'normal',
+  muted: 'muted',
+} as const;
+
+export interface WhatsAppGroupSender {
+  id: string;
+  ownerId: string;
+  workspaceId: string;
+  instanceName: string;
+  groupId: string;
+  /** Canonical identity (phone:<digits> or lid:<id>). */
+  senderKey: string;
+  /** @nullable */
+  phoneDigits: string | null;
+  /** @nullable */
+  lidId: string | null;
+  /** @nullable */
+  displayName: string | null;
+  role: WhatsAppGroupSenderRole;
+  trust: WhatsAppGroupSenderTrust;
+  productMessageCount: number;
+  /** @nullable */
+  lastSeenAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface WhatsAppGroupSendersResult {
+  senders: WhatsAppGroupSender[];
+}
+
+export type WhatsAppSenderPolicyInputRole = typeof WhatsAppSenderPolicyInputRole[keyof typeof WhatsAppSenderPolicyInputRole];
+
+
+export const WhatsAppSenderPolicyInputRole = {
+  supplier: 'supplier',
+  buyer: 'buyer',
+  unknown: 'unknown',
+} as const;
+
+export type WhatsAppSenderPolicyInputTrust = typeof WhatsAppSenderPolicyInputTrust[keyof typeof WhatsAppSenderPolicyInputTrust];
+
+
+export const WhatsAppSenderPolicyInputTrust = {
+  trusted: 'trusted',
+  normal: 'normal',
+  muted: 'muted',
+} as const;
+
+export interface WhatsAppSenderPolicyInput {
+  groupId: string;
+  senderId: string;
+  instanceName?: string;
+  role?: WhatsAppSenderPolicyInputRole;
+  trust?: WhatsAppSenderPolicyInputTrust;
+}
+
+export interface WhatsAppSenderPolicyResult {
+  sender: WhatsAppGroupSender;
+}
+
+export interface WhatsAppDeadLetterSummary {
+  deliveryKey: string;
+  instanceName: string;
+  attempts: number;
+  /** @nullable */
+  deadLetteredAt: string | null;
+  /** @nullable */
+  lastError: string | null;
+  createdAt: string;
+  /** False once DLQ retention stripped the encrypted payload. */
+  hasPayload: boolean;
+}
+
+export interface WhatsAppDeadLetterListResult {
+  items: WhatsAppDeadLetterSummary[];
+}
+
+export interface WhatsAppDeadLetterReplayInput {
+  /**
+     * @minItems 1
+     * @maxItems 50
+     */
+  deliveryKeys?: string[];
+  instanceName?: string;
+}
+
+export interface WhatsAppDeadLetterReplayResult {
+  replayed: number;
+  skipped: number;
 }
 
 export type ProductMediaUploadResponseMedia = {
@@ -3995,6 +4304,42 @@ export type ListWhatsAppDirectMessagesParams = {
    * @maxLength 200
    */
   beforeId?: string;
+};
+
+export type ListWhatsAppLinkReviewsParams = {
+  status?: ListWhatsAppLinkReviewsStatus;
+  groupId?: string;
+  /**
+   * @minimum 1
+   * @maximum 50
+   */
+  limit?: number;
+  cursor?: string;
+};
+
+export type ListWhatsAppLinkReviewsStatus = typeof ListWhatsAppLinkReviewsStatus[keyof typeof ListWhatsAppLinkReviewsStatus];
+
+
+export const ListWhatsAppLinkReviewsStatus = {
+  pending: 'pending',
+  accepted: 'accepted',
+  dismissed: 'dismissed',
+  superseded: 'superseded',
+} as const;
+
+export type ListWhatsAppGroupSendersParams = {
+  groupId: string;
+  /** Required when the workspace has more than one WhatsApp connection */
+  instanceName?: string;
+};
+
+export type ListWhatsAppWebhookDeadLettersParams = {
+  instanceName?: string;
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  limit?: number;
 };
 
 export type RunWorkerTickParams = {

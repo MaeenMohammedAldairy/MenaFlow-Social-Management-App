@@ -16,6 +16,7 @@ test("selected groups without any sync state still appear as idle", () => {
   });
   assert.equal(groups.length, 1);
   assert.deepEqual(groups[0], {
+    groupId: "group-1",
     groupJid: "120363430177130458@g.us",
     groupName: "متجر تك ستور",
     status: IDLE_WHATSAPP_SYNC_STATUS,
@@ -143,4 +144,15 @@ test("reports productAutoExtract and actionableMessageCount when provided", () =
   assert.equal(groups[0].productAutoExtract, true);
   assert.equal(groups[0].actionableMessageCount, 5);
   assert.equal(groups[0].savedMessageCount, 18);
+});
+
+test("sync status carries internal groupId and inherited linkAutomation mode", () => {
+  const groups = buildWhatsAppSyncStatusGroups({
+    targets: [target],
+    states: [],
+    groupJidByGroupId: jids,
+    linkAutomationByGroupId: new Map([["group-1", "suggest"]]),
+  });
+  assert.equal(groups[0].groupId, "group-1");
+  assert.equal(groups[0].linkAutomation, "suggest");
 });

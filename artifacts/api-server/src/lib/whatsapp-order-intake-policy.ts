@@ -28,9 +28,13 @@ export function parseWhatsAppOrderDetails(input: {
   awaitingField: OrderIntakeField | null;
   existing: CustomerOrderDetails;
   products: OrderProductCandidate[];
+  allowProductMatch?: boolean;
 }) {
   const { text, awaitingField, existing, products: candidates } = input;
-  const matchedProduct = matchMetaAutoReplyProduct(candidates, text);
+  const matchedProduct =
+    input.allowProductMatch === false
+      ? null
+      : matchMetaAutoReplyProduct(candidates, text);
   const nameFromLabel = parseMetaOrderLabeledValue(
     text,
     "الاسم|اسم العميل|اسم المستلم|name",

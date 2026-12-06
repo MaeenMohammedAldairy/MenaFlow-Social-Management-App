@@ -3915,6 +3915,352 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiError"
+  /social/whatsapp/content-associations/batch:
+    post:
+      operationId: decideWhatsAppContentAssociationsBatch
+      tags: [social]
+      security:
+        - bearerAuth: []
+      summary: Apply up to 25 WhatsApp link-review decisions atomically per pair
+      description: >-
+        Each decision commits in its own transaction under the group advisory
+        lock, so one conflicting pair never rolls back the other valid pairs.
+        Supports accepted, rejected (hard exclusion), dismissed (hide suggestion
+        without poisoning transitive merges) and reset.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WhatsAppContentAssociationBatchInput"
+      responses:
+        "200":
+          description: Per-item outcomes and the number of applied decisions
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WhatsAppContentAssociationBatchResult"
+        "400":
+          description: Empty batch, more than 25 items, or an invalid decision item
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+  /social/whatsapp/link-reviews:
+    get:
+      operationId: listWhatsAppLinkReviews
+      tags: [social]
+      security:
+        - bearerAuth: []
+      summary: Cursor-paginated queue of persisted WhatsApp link candidates
+      description: >-
+        Read-only inbox over candidates persisted by the association pass.
+        Never runs pairing rules or vision on page load. The summary includes
+        the 24-hour auto-link undo KPI.
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [pending, accepted, dismissed, superseded]
+            default: pending
+        - name: groupId
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 25
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Link review page and summary KPIs
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WhatsAppLinkReviewPage"
+        "400":
+          description: Invalid status or limit
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+  /social/whatsapp/bundles/{bundleId}/members:
+    patch:
+      operationId: updateWhatsAppBundleMembers
+      tags: [social]
+      security:
+        - bearerAuth: []
+      summary: Split individual photos out of (or back into) an accepted bundle
+      parameters:
+        - name: bundleId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WhatsAppBundleMembersInput"
+      responses:
+        "200":
+          description: Updated bundle membership overrides
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WhatsAppBundleMembersResult"
+        "400":
+          description: Invalid updates payload
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: Bundle not found or a message does not belong to it
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: Bundle exceeds the maximum member limit
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+  /social/whatsapp/group-selections/{groupId}/link-automation:
+    patch:
+      operationId: updateWhatsAppGroupLinkAutomation
+      tags: [social]
+      security:
+        - bearerAuth: []
+      summary: Set per-group link automation mode (auto, suggest, or manual)
+      parameters:
+        - name: groupId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WhatsAppLinkAutomationInput"
+      responses:
+        "200":
+          description: Saved link automation mode
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WhatsAppLinkAutomationResult"
+        "400":
+          description: Invalid link automation mode
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: No group selection exists for this group
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+  /social/whatsapp/senders:
+    get:
+      operationId: listWhatsAppGroupSenders
+      tags: [social]
+      security:
+        - bearerAuth: []
+      summary: List known senders and their supplier/buyer/trust policy in a group
+      parameters:
+        - name: groupId
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: instanceName
+          in: query
+          required: false
+          description: Required when the workspace has more than one WhatsApp connection
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Known senders for the group
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WhatsAppGroupSendersResult"
+        "400":
+          description: Missing groupId or ambiguous instanceName
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: Linked WhatsApp connection not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+    patch:
+      operationId: updateWhatsAppSenderPolicy
+      tags: [social]
+      security:
+        - bearerAuth: []
+      summary: Mark a group sender as supplier/buyer and/or trusted/muted
+      description: >-
+        Buyer and muted senders are vetoed from auto-linking and product
+        suggestions so a customer's payment screenshot never joins an ad.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WhatsAppSenderPolicyInput"
+      responses:
+        "200":
+          description: Updated sender policy
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WhatsAppSenderPolicyResult"
+        "400":
+          description: Invalid sender role/trust or ambiguous instanceName
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: Sender or WhatsApp connection not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+  /social/whatsapp/webhook-inbox/dead-letters:
+    get:
+      operationId: listWhatsAppWebhookDeadLetters
+      tags: [social]
+      security:
+        - bearerAuth: []
+      summary: Metadata-only list of dead-lettered WhatsApp webhook deliveries
+      description: >-
+        Never returns decrypted payloads. Ciphertext is retained for
+        WHATSAPP_WEBHOOK_DLQ_RETENTION_DAYS (default 14, max 30) then stripped.
+      parameters:
+        - name: instanceName
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+      responses:
+        "200":
+          description: Dead-letter metadata for this workspace
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WhatsAppDeadLetterListResult"
+        "400":
+          description: Invalid instanceName or limit
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+  /social/whatsapp/webhook-inbox/replay:
+    post:
+      operationId: replayWhatsAppWebhookDeadLetters
+      tags: [social]
+      security:
+        - bearerAuth: []
+      summary: Requeue dead-lettered WhatsApp webhook deliveries for processing
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WhatsAppDeadLetterReplayInput"
+      responses:
+        "200":
+          description: Counts of replayed and skipped deliveries
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WhatsAppDeadLetterReplayResult"
+        "400":
+          description: Provide 1-50 deliveryKeys or an instanceName
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
   /plans:
     get:
       operationId: listPlans
@@ -4004,11 +4350,16 @@ paths:
               schema:
                 $ref: "#/components/schemas/WorkerTickError"
         "503":
-          description: The tick is not enabled on this deployment (`TICK_DISABLED`)
+          description: >-
+            The tick is disabled (`TICK_DISABLED`, `WorkerTickError`) or pending
+            database migrations paused the pass (`SCHEMA_BEHIND_MIGRATIONS`,
+            `WorkerTickResponse` with `schemaBehind` naming the missing objects)
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/WorkerTickError"
+                oneOf:
+                  - $ref: "#/components/schemas/WorkerTickError"
+                  - $ref: "#/components/schemas/WorkerTickResponse"
     get:
       operationId: runWorkerTickGet
       tags: [health]
@@ -4058,11 +4409,16 @@ paths:
               schema:
                 $ref: "#/components/schemas/WorkerTickError"
         "503":
-          description: The tick is not enabled on this deployment (`TICK_DISABLED`)
+          description: >-
+            The tick is disabled (`TICK_DISABLED`, `WorkerTickError`) or pending
+            database migrations paused the pass (`SCHEMA_BEHIND_MIGRATIONS`,
+            `WorkerTickResponse` with `schemaBehind` naming the missing objects)
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/WorkerTickError"
+                oneOf:
+                  - $ref: "#/components/schemas/WorkerTickError"
+                  - $ref: "#/components/schemas/WorkerTickResponse"
   /posts/events:
     get:
       operationId: subscribeToPostEvents
@@ -4711,6 +5067,7 @@ components:
       type: object
       description: One selected group's sync state
       required:
+        - groupId
         - groupJid
         - groupName
         - status
@@ -4723,6 +5080,13 @@ components:
         - startedAt
         - completedAt
       properties:
+        groupId:
+          type: string
+          description: Internal WhatsApp group identity ID used by link-review and sender APIs.
+        linkAutomation:
+          type: string
+          enum: [auto, suggest, manual]
+          description: Per-group link automation mode (inherited from parent community selection).
         groupJid:
           type: string
         groupName:
@@ -4831,6 +5195,8 @@ components:
       required: [id, mediaType]
       properties:
         id:
+          type: string
+        messageId:
           type: string
         mediaIndex:
           type: integer
@@ -5004,6 +5370,10 @@ components:
         contentBundleId:
           type: string
           nullable: true
+        detachedFromBundleId:
+          type: string
+          nullable: true
+          description: Accepted bundle id this message was explicitly detached from via per-photo override, enabling in-place re-inclusion.
         extractionCoverage:
           type: string
           enum: [not_analyzed, current, changed, unknown]
@@ -5478,9 +5848,12 @@ components:
             type: string
         missingSchema:
           type: array
-          description: "`table.column` pairs the database is missing."
+          description: "`table.column` pairs (and required function markers) the database is missing."
           items:
             type: string
+        action:
+          type: string
+          description: Remediation command shown when `missingSchema` is non-empty.
     WorkerTickResponse:
       type: object
       required: [ran, disabled, busy, deferred, failed, processed, durationMs, budgetMs]
@@ -5524,6 +5897,19 @@ components:
         budgetMs:
           type: integer
           description: The limit in force; `0` means the pass ran unrestricted.
+        schemaBehind:
+          type: array
+          description: >-
+            Present when pending database migrations paused the whole pass
+            (HTTP 503, `code: SCHEMA_BEHIND_MIGRATIONS`): lists the missing
+            `table.column` pairs / function markers. Workers resume automatically
+            once the migrations are applied.
+          items:
+            type: string
+        code:
+          type: string
+          enum: [SCHEMA_BEHIND_MIGRATIONS]
+          description: Present on the 503 response when the schema gate held the pass.
     WorkerTickError:
       type: object
       required: [error, code]
@@ -6321,6 +6707,10 @@ components:
     WhatsAppGroup:
       type: object
       properties:
+        linkAutomation:
+          type: string
+          enum: [auto, suggest, manual]
+          description: Per-group link automation mode when returned from group-selections.
         productAutoExtract:
           type: boolean
           description: Whether product analysis is automatic for this selected group.
@@ -6697,7 +7087,7 @@ components:
           type: string
         decision:
           type: string
-          enum: [accepted, rejected]
+          enum: [accepted, rejected, dismissed, reset]
       additionalProperties: false
     WhatsAppContentAssociationDecision:
       type: object
@@ -6705,10 +7095,10 @@ components:
       properties:
         decision:
           type: string
-          enum: [accepted, rejected]
+          enum: [accepted, rejected, dismissed, undecided]
         contentBundleId:
           type: [string, "null"]
-          description: The bundle the pair was linked into. Null when rejected.
+          description: The bundle the pair was linked into. Null when not accepted.
     WhatsAppContentAssociationUndoInput:
       type: object
       required: [firstMessageId, secondMessageId]
@@ -6719,6 +7109,11 @@ components:
         secondMessageId:
           type: string
           minLength: 1
+        mode:
+          type: string
+          enum: [auto, reset]
+          default: auto
+          description: auto retains a rejection; reset clears the decision entirely.
       additionalProperties: false
     WhatsAppContentAssociationUndoResult:
       type: object
@@ -6730,6 +7125,351 @@ components:
         groupMembershipChanged:
           type: boolean
           description: Whether the accepted-message component split as a result.
+    WhatsAppContentAssociationBatchInput:
+      type: object
+      required: [decisions]
+      properties:
+        decisions:
+          type: array
+          minItems: 1
+          maxItems: 25
+          items:
+            $ref: "#/components/schemas/WhatsAppContentAssociationInput"
+      additionalProperties: false
+    WhatsAppContentAssociationBatchItemResult:
+      oneOf:
+        - type: object
+          required: [ok, decision, contentBundleId]
+          properties:
+            ok:
+              type: boolean
+              enum: [true]
+            decision:
+              type: string
+              enum: [accepted, rejected, dismissed, undecided]
+            contentBundleId:
+              type: [string, "null"]
+        - type: object
+          required: [ok, code]
+          properties:
+            ok:
+              type: boolean
+              enum: [false]
+            code:
+              type: string
+              enum:
+                - GROUP_NOT_SELECTED
+                - MESSAGE_NOT_AVAILABLE
+                - ASSOCIATION_DECISION_CONFLICT
+                - ASSOCIATION_DECISION_NOT_FOUND
+                - ASSOCIATION_BUNDLE_TOO_LARGE
+                - CROSS_SENDER_AUTO_LINK_FORBIDDEN
+                - MESSAGE_SCOPE_MISMATCH
+                - INVALID_REQUEST
+    WhatsAppContentAssociationBatchResult:
+      type: object
+      required: [results, applied]
+      properties:
+        results:
+          type: array
+          items:
+            $ref: "#/components/schemas/WhatsAppContentAssociationBatchItemResult"
+        applied:
+          type: integer
+    WhatsAppLinkReviewMessagePreview:
+      type: object
+      required: [id, text, senderId, senderName, timestamp, media]
+      properties:
+        id:
+          type: string
+        text:
+          type: [string, "null"]
+        senderId:
+          type: [string, "null"]
+        senderName:
+          type: [string, "null"]
+        timestamp:
+          type: [string, "null"]
+          format: date-time
+        media:
+          type: array
+          items:
+            type: object
+            required: [id, messageId, mimeType, url]
+            properties:
+              id:
+                type: string
+              messageId:
+                type: string
+              mimeType:
+                type: [string, "null"]
+              url:
+                type: string
+    WhatsAppLinkReviewItem:
+      type: object
+      required:
+        - id
+        - instanceName
+        - groupId
+        - groupSubject
+        - sourceMessage
+        - candidateMessage
+        - candidateMessageIds
+        - reason
+        - rule
+        - confidence
+        - autoAcceptable
+        - evidence
+        - status
+        - updatedAt
+      properties:
+        id:
+          type: string
+        instanceName:
+          type: string
+        groupId:
+          type: string
+        groupSubject:
+          type: [string, "null"]
+        sourceMessage:
+          $ref: "#/components/schemas/WhatsAppLinkReviewMessagePreview"
+        candidateMessage:
+          anyOf:
+            - $ref: "#/components/schemas/WhatsAppLinkReviewMessagePreview"
+            - type: "null"
+        candidateMessageIds:
+          type: array
+          items:
+            type: string
+        reason:
+          type: string
+        rule:
+          type: string
+        confidence:
+          type: number
+        autoAcceptable:
+          type: boolean
+        evidence:
+          type: object
+          additionalProperties: true
+        status:
+          type: string
+          enum: [pending, accepted, dismissed, superseded]
+        updatedAt:
+          type: string
+          format: date-time
+    WhatsAppLinkReviewPage:
+      type: object
+      required: [items, nextCursor, summary]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/WhatsAppLinkReviewItem"
+        nextCursor:
+          type: [string, "null"]
+        summary:
+          type: object
+          required: [pendingCount, autoLinksUndoneWithin24h]
+          properties:
+            pendingCount:
+              type: integer
+            autoLinksUndoneWithin24h:
+              type: integer
+              description: KPI of automatic links undone by a human within 24h.
+    WhatsAppBundleMembersInput:
+      type: object
+      required: [updates]
+      properties:
+        updates:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            type: object
+            required: [messageId, included]
+            properties:
+              messageId:
+                type: string
+              included:
+                type: boolean
+            additionalProperties: false
+      additionalProperties: false
+    WhatsAppBundleMembersResult:
+      type: object
+      required: [updated, detachedMessageIds, remainingMemberIds]
+      properties:
+        updated:
+          type: integer
+        detachedMessageIds:
+          type: array
+          items:
+            type: string
+        remainingMemberIds:
+          type: array
+          items:
+            type: string
+    WhatsAppLinkAutomationInput:
+      type: object
+      required: [linkAutomation]
+      properties:
+        linkAutomation:
+          type: string
+          enum: [auto, suggest, manual]
+        instanceName:
+          type: string
+      additionalProperties: false
+    WhatsAppLinkAutomationResult:
+      type: object
+      required: [groupId, linkAutomation]
+      properties:
+        groupId:
+          type: string
+        linkAutomation:
+          type: string
+          enum: [auto, suggest, manual]
+    WhatsAppGroupSender:
+      type: object
+      required:
+        - id
+        - ownerId
+        - workspaceId
+        - instanceName
+        - groupId
+        - senderKey
+        - phoneDigits
+        - lidId
+        - displayName
+        - role
+        - trust
+        - productMessageCount
+        - lastSeenAt
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: string
+        ownerId:
+          type: string
+        workspaceId:
+          type: string
+        instanceName:
+          type: string
+        groupId:
+          type: string
+        senderKey:
+          type: string
+          description: Canonical identity (phone:<digits> or lid:<id>).
+        phoneDigits:
+          type: [string, "null"]
+        lidId:
+          type: [string, "null"]
+        displayName:
+          type: [string, "null"]
+        role:
+          type: string
+          enum: [supplier, buyer, unknown]
+        trust:
+          type: string
+          enum: [trusted, normal, muted]
+        productMessageCount:
+          type: integer
+        lastSeenAt:
+          type: [string, "null"]
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    WhatsAppGroupSendersResult:
+      type: object
+      required: [senders]
+      properties:
+        senders:
+          type: array
+          items:
+            $ref: "#/components/schemas/WhatsAppGroupSender"
+    WhatsAppSenderPolicyInput:
+      type: object
+      required: [groupId, senderId]
+      properties:
+        groupId:
+          type: string
+        senderId:
+          type: string
+        instanceName:
+          type: string
+        role:
+          type: string
+          enum: [supplier, buyer, unknown]
+        trust:
+          type: string
+          enum: [trusted, normal, muted]
+      additionalProperties: false
+    WhatsAppSenderPolicyResult:
+      type: object
+      required: [sender]
+      properties:
+        sender:
+          $ref: "#/components/schemas/WhatsAppGroupSender"
+    WhatsAppDeadLetterSummary:
+      type: object
+      required:
+        - deliveryKey
+        - instanceName
+        - attempts
+        - deadLetteredAt
+        - lastError
+        - createdAt
+        - hasPayload
+      properties:
+        deliveryKey:
+          type: string
+        instanceName:
+          type: string
+        attempts:
+          type: integer
+        deadLetteredAt:
+          type: [string, "null"]
+          format: date-time
+        lastError:
+          type: [string, "null"]
+        createdAt:
+          type: string
+          format: date-time
+        hasPayload:
+          type: boolean
+          description: False once DLQ retention stripped the encrypted payload.
+    WhatsAppDeadLetterListResult:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/WhatsAppDeadLetterSummary"
+    WhatsAppDeadLetterReplayInput:
+      type: object
+      properties:
+        deliveryKeys:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            type: string
+        instanceName:
+          type: string
+      additionalProperties: false
+    WhatsAppDeadLetterReplayResult:
+      type: object
+      required: [replayed, skipped]
+      properties:
+        replayed:
+          type: integer
+        skipped:
+          type: integer
     ProductMediaPreview:
       type: object
       required: [id, url, mediaType]

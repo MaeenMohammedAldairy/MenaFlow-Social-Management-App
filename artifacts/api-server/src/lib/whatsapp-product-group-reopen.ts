@@ -32,6 +32,7 @@ import {
 } from "@workspace/db";
 import { logger } from "./logger.ts";
 import { analyzedMessageIds } from "./whatsapp-extraction-coverage.ts";
+import { whatsappProductExtractionJobId } from "./whatsapp-product-bundle-settle.ts";
 
 /** Members per call, so one accepted decision cannot reopen a whole workspace. */
 export const GROUP_REOPEN_MEMBER_LIMIT = 50;
@@ -302,9 +303,7 @@ export async function reopenWhatsAppProductExtractionGroup(input: {
       ))
       .then((rows) => rows.filter((row) => !hasJob.has(row.id)));
     for (const message of withoutJob) {
-      const jobId = createHash("sha256")
-        .update(`whatsapp-product:${message.workspaceId}:${message.id}`)
-        .digest("hex");
+      const jobId = whatsappProductExtractionJobId(message.workspaceId, message.id);
       const inserted = await transaction
         .insert(whatsappProductExtractionJobs)
         .values({

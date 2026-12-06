@@ -446,6 +446,7 @@ router.get(
             groupId: menaWhatsAppGroupSelections.groupId,
             groupJid: menaWhatsAppGroupSelections.groupJid,
             productAutoExtract: menaWhatsAppGroupSelections.productAutoExtract,
+            linkAutomation: menaWhatsAppGroupSelections.linkAutomation,
           })
           .from(menaWhatsAppGroupSelections)
           .where(
@@ -627,8 +628,14 @@ router.get(
           );
         }
       }
+      const linkAutomationByGroupId = new Map<string, "auto" | "suggest" | "manual">();
+      for (const selection of selections) {
+        if (selection.groupId && selection.linkAutomation) {
+          linkAutomationByGroupId.set(selection.groupId, selection.linkAutomation);
+        }
+      }
       // For communities expanded to child announcement groups, inherit the
-      // parent selection's productAutoExtract preference cleanly.
+      // parent selection's productAutoExtract and linkAutomation preferences.
       for (const target of selectedGroups) {
         if (
           !productAutoExtractByGroupId.has(target.id) &&
@@ -638,6 +645,16 @@ router.get(
           productAutoExtractByGroupId.set(
             target.id,
             Boolean(productAutoExtractByGroupId.get(target.parentGroupId)),
+          );
+        }
+        if (
+          !linkAutomationByGroupId.has(target.id) &&
+          target.parentGroupId &&
+          linkAutomationByGroupId.has(target.parentGroupId)
+        ) {
+          linkAutomationByGroupId.set(
+            target.id,
+            linkAutomationByGroupId.get(target.parentGroupId)!,
           );
         }
       }
@@ -657,6 +674,7 @@ router.get(
           savedMessageCountByGroupJid,
           actionableMessageCountByGroupJid,
           productAutoExtractByGroupId,
+          linkAutomationByGroupId,
         }),
       });
     } catch (error) {

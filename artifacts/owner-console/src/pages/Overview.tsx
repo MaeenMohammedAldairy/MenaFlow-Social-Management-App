@@ -2,11 +2,17 @@ import { useApi } from "../lib/api";
 import {
   formatNumber,
   formatPlan,
-  formatStatus,
   formatSubscriptionStatus,
 } from "../lib/format";
 import type { OverviewResponse } from "../lib/types";
-import { Badge, BarList, Card, Empty, StateNote, Stat } from "../components/ui";
+import {
+  Badge,
+  BarList,
+  Card,
+  StateNote,
+  Stat,
+  StatusBadgeList,
+} from "../components/ui";
 
 export function Overview({ token }: { token: string }) {
   const { data, error, loading } = useApi<OverviewResponse>(
@@ -154,55 +160,17 @@ export function Overview({ token }: { token: string }) {
         <div className="grid gap-5 md:grid-cols-2">
           <div>
             <p className="mb-3 text-xs text-slate-400">واتساب</p>
-            {data.autoReplies.whatsapp24h.length === 0 ? (
-              <Empty>لا أحداث</Empty>
-            ) : (
-              <ul className="flex flex-wrap gap-2">
-                {data.autoReplies.whatsapp24h.map((row) => (
-                  <li key={row.status}>
-                    <Badge
-                      tone={
-                        row.status === "sent"
-                          ? "good"
-                          : row.status === "failed"
-                            ? "bad"
-                            : row.status === "skipped"
-                              ? "info"
-                              : "neutral"
-                      }
-                    >
-                      {formatStatus(row.status)}: {formatNumber(row.total)}
-                    </Badge>
-                  </li>
-                ))}
-              </ul>
-            )}
+            <StatusBadgeList
+              rows={data.autoReplies.whatsapp24h}
+              emptyLabel="لا أحداث"
+            />
           </div>
           <div>
             <p className="mb-3 text-xs text-slate-400">فيسبوك / إنستغرام</p>
-            {data.autoReplies.meta24h.length === 0 ? (
-              <Empty>لا مهام</Empty>
-            ) : (
-              <ul className="flex flex-wrap gap-2">
-                {data.autoReplies.meta24h.map((row) => (
-                  <li key={row.status}>
-                    <Badge
-                      tone={
-                        row.status === "sent"
-                          ? "good"
-                          : row.status === "failed"
-                            ? "bad"
-                            : row.status === "skipped"
-                              ? "info"
-                              : "neutral"
-                      }
-                    >
-                      {formatStatus(row.status)}: {formatNumber(row.total)}
-                    </Badge>
-                  </li>
-                ))}
-              </ul>
-            )}
+            <StatusBadgeList
+              rows={data.autoReplies.meta24h}
+              emptyLabel="لا مهام"
+            />
           </div>
         </div>
       </Card>

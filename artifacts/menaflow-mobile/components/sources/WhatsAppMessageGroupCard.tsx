@@ -23,14 +23,30 @@ import {
   describeMediaDownloadFailure,
   isExpiredWhatsAppMediaFailure,
 } from "@/lib/whatsapp-media-failure-copy";
+import type { WhatsAppLinkReviewItem } from "@workspace/api-client-react";
 import {
   canConvertWhatsAppMessageGroup,
-  describeAssociationReasonAr,
   isShortTextInquiry,
+  resolveWhatsAppMediaOwnerMessageId,
   translateLinkedPostStatusAr,
   whatsAppGroupConversionBlocker,
   type DisplayedWhatsAppMessageGroup,
 } from "@/lib/source-message-groups";
+import {
+  absoluteLinkReviewMediaUrl,
+  describeLinkRuleAr,
+  linkEvidenceChips,
+  undirectedMessagePairKey,
+} from "@/lib/whatsapp-link-review-copy";
+
+export type InlineSuggestionDecisionInput = {
+  sourceMessageId: string;
+  candidateMessageId: string;
+  decision: "accepted" | "dismissed" | "rejected";
+  checkedPhotoIds?: string[];
+  candidatePhotoIds?: string[];
+  hydratedItem?: WhatsAppLinkReviewItem | null;
+};
 
 export type LightboxMediaItem = {
   id: string;
@@ -53,15 +69,15 @@ type Props = {
   onAddToProductReview: (messageId: string) => void;
   onOpenLinkedProducts?: (messageId: string) => void;
   associationDecisionPending: string | null;
-  onAssociationDecision: (
-    sourceMessageId: string,
-    candidateMessageId: string,
-    decision: "accepted" | "rejected",
+  hydratedLinkReviewsByPair?: ReadonlyMap<string, WhatsAppLinkReviewItem>;
+  onDecideSuggestion?: (input: InlineSuggestionDecisionInput) => void;
+  onToggleBundleMember?: (
+    bundleId: string,
+    messageId: string,
+    included: boolean,
   ) => void;
+  bundleMemberPendingKey?: string | null;
   onUndoAssociation: (firstMessageId: string, secondMessageId: string) => void;
-  canLoadMorePreviews?: boolean;
-  loadingMorePreviews?: boolean;
-  onLoadMorePreviews?: () => void;
 };
 
 function describeAssociationEndpoint(
@@ -91,23 +107,23 @@ export function WhatsAppMessageGroupCard({
   onAddToProductReview,
   onOpenLinkedProducts,
   associationDecisionPending,
-  onAssociationDecision,
+  hydratedLinkReviewsByPair,
+  onDecideSuggestion,
+  onToggleBundleMember,
+  bundleMemberPendingKey,
   onUndoAssociation,
-  canLoadMorePreviews = false,
-  loadingMorePreviews = false,
-  onLoadMorePreviews,
 }: Props) {
   const colors = useColors();
   const [textExpanded, setTextExpanded] = useState(false);
   const [savedAssociationsExpanded, setSavedAssociationsExpanded] = useState(false);
-  const [suggestionsExpanded, setSuggestionsExpanded] = useState(false);
+  const [allSuggestionsExpanded, setAllSuggestionsExpanded] = useState(false);
+  const [editingBundlePhotos, setEditingBundlePhotos] = useState(false);
+  const [uncheckedPhotosByPair, setUncheckedPhotosByPair] = useState<
+    Record<string, Record<string, true>>
+  >({});
   const showSavedAssociationItems =
     group.acceptedContentAssociations.length <= 1 || savedAssociationsExpanded;
-  const visibleSuggestions = suggestionsExpanded
-    ? group.associationSuggestions
-    : group.associationSuggestions.slice(0, 2);
-  const hiddenSuggestionCount =
-    group.associationSuggestions.length - visibleSuggestions.length;
+  const pendingSuggestionCount = group.associationSuggestions.length;
   const [inquiryExpanded, setInquiryExpanded] = useState(false);
   const [brokenImageIds, setBrokenImageIds] = useState<Record<string, boolean>>(
     {},
@@ -203,6 +219,44 @@ export function WhatsAppMessageGroupCard({
       ),
     [group.media],
   );
+  const bundlePhotoMembers = useMemo(() => {
+    if (!group.contentBundleId) return [];
+    const byOwner = new Map<
+      string,
+      { messageId: string; mediaId: string; uri: string; isVideo: boolean }
+    >();
+    for (const entry of visualMedia) {
+      const ownerId = resolveWhatsAppMediaOwnerMessageId(entry);
+      if (byOwner.has(ownerId)) continue;
+      const rawUri = entry.item.thumbnailUrl || entry.item.url || "";
+      if (!rawUri) continue;
+      byOwner.set(ownerId, {
+        messageId: ownerId,
+        mediaId: entry.item.id,
+        uri: mediaUrlForApp(rawUri),
+        isVideo: entry.item.mediaType === "video",
+      });
+    }
+    return [...byOwner.values()];
+  }, [group.contentBundleId, visualMedia]);
+  const canEditBundlePhotos = Boolean(
+    group.contentBundleId &&
+      onToggleBundleMember &&
+      (bundlePhotoMembers.length >= 2 ||
+        (bundlePhotoMembers.length === 1 &&
+          bundlePhotoMembers[0].messageId !== sourceMessageId)),
+  );
+  const toggleInlineSuggestionPhoto = (pairKey: string, photoMessageId: string) => {
+    setUncheckedPhotosByPair((current) => {
+      const nextPair = { ...(current[pairKey] ?? {}) };
+      if (nextPair[photoMessageId]) {
+        delete nextPair[photoMessageId];
+      } else {
+        nextPair[photoMessageId] = true;
+      }
+      return { ...current, [pairKey]: nextPair };
+    });
+  };
 
   const compactInquiry = isShortTextInquiry(group);
   const timeLabel =
@@ -817,8 +871,8 @@ export function WhatsAppMessageGroupCard({
         </Text>
       ) : null}
 
-      {/* Layer 4A: Association Suggestion Sub-card */}
-      {group.associationSuggestions.length > 0 ? (
+      {/* Layer 4A: Inline Link Suggestions (single-screen review & photo split) */}
+      {!selectionMode && pendingSuggestionCount > 0 && onDecideSuggestion ? (
         <View
           style={[
             styles.associationCard,
@@ -828,338 +882,616 @@ export function WhatsAppMessageGroupCard({
             },
           ]}
         >
-          <View style={styles.associationHeader}>
-            <Icon name="link-2" size={15} color={colors.warning} />
-            <Text style={[styles.associationTitle, { color: colors.foreground }]}>
-              هل ترتبط هذه الرسالة برسالة مجاورة؟
-            </Text>
+          <View
+            style={[
+              styles.associationHeader,
+              { justifyContent: "space-between" },
+            ]}
+          >
+            <View style={styles.inlineHeaderTitleRow}>
+              <Icon name="link-2" size={14} color={colors.warning} />
+              <Text
+                style={[styles.associationTitle, { color: colors.foreground }]}
+                numberOfLines={1}
+              >
+                {pendingSuggestionCount === 1
+                  ? "اقتراح ربط"
+                  : pendingSuggestionCount === 2
+                    ? "اقتراحا ربط"
+                    : `${formatArabicNumber(pendingSuggestionCount)} اقتراحات ربط`}
+              </Text>
+            </View>
+            {pendingSuggestionCount > 1 ? (
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => setAllSuggestionsExpanded((curr) => !curr)}
+              >
+                <Text
+                  style={[styles.associationHandoffLink, { color: colors.primary }]}
+                >
+                  {allSuggestionsExpanded
+                    ? "عرض الأول فقط"
+                    : `عرض الكل (${formatArabicNumber(pendingSuggestionCount)})`}
+                </Text>
+              </Pressable>
+            ) : null}
           </View>
 
-          {visibleSuggestions.map((suggestion) => {
-            const actionKey = `${suggestion.sourceMessageId}:${suggestion.candidateMessageId}`;
-            const pending = associationDecisionPending === actionKey;
-            const previewMediaStatus = suggestion.previewMedia.reduce(
-              (counts, { item, message }) => {
-                if (item.downloadStatus === "pending") counts.pending += 1;
-                if (item.downloadStatus === "failed") {
-                  if (isExpiredWhatsAppMediaFailure({
-                    failureReason: item.failureReason ?? message.mediaDownloadError,
-                    messageTimestamp: message.messageTimestamp,
-                  })) {
-                    counts.expired += 1;
-                  } else {
-                    counts.failed += 1;
-                  }
-                }
-                return counts;
-              },
-              { pending: 0, expired: 0, failed: 0 },
+          {(allSuggestionsExpanded
+            ? group.associationSuggestions
+            : group.associationSuggestions.slice(0, 1)
+          ).map((suggestion, index) => {
+            const pairKey = undirectedMessagePairKey(
+              suggestion.sourceMessageId,
+              suggestion.candidateMessageId,
             );
-            const previewMediaStatusCopy = [
-              previewMediaStatus.expired > 0
-                ? `منتهية: ${formatArabicNumber(previewMediaStatus.expired)}`
-                : null,
-              previewMediaStatus.pending > 0
-                ? `قيد التنزيل: ${formatArabicNumber(previewMediaStatus.pending)}`
-                : null,
-              previewMediaStatus.failed > 0
-                ? `تعذّر تحميلها: ${formatArabicNumber(previewMediaStatus.failed)}`
-                : null,
-            ].filter(Boolean).join(" · ");
+            const hydrated = hydratedLinkReviewsByPair?.get(pairKey) ?? null;
+            const chips = hydrated
+              ? linkEvidenceChips({
+                  rule: hydrated.rule,
+                  reason: hydrated.reason,
+                  confidence: hydrated.confidence,
+                  evidence: hydrated.evidence,
+                })
+              : [describeLinkRuleAr(null, suggestion.reason)];
+            const hydratedCandidate = hydrated?.candidateMessage ?? null;
+            const previewText =
+              (hydrated
+                ? hydrated.sourceMessage.id === sourceMessageId
+                  ? hydratedCandidate?.text
+                  : hydrated.sourceMessage.text ?? hydratedCandidate?.text
+                : suggestion.previewText
+              )?.trim() ?? "";
+            const hydratedPhotos = hydratedCandidate?.media ?? [];
+            const distinctCandidatePhotoIds = hydrated
+              ? hydrated.candidateMessageIds.length > 0
+                ? hydrated.candidateMessageIds
+                : [...new Set(hydratedPhotos.map((m) => m.messageId))]
+              : [];
+            const uncheckedMap = uncheckedPhotosByPair[pairKey] ?? {};
+            const checkedPhotoIds = distinctCandidatePhotoIds.filter(
+              (id) => !uncheckedMap[id],
+            );
+            const hasMultiPhotoSelect = distinctCandidatePhotoIds.length >= 2;
+            const fallbackPreviewMedia =
+              hydratedPhotos.length === 0
+                ? suggestion.previewMedia.filter(
+                    ({ item }) =>
+                      item.downloadStatus === "stored" &&
+                      Boolean(item.thumbnailUrl || item.url),
+                  )
+                : [];
+            const pendingThis =
+              associationDecisionPending === `decide:${pairKey}` ||
+              associationDecisionPending ===
+                `decide:${suggestion.sourceMessageId}:${suggestion.candidateMessageId}`;
+            const disableActions = Boolean(associationDecisionPending);
+            const canAccept =
+              !hasMultiPhotoSelect || checkedPhotoIds.length > 0;
 
             return (
               <View
-                key={`${suggestion.sourceMessageId}:${suggestion.candidateGroupKey}`}
-                style={styles.suggestionItem}
+                key={`${pairKey}:${index}`}
+                style={[
+                  styles.inlineSuggestionBody,
+                  index > 0
+                    ? {
+                        borderTopWidth: StyleSheet.hairlineWidth,
+                        borderTopColor: colors.border,
+                        paddingTop: 10,
+                      }
+                    : null,
+                ]}
               >
-                <Text
-                  style={[
-                    styles.associationDesc,
-                    { color: colors.mutedForeground },
-                  ]}
-                >
-                  {describeAssociationReasonAr(suggestion.reason)}
-                </Text>
-
-                <Text
-                  style={[
-                    styles.associationDesc,
-                    { color: colors.foreground, fontWeight: "700" },
-                  ]}
-                >
-                  {suggestion.previewSide === "source"
-                    ? "الرسالة الأخرى المرشحة:"
-                    : "الرسالة المرشحة:"}
-                </Text>
-                {suggestion.previewMedia.length > 0 ? (
-                  <View style={styles.candidateStrip}>
-                    {suggestion.previewMedia.slice(0, 4).map(({ item }) =>
-                      item.downloadStatus === "stored" &&
-                      item.mediaType === "image" &&
-                      item.url ? (
-                        <Pressable
-                          key={item.id}
-                          accessibilityRole="button"
-                          accessibilityLabel="معاينة الصورة المقترحة"
-                          onPress={() => item.url && onPreview(item.url)}
-                        >
-                          <Image
-                            source={{
-                              uri: mediaUrlForApp(
-                                item.thumbnailUrl || item.url,
-                              ),
-                            }}
-                            style={styles.candidateThumb}
-                            contentFit="cover"
-                            cachePolicy="memory-disk"
-                            transition={140}
-                          />
-                        </Pressable>
-                      ) : (
-                        <View
-                          key={item.id}
-                          style={[
-                            styles.candidateThumbPlaceholder,
-                            { backgroundColor: colors.card },
-                          ]}
-                        >
-                          <Icon
-                            name={
-                              item.mediaType === "video"
-                                ? "play"
-                                : "file-text"
-                            }
-                            size={16}
-                            color={colors.primary}
-                          />
-                        </View>
-                      ),
-                    )}
-                    {suggestion.previewMedia.length > 4 ? (
-                      <View
-                        style={[
-                          styles.candidateThumbPlaceholder,
-                          { backgroundColor: colors.card },
-                        ]}
-                      >
-                        <Text
-                          style={[
-                            styles.associationDesc,
-                            { color: colors.primary, fontWeight: "700" },
-                          ]}
-                        >
-                          +{formatArabicNumber(suggestion.previewMedia.length - 4)}
-                        </Text>
-                      </View>
-                    ) : null}
-                  </View>
-                ) : suggestion.previewText ? (
-                  <Text
-                    numberOfLines={2}
-                    style={[
-                      styles.candidateQuote,
-                      {
-                        backgroundColor: colors.card,
-                        color: colors.foreground,
-                      },
-                    ]}
-                  >
-                    «{suggestion.previewText}»
-                  </Text>
-                ) : (
-                  <Text
-                    style={[
-                      styles.associationDesc,
-                      { color: colors.mutedForeground },
-                    ]}
-                  >
-                    محتوى الرسالة الأخرى غير ظاهر في هذه الصفحة.
-                  </Text>
-                )}
-                {previewMediaStatusCopy ? (
-                  <Text
-                    style={[
-                      styles.associationDesc,
-                      { color: colors.mutedForeground },
-                    ]}
-                  >
-                    حالة وسائط المعاينة: {previewMediaStatusCopy}
-                  </Text>
-                ) : null}
-                {suggestion.previewSide === "candidate" &&
-                suggestion.previewMedia.length === 0 &&
-                suggestion.candidateMediaCount > 0 ? (
-                  <View style={{ gap: 6 }}>
-                    <Text
+                <View style={styles.inlineEvidenceRow}>
+                  {chips.map((chip) => (
+                    <View
+                      key={chip}
                       style={[
-                        styles.associationDesc,
-                        { color: colors.mutedForeground },
+                        styles.inlineEvidenceChip,
+                        {
+                          backgroundColor: colors.card,
+                          borderColor: colors.border,
+                        },
                       ]}
                     >
-                      يتوفر {formatArabicNumber(suggestion.candidateMediaCount)} وسيط مخزّن، لكن معاينته خارج الصفحة الحالية.
-                    </Text>
-                    {canLoadMorePreviews && onLoadMorePreviews ? (
-                      <Pressable
-                        accessibilityRole="button"
-                        disabled={loadingMorePreviews}
-                        onPress={onLoadMorePreviews}
-                        style={({ pressed }) => [
-                          styles.assocSecondaryBtn,
+                      <Text
+                        style={[
+                          styles.inlineEvidenceChipText,
+                          { color: colors.foreground },
+                        ]}
+                      >
+                        {chip}
+                      </Text>
+                    </View>
+                  ))}
+                </View>
+
+                {previewText ? (
+                  <Text
+                    style={[
+                      styles.inlineSuggestionQuote,
+                      { color: colors.foreground },
+                    ]}
+                    numberOfLines={2}
+                  >
+                    «{previewText}»
+                  </Text>
+                ) : suggestion.candidateMediaCount > 0 &&
+                  hydratedPhotos.length === 0 &&
+                  fallbackPreviewMedia.length === 0 ? (
+                  <Text
+                    style={[
+                      styles.associationSubtitle,
+                      { color: colors.mutedForeground },
+                    ]}
+                  >
+                    {suggestion.candidateMediaCount === 1
+                      ? "صورة واحدة مقترحة للربط"
+                      : `${formatArabicNumber(suggestion.candidateMediaCount)} صور مقترحة للربط`}
+                  </Text>
+                ) : null}
+
+                {hydratedPhotos.length > 0 ? (
+                  <View style={styles.inlinePhotoStrip}>
+                    {hydratedPhotos.slice(0, 6).map((photo) => {
+                      const isChecked = !uncheckedMap[photo.messageId];
+                      const uri = absoluteLinkReviewMediaUrl(photo.url);
+                      return (
+                        <Pressable
+                          key={`${photo.messageId}:${photo.id}`}
+                          accessibilityRole={
+                            hasMultiPhotoSelect ? "checkbox" : "button"
+                          }
+                          accessibilityState={
+                            hasMultiPhotoSelect
+                              ? { checked: isChecked }
+                              : undefined
+                          }
+                          onPress={() => {
+                            if (hasMultiPhotoSelect) {
+                              toggleInlineSuggestionPhoto(
+                                pairKey,
+                                photo.messageId,
+                              );
+                            } else {
+                              onPreview(absoluteLinkReviewMediaUrl(photo.url));
+                            }
+                          }}
+                          style={[
+                            styles.inlineThumbWrap,
+                            {
+                              borderColor:
+                                hasMultiPhotoSelect && isChecked
+                                  ? colors.primary
+                                  : colors.border,
+                              opacity:
+                                hasMultiPhotoSelect && !isChecked ? 0.42 : 1,
+                            },
+                          ]}
+                        >
+                          <Image
+                            source={{ uri }}
+                            style={styles.inlineThumbImg}
+                            contentFit="cover"
+                            cachePolicy="memory-disk"
+                          />
+                          {hasMultiPhotoSelect ? (
+                            <View
+                              style={[
+                                styles.inlineThumbCheck,
+                                {
+                                  backgroundColor: isChecked
+                                    ? colors.primary
+                                    : colors.card,
+                                  borderColor: isChecked
+                                    ? colors.primary
+                                    : colors.border,
+                                },
+                              ]}
+                            >
+                              {isChecked ? (
+                                <Icon
+                                  name="check"
+                                  size={10}
+                                  color={colors.primaryForeground}
+                                />
+                              ) : null}
+                            </View>
+                          ) : null}
+                        </Pressable>
+                      );
+                    })}
+                    {hydratedPhotos.length > 6 ? (
+                      <View
+                        style={[
+                          styles.inlineThumbMore,
                           {
-                            alignSelf: "flex-end",
+                            backgroundColor: colors.card,
                             borderColor: colors.border,
-                            opacity: loadingMorePreviews ? 0.55 : pressed ? 0.85 : 1,
                           },
                         ]}
                       >
                         <Text
                           style={[
-                            styles.assocSecondaryLabel,
-                            { color: colors.primary },
+                            styles.inlineThumbMoreText,
+                            { color: colors.foreground },
                           ]}
                         >
-                          {loadingMorePreviews
-                            ? "جارٍ تحميل المعاينة…"
-                            : "تحميل الصفحة التالية لعرض المعاينة"}
+                          +{formatArabicNumber(hydratedPhotos.length - 6)}
                         </Text>
-                      </Pressable>
+                      </View>
                     ) : null}
+                  </View>
+                ) : fallbackPreviewMedia.length > 0 ? (
+                  <View style={styles.inlinePhotoStrip}>
+                    {fallbackPreviewMedia.slice(0, 4).map(({ item }) => {
+                      const uri = mediaUrlForApp(
+                        item.thumbnailUrl || item.url || "",
+                      );
+                      return (
+                        <Pressable
+                          key={item.id}
+                          accessibilityRole="button"
+                          onPress={() =>
+                            item.url ? onPreview(mediaUrlForApp(item.url)) : undefined
+                          }
+                          style={[
+                            styles.inlineThumbWrap,
+                            { borderColor: colors.border },
+                          ]}
+                        >
+                          <Image
+                            source={{ uri }}
+                            style={styles.inlineThumbImg}
+                            contentFit="cover"
+                            cachePolicy="memory-disk"
+                          />
+                        </Pressable>
+                      );
+                    })}
                   </View>
                 ) : null}
 
-                <View style={styles.associationActions}>
+                <View style={styles.inlineActionsRow}>
                   <Pressable
                     accessibilityRole="button"
-                    disabled={Boolean(associationDecisionPending)}
+                    accessibilityLabel="قبول اقتراح الربط"
+                    disabled={disableActions || !canAccept}
                     onPress={() =>
-                      onAssociationDecision(
-                        suggestion.sourceMessageId,
-                        suggestion.candidateMessageId,
-                        "accepted",
-                      )
+                      onDecideSuggestion({
+                        sourceMessageId: hydrated
+                          ? hydrated.sourceMessage.id
+                          : suggestion.sourceMessageId,
+                        candidateMessageId:
+                          hydratedCandidate?.id ??
+                          suggestion.candidateMessageId,
+                        decision: "accepted",
+                        checkedPhotoIds: hasMultiPhotoSelect
+                          ? checkedPhotoIds
+                          : undefined,
+                        candidatePhotoIds: hasMultiPhotoSelect
+                          ? distinctCandidatePhotoIds
+                          : undefined,
+                        hydratedItem: hydrated,
+                      })
                     }
                     style={({ pressed }) => [
-                      styles.assocPrimaryBtn,
+                      styles.inlineAcceptBtn,
                       {
                         backgroundColor: colors.primary,
-                        opacity: associationDecisionPending
-                          ? 0.55
-                          : pressed
-                            ? 0.85
-                            : 1,
+                        opacity:
+                          disableActions || !canAccept
+                            ? 0.5
+                            : pressed
+                              ? 0.84
+                              : 1,
                       },
                     ]}
                   >
-                    {pending ? (
+                    {pendingThis ? (
                       <ActivityIndicator
                         size="small"
                         color={colors.primaryForeground}
                       />
                     ) : (
-                      <Text
-                        style={[
-                          styles.assocPrimaryLabel,
-                          { color: colors.primaryForeground },
-                        ]}
-                      >
-                        نعم، اربطهما
-                      </Text>
+                      <>
+                        <Icon
+                          name="check"
+                          size={14}
+                          color={colors.primaryForeground}
+                        />
+                        <Text
+                          style={[
+                            styles.inlineAcceptLabel,
+                            { color: colors.primaryForeground },
+                          ]}
+                        >
+                          {hasMultiPhotoSelect &&
+                          checkedPhotoIds.length <
+                            distinctCandidatePhotoIds.length
+                            ? `ربط (${formatArabicNumber(checkedPhotoIds.length)}/${formatArabicNumber(distinctCandidatePhotoIds.length)})`
+                            : "ربط"}
+                        </Text>
+                      </>
                     )}
                   </Pressable>
                   <Pressable
                     accessibilityRole="button"
-                    disabled={Boolean(associationDecisionPending)}
+                    accessibilityLabel="إخفاء اقتراح الربط"
+                    disabled={disableActions}
                     onPress={() =>
-                      onAssociationDecision(
-                        suggestion.sourceMessageId,
-                        suggestion.candidateMessageId,
-                        "rejected",
-                      )
+                      onDecideSuggestion({
+                        sourceMessageId: hydrated
+                          ? hydrated.sourceMessage.id
+                          : suggestion.sourceMessageId,
+                        candidateMessageId:
+                          hydratedCandidate?.id ??
+                          suggestion.candidateMessageId,
+                        decision: "dismissed",
+                        hydratedItem: hydrated,
+                      })
                     }
                     style={({ pressed }) => [
-                      styles.assocSecondaryBtn,
+                      styles.inlineSecondaryBtn,
                       {
                         backgroundColor: colors.card,
-                        borderColor: colors.controlBorder,
-                        opacity: associationDecisionPending
-                          ? 0.55
-                          : pressed
-                            ? 0.85
-                            : 1,
+                        borderColor: colors.border,
+                        opacity: disableActions ? 0.5 : pressed ? 0.8 : 1,
                       },
                     ]}
                   >
                     <Text
                       style={[
-                        styles.assocSecondaryLabel,
+                        styles.inlineSecondaryLabel,
                         { color: colors.foreground },
                       ]}
                     >
-                      لا، منفصلتان
+                      إخفاء
                     </Text>
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="استبعاد اقتراح الربط نهائياً"
+                    disabled={disableActions}
+                    onPress={() =>
+                      onDecideSuggestion({
+                        sourceMessageId: hydrated
+                          ? hydrated.sourceMessage.id
+                          : suggestion.sourceMessageId,
+                        candidateMessageId:
+                          hydratedCandidate?.id ??
+                          suggestion.candidateMessageId,
+                        decision: "rejected",
+                        hydratedItem: hydrated,
+                      })
+                    }
+                    style={({ pressed }) => [
+                      styles.inlineRejectBtn,
+                      {
+                        backgroundColor: colors.card,
+                        borderColor: colors.border,
+                        opacity: disableActions ? 0.5 : pressed ? 0.8 : 1,
+                      },
+                    ]}
+                  >
+                    <Icon name="x" size={14} color={colors.destructive} />
                   </Pressable>
                 </View>
               </View>
             );
           })}
-          {group.associationSuggestions.length > 2 ? (
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => setSuggestionsExpanded((current) => !current)}
-              style={({ pressed }) => [
-                styles.assocSecondaryBtn,
-                {
-                  alignSelf: "flex-end",
-                  borderColor: colors.border,
-                  opacity: pressed ? 0.85 : 1,
-                },
-              ]}
-            >
-              <Text
-                style={[
-                  styles.assocSecondaryLabel,
-                  { color: colors.primary },
-                ]}
-              >
-                {suggestionsExpanded
-                  ? "إخفاء الاقتراحات الإضافية"
-                  : `عرض ${formatArabicNumber(hiddenSuggestionCount)} اقتراحات ربط إضافية`}
-              </Text>
-            </Pressable>
-          ) : null}
         </View>
       ) : null}
 
-      {!selectionMode && group.acceptedContentAssociations.length > 0 ? (
+      {/* Re-include button for a photo explicitly detached from a bundle */}
+      {!selectionMode &&
+      !group.contentBundleId &&
+      group.detachedFromBundleId &&
+      sourceMessageId &&
+      onToggleBundleMember ? (
+        <View
+          style={[
+            styles.detachedStrip,
+            { backgroundColor: colors.secondary, borderColor: colors.border },
+          ]}
+        >
+          <View style={styles.inlineHeaderTitleRow}>
+            <Icon name="image" size={14} color={colors.mutedForeground} />
+            <Text
+              style={[
+                styles.associationSubtitle,
+                { color: colors.mutedForeground, flex: 1 },
+              ]}
+              numberOfLines={1}
+            >
+              مفصولة من حزمة محفوظة
+            </Text>
+          </View>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="إعادة تضمين الصورة في الحزمة"
+            disabled={Boolean(bundleMemberPendingKey)}
+            onPress={() => {
+              const targetBundleId = group.detachedFromBundleId;
+              if (targetBundleId) {
+                onToggleBundleMember(targetBundleId, sourceMessageId, true);
+              }
+            }}
+            style={({ pressed }) => [
+              styles.reincludeBtn,
+              {
+                backgroundColor: colors.card,
+                borderColor: colors.primary,
+                opacity: bundleMemberPendingKey ? 0.55 : pressed ? 0.8 : 1,
+              },
+            ]}
+          >
+            {bundleMemberPendingKey ===
+            `${group.detachedFromBundleId}:${sourceMessageId}` ? (
+              <ActivityIndicator size="small" color={colors.primary} />
+            ) : (
+              <>
+                <Icon name="plus" size={13} color={colors.primary} />
+                <Text
+                  style={[styles.reincludeLabel, { color: colors.primary }]}
+                >
+                  إعادة تضمين
+                </Text>
+              </>
+            )}
+          </Pressable>
+        </View>
+      ) : null}
+
+      {!selectionMode &&
+      (group.acceptedContentAssociations.length > 0 || canEditBundlePhotos) ? (
         <View
           style={[
             styles.savedAssociationsCard,
             { backgroundColor: colors.secondary, borderColor: colors.border },
           ]}
         >
-          <Pressable
-            accessibilityRole="button"
-            disabled={group.acceptedContentAssociations.length <= 1}
-            onPress={() =>
-              setSavedAssociationsExpanded((current) => !current)
-            }
+          <View
             style={[
               styles.associationHeader,
               { justifyContent: "space-between" },
             ]}
           >
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+            <Pressable
+              accessibilityRole="button"
+              disabled={group.acceptedContentAssociations.length <= 1}
+              onPress={() =>
+                setSavedAssociationsExpanded((current) => !current)
+              }
+              style={styles.inlineHeaderTitleRow}
+            >
               <Icon name="link-2" size={15} color={colors.primary} />
               <Text style={[styles.associationTitle, { color: colors.foreground }]}>
-                روابط محفوظة في هذه المجموعة ({formatArabicNumber(group.acceptedContentAssociations.length)})
+                {group.acceptedContentAssociations.length > 0
+                  ? `روابط محفوظة (${formatArabicNumber(group.acceptedContentAssociations.length)})`
+                  : "صور الحزمة المرتبطة"}
               </Text>
+            </Pressable>
+            <View style={styles.savedHeaderControls}>
+              {canEditBundlePhotos ? (
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => setEditingBundlePhotos((curr) => !curr)}
+                  style={[
+                    styles.editPhotosChip,
+                    {
+                      backgroundColor: editingBundlePhotos
+                        ? colors.primary
+                        : colors.card,
+                      borderColor: editingBundlePhotos
+                        ? colors.primary
+                        : colors.border,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.editPhotosChipText,
+                      {
+                        color: editingBundlePhotos
+                          ? colors.primaryForeground
+                          : colors.foreground,
+                      },
+                    ]}
+                  >
+                    {editingBundlePhotos ? "تم" : "تعديل الصور"}
+                  </Text>
+                </Pressable>
+              ) : null}
+              {group.acceptedContentAssociations.length > 1 ? (
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() =>
+                    setSavedAssociationsExpanded((current) => !current)
+                  }
+                >
+                  <Text style={[styles.associationHandoffLink, { color: colors.primary }]}>
+                    {showSavedAssociationItems ? "إخفاء" : "عرض"}
+                  </Text>
+                </Pressable>
+              ) : null}
             </View>
-            {group.acceptedContentAssociations.length > 1 ? (
-              <Text style={[styles.assocSecondaryLabel, { color: colors.primary }]}>
-                {showSavedAssociationItems ? "إخفاء" : "عرض"}
+          </View>
+          {editingBundlePhotos && group.contentBundleId && onToggleBundleMember ? (
+            <View
+              style={[
+                styles.bundlePhotosEditor,
+                { borderTopColor: colors.border },
+              ]}
+            >
+              <Text
+                style={[
+                  styles.associationSubtitle,
+                  { color: colors.mutedForeground },
+                ]}
+              >
+                اضغط لفصل أي صورة لا تخص هذا المنتج إلى بطاقة مستقلة:
               </Text>
-            ) : null}
-          </Pressable>
+              <View style={styles.inlinePhotoStrip}>
+                {bundlePhotoMembers.map((member) => {
+                  const key = `${group.contentBundleId}:${member.messageId}`;
+                  const busy = bundleMemberPendingKey === key;
+                  return (
+                    <Pressable
+                      key={member.messageId}
+                      accessibilityRole="button"
+                      accessibilityLabel="فصل هذه الصورة من الحزمة"
+                      disabled={Boolean(bundleMemberPendingKey)}
+                      onPress={() => {
+                        const activeBundleId = group.contentBundleId;
+                        if (activeBundleId) {
+                          onToggleBundleMember(
+                            activeBundleId,
+                            member.messageId,
+                            false,
+                          );
+                        }
+                      }}
+                      style={[
+                        styles.inlineThumbWrap,
+                        {
+                          borderColor: colors.border,
+                          opacity: busy ? 0.5 : 1,
+                        },
+                      ]}
+                    >
+                      <Image
+                        source={{ uri: member.uri }}
+                        style={styles.inlineThumbImg}
+                        contentFit="cover"
+                        cachePolicy="memory-disk"
+                      />
+                      <View
+                        style={[
+                          styles.detachPhotoBadge,
+                          { backgroundColor: colors.destructive },
+                        ]}
+                      >
+                        {busy ? (
+                          <ActivityIndicator
+                            size="small"
+                            color={colors.destructiveForeground}
+                          />
+                        ) : (
+                          <Icon
+                            name="minus"
+                            size={11}
+                            color={colors.destructiveForeground}
+                          />
+                        )}
+                      </View>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+          ) : null}
           {showSavedAssociationItems ? group.acceptedContentAssociations.map((association) => {
             const actionKey = `undo:${association.firstMessageId}:${association.secondMessageId}`;
             const pending = associationDecisionPending === actionKey;
@@ -1704,68 +2036,184 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     fontWeight: "800",
     textAlign: "right",
+    flexShrink: 1,
+  },
+  inlineHeaderTitleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
     flex: 1,
+    minWidth: 0,
   },
-  suggestionItem: {
+  inlineSuggestionBody: {
     gap: 8,
+    marginTop: 6,
   },
-  associationDesc: {
-    fontSize: 12,
+  inlineEvidenceRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 5,
+  },
+  inlineEvidenceChip: {
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: 999,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+  },
+  inlineEvidenceChipText: {
+    fontSize: 10.5,
+    fontWeight: "700",
+  },
+  inlineSuggestionQuote: {
+    fontSize: 12.5,
     lineHeight: 18,
     textAlign: "right",
   },
-  candidateStrip: {
+  inlinePhotoStrip: {
     flexDirection: "row",
     flexWrap: "wrap",
     gap: 6,
   },
-  candidateThumb: {
-    width: 60,
-    height: 60,
+  inlineThumbWrap: {
+    width: 54,
+    height: 54,
     borderRadius: 9,
+    borderWidth: 1.5,
+    overflow: "hidden",
+    position: "relative",
   },
-  candidateThumbPlaceholder: {
-    width: 60,
-    height: 60,
-    borderRadius: 9,
-    alignItems: "center",
-    justifyContent: "center",
+  inlineThumbImg: {
+    width: "100%",
+    height: "100%",
   },
-  candidateQuote: {
-    fontSize: 12,
-    lineHeight: 18,
-    borderRadius: 9,
-    padding: 8,
-    textAlign: "right",
-  },
-  associationActions: {
-    flexDirection: "row",
-    gap: 8,
-  },
-  assocPrimaryBtn: {
-    flex: 1,
-    minHeight: 40,
-    borderRadius: 10,
-    alignItems: "center",
-    justifyContent: "center",
-    paddingHorizontal: 10,
-  },
-  assocPrimaryLabel: {
-    fontSize: 12.5,
-    fontWeight: "800",
-  },
-  assocSecondaryBtn: {
-    flex: 1,
-    minHeight: 40,
-    borderRadius: 10,
+  inlineThumbCheck: {
+    position: "absolute",
+    top: 3,
+    right: 3,
+    width: 17,
+    height: 17,
+    borderRadius: 999,
     borderWidth: 1,
     alignItems: "center",
     justifyContent: "center",
+  },
+  inlineThumbMore: {
+    width: 44,
+    height: 54,
+    borderRadius: 9,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  inlineThumbMoreText: {
+    fontSize: 11.5,
+    fontWeight: "800",
+  },
+  inlineActionsRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+  },
+  inlineAcceptBtn: {
+    flex: 1,
+    minHeight: 36,
+    borderRadius: 9,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 5,
     paddingHorizontal: 10,
   },
-  assocSecondaryLabel: {
+  inlineAcceptLabel: {
     fontSize: 12.5,
+    fontWeight: "800",
+  },
+  inlineSecondaryBtn: {
+    minHeight: 36,
+    borderRadius: 9,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 12,
+  },
+  inlineSecondaryLabel: {
+    fontSize: 12,
     fontWeight: "700",
+  },
+  inlineRejectBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 9,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  detachedStrip: {
+    borderWidth: 1,
+    borderRadius: 11,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+  },
+  reincludeBtn: {
+    minHeight: 32,
+    borderRadius: 8,
+    borderWidth: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 4,
+    paddingHorizontal: 10,
+  },
+  reincludeLabel: {
+    fontSize: 11.5,
+    fontWeight: "800",
+  },
+  savedHeaderControls: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    flexShrink: 0,
+  },
+  editPhotosChip: {
+    minHeight: 26,
+    borderRadius: 999,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 9,
+  },
+  editPhotosChipText: {
+    fontSize: 11,
+    fontWeight: "700",
+  },
+  bundlePhotosEditor: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    marginTop: 8,
+    paddingTop: 8,
+    gap: 7,
+  },
+  detachPhotoBadge: {
+    position: "absolute",
+    top: 3,
+    left: 3,
+    width: 19,
+    height: 19,
+    borderRadius: 999,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  associationSubtitle: {
+    fontSize: 11.5,
+    lineHeight: 16,
+    textAlign: "right",
+  },
+  associationHandoffLink: {
+    fontSize: 12,
+    fontWeight: "800",
   },
   hintText: {
     fontSize: 12,

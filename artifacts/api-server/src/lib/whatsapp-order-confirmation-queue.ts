@@ -16,7 +16,12 @@ import {
   runOrderConfirmationQueue,
   type OrderConfirmationQueue,
 } from "./order-confirmation-queue";
-import { WHATSAPP_CONFIRMATION_LEASE_MS } from "./order-confirmation-policy";
+import {
+  confirmationAttemptsExhausted,
+  isTransientWhatsAppSendError,
+  orderConfirmationRetryDelayMs,
+  WHATSAPP_CONFIRMATION_LEASE_MS,
+} from "./order-confirmation-policy";
 import {
   isWhatsAppCustomerOptedOut,
   withWhatsAppAutomationConsent,
@@ -42,10 +47,12 @@ const whatsappOrderConfirmationQueue: OrderConfirmationQueue = {
     nextRunAt: menaOrders.whatsappConfirmationNextRunAt,
   },
   patches: {
-    sweep: (to, error) => ({
+    sweep: (to, error, now) => ({
       whatsappConfirmationStatus: to,
       whatsappConfirmationError: error,
       whatsappConfirmationLeaseExpiresAt: null,
+      ...(to === "queued" ? { whatsappConfirmationNextRunAt: now } : {}),
+      updatedAt: now,
     }),
     exhausted: (now) => ({
       whatsappConfirmationStatus: "manual_followup",
@@ -62,10 +69,21 @@ const whatsappOrderConfirmationQueue: OrderConfirmationQueue = {
   },
   leaseMs: WHATSAPP_CONFIRMATION_LEASE_MS,
   orderBy: asc(menaOrders.whatsappConfirmationNextRunAt),
-  // A worker that died while sending: the Evolution API may have delivered, so
-  // the row is ended as unknown rather than retried (a retry could confirm twice).
+  // A worker that died while sending: retry up to the attempt ceiling (the
+  // outbound DM insert is idempotent on `order-confirmation-<orderId>`), then
+  // end as unknown only once attempts are exhausted.
   staleSweeps: [
-    { from: "sending", to: "unknown", error: "ORDER_CONFIRMATION_RESULT_UNKNOWN" },
+    {
+      from: "sending",
+      to: "unknown",
+      error: "ORDER_CONFIRMATION_RESULT_UNKNOWN",
+      exhaustedOnly: true,
+    },
+    {
+      from: "sending",
+      to: "queued",
+      error: "WHATSAPP_CONFIRMATION_SEND_LEASE_EXPIRED",
+    },
   ],
   process: processWhatsAppOrderConfirmation,
 };
@@ -74,9 +92,10 @@ async function markConfirmation(
   orderId: string,
   workspaceId: string,
   input: {
-    status: "sent" | "failed" | "unknown" | "manual_followup";
+    status: "queued" | "sent" | "failed" | "unknown" | "manual_followup";
     error?: string | null;
     sentAt?: Date | null;
+    nextRunAt?: Date;
   },
 ): Promise<void> {
   await db
@@ -86,6 +105,7 @@ async function markConfirmation(
       whatsappConfirmationError: input.error ?? null,
       whatsappConfirmationSentAt: input.sentAt ?? null,
       whatsappConfirmationLeaseExpiresAt: null,
+      ...(input.nextRunAt ? { whatsappConfirmationNextRunAt: input.nextRunAt } : {}),
       updatedAt: new Date(),
     })
     .where(
@@ -281,6 +301,20 @@ async function processWhatsAppOrderConfirmation(
         sentAt,
       });
       } catch (error) {
+        if (
+          sendStarted &&
+          !confirmationAttemptsExhausted(order.whatsappConfirmationAttempts) &&
+          isTransientWhatsAppSendError(error)
+        ) {
+          await markConfirmation(order.id, order.workspaceId, {
+            status: "queued",
+            error: "WHATSAPP_CONFIRMATION_TRANSIENT_RETRY",
+            nextRunAt: new Date(
+              Date.now() + orderConfirmationRetryDelayMs(order.whatsappConfirmationAttempts),
+            ),
+          });
+          return;
+        }
         await markConfirmation(order.id, order.workspaceId, {
           status: sendStarted ? "unknown" : "manual_followup",
           error: sendStarted

@@ -27,6 +27,14 @@ import {
   whatsappDirectMessageExpiry,
 } from "./whatsapp-direct-messages";
 import type { OrderIntakeField } from "./meta-order-messages.ts";
+import {
+  availableProductQuantity,
+  loadOrderProductCandidates,
+} from "./order-product-lookup.ts";
+import {
+  planOrderCreationRecovery,
+  shouldMatchProductInMessage,
+} from "./order-intake-policy.ts";
 
 const staleIntakeMs = 14 * 24 * 60 * 60 * 1000;
 type WhatsAppOrderIntakeField = Exclude<OrderIntakeField, "delivery_time">;
@@ -99,6 +107,7 @@ export async function processWhatsAppOrderIntake(input: {
       updatedAt: menaWhatsAppOrderIntakes.updatedAt,
       lastProviderMessageId: menaWhatsAppOrderIntakes.lastProviderMessageId,
       draftOrderId: menaWhatsAppOrderIntakes.draftOrderId,
+      productId: menaWhatsAppOrderIntakes.productId,
     })
     .from(menaWhatsAppOrderIntakes)
     .where(
@@ -180,25 +189,11 @@ export async function processWhatsAppOrderIntake(input: {
     return { kind: "ignored" };
   }
 
-  const productsList = await db
-    .select({
-      id: products.id,
-      sku: products.sku,
-      name: products.name,
-      aliases: products.aliases,
-      description: products.description,
-      mediaUrls: products.mediaUrls,
-    })
-    .from(products)
-    .where(
-      and(
-        eq(products.workspaceId, input.workspaceId),
-        eq(products.status, "active"),
-        isNotNull(products.verifiedAt),
-      ),
-    )
-    .orderBy(desc(products.updatedAt))
-    .limit(200);
+  const productsList = await loadOrderProductCandidates({
+    workspaceId: input.workspaceId,
+    text: currentText,
+    productIds: active?.productId ? [active.productId] : [],
+  });
 
   const collected = await db.transaction(async (transaction) => {
     let [intake] = await transaction
@@ -273,13 +268,30 @@ export async function processWhatsAppOrderIntake(input: {
     const baseDetails = isNewOrder
       ? { customerName: null, customerPhone: null, deliveryAddress: null }
       : customerDetailsFromCiphertext(intake.encryptedCustomerData);
+    const effectiveAwaiting = isNewOrder ? null : intake.awaitingField;
     const parsed = parseWhatsAppOrderDetails({
       text: currentText,
-      awaitingField: isNewOrder ? null : intake.awaitingField,
+      awaitingField: effectiveAwaiting,
       existing: baseDetails,
       products: productsList,
+      allowProductMatch: shouldMatchProductInMessage({
+        awaitingField: effectiveAwaiting,
+        isNewOrder,
+        text: currentText,
+        startsNewOrder,
+      }),
     });
     const productId = parsed.productId ?? (isNewOrder ? null : intake.productId);
+    if (productId && !productsList.some((candidate) => candidate.id === productId)) {
+      productsList.push(
+        ...(await loadOrderProductCandidates({
+          workspaceId: input.workspaceId,
+          text: "",
+          productIds: [productId],
+          client: transaction,
+        })),
+      );
+    }
     const quantity =
       parsed.quantity ?? (isNewOrder ? null : intake.quantity);
     const details = {
@@ -315,11 +327,12 @@ export async function processWhatsAppOrderIntake(input: {
       .where(eq(menaWhatsAppOrderIntakes.id, intake.id));
 
     if (awaitingField) {
-      const productName = productsList.find(({ id }) => id === productId)?.name ?? null;
+      const matched = productsList.find(({ id }) => id === productId);
       return {
         kind: "reply" as const,
         text: buildMetaOrderDataPrompt({
-          productName,
+          productName: matched?.name ?? null,
+          productSku: matched?.sku ?? null,
           missingFields: remainingFields,
           includeDeliveryPreference: false,
         }),
@@ -364,18 +377,22 @@ export async function processWhatsAppOrderIntake(input: {
     input.workspaceId,
   );
   if ("error" in created) {
+    const recovery = planOrderCreationRecovery(created.error, {
+      availableQuantity: availableProductQuantity(collected.product),
+    });
     await db
       .update(menaWhatsAppOrderIntakes)
       .set({
         status: "collecting",
-        awaitingField: "product",
-        productId: null,
+        awaitingField: recovery.awaitingField,
+        ...(recovery.clearProduct ? { productId: null } : {}),
+        ...(recovery.clearQuantity ? { quantity: null } : {}),
         updatedAt: new Date(),
       })
       .where(eq(menaWhatsAppOrderIntakes.id, collected.intakeId));
     return {
       kind: "reply",
-      text: "تعذر تأكيد توفر المنتج أو الكمية المطلوبة حاليًا. اكتب اسم منتج آخر وسنتحقق منه.",
+      text: recovery.replyText,
     };
   }
   const [orderItem] = created.items;
@@ -395,6 +412,7 @@ export async function processWhatsAppOrderIntake(input: {
     text: formatMetaOrderDraftReply({
       orderNumber: created.order.orderNumber,
       productName: orderItem.productName,
+      productSku: orderItem.productSku,
       quantity: orderItem.quantity,
       unitPrice: orderItem.unitPrice,
       customerPhone: collected.details.customerPhone!,

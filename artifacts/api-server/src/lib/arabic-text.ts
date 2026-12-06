@@ -18,6 +18,8 @@
  * - `product-utils.ts`          → diacritics only (identity keys)
  */
 
+import { normalizeArabicDigits } from "./arabic-digits.ts";
+
 export const ARABIC_INDIC_DIGITS = "٠١٢٣٤٥٦٧٨٩";
 export const PERSIAN_INDIC_DIGITS = "۰۱۲۳۴۵۶۷۸۹";
 
@@ -31,9 +33,7 @@ const ARABIC_LETTER = "\\u0621-\\u064A";
 
 /** Arabic-Indic and Persian digits to Latin, everything else untouched. */
 export function toLatinDigits(value: string): string {
-  return value
-    .replace(/[٠-٩]/g, (digit) => String(ARABIC_INDIC_DIGITS.indexOf(digit)))
-    .replace(/[۰-۹]/g, (digit) => String(PERSIAN_INDIC_DIGITS.indexOf(digit)));
+  return normalizeArabicDigits(value);
 }
 
 /** Harakat only. The identity key of a product name keeps tatweel as a separator. */

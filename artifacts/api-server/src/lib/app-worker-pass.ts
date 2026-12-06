@@ -40,6 +40,8 @@ export type WorkerPassResult = {
   /** Workers the budget ran out before reaching, in registration order. */
   deferred: string[];
   failed: Array<{ name: string; error: string }>;
+  /** Present when pending DB migrations paused the whole pass. */
+  schemaBehind?: string[];
   /** Passes taken, so a caller can tell an empty tick from a full one. */
   processed: number;
   durationMs: number;
@@ -62,6 +64,11 @@ export async function runWorkerPass(
     budgetMs?: number;
     now?: () => number;
     inFlight?: Set<string>;
+    /**
+     * Round-robin start index for unfiltered passes so a busy early worker that
+     * consumes the whole tick budget cannot starve tail workers on every tick.
+     */
+    startOffset?: number;
   },
 ): Promise<WorkerPassResult> {
   const now = input.now ?? (() => Date.now());
@@ -80,7 +87,21 @@ export async function runWorkerPass(
     durationMs: 0,
   };
 
-  for (const definition of input.definitions) {
+  const definitions = !only && input.definitions.length > 0 && input.startOffset
+    ? [
+        ...input.definitions.slice(
+          ((input.startOffset % input.definitions.length) + input.definitions.length) %
+            input.definitions.length,
+        ),
+        ...input.definitions.slice(
+          0,
+          ((input.startOffset % input.definitions.length) + input.definitions.length) %
+            input.definitions.length,
+        ),
+      ]
+    : input.definitions;
+
+  for (const definition of definitions) {
     if (only && !only.has(definition.name)) continue;
     if (!definition.enabled()) {
       result.disabled.push(definition.name);
