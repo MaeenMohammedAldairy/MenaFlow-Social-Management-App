@@ -2834,11 +2834,13 @@ export const ListWhatsAppGroupMessagesResponse = zod.object({
   "mediaGroupSource": zod.union([zod.literal('protocol_association'),zod.literal('provider_album_container'),zod.literal(null)]).nullish(),
   "mediaGroupMemberCount": zod.number().int().min(listWhatsAppGroupMessagesResponseMessagesItemMediaGroupMemberCountMin).nullable().describe('Number of confirmed messages in this album, scoped to the WhatsApp group; null when the message is not in a confirmed album.'),
   "contentBundleId": zod.string().nullish(),
+  "detachedFromBundleId": zod.string().nullish().describe('Accepted bundle id this message was explicitly detached from via per-photo override, enabling in-place re-inclusion.'),
   "extractionCoverage": zod.enum(['not_analyzed', 'current', 'changed', 'unknown']).optional().describe('Membership coverage of the latest successful analysis; unknown for legacy snapshots or conflicting albums.'),
   "extractionJobStatus": zod.union([zod.literal('processing'),zod.literal('pending'),zod.literal('waiting_media'),zod.literal('waiting_association'),zod.literal('failed'),zod.literal(null)]).nullish(),
   "extractionJobOutcome": zod.union([zod.literal('needs_text'),zod.literal(null)]).nullish().describe('Latest settled group job could not find readable text or a usable image.'),
   "contentBundleMedia": zod.array(zod.object({
   "id": zod.string(),
+  "messageId": zod.string().optional(),
   "mediaIndex": zod.number().int().min(listWhatsAppGroupMessagesResponseMessagesItemContentBundleMediaItemMediaIndexMin).optional(),
   "mediaType": zod.string(),
   "fileName": zod.string().nullish(),
@@ -2865,6 +2867,7 @@ export const ListWhatsAppGroupMessagesResponse = zod.object({
   "linkedPostStatus": zod.string().nullish(),
   "media": zod.array(zod.object({
   "id": zod.string(),
+  "messageId": zod.string().optional(),
   "mediaIndex": zod.number().int().min(listWhatsAppGroupMessagesResponseMessagesItemMediaItemMediaIndexMin).optional(),
   "mediaType": zod.string(),
   "fileName": zod.string().nullish(),

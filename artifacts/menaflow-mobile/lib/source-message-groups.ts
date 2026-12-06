@@ -137,6 +137,7 @@ export type DisplayedWhatsAppMessageGroup = {
   acceptedContentAssociations: NonNullable<WhatsAppMessage["acceptedContentAssociations"]>;
   mediaGroupId: string | null;
   contentBundleId: string | null;
+  detachedFromBundleId: string | null;
   text: string;
   expectedCount: number;
   expiredMediaCount: number;
@@ -315,6 +316,15 @@ export function translateLinkedPostStatusAr(status?: string | null): string {
 
 export function describeAssociationReasonAr(reason?: string | null): string {
   return describeWhatsAppAssociationReasonDetailAr(reason);
+}
+
+/** Resolve the actual WhatsApp message owning a displayed media item (even for
+ * off-page `contentBundleMedia` entries attached to a bundle anchor message). */
+export function resolveWhatsAppMediaOwnerMessageId(entry: {
+  message: WhatsAppMessage;
+  item: WhatsAppMessageMedia;
+}): string {
+  return entry.item.messageId ?? entry.message.id;
 }
 
 /** Replace stale cross-page membership after a decision; normal paging merges. */
@@ -541,6 +551,11 @@ export function groupWhatsAppMessages(
         group.messages.map(confirmedAlbumId).find((albumId): albumId is string => albumId !== null) ?? null,
       contentBundleId:
         group.messages.find((message) => message.contentBundleId)?.contentBundleId ?? null,
+      detachedFromBundleId:
+        group.messages.find((message) => message.contentBundleId)
+          ? null
+          : group.messages.find((message) => message.detachedFromBundleId)
+              ?.detachedFromBundleId ?? null,
       text,
       expectedCount,
       expiredMediaCount,

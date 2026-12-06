@@ -1052,13 +1052,71 @@ test("group GET excludes a photo detached by bundle member override (A7)", async
     const caption = body.messages.find((m) => m.id === "caption");
     const photoA = body.messages.find((m) => m.id === "photo-a");
     assert.equal(photoB.contentBundleId, null);
+    assert.equal(photoB.detachedFromBundleId, "bundle-a");
     assert.deepEqual(photoB.contentBundleMedia, []);
     assert.equal(caption.contentBundleId, "bundle-a");
+    assert.equal(caption.detachedFromBundleId, null);
     assert.equal(photoA.contentBundleId, "bundle-a");
+    assert.equal(photoA.detachedFromBundleId, null);
     assert.deepEqual(
       body.messages.flatMap((m) => m.contentBundleMedia.map((item) => item.id)),
       ["media-a"],
     );
+    assert.deepEqual(
+      body.messages.flatMap((m) => m.contentBundleMedia.map((item) => item.messageId)),
+      ["photo-a"],
+    );
     assert.equal(db.writes, 0);
+  });
+});
+
+test("group GET suppresses persisted pending link suggestions for buyer or muted senders", async () => {
+  const rows = rowsForScenario();
+  rows.menaWhatsAppContentAssociations = [];
+  rows.menaWhatsAppContentBundles = [];
+  rows.menaWhatsAppLinkCandidates = [{
+    id: "cand-muted",
+    workspaceId: "workspace-a",
+    ownerId: "owner-a",
+    instanceName: "instance-a",
+    groupId: "group-1",
+    sourceMessageId: "caption",
+    candidateMessageId: "photo-a",
+    candidateGroupKey: "message:photo-a",
+    candidateMediaGroupId: null,
+    reason: "WHATSAPP_MEDIA_FOLLOWS_PRODUCT_ANCHOR",
+    evidence: { candidateMediaCount: 1 },
+    status: "pending",
+    engineVersion: "v2",
+    updatedAt: new Date("2026-10-27T00:01:00Z"),
+  }];
+  rows.menaWhatsAppSenders = [{
+    id: "sender-1",
+    workspaceId: "workspace-a",
+    ownerId: "owner-a",
+    instanceName: "instance-a",
+    groupId: "group-1",
+    senderKey: "phone:967700000001",
+    phoneDigits: "967700000001",
+    lidId: null,
+    displayName: "مشتري",
+    role: "buyer",
+    trust: "normal",
+    productMessageCount: 0,
+    lastSeenAt: new Date("2026-10-27T00:01:00Z"),
+  }];
+  for (const m of rows.menaWhatsAppMessages) {
+    m.senderId = "phone:967700000001";
+  }
+  await withRoute(rows, async (url) => {
+    const response = await fetch(url.replace("limit=1", "limit=10"), {
+      headers: { "x-workspace": "workspace-a" },
+    });
+    assert.equal(response.status, 200, JSON.stringify(fixture.errors));
+    const body = await response.json();
+    assert.deepEqual(
+      body.messages.flatMap((m) => m.associationSuggestions),
+      [],
+    );
   });
 });

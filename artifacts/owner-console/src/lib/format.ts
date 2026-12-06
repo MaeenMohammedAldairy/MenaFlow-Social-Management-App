@@ -53,6 +53,18 @@ const statusLabels: Record<string, string> = {
   unknown: "غير مؤكد",
 };
 
+export type StatusBadgeTone = "good" | "warn" | "bad" | "info" | "neutral";
+
+export function statusTone(status: string): StatusBadgeTone {
+  if (status === "sent") return "good";
+  if (status === "failed" || status === "unknown") return "bad";
+  if (status === "skipped") return "info";
+  if (status === "queued" || status === "processing" || status === "sending") {
+    return "warn";
+  }
+  return "neutral";
+}
+
 export function formatStatus(status: string): string {
   return statusLabels[status] ?? status;
 }

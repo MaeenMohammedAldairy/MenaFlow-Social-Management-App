@@ -425,6 +425,7 @@ export interface WhatsAppSyncTriggerResponse {
 
 export interface WhatsAppMessageMedia {
   id: string;
+  messageId?: string;
   /** @minimum 0 */
   mediaIndex?: number;
   mediaType: string;
@@ -601,6 +602,11 @@ export interface WhatsAppMessage {
   mediaGroupMemberCount: number | null;
   /** @nullable */
   contentBundleId?: string | null;
+  /**
+     * Accepted bundle id this message was explicitly detached from via per-photo override, enabling in-place re-inclusion.
+     * @nullable
+     */
+  detachedFromBundleId?: string | null;
   /** Membership coverage of the latest successful analysis; unknown for legacy snapshots or conflicting albums. */
   extractionCoverage?: WhatsAppMessageExtractionCoverage;
   /** @nullable */

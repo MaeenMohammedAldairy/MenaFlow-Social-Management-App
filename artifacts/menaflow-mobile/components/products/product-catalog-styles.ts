@@ -455,7 +455,12 @@ export const styles = StyleSheet.create({
     fontSize: 12,
   },
   description: { fontSize: 14, lineHeight: 21, textAlign: "right" },
-  candidate: { gap: 9 },
+  candidate: {
+    gap: 9,
+    borderWidth: 1,
+    borderRadius: 14,
+    padding: 12,
+  },
   extractionCard: { gap: 9 },
   reviewSummarySelect: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
   sourceMetaRow: {

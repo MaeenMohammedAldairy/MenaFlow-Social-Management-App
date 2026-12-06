@@ -1,3 +1,5 @@
+import { productAvailabilityLabel } from "./product-comparison.ts";
+
 export type ShareableProduct = {
   name: string;
   sku: string | null;
@@ -28,13 +30,6 @@ export type ExportableOrder = {
   total: string;
   currency: string;
   createdAt: string;
-};
-
-const AVAILABILITY_LABELS: Record<ShareableProduct["availability"], string> = {
-  in_stock: "متوفر",
-  out_of_stock: "غير متوفر",
-  preorder: "طلب مسبق",
-  unknown: "غير محدد",
 };
 
 const PRODUCT_STATUS_LABELS: Record<ShareableProduct["status"], string> = {
@@ -104,7 +99,7 @@ export function buildProductsCsv(products: ShareableProduct[]): string {
       product.price ?? "",
       product.currency ?? "",
       PRODUCT_STATUS_LABELS[product.status] ?? product.status,
-      AVAILABILITY_LABELS[product.availability] ?? product.availability,
+      productAvailabilityLabel(product.availability),
       availableStock,
       product.description,
     ]

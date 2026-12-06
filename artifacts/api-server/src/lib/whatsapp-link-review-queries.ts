@@ -6,11 +6,25 @@
  * with message text, stored media previews and group names.
  */
 
-import { and, asc, desc, eq, gte, inArray, lt, or, sql, type SQL } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gte,
+  inArray,
+  isNull,
+  lt,
+  ne,
+  or,
+  sql,
+  type SQL,
+} from "drizzle-orm";
 import {
   db,
   menaProductExtractionEvents,
   menaWhatsAppGroups,
+  menaWhatsAppGroupSelections,
   menaWhatsAppLinkCandidates,
   menaWhatsAppMessageMedia,
   menaWhatsAppMessages,
@@ -26,9 +40,81 @@ import {
 } from "./public-media-url.ts";
 import { WHATSAPP_BUNDLE_REASON } from "./whatsapp-association-suggestions.ts";
 import { sameWhatsAppSender } from "./whatsapp-message-sender.ts";
-import { getWhatsAppSenderAliasMap } from "./whatsapp-sender-registry.ts";
+import {
+  getWhatsAppSenderAliasMap,
+  getWhatsAppSenderPolicies,
+  senderPolicyBlocksAutoLink,
+  type SenderPolicy,
+} from "./whatsapp-sender-registry.ts";
 
 export const LINK_REVIEW_PAGE_MAX = 50;
+
+export type PendingCandidatePolicyEndpoint = {
+  senderId: string | null;
+  messageStatus?: string | null;
+};
+
+/**
+ * Single read-path eligibility predicate shared by `listWhatsAppLinkReviews`
+ * (`status === "pending"`) and `loadPendingWhatsAppLinkCandidatesForPage`.
+ * Enforces manual-mode opt-out, non-self/non-album guards, received-only status,
+ * alias-aware same-sender ownership, and buyer/muted sender policies.
+ */
+export function isActivePendingLinkCandidate(input: {
+  sourceMessageId: string;
+  candidateMessageId: string;
+  reason: string;
+  linkAutomation?: string | null;
+  source: PendingCandidatePolicyEndpoint | null | undefined;
+  candidate: PendingCandidatePolicyEndpoint | null | undefined;
+  senderAliases?: ReadonlyMap<string, string>;
+  senderPolicies?: ReadonlyMap<string, SenderPolicy>;
+}): boolean {
+  if (input.linkAutomation === "manual") return false;
+  if (input.sourceMessageId === input.candidateMessageId) return false;
+  if (input.reason === WHATSAPP_BUNDLE_REASON.album) return false;
+  if (!input.source || !input.candidate) return false;
+  if (
+    input.source.messageStatus !== "received" ||
+    input.candidate.messageStatus !== "received"
+  ) {
+    return false;
+  }
+  if (
+    !sameWhatsAppSender(
+      input.source.senderId,
+      input.candidate.senderId,
+      input.senderAliases,
+    )
+  ) {
+    return false;
+  }
+  if (
+    senderPolicyBlocksAutoLink(input.source.senderId, input.senderPolicies) ||
+    senderPolicyBlocksAutoLink(input.candidate.senderId, input.senderPolicies)
+  ) {
+    return false;
+  }
+  return true;
+}
+
+async function loadSenderPoliciesByGroup(
+  workspaceId: string,
+  scopes: ReadonlyArray<{ instanceName: string; groupId: string }>,
+): Promise<Map<string, Map<string, SenderPolicy>>> {
+  const uniqueScopes = new Map<string, { instanceName: string; groupId: string }>();
+  for (const scope of scopes) {
+    if (!scope.instanceName || !scope.groupId) continue;
+    uniqueScopes.set(`${scope.instanceName}\u0000${scope.groupId}`, scope);
+  }
+  const entries = await Promise.all(
+    [...uniqueScopes.entries()].map(async ([key, scope]) => [
+      key,
+      await getWhatsAppSenderPolicies(workspaceId, scope.instanceName, scope.groupId),
+    ] as const),
+  );
+  return new Map(entries);
+}
 
 function messagePreviewText(row: { textBody: string | null; caption: string | null }): string | null {
   const text = row.textBody?.trim() || row.caption?.trim() || "";
@@ -54,7 +140,14 @@ export async function listWhatsAppLinkReviews(input: {
     eq(menaWhatsAppLinkCandidates.status, status),
   ];
   if (input.groupId) filters.push(eq(menaWhatsAppLinkCandidates.groupId, input.groupId));
-  if (status === "pending") filters.push(eq(menaWhatsAppMessages.messageStatus, "received"));
+  if (status === "pending") {
+    filters.push(eq(menaWhatsAppMessages.messageStatus, "received"));
+    const notManual = or(
+      isNull(menaWhatsAppGroupSelections.linkAutomation),
+      ne(menaWhatsAppGroupSelections.linkAutomation, "manual"),
+    );
+    if (notManual) filters.push(notManual);
+  }
   if (input.cursor) {
     const [rawTime, rawId] = input.cursor.split("|");
     const cursorTime = new Date(Number(rawTime));
@@ -80,10 +173,12 @@ export async function listWhatsAppLinkReviews(input: {
         senderName: source.senderName,
         textBody: source.textBody,
         caption: source.caption,
+        messageStatus: source.messageStatus,
         messageTimestamp: source.messageTimestamp,
         createdAt: source.createdAt,
       },
       groupSubject: menaWhatsAppGroups.name,
+      linkAutomation: menaWhatsAppGroupSelections.linkAutomation,
     })
     .from(menaWhatsAppLinkCandidates)
     .innerJoin(source, and(
@@ -94,6 +189,11 @@ export async function listWhatsAppLinkReviews(input: {
       eq(menaWhatsAppGroups.id, menaWhatsAppLinkCandidates.groupId),
       eq(menaWhatsAppGroups.workspaceId, menaWhatsAppLinkCandidates.workspaceId),
       eq(menaWhatsAppGroups.instanceName, menaWhatsAppLinkCandidates.instanceName),
+    ))
+    .leftJoin(menaWhatsAppGroupSelections, and(
+      eq(menaWhatsAppGroupSelections.groupId, menaWhatsAppLinkCandidates.groupId),
+      eq(menaWhatsAppGroupSelections.workspaceId, menaWhatsAppLinkCandidates.workspaceId),
+      eq(menaWhatsAppGroupSelections.instanceName, menaWhatsAppLinkCandidates.instanceName),
     ))
     .where(and(...filters))
     .orderBy(desc(menaWhatsAppLinkCandidates.updatedAt), desc(menaWhatsAppLinkCandidates.id))
@@ -109,42 +209,72 @@ export async function listWhatsAppLinkReviews(input: {
   });
   const allMessageIds = [...new Set([...sourceMessageIds, ...candidateMessageIds, ...albumMemberIds])];
 
-  const candidateMessages = candidateMessageIds.length > 0
-    ? await db
-        .select({
-          id: menaWhatsAppMessages.id,
-          senderId: menaWhatsAppMessages.senderId,
-          senderName: menaWhatsAppMessages.senderName,
-          textBody: menaWhatsAppMessages.textBody,
-          caption: menaWhatsAppMessages.caption,
-          messageTimestamp: menaWhatsAppMessages.messageTimestamp,
-          createdAt: menaWhatsAppMessages.createdAt,
-        })
-        .from(menaWhatsAppMessages)
-        .where(and(
-          eq(menaWhatsAppMessages.workspaceId, input.workspaceId),
-          inArray(menaWhatsAppMessages.id, candidateMessageIds),
-        ))
-    : [];
+  const [candidateMessages, mediaRows, senderPoliciesByGroup, senderAliasesByGroup, summary] = await Promise.all([
+    candidateMessageIds.length > 0
+      ? db
+          .select({
+            id: menaWhatsAppMessages.id,
+            senderId: menaWhatsAppMessages.senderId,
+            senderName: menaWhatsAppMessages.senderName,
+            textBody: menaWhatsAppMessages.textBody,
+            caption: menaWhatsAppMessages.caption,
+            messageStatus: menaWhatsAppMessages.messageStatus,
+            messageTimestamp: menaWhatsAppMessages.messageTimestamp,
+            createdAt: menaWhatsAppMessages.createdAt,
+          })
+          .from(menaWhatsAppMessages)
+          .where(and(
+            eq(menaWhatsAppMessages.workspaceId, input.workspaceId),
+            inArray(menaWhatsAppMessages.id, candidateMessageIds),
+          ))
+      : Promise.resolve([]),
+    allMessageIds.length > 0
+      ? db
+          .select({
+            id: menaWhatsAppMessageMedia.id,
+            messageId: menaWhatsAppMessageMedia.messageId,
+            mimeType: menaWhatsAppMessageMedia.mimeType,
+            thumbnailPath: menaWhatsAppMessageMedia.thumbnailPath,
+            mediaIndex: menaWhatsAppMessageMedia.mediaIndex,
+          })
+          .from(menaWhatsAppMessageMedia)
+          .where(and(
+            eq(menaWhatsAppMessageMedia.workspaceId, input.workspaceId),
+            eq(menaWhatsAppMessageMedia.downloadStatus, "stored"),
+            inArray(menaWhatsAppMessageMedia.messageId, allMessageIds),
+          ))
+          .orderBy(asc(menaWhatsAppMessageMedia.mediaIndex), asc(menaWhatsAppMessageMedia.createdAt))
+      : Promise.resolve([]),
+    status === "pending" && page.length > 0
+      ? loadSenderPoliciesByGroup(
+          input.workspaceId,
+          page.map((row) => ({
+            instanceName: row.candidate.instanceName,
+            groupId: row.candidate.groupId,
+          })),
+        )
+      : Promise.resolve(new Map<string, Map<string, SenderPolicy>>()),
+    status === "pending" && page.length > 0
+      ? (async () => {
+          const scopes = new Map<string, { instanceName: string; groupId: string }>();
+          for (const row of page) {
+            scopes.set(`${row.candidate.instanceName}\u0000${row.candidate.groupId}`, {
+              instanceName: row.candidate.instanceName,
+              groupId: row.candidate.groupId,
+            });
+          }
+          const resolved = await Promise.all(
+            [...scopes.entries()].map(async ([key, scope]) => [
+              key,
+              await getWhatsAppSenderAliasMap(input.workspaceId, scope.instanceName, scope.groupId),
+            ] as const),
+          );
+          return new Map(resolved);
+        })()
+      : Promise.resolve(new Map<string, Map<string, string>>()),
+    getWhatsAppLinkReviewSummary(input.workspaceId),
+  ]);
   const candidateById = new Map(candidateMessages.map((row) => [row.id, row]));
-
-  const mediaRows = allMessageIds.length > 0
-    ? await db
-        .select({
-          id: menaWhatsAppMessageMedia.id,
-          messageId: menaWhatsAppMessageMedia.messageId,
-          mimeType: menaWhatsAppMessageMedia.mimeType,
-          thumbnailPath: menaWhatsAppMessageMedia.thumbnailPath,
-          mediaIndex: menaWhatsAppMessageMedia.mediaIndex,
-        })
-        .from(menaWhatsAppMessageMedia)
-        .where(and(
-          eq(menaWhatsAppMessageMedia.workspaceId, input.workspaceId),
-          eq(menaWhatsAppMessageMedia.downloadStatus, "stored"),
-          inArray(menaWhatsAppMessageMedia.messageId, allMessageIds),
-        ))
-        .orderBy(asc(menaWhatsAppMessageMedia.mediaIndex), asc(menaWhatsAppMessageMedia.createdAt))
-    : [];
   const mediaByMessage = new Map<string, typeof mediaRows>();
   for (const media of mediaRows) {
     const list = mediaByMessage.get(media.messageId) ?? [];
@@ -153,7 +283,6 @@ export async function listWhatsAppLinkReviews(input: {
       mediaByMessage.set(media.messageId, list);
     }
   }
-  const summary = await getWhatsAppLinkReviewSummary(input.workspaceId);
 
   // Native expo-image cannot attach Clerk/workspace headers: emit time-limited
   // signed public-media URLs (thumbnail when ready, else original) exactly like
@@ -174,6 +303,24 @@ export async function listWhatsAppLinkReviews(input: {
   const seenUndirectedPairs = new Set<string>();
   const items: LinkReviewItem[] = [];
   for (const row of page) {
+    const candMsg = candidateById.get(row.candidate.candidateMessageId) ?? null;
+    if (status === "pending") {
+      const scopeKey = `${row.candidate.instanceName}\u0000${row.candidate.groupId}`;
+      if (
+        !isActivePendingLinkCandidate({
+          sourceMessageId: row.sourceMessage.id,
+          candidateMessageId: row.candidate.candidateMessageId,
+          reason: row.candidate.reason,
+          linkAutomation: row.linkAutomation,
+          source: row.sourceMessage,
+          candidate: candMsg,
+          senderAliases: senderAliasesByGroup.get(scopeKey),
+          senderPolicies: senderPoliciesByGroup.get(scopeKey),
+        })
+      ) {
+        continue;
+      }
+    }
     const pairKey = whatsappAssociationPairKey(
       row.sourceMessage.id,
       row.candidate.candidateMessageId,
@@ -181,7 +328,6 @@ export async function listWhatsAppLinkReviews(input: {
     // Collapse any legacy mirrored (B -> A) candidate row already in storage.
     if (seenUndirectedPairs.has(pairKey)) continue;
     seenUndirectedPairs.add(pairKey);
-    const candMsg = candidateById.get(row.candidate.candidateMessageId) ?? null;
     const evidence = (row.candidate.evidence ?? {}) as Record<string, unknown>;
     const candidateGroupMessageIds = Array.isArray(evidence.candidateMessageIds)
       ? evidence.candidateMessageIds.filter((id): id is string => typeof id === "string")
@@ -312,7 +458,7 @@ export async function loadPendingWhatsAppLinkCandidatesForPage(input: {
   const peerMessageIds = [...new Set(
     candidateRows.flatMap((row) => [row.sourceMessageId, row.candidateMessageId]),
   )];
-  const [peerRows, senderAliases] = await Promise.all([
+  const [peerRows, senderAliases, senderPoliciesByGroup] = await Promise.all([
     db
       .select({
         id: menaWhatsAppMessages.id,
@@ -327,19 +473,35 @@ export async function loadPendingWhatsAppLinkCandidatesForPage(input: {
         inArray(menaWhatsAppMessages.id, peerMessageIds),
       )),
     getWhatsAppSenderAliasMap(input.workspaceId, input.instanceName),
+    loadSenderPoliciesByGroup(
+      input.workspaceId,
+      groupIds.map((groupId) => ({ instanceName: input.instanceName, groupId })),
+    ),
   ]);
   const peerById = new Map(peerRows.map((row) => [row.id, row]));
 
   const seenPairs = new Set<string>();
   const results: PagePersistedLinkSuggestion[] = [];
   for (const row of candidateRows) {
-    if (row.sourceMessageId === row.candidateMessageId) continue;
-    if (row.reason === WHATSAPP_BUNDLE_REASON.album) continue;
     const source = peerById.get(row.sourceMessageId);
     const candidate = peerById.get(row.candidateMessageId);
-    if (!source || !candidate) continue;
-    if (source.messageStatus !== "received" || candidate.messageStatus !== "received") continue;
-    if (!sameWhatsAppSender(source.senderId, candidate.senderId, senderAliases)) continue;
+    if (
+      !source ||
+      !candidate ||
+      !isActivePendingLinkCandidate({
+        sourceMessageId: row.sourceMessageId,
+        candidateMessageId: row.candidateMessageId,
+        reason: row.reason,
+        source,
+        candidate,
+        senderAliases,
+        senderPolicies: senderPoliciesByGroup.get(
+          `${input.instanceName}\u0000${row.groupId}`,
+        ),
+      })
+    ) {
+      continue;
+    }
     const pairKey = whatsappAssociationPairKey(row.sourceMessageId, row.candidateMessageId);
     if (seenPairs.has(pairKey)) continue;
     seenPairs.add(pairKey);
@@ -392,12 +554,22 @@ export async function getWhatsAppLinkReviewSummary(
   workspaceId: string,
 ): Promise<{ pendingCount: number; autoLinksUndoneWithin24h: number }> {
   const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
+  const notManual = or(
+    isNull(menaWhatsAppGroupSelections.linkAutomation),
+    ne(menaWhatsAppGroupSelections.linkAutomation, "manual"),
+  );
   const [pending] = await db
     .select({ count: sql<number>`count(*)::int` })
     .from(menaWhatsAppLinkCandidates)
+    .leftJoin(menaWhatsAppGroupSelections, and(
+      eq(menaWhatsAppGroupSelections.groupId, menaWhatsAppLinkCandidates.groupId),
+      eq(menaWhatsAppGroupSelections.workspaceId, menaWhatsAppLinkCandidates.workspaceId),
+      eq(menaWhatsAppGroupSelections.instanceName, menaWhatsAppLinkCandidates.instanceName),
+    ))
     .where(and(
       eq(menaWhatsAppLinkCandidates.workspaceId, workspaceId),
       eq(menaWhatsAppLinkCandidates.status, "pending"),
+      ...(notManual ? [notManual] : []),
     ));
   // KPI: how many automatic links were undone by a human within 24h of being
   // written. Guarded by event type + context flag recorded on undo.
