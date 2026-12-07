@@ -1,4 +1,10 @@
 import assert from "node:assert/strict";
+import {
+  createCipheriv,
+  createDecipheriv,
+  createHash,
+  randomBytes,
+} from "node:crypto";
 import test from "node:test";
 import {
   decryptMetaToken,
@@ -11,11 +17,11 @@ import {
 
 const originalEncryptionKey = process.env.ENCRYPTION_KEY;
 
-test("encrypts and decrypts tokens in the existing IV/tag/ciphertext format", () => {
+test("encrypts tokens as v2 IV/tag/ciphertext and decrypts them back", () => {
   try {
     process.env.ENCRYPTION_KEY = "test-encryption-key";
     const encrypted = encryptMetaToken("meta-access-token");
-    assert.match(encrypted, /^[\w-]+:[\w-]+:[\w-]+$/);
+    assert.match(encrypted, /^v2:[\w-]+:[\w-]+:[\w-]+$/);
     assert.equal(decryptMetaToken(encrypted), "meta-access-token");
   } finally {
     if (originalEncryptionKey === undefined) {
@@ -31,7 +37,7 @@ test("encrypts arbitrary private values with the shared authenticated format", (
   try {
     process.env.ENCRYPTION_KEY = "test-encryption-key";
     const encrypted = encryptSensitiveValue("private WhatsApp text");
-    assert.match(encrypted, /^[\w-]+:[\w-]+:[\w-]+$/);
+    assert.match(encrypted, /^v2:[\w-]+:[\w-]+:[\w-]+$/);
     assert.notEqual(encrypted, "private WhatsApp text");
     assert.equal(decryptSensitiveValue(encrypted), "private WhatsApp text");
     assert.equal(
@@ -127,7 +133,7 @@ test("rejects malformed and tampered encrypted tokens", () => {
       { message: "INVALID_ENCRYPTED_TOKEN" },
     );
 
-    const [iv, tag, ciphertext] = encryptMetaToken("meta-access-token").split(":");
+    const [, iv, tag, ciphertext] = encryptMetaToken("meta-access-token").split(":");
     const tamperedTag = `${tag[0] === "A" ? "B" : "A"}${tag.slice(1)}`;
     const tampered = `${iv}:${tamperedTag}:${ciphertext}`;
     assert.throws(() => decryptMetaToken(tampered));
@@ -137,5 +143,76 @@ test("rejects malformed and tampered encrypted tokens", () => {
     } else {
       process.env.ENCRYPTION_KEY = configuredKey;
     }
+  }
+});
+
+// Payloads written before v2: raw SHA-256 key, three fields, no prefix.
+function legacyPayloadFor(value, secret) {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv(
+    "aes-256-gcm",
+    createHash("sha256").update(secret, "utf8").digest(),
+    iv,
+  );
+  const encrypted = Buffer.concat([cipher.update(value, "utf8"), cipher.final()]);
+  return [
+    iv.toString("base64url"),
+    cipher.getAuthTag().toString("base64url"),
+    encrypted.toString("base64url"),
+  ].join(":");
+}
+
+test("payloads written before v2 still decrypt and rotate to v2", () => {
+  const configuredKey = process.env.ENCRYPTION_KEY;
+  const configuredPreviousKey = process.env.ENCRYPTION_KEY_PREVIOUS;
+  try {
+    process.env.ENCRYPTION_KEY = "current-test-encryption-key-for-legacy";
+    delete process.env.ENCRYPTION_KEY_PREVIOUS;
+    const legacy = legacyPayloadFor("stored-before-v2", process.env.ENCRYPTION_KEY);
+    assert.equal(decryptMetaToken(legacy), "stored-before-v2");
+
+    process.env.ENCRYPTION_KEY_PREVIOUS = "previous-test-encryption-key-legacy";
+    process.env.ENCRYPTION_KEY = "replacement-test-encryption-key-legacy";
+    const legacyUnderPrevious = legacyPayloadFor(
+      "rotated-from-legacy",
+      process.env.ENCRYPTION_KEY_PREVIOUS,
+    );
+    const rotated = decryptMetaTokenForRotation(legacyUnderPrevious);
+    assert.equal(rotated.accessToken, "rotated-from-legacy");
+    assert.match(rotated.rotatedCiphertext, /^v2:/);
+    assert.equal(decryptMetaToken(rotated.rotatedCiphertext), "rotated-from-legacy");
+  } finally {
+    if (configuredKey === undefined) delete process.env.ENCRYPTION_KEY;
+    else process.env.ENCRYPTION_KEY = configuredKey;
+    if (configuredPreviousKey === undefined) delete process.env.ENCRYPTION_KEY_PREVIOUS;
+    else process.env.ENCRYPTION_KEY_PREVIOUS = configuredPreviousKey;
+  }
+});
+
+test("the v2 key is derived with scrypt, not the raw SHA-256 used for legacy payloads", () => {
+  const configuredKey = process.env.ENCRYPTION_KEY;
+  try {
+    process.env.ENCRYPTION_KEY = "derivation-check-encryption-key-value";
+    const v2 = encryptMetaToken("same-plaintext");
+    // A v2 payload must not decrypt under the legacy derivation.
+    const [, iv, tag, ciphertext] = v2.split(":");
+    const legacyDecipherKey = createHash("sha256")
+      .update(process.env.ENCRYPTION_KEY, "utf8")
+      .digest();
+    assert.throws(() => {
+      const decipher = createDecipheriv(
+        "aes-256-gcm",
+        legacyDecipherKey,
+        Buffer.from(iv, "base64url"),
+      );
+      decipher.setAuthTag(Buffer.from(tag, "base64url"));
+      Buffer.concat([
+        decipher.update(Buffer.from(ciphertext, "base64url")),
+        decipher.final(),
+      ]);
+    });
+  } finally {
+    if (configuredKey === undefined) delete process.env.ENCRYPTION_KEY;
+    else process.env.ENCRYPTION_KEY = configuredKey;
   }
 });

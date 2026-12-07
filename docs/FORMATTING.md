@@ -1,3 +1,7 @@
+# Formatting
+
+The Prettier settings live in `.prettierrc.json`. This note explains why they are not enforced repository-wide.
+
 > Why `.prettierrc.json` exists without a repo-wide `format:check` gate.
 >
 > The config is `trailingComma: "all"`, which is what the code already uses: run

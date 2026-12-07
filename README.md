@@ -16,7 +16,7 @@ MenaFlow هو مساحة عمل عربية للتجّار تجمع **كتالو�
 | `lib/api-client-react` | `@workspace/api-client-react` | عميل HTTP مولّد + React Query + تقييد إرسال التوكن حسب الأصل (`custom-fetch.ts`) |
 | `lib/db` | `@workspace/db` | مخطط Drizzle (ESM أصيل) + اتصال `pg` + حارس مضيف قاعدة البيانات |
 | `lib/legal` | `@workspace/legal` | نصوص الخصوصية والشروط وحذف البيانات لصفحات `/legal*` |
-| `supabase/migrations/` | — | **56 ترحيل SQL** — المصدر الوحيد لتعريف قاعدة البيانات |
+| `supabase/migrations/` | — | **59 ترحيل SQL** — المصدر الوحيد لتعريف قاعدة البيانات |
 | `scripts/` | — | تشغيل محلي (`dev.mjs`)، نسخ احتياطي واستعادة، ترحيلات بيانات، وحراسات النشر والحصص والعقود |
 
 اتجاه التبعيات: `mobile → api-client-react → api-zod`، و`api-server → api-zod + db + legal`. التطبيق لا يستورد `lib/db` إطلاقاً.
@@ -55,6 +55,8 @@ pnpm lint       # ESLint على الخادم والمكتبات والسكربت
 pnpm typecheck  # tsc --build للمكتبات ثم tsc --noEmit لكل حزمة في artifacts/*
 pnpm test       # كل اختبارات node:test (وحدة، مسارات، مكوّنات jsdom، حراسات نشر، وتكامل PG)
 pnpm build      # typecheck ثم بناء الخادم + لوحة المالك + تصدير Expo للويب إلى dist/ (غير هدّام)
+pnpm verify     # lint + typecheck + test (بدون PostgreSQL) — البوابة المحلية قبل الدفع
+pnpm test:pg   # الاختبارات مع MENAFLOW_REQUIRE_PG=true (تتطلب MENAFLOW_TEST_DATABASE_URL)
 ```
 
 ### اختبارات PostgreSQL الحقيقية

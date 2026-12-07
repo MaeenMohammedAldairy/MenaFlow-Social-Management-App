@@ -42,4 +42,12 @@ test("root vercel.json rewrites /sso-callback and SPA routes while nested vercel
   );
   assert.ok(spaCatchAll, "expected SPA fallback rewrite excluding _expo/ static assets");
   assert.equal(spaCatchAll.destination, "/");
+  // The SPA fallback must not capture the API or the owner console: on a shared
+  // domain it would answer /api/* with the app shell instead of the server.
+  const spaPattern = new RegExp(`^${spaCatchAll.source.replace(/\$$/, "")}$`);
+  for (const apiPath of ["/api", "/api/internal/worker-tick", "/owner", "/owner/"]) {
+    assert.equal(spaPattern.test(apiPath), false, `${apiPath} must not be rewritten`);
+  }
+  assert.equal(spaPattern.test("/inbox"), true);
+  assert.equal(spaPattern.test("/owners"), true);
 });

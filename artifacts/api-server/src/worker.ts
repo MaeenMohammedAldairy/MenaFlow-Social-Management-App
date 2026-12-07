@@ -1,7 +1,10 @@
 import { pool } from "@workspace/db";
 import { logger } from "./lib/logger";
+import { logPoolErrors } from "./lib/pool-error-logging";
 import { runAppWorkersOnce, startAppWorkerLoops } from "./lib/app-workers";
 import { workerTickBudgetMs } from "./lib/worker-tick-policy";
+
+logPoolErrors(pool, logger);
 
 const selectedName = process.env.MENA_WORKER_NAME?.trim() || "all";
 const tickOnly = process.env.MENA_WORKER_RUN_ONCE === "true";
@@ -47,23 +50,23 @@ if (tickOnly) {
     process.exit(1);
   });
 } else {
-const workerLoops = startAppWorkerLoops(selectedName);
+  const workerLoops = startAppWorkerLoops(selectedName);
 
-async function shutdown(): Promise<void> {
-  await workerLoops.stop();
-  await pool.end();
-}
+  async function shutdown(): Promise<void> {
+    await workerLoops.stop();
+    await pool.end();
+  }
 
-process.once("SIGINT", () => {
-  void shutdown().catch((error: unknown) => {
-    logger.error({ err: error }, "Worker shutdown failed");
-    process.exitCode = 1;
+  process.once("SIGINT", () => {
+    void shutdown().catch((error: unknown) => {
+      logger.error({ err: error }, "Worker shutdown failed");
+      process.exitCode = 1;
+    });
   });
-});
-process.once("SIGTERM", () => {
-  void shutdown().catch((error: unknown) => {
-    logger.error({ err: error }, "Worker shutdown failed");
-    process.exitCode = 1;
+  process.once("SIGTERM", () => {
+    void shutdown().catch((error: unknown) => {
+      logger.error({ err: error }, "Worker shutdown failed");
+      process.exitCode = 1;
+    });
   });
-});
 }

@@ -31,6 +31,22 @@ export function getClerkProxyHost(req: {
   return normalizeHost(edgeHost) || normalizeHost(req.headers.host);
 }
 
+/**
+ * The client address to hand Clerk. Uses the last `x-forwarded-for` hop, which is
+ * the one the edge proxy appended. The first hop is whatever the client sent, so
+ * forwarding it would let a caller choose the address Clerk sees — the same reason
+ * `getClerkProxyHost` takes the last `x-forwarded-host` hop.
+ */
+export function getClerkClientIp(req: {
+  headers: IncomingHttpHeaders;
+  socket?: { remoteAddress?: string };
+}): string {
+  const forwarded = req.headers["x-forwarded-for"];
+  const raw = Array.isArray(forwarded) ? forwarded.join(",") : forwarded;
+  const hops = raw?.split(",").map((hop) => hop.trim()).filter(Boolean);
+  return hops?.[hops.length - 1] || req.socket?.remoteAddress || "";
+}
+
 function hostFromUrl(value: string | undefined): string | undefined {
   if (!value?.trim()) return undefined;
   try {
@@ -95,13 +111,7 @@ export function clerkProxyMiddleware(): RequestHandler {
         );
         proxyReq.setHeader("Clerk-Secret-Key", secretKey);
 
-        const forwarded = req.headers["x-forwarded-for"];
-        const clientIp =
-          (Array.isArray(forwarded) ? forwarded[0] : forwarded)
-            ?.split(",")[0]
-            ?.trim() ||
-          req.socket?.remoteAddress ||
-          "";
+        const clientIp = getClerkClientIp(req);
         if (clientIp) proxyReq.setHeader("X-Forwarded-For", clientIp);
       },
       proxyRes: (proxyRes, req, res) => {

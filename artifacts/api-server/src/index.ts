@@ -1,6 +1,7 @@
 import { pool } from "@workspace/db";
 import app from "./app";
 import { logger } from "./lib/logger";
+import { logPoolErrors } from "./lib/pool-error-logging";
 import {
   startBackgroundWorkerLoop,
   type BackgroundWorkerLoopHandle,
@@ -13,6 +14,8 @@ import {
   startQueueDriverLockController,
   type QueueDriverController,
 } from "./lib/queue-driver-lock";
+
+logPoolErrors(pool, logger);
 
 const rawPort = process.env["PORT"];
 
@@ -32,14 +35,16 @@ let mediaWorkerHandle: BackgroundWorkerLoopHandle | null = null;
 let appWorkerLoops: AppWorkerLoops | null = null;
 let shutdownPromise: Promise<void> | null = null;
 
-const server = app.listen(port, "0.0.0.0", (err) => {
-  if (err) {
-    logger.error({ err }, "Error listening on port");
-    process.exit(1);
-  }
-
+const server = app.listen(port, "0.0.0.0", () => {
   logger.info({ host: "0.0.0.0", port }, "Server listening");
   void startQueuesOnceLocked();
+});
+
+// The listen callback receives no error; a bind failure (e.g. EADDRINUSE) is
+// emitted as an "error" event and would otherwise crash with an unlogged stack.
+server.on("error", (err) => {
+  logger.error({ err, port }, "Error listening on port");
+  process.exit(1);
 });
 
 /**

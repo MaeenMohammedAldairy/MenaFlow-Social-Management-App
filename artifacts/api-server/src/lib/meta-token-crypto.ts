@@ -3,22 +3,73 @@ import {
   createDecipheriv,
   createHash,
   randomBytes,
+  scryptSync,
 } from "node:crypto";
 
-export function metaTokenEncryptionKey(): Buffer {
+/**
+ * Encrypted-at-rest values (Meta tokens, WhatsApp payloads).
+ *
+ * Two payload formats are readable; only one is written.
+ *
+ * - `v2:<iv>:<tag>:<ciphertext>` — written by this module. The AES key is derived
+ *   from the configured secret with scrypt, so a human-chosen secret is stretched
+ *   against offline guessing. The prefix lets future formats be told apart.
+ * - `<iv>:<tag>:<ciphertext>` — the legacy format, written before v2. Its key is
+ *   the raw SHA-256 of the secret. It stays readable so existing rows keep
+ *   working; rotation (`decryptSensitiveValueForRotation`) rewrites them as v2.
+ *
+ * Rolling the application back to a version that predates v2 makes v2 rows
+ * unreadable. Roll back only to a build that includes this file.
+ *
+ * `metaTokenEncryptionKey()` is NOT the AES key for v2 and must not change: the
+ * media URL signer (`public-media-url.ts`) uses it as an HMAC key, and changing it
+ * would invalidate every signed URL already handed out.
+ */
+
+const V2_PREFIX = "v2";
+// Fixed salt: its job is to tie the derivation to this application, not to hide
+// anything. Secrecy comes from the secret; the salt only stops precomputed tables
+// from being shared across applications.
+const V2_SALT = Buffer.from("menaflow:sensitive-value:v2", "utf8");
+const SCRYPT_PARAMS = { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 } as const;
+
+// scrypt is deliberately slow; a bulk read decrypts thousands of rows with the
+// same key, so the derived key is computed once per secret value.
+const v2KeyCache = new Map<string, Buffer>();
+
+function requireEncryptionSecret(): string {
   const secret = process.env.ENCRYPTION_KEY;
   if (!secret) throw new Error("MISSING_ENCRYPTION_KEY");
+  return secret;
+}
+
+function v2Key(secret: string): Buffer {
+  let key = v2KeyCache.get(secret);
+  if (!key) {
+    key = scryptSync(secret, V2_SALT, 32, SCRYPT_PARAMS);
+    v2KeyCache.set(secret, key);
+  }
+  return key;
+}
+
+function legacyKey(secret: string): Buffer {
   return createHash("sha256").update(secret, "utf8").digest();
 }
 
+export function metaTokenEncryptionKey(): Buffer {
+  return legacyKey(requireEncryptionSecret());
+}
+
 export function encryptSensitiveValue(value: string): string {
+  const key = v2Key(requireEncryptionSecret());
   const iv = randomBytes(12);
-  const cipher = createCipheriv("aes-256-gcm", metaTokenEncryptionKey(), iv);
+  const cipher = createCipheriv("aes-256-gcm", key, iv);
   const encrypted = Buffer.concat([
     cipher.update(value, "utf8"),
     cipher.final(),
   ]);
   return [
+    V2_PREFIX,
     iv.toString("base64url"),
     cipher.getAuthTag().toString("base64url"),
     encrypted.toString("base64url"),
@@ -41,11 +92,10 @@ export function decryptSensitiveValue(payload: string): string {
 export function decryptSensitiveValueForRotation(
   payload: string,
 ): DecryptedSensitiveValue {
-  const currentKey = process.env.ENCRYPTION_KEY;
-  if (!currentKey) throw new Error("MISSING_ENCRYPTION_KEY");
+  const currentKey = requireEncryptionSecret();
 
   try {
-    return { value: decryptWithKey(payload, currentKey) };
+    return { value: decryptWithSecret(payload, currentKey) };
   } catch {
     const previousKey = process.env.ENCRYPTION_KEY_PREVIOUS;
     if (!previousKey || previousKey === currentKey) {
@@ -53,7 +103,7 @@ export function decryptSensitiveValueForRotation(
     }
 
     try {
-      const value = decryptWithKey(payload, previousKey);
+      const value = decryptWithSecret(payload, previousKey);
       return {
         value,
         rotatedCiphertext: encryptSensitiveValue(value),
@@ -83,14 +133,29 @@ export function decryptMetaTokenForRotation(payload: string): DecryptedMetaToken
   };
 }
 
-function decryptWithKey(payload: string, secret: string): string {
-  const [ivValue, tagValue, encryptedValue] = payload.split(":");
+function decryptWithSecret(payload: string, secret: string): string {
+  const parts = payload.split(":");
+  let key: Buffer;
+  let ivValue: string | undefined;
+  let tagValue: string | undefined;
+  let encryptedValue: string | undefined;
+
+  if (parts.length === 4 && parts[0] === V2_PREFIX) {
+    [, ivValue, tagValue, encryptedValue] = parts;
+    key = v2Key(secret);
+  } else if (parts.length === 3) {
+    [ivValue, tagValue, encryptedValue] = parts;
+    key = legacyKey(secret);
+  } else {
+    throw new Error("INVALID_ENCRYPTED_TOKEN");
+  }
+
   if (!ivValue || !tagValue || !encryptedValue) {
     throw new Error("INVALID_ENCRYPTED_TOKEN");
   }
   const decipher = createDecipheriv(
     "aes-256-gcm",
-    createHash("sha256").update(secret, "utf8").digest(),
+    key,
     Buffer.from(ivValue, "base64url"),
   );
   decipher.setAuthTag(Buffer.from(tagValue, "base64url"));
