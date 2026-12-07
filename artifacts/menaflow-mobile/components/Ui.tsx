@@ -540,7 +540,7 @@ export function SectionTitle({ title, action }: { title: string; action?: React.
   );
 }
 
-export function ActionButton({ label, icon, onPress, secondary = false, disabled = false, compact = false }: { label: string; icon: LucideIconName; onPress: () => void; secondary?: boolean; disabled?: boolean; compact?: boolean }) {
+export function ActionButton({ label, icon, onPress, secondary = false, disabled = false, compact = false, style }: { label: string; icon: LucideIconName; onPress: () => void; secondary?: boolean; disabled?: boolean; compact?: boolean; style?: StyleProp<ViewStyle> }) {
   const colors = useColors();
   const backgroundColor = disabled
     ? colors.disabled
@@ -568,6 +568,7 @@ export function ActionButton({ label, icon, onPress, secondary = false, disabled
       style={({ pressed }) => [
         styles.actionButton,
         compact && styles.actionButtonCompact,
+        style,
         { backgroundColor, borderColor, opacity: !disabled && pressed ? 0.82 : 1 },
       ]}
     >

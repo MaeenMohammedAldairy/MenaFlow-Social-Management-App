@@ -222,12 +222,35 @@ export function ContentPostDialogs({
               {
                 backgroundColor: colors.background,
                 borderColor: colors.border,
+                shadowColor: colors.shadow,
+                shadowOpacity: 0.18,
+                shadowRadius: 24,
+                shadowOffset: { width: 0, height: 10 },
+                elevation: 8,
               },
             ]}
           >
-            <Text style={[styles.postTitle, { color: colors.foreground }]}>
-              تعديل نص المنشور
-            </Text>
+            <View style={styles.modalHeaderRow}>
+              <Text style={[styles.modalTitle, { color: colors.foreground }]}>
+                تعديل نص المنشور
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="إغلاق التحرير"
+                disabled={saving}
+                onPress={requestEditClose}
+                style={({ pressed }) => [
+                  styles.modalCloseButton,
+                  {
+                    backgroundColor: colors.card,
+                    borderColor: colors.border,
+                    opacity: pressed ? 0.8 : 1,
+                  },
+                ]}
+              >
+                <Icon name="x" size={18} color={colors.mutedForeground} />
+              </Pressable>
+            </View>
             <CairoTextInput
               value={editingBody}
               onChangeText={setEditingBody}
@@ -235,7 +258,11 @@ export function ContentPostDialogs({
               textAlign="right"
               style={[
                 styles.editInput,
-                { color: colors.foreground, borderColor: colors.controlBorder },
+                {
+                  color: colors.foreground,
+                  borderColor: colors.controlBorder,
+                  backgroundColor: colors.card,
+                },
               ]}
             />
             {editingMediaUrls.length > 0 ? (
@@ -261,55 +288,79 @@ export function ContentPostDialogs({
                         key={`${mediaUrl}-${index}`}
                         style={[
                           styles.editMediaItem,
-                          { borderColor: colors.border },
+                          {
+                            borderColor: colors.border,
+                            backgroundColor: colors.card,
+                          },
                         ]}
                       >
-                        {mediaType === "image" ? (
-                          <Image
-                            source={{
-                              uri: mediaPreviewUrl(
-                                mediaUrl,
-                                editingPost?.mediaPreviewUrls?.[index],
-                                mediaPreviewUrls,
-                              ),
-                            }}
-                            style={styles.editMediaThumbnail}
-                            contentFit="cover"
-                            cachePolicy="disk"
-                            priority="low"
-                          />
-                        ) : (
+                        <View style={styles.editMediaThumbWrap}>
+                          {mediaType === "image" ? (
+                            <Image
+                              source={{
+                                uri: mediaPreviewUrl(
+                                  mediaUrl,
+                                  editingPost?.mediaPreviewUrls?.[index],
+                                  mediaPreviewUrls,
+                                ),
+                              }}
+                              style={styles.editMediaThumbnail}
+                              contentFit="cover"
+                              cachePolicy="disk"
+                              priority="low"
+                            />
+                          ) : (
+                            <View
+                              style={[
+                                styles.editMediaThumbnail,
+                                styles.editMediaPlaceholder,
+                                { backgroundColor: colors.accent },
+                              ]}
+                            >
+                              <Icon
+                                name={mediaType === "video" ? "play" : "file-text"}
+                                size={18}
+                                color={colors.accentForeground}
+                              />
+                              <Text
+                                style={[
+                                  styles.mediaVideoLabel,
+                                  { color: colors.accentForeground },
+                                ]}
+                              >
+                                {mediaType === "video" ? "فيديو" : "مستند"}
+                              </Text>
+                            </View>
+                          )}
                           <View
                             style={[
-                              styles.editMediaThumbnail,
-                              styles.editMediaPlaceholder,
-                              { backgroundColor: colors.accent },
+                              styles.editMediaIndexBadge,
+                              { backgroundColor: colors.primary },
                             ]}
                           >
                             <Text
                               style={[
-                                styles.mediaVideoLabel,
-                                { color: colors.accentForeground },
+                                styles.editMediaIndexText,
+                                { color: colors.primaryForeground },
                               ]}
                             >
-                              {mediaType === "video" ? "فيديو" : "مستند"}
+                              {index + 1}
                             </Text>
                           </View>
-                        )}
-                        <Text
-                          style={[
-                            styles.editMediaOrder,
-                            { color: colors.mutedForeground },
-                          ]}
-                        >
-                          {index + 1}
-                        </Text>
+                        </View>
                         <View style={styles.editMediaActions}>
                           <Pressable
                             accessibilityRole="button"
                             accessibilityLabel="تحريك الوسيط للأعلى"
                             disabled={index === 0}
-                            style={styles.editMediaActionButton}
+                            style={({ pressed }) => [
+                              styles.editMediaIconButton,
+                              {
+                                backgroundColor: colors.background,
+                                borderColor: colors.border,
+                                opacity: index === 0 ? 0.45 : pressed ? 0.8 : 1,
+                              },
+                            ]}
                             hitSlop={4}
                             onPress={() =>
                               setEditingMediaUrls((current) => {
@@ -322,25 +373,33 @@ export function ContentPostDialogs({
                               })
                             }
                           >
-                            <Text
-                              style={[
-                                styles.editMediaAction,
-                                {
-                                  color:
-                                    index === 0
-                                      ? colors.mutedForeground
-                                      : colors.primary,
-                                },
-                              ]}
-                            >
-                              ↑
-                            </Text>
+                            <Icon
+                              name="chevron-up"
+                              size={16}
+                              color={
+                                index === 0
+                                  ? colors.mutedForeground
+                                  : colors.primary
+                              }
+                            />
                           </Pressable>
                           <Pressable
                             accessibilityRole="button"
                             accessibilityLabel="تحريك الوسيط للأسفل"
                             disabled={index === editingMediaUrls.length - 1}
-                            style={styles.editMediaActionButton}
+                            style={({ pressed }) => [
+                              styles.editMediaIconButton,
+                              {
+                                backgroundColor: colors.background,
+                                borderColor: colors.border,
+                                opacity:
+                                  index === editingMediaUrls.length - 1
+                                    ? 0.45
+                                    : pressed
+                                      ? 0.8
+                                      : 1,
+                              },
+                            ]}
                             hitSlop={4}
                             onPress={() =>
                               setEditingMediaUrls((current) => {
@@ -353,24 +412,27 @@ export function ContentPostDialogs({
                               })
                             }
                           >
-                            <Text
-                              style={[
-                                styles.editMediaAction,
-                                {
-                                  color:
-                                    index === editingMediaUrls.length - 1
-                                      ? colors.mutedForeground
-                                      : colors.primary,
-                                },
-                              ]}
-                            >
-                              ↓
-                            </Text>
+                            <Icon
+                              name="chevron-down"
+                              size={16}
+                              color={
+                                index === editingMediaUrls.length - 1
+                                  ? colors.mutedForeground
+                                  : colors.primary
+                              }
+                            />
                           </Pressable>
                           <Pressable
                             accessibilityRole="button"
                             accessibilityLabel="حذف الوسيط من المنشور"
-                            style={styles.editMediaActionButton}
+                            style={({ pressed }) => [
+                              styles.editMediaIconButton,
+                              {
+                                backgroundColor: colors.destructiveSoft,
+                                borderColor: colors.border,
+                                opacity: pressed ? 0.8 : 1,
+                              },
+                            ]}
                             hitSlop={4}
                             onPress={() =>
                               setEditingMediaUrls((current) =>
@@ -380,14 +442,11 @@ export function ContentPostDialogs({
                               )
                             }
                           >
-                            <Text
-                              style={[
-                                styles.editMediaAction,
-                                { color: colors.destructive },
-                              ]}
-                            >
-                              حذف
-                            </Text>
+                            <Icon
+                              name="trash-2"
+                              size={15}
+                              color={colors.destructive}
+                            />
                           </Pressable>
                         </View>
                       </View>
@@ -396,11 +455,19 @@ export function ContentPostDialogs({
                 </ScrollView>
               </>
             ) : null}
-            <View style={styles.modalActions}>
+            <View style={styles.modalActionsRow}>
               <Pressable
+                accessibilityRole="button"
                 disabled={saving}
                 onPress={requestEditClose}
-                style={styles.modalActionButton}
+                style={({ pressed }) => [
+                  styles.modalSecondaryButton,
+                  {
+                    backgroundColor: colors.card,
+                    borderColor: colors.controlBorder,
+                    opacity: pressed ? 0.85 : 1,
+                  },
+                ]}
               >
                 <Text
                   style={[
@@ -412,8 +479,15 @@ export function ContentPostDialogs({
                 </Text>
               </Pressable>
               <Pressable
+                accessibilityRole="button"
                 disabled={saving}
-                style={styles.modalActionButton}
+                style={({ pressed }) => [
+                  styles.modalPrimaryButton,
+                  {
+                    backgroundColor: saving ? colors.disabled : colors.primary,
+                    opacity: pressed && !saving ? 0.88 : 1,
+                  },
+                ]}
                 onPress={async () => {
                   const body = editingBody.trim();
                   const editingPost = posts.find(
@@ -454,7 +528,24 @@ export function ContentPostDialogs({
                   }
                 }}
               >
-                <Text style={[styles.reviewAction, { color: colors.primary }]}>
+                {saving ? (
+                  <ActivityIndicator
+                    size="small"
+                    color={colors.disabledForeground}
+                  />
+                ) : (
+                  <Icon name="check" size={16} color={colors.primaryForeground} />
+                )}
+                <Text
+                  style={[
+                    styles.reviewAction,
+                    {
+                      color: saving
+                        ? colors.disabledForeground
+                        : colors.primaryForeground,
+                    },
+                  ]}
+                >
                   {saving ? "جارٍ الحفظ…" : "حفظ التعديل"}
                 </Text>
               </Pressable>
@@ -487,12 +578,43 @@ export function ContentPostDialogs({
               {
                 backgroundColor: colors.background,
                 borderColor: colors.border,
+                shadowColor: colors.shadow,
+                shadowOpacity: 0.18,
+                shadowRadius: 24,
+                shadowOffset: { width: 0, height: 10 },
+                elevation: 8,
               },
             ]}
           >
-            <Text style={[styles.postTitle, { color: colors.foreground }]}>
-              {hasPublishResult ? "نتيجة النشر" : "النشر اليدوي"}
-            </Text>
+            <View style={styles.modalHeaderRow}>
+              <Text style={[styles.modalTitle, { color: colors.foreground }]}>
+                {hasPublishResult ? "نتيجة النشر" : "النشر اليدوي"}
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="إغلاق حوار النشر"
+                disabled={publishing}
+                onPress={() => {
+                  setPublishDialogPostId(null);
+                  setPublishMessage(null);
+                  setPublishOutcome(null);
+                  setPublishChannelResults([]);
+                  setSelectedPublishChannels([]);
+                  setRetryChannels([]);
+                  setRetryConfirmationVisible(false);
+                }}
+                style={({ pressed }) => [
+                  styles.modalCloseButton,
+                  {
+                    backgroundColor: colors.card,
+                    borderColor: colors.border,
+                    opacity: pressed ? 0.8 : 1,
+                  },
+                ]}
+              >
+                <Icon name="x" size={18} color={colors.mutedForeground} />
+              </Pressable>
+            </View>
             {hasPublishResult ? (
               <>
                 {outcomePresentation ? (
@@ -503,7 +625,14 @@ export function ContentPostDialogs({
                       styles.publishOutcome,
                       {
                         borderColor: outcomePresentation.color,
-                        backgroundColor: colors.accent,
+                        backgroundColor:
+                          publishOutcome === "success"
+                            ? colors.greenSoft
+                            : publishOutcome === "failed"
+                              ? colors.destructiveSoft
+                              : publishOutcome === "uncertain"
+                                ? colors.warningSoft
+                                : colors.accent,
                       },
                     ]}
                   >
@@ -537,7 +666,10 @@ export function ContentPostDialogs({
                         key={result.channel}
                         style={[
                           styles.publishChannelResult,
-                          { borderColor: colors.border },
+                          {
+                            borderColor: colors.border,
+                            backgroundColor: colors.card,
+                          },
                         ]}
                       >
                         <SocialPlatformIcon platform={result.channel} size={22} />
@@ -551,14 +683,43 @@ export function ContentPostDialogs({
                             >
                               {platformLabel(result.channel)}
                             </Text>
-                            <Text
+                            <View
                               style={[
-                                styles.publishChannelStatus,
-                                { color: publishStatusColor(result.status) },
+                                styles.metaChip,
+                                {
+                                  borderColor: publishStatusColor(
+                                    result.status,
+                                  ),
+                                  backgroundColor:
+                                    result.status === "published"
+                                      ? colors.greenSoft
+                                      : result.status === "unknown" ||
+                                          result.status === "publishing"
+                                        ? colors.warningSoft
+                                        : colors.destructiveSoft,
+                                },
                               ]}
                             >
-                              {publishStatusLabel(result.status)}
-                            </Text>
+                              <Icon
+                                name={
+                                  result.status === "published"
+                                    ? "check"
+                                    : result.status === "publishing"
+                                      ? "clock"
+                                      : "alert-circle"
+                                }
+                                size={12}
+                                color={publishStatusColor(result.status)}
+                              />
+                              <Text
+                                style={[
+                                  styles.publishChannelStatus,
+                                  { color: publishStatusColor(result.status) },
+                                ]}
+                              >
+                                {publishStatusLabel(result.status)}
+                              </Text>
+                            </View>
                           </View>
                           {result.reason ? (
                             <Text
@@ -579,7 +740,16 @@ export function ContentPostDialogs({
                                 disabled={publishing}
                                 accessibilityState={{ busy: publishing, disabled: publishing }}
                                 onPress={() => onRetryFailedChannel(result.channel)}
-                                style={styles.publishLinkButton}
+                                style={({ pressed }) => [
+                                  styles.publishLinkButton,
+                                  styles.metaChip,
+                                  {
+                                    backgroundColor: colors.background,
+                                    borderColor: colors.primary,
+                                    alignSelf: "flex-start",
+                                    opacity: pressed ? 0.8 : 1,
+                                  },
+                                ]}
                               >
                                 <Icon name="refresh-cw" size={15} color={colors.primary} />
                                 <Text
@@ -624,11 +794,13 @@ export function ContentPostDialogs({
                         accessibilityState={{ selected, disabled: publishing || !connectionsLoaded }}
                         disabled={publishing || !connectionsLoaded}
                         onPress={() => onTogglePublishChannel(channel)}
-                        style={[
+                        style={({ pressed }) => [
                           styles.publishOption,
                           {
-                            backgroundColor: selected ? colors.accent : colors.background,
+                            backgroundColor: selected ? colors.accent : colors.card,
                             borderColor: selected ? colors.primary : colors.border,
+                            borderWidth: selected ? 2 : 1,
+                            opacity: pressed ? 0.88 : 1,
                           },
                         ]}
                       >
@@ -636,7 +808,9 @@ export function ContentPostDialogs({
                         <Text
                           style={[
                             styles.reviewAction,
-                            { color: colors.foreground },
+                            {
+                              color: selected ? colors.primary : colors.foreground,
+                            },
                           ]}
                         >
                           {platformLabel(channel)}
@@ -685,13 +859,15 @@ export function ContentPostDialogs({
                           selectedPublishChannels,
                         )
                       }
-                      style={[
+                      style={({ pressed }) => [
                         styles.publishNowButton,
                         {
                           backgroundColor:
                             selectedPublishChannels.length > 0 && !publishing
                               ? colors.primary
                               : colors.disabled,
+                          opacity: pressed ? 0.88 : 1,
+                          transform: [{ scale: pressed ? 0.99 : 1 }],
                         },
                       ]}
                     >
@@ -726,23 +902,36 @@ export function ContentPostDialogs({
                 <View
                   style={[
                     styles.retryConfirmation,
-                    { backgroundColor: colors.secondary },
+                    {
+                      backgroundColor: colors.warningSoft,
+                      borderColor: colors.warning,
+                    },
                   ]}
                 >
-                  <Text
-                    style={[
-                      styles.publishMessage,
-                      { color: colors.foreground },
-                    ]}
-                  >
-                    تحقّق أولاً من أن المنشور غير موجود على الصفحة. قد تظهر نسخة
-                    مكررة إذا كانت المحاولة السابقة قد نجحت.
-                  </Text>
-                  <View style={styles.modalActions}>
+                  <View style={styles.dateChip}>
+                    <Icon name="alert-circle" size={16} color={colors.warning} />
+                    <Text
+                      style={[
+                        styles.publishMessage,
+                        { color: colors.foreground, flexShrink: 1 },
+                      ]}
+                    >
+                      تحقّق أولاً من أن المنشور غير موجود على الصفحة. قد تظهر
+                      نسخة مكررة إذا كانت المحاولة السابقة قد نجحت.
+                    </Text>
+                  </View>
+                  <View style={styles.modalActionsRow}>
                     <Pressable
                       accessibilityRole="button"
                       onPress={() => setRetryConfirmationVisible(false)}
-                      style={styles.modalActionButton}
+                      style={({ pressed }) => [
+                        styles.modalSecondaryButton,
+                        {
+                          backgroundColor: colors.card,
+                          borderColor: colors.controlBorder,
+                          opacity: pressed ? 0.85 : 1,
+                        },
+                      ]}
                     >
                       <Text
                         style={[
@@ -755,7 +944,13 @@ export function ContentPostDialogs({
                     </Pressable>
                     <Pressable
                       accessibilityRole="button"
-                      style={styles.modalActionButton}
+                      style={({ pressed }) => [
+                        styles.modalPrimaryButton,
+                        {
+                          backgroundColor: colors.primary,
+                          opacity: pressed ? 0.88 : 1,
+                        },
+                      ]}
                       onPress={() => {
                         setRetryConfirmationVisible(false);
                         if (publishDialogPostId) {
@@ -767,8 +962,16 @@ export function ContentPostDialogs({
                         }
                       }}
                     >
+                      <Icon
+                        name="refresh-cw"
+                        size={15}
+                        color={colors.primaryForeground}
+                      />
                       <Text
-                        style={[styles.reviewAction, { color: colors.primary }]}
+                        style={[
+                          styles.reviewAction,
+                          { color: colors.primaryForeground },
+                        ]}
                       >
                         تأكيد وإعادة المحاولة
                       </Text>
@@ -779,8 +982,18 @@ export function ContentPostDialogs({
                 <Pressable
                   accessibilityRole="button"
                   onPress={() => setRetryConfirmationVisible(true)}
-                  style={styles.modalActionButton}
+                  style={({ pressed }) => [
+                    styles.metaChip,
+                    {
+                      backgroundColor: colors.card,
+                      borderColor: colors.primary,
+                      alignSelf: "flex-start",
+                      minHeight: 44,
+                      opacity: pressed ? 0.85 : 1,
+                    },
+                  ]}
                 >
+                  <Icon name="help-circle" size={15} color={colors.primary} />
                   <Text
                     style={[styles.reviewAction, { color: colors.primary }]}
                   >
@@ -789,11 +1002,18 @@ export function ContentPostDialogs({
                 </Pressable>
               )
             ) : null}
-            <View style={styles.modalActions}>
+            <View style={styles.modalActionsRow}>
               <Pressable
                 accessibilityRole="button"
                 disabled={publishing}
-                style={styles.modalActionButton}
+                style={({ pressed }) => [
+                  styles.modalSecondaryButton,
+                  {
+                    backgroundColor: colors.card,
+                    borderColor: colors.controlBorder,
+                    opacity: publishing ? 0.6 : pressed ? 0.85 : 1,
+                  },
+                ]}
                 onPress={() => {
                   setPublishDialogPostId(null);
                   setPublishMessage(null);
@@ -804,6 +1024,7 @@ export function ContentPostDialogs({
                   setRetryConfirmationVisible(false);
                 }}
               >
+                <Icon name="x" size={15} color={colors.mutedForeground} />
                 <Text
                   style={[
                     styles.reviewAction,
