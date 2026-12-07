@@ -143,6 +143,61 @@ router.get("/alerts", async (_req, res) => {
   });
 });
 
+type AutoReplyDecisionBreakdown = {
+  grounded: number;
+  corrected: number;
+  clarification: number;
+  withheld: number;
+};
+
+/**
+ * Decision telemetry written by the self-correcting pipeline ("did the reply
+ * pass on the first try, need one correction pass, ask a clarifying question,
+ * or get withheld?"). Reads a column that only exists after
+ * 20261207240000_auto_reply_decision.sql lands, so a missing column throws and
+ * this returns null instead of taking the whole console page down with it.
+ */
+const AUTO_REPLY_DECISION_TABLES = {
+  whatsapp: "public.mena_whatsapp_auto_reply_events",
+  meta: "public.mena_meta_auto_reply_jobs",
+} as const;
+
+async function autoReplyDecisionBreakdown(
+  channel: keyof typeof AUTO_REPLY_DECISION_TABLES,
+  since: Date,
+): Promise<AutoReplyDecisionBreakdown | null> {
+  try {
+    const result = await db.execute(sql`
+      select auto_reply_decision as decision, count(*)::integer as total
+      from ${sql.raw(AUTO_REPLY_DECISION_TABLES[channel])}
+      where created_at >= ${since.toISOString()}::timestamptz
+        and auto_reply_decision is not null
+      group by auto_reply_decision
+    `);
+    const rows =
+      (result as unknown as {
+        rows?: Array<{ decision: string | null; total: number | string }>;
+      })?.rows ?? [];
+    const breakdown: AutoReplyDecisionBreakdown = {
+      grounded: 0,
+      corrected: 0,
+      clarification: 0,
+      withheld: 0,
+    };
+    for (const row of rows) {
+      const key = row.decision as keyof AutoReplyDecisionBreakdown | null;
+      if (key && key in breakdown) breakdown[key] += intValue(row.total);
+    }
+    return breakdown;
+  } catch (error) {
+    logger.warn(
+      { err: error, channel },
+      "auto_reply_decision telemetry unavailable (migration pending?)",
+    );
+    return null;
+  }
+}
+
 function intValue(value: unknown): number {
   const parsed = typeof value === "string" ? Number(value) : value;
   return typeof parsed === "number" && Number.isFinite(parsed)
@@ -393,19 +448,25 @@ router.get("/auto-replies", async (req, res) => {
         .orderBy(desc(count()))
         .limit(10),
     ]);
-  const [whatsappWithheld, metaWithheld] = await Promise.all([
-    db
-      .select({ total: count() })
-      .from(menaWhatsAppAutoReplyEvents)
-      .where(
-        and(
-          gte(menaWhatsAppAutoReplyEvents.createdAt, window.since),
-          eq(menaWhatsAppAutoReplyEvents.errorCode, "AUTO_REPLY_FACTS_UNVERIFIED"),
+  const [whatsappDecisions, metaDecisions, whatsappWithheld, metaWithheld] =
+    await Promise.all([
+      autoReplyDecisionBreakdown("whatsapp", window.since),
+      autoReplyDecisionBreakdown("meta", window.since),
+      db
+        .select({ total: count() })
+        .from(menaWhatsAppAutoReplyEvents)
+        .where(
+          and(
+            gte(menaWhatsAppAutoReplyEvents.createdAt, window.since),
+            eq(
+              menaWhatsAppAutoReplyEvents.errorCode,
+              "AUTO_REPLY_FACTS_UNVERIFIED",
+            ),
+          ),
         ),
-      ),
-    db
-      .select({ total: count() })
-      .from(menaMetaAutoReplyJobs)
+      db
+        .select({ total: count() })
+        .from(menaMetaAutoReplyJobs)
       .where(
         and(
           gte(menaMetaAutoReplyJobs.createdAt, window.since),
@@ -521,6 +582,7 @@ router.get("/auto-replies", async (req, res) => {
         total: intValue(row.total),
       })),
       withheld: intValue(whatsappWithheld[0]?.total),
+      decisions: whatsappDecisions,
       backlog: intValue(whatsappBacklog[0]?.total),
       oldestPendingAt: whatsappOldest[0]?.oldest ?? null,
       recentFailures: whatsappRecent,
@@ -535,6 +597,7 @@ router.get("/auto-replies", async (req, res) => {
         total: intValue(row.total),
       })),
       withheld: intValue(metaWithheld[0]?.total),
+      decisions: metaDecisions,
       backlog: intValue(metaBacklog[0]?.total),
       oldestPendingAt: metaOldest[0]?.oldest ?? null,
       recentFailures: metaRecent,

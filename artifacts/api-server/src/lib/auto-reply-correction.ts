@@ -16,6 +16,20 @@
  *     merchant's own instructions. The model only rephrases.
  */
 
+/**
+ * Ops kill switch for the self-correction pass: set
+ * `MENA_AUTO_REPLY_SELF_CORRECTION=false` (or `0`) to disable it without a
+ * deploy. With the pass disabled, a failed fact check goes straight to
+ * "withheld" (the merchant sees the suggestion and gets a push), which is the
+ * behavior before the correction pass existed.
+ */
+export function autoReplySelfCorrectionEnabled(
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  const raw = (env.MENA_AUTO_REPLY_SELF_CORRECTION ?? "").trim().toLowerCase();
+  return raw !== "false" && raw !== "0" && raw !== "off";
+}
+
 export type AutoReplyCorrectionInput = {
   /** The grounded, redacted prompt the first draft saw. */
   groundedPrompt: string;

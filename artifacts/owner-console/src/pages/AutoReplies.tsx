@@ -7,7 +7,11 @@ import {
   formatStatus,
   statusTone,
 } from "../lib/format";
-import type { AutoRepliesResponse, AutoReplyFailure } from "../lib/types";
+import type {
+  AutoRepliesResponse,
+  AutoReplyDecisions,
+  AutoReplyFailure,
+} from "../lib/types";
 import { Badge, BarList, Card, Empty, StateNote } from "../components/ui";
 
 const windows = [
@@ -33,6 +37,62 @@ function errorCodeLabel(code: string): string {
 }
 
 type ChannelAutoReplyData = AutoRepliesResponse["whatsapp"];
+
+const decisionChips: Array<{
+  key: keyof AutoReplyDecisions;
+  label: string;
+  className: string;
+}> = [
+  {
+    key: "grounded",
+    label: "من أول محاولة",
+    className: "border-emerald-400/20 bg-emerald-400/5 text-emerald-200",
+  },
+  {
+    key: "corrected",
+    label: "صُحّح ذاتيًا",
+    className: "border-sky-400/20 bg-sky-400/5 text-sky-200",
+  },
+  {
+    key: "clarification",
+    label: "طلب توضيح من العميل",
+    className: "border-violet-400/20 bg-violet-400/5 text-violet-200",
+  },
+  {
+    key: "withheld",
+    label: "مسحوب للمراجعة",
+    className: "border-amber-400/20 bg-amber-400/5 text-amber-200",
+  },
+];
+
+function DecisionStrip({ decisions }: { decisions: AutoReplyDecisions }) {
+  const total =
+    decisions.grounded +
+    decisions.corrected +
+    decisions.clarification +
+    decisions.withheld;
+  if (total === 0) return null;
+  return (
+    <div className="mb-4">
+      <p
+        className="mb-2 text-xs text-slate-400"
+        title="قرار خط المعالجة افهم ← أنشئ ← تحقق ← صحّح لكل رد آلي في النافذة."
+      >
+        قرار خط المعالجة
+      </p>
+      <div className="flex flex-wrap gap-2">
+        {decisionChips.map((chip) => (
+          <span
+            key={chip.key}
+            className={`tabular rounded-lg border px-2 py-1 text-xs ${chip.className}`}
+          >
+            {chip.label}: {formatNumber(decisions[chip.key])}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 function ChannelSummaryCard({
   title,
@@ -70,6 +130,8 @@ function ChannelSummaryCard({
           </dd>
         </div>
       </dl>
+
+      {channel.decisions ? <DecisionStrip decisions={channel.decisions} /> : null}
 
       <p className="mb-2 text-xs text-slate-400">توزيع الحالات</p>
       <BarList

@@ -128,6 +128,8 @@ import {
   filterWhatsAppMediaItems,
   shouldSyncWhatsAppMessage,
 } from "../lib/whatsapp-sync-options";
+import { recordAutoReplyDecision } from "./auto-reply-decision";
+import { notifyAutoReplyDraft } from "./push-notifications";
 import {
   generateWhatsAppAutoReplyDecision,
   sendWhatsAppAutoReply,
@@ -1756,7 +1758,10 @@ async function processWhatsAppAutoReplyAsync(input: {
   // the same sequence, which used to be written out twice: mark the event
   // `sending` (so a crash from here on is read as "may have landed"), send,
   // record the outbound message in the conversation, settle the event as sent.
-  const deliverReply = async (text: string): Promise<void> => {
+  const deliverReply = async (
+    text: string,
+    decision: "grounded" | "corrected" | "clarification" = "grounded",
+  ): Promise<void> => {
     const bodyText = text.trim();
     // Never call the provider with an empty message — the generated reply
     // should already be non-empty by this point, but a redaction/finalize
@@ -1870,6 +1875,12 @@ async function processWhatsAppAutoReplyAsync(input: {
           ),
         ),
       );
+    await recordAutoReplyDecision({
+      table: "whatsapp",
+      id: input.claimId,
+      workspaceId: input.connection.workspaceId,
+      decision,
+    });
   };
   try {
     if (!isWhatsAppDirectPhoneJid(input.remoteJid)) {
@@ -1987,7 +1998,7 @@ async function processWhatsAppAutoReplyAsync(input: {
           text: input.customerMessage,
         });
         if (orderIntake.kind !== "ignored") {
-          await deliverReply(orderIntake.text);
+          await deliverReply(orderIntake.text, "grounded");
           return;
         }
 
@@ -2110,6 +2121,19 @@ async function processWhatsAppAutoReplyAsync(input: {
             workspaceId: input.connection.workspaceId,
             errorCode: "AUTO_REPLY_FACTS_UNVERIFIED",
           });
+          await recordAutoReplyDecision({
+            table: "whatsapp",
+            id: input.claimId,
+            workspaceId: input.connection.workspaceId,
+            decision: "withheld",
+          });
+          await notifyAutoReplyDraft({
+            workspaceId: input.connection.workspaceId,
+            channel: "whatsapp",
+            // Only feeds the dedupe bucket (route stays /inbox/whatsapp):
+            // one alert per chat per hour, not one per workspace.
+            conversationId: input.remoteJidHash,
+          });
           try {
             await db.insert(menaWhatsAppDirectMessages)
               .values(
@@ -2140,7 +2164,14 @@ async function processWhatsAppAutoReplyAsync(input: {
           return;
         }
 
-        await deliverReply(reply);
+        await deliverReply(
+          reply,
+          generation.decision === "corrected"
+            ? "corrected"
+            : generation.decision === "clarification"
+              ? "clarification"
+              : "grounded",
+        );
       },
     });
     if (consentGate.status === "opted_out") {

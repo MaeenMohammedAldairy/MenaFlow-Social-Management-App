@@ -28,6 +28,7 @@ import {
   verifyAutoReplyFacts,
 } from "./auto-reply-verification.ts";
 import {
+  autoReplySelfCorrectionEnabled,
   buildAutoReplyCorrectionPrompt,
   type AutoReplyCorrectionCaller,
 } from "./auto-reply-correction.ts";
@@ -1523,29 +1524,40 @@ input: {
     return { text: finalized, decision: "grounded" };
   }
   // One self-correction attempt: the model sees exactly what it got wrong.
-  const correctionPrompt = buildAutoReplyCorrectionPrompt({
-    groundedPrompt: customerEvent,
-    rejectedReply: finalized,
-    violations: verification.violations,
-  });
-  const correctionOptions = {
-    ...textAiProviderOptions({ system: systemInstruction, user: correctionPrompt }),
-    temperature: 0.2,
-    maxTokens: 1024,
-    timeoutMs: 20_000,
-  };
+  // Skipped entirely when the ops kill switch is set.
+  const maySelfCorrect = autoReplySelfCorrectionEnabled();
+  const correctionPrompt = maySelfCorrect
+    ? buildAutoReplyCorrectionPrompt({
+        groundedPrompt: customerEvent,
+        rejectedReply: finalized,
+        violations: verification.violations,
+      })
+    : null;
+  const correctionOptions = correctionPrompt
+    ? {
+        ...textAiProviderOptions({
+          system: systemInstruction,
+          user: correctionPrompt,
+        }),
+        temperature: 0.2,
+        maxTokens: 1024,
+        timeoutMs: 20_000,
+      }
+    : null;
   let corrected: string | null = null;
   try {
-    const correction = input.correctionProvider
-      ? await input.correctionProvider(correctionOptions)
-      : await callMeteredAiProvider(input.workspaceId, correctionOptions);
-    corrected = truncateAutoReplyText(
-      finalizeMetaAutoReplyText(
-        correction.content.trim(),
-        input.productImagesWillBeSent,
-      ),
-      autoReplyMaxReplyLength,
-    );
+    if (correctionOptions) {
+      const correction = input.correctionProvider
+        ? await input.correctionProvider(correctionOptions)
+        : await callMeteredAiProvider(input.workspaceId, correctionOptions);
+      corrected = truncateAutoReplyText(
+        finalizeMetaAutoReplyText(
+          correction.content.trim(),
+          input.productImagesWillBeSent,
+        ),
+        autoReplyMaxReplyLength,
+      );
+    }
   } catch (error) {
     logger.warn(
       {

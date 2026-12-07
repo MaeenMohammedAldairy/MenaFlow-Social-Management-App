@@ -51,6 +51,8 @@ import {
   autoReplyLoopGuardCode,
   autoReplySupersededCode,
 } from "./auto-reply-policy";
+import { recordAutoReplyDecision } from "./auto-reply-decision";
+import { notifyAutoReplyDraft } from "./push-notifications";
 import { planAutoReplyFailure } from "./auto-reply-failure";
 import { formatMetaOrderDraftReply } from "./meta-order-messages";
 import { processMetaOrderIntake } from "./meta-order-intake";
@@ -1117,6 +1119,18 @@ async function processJob(job: typeof menaMetaAutoReplyJobs.$inferSelect) {
         code: generation.code ?? null,
       });
       await markJob(job.id, job.workspaceId, "skipped", "AUTO_REPLY_FACTS_UNVERIFIED");
+      await recordAutoReplyDecision({
+        table: "meta",
+        id: job.id,
+        workspaceId: job.workspaceId,
+        decision: "withheld",
+      });
+      await notifyAutoReplyDraft({
+        workspaceId: job.workspaceId,
+        channel: item.platform,
+        conversationId: item.conversationId,
+        platform: item.platform,
+      });
       return;
     }
     const [latestSettings] = await db
@@ -1283,6 +1297,17 @@ async function processJob(job: typeof menaMetaAutoReplyJobs.$inferSelect) {
       return;
     }
     await markJob(job.id, job.workspaceId, "sent", null);
+    await recordAutoReplyDecision({
+      table: "meta",
+      id: job.id,
+      workspaceId: job.workspaceId,
+      decision:
+        generation.decision === "corrected"
+          ? "corrected"
+          : generation.decision === "clarification"
+            ? "clarification"
+            : "grounded",
+    });
   } catch (error) {
     if (
       externalSendStarted &&

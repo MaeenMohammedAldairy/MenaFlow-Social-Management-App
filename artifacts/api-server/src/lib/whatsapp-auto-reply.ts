@@ -13,6 +13,7 @@ import {
   verifyAutoReplyFacts,
 } from "./auto-reply-verification.ts";
 import {
+  autoReplySelfCorrectionEnabled,
   buildAutoReplyCorrectionPrompt,
   type AutoReplyCorrectionCaller,
 } from "./auto-reply-correction.ts";
@@ -170,23 +171,34 @@ export async function generateWhatsAppAutoReplyDecision(
     return { text: reply, decision: "grounded" };
   }
   // One self-correction attempt: the model sees exactly what it got wrong.
-  const correctionPrompt = buildAutoReplyCorrectionPrompt({
-    groundedPrompt: userText,
-    rejectedReply: reply,
-    violations: verification.violations,
-  });
-  const correctionOptions = {
-    ...textAiProviderOptions({ system: systemInstruction, user: correctionPrompt }),
-    temperature: 0.2,
-    maxTokens: 1024,
-    timeoutMs: 20_000,
-  };
+  // Skipped entirely when the ops kill switch is set.
+  const maySelfCorrect = autoReplySelfCorrectionEnabled();
+  const correctionPrompt = maySelfCorrect
+    ? buildAutoReplyCorrectionPrompt({
+        groundedPrompt: userText,
+        rejectedReply: reply,
+        violations: verification.violations,
+      })
+    : null;
+  const correctionOptions = correctionPrompt
+    ? {
+        ...textAiProviderOptions({
+          system: systemInstruction,
+          user: correctionPrompt,
+        }),
+        temperature: 0.2,
+        maxTokens: 1024,
+        timeoutMs: 20_000,
+      }
+    : null;
   let corrected: string | null = null;
   try {
-    const correction = options?.correctionProvider
-      ? await options.correctionProvider(correctionOptions)
-      : await callMeteredAiProvider(workspaceId, correctionOptions);
-    corrected = finalizeWhatsAppAutoReplyText(correction.content);
+    if (correctionOptions) {
+      const correction = options?.correctionProvider
+        ? await options.correctionProvider(correctionOptions)
+        : await callMeteredAiProvider(workspaceId, correctionOptions);
+      corrected = finalizeWhatsAppAutoReplyText(correction.content);
+    }
   } catch (error) {
     logger.warn(
       {
