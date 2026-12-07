@@ -137,3 +137,21 @@ test("the product workspace route files exist where they are registered", () => 
     );
   }
 });
+
+test("post details is signed-in only and its file exists", () => {
+  // The screen reads the workspace post cache and can edit, publish and delete
+  // a post, so it must never be reachable to a signed-out visitor.
+  assert.ok(
+    signedInOnly.includes("post/[id]"),
+    "post/[id] must be registered under guard={isSignedIn}"
+  );
+  assert.equal(
+    signedOutOnly.includes("post/[id]"),
+    false,
+    "post/[id] must not be registered for signed-out visitors"
+  );
+  assert.ok(
+    existsSync(new URL("post/[id].tsx", import.meta.url)),
+    "post/[id].tsx is registered in _layout.tsx but the file is missing"
+  );
+});

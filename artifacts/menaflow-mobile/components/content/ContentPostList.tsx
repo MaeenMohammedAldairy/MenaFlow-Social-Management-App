@@ -19,6 +19,7 @@ import {
   type RefreshControlProps,
   type ScrollViewProps,
 } from "react-native";
+import { router } from "expo-router";
 import { AppAlert as Alert, showAppNotice } from "@/components/AppFeedback";
 import { Image } from "expo-image";
 import { CairoText as Text } from "@/components/CairoTypography";
@@ -351,6 +352,21 @@ const PostCard = memo(function PostCard({
                   ) ?? "غير محدد")}
             </Text>
           </View>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`عرض تفاصيل ${displayTitle}`}
+            hitSlop={6}
+            testID="post-details"
+            onPress={() =>
+              router.push({ pathname: "/post/[id]", params: { id: post.id } })
+            }
+            style={[
+              styles.postDetailsButton,
+              { backgroundColor: colors.accent },
+            ]}
+          >
+            <Icon name="chevron-left" size={17} color={colors.primary} />
+          </Pressable>
         </View>
 
         {reviewReason &&
@@ -1014,6 +1030,30 @@ const PostCard = memo(function PostCard({
                   { borderTopColor: colors.border },
                 ]}
               >
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="عرض تفاصيل المنشور"
+                  testID="post-details-secondary"
+                  onPress={() =>
+                    router.push({
+                      pathname: "/post/[id]",
+                      params: { id: post.id },
+                    })
+                  }
+                  style={[
+                    styles.postActionButton,
+                    { borderColor: colors.border },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.reviewAction,
+                      { color: colors.primary },
+                    ]}
+                  >
+                    التفاصيل
+                  </Text>
+                </Pressable>
                 <Pressable
                   accessibilityRole="button"
                   testID="post-edit"
