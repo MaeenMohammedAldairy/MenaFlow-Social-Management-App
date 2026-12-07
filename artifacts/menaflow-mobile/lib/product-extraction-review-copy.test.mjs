@@ -462,13 +462,46 @@ test("the catalog routes add/edit to the single product workspace instead of hos
   assert.match(mobileScreen, /router\.push\("\/product\/new"\)/);
   assert.match(mobileScreen, /pathname: "\/product\/new", params: \{ seed: token \}/);
   assert.match(mobileScreen, /pathname: "\/product\/\[id\]"/);
-  // Publishing keeps its dedicated dialog on the catalog route.
-  assert.match(mobileScreen, /<ProductPublishModal/);
-  assert.match(mobileScreen, /publishProductId/);
+  // Both screens share one publish dialog workflow.
+  assert.match(mobileScreen, /useProductPublishWorkflow\(/);
+  assert.match(mobileScreen, /<ProductPublishDialog/);
   const detail = read("../components/products/ProductDetailScreen.tsx");
   assert.match(detail, /useProductEditorWorkflow\(/);
   assert.match(detail, /usePreventRemove\(/);
   assert.doesNotMatch(detail, /editProductId/);
+});
+
+test("publishing from product details opens the shared dialog in place without exiting to the catalog", () => {
+  const detail = read("../components/products/ProductDetailScreen.tsx");
+  const dialog = read("../components/products/ProductPublishDialog.tsx");
+  const workflow = read("../hooks/use-product-publish-workflow.ts");
+  const startPublish = /const startPublish = \(\) => \{([\s\S]*?)\n  \};/.exec(
+    detail,
+  );
+  assert.ok(startPublish, "product detail has a startPublish handler");
+  assert.match(startPublish[1], /publishWorkflow\.openReview\(\)/);
+  assert.doesNotMatch(startPublish[1], /router\.|CATALOG_FALLBACK/);
+  assert.doesNotMatch(detail, /publishProductId/);
+  assert.doesNotMatch(mobileScreen, /publishProductId/);
+  assert.match(
+    detail,
+    /<ProductPublishDialog\s+workflow=\{publishWorkflow\}\s+products=\{publishProducts\}/,
+  );
+  assert.match(
+    mobileScreen,
+    /<ProductPublishDialog\s+workflow=\{publishWorkflow\}\s+products=\{selectedProducts\}/,
+  );
+  assert.match(dialog, /<ProductPublishModal/);
+  assert.match(dialog, /onClose=\{workflow\.closeReview\}/);
+  assert.doesNotMatch(workflow, /router\./);
+  // Caption writes and settled jobs refresh the open product's text and history,
+  // not only the catalog list behind it.
+  assert.match(workflow, /\["product-catalog", userKey\]/);
+  assert.match(workflow, /\["catalog-product", userKey, workspaceId\]/);
+  assert.match(
+    workflow,
+    /\["product-changes", userKey, workspaceId, productId\]/,
+  );
 });
 
 test("review filter counts are hidden when the first load fails", () => {
