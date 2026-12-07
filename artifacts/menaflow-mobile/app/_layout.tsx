@@ -284,6 +284,7 @@ function AppNavigator({ isSignedIn }: { isSignedIn: boolean }) {
         />
         <Stack.Screen name="product/[id]" options={{ headerShown: false }} />
         <Stack.Screen name="product/new" options={{ headerShown: false }} />
+        <Stack.Screen name="post/[id]" options={{ headerShown: false }} />
         <Stack.Screen name="oauth/meta" options={{ headerShown: false }} />
       </Stack.Protected>
       <Stack.Screen name="index" options={{ headerShown: false }} />
