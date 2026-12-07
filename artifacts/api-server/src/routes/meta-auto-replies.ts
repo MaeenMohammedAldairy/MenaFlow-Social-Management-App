@@ -38,9 +38,13 @@ import { fetchInboundWebhookAttempts } from "../lib/inbound-delivery-log";
 import { requireWorkspace, requestWorkspaceId } from "../lib/workspace-context";
 import {
   generateMetaAutoReply,
-  matchMetaAutoReplyProduct,
-  formatMetaAutoReplyPrice,
+  metaPostSearchText,
+  requestedMetaProductImages,
 } from "../lib/meta-auto-reply";
+import {
+  resolveAutoReplyCatalogContext,
+  toMetaAutoReplyProductContext,
+} from "../lib/auto-reply-catalog";
 import {
   mediaRequestOrigin,
   mediaUrls,
@@ -894,43 +898,42 @@ router.post(
     }
     try {
       let matchingProduct = null;
+      let catalogSummary: Awaited<
+        ReturnType<typeof resolveAutoReplyCatalogContext>
+      >["catalogSummary"] = [];
+      let matchingProductCandidates: Awaited<
+        ReturnType<typeof resolveAutoReplyCatalogContext>
+      >["matchingProductCandidates"] = [];
+      let totalVerifiedProducts: number | null = null;
+      let isNewArrivalsQuery = false;
+      const context = [{ role: "customer" as const, text: message.slice(0, 2000) }];
       try {
-        const candidates = await db
-          .select()
-          .from(products)
-          .where(
-            and(
-              eq(products.workspaceId, workspaceId),
-              eq(products.status, "active"),
-              isNotNull(products.verifiedAt),
-            ),
-          )
-          .orderBy(desc(products.updatedAt))
-          .limit(100);
-
-        const matched = matchMetaAutoReplyProduct(candidates, message);
-        if (matched) {
-          matchingProduct = {
-            sku: matched.sku,
-            name: matched.name,
-            aliases: matched.aliases,
-            description: matched.description,
-            price: formatMetaAutoReplyPrice(matched.price),
-            currency: matched.currency,
-            availability: matched.availability,
-            verifiedAt: matched.verifiedAt?.toISOString() ?? "",
-          };
-        }
+        const catalogContext = await resolveAutoReplyCatalogContext({
+          workspaceId,
+          currentMessage: message,
+          searchText: metaPostSearchText(message, context),
+          allowBrowseSummary: true,
+        });
+        matchingProduct = catalogContext.matchingProduct
+          ? toMetaAutoReplyProductContext(catalogContext.matchingProduct)
+          : null;
+        catalogSummary = catalogContext.catalogSummary;
+        matchingProductCandidates = catalogContext.matchingProductCandidates;
+        totalVerifiedProducts = catalogContext.totalVerifiedProducts;
+        isNewArrivalsQuery = catalogContext.isNewArrivalsQuery;
       } catch {
         // ignore product lookup error during test
       }
 
+      const customerRequestedImages =
+        kind === "message" && requestedMetaProductImages(message, context);
       const reply = await generateMetaAutoReply({
         workspaceId,
-        context: [{ role: "customer", text: message.slice(0, 2000) }],
+        context,
         post: null,
         contactInfo: "",
         pageBusinessInfo: null,
+        customerRequestedImages,
         productImagesWillBeSent: false,
         isFirstCustomerMessage: true,
         platform,
@@ -941,6 +944,10 @@ router.post(
           instructions: settings.instructions,
         },
         matchingProduct,
+        catalogSummary,
+        matchingProductCandidates,
+        totalVerifiedProducts,
+        isNewArrivalsQuery,
       });
       res.json({ reply, matchedProduct: matchingProduct?.name ?? null });
     } catch (error) {

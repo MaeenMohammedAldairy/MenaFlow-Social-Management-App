@@ -13,6 +13,8 @@ import {
   finalizeMetaAutoReplyText,
   formatMetaAutoReplyPrice,
   hasPreviousMetaAutoReplyInteraction,
+  isMetaCatalogBrowseQuery,
+  isMetaNewArrivalsQuery,
   metaBusinessInfoRequested,
   metaAutoReplyEnabled,
   metaPostSearchTerms,
@@ -23,6 +25,7 @@ import {
   metaAutoReplyUnderstandingOpenAiResponseFormat,
   parseMetaAutoReplyUnderstanding,
   requestedMetaProductImages,
+  resolveMetaAutoReplyProductMatch,
   retryMetaAutoReplyGeneration,
   META_AUTO_REPLY_QUOTA_PAUSE_ENV_KEY,
   metaAutoReplyLimitPauseMs,
@@ -2293,3 +2296,246 @@ test("matches products when customers write model numbers or SKUs with Arabic-In
     "SKU-204",
   );
 });
+
+test("isolates conversation context across multi-day session gaps and max age", () => {
+  const oldReply = conversationEvent({
+    id: "dec-4",
+    text: "رف منظم",
+    replyText: "سعر رف منظم الحمّام الثلاثي هو 4000 ريال يمني.",
+    occurredAt: new Date("2026-12-04T17:54:12.000Z"),
+  });
+  const greetingToday = conversationEvent({
+    id: "dec-7-greeting",
+    text: "السلام عليكم",
+    replyText: "وعليكم السلام ورحمة الله وبركاته",
+    occurredAt: new Date("2026-12-07T22:00:27.000Z"),
+  });
+  const browseToday = conversationEvent({
+    id: "dec-7-browse",
+    text: "ايش معاكم",
+    occurredAt: new Date("2026-12-07T22:01:26.000Z"),
+  });
+
+  const context = buildMetaAutoReplyConversationContext(browseToday, [
+    oldReply,
+    greetingToday,
+  ]);
+  assert.deepEqual(
+    context.map(({ text }) => text),
+    ["السلام عليكم", "وعليكم السلام ورحمة الله وبركاته", "ايش معاكم"],
+  );
+
+  // Within the 24-hour session window, prior turns stay intact.
+  const morningFollowUp = conversationEvent({
+    id: "next-morning",
+    text: "هل متوفر؟",
+    occurredAt: new Date("2026-12-05T08:00:00.000Z"),
+  });
+  const sameSession = buildMetaAutoReplyConversationContext(morningFollowUp, [
+    oldReply,
+  ]);
+  assert.equal(sameSession.length, 3);
+  assert.equal(sameSession[0]?.text, "رف منظم");
+});
+
+test("detects colloquial Arabic and English catalog browse and new-arrivals queries without catching specific product questions", () => {
+  for (const query of [
+    "ايش معاكم",
+    "إيش معاكم اليوم؟",
+    "ايش عندكم",
+    "وش عندكم بضاعة؟",
+    "شو في عندكم؟",
+    "ماهي المنتجات المتوفرة",
+    "اعرض لي الكتالوج والاسعار",
+    "what do you have?",
+  ]) {
+    assert.equal(isMetaCatalogBrowseQuery(query), true, query);
+    assert.equal(isMetaNewArrivalsQuery(query), false, query);
+  }
+
+  for (const query of [
+    "ايش الجديد",
+    "إيش الجديد؟",
+    "وش الجديد عندكم",
+    "شو في جديد",
+    "السلام عليكم ايش معاكم منتجات جديدة؟",
+    "أحدث المنتجات",
+    "what's new today?",
+    "new arrivals",
+  ]) {
+    assert.equal(isMetaCatalogBrowseQuery(query), true, query);
+    assert.equal(isMetaNewArrivalsQuery(query), true, query);
+  }
+
+  for (const specific of [
+    "ايش عندكم ساعات رجالي؟",
+    "ماهي الساعات الرجالي المتوفرة",
+    "ايش معاكم ولاعات؟",
+    "هل عندكم صور للمنظف؟",
+    "عندكم ألوان ثانية؟",
+    "كم سعر المشط الحراري الجديد؟",
+    "بكم. الرف",
+    "السلام عليكم",
+    "من انت؟",
+  ]) {
+    assert.equal(isMetaCatalogBrowseQuery(specific), false, specific);
+    assert.equal(isMetaNewArrivalsQuery(specific), false, specific);
+  }
+});
+
+test("clears search terms for browse queries and resolves feature/usage follow-ups", () => {
+  const history = [
+    { role: "customer", text: "رف منظم" },
+    { role: "business", text: "سعر رف منظم الحمّام الثلاثي 4000 ريال يمني." },
+  ];
+  assert.equal(metaPostSearchText("ايش معاكم", history), "");
+  assert.equal(metaPostSearchText("ايش الجديد", history), "");
+
+  for (const followUp of [
+    "ليش ينفع",
+    "والميزات؟",
+    "مواصفاته؟",
+    "ملحقاته؟",
+    "تفاصيله؟",
+  ]) {
+    assert.equal(
+      metaPostSearchText(followUp, [...history, { role: "customer", text: followUp }]),
+      "رف منظم",
+      followUp,
+    );
+  }
+});
+
+test("indexes meaningful 2-letter Arabic product nouns while skipping short particles", () => {
+  const shelfTerms = metaPostSearchTerms("بكم. الرف");
+  assert.ok(shelfTerms.has("رف"));
+  const particleTerms = metaPostSearchTerms("في من عن مع شو وش بس هل ما لا");
+  assert.equal(particleTerms.size, 0);
+
+  const catalog = [
+    {
+      name: "رف منظم الحمّام الثلاثي",
+      sku: "SHELF-1",
+      aliases: [],
+      description: "رف عصري 3 طوابق",
+    },
+    {
+      name: "ولاعة كهربائية قابلة لاعادة الشحن والطي",
+      sku: "LIGHTER-1",
+      aliases: [],
+      description: "تشحن عبر USB",
+    },
+  ];
+  assert.equal(
+    matchMetaAutoReplyProduct(catalog, "بكم. الرف")?.sku,
+    "SHELF-1",
+  );
+  assert.equal(
+    matchMetaAutoReplyProduct(catalog, "الولاعه")?.sku,
+    "LIGHTER-1",
+  );
+});
+
+test("matches verified structured facts without double-counting description text and exposes tied candidates", () => {
+  const catalog = [
+    {
+      name: "ولاعة كهربائية",
+      sku: "L-1",
+      aliases: [],
+      description: "ولاعة قابلة للطي",
+      features: [
+        { value: "شحن سريع تايبسي", verified: true },
+        { value: "ميزة غير مؤكدة بالليزر", verified: false },
+      ],
+      specifications: [{ value: "4 مصابيح LED", verified: true }],
+      accessories: [{ value: "كيبل شحن مغناطيسي", verified: true }],
+    },
+    {
+      name: "مرش الرنج",
+      sku: "S-1",
+      aliases: [],
+      description: "مرش لاسلكي",
+      features: [{ value: "بطارية قابلة للشحن", verified: true }],
+      specifications: [],
+      accessories: [],
+    },
+  ];
+  assert.equal(
+    matchMetaAutoReplyProduct(catalog, "عندكم شيء تايبسي مع كيبل مغناطيسي؟")?.sku,
+    "L-1",
+  );
+  assert.equal(
+    matchMetaAutoReplyProduct(catalog, "عندكم بالليزر؟"),
+    null,
+  );
+
+  // Quoted verbatim features must not double-score over a product whose description holds the same text.
+  const verbatimTie = resolveMetaAutoReplyProductMatch(
+    [
+      {
+        name: "الساعات الجدارية ثلاثية الأبعاد (3D)",
+        sku: "CLK-1",
+        aliases: [],
+        description: "ساعة حائط مقاومة للماء",
+        features: [{ value: "مقاومة للماء", verified: true }],
+      },
+      {
+        name: "الساعات الجدارية ثلاثية الأبعاد (3D)",
+        sku: "CLK-2",
+        aliases: [],
+        description: "ساعة حائط مقاومة للماء",
+        features: [],
+      },
+    ],
+    "الساعات الجدارية مقاومة للماء",
+  );
+  assert.equal(verbatimTie.product, null);
+  assert.deepEqual(
+    verbatimTie.tiedCandidates.map((item) => item.sku),
+    ["CLK-1", "CLK-2"],
+  );
+});
+
+test("instructs model never to apologize for images unless customerRequestedImages is true and treats business turns as non-authoritative", () => {
+  const instruction = buildMetaAutoReplySystemInstruction(
+    { language: "ar", tone: "friendly_professional", instructions: "" },
+    "facebook",
+    "message",
+    false,
+  );
+  assert.match(instruction, /customerRequestedImages تساوي false/);
+  assert.match(instruction, /فلا تذكر الصور ولا تعتذر عن عدم توفرها/);
+  assert.match(instruction, /role: "business" السابقة في conversation هي سياق محادثة فقط/);
+  assert.match(instruction, /catalogProducts/);
+  assert.match(instruction, /matchingProductCandidates/);
+
+  const prompt = buildMetaAutoReplyPrompt(
+    [{ role: "customer", text: "ايش الجديد" }],
+    null,
+    "",
+    false,
+    null,
+    null,
+    {
+      customerRequestedImages: false,
+      catalogSummary: [
+        {
+          sku: "L-1",
+          name: "ولاعة كهربائية",
+          price: "1300",
+          currency: "YER",
+          availability: "in_stock",
+        },
+      ],
+      totalVerifiedProducts: 17,
+      isNewArrivalsQuery: true,
+    },
+  );
+  const serialized = JSON.parse(prompt.split("\n")[1]);
+  assert.equal(serialized.customerRequestedImages, false);
+  assert.equal(serialized.productImagesWillBeSent, false);
+  assert.equal(serialized.catalogProducts.length, 1);
+  assert.equal(serialized.totalVerifiedProducts, 17);
+  assert.equal(serialized.isNewArrivalsQuery, true);
+});
+

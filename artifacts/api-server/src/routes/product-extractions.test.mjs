@@ -147,16 +147,31 @@ test("stale proposal acceptance rolls back without overwriting newer product val
 
 test("a current proposal applies and records its reviewed values", async () => {
   await withRoutes(async (url) => {
+    const oldVerifiedAt = new Date("2026-12-02T04:12:05.000Z");
     fixture.rows.menaProductChangeProposals = [{ id: "proposal", workspaceId: "ws", status: "proposed", productId: "product", suggestionId: "suggestion", diff: { name: { before: "Original", after: "Suggested" } } }];
-    fixture.rows.products = [{ id: "product", workspaceId: "ws", name: "Original" }];
+    fixture.rows.products = [{ id: "product", workspaceId: "ws", name: "Original", status: "active", verifiedAt: oldVerifiedAt }];
     fixture.rows.productExtractionSuggestions = [{ id: "suggestion", workspaceId: "ws", status: "update_proposed" }];
     const response = await post(`${url}/social/products/change-proposals/proposal/decide`, { decision: "accepted" });
     assert.equal(response.status, 200);
     assert.equal(fixture.rows.products[0].name, "Suggested");
+    assert.ok(fixture.rows.products[0].verifiedAt instanceof Date);
+    assert.ok(fixture.rows.products[0].verifiedAt.getTime() > oldVerifiedAt.getTime());
     assert.equal(fixture.rows.menaProductChangeProposals[0].status, "accepted");
     const changes = fixture.inserted.find((entry) => entry.table === "menaProductChanges").value;
     assert.equal(changes[0].beforeValue, "Original");
     assert.equal(changes[0].afterValue, "Suggested");
+  });
+});
+
+test("accepting a proposal on a draft product does not stamp verifiedAt", async () => {
+  await withRoutes(async (url) => {
+    fixture.rows.menaProductChangeProposals = [{ id: "proposal-draft", workspaceId: "ws", status: "proposed", productId: "product-draft", suggestionId: "suggestion-draft", diff: { name: { before: "Draft", after: "Updated Draft" } } }];
+    fixture.rows.products = [{ id: "product-draft", workspaceId: "ws", name: "Draft", status: "draft", verifiedAt: null }];
+    fixture.rows.productExtractionSuggestions = [{ id: "suggestion-draft", workspaceId: "ws", status: "update_proposed" }];
+    const response = await post(`${url}/social/products/change-proposals/proposal-draft/decide`, { decision: "accepted" });
+    assert.equal(response.status, 200);
+    assert.equal(fixture.rows.products[0].name, "Updated Draft");
+    assert.equal(fixture.rows.products[0].verifiedAt, null);
   });
 });
 
