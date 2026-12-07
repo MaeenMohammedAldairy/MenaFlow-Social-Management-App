@@ -105,7 +105,6 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
     updatePostStatus,
     updatePost,
     publishPost,
-    deletePost,
     refreshPosts,
     syncing,
     syncError,
@@ -984,7 +983,6 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
             onPublish={onPublish}
             onApprove={onApprove}
             updatePostStatus={updatePostStatus}
-            deletePost={deletePost}
       />
       <ContentPostDialogs
         posts={posts}

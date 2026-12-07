@@ -54,6 +54,7 @@ import {
 } from "@workspace/api-client-react";
 import { isLocalAuthDisabled } from "@/constants/auth";
 import { ContentPostDialogs } from "@/components/content/ContentPostDialogs";
+import { PostPreviewModal } from "@/components/content/PostPreviewModal";
 import { styles } from "@/components/content/content-styles";
 import {
   formatArabicDate,
@@ -324,6 +325,10 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
   const [viewer, setViewer] = useState<{ uri: string; label: string } | null>(
     null,
   );
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const markMediaFailed = useCallback((mediaUrl: string) => {
+    setFailedMediaUrls((current) => new Set(current).add(mediaUrl));
+  }, []);
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
@@ -391,9 +396,20 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
           "تم اعتماد المنشور للنشر التلقائي",
         );
       }
+      return approved;
     } finally {
       setApproving(false);
     }
+  };
+
+  const onSaveDraft = (target: Post) => {
+    void updatePostStatus(target.id, "draft").catch((error) =>
+      showAppNotice({
+        title: "تعذر حفظ المسودة",
+        message: formatUserErrorMessage(error, "تعذر تحديث حالة المنشور."),
+        tone: "error",
+      }),
+    );
   };
 
   const onSendToReview = (target: Post) => {
@@ -552,11 +568,16 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
     post.status === "failed";
   const canApprove = post.status === "review";
   const canSendToReview = post.status === "draft";
+  const canSaveDraft =
+    post.status !== "draft" &&
+    post.status !== "published" &&
+    post.status !== "publishing";
   const showActions =
     canEdit ||
     canPublish ||
     canApprove ||
     canSendToReview ||
+    canSaveDraft ||
     failures.length > 0;
 
   return (
@@ -813,9 +834,17 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
                 />
               ) : null}
               {canEdit ||
+              canSaveDraft ||
               (canPublish && (canApprove || canSendToReview)) ||
               isUnknownFacebook(post) ? (
                 <View style={styles.detailsActionsRow}>
+                  <ActionButton
+                    label="معاينة"
+                    icon="eye"
+                    secondary
+                    style={{ flexGrow: 1, flexBasis: "42%" }}
+                    onPress={() => setPreviewOpen(true)}
+                  />
                   {canPublish && (canApprove || canSendToReview) ? (
                     <ActionButton
                       label={
@@ -837,6 +866,15 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
                       secondary
                       style={{ flexGrow: 1, flexBasis: "42%" }}
                       onPress={() => onEdit(post)}
+                    />
+                  ) : null}
+                  {canSaveDraft ? (
+                    <ActionButton
+                      label="حفظ كمسودة"
+                      icon="save"
+                      secondary
+                      style={{ flexGrow: 1, flexBasis: "42%" }}
+                      onPress={() => onSaveDraft(post)}
                     />
                   ) : null}
                   {isUnknownFacebook(post) ? (
@@ -1500,6 +1538,28 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
         retryConfirmationVisible={retryConfirmationVisible}
         setRetryConfirmationVisible={setRetryConfirmationVisible}
       />
+
+      {previewOpen ? (
+        <PostPreviewModal
+          key={post.id}
+          post={post}
+          autoPublish={autoPublishSettings.enabled}
+          mediaPreviewUrls={mediaPreviewUrls}
+          failedMediaUrls={failedMediaUrls}
+          markMediaFailed={markMediaFailed}
+          approving={approving}
+          onApprove={onApproveCurrent}
+          onPublish={(target) => {
+            setPreviewOpen(false);
+            onPublish(target);
+          }}
+          onEdit={(target) => {
+            setPreviewOpen(false);
+            onEdit(target);
+          }}
+          onClose={() => setPreviewOpen(false)}
+        />
+      ) : null}
 
       <Modal
         visible={viewer !== null}

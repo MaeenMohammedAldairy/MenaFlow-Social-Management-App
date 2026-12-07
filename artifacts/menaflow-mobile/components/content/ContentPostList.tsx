@@ -12,15 +12,13 @@ import {
   AccessibilityInfo,
   FlatList,
   Linking,
-  Modal,
   Pressable,
-  ScrollView,
   View,
   type RefreshControlProps,
   type ScrollViewProps,
 } from "react-native";
 import { router } from "expo-router";
-import { AppAlert as Alert, showAppNotice } from "@/components/AppFeedback";
+import { showAppNotice } from "@/components/AppFeedback";
 import { Image } from "expo-image";
 import { CairoText as Text } from "@/components/CairoTypography";
 import {
@@ -49,16 +47,18 @@ import {
   displayPostTitle,
   hasPostTitle,
   mediaPreviewUrl,
-  mediaUrlForApp,
   platformLabel,
   postMediaType,
   postReadiness,
   publishReasonLabel,
   signedMediaResourceKey,
   statusInfo,
-  whatsappMediaIdFromUrl,
 } from "@/lib/content-utils";
 import { styles } from "./content-styles";
+import {
+  postReadinessMessage,
+  videoThumbnailUrl,
+} from "./PostPreviewModal";
 
 type ContentPostListProps = {
   header?: ReactNode;
@@ -85,10 +85,7 @@ type ContentPostListProps = {
   onPublish: (post: Post) => void;
   onApprove: (post: Post, options?: { silent?: boolean }) => Promise<boolean>;
   updatePostStatus: (postId: string, status: PostStatus) => Promise<void>;
-  deletePost: (postId: string) => Promise<void>;
 };
-
-type MetaChannel = Extract<Post["channels"][number], "facebook" | "instagram">;
 
 /** One glyph per engagement counter, shared by the card strip. */
 const ENGAGEMENT_ICONS: Record<string, LucideIconName> = {
@@ -99,82 +96,6 @@ const ENGAGEMENT_ICONS: Record<string, LucideIconName> = {
   reach: "users",
   impressions: "eye",
 };
-
-function previewChannels(post: Post): MetaChannel[] {
-  const configuredChannels = post.channels.filter(
-    (channel): channel is MetaChannel =>
-      channel === "facebook" || channel === "instagram",
-  );
-  return configuredChannels.length > 0
-    ? configuredChannels
-    : ["facebook", "instagram"];
-}
-
-function previewText(post: Post, channel: MetaChannel): string {
-  if (
-    channel === "instagram" &&
-    typeof post.metadata?.instagramBody === "string" &&
-    post.metadata.instagramBody.trim()
-  ) {
-    return post.metadata.instagramBody;
-  }
-  return post.body || post.title || "لا يوجد نص للمنشور";
-}
-
-function formatPreviewText(text: string): string {
-  return text
-    .replace(/\r\n?/g, "\n")
-    .replace(/^\s*\*+\s*$/gm, "")
-    .replace(/\*/g, "")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
-}
-
-function previewTextLines(text: string) {
-  return formatPreviewText(text)
-    .split("\n")
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .map((line) => {
-      const bullet = line.match(/^[•\-]\s*(.+)$/);
-      return {
-        text: bullet?.[1] ?? line,
-        isBullet: Boolean(bullet),
-        isHeading: !bullet && /[:：]\s*$/.test(line),
-      };
-    });
-}
-
-function postReadinessMessage(post: Post): string | null {
-  const { hasText, hasMedia } = postReadiness(post);
-  if (!hasText && !hasMedia) {
-    return "أضف نصاً وأرفق وسيطاً واحداً على الأقل قبل الاعتماد أو النشر.";
-  }
-  if (!hasText) {
-    return "أضف نصاً للمنشور قبل اعتماده أو نشره.";
-  }
-  if (!hasMedia) {
-    return "أرفق وسيطاً واحداً على الأقل قبل اعتماد المنشور أو نشره.";
-  }
-  return null;
-}
-
-// A real thumbnail when one was already generated for a video. Falls back to
-// null (icon placeholder) rather than the raw video file, which <Image>
-// cannot render and would flip into a permanent error state.
-function videoThumbnailUrl(
-  post: Post,
-  mediaUrl: string,
-  index: number,
-  mediaPreviewUrls: Record<string, string>,
-): string | null {
-  const mediaId = whatsappMediaIdFromUrl(mediaUrl);
-  const thumbnail =
-    (mediaId ? mediaPreviewUrls[`${mediaId}:thumbnail`] : undefined) ??
-    post.mediaPreviewUrls?.[index] ??
-    null;
-  return thumbnail ? mediaUrlForApp(thumbnail) : null;
-}
 
 type PostCardProps = {
   post: Post;
@@ -191,15 +112,10 @@ type PostCardProps = {
   onPublish: (post: Post) => void;
   onApprove: (post: Post, options?: { silent?: boolean }) => Promise<boolean>;
   updatePostStatus: (postId: string, status: PostStatus) => Promise<void>;
-  deletePost: (postId: string) => Promise<void>;
   expandedPostIds: Set<string>;
   setExpandedPostIds: Dispatch<SetStateAction<Set<string>>>;
-  expandedActionPostIds: Set<string>;
-  setExpandedActionPostIds: Dispatch<SetStateAction<Set<string>>>;
   approvingPostId: string | null;
   setApprovingPostId: Dispatch<SetStateAction<string | null>>;
-  setPreviewPost: Dispatch<SetStateAction<Post | null>>;
-  setPreviewChannel: Dispatch<SetStateAction<MetaChannel>>;
 };
 
 /**
@@ -225,15 +141,10 @@ const PostCard = memo(function PostCard({
   onPublish,
   onApprove,
   updatePostStatus,
-  deletePost,
   expandedPostIds,
   setExpandedPostIds,
-  expandedActionPostIds,
-  setExpandedActionPostIds,
   approvingPostId,
   setApprovingPostId,
-  setPreviewPost,
-  setPreviewChannel,
 }: PostCardProps) {
   const colors = useColors();
     const status = statusInfo(post.status, { autoPublish });
@@ -243,7 +154,6 @@ const PostCard = memo(function PostCard({
     const hasOwnTitle = hasPostTitle(post);
     const readinessMessage = postReadinessMessage(post);
     const expanded = expandedPostIds.has(post.id);
-    const actionsExpanded = expandedActionPostIds.has(post.id);
     const publishChannelResults = post.channels.flatMap((channel) => {
       if (channel !== "facebook" && channel !== "instagram")
         return [];
@@ -1081,7 +991,7 @@ const PostCard = memo(function PostCard({
                     accessibilityRole="button"
                     accessibilityLabel={
                       primaryAction === "preview"
-                        ? "معاينة ومراجعة المنشور"
+                        ? "مراجعة المنشور في صفحة التفاصيل"
                         : primaryAction === "submit"
                           ? "إرسال المنشور للمراجعة"
                           : post.status === "failed"
@@ -1104,10 +1014,12 @@ const PostCard = memo(function PostCard({
                     ]}
                     onPress={() => {
                   if (primaryAction === "preview") {
-                    setPreviewChannel(
-                      previewChannels(post)[0] ?? "facebook",
-                    );
-                    setPreviewPost(post);
+                    // Reviewing happens on the details screen now, which
+                    // also hosts the platform preview, edit, and publish.
+                    router.push({
+                      pathname: "/post/[id]",
+                      params: { id: post.id },
+                    });
                   } else if (primaryAction === "submit") {
                     void updatePostStatus(post.id, "review").catch(
                       (error) =>
@@ -1222,269 +1134,6 @@ const PostCard = memo(function PostCard({
                 </Text>
               </Pressable>
             ) : null}
-            <Pressable
-              accessibilityRole="button"
-              accessibilityState={{ expanded: actionsExpanded }}
-              onPress={() =>
-                setExpandedActionPostIds((current) => {
-                  const next = new Set(current);
-                  if (next.has(post.id)) next.delete(post.id);
-                  else next.add(post.id);
-                  return next;
-                })
-              }
-              style={({ pressed }) => [
-                styles.morePostActionsButton,
-                {
-                  borderColor: colors.border,
-                  backgroundColor: colors.background,
-                  opacity: pressed ? 0.85 : 1,
-                },
-              ]}
-            >
-              <Icon
-                name="more-horizontal"
-                size={16}
-                color={colors.mutedForeground}
-              />
-              <Text
-                style={[
-                  styles.reviewAction,
-                  { color: colors.foreground },
-                ]}
-              >
-                المزيد
-              </Text>
-              <Icon
-                name={actionsExpanded ? "chevron-up" : "chevron-down"}
-                size={15}
-                color={colors.mutedForeground}
-              />
-            </Pressable>
-            {actionsExpanded ? (
-              <View
-                style={[
-                  styles.secondaryPostActions,
-                  { borderTopColor: colors.border },
-                ]}
-              >
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="عرض تفاصيل المنشور"
-                  testID="post-details-secondary"
-                  onPress={() =>
-                    router.push({
-                      pathname: "/post/[id]",
-                      params: { id: post.id },
-                    })
-                  }
-                  style={({ pressed }) => [
-                    styles.postActionButton,
-                    {
-                      borderColor: colors.border,
-                      backgroundColor: colors.secondary,
-                      opacity: pressed ? 0.85 : 1,
-                    },
-                  ]}
-                >
-                  <Icon name="file-text" size={15} color={colors.primary} />
-                  <Text
-                    style={[
-                      styles.reviewAction,
-                      { color: colors.primary },
-                    ]}
-                  >
-                    التفاصيل
-                  </Text>
-                </Pressable>
-                <Pressable
-                  accessibilityRole="button"
-                  testID="post-edit"
-                  onPress={() => onEdit(post)}
-                  style={({ pressed }) => [
-                    styles.postActionButton,
-                    {
-                      borderColor: colors.border,
-                      backgroundColor: colors.secondary,
-                      opacity: pressed ? 0.85 : 1,
-                    },
-                  ]}
-                >
-                  <Icon name="edit-3" size={15} color={colors.primary} />
-                  <Text
-                    style={[
-                      styles.reviewAction,
-                      { color: colors.primary },
-                    ]}
-                  >
-                    تعديل
-                  </Text>
-                </Pressable>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="معاينة المنشور والنتيجة"
-                  testID="post-preview"
-                  onPress={() => {
-                    setPreviewChannel(
-                      previewChannels(post)[0] ?? "facebook",
-                    );
-                    setPreviewPost(post);
-                  }}
-                  style={({ pressed }) => [
-                    styles.postActionButton,
-                    {
-                      borderColor: colors.border,
-                      backgroundColor: colors.secondary,
-                      opacity: pressed ? 0.85 : 1,
-                    },
-                  ]}
-                >
-                  <Icon name="eye" size={15} color={colors.primary} />
-                  <Text
-                    style={[
-                      styles.reviewAction,
-                      { color: colors.primary },
-                    ]}
-                  >
-                    المعاينة
-                  </Text>
-                </Pressable>
-                {post.status !== "published" &&
-                post.status !== "publishing" &&
-                post.status !== "failed" ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    disabled={Boolean(readinessMessage)}
-                    accessibilityState={{
-                      disabled: Boolean(readinessMessage),
-                    }}
-                    testID="post-publish"
-                    onPress={() => onPublish(post)}
-                    style={({ pressed }) => [
-                      styles.postActionButton,
-                      {
-                        borderColor: colors.border,
-                        backgroundColor: readinessMessage
-                          ? colors.disabled
-                          : colors.secondary,
-                        opacity: pressed ? 0.85 : 1,
-                      },
-                    ]}
-                  >
-                    <Icon
-                      name="send"
-                      size={15}
-                      color={
-                        readinessMessage
-                          ? colors.disabledForeground
-                          : colors.green
-                      }
-                    />
-                    <Text
-                      style={[
-                        styles.reviewAction,
-                        {
-                          color: readinessMessage
-                            ? colors.disabledForeground
-                            : colors.green,
-                        },
-                      ]}
-                    >
-                      {post.status === "draft" || post.status === "review"
-                        ? "اعتماد ونشر"
-                        : "نشر يدوي"}
-                    </Text>
-                  </Pressable>
-                ) : null}
-                {post.status !== "draft" &&
-                post.status !== "published" &&
-                post.status !== "publishing" ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    testID="post-save-draft"
-                    onPress={() =>
-                      void updatePostStatus(post.id, "draft").catch(
-                        (error) =>
-                          showAppNotice({
-                            title: "تعذر حفظ المسودة",
-                            message: formatUserErrorMessage(
-                              error,
-                              "تعذر تحديث حالة المنشور.",
-                            ),
-                            tone: "error",
-                          }),
-                      )
-                    }
-                    style={({ pressed }) => [
-                      styles.postActionButton,
-                      {
-                        borderColor: colors.border,
-                        backgroundColor: colors.secondary,
-                        opacity: pressed ? 0.85 : 1,
-                      },
-                    ]}
-                  >
-                    <Icon name="save" size={15} color={colors.mutedForeground} />
-                    <Text
-                      style={[
-                        styles.reviewAction,
-                        { color: colors.mutedForeground },
-                      ]}
-                    >
-                      حفظ كمسودة
-                    </Text>
-                  </Pressable>
-                ) : null}
-                {post.status !== "publishing" ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="حذف المنشور"
-                    testID="post-delete"
-                    style={({ pressed }) => [
-                      styles.deleteActionButton,
-                      {
-                        backgroundColor: colors.destructiveSoft,
-                        borderWidth: 1,
-                        borderColor: colors.border,
-                        opacity: pressed ? 0.8 : 1,
-                      },
-                    ]}
-                    onPress={() =>
-                      Alert.alert(
-                        "حذف المنشور؟",
-                        post.status === "published"
-                          ? "سيُحذف سجل المنشور من مساحة العمل والخادم فقط؛ وسيبقى المنشور على المنصة."
-                          : "سيُحذف هذا المنشور نهائياً من مساحة العمل والخادم.",
-                        [
-                          { text: "إلغاء", style: "cancel" },
-                          {
-                            text: "حذف",
-                            style: "destructive",
-                            onPress: () =>
-                              void deletePost(post.id).catch((error) =>
-                                showAppNotice({
-                                  title: "تعذر حذف المنشور",
-                                  message: formatUserErrorMessage(
-                                    error,
-                                    "تعذر حذف المنشور من مساحة العمل.",
-                                  ),
-                                  tone: "error",
-                                }),
-                              ),
-                          },
-                        ],
-                      )
-                    }
-                  >
-                    <Icon
-                      name="trash-2"
-                      size={16}
-                      color={colors.destructive}
-                    />
-                  </Pressable>
-                ) : null}
-              </View>
-            ) : null}
           </View>
         </View>
       </View>
@@ -1516,24 +1165,17 @@ export function ContentPostList({
   onPublish,
   onApprove,
   updatePostStatus,
-  deletePost,
 }: ContentPostListProps) {
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const [expandedPostIds, setExpandedPostIds] = useState<Set<string>>(
     () => new Set(),
   );
-  const [expandedActionPostIds, setExpandedActionPostIds] = useState<
-    Set<string>
-  >(() => new Set());
   const [failedMediaUrls, setFailedMediaUrls] = useState<Set<string>>(
     () => new Set(),
   );
   const mediaRefreshAttempts = useRef(new Map<string, number>());
   const [approvingPostId, setApprovingPostId] = useState<string | null>(null);
-  const [previewPost, setPreviewPost] = useState<Post | null>(null);
-  const [previewChannel, setPreviewChannel] = useState<MetaChannel>("facebook");
-  const activePreviewChannels = previewPost ? previewChannels(previewPost) : [];
 
   // Latest-ref delegation: the parent recreates these handlers on every
   // render (search typing, polling). Forwarding through a ref keeps the
@@ -1545,7 +1187,6 @@ export function ContentPostList({
     onApprove,
     onVerifyFacebookStatus,
     updatePostStatus,
-    deletePost,
     onMediaError,
   });
   handlersRef.current = {
@@ -1554,7 +1195,6 @@ export function ContentPostList({
     onApprove,
     onVerifyFacebookStatus,
     updatePostStatus,
-    deletePost,
     onMediaError,
   };
   const stableOnEdit = useCallback((post: Post) => handlersRef.current.onEdit(post), []);
@@ -1571,10 +1211,6 @@ export function ContentPostList({
   const stableUpdatePostStatus = useCallback(
     (postId: string, status: PostStatus) =>
       handlersRef.current.updatePostStatus(postId, status),
-    [],
-  );
-  const stableDeletePost = useCallback(
-    (postId: string) => handlersRef.current.deletePost(postId),
     [],
   );
   const markMediaFailed = useCallback((mediaUrl: string) => {
@@ -1659,15 +1295,10 @@ export function ContentPostList({
               onPublish={stableOnPublish}
               onApprove={stableOnApprove}
               updatePostStatus={stableUpdatePostStatus}
-              deletePost={stableDeletePost}
               expandedPostIds={expandedPostIds}
               setExpandedPostIds={setExpandedPostIds}
-              expandedActionPostIds={expandedActionPostIds}
-              setExpandedActionPostIds={setExpandedActionPostIds}
               approvingPostId={approvingPostId}
               setApprovingPostId={setApprovingPostId}
-              setPreviewPost={setPreviewPost}
-              setPreviewChannel={setPreviewChannel}
             />
           )
         }
@@ -1792,366 +1423,6 @@ export function ContentPostList({
         keyboardDismissMode="on-drag"
         showsVerticalScrollIndicator={false}
       />
-      <Modal
-        visible={previewPost !== null}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setPreviewPost(null)}
-      >
-        <View
-          style={[styles.modalBackdrop, { backgroundColor: colors.overlay }]}
-        >
-          <View
-            style={[
-              styles.previewModal,
-              {
-                backgroundColor: colors.background,
-                borderColor: colors.border,
-                shadowColor: colors.shadow,
-                shadowOpacity: 0.18,
-                shadowRadius: 24,
-                shadowOffset: { width: 0, height: 10 },
-                elevation: 8,
-              },
-            ]}
-          >
-            {previewPost ? (
-              <>
-                <View style={styles.previewHeader}>
-                  <View style={styles.previewHeading}>
-                    <Text
-                      style={[styles.postTitle, { color: colors.foreground }]}
-                    >
-                      معاينة المنشور
-                    </Text>
-                    <Text
-                      numberOfLines={2}
-                      style={[
-                        styles.previewTitle,
-                        { color: colors.mutedForeground },
-                      ]}
-                    >
-                      {displayPostTitle(previewPost)}
-                    </Text>
-                  </View>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="إغلاق معاينة المنشور"
-                    onPress={() => setPreviewPost(null)}
-                    style={({ pressed }) => [
-                      styles.previewCloseButton,
-                      {
-                        backgroundColor: colors.card,
-                        borderColor: colors.border,
-                        opacity: pressed ? 0.8 : 1,
-                      },
-                    ]}
-                  >
-                    <Icon name="x" size={19} color={colors.mutedForeground} />
-                  </Pressable>
-                </View>
-                <View style={styles.previewStatusRow}>
-                  <StatusPill
-                    label={statusInfo(previewPost.status, { autoPublish }).label}
-                    tone={statusInfo(previewPost.status, { autoPublish }).tone}
-                  />
-                  <View style={styles.dateChip}>
-                    <Icon name="clock" size={13} color={colors.mutedForeground} />
-                    <Text
-                      style={[styles.postDate, { color: colors.mutedForeground }]}
-                    >
-                      {formatArabicDateTime(
-                        previewPost.sourceMessageDate ?? previewPost.createdAt,
-                      ) ?? "غير محدد"}
-                    </Text>
-                  </View>
-                </View>
-                <View style={styles.previewPlatformTabs}>
-                  {activePreviewChannels.map((channel) => {
-                    const selected = previewChannel === channel;
-                    return (
-                      <Pressable
-                        key={channel}
-                        accessibilityRole="button"
-                        accessibilityState={{ selected }}
-                        onPress={() => setPreviewChannel(channel)}
-                        style={({ pressed }) => [
-                          styles.previewPlatformTab,
-                          {
-                            borderColor: selected
-                              ? colors.primary
-                              : colors.border,
-                            backgroundColor: selected
-                              ? colors.primary
-                              : colors.card,
-                            opacity: pressed ? 0.85 : 1,
-                          },
-                        ]}
-                      >
-                        <SocialPlatformIcon platform={channel} size={18} />
-                        <Text
-                          style={[
-                            styles.reviewAction,
-                            {
-                              color: selected
-                                ? colors.primaryForeground
-                                : colors.mutedForeground,
-                            },
-                          ]}
-                        >
-                          {platformLabel(channel)}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-                <ScrollView
-                  style={styles.previewScroll}
-                  contentContainerStyle={styles.previewScrollContent}
-                >
-                  <View
-                    style={[
-                      styles.previewBodyCard,
-                      {
-                        backgroundColor: colors.card,
-                        borderColor: colors.border,
-                        borderStartColor: colors.primary,
-                        borderStartWidth: 4,
-                      },
-                    ]}
-                  >
-                    {previewTextLines(
-                      previewText(previewPost, previewChannel),
-                    ).map(({ text, isBullet, isHeading }, index) => (
-                      <View
-                        key={`${index}-${text}`}
-                        style={[
-                          isBullet
-                            ? styles.previewBulletRow
-                            : styles.previewLine,
-                          isHeading && styles.previewSectionHeading,
-                        ]}
-                      >
-                        {isBullet ? (
-                          <Text
-                            style={[
-                              styles.previewBullet,
-                              { color: colors.primary },
-                            ]}
-                          >
-                            •
-                          </Text>
-                        ) : null}
-                        <Text
-                          selectable
-                          style={[
-                            styles.previewBody,
-                            { color: colors.foreground },
-                            isHeading && styles.previewHeadingText,
-                          ]}
-                        >
-                          {text}
-                        </Text>
-                      </View>
-                    ))}
-                  </View>
-                  {previewPost.mediaUrls?.length ? (
-                    <View style={styles.previewMediaSection}>
-                      <View style={styles.dateChip}>
-                        <Icon name="image" size={15} color={colors.primary} />
-                        <Text
-                          style={[styles.mediaLabel, { color: colors.primary }]}
-                        >
-                          الوسائط
-                        </Text>
-                        <View
-                          style={[
-                            styles.groupCountPill,
-                            { backgroundColor: colors.accent },
-                          ]}
-                        >
-                          <Text
-                            style={[
-                              styles.groupCountText,
-                              { color: colors.accentForeground },
-                            ]}
-                          >
-                            {formatArabicNumber(previewPost.mediaUrls.length)}
-                          </Text>
-                        </View>
-                      </View>
-                      <View style={styles.previewMediaList}>
-                        {previewPost.mediaUrls.map((mediaUrl, index) => {
-                          const mediaType = postMediaType(
-                            previewPost,
-                            mediaUrl,
-                          );
-                          const videoThumb =
-                            mediaType === "video"
-                              ? videoThumbnailUrl(
-                                  previewPost,
-                                  mediaUrl,
-                                  index,
-                                  mediaPreviewUrls,
-                                )
-                              : null;
-                          return mediaType === "image" ? (
-                            <Image
-                              key={`${mediaUrl}-${index}`}
-                              source={{
-                                uri: mediaPreviewUrl(
-                                  mediaUrl,
-                                  previewPost.mediaPreviewUrls?.[index],
-                                  mediaPreviewUrls,
-                                ),
-                              }}
-                              style={styles.mediaImage}
-                              contentFit="cover"
-                              cachePolicy="disk"
-                              accessibilityLabel={`وسيط ${index + 1} للمنشور`}
-                            />
-                          ) : mediaType === "video" &&
-                            videoThumb != null &&
-                            !failedMediaUrls.has(videoThumb) ? (
-                            <View key={`${mediaUrl}-${index}`}>
-                              <Image
-                                source={{ uri: videoThumb }}
-                                style={styles.mediaImage}
-                                contentFit="cover"
-                                cachePolicy="disk"
-                                accessibilityLabel={`مصغّر فيديو ${index + 1} للمنشور`}
-                                onError={() => markMediaFailed(videoThumb)}
-                              />
-                              <View
-                                style={[
-                                  styles.mediaVideoBadge,
-                                  { backgroundColor: colors.primary },
-                                ]}
-                              >
-                                <Icon
-                                  name="play"
-                                  size={12}
-                                  color={colors.primaryForeground}
-                                />
-                                <Text
-                                  style={[
-                                    styles.mediaVideoLabel,
-                                    { color: colors.primaryForeground },
-                                  ]}
-                                >
-                                  فيديو
-                                </Text>
-                              </View>
-                            </View>
-                          ) : (
-                            <View
-                              key={`${mediaUrl}-${index}`}
-                              style={[
-                                styles.previewMediaPlaceholder,
-                                { backgroundColor: colors.accent },
-                              ]}
-                            >
-                              <Icon
-                                name={
-                                  mediaType === "video" ? "play" : "file-text"
-                                }
-                                size={18}
-                                color={colors.accentForeground}
-                              />
-                              <Text
-                                style={[
-                                  styles.mediaVideoLabel,
-                                  { color: colors.accentForeground },
-                                ]}
-                              >
-                                {mediaType === "video" ? "فيديو" : "مستند"}
-                              </Text>
-                            </View>
-                          );
-                        })}
-                      </View>
-                    </View>
-                  ) : null}
-                </ScrollView>
-                <View
-                  style={[
-                    styles.previewActionBar,
-                    { borderTopColor: colors.border },
-                  ]}
-                >
-                  {previewPost.status === "review" ? (
-                    <ActionButton
-                      compact
-                      label={
-                        approvingPostId === previewPost.id
-                          ? "جارٍ الاعتماد…"
-                          : "اعتماد"
-                      }
-                      icon="check"
-                      disabled={
-                        Boolean(postReadinessMessage(previewPost)) ||
-                        approvingPostId === previewPost.id
-                      }
-                      onPress={() => {
-                        const postToApprove = previewPost;
-                        setApprovingPostId(postToApprove.id);
-                        void onApprove(postToApprove)
-                          .then(() => {
-                            AccessibilityInfo.announceForAccessibility(
-                              "تم اعتماد المنشور للنشر التلقائي",
-                            );
-                            setPreviewPost(null);
-                          })
-                          .finally(() => setApprovingPostId(null));
-                      }}
-                    />
-                  ) : null}
-                  {["review", "approved", "scheduled", "failed"].includes(
-                    previewPost.status,
-                  ) ? (
-                    <ActionButton
-                      compact
-                      secondary
-                      label={
-                        previewPost.status === "failed"
-                          ? "إعادة المحاولة"
-                          : "نشر الآن"
-                      }
-                      icon={
-                        previewPost.status === "failed"
-                          ? "refresh-cw"
-                          : "send"
-                      }
-                      disabled={Boolean(postReadinessMessage(previewPost))}
-                      onPress={() => {
-                        setPreviewPost(null);
-                        onPublish(previewPost);
-                      }}
-                    />
-                  ) : null}
-                  <ActionButton
-                    compact
-                    secondary
-                    label="تعديل"
-                    icon="edit-3"
-                    onPress={() => {
-                      setPreviewPost(null);
-                      onEdit(previewPost);
-                    }}
-                  />
-                  <ActionButton
-                    compact
-                    secondary
-                    label="إغلاق"
-                    icon="x"
-                    onPress={() => setPreviewPost(null)}
-                  />
-                </View>
-              </>
-            ) : null}
-          </View>
-        </View>
-      </Modal>
     </>
   );
 }
