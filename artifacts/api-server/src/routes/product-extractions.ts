@@ -1567,10 +1567,14 @@ router.post(
         }
         const nextName =
           typeof patch.name === "string" ? patch.name : product.name;
+        const now = new Date();
         patch.normalizedName = normalizedProductName(nextName);
         patch.updatedBy = actorId;
         patch.updatedReason = "extraction_update";
-        patch.updatedAt = new Date();
+        patch.updatedAt = now;
+        if (product.status === "active" && product.verifiedAt) {
+          patch.verifiedAt = now;
+        }
         await transaction
           .update(products)
           .set(patch)

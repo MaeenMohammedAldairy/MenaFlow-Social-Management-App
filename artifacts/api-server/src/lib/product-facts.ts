@@ -232,6 +232,32 @@ export function totalFactCount(facts: ProductFactMap): number {
   return PRODUCT_FACT_KINDS.reduce((total, kind) => total + facts[kind].length, 0);
 }
 
+/**
+ * Grounded fact values safe to quote to customers and index for product
+ * matching. Unverified AI leads (`verified !== true`) are intentionally dropped.
+ */
+export function verifiedProductFactValues(
+  facts: unknown,
+  limit = MAX_FACTS_PER_KIND,
+): string[] {
+  if (!Array.isArray(facts) || limit <= 0) return [];
+  const values: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of facts) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+    const item = raw as { value?: unknown; verified?: unknown };
+    if (item.verified !== true) continue;
+    const text = boundedValue(item.value);
+    if (!text) continue;
+    const key = foldFactText(text);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    values.push(text);
+    if (values.length >= limit) break;
+  }
+  return values;
+}
+
 /** Older image readings did not distinguish image facts from written facts.
  * Keep their leads, but do not silently promote them to verified catalog truth. */
 export function markLegacyVisionFactsUnverified(

@@ -1,7 +1,47 @@
-import { and, desc, eq, inArray, isNotNull, or, sql } from "drizzle-orm";
+import {
+  and,
+  desc,
+  eq,
+  inArray,
+  isNotNull,
+  or,
+  sql,
+  type SQLWrapper,
+} from "drizzle-orm";
 import { db, products } from "@workspace/db";
 import { metaPostSearchTerms } from "./meta-auto-reply.ts";
 import { extractLookupSkuCandidates } from "./order-intake-policy.ts";
+
+const ARABIC_FOLD_FROM =
+  "أإآٱىة\u064B\u064C\u064D\u064E\u064F\u0650\u0651\u0652\u0653\u0654\u0655\u0656\u0657\u0658\u0659\u065A\u065B\u065C\u065D\u065E\u065F\u0670\u0640";
+const ARABIC_FOLD_TO = "اااايه";
+
+/**
+ * Mirrors `metaPostSearchTerms` Arabic normalization in PostgreSQL so stems
+ * like «ولاعه» and «حمام» pre-filter rows stored as «ولاعة» and «الحمّام».
+ */
+export function foldedArabicSql(expression: SQLWrapper) {
+  return sql`translate(coalesce(${expression}, ''), ${ARABIC_FOLD_FROM}, ${ARABIC_FOLD_TO})`;
+}
+
+export function escapeLikePattern(value: string): string {
+  return value.replace(/[\\%_]/gu, "\\$&");
+}
+
+export function extractProductLookupStems(text: string, limit = 3): string[] {
+  const allTerms = metaPostSearchTerms(text);
+  const stems = new Set<string>();
+  for (const term of allTerms) {
+    const bare = term.startsWith("ال") ? term.slice(2) : term;
+    const candidate = bare && allTerms.has(bare) ? bare : term;
+    if (candidate.length >= 3 || /^[\u0621-\u064A]{2}$/u.test(candidate)) {
+      stems.add(candidate);
+    }
+  }
+  return [...stems]
+    .sort((a, b) => b.length - a.length || a.localeCompare(b))
+    .slice(0, limit);
+}
 
 export type OrderProductLookupRow = {
   id: string;
@@ -24,10 +64,6 @@ export function availableProductQuantity(
 
 const FUZZY_CANDIDATE_CAP = 200;
 const VARIANT_CANDIDATE_CAP = 20;
-
-function escapeLike(value: string): string {
-  return value.replace(/[\\%_]/gu, "\\$&");
-}
 
 /**
  * Catalog-size-independent candidate loader (Finding 13).
@@ -112,7 +148,7 @@ export async function loadOrderProductCandidates(input: {
           baseWhere,
           or(
             ...skuCandidates.map(
-              (sku) => sql`${skuLower} LIKE ${`${escapeLike(sku)}-%`} ESCAPE '\\'`,
+              (sku) => sql`${skuLower} LIKE ${`${escapeLikePattern(sku)}-%`} ESCAPE '\\'`,
             ),
           ),
         ),
@@ -123,26 +159,19 @@ export async function loadOrderProductCandidates(input: {
   }
 
   // `%حراري%` matches both «حراري» and «الحراري», whereas `%الحراري%` misses a
-  // bare noun in the product name. Strip the article and dedupe stems before
-  // picking the three longest distinctive terms.
-  const stems = new Set<string>();
-  for (const term of metaPostSearchTerms(input.text)) {
-    const stem = term.startsWith("ال") ? term.slice(2) : term;
-    if (stem.length >= 3) stems.add(stem);
-  }
-  const terms = [...stems]
-    .sort((a, b) => b.length - a.length || a.localeCompare(b))
-    .slice(0, 3);
+  // bare noun in the product name. Strip the article (when safe) and dedupe
+  // stems before picking the three longest distinctive terms.
+  const terms = extractProductLookupStems(input.text, 3);
 
   const termPredicate = terms.length
     ? or(
         ...terms.flatMap((term) => {
-          const pattern = `%${escapeLike(term)}%`;
+          const pattern = `%${escapeLikePattern(term)}%`;
           return [
-            sql`${products.name} ILIKE ${pattern} ESCAPE '\\'`,
+            sql`${foldedArabicSql(products.name)} ILIKE ${pattern} ESCAPE '\\'`,
             sql`${products.sku} ILIKE ${pattern} ESCAPE '\\'`,
-            sql`${products.aliases}::text ILIKE ${pattern} ESCAPE '\\'`,
-            sql`${products.description} ILIKE ${pattern} ESCAPE '\\'`,
+            sql`${foldedArabicSql(sql`${products.aliases}::text`)} ILIKE ${pattern} ESCAPE '\\'`,
+            sql`${foldedArabicSql(products.description)} ILIKE ${pattern} ESCAPE '\\'`,
           ];
         }),
       )

@@ -19,19 +19,19 @@ import {
   menaMetaConnections,
   menaMetaInboxItems,
   productPosts,
+  productPublicationJobs,
   products,
   menaWhatsAppMessageMedia,
   posts,
 } from "@workspace/db";
 import {
   generateMetaAutoReply,
-  matchMetaAutoReplyProduct,
   metaPostSearchTerms,
   metaAutoReplyEnabled,
   metaBusinessInfoRequested,
   metaPostSearchText,
   requestedMetaProductImages,
-  formatMetaAutoReplyPrice,
+  resolveMetaAutoReplyProductMatch,
   retryMetaAutoReplyGeneration,
   metaAutoReplyLimitPauseMs,
   buildMetaAutoReplyConversationContext,
@@ -40,6 +40,13 @@ import {
   metaAutoReplyHourlyLimit,
   type MetaAutoReplyConversationEvent,
 } from "./meta-auto-reply";
+import {
+  loadAutoReplyProductCandidates,
+  resolveAutoReplyCatalogContext,
+  toCatalogSummaryItems,
+  toMetaAutoReplyProductContext,
+  type ResolvedAutoReplyCatalogContext,
+} from "./auto-reply-catalog";
 import {
   autoReplyLoopGuardCode,
   autoReplySupersededCode,
@@ -92,78 +99,127 @@ function isMetaCdnUrl(url: URL): boolean {
 
 type RelevantPost = { title: string; body: string; mediaUrls: string[] };
 
-async function findRelevantCatalogProduct(
+async function findRelevantCatalogContext(
   workspaceId: string,
   item: typeof menaMetaInboxItems.$inferSelect,
   conversationText: string,
   relevantPost: RelevantPost | null,
-): Promise<typeof products.$inferSelect | null> {
+): Promise<ResolvedAutoReplyCatalogContext> {
+  const empty: ResolvedAutoReplyCatalogContext = {
+    matchingProduct: null,
+    matchingProductCandidates: [],
+    catalogSummary: [],
+    totalVerifiedProducts: null,
+    isBrowseQuery: false,
+    isNewArrivalsQuery: false,
+  };
   if (item.kind === "comment" && item.parentId) {
-    const linkedProducts = await db
-      .select({ product: products })
-      .from(productPosts)
-      .innerJoin(
-        posts,
-        and(
-          eq(posts.workspaceId, productPosts.workspaceId),
-          eq(posts.id, productPosts.postId),
-        ),
-      )
-      .innerJoin(
-        products,
-        and(
-          eq(products.workspaceId, productPosts.workspaceId),
-          eq(products.id, productPosts.productId),
-        ),
-      )
-      .where(
-        and(
-          eq(productPosts.workspaceId, workspaceId),
-          sql`${posts.publishResults}->${item.platform}->>'postId' = ${item.parentId}`,
-          eq(products.status, "active"),
-          isNotNull(products.verifiedAt),
-        ),
-      )
-      .limit(50);
-    if (linkedProducts.length === 1) return linkedProducts[0]?.product ?? null;
+    const [manualLinkedRows, publicationLinkedRows] = await Promise.all([
+      db
+        .select({ product: products })
+        .from(productPosts)
+        .innerJoin(
+          posts,
+          and(
+            eq(posts.workspaceId, productPosts.workspaceId),
+            eq(posts.id, productPosts.postId),
+          ),
+        )
+        .innerJoin(
+          products,
+          and(
+            eq(products.workspaceId, productPosts.workspaceId),
+            eq(products.id, productPosts.productId),
+          ),
+        )
+        .where(
+          and(
+            eq(productPosts.workspaceId, workspaceId),
+            sql`${posts.publishResults}->${item.platform}->>'postId' = ${item.parentId}`,
+            eq(products.status, "active"),
+            isNotNull(products.verifiedAt),
+          ),
+        )
+        .limit(50),
+      db
+        .select({ product: products })
+        .from(productPublicationJobs)
+        .innerJoin(
+          posts,
+          and(
+            eq(posts.workspaceId, productPublicationJobs.workspaceId),
+            eq(posts.id, productPublicationJobs.postId),
+          ),
+        )
+        .innerJoin(
+          products,
+          and(
+            eq(products.workspaceId, productPublicationJobs.workspaceId),
+            eq(products.id, productPublicationJobs.productId),
+          ),
+        )
+        .where(
+          and(
+            eq(productPublicationJobs.workspaceId, workspaceId),
+            eq(productPublicationJobs.channel, item.platform),
+            eq(productPublicationJobs.status, "published"),
+            isNotNull(productPublicationJobs.postId),
+            sql`${posts.publishResults}->${item.platform}->>'postId' = ${item.parentId}`,
+            eq(products.status, "active"),
+            isNotNull(products.verifiedAt),
+          ),
+        )
+        .limit(50),
+    ]);
+    const linkedById = new Map<string, typeof products.$inferSelect>();
+    for (const row of [...manualLinkedRows, ...publicationLinkedRows]) {
+      linkedById.set(row.product.id, row.product);
+    }
+    const linkedProducts = [...linkedById.values()];
+    if (linkedProducts.length === 1) {
+      return { ...empty, matchingProduct: linkedProducts[0] ?? null };
+    }
     if (linkedProducts.length > 1) {
-      return matchMetaAutoReplyProduct(
-        linkedProducts.map(({ product }) => product),
+      const match = resolveMetaAutoReplyProductMatch(
+        linkedProducts,
         conversationText,
       );
+      return {
+        ...empty,
+        matchingProduct: match.product,
+        matchingProductCandidates:
+          match.tiedCandidates.length > 0
+            ? toCatalogSummaryItems(match.tiedCandidates, 5)
+            : [],
+      };
     }
-    if (!relevantPost) return null;
-    const candidates = await db
-      .select()
-      .from(products)
-      .where(
-        and(
-          eq(products.workspaceId, workspaceId),
-          eq(products.status, "active"),
-          isNotNull(products.verifiedAt),
-        ),
-      )
-      .orderBy(desc(products.updatedAt))
-      .limit(500);
-    return matchMetaAutoReplyProductFromPublishedPost(
+    if (!relevantPost) {
+      return resolveAutoReplyCatalogContext({
+        workspaceId,
+        currentMessage: item.text,
+        searchText: conversationText,
+        allowBrowseSummary: true,
+      });
+    }
+    const candidates = await loadAutoReplyProductCandidates({
+      workspaceId,
+      priorityText: relevantPost.title,
+      text: relevantPost.body,
+      maxStems: 6,
+    });
+    const postMatch = matchMetaAutoReplyProductFromPublishedPost(
       candidates,
       `${relevantPost.title}\n${relevantPost.body}`,
     );
+    return { ...empty, matchingProduct: postMatch };
   }
-  if (item.kind !== "message") return null;
-  const candidates = await db
-    .select()
-    .from(products)
-    .where(
-      and(
-        eq(products.workspaceId, workspaceId),
-        eq(products.status, "active"),
-        isNotNull(products.verifiedAt),
-      ),
-    )
-    .orderBy(desc(products.updatedAt))
-    .limit(500);
-  return matchMetaAutoReplyProduct(candidates, conversationText);
+  if (item.kind !== "message") return empty;
+  return resolveAutoReplyCatalogContext({
+    workspaceId,
+    currentMessage: item.text,
+    searchText: conversationText,
+    allowBrowseSummary: true,
+  });
 }
 
 function rankRelevantPost(
@@ -825,10 +881,12 @@ async function processJob(job: typeof menaMetaAutoReplyJobs.$inferSelect) {
     currentEvent,
     conversation,
   );
-  const isFirstCustomerMessage = !hasPreviousMetaAutoReplyInteraction(
-    currentEvent,
-    previousInteraction ? [previousInteraction] : [],
-  );
+  const isFirstCustomerMessage =
+    context.length <= 1 ||
+    !hasPreviousMetaAutoReplyInteraction(
+      currentEvent,
+      previousInteraction ? [previousInteraction] : [],
+    );
   let accessToken: string | null = null;
   const getAccessToken = async (): Promise<string> => {
     if (accessToken) return accessToken;
@@ -853,8 +911,11 @@ async function processJob(job: typeof menaMetaAutoReplyJobs.$inferSelect) {
     return accessToken;
   };
   const searchText = metaPostSearchText(item.text, context);
-  let post = await findRelevantPost(job.workspaceId, item, searchText);
-  if (!post) {
+  let post =
+    item.kind === "comment" || searchText.trim()
+      ? await findRelevantPost(job.workspaceId, item, searchText)
+      : null;
+  if (!post && (item.kind === "comment" || searchText.trim())) {
     const readPermission =
       item.platform === "facebook"
         ? "pages_read_engagement"
@@ -896,12 +957,13 @@ async function processJob(job: typeof menaMetaAutoReplyJobs.$inferSelect) {
       );
     }
   }
-  const matchingProduct = await findRelevantCatalogProduct(
+  const catalogContext = await findRelevantCatalogContext(
     job.workspaceId,
     item,
     searchText,
     post,
   );
+  const matchingProduct = catalogContext.matchingProduct;
   const wantsProductImages =
     item.kind === "message" && requestedMetaProductImages(item.text, context);
   const productImageUrls =
@@ -991,6 +1053,7 @@ async function processJob(job: typeof menaMetaAutoReplyJobs.$inferSelect) {
                 ? accountContactInfo(item.platform, connection)
                 : "",
               pageBusinessInfo,
+              customerRequestedImages: wantsProductImages,
               productImagesWillBeSent: productImageUrls.length > 0,
               isFirstCustomerMessage,
               platform: item.platform,
@@ -1001,17 +1064,12 @@ async function processJob(job: typeof menaMetaAutoReplyJobs.$inferSelect) {
                 instructions: settings.instructions,
               },
               matchingProduct: matchingProduct
-                ? {
-                    sku: matchingProduct.sku,
-                    name: matchingProduct.name,
-                    aliases: matchingProduct.aliases,
-                    description: matchingProduct.description,
-                    price: formatMetaAutoReplyPrice(matchingProduct.price),
-                    currency: matchingProduct.currency,
-                    availability: matchingProduct.availability,
-                    verifiedAt: matchingProduct.verifiedAt?.toISOString() ?? "",
-                  }
+                ? toMetaAutoReplyProductContext(matchingProduct)
                 : null,
+              catalogSummary: catalogContext.catalogSummary,
+              matchingProductCandidates: catalogContext.matchingProductCandidates,
+              totalVerifiedProducts: catalogContext.totalVerifiedProducts,
+              isNewArrivalsQuery: catalogContext.isNewArrivalsQuery,
             });
     const [latestSettings] = await db
       .select()

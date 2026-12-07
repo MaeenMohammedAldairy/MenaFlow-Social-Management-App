@@ -78,6 +78,41 @@ test("builds ordered customer/business context and omits blank messages", () => 
   ]);
 });
 
+test("drops WhatsApp context messages older than the session gap when timestamps are provided", () => {
+  const context = buildWhatsAppDirectMessageContext(
+    [
+      {
+        direction: "inbound",
+        textBody: "رف منظم",
+        messageTimestamp: new Date("2026-12-04T17:54:00.000Z"),
+      },
+      {
+        direction: "outbound",
+        textBody: "السعر 4000 ريال.",
+        messageTimestamp: new Date("2026-12-04T17:54:30.000Z"),
+      },
+      {
+        direction: "inbound",
+        textBody: "السلام عليكم",
+        messageTimestamp: new Date("2026-12-07T22:00:00.000Z"),
+      },
+      {
+        direction: "outbound",
+        textBody: "وعليكم السلام",
+        messageTimestamp: new Date("2026-12-07T22:00:30.000Z"),
+      },
+    ],
+    {
+      currentTimestamp: new Date("2026-12-07T22:01:00.000Z"),
+      maxTurns: 20,
+    },
+  );
+  assert.deepEqual(context, [
+    { role: "customer", text: "السلام عليكم" },
+    { role: "business", text: "وعليكم السلام" },
+  ]);
+});
+
 test("bounds stored direct message text", () => {
   assert.equal(normalizeWhatsAppDirectMessageText("  مرحبًا  "), "مرحبًا");
   assert.equal(normalizeWhatsAppDirectMessageText("x".repeat(5000)).length, 4000);
