@@ -444,10 +444,31 @@ test("bulk dismissal retains individual results and failed selections", () => {
 });
 
 
-test("editing an extraction opens the editor without creating a draft first", () => {
-  assert.match(mobileScreen, /onCreateDraft=\{\(\) => openExtractionEditor\(suggestion, null, true\)\}/);
+test("editing an extraction opens the product workspace with card answers and without creating a draft first", () => {
+  assert.match(
+    mobileScreen,
+    /onCreateDraft=\{\(answers\) =>\s*openExtractionEditor\(suggestion, null, true, undefined, answers\)/,
+  );
+  assert.match(mobileScreen, /stageProductEditorSeed/);
+  assert.match(mobileScreen, /extractionPossibleDuplicate: possibleDuplicate/);
   assert.doesNotMatch(mobileScreen, /createExtractionDraft\.mutate/);
   assert.match(read("../components/products/ProductExtractionReviewParts.tsx"), /مراجعة وتعديل المسودة/);
+});
+
+test("the catalog routes add/edit to the single product workspace instead of hosting an editor modal", () => {
+  assert.doesNotMatch(mobileScreen, /useProductEditorWorkflow\(/);
+  assert.doesNotMatch(mobileScreen, /visible=\{editor !== null\}/);
+  assert.doesNotMatch(mobileScreen, /editProductId:\s*""/);
+  assert.match(mobileScreen, /router\.push\("\/product\/new"\)/);
+  assert.match(mobileScreen, /pathname: "\/product\/new", params: \{ seed: token \}/);
+  assert.match(mobileScreen, /pathname: "\/product\/\[id\]"/);
+  // Publishing keeps its dedicated dialog on the catalog route.
+  assert.match(mobileScreen, /<ProductPublishModal/);
+  assert.match(mobileScreen, /publishProductId/);
+  const detail = read("../components/products/ProductDetailScreen.tsx");
+  assert.match(detail, /useProductEditorWorkflow\(/);
+  assert.match(detail, /usePreventRemove\(/);
+  assert.doesNotMatch(detail, /editProductId/);
 });
 
 test("review filter counts are hidden when the first load fails", () => {

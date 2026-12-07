@@ -145,10 +145,14 @@ test("11 - a failed image does not hide the other stored images", () => {
   );
 });
 
-test("12 - catalog API resolves WhatsApp refs and the screen renders mediaPreviews", () => {
+test("12 - catalog API resolves WhatsApp refs and the product workspace renders mediaPreviews", () => {
   const helpers = readFileSync("artifacts/api-server/src/routes/product-route-helpers.ts", "utf8");
-  const screen = readFileSync(
-    "artifacts/menaflow-mobile/components/products/ProductCatalogScreen.tsx",
+  const detailScreen = readFileSync(
+    "artifacts/menaflow-mobile/components/products/ProductDetailScreen.tsx",
+    "utf8",
+  );
+  const mediaGallery = readFileSync(
+    "artifacts/menaflow-mobile/components/products/ProductMediaGallery.tsx",
     "utf8",
   );
   const catalogCard = readFileSync(
@@ -161,7 +165,13 @@ test("12 - catalog API resolves WhatsApp refs and the screen renders mediaPrevie
   );
   assert.ok(helpers.includes('eq(menaWhatsAppMessageMedia.downloadStatus, "stored")'));
   assert.ok(helpers.includes("eq(menaWhatsAppMessageMedia.workspaceId, workspaceId)"));
-  assert.ok(screen.includes("editor.mediaPreviews.map"));
+  // Editing moved from ProductCatalogScreen's modal to /product/[id] & /product/new:
+  // the workspace merges editor/API mediaPreviews and the shared gallery renders them.
+  assert.match(
+    detailScreen,
+    /mergeDraftMedia\(\s*viewDraft\.mediaUrls,\s*activeEdit\s*\?\s*activeEdit\.mediaPreviews\s*:\s*\(?product\?\.mediaPreviews\s*\?\?\s*\[\]\)?,?\s*\)/,
+  );
+  assert.ok(mediaGallery.includes("items.map((item, index) =>"));
   assert.ok(publishModal.includes("product.mediaPreviews.slice(0, 4).map"));
   assert.ok(catalogCard.includes("uri={product.mediaPreviews[0].url}"));
 });
@@ -179,5 +189,11 @@ test("14 - editor keeps API previews across autosave", () => {
     "utf8",
   );
   assert.ok(workflow.includes("restoreReviewMedia("));
-  assert.ok(workflow.includes("parsed.mediaPreviews ?? current.mediaPreviews"));
+  assert.ok(workflow.includes("parsed.mediaPreviews ?? []"));
+  // Non-extraction drafts pass `current.mediaPreviews` as the refreshed source:
+  // fresh API signed URLs win per id while unsaved device picks are kept.
+  assert.match(
+    workflow,
+    /reconcileDraftPreviews\(\s*savedIds,\s*savedPreviews,\s*current\.mediaPreviews,?\s*\)/,
+  );
 });

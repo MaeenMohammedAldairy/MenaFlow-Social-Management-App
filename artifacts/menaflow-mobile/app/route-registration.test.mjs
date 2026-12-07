@@ -112,24 +112,28 @@ test("sso-callback is reachable while signed out (Clerk redirects here mid-OAuth
   assert.match(layoutSource, /<Stack\.Screen[^>]*?name="sso-callback"/);
 });
 
-test("the per-product detail screen is reachable only while signed in", () => {
-  // The catalog's read API is member-readable, but the screen shows a single
-  // workspace's product; a signed-out visitor opening it has no workspace to
-  // read and would land on an error instead of the sign-in screen.
-  assert.ok(
-    signedInOnly.includes("product/[id]"),
-    "product/[id] must be registered under guard={isSignedIn}"
-  );
-  assert.equal(
-    signedOutOnly.includes("product/[id]"),
-    false,
-    "product/[id] must not be registered for signed-out visitors"
-  );
+test("the single product workspace routes (detail and create) are signed-in only", () => {
+  // Both view/edit (`product/[id]`) and create (`product/new`) operate on one
+  // workspace's catalog; role gating inside the shared screen still expects an
+  // authenticated session and a resolved workspace scope.
+  for (const route of ["product/[id]", "product/new"]) {
+    assert.ok(
+      signedInOnly.includes(route),
+      `${route} must be registered under guard={isSignedIn}`
+    );
+    assert.equal(
+      signedOutOnly.includes(route),
+      false,
+      `${route} must not be registered for signed-out visitors`
+    );
+  }
 });
 
-test("the product detail route's file exists where it is registered", () => {
-  assert.ok(
-    existsSync(new URL("product/[id].tsx", import.meta.url)),
-    "product/[id] is registered in _layout.tsx but the file is missing"
-  );
+test("the product workspace route files exist where they are registered", () => {
+  for (const file of ["product/[id].tsx", "product/new.tsx"]) {
+    assert.ok(
+      existsSync(new URL(file, import.meta.url)),
+      `${file} is registered in _layout.tsx but the file is missing`
+    );
+  }
 });

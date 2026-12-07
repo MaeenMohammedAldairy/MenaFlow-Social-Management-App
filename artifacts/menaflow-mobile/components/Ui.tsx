@@ -45,6 +45,8 @@ export function Page({
   onScroll,
   scrollEventThrottle,
   contentMaxWidth,
+  scrollRef,
+  contentRef,
 }: {
   children: React.ReactNode;
   scroll?: boolean;
@@ -54,12 +56,16 @@ export function Page({
   /** Override for screens that read the offset to page in more content. */
   scrollEventThrottle?: number;
   contentMaxWidth?: number;
+  /** Optional handles for screens that scroll/focus to a specific field. */
+  scrollRef?: React.Ref<React.ComponentRef<typeof ScrollView>>;
+  contentRef?: React.Ref<React.ComponentRef<typeof View>>;
 }) {
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const { storageError } = useStudio();
   const content = (
     <View
+      ref={contentRef}
       style={[
         styles.pageContent,
         scroll ? null : styles.pageContentFill,
@@ -93,6 +99,7 @@ export function Page({
     <View style={[styles.page, { backgroundColor: colors.background }]}>
       {scroll ? (
         <ScrollView
+          ref={scrollRef}
           refreshControl={refreshControl}
           onScroll={onScroll}
           scrollEventThrottle={

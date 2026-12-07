@@ -24,9 +24,12 @@ export default function Root({ children }: PropsWithChildren) {
       <head>
         <meta charSet="utf-8" />
         <meta httpEquiv="X-UA-Compatible" content="IE=edge" />
+        {/* Android Chrome 108+ otherwise resizes only the visual viewport,
+            leaving bottom save bars behind the software keyboard. Engines
+            without `interactive-widget` (e.g. Safari) ignore it safely. */}
         <meta
           name="viewport"
-          content="width=device-width, initial-scale=1, shrink-to-fit=no"
+          content="width=device-width, initial-scale=1, shrink-to-fit=no, interactive-widget=resizes-content"
         />
         <title>{pageTitle}</title>
         <meta name="description" content={pageDescription} />

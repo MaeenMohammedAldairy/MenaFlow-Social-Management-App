@@ -7,7 +7,6 @@ import { styles } from "@/components/products/product-catalog-styles";
 import { useWorkspace } from "@/context/WorkspaceContext";
 import {
   ChangeProposalList,
-  editorDraftDiff,
   extractionStatusLabel,
   ProductBulkApproveBar,
   ProductExtractionCard,
@@ -17,7 +16,6 @@ import {
 } from "@/components/products/ProductExtractionReviewParts";
 import { ProductExtractionQueueStrip } from "@/components/products/ProductExtractionQueueStrip";
 import {
-  ChoiceField,
   DropdownField,
   Field,
 } from "@/components/products/ProductFormFields";
@@ -35,14 +33,12 @@ import {
   ProductPublicationStatus,
 } from "@/components/products/ProductCatalogCard";
 import { productRequestGroupIds } from "@/lib/product-request-navigation";
-import { productComparisonLabel, productComparisonValue } from "@/lib/product-comparison";
 import { formatUserErrorMessage } from "@/lib/user-error-message";
 import {
   buildProductsCsv,
   formatProductShareText,
 } from "@/lib/product-share-export";
 import { deliverCsvExport, shareTextContent } from "@/lib/export-delivery";
-import { marginLabel, productMargin } from "@/lib/product-margin";
 import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { reviewSourcePreviews } from "@/lib/product-review-editor-media";
 import {
@@ -51,16 +47,13 @@ import {
 import { randomUUID } from "expo-crypto";
 import {
   Linking,
-  Modal,
   Pressable,
   Platform,
   RefreshControl,
-  ScrollView,
   View,
 } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { AppAlert as Alert, showAppNotice } from "@/components/AppFeedback";
-import { Image } from "expo-image";
 import { useAuth } from "@clerk/expo";
 import {
   ApiError,
@@ -101,15 +94,10 @@ import { ProductCsvImportModal } from "@/components/products/ProductCsvImportMod
 import { ProductPublishModal } from "@/components/products/ProductPublishModal";
 import {
   arabicCountPhrase,
-  formatArabicDate,
   formatArabicDateTime,
   formatArabicNumber,
   normalizeArabicDigits,
 } from "@/lib/formatting";
-import {
-  mediaUrlForApp,
-  signedMediaResourceKey,
-} from "@/lib/content-utils";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   createCatalogProduct,
@@ -118,7 +106,6 @@ import {
   extractScannedPostProduct,
   getProductCandidates,
   getProductCatalog,
-  getInventoryMovements,
   getWhatsAppProductExtractions,
   publishableAccountsFrom,
   getProductPublicationJobs,
@@ -133,9 +120,7 @@ import {
   restoreProductExtraction,
   decideProductChangeProposal,
   getProductChangeProposals,
-  getProductChanges,
   type ProductChangeProposal,
-  type ProductChangeRecord,
   PRODUCT_EXTRACTION_PAGE_SIZE,
   emptyProductExtractionPagination,
   emptyProductExtractionSuggestionCounts,
@@ -147,11 +132,15 @@ import {
 } from "@/lib/product-catalog-api";
 import {
   draftFromExtraction,
-  draftFromProduct,
   emptyDraft,
-  useProductEditorWorkflow,
   type ProductDraft,
 } from "@/hooks/use-product-editor-workflow";
+import {
+  applyExtractionCardAnswers,
+  canWriteProducts,
+  type ProductEditField,
+} from "@/lib/product-editor";
+import { stageProductEditorSeed } from "@/lib/product-editor-handoff";
 
 const MAX_SELECTED_PRODUCTS = 50;
 
@@ -209,7 +198,11 @@ function AuthenticatedProductCatalog({ reviewScreen }: { reviewScreen: boolean }
 }
 
 function ProductCatalogContent({ userId, reviewScreen }: { userId: string | null; reviewScreen: boolean }) {
-  const { activeWorkspaceId, scopeReady } = useWorkspace();
+  const { workspaces, activeWorkspaceId, scopeReady } = useWorkspace();
+  const activeWorkspaceRole = workspaces.find(
+    (workspace) => workspace.id === activeWorkspaceId,
+  )?.role;
+  const mayWriteProducts = canWriteProducts(activeWorkspaceRole, isLocalAuthDisabled);
   const colors = useColors();
   const isFocused = useIsFocused();
   const { returnTo, tab, sourceMessageId, groupSourceMessageIds, filter, proposalStatus, reviewRequestId, editProductId, editProductField, publishProductId } =
@@ -221,7 +214,7 @@ function ProductCatalogContent({ userId, reviewScreen }: { userId: string | null
       filter?: string;
       proposalStatus?: string;
       reviewRequestId?: string;
-      /** Set by the product detail screen: open that product in the editor. */
+      /** Legacy edit deep link: redirected to `/product/[id]?edit=1`. */
       editProductId?: string;
       editProductField?: string;
       /** Set by the product detail screen: open the review with it selected. */
@@ -343,10 +336,6 @@ function ProductCatalogContent({ userId, reviewScreen }: { userId: string | null
     setReviewSelectionMode(false);
     setSelectedSuggestionIds(new Set());
   }, [extractionFilter, senderRoleFilter]);
-  const [editorStep, setEditorStep] = useState<0 | 1 | 2>(0);
-  const [editorSourceContextOpen, setEditorSourceContextOpen] = useState(false);
-  const [optionalProductFieldsOpen, setOptionalProductFieldsOpen] =
-    useState(false);
   const [countryPickerOpen, setCountryPickerOpen] = useState(false);
   const saveWorkspaceCountry = useMutation({
     mutationFn: (country: CountryCode) =>
@@ -555,69 +544,38 @@ function ProductCatalogContent({ userId, reviewScreen }: { userId: string | null
       }),
     ]);
   };
-  const {
-    editor,
-    setEditor,
-    autosavedAt,
-    save,
-    mediaUploading,
-    openEditor,
-    requestEditorClose,
-    updateDraft,
-    removeProductMedia,
-    addProductMedia,
-    saveProduct,
-  } = useProductEditorWorkflow({ catalogKey, refresh, setError });
-  const [completionTarget, setCompletionTarget] = useState<{ productId: string; field: CatalogCompletionField } | null>(null);
-  const completionField = editor?.id === completionTarget?.productId ? completionTarget?.field : undefined;
-  const editorScrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
-  const scrolledCompletionRef = useRef<CatalogCompletionField | null>(null);
-  const editorOpen = editor !== null;
-  useEffect(() => {
-    setEditorStep(completionField === "media" ? 1 : 0);
-    setOptionalProductFieldsOpen(completionField === "description");
-    setEditorSourceContextOpen(false);
-    scrolledCompletionRef.current = null;
-    if (!editorOpen) setCompletionTarget(null);
-  }, [editorOpen, editor?.id, editor?.extractionSuggestionId, completionField]);
-  const completionAnchor = (field: CatalogCompletionField) => completionField === field ? (
-    <View collapsable={false} onLayout={(event) => {
-      if (scrolledCompletionRef.current === field) return;
-      const offset = event.nativeEvent.layout.y;
-      scrolledCompletionRef.current = field;
-      requestAnimationFrame(() => editorScrollRef.current?.scrollTo({ y: Math.max(0, offset - 12), animated: false }));
-    }} />
-  ) : null;
-  const editorOriginalProduct = editor?.id
-    ? (catalog.data?.find((item) => item.id === editor.id) ?? null)
-    : null;
-  const editorDiff =
-    editor && editorOriginalProduct
-      ? editorDraftDiff(editorOriginalProduct, editor.value)
-      : [];
-  const inventoryProductId = editor?.id;
-  const inventoryMovements = useQuery({
-    queryKey: [
-      "inventory-movements",
-      userId ?? "local",
-      editor?.id ?? "new-product",
-    ],
-    queryFn: () => {
-      if (!inventoryProductId) {
-        throw new Error("لا يمكن تحميل سجل المخزون دون تحديد المنتج.");
-      }
-      return getInventoryMovements(inventoryProductId);
-    },
-    enabled:
-      isFocused &&
-      (isLocalAuthDisabled || Boolean(userId)) &&
-      Boolean(editor?.id && editor.value.inventoryTracked),
-  });
-  const productChanges = useQuery<ProductChangeRecord[]>({
-    queryKey: ["product-changes", userId ?? "local", editor?.id ?? "new"],
-    queryFn: () => getProductChanges(editor!.id!),
-    enabled: isFocused && (isLocalAuthDisabled || Boolean(userId)) && Boolean(editor?.id),
-  });
+  const requireProductWrite = () => {
+    if (mayWriteProducts) return true;
+    setError("الإضافة والتعديل والاعتماد متاحة لمالك مساحة العمل والمشرفين فقط.");
+    return false;
+  };
+  const openManualProductCreate = () => {
+    if (!requireProductWrite()) return;
+    setError("");
+    router.push("/product/new");
+  };
+  const openSeededProductCreate = (
+    seed: Parameters<typeof stageProductEditorSeed>[0],
+  ) => {
+    if (!requireProductWrite()) return;
+    const token = stageProductEditorSeed(seed);
+    setError("");
+    router.push({ pathname: "/product/new", params: { seed: token } });
+  };
+  const openProductWorkspace = (
+    productId: string,
+    field: ProductEditField | null = null,
+  ) => {
+    setError("");
+    router.push({
+      pathname: "/product/[id]",
+      params: {
+        id: productId,
+        ...(mayWriteProducts ? { edit: "1" } : {}),
+        ...(mayWriteProducts && field ? { field } : {}),
+      },
+    });
+  };
   const scanConnectedPosts = useMutation({
     mutationFn: (platform: AccountPlatform) =>
       getSocialAccountDetails(platform),
@@ -741,34 +699,25 @@ function ProductCatalogContent({ userId, reviewScreen }: { userId: string | null
   });
   const allProducts = useMemo(() => catalog.data ?? [], [catalog.data]);
   /**
-   * Two intents the product detail screen sends back here, because the editor
-   * and the publisher both live on this screen and are not being duplicated.
-   *
-   * They must consume the parameters: leaving them in the URL re-opened the
-   * editor on every remount — closing it and navigating away came back to it.
+   * Legacy `/product-catalog?editProductId=…` links forward to the single
+   * product workspace. The publish intent stays here because
+   * `ProductPublishModal` remains the catalog's account/post-text dialog.
    */
   const handledEditIntent = useRef<string | null>(null);
-  const editIntentProduct = useMemo(
-    () => (editProductId ? allProducts.find((item) => item.id === editProductId) ?? null : null),
-    [allProducts, editProductId],
-  );
   useEffect(() => {
-    if (!editProductId || !editIntentProduct || editor) return;
+    if (!editProductId) return;
     const intentKey = `${editProductId}:${editProductField ?? ""}`;
     if (handledEditIntent.current === intentKey) return;
     handledEditIntent.current = intentKey;
-    router.setParams({ editProductId: "", editProductField: "" });
-    setCompletionTarget(
-      editProductField
-        ? { productId: editProductId, field: editProductField as CatalogCompletionField }
-        : null,
-    );
-    openEditor({
-      id: editIntentProduct.id,
-      value: draftFromProduct(editIntentProduct),
-      mediaPreviews: editIntentProduct.mediaPreviews,
+    router.replace({
+      pathname: "/product/[id]",
+      params: {
+        id: editProductId,
+        edit: "1",
+        ...(editProductField ? { field: editProductField } : {}),
+      },
     });
-  }, [editProductId, editIntentProduct, editProductField, editor, openEditor]);
+  }, [editProductId, editProductField]);
   const handledPublishIntent = useRef<string | null>(null);
   useEffect(() => {
     if (!publishProductId || handledPublishIntent.current === publishProductId) return;
@@ -898,7 +847,6 @@ function ProductCatalogContent({ userId, reviewScreen }: { userId: string | null
         targetedExtraction.data?.sourceJob || item.sources.some((source) => source.id === targetedSourceMessageId),
       )
     : [];
-  const editorSuggestionPool = [...targetResults, ...extractionSuggestions];
   const targetJob = targetedExtraction.data?.sourceJob;
   const targetJobLabels = {
     pending: "الطلب في طابور التحليل.",
@@ -1401,13 +1349,7 @@ function ProductCatalogContent({ userId, reviewScreen }: { userId: string | null
     mutationFn: importProductCandidate,
     onSuccess: async (product) => {
       await refresh();
-      openEditor({
-        id: product.id,
-        value: draftFromProduct(product),
-        mediaPreviews: product.mediaPreviews,
-        importedFromPost: product.status !== "active",
-      });
-      setError("");
+      openProductWorkspace(product.id);
     },
     onError: (cause) =>
       setError(
@@ -1437,13 +1379,14 @@ function ProductCatalogContent({ userId, reviewScreen }: { userId: string | null
       const { extractedData } = result;
       const postImageUrl =
         post.imageUrl?.startsWith("https://") ? post.imageUrl : null;
-      openEditor({
+      openSeededProductCreate({
         id: null,
+        importedFromPost: true,
         value: {
           ...emptyDraft,
           sku: extractedData.sku,
           name: extractedData.name ?? "",
-          aliases: extractedData.aliases,
+          aliases: [...extractedData.aliases],
           description: extractedData.description ?? "",
           price:
             extractedData.price && extractedData.currency
@@ -1460,20 +1403,16 @@ function ProductCatalogContent({ userId, reviewScreen }: { userId: string | null
           ? [{ id: postImageUrl, url: postImageUrl, mediaType: "image" }]
           : [],
         sourceContext: [post.text],
-        importedMetaPost:
-          platform === "facebook" || platform === "instagram"
-            ? {
-                platform,
-                id: post.id,
-                text: post.text,
-                publishedAt: post.publishedAt,
-                url: post.url,
-                imageUrl: postImageUrl,
-                mediaType: post.mediaType,
-              }
-            : undefined,
+        importedMetaPost: {
+          platform,
+          id: post.id,
+          text: post.text,
+          publishedAt: post.publishedAt,
+          url: post.url,
+          imageUrl: postImageUrl,
+          mediaType: post.mediaType,
+        },
       });
-      setError("");
     },
     onError: (cause) =>
       setError(
@@ -1486,35 +1425,60 @@ function ProductCatalogContent({ userId, reviewScreen }: { userId: string | null
     product: CatalogProduct | null,
     useExtractedValues: boolean,
     overridePrice?: string,
+    answers?: ExtractionQuickAnswers,
+    focusField: ProductEditField | null = null,
   ) => {
-    if (!product && suggestion.sourceMediaPreviewsComplete !== true) {
+    if (product) {
+      openProductWorkspace(product.id, focusField);
+      return;
+    }
+    if (!requireProductWrite()) return;
+    if (suggestion.sourceMediaPreviewsComplete !== true) {
       setError("تعذّر تجهيز معاينات وسائط المصادر؛ حدّث الصفحة وحاول مجددًا قبل تعديل الاقتراح.");
       return;
     }
     const sourcePreviews = reviewSourcePreviews(suggestion.sources);
     const extractedDraft = useExtractedValues ? draftFromExtraction(suggestion) : emptyDraft;
-    openEditor(
-      product
-        ? {
-            id: product.id,
-            value: draftFromProduct(product),
-            mediaPreviews: product.mediaPreviews,
-            sourceContext: suggestion.sources.map((source) => source.text),
-          }
-        : {
-            id: null,
-            value: {
-              ...extractedDraft,
-              ...(overridePrice !== undefined ? { price: overridePrice } : {}),
-              mediaUrls: sourcePreviews.map((preview) => preview.id),
-            },
-            mediaPreviews: sourcePreviews,
-            extractionSuggestionId: suggestion.id,
-            sourceContext: suggestion.sources.map((source) => source.text),
-          },
-    );
-    setError("");
+    const chosenVariantLabel = answers?.variants?.length === 1 ? answers.variants[0] : null;
+    const chosenVariant = chosenVariantLabel
+      ? (suggestion.extractedData.variants?.find(
+          (variant) => variant.label === chosenVariantLabel,
+        ) ?? null)
+      : null;
+    const seededDraft = applyExtractionCardAnswers(extractedDraft, {
+      currency: answers?.currency,
+      availability: answers?.availability,
+      variant: chosenVariant,
+      overridePrice,
+    });
+    const possibleDuplicate = suggestion.status === "possible_duplicate";
+    openSeededProductCreate({
+      id: null,
+      value: {
+        ...seededDraft,
+        status: "draft",
+        mediaUrls: sourcePreviews.map((preview) => preview.id),
+      },
+      mediaPreviews: sourcePreviews,
+      extractionSuggestionId: suggestion.id,
+      extractionPossibleDuplicate: possibleDuplicate,
+      sourceContext: suggestion.sources.map((source) => source.text),
+      focusField:
+        focusField ?? (possibleDuplicate ? "overrideReason" : undefined),
+    });
   };
+
+  const reviewInputEditField = (
+    field: ProductExtractionReviewInputField,
+  ): ProductEditField | null =>
+    field === "name" ||
+    field === "price" ||
+    field === "currency" ||
+    field === "availability" ||
+    field === "description" ||
+    field === "sku"
+      ? field
+      : null;
 
   const confirmDismissExtraction = (suggestionId: string) => {
     Alert.alert(
@@ -1581,7 +1545,9 @@ function ProductCatalogContent({ userId, reviewScreen }: { userId: string | null
           : undefined
       }
       currencies={extractionCurrencies}
-      onCreateDraft={() => openExtractionEditor(suggestion, null, true)}
+      onCreateDraft={(answers) =>
+        openExtractionEditor(suggestion, null, true, undefined, answers)
+      }
       onSelectPriceOption={(selectedPrice) =>
         openExtractionEditor(suggestion, null, true, selectedPrice)
       }
@@ -1645,19 +1611,16 @@ function ProductCatalogContent({ userId, reviewScreen }: { userId: string | null
                       ) ?? null)
                     : null,
                   true,
+                  undefined,
+                  undefined,
+                  reviewInputEditField(field),
                 );
               }
             },
           },
         );
       }}
-      onEditProduct={(product) =>
-        openEditor({
-          id: product.id,
-          value: draftFromProduct(product),
-          mediaPreviews: product.mediaPreviews,
-        })
-      }
+      onEditProduct={(product) => openProductWorkspace(product.id)}
     />
   );
 
@@ -2552,34 +2515,34 @@ function ProductCatalogContent({ userId, reviewScreen }: { userId: string | null
                 ) : null}
               </View>
               <View style={styles.catalogActions}>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="إضافة منتج"
-                  onPress={() =>
-                    openEditor({ id: null, value: emptyDraft, mediaPreviews: [] })
-                  }
-                  style={({ pressed }) => [
-                    styles.addButton,
-                    {
-                      backgroundColor: colors.primary,
-                      opacity: pressed ? 0.84 : 1,
-                    },
-                  ]}
-                >
-                  <Icon
-                    name="plus"
-                    size={16}
-                    color={colors.primaryForeground}
-                  />
-                  <Text
-                    style={[
-                      styles.addButtonText,
-                      { color: colors.primaryForeground },
+                {mayWriteProducts ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="إضافة منتج"
+                    onPress={openManualProductCreate}
+                    style={({ pressed }) => [
+                      styles.addButton,
+                      {
+                        backgroundColor: colors.primary,
+                        opacity: pressed ? 0.84 : 1,
+                      },
                     ]}
                   >
-                    إضافة منتج
-                  </Text>
-                </Pressable>
+                    <Icon
+                      name="plus"
+                      size={16}
+                      color={colors.primaryForeground}
+                    />
+                    <Text
+                      style={[
+                        styles.addButtonText,
+                        { color: colors.primaryForeground },
+                      ]}
+                    >
+                      إضافة منتج
+                    </Text>
+                  </Pressable>
+                ) : null}
                 {activeTab === "all" || activeTab === "active" ? (
                   <Pressable
                     accessibilityRole="button"
@@ -2882,14 +2845,7 @@ function ProductCatalogContent({ userId, reviewScreen }: { userId: string | null
                         });
                       });
                   }}
-                  onEdit={(field) => {
-                    setCompletionTarget(field ? { productId: product.id, field } : null);
-                    openEditor({
-                      id: product.id,
-                      value: draftFromProduct(product),
-                      mediaPreviews: product.mediaPreviews,
-                    });
-                  }}
+                  onEdit={(field) => openProductWorkspace(product.id, field)}
                 />
               ))
             ) : productSearch.trim() ? (
@@ -2938,18 +2894,14 @@ function ProductCatalogContent({ userId, reviewScreen }: { userId: string | null
                   }
                 />
                 <View style={styles.catalogEmptyActions}>
-                  <ActionButton
-                    label="إضافة منتج"
-                    icon="plus"
-                    secondary
-                    onPress={() =>
-                      openEditor({
-                        id: null,
-                        value: emptyDraft,
-                        mediaPreviews: [],
-                      })
-                    }
-                  />
+                  {mayWriteProducts ? (
+                    <ActionButton
+                      label="إضافة منتج"
+                      icon="plus"
+                      secondary
+                      onPress={openManualProductCreate}
+                    />
+                  ) : null}
                   <ActionButton
                     label="مراجعة الاقتراحات"
                     icon="search"
@@ -3169,733 +3121,6 @@ function ProductCatalogContent({ userId, reviewScreen }: { userId: string | null
         onClose={() => setCsvImportVisible(false)}
         onImported={() => selectCatalogTab("drafts")}
       />
-      <Modal
-        visible={editor !== null}
-        transparent
-        animationType="slide"
-        onRequestClose={() => {
-          requestEditorClose();
-        }}
-      >
-        <View style={[styles.modalOverlay, { backgroundColor: colors.overlay }]}>
-          <View
-            style={[
-              styles.dialog,
-              { backgroundColor: colors.card, borderColor: colors.border },
-            ]}
-          >
-            <View style={styles.modalHeader}>
-              <Text style={[styles.modalTitle, { color: colors.foreground }]}>
-                {editor?.id
-                  ? "تعديل المنتج"
-                  : editor?.extractionSuggestionId
-                    ? "تصحيح الاقتراح وإنشاء مسودة"
-                    : "إضافة منتج"}
-              </Text>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="إغلاق نموذج المنتج"
-                disabled={save.isPending || mediaUploading}
-                onPress={requestEditorClose}
-                style={styles.modalCloseButton}
-              >
-                <Icon name="x" size={21} color={colors.foreground} />
-              </Pressable>
-            </View>
-            <View style={styles.editorSteps}>
-              {(["البيانات", "الوسائط والمخزون", "المراجعة"] as const).map(
-                (label, index) => {
-                  const step = index as 0 | 1 | 2;
-                  return (
-                    <Pressable
-                      key={label}
-                      accessibilityRole="tab"
-                      accessibilityState={{ selected: editorStep === step }}
-                      onPress={() => setEditorStep(step)}
-                      style={({ pressed }) => [
-                        styles.editorStep,
-                        {
-                          backgroundColor:
-                            editorStep === step
-                              ? colors.primary
-                              : colors.secondary,
-                          opacity: pressed ? 0.75 : 1,
-                        },
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          styles.editorStepLabel,
-                          {
-                            color:
-                              editorStep === step
-                                ? colors.primaryForeground
-                                : colors.mutedForeground,
-                          },
-                        ]}
-                      >
-                        {formatArabicNumber(index + 1)}. {label}
-                      </Text>
-                    </Pressable>
-                  );
-                },
-              )}
-            </View>
-            <ScrollView
-              ref={editorScrollRef}
-              contentContainerStyle={styles.form}
-              keyboardShouldPersistTaps="handled"
-              automaticallyAdjustKeyboardInsets
-              keyboardDismissMode="on-drag"
-            >
-              {autosavedAt ? (
-                <Text
-                  accessibilityLiveRegion="polite"
-                  style={[styles.helper, { color: colors.mutedForeground }]}
-                >
-                  {autosavedAt}
-                </Text>
-              ) : null}
-              {error ? (
-                <Text
-                  accessibilityRole="alert"
-                  style={[styles.helper, { color: colors.destructive }]}
-                >
-                  {error}
-                </Text>
-              ) : null}
-              {editorStep === 0 ? (
-              <>
-              {editor?.importedFromPost ? (
-                <Text style={[styles.helper, { color: colors.warning }]}>
-                  استخرجنا البيانات المتاحة من المنشور. أكمل الحقول الناقصة
-                  وراجعها قبل اعتماد المنتج للرد الآلي.
-                </Text>
-              ) : null}
-              {editor?.importedMetaPost ? (
-                <Text
-                  style={[styles.helper, { color: colors.mutedForeground }]}
-                >
-                  عند حفظ المنتج سيظهر المنشور الأصلي في صفحة المنشورات كمنشور
-                  منشور على{" "}
-                  {editor.importedMetaPost.platform === "facebook"
-                    ? "فيسبوك"
-                    : "إنستغرام"}
-                  ، ولن يُعاد نشره.
-                </Text>
-              ) : null}
-              {editor?.sourceContext?.length ? (
-                <View
-                  style={[
-                    styles.sourceMessage,
-                    { borderTopColor: colors.border },
-                  ]}
-                >
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityState={{ expanded: editorSourceContextOpen }}
-                    onPress={() =>
-                      setEditorSourceContextOpen((open) => !open)
-                    }
-                    style={styles.disclosureAction}
-                  >
-                    <Text
-                      style={[styles.link, { color: colors.primary }]}
-                    >
-                      {editorSourceContextOpen
-                        ? "إخفاء الرسالة الأصلية"
-                        : editor.importedMetaPost
-                          ? "عرض نص المنشور المصدر للمراجعة"
-                          : "عرض الرسالة الأصلية للمراجعة"}
-                    </Text>
-                    <Icon
-                      name={editorSourceContextOpen ? "chevron-up" : "chevron-down"}
-                      size={16}
-                      color={colors.primary}
-                    />
-                  </Pressable>
-                  {editorSourceContextOpen
-                    ? editor.sourceContext.map((sourceText, index) => (
-                        <Text
-                          key={`${index}:${sourceText}`}
-                          style={[styles.helper, { color: colors.mutedForeground }]}
-                        >
-                          {sourceText || "لا يوجد نص في الرسالة المصدر."}
-                        </Text>
-                      ))
-                    : null}
-                </View>
-              ) : null}
-              {completionAnchor("name")}
-              <Field
-                label="اسم المنتج"
-                value={editor?.value.name ?? ""}
-                onChangeText={(name) => updateDraft({ name })}
-                required
-              />
-              {!editor?.value.name.trim() ? (
-                <Text
-                  style={[styles.helper, { color: colors.mutedForeground }]}
-                >
-                  أدخل اسم المنتج قبل الحفظ. لم يُستخدم عنوان المنشور أو نصه
-                  كاسم للمنتج.
-                </Text>
-              ) : null}
-              {completionAnchor("price")}
-              {completionAnchor("currency")}
-              <View style={styles.inlineFields}>
-                <View style={styles.inlineField}>
-                  <Field
-                    label="السعر (اختياري)"
-                    value={editor?.value.price ?? ""}
-                    onChangeText={(price) => {
-                      const normalizedPrice = normalizeArabicDigits(price)
-                        .replace(/٬/g, "")
-                        .trim();
-                      updateDraft({ price: normalizedPrice || null });
-                    }}
-                    keyboardType="decimal-pad"
-                    writingDirection="ltr"
-                  />
-                </View>
-                <View style={styles.inlineField}>
-                  <DropdownField
-                    label="العملة"
-                    options={[
-                      { value: "YER", label: "ريال يمني (YER)" },
-                      { value: "SAR", label: "ريال سعودي (SAR)" },
-                      { value: "AED", label: "درهم إماراتي (AED)" },
-                      { value: "KWD", label: "دينار كويتي (KWD)" },
-                      { value: "QAR", label: "ريال قطري (QAR)" },
-                      { value: "OMR", label: "ريال عُماني (OMR)" },
-                      { value: "BHD", label: "دينار بحريني (BHD)" },
-                      { value: "EGP", label: "جنيه مصري (EGP)" },
-                      { value: "JOD", label: "دينار أردني (JOD)" },
-                      { value: "IQD", label: "دينار عراقي (IQD)" },
-                      { value: "MAD", label: "درهم مغربي (MAD)" },
-                      { value: "TND", label: "دينار تونسي (TND)" },
-                      { value: "DZD", label: "دينار جزائري (DZD)" },
-                      { value: "LBP", label: "ليرة لبنانية (LBP)" },
-                      { value: "LYD", label: "دينار ليبي (LYD)" },
-                      { value: "SDG", label: "جنيه سوداني (SDG)" },
-                      { value: "SYP", label: "ليرة سورية (SYP)" },
-                      { value: "TRY", label: "ليرة تركية (TRY)" },
-                      { value: "USD", label: "دولار أمريكي (USD)" },
-                      { value: "EUR", label: "يورو (EUR)" },
-                      { value: "GBP", label: "جنيه إسترليني (GBP)" },
-                    ]}
-                    value={editor?.value.currency ?? ""}
-                    onSelect={(currency) => updateDraft({ currency })}
-                  />
-                </View>
-              </View>
-              {editor?.value.price && !editor.value.currency ? (
-                <Text style={[styles.helper, { color: colors.warning }]}>
-                  اختر عملة للسعر، أو احذف السعر إذا أردت حفظ المسودة بدونه.
-                </Text>
-              ) : null}
-              {/*
-                Cost sits directly under price because a margin is the only
-                reason it exists, and a merchant typing a cost wants to see the
-                number it produces before saving. Computed from the draft, not
-                fetched, so it updates as he types.
-              */}
-              {editor?.value.price ? (
-                <>
-                  <Field
-                    label="تكلفة الوحدة (اختياري)"
-                    value={editor.value.costPrice ?? ""}
-                    onChangeText={(cost) => {
-                      const normalizedCost = normalizeArabicDigits(cost)
-                        .replace(/٬/g, "")
-                        .trim();
-                      updateDraft({ costPrice: normalizedCost || null });
-                    }}
-                    keyboardType="decimal-pad"
-                    writingDirection="ltr"
-                  />
-                  {(() => {
-                    const margin = productMargin({
-                      price: editor.value.price ?? null,
-                      costPrice: editor.value.costPrice ?? null,
-                      currency: editor.value.currency ?? null,
-                    });
-                    if (margin.kind === "unknown") {
-                      return margin.reason === "no-cost" ? (
-                        <Text
-                          style={[
-                            styles.helper,
-                            { color: colors.mutedForeground },
-                          ]}
-                        >
-                          أضف التكلفة لمعرفة هامش الربح.
-                        </Text>
-                      ) : null;
-                    }
-                    return (
-                      <Text
-                        accessibilityLiveRegion="polite"
-                        style={[
-                          styles.helper,
-                          {
-                            color: margin.loss
-                              ? colors.destructive
-                              : colors.primary,
-                          },
-                        ]}
-                      >
-                        {marginLabel(margin)} · ربح {margin.profitLabel} للوحدة
-                      </Text>
-                    );
-                  })()}
-                </>
-              ) : null}
-              {completionAnchor("availability")}
-              {editor?.value.inventoryTracked ? (
-                <Text
-                  style={[styles.helper, { color: colors.mutedForeground }]}
-                >
-                  حالة التوفر تُحدّث تلقائيًا بحسب الكمية المتاحة.
-                </Text>
-              ) : (
-                <ChoiceField
-                  label="التوفر"
-                  options={[
-                    { value: "unknown", label: "غير محدد" },
-                    { value: "in_stock", label: "متوفر" },
-                    { value: "out_of_stock", label: "غير متوفر" },
-                    { value: "preorder", label: "طلب مسبق" },
-                  ]}
-                  value={editor?.value.availability ?? "unknown"}
-                  onSelect={(availability) =>
-                    updateDraft({
-                      availability:
-                        availability as ProductDraft["availability"],
-                    })
-                  }
-                />
-              )}
-              <Pressable
-                accessibilityRole="button"
-                accessibilityState={{ expanded: optionalProductFieldsOpen }}
-                onPress={() => setOptionalProductFieldsOpen((open) => !open)}
-                style={[styles.optionalFieldsToggle, { borderColor: colors.controlBorder }]}
-              >
-                <View style={styles.optionalFieldsCopy}>
-                  <Text style={[styles.optionalFieldsTitle, { color: colors.foreground }]}>
-                    تفاصيل إضافية
-                  </Text>
-                  <Text style={[styles.helper, { color: colors.mutedForeground }]}>
-                    رمز المنتج، أسماء بديلة، ووصف
-                  </Text>
-                </View>
-                <Icon
-                  name={optionalProductFieldsOpen ? "chevron-up" : "chevron-down"}
-                  size={16}
-                  color={colors.primary}
-                />
-              </Pressable>
-              {optionalProductFieldsOpen ? (
-                <>
-                  {completionAnchor("description")}
-                  <View style={styles.optionalProductFields}>
-                    <Field
-                      label="رقم المنتج / SKU"
-                      value={editor?.value.sku ?? ""}
-                      onChangeText={(sku) => updateDraft({ sku: sku || null })}
-                      writingDirection="ltr"
-                    />
-                    <Field
-                      label="أسماء بديلة (افصل بينها بفاصلة)"
-                      value={editor?.value.aliases.join("، ") ?? ""}
-                      onChangeText={(value) =>
-                        updateDraft({
-                          aliases: value
-                            .split(/[,،]/)
-                            .map((alias) => alias.trim())
-                            .filter(Boolean),
-                        })
-                      }
-                    />
-                    <Field
-                      label="وصف مؤكد"
-                      value={editor?.value.description ?? ""}
-                      onChangeText={(description) => updateDraft({ description })}
-                      multiline
-                    />
-                  </View>
-                </>
-              ) : null}
-              </>
-              ) : null}
-              {editorStep === 1 ? (
-              <>
-              {completionAnchor("media")}
-              <View style={styles.productMediaSection}>
-                <Text style={[styles.fieldLabel, { color: colors.foreground }]}>
-                  إضافة وسائط
-                </Text>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="اختيار صور أو فيديوهات للمنتج"
-                  disabled={save.isPending || mediaUploading}
-                  onPress={() => void addProductMedia()}
-                  style={[
-                    styles.addMediaButton,
-                    {
-                      backgroundColor: colors.background,
-                      borderColor: colors.controlBorder,
-                    },
-                  ]}
-                >
-                  <Icon
-                    name={mediaUploading ? "refresh-cw" : "plus"}
-                    size={17}
-                    color={colors.primary}
-                  />
-                  <Text style={{ color: colors.primary, fontWeight: "700" }}>
-                    {mediaUploading
-                      ? "جارٍ رفع الوسائط..."
-                      : "اختيار من الجهاز"}
-                  </Text>
-                </Pressable>
-                {editor?.mediaPreviews.length ? (
-                  <View style={styles.productMediaList}>
-                    {editor.mediaPreviews.map((media) => (
-                      <View key={media.id} style={styles.productMediaItem}>
-                        {media.mediaType === "image" ? (
-                          <ProductMediaThumbnail
-                            uri={media.url}
-                            label="معاينة وسيط المنتج"
-                          />
-                        ) : (
-                          <View
-                            style={[
-                              styles.productMediaThumbnail,
-                              styles.productVideoPlaceholder,
-                              { backgroundColor: colors.accent },
-                            ]}
-                          >
-                            <Icon
-                              name="play"
-                              size={22}
-                              color={colors.primary}
-                            />
-                          </View>
-                        )}
-                        <Pressable
-                          accessibilityRole="button"
-                          accessibilityLabel="إزالة وسيط المنتج"
-                          disabled={save.isPending || mediaUploading}
-                          onPress={() => removeProductMedia(media.id)}
-                          hitSlop={8}
-                          style={[
-                            styles.removeProductMedia,
-                            { backgroundColor: colors.destructive },
-                          ]}
-                        >
-                          <Icon
-                            name="x"
-                            size={14}
-                            color={colors.destructiveForeground}
-                          />
-                        </Pressable>
-                      </View>
-                    ))}
-                  </View>
-                ) : null}
-                <Text
-                  style={[styles.helper, { color: colors.mutedForeground }]}
-                >
-                  يمكنك إضافة صور أو فيديوهات، بحد أقصى 20 وسيطًا.
-                </Text>
-              </View>
-              <ChoiceField
-                label="إدارة المخزون"
-                options={[
-                  { value: "false", label: "بدون تتبع" },
-                  { value: "true", label: "تتبع الكمية" },
-                ]}
-                value={String(editor?.value.inventoryTracked ?? false)}
-                onSelect={(value) =>
-                  updateDraft({ inventoryTracked: value === "true" })
-                }
-              />
-              {editor?.value.inventoryTracked ? (
-                <Field
-                  label="الكمية الفعلية في المخزون"
-                  value={String(editor.value.stockOnHand ?? 0)}
-                  onChangeText={(value) => {
-                    const digits = normalizeArabicDigits(value).replace(
-                      /\D/g,
-                      "",
-                    );
-                    const stockOnHand = Number(digits || 0);
-                    if (stockOnHand <= 2_000_000_000) {
-                      updateDraft({ stockOnHand });
-                    }
-                  }}
-                  keyboardType="number-pad"
-                  writingDirection="ltr"
-                />
-              ) : null}
-              {editor?.value.inventoryTracked ? (
-                <Field
-                  label="حد التنبيه عند انخفاض المخزون (0 لتعطيله)"
-                  value={String(editor.value.lowStockThreshold ?? 0)}
-                  onChangeText={(value) => {
-                    const digits = normalizeArabicDigits(value).replace(
-                      /\D/g,
-                      "",
-                    );
-                    const lowStockThreshold = Number(digits || 0);
-                    if (lowStockThreshold <= 2_000_000_000) {
-                      updateDraft({ lowStockThreshold });
-                    }
-                  }}
-                  keyboardType="number-pad"
-                  writingDirection="ltr"
-                />
-              ) : null}
-              {editor?.value.inventoryTracked ? (
-                <Field
-                  label="سبب تعديل المخزون (اختياري)"
-                  value={editor.value.inventoryReason ?? ""}
-                  onChangeText={(inventoryReason) =>
-                    updateDraft({ inventoryReason })
-                  }
-                />
-              ) : null}
-              {editor?.id && editor.value.inventoryTracked ? (
-                <Text
-                  style={[styles.helper, { color: colors.mutedForeground }]}
-                >
-                  المحجوز للطلبات:{" "}
-                  {formatArabicNumber(
-                    catalog.data?.find((product) => product.id === editor.id)
-                      ?.stockReserved ?? 0,
-                  )}{" "}
-                  · المتاح:{" "}
-                  {formatArabicNumber(
-                    Math.max(
-                      0,
-                      (editor.value.stockOnHand ?? 0) -
-                        (catalog.data?.find(
-                          (product) => product.id === editor.id,
-                        )?.stockReserved ?? 0),
-                    ),
-                  )}
-                </Text>
-              ) : null}
-              {editor?.id && editor.value.inventoryTracked ? (
-                <View style={styles.inventoryHistory}>
-                  <Text
-                    style={[styles.fieldLabel, { color: colors.foreground }]}
-                  >
-                    آخر حركات المخزون
-                  </Text>
-                  {inventoryMovements.isPending ? (
-                    <Text
-                      style={[styles.helper, { color: colors.mutedForeground }]}
-                    >
-                      جارٍ تحميل سجل المخزون...
-                    </Text>
-                  ) : inventoryMovements.isError ? (
-                    <View style={styles.inventoryHistory}>
-                      <Text
-                        style={[styles.helper, { color: colors.destructive }]}
-                      >
-                        {formatUserErrorMessage(
-                          inventoryMovements.error,
-                          "تعذّر تحميل سجل حركات المخزون.",
-                        )}
-                      </Text>
-                      <ActionButton
-                        label="إعادة تحميل سجل المخزون"
-                        icon="refresh-cw"
-                        secondary
-                        onPress={() => void inventoryMovements.refetch()}
-                      />
-                    </View>
-                  ) : inventoryMovements.data?.length ? (
-                    inventoryMovements.data.slice(0, 5).map((movement) => (
-                      <Text
-                        key={movement.id}
-                        style={[
-                          styles.helper,
-                          { color: colors.mutedForeground },
-                        ]}
-                      >
-                        {movement.reason} · {movement.stockDelta > 0 ? "+" : ""}
-                        {formatArabicNumber(movement.stockDelta)} ·{" "}
-                        {formatArabicDateTime(movement.createdAt) ?? ""}
-                      </Text>
-                    ))
-                  ) : (
-                    <Text
-                      style={[styles.helper, { color: colors.mutedForeground }]}
-                    >
-                      لا توجد حركات مسجلة بعد.
-                    </Text>
-                  )}
-                </View>
-              ) : null}
-              </>
-              ) : null}
-              {editorStep === 2 ? (
-              <>
-              {editorDiff.length ? (
-                <Panel>
-                  <Text style={[styles.description, { color: colors.foreground }]}>
-                    ما الذي سيتغير عند الحفظ؟
-                  </Text>
-                  {editorDiff.map((change) => (
-                    <Text
-                      key={change.label}
-                      style={[styles.helper, { color: colors.mutedForeground }]}
-                    >
-                      {change.label}: {change.before} ← {change.after}
-                    </Text>
-                  ))}
-                </Panel>
-              ) : null}
-              {editor?.extractionSuggestionId &&
-              editorSuggestionPool.find(
-                (item) => item.id === editor.extractionSuggestionId,
-              )?.status === "possible_duplicate" ? (
-                <Panel>
-                  <Text style={[styles.description, { color: colors.foreground }]}>
-                    سبب إنشاء منتج مختلف عن المنتج المطابق (إلزامي)
-                  </Text>
-                  <CairoTextInput
-                    accessibilityLabel="سبب إنشاء منتج مختلف"
-                    value={editor.overrideReason ?? ""}
-                    onChangeText={(value) =>
-                      setEditor((current) =>
-                        current
-                          ? { ...current, overrideReason: value }
-                          : current,
-                      )
-                    }
-                    placeholder="مثال: مقاس مختلف ولونه متطابق"
-                    style={[
-                      styles.input,
-                      {
-                        color: colors.foreground,
-                        borderColor: colors.controlBorder,
-                        backgroundColor: colors.background,
-                      },
-                    ]}
-                  />
-                  {!editor.overrideReason?.trim() ? (
-                    <Text
-                      accessibilityRole="alert"
-                      style={[styles.helper, { color: colors.destructive }]}
-                    >
-                      اكتب سببًا واضحًا قبل الحفظ؛ لا يمكن إنشاء منتج مطابق دون
-                      تبرير.
-                    </Text>
-                  ) : null}
-                </Panel>
-              ) : null}
-              {editor?.id && productChanges.data?.length ? (
-                <Panel>
-                  <Text style={[styles.description, { color: colors.foreground }]}>
-                    سجل تغييرات المنتج
-                  </Text>
-                  {productChanges.data.slice(0, 8).map((change) => (
-                    <Text
-                      key={change.id}
-                      style={[
-                        styles.helper,
-                        { color: colors.mutedForeground },
-                      ]}
-                    >
-                      {productComparisonLabel(change.field)}:{" "}
-                      {productComparisonValue(change.field, change.beforeValue)} ←{" "}
-                      {productComparisonValue(change.field, change.afterValue)} ·{" "}
-                      {formatArabicDate(change.createdAt)}
-                    </Text>
-                  ))}
-                </Panel>
-              ) : null}
-              {!editor?.extractionSuggestionId ? (
-                <ChoiceField
-                  label="حالة السجل"
-                  options={[
-                    { value: "draft", label: "مسودة" },
-                    { value: "active", label: "معتمد للرد الآلي" },
-                    { value: "archived", label: "مؤرشف" },
-                  ]}
-                  value={editor?.value.status ?? "draft"}
-                  onSelect={(status) =>
-                    updateDraft({ status: status as ProductDraft["status"] })
-                  }
-                />
-              ) : (
-                <Text style={[styles.helper, { color: colors.warning }]}>
-                  ستُحفظ المسودة دون اعتمادها أو إتاحتها للرد الآلي. راجع
-                  البيانات ثم فعّلها من صفحة المنتج عند التأكد منها.
-                </Text>
-              )}
-              {editor?.value.status === "active" ? (
-                <Text style={[styles.helper, { color: colors.warning }]}>
-                  تفعيل المنتج يسمح للرد الآلي باستخدام بياناته. تأكد من صحة
-                  السعر والتوفر والوصف قبل الحفظ.
-                </Text>
-              ) : null}
-              </>
-              ) : null}
-            </ScrollView>
-            <View style={styles.footer}>
-              {editor?.extractionSuggestionId &&
-              editorSuggestionPool.find(
-                (item) => item.id === editor.extractionSuggestionId,
-              )?.status === "possible_duplicate" &&
-              !editor.overrideReason?.trim() ? (
-                <Text
-                  accessibilityRole="alert"
-                  style={[styles.helper, { color: colors.warning }]}
-                >
-                  أضف سببًا لإنشاء منتج مختلف في خطوة «المراجعة» قبل الحفظ.
-                </Text>
-              ) : null}
-              <ActionButton
-                label={
-                  mediaUploading
-                    ? "جارٍ رفع الوسائط..."
-                    : save.isPending
-                      ? "جارٍ الحفظ..."
-                      : editor?.extractionSuggestionId
-                        ? "حفظ المسودة"
-                        : "حفظ المنتج"
-                }
-                icon={save.isPending ? "refresh-cw" : "save"}
-                disabled={
-                  save.isPending ||
-                  mediaUploading ||
-                  !editor?.value.name.trim() ||
-                  Boolean(
-                    editor?.extractionSuggestionId &&
-                      editorSuggestionPool.find(
-                        (item) => item.id === editor.extractionSuggestionId,
-                      )?.status === "possible_duplicate" &&
-                      !editor.overrideReason?.trim(),
-                  )
-                }
-                onPress={() => void saveProduct()}
-              />
-              <ActionButton
-                label="إلغاء"
-                icon="x"
-                secondary
-                disabled={save.isPending || mediaUploading}
-                onPress={requestEditorClose}
-              />
-            </View>
-          </View>
-        </View>
-      </Modal>
       <ProductPublishModal
         visible={publishModalVisible}
         userId={userId}
