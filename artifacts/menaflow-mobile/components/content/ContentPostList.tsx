@@ -23,7 +23,10 @@ import { router } from "expo-router";
 import { AppAlert as Alert, showAppNotice } from "@/components/AppFeedback";
 import { Image } from "expo-image";
 import { CairoText as Text } from "@/components/CairoTypography";
-import { LucideIcon as Icon } from "@/components/LucideIcon";
+import {
+  LucideIcon as Icon,
+  type LucideIconName,
+} from "@/components/LucideIcon";
 import { SocialPlatformIcon } from "@/components/SocialPlatformIcon";
 import { ActionButton, EmptyState, StatusPill } from "@/components/Ui";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -86,6 +89,16 @@ type ContentPostListProps = {
 };
 
 type MetaChannel = Extract<Post["channels"][number], "facebook" | "instagram">;
+
+/** One glyph per engagement counter, shared by the card strip. */
+const ENGAGEMENT_ICONS: Record<string, LucideIconName> = {
+  likes: "heart",
+  comments: "message-circle",
+  shares: "share-2",
+  saves: "save",
+  reach: "users",
+  impressions: "eye",
+};
 
 function previewChannels(post: Post): MetaChannel[] {
   const configuredChannels = post.channels.filter(
@@ -311,15 +324,42 @@ const PostCard = memo(function PostCard({
     const otherChannelsWithMetrics = (post.metrics ?? []).filter(
       (metric) => metric !== leadMetric && engagementItems(metric).length > 0,
     );
+    // A 4px start edge in the status tone: failed/review posts demand a look,
+    // everything else stays quiet so the edge still means something.
+    const statusAccentColor =
+      displayedStatus.tone === "red"
+        ? colors.destructive
+        : displayedStatus.tone === "amber"
+          ? colors.warning
+          : displayedStatus.tone === "blue"
+            ? colors.blue
+            : displayedStatus.tone === "green"
+              ? colors.primary
+              : null;
+    const visibleMediaCount = Math.min(post.mediaUrls?.length ?? 0, 3);
+    const mediaThumbFlex =
+      visibleMediaCount <= 1
+        ? { flexBasis: "100%" as const, aspectRatio: 16 / 10 }
+        : visibleMediaCount === 2
+          ? { flexBasis: "48%" as const, flexGrow: 1 as const, aspectRatio: 1.05 }
+          : { flexBasis: "31%" as const, flexGrow: 1 as const, aspectRatio: 1 };
     return (
       <View
         key={post.id}
         style={[
           styles.postCard,
-          { borderColor: colors.border },
-          showsFailureState
+          {
+            backgroundColor: colors.card,
+            borderColor: colors.border,
+            shadowColor: colors.shadow,
+            shadowOpacity: 0.06,
+            shadowRadius: 12,
+            shadowOffset: { width: 0, height: 3 },
+            elevation: 2,
+          },
+          statusAccentColor
             ? {
-                borderStartColor: colors.destructive,
+                borderStartColor: statusAccentColor,
                 borderStartWidth: 4,
               }
             : null,
@@ -339,87 +379,98 @@ const PostCard = memo(function PostCard({
                 {displayTitle}
               </Text>
             ) : null}
-            <Text
-              style={[
-                styles.postDate,
-                { color: colors.mutedForeground },
-              ]}
-            >
-              {post.status === "scheduled" && post.scheduledAt
-                ? `سيُنشر ${formatArabicDateTime(post.scheduledAt) ?? ""}`
-                : (formatArabicDate(
-                    post.sourceMessageDate ?? post.createdAt,
-                  ) ?? "غير محدد")}
-            </Text>
+            <View style={styles.dateChip}>
+              <Icon name="clock" size={12} color={colors.mutedForeground} />
+              <Text
+                style={[
+                  styles.postDate,
+                  { color: colors.mutedForeground },
+                ]}
+              >
+                {post.status === "scheduled" && post.scheduledAt
+                  ? `سيُنشر ${formatArabicDateTime(post.scheduledAt) ?? ""}`
+                  : (formatArabicDate(
+                      post.sourceMessageDate ?? post.createdAt,
+                    ) ?? "غير محدد")}
+              </Text>
+            </View>
           </View>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={`عرض تفاصيل ${displayTitle}`}
-            hitSlop={6}
+            hitSlop={4}
             testID="post-details"
             onPress={() =>
               router.push({ pathname: "/post/[id]", params: { id: post.id } })
             }
-            style={[
+            style={({ pressed }) => [
               styles.postDetailsButton,
-              { backgroundColor: colors.accent },
+              {
+                backgroundColor: colors.accent,
+                borderColor: colors.border,
+                opacity: pressed ? 0.75 : 1,
+              },
             ]}
           >
             <Icon name="chevron-left" size={17} color={colors.primary} />
           </Pressable>
         </View>
 
-        {reviewReason &&
-        (post.status === "review" || post.status === "failed") ? (
-          <Text
-            accessibilityRole="text"
-            style={[
-              styles.sourceText,
-              { color: colors.mutedForeground },
-            ]}
-          >
-            {post.status === "review"
-              ? "سبب المراجعة: "
-              : "سبب الفشل: "}
-            {publishReasonLabel(reviewReason) ??
-              (post.status === "failed"
-                ? "تعذّر النشر. راجع اتصال الحساب وصلاحياته ثم أعد المحاولة."
-                : reviewReason)}
-          </Text>
-        ) : null}
-
-        {isMetaImported ? (
-          <View
-            style={{
-              flexDirection: "row",
-              alignItems: "center",
-              flexWrap: "wrap",
-              gap: 8,
-            }}
-          >
-            {importedPlatform ? (
-              <SocialPlatformIcon
-                platform={importedPlatform}
-                size={18}
-              />
+        {post.sourceGroupName || isMetaImported ? (
+          <View style={styles.metaChipRow}>
+            {post.sourceGroupName ? (
+              <View
+                accessibilityLabel={`مجموعة واتساب: ${post.sourceGroupName}`}
+                style={[
+                  styles.metaChip,
+                  {
+                    backgroundColor: colors.greenSoft,
+                    borderColor: colors.border,
+                  },
+                ]}
+              >
+                <SocialPlatformIcon platform="whatsapp" size={14} />
+                <Text
+                  numberOfLines={1}
+                  style={[styles.metaChipText, { color: colors.green }]}
+                >
+                  {post.sourceGroupName}
+                </Text>
+              </View>
             ) : null}
-            <Text
-              style={[
-                styles.postDate,
-                { color: colors.mutedForeground },
-              ]}
-            >
-              منشور مستورد من{" "}
-              {importedPlatform
-                ? platformLabel(importedPlatform)
-                : "منصة ميتا"}{" "}
-              · لا يُعاد نشره من هنا
-            </Text>
-            {importedPermalink ? (
+            {isMetaImported ? (
+              <View
+                style={[
+                  styles.metaChip,
+                  {
+                    backgroundColor: colors.secondary,
+                    borderColor: colors.border,
+                  },
+                ]}
+              >
+                {importedPlatform ? (
+                  <SocialPlatformIcon platform={importedPlatform} size={14} />
+                ) : null}
+                <Text
+                  numberOfLines={1}
+                  style={[
+                    styles.metaChipText,
+                    { color: colors.mutedForeground },
+                  ]}
+                >
+                  مستورد من{" "}
+                  {importedPlatform
+                    ? platformLabel(importedPlatform)
+                    : "ميتا"}
+                  {" · لا يُعاد نشره"}
+                </Text>
+              </View>
+            ) : null}
+            {isMetaImported && importedPermalink ? (
               <Pressable
                 accessibilityRole="link"
                 accessibilityLabel="فتح المنشور الأصلي على المنصة"
-                hitSlop={10}
+                hitSlop={8}
                 onPress={() => {
                   void Linking.openURL(importedPermalink).catch(() =>
                     showAppNotice({
@@ -429,17 +480,74 @@ const PostCard = memo(function PostCard({
                     }),
                   );
                 }}
+                style={({ pressed }) => [
+                  styles.metaChip,
+                  {
+                    backgroundColor: colors.card,
+                    borderColor: colors.primary,
+                    opacity: pressed ? 0.75 : 1,
+                  },
+                ]}
               >
+                <Icon name="external-link" size={13} color={colors.primary} />
                 <Text
-                  style={[
-                    styles.reviewAction,
-                    { color: colors.primary },
-                  ]}
+                  style={[styles.metaChipText, { color: colors.primary }]}
                 >
                   عرض على المنصة
                 </Text>
               </Pressable>
             ) : null}
+          </View>
+        ) : null}
+
+        {reviewReason &&
+        (post.status === "review" || post.status === "failed") ? (
+          <View
+            accessibilityRole="alert"
+            style={[
+              styles.noticeBox,
+              {
+                backgroundColor:
+                  post.status === "failed"
+                    ? colors.destructiveSoft
+                    : colors.warningSoft,
+                borderColor:
+                  post.status === "failed"
+                    ? colors.destructive
+                    : colors.warning,
+              },
+            ]}
+          >
+            <Icon
+              name="alert-circle"
+              size={16}
+              color={
+                post.status === "failed" ? colors.destructive : colors.warning
+              }
+            />
+            <View style={styles.noticeTextWrap}>
+              <Text
+                style={[
+                  styles.noticeTitle,
+                  {
+                    color:
+                      post.status === "failed"
+                        ? colors.destructive
+                        : colors.warning,
+                  },
+                ]}
+              >
+                {post.status === "review" ? "سبب المراجعة" : "سبب الفشل"}
+              </Text>
+              <Text
+                style={[styles.noticeBody, { color: colors.foreground }]}
+              >
+                {publishReasonLabel(reviewReason) ??
+                  (post.status === "failed"
+                    ? "تعذّر النشر. راجع اتصال الحساب وصلاحياته ثم أعد المحاولة."
+                    : reviewReason)}
+              </Text>
+            </View>
           </View>
         ) : null}
 
@@ -464,125 +572,149 @@ const PostCard = memo(function PostCard({
                     : null;
                 const videoThumbFailed =
                   videoThumb != null && failedMediaUrls.has(videoThumb);
-                return mediaType === "video" &&
+                const showVideoThumb =
+                  mediaType === "video" &&
                   videoThumb != null &&
-                  !videoThumbFailed ? (
-                  <View key={`${mediaUrl}-${index}`}>
-                    <Image
-                      source={{ uri: videoThumb }}
-                      style={styles.mediaImage}
-                      contentFit="cover"
-                      cachePolicy="disk"
-                      priority="low"
-                      accessibilityLabel={`مصغّر فيديو ${index + 1} للمنشور`}
-                      onError={() => markMediaFailed(videoThumb)}
-                    />
-                    <View
-                      style={[
-                        styles.mediaVideoBadge,
-                        { backgroundColor: colors.primary },
-                      ]}
-                    >
-                      <Icon
-                        name="play"
-                        size={12}
-                        color={colors.primaryForeground}
-                      />
-                      <Text
-                        style={[
-                          styles.mediaVideoLabel,
-                          { color: colors.primaryForeground },
-                        ]}
-                      >
-                        فيديو
-                      </Text>
-                    </View>
-                  </View>
-                ) : mediaType === "video" ? (
+                  !videoThumbFailed;
+                const imageFailed =
+                  mediaType === "image" && failedMediaUrls.has(previewUrl);
+                const isLastVisible = index === visibleMediaCount - 1;
+                const hiddenCount =
+                  (post.mediaUrls?.length ?? 0) - visibleMediaCount;
+                return (
                   <View
                     key={`${mediaUrl}-${index}`}
                     style={[
-                      styles.mediaVideo,
+                      styles.mediaThumbWrap,
+                      mediaThumbFlex,
                       { backgroundColor: colors.accent },
                     ]}
                   >
-                    <Icon
-                      name="play"
-                      size={22}
-                      color={colors.accentForeground}
-                    />
-                    <Text
-                      style={[
-                        styles.mediaVideoLabel,
-                        { color: colors.accentForeground },
-                      ]}
-                    >
-                      فيديو
-                    </Text>
-                  </View>
-                ) : mediaType === "image" ? (
-                  failedMediaUrls.has(previewUrl) ? (
-                    <View
-                      key={`${mediaUrl}-${index}`}
-                      accessibilityLabel="تعذر تحميل الوسيط"
-                      style={[
-                        styles.mediaVideo,
-                        { backgroundColor: colors.accent },
-                      ]}
-                    >
-                      <Icon
-                        name="alert-circle"
-                        size={20}
-                        color={colors.destructive}
-                      />
-                      <Text
+                    {showVideoThumb ? (
+                      <>
+                        <Image
+                          source={{ uri: videoThumb }}
+                          style={styles.mediaThumbImage}
+                          contentFit="cover"
+                          cachePolicy="disk"
+                          priority="low"
+                          accessibilityLabel={`مصغّر فيديو ${index + 1} للمنشور`}
+                          onError={() => markMediaFailed(videoThumb)}
+                        />
+                        <View
+                          style={[
+                            styles.mediaVideoBadge,
+                            { backgroundColor: colors.primary },
+                          ]}
+                        >
+                          <Icon
+                            name="play"
+                            size={12}
+                            color={colors.primaryForeground}
+                          />
+                          <Text
+                            style={[
+                              styles.mediaVideoLabel,
+                              { color: colors.primaryForeground },
+                            ]}
+                          >
+                            فيديو
+                          </Text>
+                        </View>
+                      </>
+                    ) : mediaType === "video" ? (
+                      <View
                         style={[
-                          styles.mediaVideoLabel,
-                          { color: colors.destructive },
+                          styles.mediaVideo,
+                          { backgroundColor: colors.accent },
                         ]}
                       >
-                        تعذر التحميل
-                      </Text>
-                    </View>
-                  ) : (
-                    <Image
-                      key={`${mediaUrl}-${index}`}
-                      source={{ uri: previewUrl }}
-                      style={styles.mediaImage}
-                      contentFit="cover"
-                      cachePolicy="disk"
-                      priority="low"
-                      accessibilityLabel={`وسيط ${index + 1} للمنشور`}
-                      onError={() => markMediaFailed(previewUrl)}
-                    />
-                  )
-                ) : (
-                  <View
-                    key={`${mediaUrl}-${index}`}
-                    style={[
-                      styles.mediaVideo,
-                      { backgroundColor: colors.accent },
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.mediaVideoLabel,
-                        { color: colors.accentForeground },
-                      ]}
-                    >
-                      مستند
-                    </Text>
+                        <Icon
+                          name="play"
+                          size={22}
+                          color={colors.accentForeground}
+                        />
+                        <Text
+                          style={[
+                            styles.mediaVideoLabel,
+                            { color: colors.accentForeground },
+                          ]}
+                        >
+                          فيديو
+                        </Text>
+                      </View>
+                    ) : mediaType === "image" ? (
+                      imageFailed ? (
+                        <View
+                          accessibilityLabel="تعذر تحميل الوسيط"
+                          style={[
+                            styles.mediaVideo,
+                            { backgroundColor: colors.accent },
+                          ]}
+                        >
+                          <Icon
+                            name="alert-circle"
+                            size={20}
+                            color={colors.destructive}
+                          />
+                          <Text
+                            style={[
+                              styles.mediaVideoLabel,
+                              { color: colors.destructive },
+                            ]}
+                          >
+                            تعذر التحميل
+                          </Text>
+                        </View>
+                      ) : (
+                        <Image
+                          source={{ uri: previewUrl }}
+                          style={styles.mediaThumbImage}
+                          contentFit="cover"
+                          cachePolicy="disk"
+                          priority="low"
+                          accessibilityLabel={`وسيط ${index + 1} للمنشور`}
+                          onError={() => markMediaFailed(previewUrl)}
+                        />
+                      )
+                    ) : (
+                      <View
+                        style={[
+                          styles.mediaVideo,
+                          { backgroundColor: colors.accent },
+                        ]}
+                      >
+                        <Icon
+                          name="file-text"
+                          size={20}
+                          color={colors.accentForeground}
+                        />
+                        <Text
+                          style={[
+                            styles.mediaVideoLabel,
+                            { color: colors.accentForeground },
+                          ]}
+                        >
+                          مستند
+                        </Text>
+                      </View>
+                    )}
+                    {isLastVisible && hiddenCount > 0 ? (
+                      <View
+                        style={[
+                          styles.mediaMoreOverlay,
+                          { backgroundColor: colors.overlay },
+                        ]}
+                      >
+                        <Text style={styles.mediaMoreText}>
+                          +{formatArabicNumber(hiddenCount)}
+                        </Text>
+                      </View>
+                    ) : null}
                   </View>
                 );
               })}
             </View>
-            {post.mediaUrls.length > 3 ? (
-              <Text
-                style={[styles.mediaLabel, { color: colors.mutedForeground }]}
-              >
-                {`+${formatArabicNumber(post.mediaUrls.length - 3)} أخرى`}
-              </Text>
-            ) : null}
           </View>
         )}
         <Text
@@ -592,27 +724,34 @@ const PostCard = memo(function PostCard({
           {post.body || "لا يوجد نص للمنشور"}
         </Text>
 
-        {post.sourceGroupName ? (
-          <Text
-            style={[styles.sourceText, { color: colors.primary }]}
-          >
-            مجموعة واتساب: {post.sourceGroupName}
-          </Text>
-        ) : null}
         {post.sourceText?.trim() &&
         post.sourceText.trim() !== post.body.trim() ? (
-          <Text
+          <View
             style={[
-              styles.sourceText,
-              { color: colors.mutedForeground },
+              styles.sourceBox,
+              {
+                backgroundColor: colors.secondary,
+                borderColor: colors.border,
+              },
             ]}
-            numberOfLines={expanded ? 8 : 2}
           >
-            {post.sourceType === "whatsapp"
-              ? "مصدر واتساب: "
-              : "المصدر: "}
-            {post.sourceText}
-          </Text>
+            <Text
+              style={[styles.sourceBoxLabel, { color: colors.mutedForeground }]}
+            >
+              {post.sourceType === "whatsapp"
+                ? "المصدر · واتساب"
+                : "المصدر"}
+            </Text>
+            <Text
+              style={[
+                styles.sourceText,
+                { color: colors.mutedForeground },
+              ]}
+              numberOfLines={expanded ? 8 : 2}
+            >
+              {post.sourceText}
+            </Text>
+          </View>
         ) : null}
         {canExpand ? (
           <Pressable
@@ -626,13 +765,26 @@ const PostCard = memo(function PostCard({
                 return next;
               })
             }
-            style={styles.expandContentButton}
+            style={({ pressed }) => [
+              styles.expandContentButton,
+              {
+                backgroundColor: colors.secondary,
+                borderWidth: 1,
+                borderColor: colors.border,
+                opacity: pressed ? 0.8 : 1,
+              },
+            ]}
           >
             <Text
               style={[styles.reviewAction, { color: colors.primary }]}
             >
               {expanded ? "عرض أقل" : "عرض النص كاملاً"}
             </Text>
+            <Icon
+              name={expanded ? "chevron-up" : "chevron-down"}
+              size={15}
+              color={colors.primary}
+            />
           </Pressable>
         ) : null}
         {post.status === "failed" &&
@@ -642,19 +794,22 @@ const PostCard = memo(function PostCard({
             style={[
               styles.failureBox,
               {
-                backgroundColor: colors.card,
+                backgroundColor: colors.destructiveSoft,
                 borderColor: colors.destructive,
               },
             ]}
           >
-            <Text
-              style={[
-                styles.failureBoxTitle,
-                { color: colors.destructive },
-              ]}
-            >
-              مطلوب إجراء — {status.nextStep}
-            </Text>
+            <View style={styles.dateChip}>
+              <Icon name="alert-circle" size={16} color={colors.destructive} />
+              <Text
+                style={[
+                  styles.failureBoxTitle,
+                  { color: colors.destructive },
+                ]}
+              >
+                مطلوب إجراء — {status.nextStep}
+              </Text>
+            </View>
             {publishedChannels.length > 0 ? (
               <Text
                 style={[styles.sourceText, { color: colors.green }]}
@@ -705,7 +860,15 @@ const PostCard = memo(function PostCard({
               return (
                 <View
                   key={chip.readyLabel}
-                  style={[styles.readinessChip, { borderColor: chipColor }]}
+                  style={[
+                    styles.readinessChip,
+                    {
+                      borderColor: chipColor,
+                      backgroundColor: chip.ready
+                        ? colors.greenSoft
+                        : colors.destructiveSoft,
+                    },
+                  ]}
                 >
                   <Icon
                     name={chip.ready ? "check" : "alert-circle"}
@@ -726,8 +889,17 @@ const PostCard = memo(function PostCard({
               testID="post-complete-edit"
               onPress={() => onEdit(post)}
               hitSlop={8}
-              style={styles.expandContentButton}
+              style={({ pressed }) => [
+                styles.expandContentButton,
+                {
+                  backgroundColor: colors.accent,
+                  borderWidth: 1,
+                  borderColor: colors.border,
+                  opacity: pressed ? 0.8 : 1,
+                },
+              ]}
             >
+              <Icon name="edit-3" size={14} color={colors.primary} />
               <Text
                 style={[styles.reviewAction, { color: colors.primary }]}
               >
@@ -742,12 +914,25 @@ const PostCard = memo(function PostCard({
               accessibilityRole="button"
               disabled={verifyingPostId === post.id}
               onPress={() => void onVerifyFacebookStatus(post.id)}
-              style={styles.expandContentButton}
+              style={({ pressed }) => [
+                styles.expandContentButton,
+                {
+                  backgroundColor: colors.blueSoft,
+                  borderWidth: 1,
+                  borderColor: colors.border,
+                  opacity: pressed ? 0.8 : 1,
+                },
+              ]}
             >
+              <Icon
+                name={verifyingPostId === post.id ? "clock" : "shield"}
+                size={14}
+                color={colors.blue}
+              />
               <Text
                 style={[
                   styles.reviewAction,
-                  { color: colors.primary },
+                  { color: colors.blue },
                 ]}
               >
                 {verifyingPostId === post.id
@@ -798,9 +983,23 @@ const PostCard = memo(function PostCard({
             ]}
           >
             <View style={styles.engagementChips}>
-              <SocialPlatformIcon platform={leadMetric.channel} size={15} />
+              <SocialPlatformIcon platform={leadMetric.channel} size={17} />
               {leadItems.map((item) => (
-                <View key={item.key} style={styles.engagementChip}>
+                <View
+                  key={item.key}
+                  style={[
+                    styles.engagementChip,
+                    {
+                      backgroundColor: colors.card,
+                      borderColor: colors.border,
+                    },
+                  ]}
+                >
+                  <Icon
+                    name={ENGAGEMENT_ICONS[item.key] ?? "heart"}
+                    size={13}
+                    color={colors.primary}
+                  />
                   <Text
                     style={[styles.engagementChipValue, { color: colors.foreground }]}
                   >
@@ -845,7 +1044,10 @@ const PostCard = memo(function PostCard({
                   accessibilityLabel={`منصة ${platformLabel(channel)}`}
                   style={[
                     styles.postChannelBadge,
-                    { borderColor: colors.border },
+                    {
+                      borderColor: colors.border,
+                      backgroundColor: colors.background,
+                    },
                   ]}
                 >
                   <SocialPlatformIcon platform={channel} size={16} />
@@ -890,12 +1092,14 @@ const PostCard = memo(function PostCard({
                     accessibilityState={{
                       disabled: actionDisabled,
                     }}
-                    style={[
+                    style={({ pressed }) => [
                       styles.primaryPostAction,
                       {
                         backgroundColor: actionDisabled
                           ? colors.disabled
                           : colors.primary,
+                        opacity: pressed && !actionDisabled ? 0.88 : 1,
+                        transform: [{ scale: pressed && !actionDisabled ? 0.99 : 1 }],
                       },
                     ]}
                     onPress={() => {
@@ -921,6 +1125,21 @@ const PostCard = memo(function PostCard({
                   }
                 }}
               >
+                <Icon
+                  name={
+                    primaryAction === "preview"
+                      ? "eye"
+                      : post.status === "failed"
+                        ? "refresh-cw"
+                        : "send"
+                  }
+                  size={16}
+                  color={
+                    actionDisabled
+                      ? colors.disabledForeground
+                      : colors.primaryForeground
+                  }
+                />
                 <Text
                   style={[
                     styles.reviewAction,
@@ -967,16 +1186,26 @@ const PostCard = memo(function PostCard({
                     setApprovingPostId(null);
                   }
                 }}
-                style={[
+                style={({ pressed }) => [
                   styles.primaryPostAction,
                   {
                     backgroundColor:
                       readinessMessage || approvingPostId === post.id
                         ? colors.disabled
                         : colors.accent,
+                    opacity: pressed ? 0.88 : 1,
                   },
                 ]}
               >
+                <Icon
+                  name={approvingPostId === post.id ? "clock" : "check-circle"}
+                  size={16}
+                  color={
+                    readinessMessage
+                      ? colors.disabledForeground
+                      : colors.primary
+                  }
+                />
                 <Text
                   style={[
                     styles.reviewAction,
@@ -1004,11 +1233,20 @@ const PostCard = memo(function PostCard({
                   return next;
                 })
               }
-              style={[
+              style={({ pressed }) => [
                 styles.morePostActionsButton,
-                { borderColor: colors.border },
+                {
+                  borderColor: colors.border,
+                  backgroundColor: colors.background,
+                  opacity: pressed ? 0.85 : 1,
+                },
               ]}
             >
+              <Icon
+                name="more-horizontal"
+                size={16}
+                color={colors.mutedForeground}
+              />
               <Text
                 style={[
                   styles.reviewAction,
@@ -1040,11 +1278,16 @@ const PostCard = memo(function PostCard({
                       params: { id: post.id },
                     })
                   }
-                  style={[
+                  style={({ pressed }) => [
                     styles.postActionButton,
-                    { borderColor: colors.border },
+                    {
+                      borderColor: colors.border,
+                      backgroundColor: colors.secondary,
+                      opacity: pressed ? 0.85 : 1,
+                    },
                   ]}
                 >
+                  <Icon name="file-text" size={15} color={colors.primary} />
                   <Text
                     style={[
                       styles.reviewAction,
@@ -1058,11 +1301,16 @@ const PostCard = memo(function PostCard({
                   accessibilityRole="button"
                   testID="post-edit"
                   onPress={() => onEdit(post)}
-                  style={[
+                  style={({ pressed }) => [
                     styles.postActionButton,
-                    { borderColor: colors.border },
+                    {
+                      borderColor: colors.border,
+                      backgroundColor: colors.secondary,
+                      opacity: pressed ? 0.85 : 1,
+                    },
                   ]}
                 >
+                  <Icon name="edit-3" size={15} color={colors.primary} />
                   <Text
                     style={[
                       styles.reviewAction,
@@ -1082,11 +1330,16 @@ const PostCard = memo(function PostCard({
                     );
                     setPreviewPost(post);
                   }}
-                  style={[
+                  style={({ pressed }) => [
                     styles.postActionButton,
-                    { borderColor: colors.border },
+                    {
+                      borderColor: colors.border,
+                      backgroundColor: colors.secondary,
+                      opacity: pressed ? 0.85 : 1,
+                    },
                   ]}
                 >
+                  <Icon name="eye" size={15} color={colors.primary} />
                   <Text
                     style={[
                       styles.reviewAction,
@@ -1107,16 +1360,26 @@ const PostCard = memo(function PostCard({
                     }}
                     testID="post-publish"
                     onPress={() => onPublish(post)}
-                    style={[
+                    style={({ pressed }) => [
                       styles.postActionButton,
                       {
                         borderColor: colors.border,
                         backgroundColor: readinessMessage
                           ? colors.disabled
-                          : "transparent",
+                          : colors.secondary,
+                        opacity: pressed ? 0.85 : 1,
                       },
                     ]}
                   >
+                    <Icon
+                      name="send"
+                      size={15}
+                      color={
+                        readinessMessage
+                          ? colors.disabledForeground
+                          : colors.green
+                      }
+                    />
                     <Text
                       style={[
                         styles.reviewAction,
@@ -1152,11 +1415,16 @@ const PostCard = memo(function PostCard({
                           }),
                       )
                     }
-                    style={[
+                    style={({ pressed }) => [
                       styles.postActionButton,
-                      { borderColor: colors.border },
+                      {
+                        borderColor: colors.border,
+                        backgroundColor: colors.secondary,
+                        opacity: pressed ? 0.85 : 1,
+                      },
                     ]}
                   >
+                    <Icon name="save" size={15} color={colors.mutedForeground} />
                     <Text
                       style={[
                         styles.reviewAction,
@@ -1172,7 +1440,15 @@ const PostCard = memo(function PostCard({
                     accessibilityRole="button"
                     accessibilityLabel="حذف المنشور"
                     testID="post-delete"
-                    style={styles.deleteActionButton}
+                    style={({ pressed }) => [
+                      styles.deleteActionButton,
+                      {
+                        backgroundColor: colors.destructiveSoft,
+                        borderWidth: 1,
+                        borderColor: colors.border,
+                        opacity: pressed ? 0.8 : 1,
+                      },
+                    ]}
                     onPress={() =>
                       Alert.alert(
                         "حذف المنشور؟",
@@ -1332,9 +1608,41 @@ export function ContentPostList({
         }
         renderItem={({ item }) =>
           item.kind === "group" ? (
-            <Text style={[styles.postGroupTitle, { color: colors.foreground }]}>
-              {item.group.title}
-            </Text>
+            <View style={styles.groupHeaderRow}>
+              <View
+                style={[
+                  styles.groupIconBadge,
+                  { backgroundColor: colors.accent },
+                ]}
+              >
+                {item.group.key === "other" ? (
+                  <Icon name="file-text" size={15} color={colors.primary} />
+                ) : (
+                  <SocialPlatformIcon platform="whatsapp" size={16} />
+                )}
+              </View>
+              <Text
+                numberOfLines={1}
+                style={[styles.groupTitleText, { color: colors.foreground }]}
+              >
+                {item.group.title}
+              </Text>
+              <View
+                style={[
+                  styles.groupCountPill,
+                  { backgroundColor: colors.secondary },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.groupCountText,
+                    { color: colors.mutedForeground },
+                  ]}
+                >
+                  {formatArabicNumber(item.group.posts.length)}
+                </Text>
+              </View>
+            </View>
           ) : (
             <PostCard
               post={item.post}
@@ -1386,9 +1694,13 @@ export function ContentPostList({
           <Pressable
             accessibilityRole="button"
             onPress={onClearFilters}
-            style={[
+            style={({ pressed }) => [
               styles.clearFiltersButton,
-              { borderColor: colors.border },
+              {
+                borderColor: colors.border,
+                backgroundColor: colors.card,
+                opacity: pressed ? 0.85 : 1,
+              },
             ]}
           >
             <Text style={[styles.reviewAction, { color: colors.primary }]}>
@@ -1441,18 +1753,21 @@ export function ContentPostList({
         style={[
           styles.connectionLoadError,
           {
-            backgroundColor: colors.card,
+            backgroundColor: colors.destructiveSoft,
             borderColor: colors.destructive,
             borderWidth: 1,
           },
         ]}
       >
-        <Text
-          accessibilityRole="alert"
-          style={[styles.intro, { color: colors.destructive }]}
-        >
-          {loadMoreError}
-        </Text>
+        <View style={styles.dateChip}>
+          <Icon name="alert-circle" size={16} color={colors.destructive} />
+          <Text
+            accessibilityRole="alert"
+            style={[styles.intro, { color: colors.destructive, flexShrink: 1 }]}
+          >
+            {loadMoreError}
+          </Text>
+        </View>
         <ActionButton
           label={loadingMorePosts ? "جارٍ التحميل…" : "إعادة المحاولة"}
           icon={loadingMorePosts ? "clock" : "refresh-cw"}
@@ -1492,6 +1807,11 @@ export function ContentPostList({
               {
                 backgroundColor: colors.background,
                 borderColor: colors.border,
+                shadowColor: colors.shadow,
+                shadowOpacity: 0.18,
+                shadowRadius: 24,
+                shadowOffset: { width: 0, height: 10 },
+                elevation: 8,
               },
             ]}
           >
@@ -1518,7 +1838,14 @@ export function ContentPostList({
                     accessibilityRole="button"
                     accessibilityLabel="إغلاق معاينة المنشور"
                     onPress={() => setPreviewPost(null)}
-                    style={styles.previewCloseButton}
+                    style={({ pressed }) => [
+                      styles.previewCloseButton,
+                      {
+                        backgroundColor: colors.card,
+                        borderColor: colors.border,
+                        opacity: pressed ? 0.8 : 1,
+                      },
+                    ]}
                   >
                     <Icon name="x" size={19} color={colors.mutedForeground} />
                   </Pressable>
@@ -1528,13 +1855,16 @@ export function ContentPostList({
                     label={statusInfo(previewPost.status, { autoPublish }).label}
                     tone={statusInfo(previewPost.status, { autoPublish }).tone}
                   />
-                  <Text
-                    style={[styles.postDate, { color: colors.mutedForeground }]}
-                  >
-                    {formatArabicDateTime(
-                      previewPost.sourceMessageDate ?? previewPost.createdAt,
-                    ) ?? "غير محدد"}
-                  </Text>
+                  <View style={styles.dateChip}>
+                    <Icon name="clock" size={13} color={colors.mutedForeground} />
+                    <Text
+                      style={[styles.postDate, { color: colors.mutedForeground }]}
+                    >
+                      {formatArabicDateTime(
+                        previewPost.sourceMessageDate ?? previewPost.createdAt,
+                      ) ?? "غير محدد"}
+                    </Text>
+                  </View>
                 </View>
                 <View style={styles.previewPlatformTabs}>
                   {activePreviewChannels.map((channel) => {
@@ -1545,15 +1875,16 @@ export function ContentPostList({
                         accessibilityRole="button"
                         accessibilityState={{ selected }}
                         onPress={() => setPreviewChannel(channel)}
-                        style={[
+                        style={({ pressed }) => [
                           styles.previewPlatformTab,
                           {
                             borderColor: selected
                               ? colors.primary
                               : colors.border,
                             backgroundColor: selected
-                              ? colors.accent
-                              : colors.background,
+                              ? colors.primary
+                              : colors.card,
+                            opacity: pressed ? 0.85 : 1,
                           },
                         ]}
                       >
@@ -1563,7 +1894,7 @@ export function ContentPostList({
                             styles.reviewAction,
                             {
                               color: selected
-                                ? colors.primary
+                                ? colors.primaryForeground
                                 : colors.mutedForeground,
                             },
                           ]}
@@ -1581,7 +1912,12 @@ export function ContentPostList({
                   <View
                     style={[
                       styles.previewBodyCard,
-                      { backgroundColor: colors.accent },
+                      {
+                        backgroundColor: colors.card,
+                        borderColor: colors.border,
+                        borderStartColor: colors.primary,
+                        borderStartWidth: 4,
+                      },
                     ]}
                   >
                     {previewTextLines(
@@ -1600,7 +1936,7 @@ export function ContentPostList({
                           <Text
                             style={[
                               styles.previewBullet,
-                              { color: colors.accentForeground },
+                              { color: colors.primary },
                             ]}
                           >
                             •
@@ -1621,11 +1957,29 @@ export function ContentPostList({
                   </View>
                   {previewPost.mediaUrls?.length ? (
                     <View style={styles.previewMediaSection}>
-                      <Text
-                        style={[styles.mediaLabel, { color: colors.primary }]}
-                      >
-                        الوسائط ({previewPost.mediaUrls.length})
-                      </Text>
+                      <View style={styles.dateChip}>
+                        <Icon name="image" size={15} color={colors.primary} />
+                        <Text
+                          style={[styles.mediaLabel, { color: colors.primary }]}
+                        >
+                          الوسائط
+                        </Text>
+                        <View
+                          style={[
+                            styles.groupCountPill,
+                            { backgroundColor: colors.accent },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.groupCountText,
+                              { color: colors.accentForeground },
+                            ]}
+                          >
+                            {formatArabicNumber(previewPost.mediaUrls.length)}
+                          </Text>
+                        </View>
+                      </View>
                       <View style={styles.previewMediaList}>
                         {previewPost.mediaUrls.map((mediaUrl, index) => {
                           const mediaType = postMediaType(

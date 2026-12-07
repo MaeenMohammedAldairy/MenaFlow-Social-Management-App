@@ -29,7 +29,7 @@ export function FilterBar({
           // controlBorder (≥3:1), not border: the field sits on the page
           // background, so its outline is the only visible boundary
           // (WCAG 1.4.11).
-          { backgroundColor: colors.background, borderColor: colors.controlBorder },
+          { backgroundColor: colors.card, borderColor: colors.controlBorder },
         ]}
       >
         <Icon name="search" size={17} color={colors.mutedForeground} />
@@ -166,7 +166,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 6,
     borderWidth: 1,
-    borderRadius: 14,
+    borderRadius: 16,
     paddingHorizontal: 10,
   },
   filterButton: {
@@ -175,7 +175,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 6,
     borderWidth: 1,
-    borderRadius: 14,
+    borderRadius: 16,
     paddingHorizontal: 12,
   },
   filterButtonLabel: { fontSize: 13.5, fontWeight: "600" },

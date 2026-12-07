@@ -648,11 +648,12 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
                   accessibilityRole="button"
                   accessibilityLabel={`إزالة التصفية: ${chip.label}`}
                   onPress={chip.onClear}
-                  style={[
+                  style={({ pressed }) => [
                     styles.activeFilterChip,
                     {
                       borderColor: colors.controlBorder,
-                      backgroundColor: colors.card,
+                      backgroundColor: colors.secondary,
+                      opacity: pressed ? 0.85 : 1,
                     },
                   ]}
                 >
@@ -703,18 +704,21 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
           style={[
             styles.connectionLoadError,
             {
-              backgroundColor: colors.card,
+              backgroundColor: colors.destructiveSoft,
               borderColor: colors.destructive,
               borderWidth: 1,
             },
           ]}
         >
-          <Text
-            accessibilityRole="alert"
-            style={[styles.intro, { color: colors.destructive }]}
-          >
-            {connectionLoadError}
-          </Text>
+          <View style={styles.dateChip}>
+            <Icon name="alert-circle" size={16} color={colors.destructive} />
+            <Text
+              accessibilityRole="alert"
+              style={[styles.intro, { color: colors.destructive, flexShrink: 1 }]}
+            >
+              {connectionLoadError}
+            </Text>
+          </View>
           <ActionButton
             label={
               connectionsQuery.isFetching ? "جارٍ التحقق…" : "إعادة المحاولة"
@@ -728,28 +732,47 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
       ) : null}
 
       {visiblePosts.length === 0 && !hasActiveFilters ? (
-        <Text style={[styles.intro, { color: colors.mutedForeground }]}>
-          الرسائل والوسائط المزامنة تُحوّل إلى منشورات متاحة للمراجعة والنشر
-          اليدوي أو التلقائي.
-        </Text>
+        <View
+          style={[
+            styles.noticeBox,
+            {
+              backgroundColor: colors.accent,
+              borderColor: colors.border,
+            },
+          ]}
+        >
+          <Icon name="info" size={16} color={colors.primary} />
+          <Text
+            style={[
+              styles.intro,
+              { color: colors.accentForeground, flexShrink: 1 },
+            ]}
+          >
+            الرسائل والوسائط المزامنة تُحوّل إلى منشورات متاحة للمراجعة والنشر
+            اليدوي أو التلقائي.
+          </Text>
+        </View>
       ) : null}
       {syncError ? (
         <View
           style={[
             styles.connectionLoadError,
             {
-              backgroundColor: colors.card,
+              backgroundColor: colors.destructiveSoft,
               borderColor: colors.destructive,
               borderWidth: 1,
             },
           ]}
         >
-          <Text
-            accessibilityRole="alert"
-            style={[styles.intro, { color: colors.destructive }]}
-          >
-            {syncError}
-          </Text>
+          <View style={styles.dateChip}>
+            <Icon name="alert-circle" size={16} color={colors.destructive} />
+            <Text
+              accessibilityRole="alert"
+              style={[styles.intro, { color: colors.destructive, flexShrink: 1 }]}
+            >
+              {syncError}
+            </Text>
+          </View>
           <ActionButton
             label={syncing ? "جارٍ إعادة المزامنة…" : "إعادة المزامنة"}
             icon={syncing ? "clock" : "refresh-cw"}
@@ -763,13 +786,26 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
         <View
           style={[
             styles.reviewRound,
-            { backgroundColor: colors.card, borderColor: colors.border },
+            {
+              backgroundColor: colors.accent,
+              borderColor: colors.border,
+              borderStartColor: colors.primary,
+              borderStartWidth: 4,
+            },
           ]}
         >
+          <View
+            style={[
+              styles.reviewRoundIcon,
+              { backgroundColor: colors.card },
+            ]}
+          >
+            <Icon name="check-circle" size={19} color={colors.primary} />
+          </View>
           <View style={styles.reviewRoundBody}>
             <Text
               accessibilityLiveRegion="polite"
-              style={[styles.reviewRoundTitle, { color: colors.foreground }]}
+              style={[styles.reviewRoundTitle, { color: colors.accentForeground }]}
             >
               {reviewTarget
                 ? `جاهز للاعتماد · تبقّى ${arabicCountPhrase(reviewRemaining, { one: "منشور واحد", two: "منشوران", few: "منشورات", many: "منشوراً" })}`
@@ -829,6 +865,7 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
               styles.autoPublishChip,
               {
                 backgroundColor: autoPublish ? colors.accent : "transparent",
+                borderColor: autoPublish ? colors.primary : colors.border,
                 opacity: pressed ? 0.8 : 1,
               },
             ]}
@@ -883,19 +920,27 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
               {[0, 1].map((index) => (
                 <View
                   key={`post-skeleton-${index}`}
-                  style={[styles.postCard, { borderColor: colors.border }]}
+                  style={[
+                    styles.postCard,
+                    {
+                      borderColor: colors.border,
+                      backgroundColor: colors.card,
+                    },
+                  ]}
                 >
                   <View style={styles.skeletonHeader}>
-                    <Skeleton width={72} height={20} radius={10} />
+                    <Skeleton width={84} height={22} radius={11} />
                     <Skeleton width={150} height={14} radius={6} />
                   </View>
+                  <Skeleton style={styles.skeletonMediaBlock} />
                   <Skeleton width="100%" height={10} radius={5} />
                   <Skeleton width="92%" height={10} radius={5} />
                   <Skeleton width="58%" height={10} radius={5} />
                   <View style={styles.skeletonActions}>
-                    <Skeleton width={96} height={30} radius={10} />
-                    <Skeleton width={64} height={30} radius={10} />
+                    <Skeleton width={72} height={28} radius={14} />
+                    <Skeleton width={72} height={28} radius={14} />
                   </View>
+                  <Skeleton width="100%" height={44} radius={14} />
                 </View>
               ))}
             </View>

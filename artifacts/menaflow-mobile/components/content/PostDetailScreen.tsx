@@ -26,7 +26,10 @@ import { useLocalSearchParams } from "expo-router";
 import { useQuery } from "@tanstack/react-query";
 import { AppAlert as Alert, showAppNotice } from "@/components/AppFeedback";
 import { CairoText as Text } from "@/components/CairoTypography";
-import { LucideIcon as Icon } from "@/components/LucideIcon";
+import {
+  LucideIcon as Icon,
+  type LucideIconName,
+} from "@/components/LucideIcon";
 import { Skeleton } from "@/components/Skeleton";
 import { SocialPlatformIcon } from "@/components/SocialPlatformIcon";
 import {
@@ -35,7 +38,6 @@ import {
   EmptyState,
   Page,
   Panel,
-  SectionTitle,
   StatusPill,
   navigateBack,
 } from "@/components/Ui";
@@ -106,14 +108,18 @@ type MetricKey =
   | "impressions"
   | "clicks";
 
-const METRIC_ROWS: ReadonlyArray<{ key: MetricKey; label: string }> = [
-  { key: "likes", label: "إعجاب" },
-  { key: "comments", label: "تعليق" },
-  { key: "shares", label: "مشاركة" },
-  { key: "saves", label: "حفظ" },
-  { key: "reach", label: "وصول" },
-  { key: "impressions", label: "ظهور" },
-  { key: "clicks", label: "نقرة" },
+const METRIC_ROWS: ReadonlyArray<{
+  key: MetricKey;
+  label: string;
+  icon: LucideIconName;
+}> = [
+  { key: "likes", label: "إعجاب", icon: "heart" },
+  { key: "comments", label: "تعليق", icon: "message-circle" },
+  { key: "shares", label: "مشاركة", icon: "share-2" },
+  { key: "saves", label: "حفظ", icon: "save" },
+  { key: "reach", label: "وصول", icon: "users" },
+  { key: "impressions", label: "ظهور", icon: "eye" },
+  { key: "clicks", label: "نقرة", icon: "link-2" },
 ];
 
 type ChannelPublishResult = {
@@ -429,6 +435,8 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
               <Skeleton width="100%" height={10} radius={5} />
               <Skeleton width="94%" height={10} radius={5} />
               <Skeleton width="62%" height={10} radius={5} />
+              <Skeleton style={styles.skeletonMediaBlock} />
+              <Skeleton width="100%" height={48} radius={15} />
             </View>
           </Panel>
         )}
@@ -484,6 +492,40 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
   const status = statusInfo(post.status, {
     autoPublish: autoPublishSettings.enabled,
   });
+  // The headline/next-step strip borrows the status tone so a failed or
+  // waiting post is recognisable before its pill is even read.
+  const statusStrip = {
+    red: {
+      icon: "alert-circle" as const,
+      backgroundColor: colors.destructiveSoft,
+      borderColor: colors.destructive,
+      foregroundColor: colors.destructive,
+    },
+    amber: {
+      icon: "clock" as const,
+      backgroundColor: colors.warningSoft,
+      borderColor: colors.warning,
+      foregroundColor: colors.warning,
+    },
+    green: {
+      icon: "check-circle" as const,
+      backgroundColor: colors.accent,
+      borderColor: colors.border,
+      foregroundColor: colors.accentForeground,
+    },
+    blue: {
+      icon: "send" as const,
+      backgroundColor: colors.blueSoft,
+      borderColor: colors.border,
+      foregroundColor: colors.blue,
+    },
+    muted: {
+      icon: "info" as const,
+      backgroundColor: colors.secondary,
+      borderColor: colors.border,
+      foregroundColor: colors.mutedForeground,
+    },
+  }[status.tone];
   const readiness = postReadiness(post);
   const readinessMessage = readinessMessageFor(post);
   const results = channelResults(post);
@@ -533,14 +575,26 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
         <Panel style={styles.detailsSummary}>
           <View style={styles.detailsTopRow}>
             <StatusPill label={status.label} tone={status.tone} />
-            <Text
-              style={[styles.detailsCaption, { color: colors.mutedForeground }]}
+            <View
+              style={[
+                styles.metaChip,
+                {
+                  backgroundColor: colors.secondary,
+                  borderColor: colors.border,
+                },
+              ]}
             >
-              {post.status === "scheduled" && post.scheduledAt
-                ? `سيُنشر ${formatArabicDateTime(post.scheduledAt) ?? ""}`
-                : (formatArabicDate(post.sourceMessageDate ?? post.createdAt) ??
-                  "غير محدد")}
-            </Text>
+              <Icon name="clock" size={13} color={colors.mutedForeground} />
+              <Text
+                style={[styles.metaChipText, { color: colors.mutedForeground }]}
+              >
+                {post.status === "scheduled" && post.scheduledAt
+                  ? `سيُنشر ${formatArabicDateTime(post.scheduledAt) ?? ""}`
+                  : (formatArabicDate(
+                      post.sourceMessageDate ?? post.createdAt,
+                    ) ?? "غير محدد")}
+              </Text>
+            </View>
           </View>
 
           {hasOwnTitle ? (
@@ -558,11 +612,29 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
             </Text>
           )}
 
-          <Text
-            style={[styles.detailsCaption, { color: colors.mutedForeground }]}
+          <View
+            style={[
+              styles.detailsNextStep,
+              {
+                backgroundColor: statusStrip.backgroundColor,
+                borderColor: statusStrip.borderColor,
+              },
+            ]}
           >
-            {status.headline} — {status.nextStep}
-          </Text>
+            <Icon
+              name={statusStrip.icon}
+              size={16}
+              color={statusStrip.foregroundColor}
+            />
+            <Text
+              style={[
+                styles.detailsCaption,
+                { color: colors.foreground, flexShrink: 1 },
+              ]}
+            >
+              {status.headline} — {status.nextStep}
+            </Text>
+          </View>
 
           {post.channels.length > 0 ? (
             <View style={styles.detailsChipsRow}>
@@ -572,7 +644,10 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
                   accessibilityLabel={`منصة ${platformLabel(channel)}`}
                   style={[
                     styles.postChannelBadge,
-                    { borderColor: colors.border },
+                    {
+                      borderColor: colors.border,
+                      backgroundColor: colors.background,
+                    },
                   ]}
                 >
                   <SocialPlatformIcon platform={channel} size={16} />
@@ -617,7 +692,15 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
                 return (
                   <View
                     key={chip.readyLabel}
-                    style={[styles.readinessChip, { borderColor: chipColor }]}
+                    style={[
+                      styles.readinessChip,
+                      {
+                        borderColor: chipColor,
+                        backgroundColor: chip.ready
+                          ? colors.greenSoft
+                          : colors.destructiveSoft,
+                      },
+                    ]}
                   >
                     <Icon
                       name={chip.ready ? "check" : "alert-circle"}
@@ -656,23 +739,37 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
                     post.status === "failed"
                       ? colors.destructive
                       : colors.warning,
-                  backgroundColor: colors.card,
+                  backgroundColor:
+                    post.status === "failed"
+                      ? colors.destructiveSoft
+                      : colors.warningSoft,
                 },
               ]}
             >
-              <Text
-                style={[
-                  styles.detailsSectionHeading,
-                  {
-                    color:
-                      post.status === "failed"
-                        ? colors.destructive
-                        : colors.warning,
-                  },
-                ]}
-              >
-                {post.status === "review" ? "سبب المراجعة" : "سبب الفشل"}
-              </Text>
+              <View style={styles.dateChip}>
+                <Icon
+                  name="alert-circle"
+                  size={15}
+                  color={
+                    post.status === "failed"
+                      ? colors.destructive
+                      : colors.warning
+                  }
+                />
+                <Text
+                  style={[
+                    styles.detailsSectionHeading,
+                    {
+                      color:
+                        post.status === "failed"
+                          ? colors.destructive
+                          : colors.warning,
+                    },
+                  ]}
+                >
+                  {post.status === "review" ? "سبب المراجعة" : "سبب الفشل"}
+                </Text>
+              </View>
               <Text
                 style={[styles.detailsCaption, { color: colors.foreground }]}
               >
@@ -687,54 +784,76 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
 
         {showActions ? (
           <Panel>
-            <SectionTitle title="إجراءات" />
+            <DetailsSectionHeader icon="zap" title="إجراءات" />
             <View style={styles.detailsActions}>
               {canSendToReview ? (
                 <ActionButton
                   label="إرسال للمراجعة"
                   icon="send"
+                  style={{ width: "100%" }}
                   onPress={() => onSendToReview(post)}
                 />
-              ) : null}
-              {canApprove ? (
+              ) : canApprove ? (
                 <ActionButton
                   label={approving ? "جارٍ الاعتماد…" : "اعتماد للنشر التلقائي"}
                   icon={approving ? "clock" : "check"}
                   disabled={Boolean(readinessMessage) || approving}
+                  style={{ width: "100%" }}
                   onPress={() => void onApproveCurrent(post)}
                 />
-              ) : null}
-              {canPublish ? (
+              ) : canPublish ? (
                 <ActionButton
                   label={
                     post.status === "failed" ? "إعادة المحاولة" : "نشر الآن"
                   }
                   icon={post.status === "failed" ? "refresh-cw" : "send"}
-                  secondary={canApprove || canSendToReview}
                   disabled={Boolean(readinessMessage)}
+                  style={{ width: "100%" }}
                   onPress={() => onPublish(post)}
                 />
               ) : null}
-              {canEdit ? (
-                <ActionButton
-                  label="تعديل"
-                  icon="edit-3"
-                  secondary
-                  onPress={() => onEdit(post)}
-                />
-              ) : null}
-              {isUnknownFacebook(post) ? (
-                <ActionButton
-                  label={
-                    verifyingPostId === post.id
-                      ? "جارٍ التحقق…"
-                      : "تحقق من حالة فيسبوك"
-                  }
-                  icon={verifyingPostId === post.id ? "clock" : "shield"}
-                  secondary
-                  disabled={verifyingPostId === post.id}
-                  onPress={() => void onVerifyFacebookStatus(post.id)}
-                />
+              {canEdit ||
+              (canPublish && (canApprove || canSendToReview)) ||
+              isUnknownFacebook(post) ? (
+                <View style={styles.detailsActionsRow}>
+                  {canPublish && (canApprove || canSendToReview) ? (
+                    <ActionButton
+                      label={
+                        post.status === "failed"
+                          ? "إعادة المحاولة"
+                          : "نشر الآن"
+                      }
+                      icon={post.status === "failed" ? "refresh-cw" : "send"}
+                      secondary
+                      disabled={Boolean(readinessMessage)}
+                      style={{ flexGrow: 1, flexBasis: "42%" }}
+                      onPress={() => onPublish(post)}
+                    />
+                  ) : null}
+                  {canEdit ? (
+                    <ActionButton
+                      label="تعديل"
+                      icon="edit-3"
+                      secondary
+                      style={{ flexGrow: 1, flexBasis: "42%" }}
+                      onPress={() => onEdit(post)}
+                    />
+                  ) : null}
+                  {isUnknownFacebook(post) ? (
+                    <ActionButton
+                      label={
+                        verifyingPostId === post.id
+                          ? "جارٍ التحقق…"
+                          : "تحقق من حالة فيسبوك"
+                      }
+                      icon={verifyingPostId === post.id ? "clock" : "shield"}
+                      secondary
+                      disabled={verifyingPostId === post.id}
+                      style={{ flexGrow: 1, flexBasis: "42%" }}
+                      onPress={() => void onVerifyFacebookStatus(post.id)}
+                    />
+                  ) : null}
+                </View>
               ) : null}
             </View>
             {verificationFeedback[post.id] ? (
@@ -763,7 +882,7 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
         ) : null}
 
         <Panel>
-          <SectionTitle title="نص المنشور" />
+          <DetailsSectionHeader icon="file-text" title="نص المنشور" />
           <Text
             selectable
             style={[styles.detailsBody, { color: colors.foreground }]}
@@ -771,26 +890,45 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
             {post.body.trim() || "لا يوجد نص للمنشور."}
           </Text>
           {instagramVariant ? (
-            <>
-              <Text
-                style={[
-                  styles.detailsSectionHeading,
-                  { color: colors.primary },
-                ]}
-              >
-                نص إنستغرام
-              </Text>
+            <View
+              style={[
+                styles.detailsVariantCard,
+                {
+                  backgroundColor: colors.background,
+                  borderColor: colors.border,
+                },
+              ]}
+            >
+              <View style={styles.dateChip}>
+                <SocialPlatformIcon platform="instagram" size={16} />
+                <Text
+                  style={[
+                    styles.detailsSectionHeading,
+                    { color: colors.instagram },
+                  ]}
+                >
+                  نص إنستغرام
+                </Text>
+              </View>
               <Text
                 selectable
                 style={[styles.detailsBody, { color: colors.foreground }]}
               >
                 {instagramVariant}
               </Text>
-            </>
+            </View>
           ) : null}
           {post.sourceText?.trim() &&
           post.sourceText.trim() !== post.body.trim() ? (
-            <>
+            <View
+              style={[
+                styles.detailsSourceBox,
+                {
+                  backgroundColor: colors.secondary,
+                  borderColor: colors.border,
+                },
+              ]}
+            >
               <Text
                 style={[
                   styles.detailsSectionHeading,
@@ -810,12 +948,13 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
               >
                 {post.sourceText}
               </Text>
-            </>
+            </View>
           ) : null}
         </Panel>
 
         <Panel>
-          <SectionTitle
+          <DetailsSectionHeader
+            icon="image"
             title={
               mediaUrls.length > 0
                 ? `الوسائط (${formatArabicNumber(mediaUrls.length)})`
@@ -867,6 +1006,8 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
                         styles.detailsMediaItem,
                         {
                           backgroundColor: colors.accent,
+                          borderWidth: 1,
+                          borderColor: colors.border,
                           opacity: pressed ? 0.86 : 1,
                         },
                       ]}
@@ -961,7 +1102,7 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
 
         {post.channels.length > 0 ? (
           <Panel>
-            <SectionTitle title="حالة النشر" />
+            <DetailsSectionHeader icon="send" title="حالة النشر" />
             {results.length === 0 ? (
               <Text
                 style={[
@@ -986,7 +1127,10 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
                     key={result.channel}
                     style={[
                       styles.detailsChannelRow,
-                      { borderColor: colors.border },
+                      {
+                        borderColor: colors.border,
+                        backgroundColor: colors.background,
+                      },
                     ]}
                   >
                     <View style={styles.detailsChannelHeader}>
@@ -1000,7 +1144,17 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
                         {platformLabel(result.channel)}
                       </Text>
                       <View
-                        style={[styles.readinessChip, { borderColor: tone }]}
+                        style={[
+                          styles.readinessChip,
+                          {
+                            borderColor: tone,
+                            backgroundColor: published
+                              ? colors.greenSoft
+                              : result.status === "unknown"
+                                ? colors.warningSoft
+                                : colors.destructiveSoft,
+                          },
+                        ]}
                       >
                         <Icon
                           name={
@@ -1043,7 +1197,16 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
                             }),
                           );
                         }}
-                        style={styles.publishLinkRow}
+                        style={({ pressed }) => [
+                          styles.publishLinkRow,
+                          styles.metaChip,
+                          {
+                            backgroundColor: colors.card,
+                            borderColor: colors.primary,
+                            alignSelf: "flex-start",
+                            opacity: pressed ? 0.8 : 1,
+                          },
+                        ]}
                       >
                         <Icon
                           name="external-link"
@@ -1078,7 +1241,16 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
                     }),
                   );
                 }}
-                style={styles.publishLinkRow}
+                style={({ pressed }) => [
+                  styles.publishLinkRow,
+                  styles.metaChip,
+                  {
+                    backgroundColor: colors.card,
+                    borderColor: colors.primary,
+                    alignSelf: "flex-start",
+                    opacity: pressed ? 0.8 : 1,
+                  },
+                ]}
               >
                 <Icon name="external-link" size={14} color={colors.primary} />
                 <Text style={[styles.reviewAction, { color: colors.primary }]}>
@@ -1097,18 +1269,25 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
                   styles.detailsNotice,
                   {
                     borderColor: colors.destructive,
-                    backgroundColor: colors.card,
+                    backgroundColor: colors.destructiveSoft,
                   },
                 ]}
               >
-                <Text
-                  style={[
-                    styles.detailsSectionHeading,
-                    { color: colors.destructive },
-                  ]}
-                >
-                  مطلوب إجراء — {status.nextStep}
-                </Text>
+                <View style={styles.dateChip}>
+                  <Icon
+                    name="alert-circle"
+                    size={15}
+                    color={colors.destructive}
+                  />
+                  <Text
+                    style={[
+                      styles.detailsSectionHeading,
+                      { color: colors.destructive },
+                    ]}
+                  >
+                    مطلوب إجراء — {status.nextStep}
+                  </Text>
+                </View>
                 {results
                   .filter((result) => result.status === "published")
                   .map((result) => (
@@ -1139,7 +1318,7 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
 
         {post.metrics && post.metrics.length > 0 ? (
           <Panel>
-            <SectionTitle title="التفاعل" />
+            <DetailsSectionHeader icon="bar-chart-2" title="التفاعل" />
             {post.metrics.map((metric) => (
               <EngagementCard
                 key={metric.channel}
@@ -1151,68 +1330,104 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
         ) : null}
 
         <Panel>
-          <SectionTitle title="بيانات المنشور" />
+          <DetailsSectionHeader icon="info" title="بيانات المنشور" />
+          {(
+            [
+              {
+                label: "أُنشئ",
+                icon: "clock" as const,
+                value: formatArabicDateTime(post.createdAt) ?? "غير محدد",
+              },
+              ...(post.updatedAt
+                ? [
+                    {
+                      label: "آخر تحديث",
+                      icon: "refresh-cw" as const,
+                      value:
+                        formatArabicDateTime(post.updatedAt) ?? "غير محدد",
+                    },
+                  ]
+                : []),
+              ...(post.scheduledAt
+                ? [
+                    {
+                      label: "موعد النشر",
+                      icon: "send" as const,
+                      value:
+                        formatArabicDateTime(post.scheduledAt) ?? "غير محدد",
+                    },
+                  ]
+                : []),
+              ...(post.sourceMessageDate
+                ? [
+                    {
+                      label: "تاريخ الرسالة المصدر",
+                      icon: "message-circle" as const,
+                      value:
+                        formatArabicDateTime(post.sourceMessageDate) ??
+                        "غير محدد",
+                    },
+                  ]
+                : []),
+              {
+                label: "المصدر",
+                icon: "info" as const,
+                value: post.sourceType
+                  ? (SOURCE_LABELS[post.sourceType] ?? post.sourceType)
+                  : "غير معروف",
+              },
+              ...(post.sourceGroupName
+                ? [
+                    {
+                      label: "مجموعة واتساب",
+                      icon: "whatsapp" as const,
+                      value: post.sourceGroupName,
+                    },
+                  ]
+                : []),
+              {
+                label: "النشر التلقائي",
+                icon: "zap" as const,
+                value: autoPublishSettings.enabled
+                  ? post.autoPublish
+                    ? "مفعّل لهذا المنشور"
+                    : "مفعّل للمساحة، وغير محدد لهذا المنشور"
+                  : "متوقف",
+              },
+            ] as const
+          ).map((row) => (
+            <MetaRow
+              key={row.label}
+              label={row.label}
+              value={row.value}
+              icon={row.icon}
+              divided
+              colors={colors}
+            />
+          ))}
           <MetaRow
-            label="أُنشئ"
-            value={formatArabicDateTime(post.createdAt) ?? "غير محدد"}
+            label="معرّف المنشور"
+            value={post.id}
+            icon="file-text"
             colors={colors}
+            ltr
           />
-          {post.updatedAt ? (
-            <MetaRow
-              label="آخر تحديث"
-              value={formatArabicDateTime(post.updatedAt) ?? "غير محدد"}
-              colors={colors}
-            />
-          ) : null}
-          {post.scheduledAt ? (
-            <MetaRow
-              label="موعد النشر"
-              value={formatArabicDateTime(post.scheduledAt) ?? "غير محدد"}
-              colors={colors}
-            />
-          ) : null}
-          {post.sourceMessageDate ? (
-            <MetaRow
-              label="تاريخ الرسالة المصدر"
-              value={formatArabicDateTime(post.sourceMessageDate) ?? "غير محدد"}
-              colors={colors}
-            />
-          ) : null}
-          <MetaRow
-            label="المصدر"
-            value={
-              post.sourceType
-                ? (SOURCE_LABELS[post.sourceType] ?? post.sourceType)
-                : "غير معروف"
-            }
-            colors={colors}
-          />
-          {post.sourceGroupName ? (
-            <MetaRow
-              label="مجموعة واتساب"
-              value={post.sourceGroupName}
-              colors={colors}
-            />
-          ) : null}
-          <MetaRow
-            label="النشر التلقائي"
-            value={
-              autoPublishSettings.enabled
-                ? post.autoPublish
-                  ? "مفعّل لهذا المنشور"
-                  : "مفعّل للمساحة، وغير محدد لهذا المنشور"
-                : "متوقف"
-            }
-            colors={colors}
-          />
-          <MetaRow label="معرّف المنشور" value={post.id} colors={colors} ltr />
         </Panel>
 
         {post.status !== "publishing" ? (
-          <Panel>
-            <SectionTitle title="حذف المنشور" />
+          <Panel
+            style={{
+              borderColor: colors.destructive,
+              backgroundColor: colors.destructiveSoft,
+            }}
+          >
+            <DetailsSectionHeader
+              icon="trash-2"
+              title="حذف المنشور"
+              destructive
+            />
             <Text
-              style={[styles.detailsCaption, { color: colors.mutedForeground }]}
+              style={[styles.detailsCaption, { color: colors.foreground }]}
             >
               {post.status === "published"
                 ? "حذف السجل يزيل المنشور من مساحة العمل ولوحة التقارير فقط؛ ويبقى ظاهراً على المنصة."
@@ -1225,14 +1440,23 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
               style={({ pressed }) => [
                 styles.detailsDeleteButton,
                 {
+                  backgroundColor: colors.destructive,
                   borderColor: colors.destructive,
-                  opacity: pressed ? 0.82 : 1,
+                  opacity: pressed ? 0.85 : 1,
+                  transform: [{ scale: pressed ? 0.99 : 1 }],
                 },
               ]}
             >
-              <Icon name="trash-2" size={17} color={colors.destructive} />
+              <Icon
+                name="trash-2"
+                size={17}
+                color={colors.destructiveForeground}
+              />
               <Text
-                style={[styles.reviewAction, { color: colors.destructive }]}
+                style={[
+                  styles.reviewAction,
+                  { color: colors.destructiveForeground },
+                ]}
               >
                 حذف المنشور
               </Text>
@@ -1292,12 +1516,30 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
                 contentFit="contain"
                 accessibilityLabel={viewer.label}
               />
-              <Text style={styles.detailsViewerCaption}>{viewer.label}</Text>
+              <View
+                style={[
+                  styles.viewerCaptionPill,
+                  { backgroundColor: colors.mediaOverlay },
+                ]}
+              >
+                <Text
+                  style={[styles.detailsViewerCaption, { marginTop: 0 }]}
+                >
+                  {viewer.label}
+                </Text>
+              </View>
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="إغلاق العرض"
                 onPress={() => setViewer(null)}
-                style={styles.detailsViewerClose}
+                style={({ pressed }) => [
+                  styles.detailsViewerClose,
+                  {
+                    backgroundColor: colors.mediaOverlay,
+                    borderColor: "rgba(255, 255, 255, 0.35)",
+                    opacity: pressed ? 0.8 : 1,
+                  },
+                ]}
               >
                 <Icon name="x" size={22} color="#FFFFFF" />
               </Pressable>
@@ -1309,24 +1551,88 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
   );
 }
 
+/**
+ * Section heading with a small icon badge, so the six panels read as distinct
+ * blocks (text, media, publishing, engagement…) instead of one long stack of
+ * identically-titled cards. `destructive` recolors badge and title for the
+ * delete panel.
+ */
+function DetailsSectionHeader({
+  icon,
+  title,
+  destructive = false,
+}: {
+  icon: LucideIconName;
+  title: string;
+  destructive?: boolean;
+}) {
+  const colors = useColors();
+  return (
+    <View style={styles.detailsSectionHeader}>
+      <View
+        style={[
+          styles.detailsSectionIcon,
+          {
+            backgroundColor: destructive
+              ? colors.destructiveSoft
+              : colors.accent,
+          },
+        ]}
+      >
+        <Icon
+          name={icon}
+          size={17}
+          color={destructive ? colors.destructive : colors.primary}
+        />
+      </View>
+      <Text
+        style={[
+          styles.detailsSectionTitleText,
+          { color: destructive ? colors.destructive : colors.foreground },
+        ]}
+      >
+        {title}
+      </Text>
+    </View>
+  );
+}
+
 function MetaRow({
   label,
   value,
   colors,
+  icon,
+  divided = false,
   ltr = false,
 }: {
   label: string;
   value: string;
   colors: ReturnType<typeof useColors>;
+  icon: LucideIconName;
+  divided?: boolean;
   ltr?: boolean;
 }) {
   return (
-    <View style={styles.detailsMetaRow}>
-      <Text
-        style={[styles.detailsMetaLabel, { color: colors.mutedForeground }]}
-      >
-        {label}
-      </Text>
+    <View
+      style={[
+        styles.detailsMetaRow,
+        divided
+          ? { borderBottomWidth: 1, borderBottomColor: colors.border }
+          : null,
+      ]}
+    >
+      <View style={styles.dateChip}>
+        <View
+          style={[styles.metaRowIcon, { backgroundColor: colors.secondary }]}
+        >
+          <Icon name={icon} size={15} color={colors.mutedForeground} />
+        </View>
+        <Text
+          style={[styles.detailsMetaLabel, { color: colors.mutedForeground }]}
+        >
+          {label}
+        </Text>
+      </View>
       <Text
         selectable
         style={[
@@ -1349,15 +1655,21 @@ function EngagementCard({
   colors: ReturnType<typeof useColors>;
 }) {
   const freshness = metricsFreshness(metric);
-  const rows = METRIC_ROWS.flatMap(({ key, label }) => {
+  const rows = METRIC_ROWS.flatMap(({ key, label, icon }) => {
     const value = metric[key];
     return typeof value === "number" && value >= 0
-      ? [{ key, label, value }]
+      ? [{ key, label, value, icon }]
       : [];
   });
   return (
     <View
-      style={[styles.detailsEngagementCard, { borderColor: colors.border }]}
+      style={[
+        styles.detailsEngagementCard,
+        {
+          borderColor: colors.border,
+          backgroundColor: colors.background,
+        },
+      ]}
     >
       <View style={styles.detailsChannelHeader}>
         <SocialPlatformIcon platform={metric.channel} size={18} />
@@ -1365,18 +1677,35 @@ function EngagementCard({
           {platformLabel(metric.channel)}
         </Text>
         {freshness.label ? (
-          <Text
+          <View
             style={[
-              styles.detailsMetricLabel,
+              styles.metaChip,
               {
-                color: freshness.stale
-                  ? colors.warning
-                  : colors.mutedForeground,
+                backgroundColor: freshness.stale
+                  ? colors.warningSoft
+                  : colors.secondary,
+                borderColor: freshness.stale ? colors.warning : colors.border,
               },
             ]}
           >
-            {freshness.label}
-          </Text>
+            <Icon
+              name="clock"
+              size={12}
+              color={freshness.stale ? colors.warning : colors.mutedForeground}
+            />
+            <Text
+              style={[
+                styles.metaChipText,
+                {
+                  color: freshness.stale
+                    ? colors.warning
+                    : colors.mutedForeground,
+                },
+              ]}
+            >
+              {freshness.label}
+            </Text>
+          </View>
         ) : null}
       </View>
       {rows.length === 0 ? (
@@ -1398,10 +1727,18 @@ function EngagementCard({
                 styles.detailsMetric,
                 {
                   borderColor: colors.border,
-                  backgroundColor: colors.background,
+                  backgroundColor: colors.card,
                 },
               ]}
             >
+              <View
+                style={[
+                  styles.detailsMetricIconWrap,
+                  { backgroundColor: colors.accent },
+                ]}
+              >
+                <Icon name={row.icon} size={14} color={colors.primary} />
+              </View>
               <Text
                 style={[
                   styles.detailsMetricValue,
