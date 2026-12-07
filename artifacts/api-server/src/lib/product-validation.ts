@@ -11,6 +11,12 @@ export type ProductInput = {
   description: string;
   price: string | null;
   currency: string | null;
+  /**
+   * Unit cost. Absent means "leave it alone", null means "clear it" — the same
+   * convention the other optional fields use, because a PUT that replaces every
+   * field must not silently drop a cost the merchant never touched.
+   */
+  costPrice?: string | null;
   availability: ProductAvailability;
   status: ProductStatus;
   mediaUrls: string[];
@@ -96,6 +102,15 @@ export function parseProductInput(value: unknown): ProductInput | null {
       : typeof priceValue === "string" || typeof priceValue === "number"
         ? normalizeArabicMoneyInput(String(priceValue).trim())
         : null;
+  const costValue = input.costPrice;
+  const costPrice =
+    costValue === null
+      ? null
+      : costValue === undefined
+        ? undefined
+        : typeof costValue === "string" || typeof costValue === "number"
+          ? normalizeArabicMoneyInput(String(costValue).trim())
+          : null;
   const currencyValue = input.currency;
   const currency =
     typeof currencyValue === "string" && currencyValue.trim()
@@ -118,6 +133,15 @@ export function parseProductInput(value: unknown): ProductInput | null {
     (price !== null && !/^(?:0|[1-9]\d{0,9})(?:\.\d{1,2})?$/.test(price)) ||
     (currency !== null && !/^[A-Z]{3}$/.test(currency)) ||
     (price !== null && currency === null) ||
+    (costValue !== undefined &&
+      costValue !== null &&
+      (typeof costValue !== "string" && typeof costValue !== "number")) ||
+    (costPrice !== undefined &&
+      costPrice !== null &&
+      !/^(?:0|[1-9]\d{0,9})(?:\.\d{1,2})?$/.test(costPrice)) ||
+    // A cost with no price can never produce a margin: the row would hold a
+    // number nothing can use, and the database refuses it too.
+    (costPrice !== undefined && costPrice !== null && price === null) ||
     !availabilities.has(availability as ProductAvailability) ||
     !statuses.has(status as ProductStatus) ||
     (inventoryTracked !== undefined &&
@@ -159,6 +183,7 @@ export function parseProductInput(value: unknown): ProductInput | null {
     availability: availability as ProductAvailability,
     status: status as ProductStatus,
     mediaUrls: [...new Set(mediaUrls.map((url) => url.trim()))],
+    ...(costPrice !== undefined ? { costPrice } : {}),
     ...(inventoryTracked !== undefined ? { inventoryTracked } : {}),
     ...(stockOnHand !== undefined
       ? { stockOnHand: stockOnHand as number }

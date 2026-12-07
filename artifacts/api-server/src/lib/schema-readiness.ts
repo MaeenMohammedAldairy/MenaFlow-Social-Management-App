@@ -42,6 +42,15 @@ export const REQUIRED_SCHEMA_COLUMNS: Readonly<Record<string, readonly string[]>
   "mena_posts": [
     "scheduled_at",
   ],
+  // Engagement snapshots. Every column is listed because the guard treats a
+  // table that is new since the baseline as an all-or-nothing addition — a
+  // partially created table is a worse failure than a missing one.
+  "mena_post_metrics": [
+    "id", "workspace_id", "post_id", "channel", "account_id",
+    "platform_post_id", "impressions", "reach", "likes", "comments",
+    "shares", "saves", "clicks", "fetched_at", "error",
+    "created_at", "updated_at",
+  ],
   "mena_product_change_proposals": [
     "id", "workspace_id", "product_id", "suggestion_id",
     "diff", "status", "decided_by", "decided_at",
@@ -74,6 +83,8 @@ export const REQUIRED_SCHEMA_COLUMNS: Readonly<Record<string, readonly string[]>
     "updated_reason", "raw_price_text", "price_status", "features",
     "specifications", "accessories", "post_text", "post_text_source",
     "post_text_meta", "post_text_updated_at",
+    // Read by the catalog's margin column and the product editor.
+    "cost_price",
   ],
   "mena_push_notification_outbox": [
     "id", "workspace_id", "event_type", "recipient_user_id",

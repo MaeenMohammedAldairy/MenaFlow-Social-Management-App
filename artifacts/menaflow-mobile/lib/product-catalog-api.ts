@@ -145,7 +145,13 @@ export type ProductInput = Omit<
   | "advisoryFields"
   | "publicationHistory"
   | "priceLabel"
+  | "marginLabel"
+  | "marginPercent"
   | "publicationText"
+  // Optional on the wire: sending it is a deliberate write, omitting it leaves
+  // the stored cost alone. Re-typed below for the same reason as the stock
+  // fields, whose defaults a product save must not reset either.
+  | "costPrice"
   | "createdAt"
   | "updatedAt"
   | "verifiedAt"
@@ -161,6 +167,7 @@ export type ProductInput = Omit<
   | "stockReserved"
   | "lowStockThreshold"
 > & {
+  costPrice?: string | null;
   inventoryTracked?: boolean;
   stockOnHand?: number;
   lowStockThreshold?: number;
@@ -231,10 +238,16 @@ export async function publishCatalogProducts(input: {
  * price and availability back if the model dropped them, and stores the result
  * on the product — so this call both generates and saves.
  */
+export type ProductPostTone =
+  | "professional"
+  | "friendly"
+  | "promotional"
+  | "concise";
+
 export async function generateProductPostText(input: {
   productId: string;
   channels: Array<PublishableAccount["channel"]>;
-  tone?: "professional" | "friendly" | "promotional" | "concise";
+  tone?: ProductPostTone;
 }): Promise<{ text: string; source: "ai"; provider?: string; model?: string; generatedAt?: string }> {
   return generatedGenerateProductPostText(input.productId, {
     channels: input.channels,

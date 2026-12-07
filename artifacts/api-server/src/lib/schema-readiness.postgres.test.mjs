@@ -80,6 +80,13 @@ test(
         "20261204130000_whatsapp_link_review_pipeline.sql",
         "20261204140000_order_return_media_dlq.sql",
         "20261206000000_product_extraction_dismiss_recovery.sql",
+        // The two this branch adds sit on the far side of the cutoff, so this
+        // test applies them in its "recover" step and the gate must name them
+        // as missing during the paused phase. Listing them is the point: an
+        // assertion that silently accepts any set of post-cutoff migrations
+        // would stop noticing when one is added without a schema sentinel.
+        "20261206010000_product_cost_price.sql",
+        "20261206020000_post_metrics.sql",
       ],
     );
     await applyFiles(admin, schemaName, pre56);

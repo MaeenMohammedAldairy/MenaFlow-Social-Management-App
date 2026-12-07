@@ -15,6 +15,7 @@ import {
   menaOrderItems,
   menaOrders,
   menaPostActivityEvents,
+  menaPostMetrics,
   menaWhatsAppAutoReplyEvents,
   menaWhatsAppBundleMemberOverrides,
   menaWhatsAppConnections,
@@ -218,6 +219,9 @@ async function deleteWorkspaceRows(
     for (const table of [
       menaWhatsAppContentAssociations,
       menaPostActivityEvents,
+      // Before posts: it references post_id, and deleting the post first would
+      // orphan these rows instead of removing them.
+      menaPostMetrics,
       posts,
       menaContentSettings,
       // What a model read off a photo: erased with the photo it describes.

@@ -26,6 +26,7 @@ import {
 } from "../lib/post-readiness.ts";
 
 import { notifyPostsChanged } from "../lib/post-events.ts";
+import type { PostMetricsView } from "../lib/post-metrics.ts";
 
 import {
   makePostActivityEvent,
@@ -399,6 +400,12 @@ export async function responseForRow(
   groupName?: string,
   authorizedMediaIds?: Set<string>,
   requestOrigin?: string,
+  /**
+   * Engagement already loaded for the whole page. Passed in rather than fetched
+   * here on purpose: this function runs once per post, and a query inside it
+   * would turn a twenty-post page into twenty round trips.
+   */
+  metrics?: PostMetricsView[],
 ) {
   const metadata = safeRecord(row.metadata);
   const mediaIds = normalizePostMediaUrls(row.mediaUrls);
@@ -455,6 +462,8 @@ export async function responseForRow(
       : [],
     publishResults: safeRecord(row.publishResults),
     scheduledAt: toIso(row.scheduledAt ?? null),
+    /** Empty until the worker has measured a published post at least once. */
+    metrics: metrics ?? [],
     error: row.error ?? null,
     createdAt: toIso(row.createdAt) ?? new Date().toISOString(),
     updatedAt: toIso(row.updatedAt) ?? null,

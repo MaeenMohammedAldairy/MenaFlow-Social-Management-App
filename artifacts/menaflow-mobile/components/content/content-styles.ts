@@ -225,6 +225,28 @@ export const styles = StyleSheet.create({
   mediaLabel: { fontSize: 13, fontWeight: "700" },
   postBody: { textAlign: "right", fontSize: 14, lineHeight: 22 },
   sourceText: { textAlign: "right", fontSize: 13, lineHeight: 19 },
+  engagementStrip: {
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    gap: 6,
+  },
+  engagementChips: {
+    flexDirection: "row",
+    alignItems: "center",
+    flexWrap: "wrap",
+    gap: 8,
+  },
+  engagementChip: { flexDirection: "row", alignItems: "center" },
+  engagementChipValue: { fontSize: 13, fontWeight: "700" },
+  engagementMeta: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+  },
+  engagementMetaText: { fontSize: 11.5 },
   postFooter: {
     flexDirection: "row",
     alignItems: "center",

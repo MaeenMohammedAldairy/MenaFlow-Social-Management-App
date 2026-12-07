@@ -5569,6 +5569,7 @@ components:
         - description
         - price
         - currency
+        - costPrice
         - availability
         - inventoryTracked
         - stockOnHand
@@ -5588,6 +5589,8 @@ components:
         - publicationBlocked
         - advisoryFields
         - priceLabel
+        - marginLabel
+        - marginPercent
         - publicationText
       properties:
         id:
@@ -5632,6 +5635,13 @@ components:
         currency:
           type: string
           nullable: true
+        costPrice:
+          type: string
+          nullable: true
+          description: >-
+            Unit cost in the same currency as `price`, as a decimal string.
+            Null means the merchant has not costed the product yet — distinct
+            from a free product, and never treated as zero.
         availability:
           type: string
           enum: [unknown, in_stock, out_of_stock, preorder]
@@ -5697,6 +5707,18 @@ components:
           description: Worth completing, but not enforced
           items:
             $ref: "#/components/schemas/ProductFieldKey"
+        marginLabel:
+          type: [string, "null"]
+          description: >-
+            The margin as one line, e.g. `هامش 35%`, or null when it cannot be
+            computed. Written by the server so the card, the detail screen and
+            any export agree, and so the "no cost" case is one decision rather
+            than one per surface.
+        marginPercent:
+          type: [number, "null"]
+          description: >-
+            The margin as a signed whole percent (35, -12). Null when unknown.
+            Signed on purpose: a loss must not read as profit.
         priceLabel:
           type: [string, "null"]
           description: >-
@@ -6413,6 +6435,52 @@ components:
           type: string
           enum: [unavailable]
       required: [disconnected]
+    PostMetrics:
+      type: object
+      description: >-
+        One channel's engagement for a published post, as last stored by the
+        background refresh. Read from the database, never fetched while the list
+        renders. A null counter means the platform does not report it (saves on
+        Facebook) or the read did not return it — never that the count is zero.
+      properties:
+        channel:
+          type: string
+          enum: [facebook, instagram]
+        impressions:
+          type: [number, "null"]
+        reach:
+          type: [number, "null"]
+        likes:
+          type: [number, "null"]
+        comments:
+          type: [number, "null"]
+        shares:
+          type: [number, "null"]
+        saves:
+          type: [number, "null"]
+        clicks:
+          type: [number, "null"]
+        fetchedAt:
+          type: [string, "null"]
+          format: date-time
+          description: >-
+            When these numbers were read from Meta. Null when the last refresh
+            failed, because a failed read cannot vouch for when the stored
+            numbers are from.
+        error:
+          type: [string, "null"]
+          description: The last refresh's failure, if it failed.
+      required:
+        - channel
+        - impressions
+        - reach
+        - likes
+        - comments
+        - shares
+        - saves
+        - clicks
+        - fetchedAt
+        - error
     PostItem:
       type: object
       properties:
@@ -6471,6 +6539,13 @@ components:
           description: The last publish attempt per channel.
           additionalProperties:
             $ref: "#/components/schemas/ChannelPublishResult"
+        metrics:
+          type: array
+          description: >-
+            Per-channel engagement, stored by the background refresh. Empty
+            until a published post has been measured once.
+          items:
+            $ref: "#/components/schemas/PostMetrics"
         scheduledAt:
           type: string
           format: date-time
@@ -6503,6 +6578,7 @@ components:
         - autoPublish
         - autoPublishChannels
         - publishResults
+        - metrics
         - scheduledAt
         - error
         - createdAt
@@ -8730,6 +8806,12 @@ components:
           type: [string, "null"]
         currency:
           type: [string, "null"]
+        costPrice:
+          type: [string, "null"]
+          description: >-
+            Unit cost, decimal string. Null clears it. Refused when there is no
+            price, because a cost with nothing to subtract it from can never
+            produce a margin.
         availability:
           type: string
           enum: [unknown, in_stock, out_of_stock, preorder]

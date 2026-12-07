@@ -21,6 +21,7 @@ import { processOrderBuyerNotifications } from "./order-buyer-notifications.ts";
 import { runWhatsAppMediaRetention } from "./whatsapp-media-retention.ts";
 import { processProductPublicationQueue } from "./product-publishing";
 import { processMetaWebhookSubscriptionQueue } from "./meta-webhook-subscriptions";
+import { refreshPostMetricsPass } from "./post-metrics.ts";
 import { processMetaAutoReplyQueue } from "./meta-auto-reply-worker";
 import { processMetaOrderConfirmationsQueue } from "./meta-order-confirmation-queue";
 import { markStaleWhatsAppAutoRepliesUnknown } from "./whatsapp-auto-reply-recovery";
@@ -55,6 +56,7 @@ type WorkerName =
   | "whatsapp-direct-message-retention"
   | "inbound-webhook-retention"
   | "meta-webhook-subscriptions"
+  | "post-metrics"
   | "product-extraction"
   | "product-extraction-queue"
   | "product-extraction-media-relink"
@@ -104,6 +106,19 @@ const workers: WorkerDefinition[] = [
     run: processScheduledPostsQueue,
     disabledMessage: "Scheduled posts worker disabled",
     errorMessage: "Scheduled posts queue poll failed",
+  },
+  {
+    // Post engagement. The posts screen reads stored rows and never calls Meta
+    // while rendering; this is the only thing that refreshes them. Five minutes
+    // between passes with a 12-post batch and a 3-hour per-post window: a page
+    // with a hundred recent posts is fully refreshed well inside the window,
+    // and Graph never sees a burst.
+    name: "post-metrics",
+    intervalMs: 5 * 60_000,
+    enabled: () => process.env.POST_METRICS_WORKER_ENABLED !== "false",
+    run: refreshPostMetricsPass,
+    disabledMessage: "Post metrics worker disabled",
+    errorMessage: "Post metrics refresh failed",
   },
   {
     // Auto-publish on approval. This used to run inside the PATCH that approved

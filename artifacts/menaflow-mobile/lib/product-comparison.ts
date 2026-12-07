@@ -4,6 +4,7 @@ const fieldLabels: Readonly<Record<string, string>> = {
   description: "الوصف",
   price: "السعر",
   currency: "العملة",
+  costPrice: "تكلفة الوحدة",
   availability: "التوفر",
   aliases: "الأسماء البديلة",
   status: "حالة السجل",

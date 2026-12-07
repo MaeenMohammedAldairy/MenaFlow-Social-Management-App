@@ -79,6 +79,15 @@ export const products = pgTable(
     description: text("description").notNull().default(""),
     price: numeric("price", { precision: 12, scale: 2 }),
     currency: text("currency"),
+    /**
+     * What the merchant paid for one unit, in the same currency as `price`.
+     *
+     * Deliberately its own column and not derived from orders: most merchants
+     * never record a purchase order per unit, and a margin that needs data they
+     * do not have is a margin nobody reads. Null means "not known", which the UI
+     * shows as such rather than as a 100% margin.
+     */
+    costPrice: numeric("cost_price", { precision: 12, scale: 2 }),
     /** The merchant's own words for the number («25 ألف»), never rewritten. */
     rawPriceText: text("raw_price_text"),
     priceStatus: text("price_status").$type<ProductPriceStatus>(),
@@ -175,6 +184,12 @@ export const products = pgTable(
     check(
       "mena_products_price_check",
       sql`${table.price} IS NULL OR ${table.price} >= 0`,
+    ),
+    // A negative cost is not a cost; a cost with no price is not measurable, and
+    // storing one would leave a margin that can never be computed.
+    check(
+      "mena_products_cost_price_check",
+      sql`${table.costPrice} IS NULL OR (${table.costPrice} >= 0 AND ${table.price} IS NOT NULL)`,
     ),
     check(
       "mena_products_currency_check",

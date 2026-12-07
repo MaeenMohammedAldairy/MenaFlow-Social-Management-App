@@ -10,6 +10,7 @@ import {
 
 import { productMediaInfo } from "../lib/product-utils.ts";
 import { formatProductPrice } from "../lib/product-price-format.ts";
+import { productMarginLabel, productMarginPercent } from "../lib/product-margin.ts";
 import { productPostText } from "../lib/product-post-text.ts";
 import {
   missingProductFieldMessages,
@@ -161,6 +162,12 @@ export async function catalogProductResponse(
     advisoryFields: productAdvisoryFields(fields),
     /** The price as a merchant reads it: «9,000 ريال يمني». */
     priceLabel: formatProductPrice(product.price, product.currency),
+    /**
+     * Margin, computed here so the card, the detail screen and the export cannot
+     * disagree — and so the "no cost yet" decision is made once.
+     */
+    marginLabel: productMarginLabel(product),
+    marginPercent: productMarginPercent(product),
     /**
      * The text a post of this product will carry, composed by the server. The
      * publish dialog and the share action show this instead of composing their

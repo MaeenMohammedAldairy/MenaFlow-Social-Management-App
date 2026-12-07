@@ -42,6 +42,7 @@ import {
   formatProductShareText,
 } from "@/lib/product-share-export";
 import { deliverCsvExport, shareTextContent } from "@/lib/export-delivery";
+import { marginLabel, productMargin } from "@/lib/product-margin";
 import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { reviewSourcePreviews } from "@/lib/product-review-editor-media";
 import {
@@ -3393,6 +3394,62 @@ function ProductCatalogContent({ userId, reviewScreen }: { userId: string | null
                   اختر عملة للسعر، أو احذف السعر إذا أردت حفظ المسودة بدونه.
                 </Text>
               ) : null}
+              {/*
+                Cost sits directly under price because a margin is the only
+                reason it exists, and a merchant typing a cost wants to see the
+                number it produces before saving. Computed from the draft, not
+                fetched, so it updates as he types.
+              */}
+              {editor?.value.price ? (
+                <>
+                  <Field
+                    label="تكلفة الوحدة (اختياري)"
+                    value={editor.value.costPrice ?? ""}
+                    onChangeText={(cost) => {
+                      const normalizedCost = normalizeArabicDigits(cost)
+                        .replace(/٬/g, "")
+                        .trim();
+                      updateDraft({ costPrice: normalizedCost || null });
+                    }}
+                    keyboardType="decimal-pad"
+                    writingDirection="ltr"
+                  />
+                  {(() => {
+                    const margin = productMargin({
+                      price: editor.value.price ?? null,
+                      costPrice: editor.value.costPrice ?? null,
+                      currency: editor.value.currency ?? null,
+                    });
+                    if (margin.kind === "unknown") {
+                      return margin.reason === "no-cost" ? (
+                        <Text
+                          style={[
+                            styles.helper,
+                            { color: colors.mutedForeground },
+                          ]}
+                        >
+                          أضف التكلفة لمعرفة هامش الربح.
+                        </Text>
+                      ) : null;
+                    }
+                    return (
+                      <Text
+                        accessibilityLiveRegion="polite"
+                        style={[
+                          styles.helper,
+                          {
+                            color: margin.loss
+                              ? colors.destructive
+                              : colors.primary,
+                          },
+                        ]}
+                      >
+                        {marginLabel(margin)} · ربح {margin.profitLabel} للوحدة
+                      </Text>
+                    );
+                  })()}
+                </>
+              ) : null}
               {completionAnchor("availability")}
               {editor?.value.inventoryTracked ? (
                 <Text
@@ -3877,12 +3934,12 @@ function ProductCatalogContent({ userId, reviewScreen }: { userId: string | null
           setDraftPostTexts((current) => ({ ...current, [productId]: text }));
           if (postTextError?.productId === productId) setPostTextError(null);
         }}
-        onGeneratePostText={(product) => {
+        onGeneratePostText={(product, tone) => {
           if (generatingPostTextId) return;
           generatePostTextFor.mutate({
             productId: product.id,
             channels: selectedTargets.map((target) => target.channel),
-            tone: "promotional",
+            tone,
           });
         }}
         onResetPostText={(productId) => {

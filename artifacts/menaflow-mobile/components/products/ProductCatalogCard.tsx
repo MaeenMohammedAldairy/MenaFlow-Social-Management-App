@@ -13,6 +13,7 @@ import {
   type CatalogCompletionField,
 } from "@/lib/catalog-card";
 import { arabicCountPhrase, formatArabicNumber } from "@/lib/formatting";
+import { availableStock, isLowStock } from "@/lib/product-stock";
 import { productAvailabilityLabel } from "@/lib/product-comparison";
 import type {
   CatalogProduct,
@@ -56,14 +57,8 @@ export const ProductCard = React.memo(function ProductCard({
     product.availability,
     "التوفر غير محدد",
   );
-  const availableStock = Math.max(
-    0,
-    product.stockOnHand - product.stockReserved,
-  );
-  const lowStock =
-    product.inventoryTracked &&
-    product.lowStockThreshold > 0 &&
-    availableStock <= product.lowStockThreshold;
+  const available = availableStock(product);
+  const lowStock = isLowStock(product, available);
   const hasExtraDetails = Boolean(
     product.description.trim() ||
       product.sku ||
@@ -161,9 +156,34 @@ export const ProductCard = React.memo(function ProductCard({
         </Pressable>
       </View>
       <View style={styles.productMetaRow}>
-        <Text style={[styles.productName, { color: colors.foreground }]}>
-          {formattedPrice ?? "السعر غير محدد"}
-        </Text>
+        <View style={styles.productPriceLine}>
+          <Text style={[styles.productName, { color: colors.foreground }]}>
+            {formattedPrice ?? "السعر غير محدد"}
+          </Text>
+          {/*
+            The margin sits beside the price, not in a row of its own: it is a
+            property of that number, and a merchant scanning the catalog wants
+            "what do I charge" and "what do I keep" in one glance. Nothing is
+            shown when the server could not compute one — a placeholder would be
+            noise on every product that has not been costed.
+          */}
+          {product.marginLabel ? (
+            <Text
+              style={[
+                styles.marginChip,
+                {
+                  color:
+                    (product.marginPercent ?? 0) < 0
+                      ? colors.destructive
+                      : colors.primary,
+                  backgroundColor: colors.accent,
+                },
+              ]}
+            >
+              {product.marginLabel}
+            </Text>
+          ) : null}
+        </View>
         <Text style={[styles.helper, { color: colors.mutedForeground }]}>
           {formattedPrice && !product.currency ? "العملة غير محددة · " : ""}
           {availabilityLabel}
@@ -189,7 +209,7 @@ export const ProductCard = React.memo(function ProductCard({
         >
           <Icon name="alert-circle" size={14} color={colors.warning} />
           <Text style={[styles.helper, { color: colors.warning }]}>
-            مخزون منخفض · المتاح {formatArabicNumber(availableStock)}
+            مخزون منخفض · المتاح {formatArabicNumber(available)}
           </Text>
         </View>
       ) : null}
@@ -285,7 +305,7 @@ export const ProductCard = React.memo(function ProductCard({
               ) : null}
               {product.inventoryTracked ? (
                 <Text style={[styles.helper, { color: colors.mutedForeground }]}>
-                  المخزون المتاح: {formatArabicNumber(availableStock)}
+                  المخزون المتاح: {formatArabicNumber(available)}
                   {product.stockReserved > 0
                     ? ` · محجوز: ${formatArabicNumber(product.stockReserved)}`
                     : ""}
@@ -508,6 +528,20 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   productName: { fontSize: 15, fontWeight: "700", textAlign: "right" },
+  productPriceLine: {
+    flexDirection: "row",
+    alignItems: "center",
+    flexWrap: "wrap",
+    gap: 8,
+  },
+  marginChip: {
+    fontSize: 11.5,
+    fontWeight: "800",
+    borderRadius: 8,
+    overflow: "hidden",
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+  },
   badge: {
     overflow: "hidden",
     borderRadius: 10,

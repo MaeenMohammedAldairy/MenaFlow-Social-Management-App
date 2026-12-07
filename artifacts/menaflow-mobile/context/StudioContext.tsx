@@ -21,6 +21,7 @@ import {
 import { isFocusedAppState } from '@/lib/query-focus';
 import { streamReconnectPlan } from '@/lib/posts-stream';
 import { setPostsSyncListener } from '@/lib/posts-sync-signal';
+import type { PostMetricSnapshot } from '@/lib/post-engagement';
 import {
   STUDIO_STORAGE_KEY as STORAGE_KEY,
   legacyStudioStorageKey,
@@ -99,6 +100,11 @@ export interface Post {
   autoPublish?: boolean;
   autoPublishChannels?: Channel[];
   publishResults?: Record<string, unknown>;
+  /**
+   * التفاعل المخزَّن لكل منصة، يحدّثه عامل الخلفية. فارغ حتى يُقاس المنشور
+   * مرة واحدة بعد النشر — وهو ما يميّز «لم يُقس بعد» عن «لا تفاعل».
+   */
+  metrics?: PostMetricSnapshot[];
   /** موعد النشر للمقالات المجدولة (ISO-8601)؛ null لغيرها. */
   scheduledAt?: string | null;
   error?: string | null;
@@ -123,6 +129,7 @@ function mapApiPost(post: PostItem): Post {
     mediaPreviewUrls: Array.isArray(post.mediaPreviewUrls) ? post.mediaPreviewUrls : [],
     metadata: post.metadata ?? {},
     autoPublish: Boolean(post.autoPublish),
+    metrics: Array.isArray(post.metrics) ? post.metrics : [],
     autoPublishChannels: Array.isArray(post.autoPublishChannels) ? post.autoPublishChannels as Channel[] : [],
     publishResults: post.publishResults ?? {},
     scheduledAt: post.scheduledAt
