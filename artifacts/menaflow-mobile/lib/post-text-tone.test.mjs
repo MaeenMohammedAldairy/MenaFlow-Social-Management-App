@@ -66,17 +66,25 @@ test("every tone carries a label a merchant can read", () => {
 
 test("the generation call site passes the chosen tone through", () => {
   // `tone: "promotional"` hardcoded was the bug this picker fixes; a regression
-  // would put it back without failing anything else.
-  const screen = readFileSync(
-    join(root, "components", "products", "ProductCatalogScreen.tsx"),
+  // would put it back without failing anything else. Both the catalog and the
+  // product detail screen call the endpoint through the shared workflow.
+  const workflow = readFileSync(
+    join(root, "hooks", "use-product-publish-workflow.ts"),
     "utf8",
   );
-  assert.ok(
-    !/tone:\s*"promotional"/.test(screen),
-    "the call site hardcodes a tone again, so the picker does nothing",
+  const dialog = readFileSync(
+    join(root, "components", "products", "ProductPublishDialog.tsx"),
+    "utf8",
   );
+  for (const callSite of [workflow, dialog]) {
+    assert.ok(
+      !/tone:\s*"promotional"/.test(callSite),
+      "the call site hardcodes a tone again, so the picker does nothing",
+    );
+  }
   assert.ok(
-    /tone,/.test(screen),
+    /generatePostTextFor\.mutate\(\{[\s\S]*?\btone,/.test(workflow),
     "the call site does not forward the chosen tone",
   );
+  assert.match(dialog, /onGeneratePostText=\{workflow\.generatePostText\}/);
 });

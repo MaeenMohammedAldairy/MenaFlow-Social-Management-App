@@ -62,9 +62,12 @@ history.
 - Owners and admins can edit, verify, and publish; workspace members get the
   same screen read-only with copy/share. Unsaved navigation is guarded both by
   the back/cancel actions and `usePreventRemove`.
-- `ProductPublishModal` stays on the catalog route (`?publishProductId=…`) for
-  account selection, per-product post text, and queue progress; saving a
-  product never rewrites `postText*`.
+- `ProductPublishDialog` (`useProductPublishWorkflow` + `ProductPublishModal`)
+  handles account selection, per-product post text, and queue progress for both
+  the catalog's selection and `/product/[id]` in place — pressing «نشر» on
+  product details opens the dialog there without navigating to the products
+  list, and refreshes that product's caption and publication history when text
+  is saved or jobs settle. Saving a product never rewrites `postText*`.
 
 ## Extracting products from WhatsApp messages
 

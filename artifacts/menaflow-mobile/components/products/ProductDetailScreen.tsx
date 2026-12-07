@@ -8,9 +8,9 @@
  * `/product/[id]` after the first successful save.
  *
  * Section order is identical in both modes because both render the panels from
- * `ProductDetailPanels` around `ProductMediaGallery`. Publishing keeps its own
- * dialog on the catalog route (`?publishProductId=…`); product saving never
- * touches `postText*` or chooses accounts.
+ * `ProductDetailPanels` around `ProductMediaGallery`. Publishing opens the shared
+ * `ProductPublishDialog` in place for this product without leaving the screen;
+ * product saving never touches `postText*` or chooses accounts.
  */
 import React, {
   useCallback,
@@ -45,6 +45,9 @@ import {
   navigateBack,
 } from "@/components/Ui";
 import { ProductMediaGallery } from "@/components/products/ProductMediaGallery";
+import { productPublicationDisabledReason } from "@/components/products/ProductCatalogTabs";
+import { ProductPublishDialog } from "@/components/products/ProductPublishDialog";
+import { useProductPublishWorkflow } from "@/hooks/use-product-publish-workflow";
 import {
   ProductFactsPanel,
   ProductHistoryPanels,
@@ -667,12 +670,27 @@ export function ProductDetailScreen({
     },
   });
 
+  const publishWorkflow = useProductPublishWorkflow({
+    userId,
+    workspaceId: activeWorkspaceId,
+    scopeReady,
+  });
+  const publishProducts = useMemo(() => (product ? [product] : []), [product]);
+
   const startPublish = () => {
-    if (!product) return;
-    router.push({
-      pathname: CATALOG_FALLBACK,
-      params: { publishProductId: product.id },
-    });
+    if (!product || editing) return;
+    // The button is disabled by the same rule, but a cached copy can be stale:
+    // say what is missing rather than opening a review that cannot publish.
+    const refusal = productPublicationDisabledReason(product);
+    if (refusal) {
+      showAppNotice({
+        title: "المنتج غير جاهز للنشر",
+        message: refusal,
+        tone: "error",
+      });
+      return;
+    }
+    publishWorkflow.openReview();
   };
 
   const backTarget = {
@@ -1095,6 +1113,11 @@ export function ProductDetailScreen({
           </KeyboardStickyView>
         )
       ) : null}
+
+      <ProductPublishDialog
+        workflow={publishWorkflow}
+        products={publishProducts}
+      />
     </View>
   );
 }
