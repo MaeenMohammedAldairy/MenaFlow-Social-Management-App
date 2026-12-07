@@ -490,3 +490,32 @@ test("extraction card answers seed name, variant price, currency and availabilit
   assert.equal(alreadyNamed.name, "منظم أدراج — 8 فتحات");
   assert.equal(alreadyNamed.price, "11000");
 });
+
+test("an update omits an untouched stock count so shipped orders are not undone", async () => {
+  const { withoutUntouchedStock } = await import("./product-editor.ts");
+  const baseline = { ...base, inventoryTracked: true, stockOnHand: 10 };
+
+  // Description-only edit: the stale count must not be sent back.
+  const descriptionEdit = withoutUntouchedStock(
+    { ...baseline, description: "وصف جديد" },
+    baseline,
+  );
+  assert.equal("stockOnHand" in descriptionEdit, false);
+  assert.equal(descriptionEdit.description, "وصف جديد");
+
+  // An intentional quantity change is sent as typed.
+  assert.equal(
+    withoutUntouchedStock({ ...baseline, stockOnHand: 15 }, baseline).stockOnHand,
+    15,
+  );
+  // Turning tracking on sends the opening count even when it equals the old value.
+  assert.equal(
+    withoutUntouchedStock(
+      { ...baseline, inventoryTracked: true, stockOnHand: 0 },
+      { ...baseline, inventoryTracked: false, stockOnHand: 0 },
+    ).stockOnHand,
+    0,
+  );
+  // Creation has no baseline and always sends the opening balance.
+  assert.equal(withoutUntouchedStock(baseline, null).stockOnHand, 10);
+});

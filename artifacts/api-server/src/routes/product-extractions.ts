@@ -42,12 +42,17 @@ import {
   missingProductFieldMessages,
   missingProductFields,
 } from "../lib/product-draft-policy";
-import { parseProductInput } from "../lib/product-validation";
+import {
+  PRODUCT_SKU_CONFLICT_MESSAGE,
+  isProductSkuConflict,
+  parseProductInput,
+} from "../lib/product-validation";
 import {
   createdProductIds,
   requestedVariantLabels,
   storedProductVariants,
   variantProductName,
+  variantProductSku,
 } from "../lib/product-draft-variants.ts";
 import {
   canBulkApproveProductSuggestion,
@@ -697,7 +702,8 @@ router.post(
       try { existingUploads = await existingWorkspaceProductMediaIds(rawMedia, workspaceId); }
       catch (error) { storageError = error; }
     }
-    const result = await db.transaction(async (transaction) => {
+    let result: Awaited<ReturnType<typeof createDrafts>>;
+    const createDrafts = () => db.transaction(async (transaction) => {
       const [suggestion] = await transaction
         .select()
         .from(productExtractionSuggestions)
@@ -838,6 +844,10 @@ router.post(
               ...baseInput,
               name: variantProductName(baseInput.name, variant!.label),
               price: variant!.price,
+              // Several sizes cannot share one SKU (unique per workspace).
+              ...(sizes.length > 1
+                ? { sku: variantProductSku(baseInput.sku, variant!.label) }
+                : {}),
             },
             variant: variant!,
           }))
@@ -857,6 +867,27 @@ router.post(
           return { status: "incomplete" as const };
         }
         parsed.push({ input, variant: entry.variant });
+      }
+      // The manual create route refuses a SKU already in the catalog with a
+      // 409; this route used to hit the unique index instead and answer 500.
+      const requestedSkus = parsed
+        .map((entry) => entry.input.sku)
+        .filter((sku): sku is string => Boolean(sku));
+      if (new Set(requestedSkus).size !== requestedSkus.length) {
+        return { status: "duplicate_sku" as const };
+      }
+      if (requestedSkus.length) {
+        const [existingSku] = await transaction
+          .select({ id: products.id })
+          .from(products)
+          .where(
+            and(
+              eq(products.workspaceId, workspaceId),
+              inArray(products.sku, requestedSkus),
+            ),
+          )
+          .limit(1);
+        if (existingSku) return { status: "duplicate_sku" as const };
       }
       // Per-variant photo selection (no variant bleed): share-lock the union of
       // requested media, then resolve each size variant against its own list
@@ -881,7 +912,8 @@ router.post(
       const createdProducts = [];
       for (const [variantIndex, entry] of parsed.entries()) {
         const selectedMedia = selectedMediaPerVariant[variantIndex]!;
-        const { inventoryReason, ...productInput } = entry.input;
+        // Extraction drafts are never verified here, and `verify` is not a column.
+        const { inventoryReason, verify: _verify, ...productInput } = entry.input;
         const priceMetadata = reviewedProductPriceMetadata(
           entry.variant
             ? acceptedExtractionProductFields({
@@ -964,6 +996,19 @@ router.post(
         );
       return { status: "created" as const, products: createdProducts };
     });
+    try {
+      result = await createDrafts();
+    } catch (error) {
+      if (!isProductSkuConflict(error)) throw error;
+      result = { status: "duplicate_sku" as const };
+    }
+    if (result.status === "duplicate_sku") {
+      res.status(409).json({
+        code: "DUPLICATE_SKU",
+        error: `${PRODUCT_SKU_CONFLICT_MESSAGE} غيّر رقم المنتج / SKU في المحرر أو احذفه ثم احفظ المسودة.`,
+      });
+      return;
+    }
     if (result.status === "missing") {
       res.status(404).json({ error: "لم يتم العثور على اقتراح المنتج." });
       return;
