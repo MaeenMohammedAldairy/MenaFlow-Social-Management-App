@@ -88,3 +88,20 @@ test("the generation call site passes the chosen tone through", () => {
   );
   assert.match(dialog, /onGeneratePostText=\{workflow\.generatePostText\}/);
 });
+
+test("the AI quota note reflects the active tone instead of hardcoding promotional", () => {
+  assert.doesNotMatch(
+    modal,
+    /النبرة:\s*تسويقية\s*·/,
+    "the AI quota note still hardcodes «تسويقية» instead of the selected tone",
+  );
+  assert.match(modal, /النبرة:\s*\{selectedToneLabel\}\s*·/);
+});
+
+test("the publish review modal uses CairoTextInput, brand platform icons, and safe-area sheet layout", () => {
+  assert.match(modal, /<CairoTextInput/);
+  assert.doesNotMatch(modal, /<TextInput\b/);
+  assert.match(modal, /<SocialPlatformIcon\s+platform=\{account\.channel\}/);
+  assert.match(modal, /useSafeAreaInsets/);
+  assert.match(modal, /accessibilityViewIsModal/);
+});
