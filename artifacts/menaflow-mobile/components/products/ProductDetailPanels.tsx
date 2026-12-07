@@ -58,6 +58,7 @@ import {
   type ProductStatusValue,
 } from "@/lib/product-editor";
 import {
+  beforeAfterText,
   detailNotes,
   type ChangeRow,
   type MovementRow,
@@ -165,7 +166,9 @@ function NoteLine({
 }
 
 function formatDiffValue(value: string): string {
-  return /^\d+$/.test(value) ? formatArabicNumber(Number(value)) : value;
+  return /^\d+(?:\.\d+)?$/.test(value)
+    ? formatArabicNumber(Number(value))
+    : value;
 }
 
 function diffFieldLabel(field: DraftFactField): string {
@@ -220,6 +223,8 @@ export function ProductReadinessPanel({
   onEditField,
   onOverrideReason,
   onPublish,
+  onVerify,
+  verifying = false,
 }: {
   product: CatalogProduct | null;
   draft: ProductDraft;
@@ -245,6 +250,9 @@ export function ProductReadinessPanel({
   onEditField: (field: ProductEditField | null) => void;
   onOverrideReason: (value: string) => void;
   onPublish: () => void;
+  /** One-tap verification of the saved facts, offered in view mode. */
+  onVerify?: () => void;
+  verifying?: boolean;
 }) {
   const colors = useColors();
   const [showAllDiff, setShowAllDiff] = useState(false);
@@ -267,14 +275,25 @@ export function ProductReadinessPanel({
     ? live.gate
     : (gate ?? "المنتج جاهز للنشر على الحسابات المرتبطة.");
   const blockers = editing ? live.blockers : [];
-  const savedMissingCost = Boolean(
-    !editing && product?.price && !product.costPrice,
-  );
+  // Only publication blockers make this "إكمال البيانات": a missing unit cost
+  // is optional and already has its own "أضف تكلفة الوحدة" action above.
   const needsCompletion =
     blockers.length > 0 ||
-    Boolean(!editing && product?.publicationBlockers.length) ||
-    savedMissingCost;
+    Boolean(!editing && product?.publicationBlockers.length);
   const visibleChanges = showAllDiff ? changes : changes.slice(0, 4);
+  // A complete product whose only gate is verification: offer the action
+  // itself instead of sending the merchant into edit mode to press save.
+  const offerVerify = Boolean(
+    !editing &&
+    mayWrite &&
+    onVerify &&
+    product &&
+    !product.verifiedAt &&
+    product.status !== "archived" &&
+    product.publicationBlockers.length === 0,
+  );
+  const verifyLabel =
+    product?.status === "active" ? "اعتماد المنتج" : "تفعيل واعتماد المنتج";
 
   return (
     <Panel>
@@ -282,8 +301,8 @@ export function ProductReadinessPanel({
         title="الجاهزية والاعتماد"
         action={
           <StatusPill
-            label={ready ? "جاهز للنشر" : isVerified ? "معتمد" : "غير معتمد"}
-            tone={ready || isVerified ? "green" : "amber"}
+            label={ready ? "جاهز للنشر" : "غير جاهز للنشر"}
+            tone={ready ? "green" : "amber"}
           />
         }
       />
@@ -295,13 +314,15 @@ export function ProductReadinessPanel({
           { color: ready ? colors.primary : colors.warning },
         ]}
       >
-        {gateText}
+        {offerVerify ? "البيانات مكتملة وتنتظر اعتمادك قبل النشر." : gateText}
       </Text>
 
       <Text style={[styles.helper, { color: colors.mutedForeground }]}>
         {isVerified
-          ? `معتمد للرد الآلي${formatArabicDateTime(verifiedDate) ? ` · ${formatArabicDateTime(verifiedDate)}` : ""}`
-          : "لم يُعتمد بعد للرد الآلي. الاعتماد يتم فقط بمراجعة بشرية وحفظ صريح."}
+          ? `معتمد للنشر والرد الآلي${formatArabicDateTime(verifiedDate) ? ` · ${formatArabicDateTime(verifiedDate)}` : ""}`
+          : offerVerify
+            ? `راجع الاسم والسعر والتوفر والوصف أعلاه ثم اضغط «${verifyLabel}». النشر والرد الآلي يستخدمان المنتجات المعتمدة فقط.`
+            : "لم يُعتمد بعد. النشر والرد الآلي يستخدمان المنتجات المعتمدة فقط، والاعتماد يتم بمراجعة بشرية."}
       </Text>
 
       {editing && blockers.length ? (
@@ -437,8 +458,10 @@ export function ProductReadinessPanel({
               <Text
                 style={[styles.diffValues, { color: colors.mutedForeground }]}
               >
-                {formatDiffValue(change.before)} ←{" "}
-                {formatDiffValue(change.after)}
+                {beforeAfterText(
+                  formatDiffValue(change.before),
+                  formatDiffValue(change.after),
+                )}
               </Text>
             </View>
           ))}
@@ -461,17 +484,31 @@ export function ProductReadinessPanel({
         </View>
       ) : null}
 
-      {!editing && mayWrite && product ? (
+      {offerVerify ? (
+        <View style={styles.actionRow}>
+          <ActionButton
+            label={verifying ? "جارٍ الاعتماد…" : verifyLabel}
+            icon="shield"
+            disabled={busy || verifying}
+            onPress={() => onVerify?.()}
+          />
+          <ActionButton
+            label="تعديل"
+            icon="edit-3"
+            secondary
+            disabled={verifying}
+            onPress={() => onEditField(null)}
+          />
+        </View>
+      ) : !editing && mayWrite && product ? (
         <View style={styles.actionRow}>
           <ActionButton
             label={needsCompletion ? "إكمال البيانات" : "تعديل المنتج"}
             icon="edit-3"
             onPress={() =>
               onEditField(
-                savedMissingCost && !product.publicationBlockers.length
-                  ? "costPrice"
-                  : ((product.publicationBlockers[0] as
-                      ProductEditField | undefined) ?? null),
+                (product.publicationBlockers[0] as
+                  ProductEditField | undefined) ?? null,
               )
             }
           />
@@ -502,6 +539,7 @@ export function ProductFactsPanel({
   issueField,
   editorError,
   extractionDraft,
+  stockReserved = 0,
   anchors,
   onUpdate,
   onEditField,
@@ -513,6 +551,8 @@ export function ProductFactsPanel({
   issueField: ProductEditField | null;
   editorError: string;
   extractionDraft: boolean;
+  /** Units held by open orders; the server derives availability net of them. */
+  stockReserved?: number;
   anchors: FieldAnchors;
   onUpdate: (changes: Partial<ProductDraft>) => void;
   onEditField: (field: ProductEditField) => void;
@@ -542,7 +582,7 @@ export function ProductFactsPanel({
           ...PRODUCT_CURRENCIES,
         ]
       : [...PRODUCT_CURRENCIES];
-  const derivedAvailability = effectiveDraftAvailability(draft);
+  const derivedAvailability = effectiveDraftAvailability(draft, stockReserved);
   const fieldError = (field: ProductEditField) =>
     issueField === field && editorError ? editorError : null;
   const savedMarginLoss = (product?.marginPercent ?? 0) < 0;
@@ -550,7 +590,13 @@ export function ProductFactsPanel({
   if (!editing && product) {
     return (
       <Panel>
-        <SectionTitle title="البيانات والتسعير" />
+        {/* The product's identity leads the page: name, then price. */}
+        <Text
+          accessibilityRole="header"
+          style={[styles.productTitle, { color: colors.foreground }]}
+        >
+          {product.name.trim() || "منتج بدون اسم"}
+        </Text>
         <View style={styles.priceLine}>
           <Text style={[styles.price, { color: colors.foreground }]}>
             {product.priceLabel ?? "السعر غير محدد"}
@@ -607,13 +653,24 @@ export function ProductFactsPanel({
             لا يوجد وصف بعد. الوصف يظهر في المنشور ويشرح المنتج للزبون.
           </Text>
         )}
-        <Text style={[styles.helper, { color: colors.mutedForeground }]}>
-          {product.sku ? `رقم المنتج / SKU: ${product.sku}` : "بلا رقم SKU"}
-          {" · "}
-          {product.aliases.length
-            ? `أسماء بديلة: ${product.aliases.join("، ")}`
-            : "بلا أسماء بديلة"}
-        </Text>
+        {/*
+          One line per fact: a long generated SKU (MF-00325431FA7C0B1B) used to
+          wrap the aliases mid-phrase onto a second line.
+        */}
+        <View style={styles.factList}>
+          <Text style={[styles.helper, { color: colors.mutedForeground }]}>
+            رقم المنتج / SKU:{" "}
+            <Text style={{ color: colors.foreground }}>
+              {product.sku ? `\u2068${product.sku}\u2069` : "—"}
+            </Text>
+          </Text>
+          <Text style={[styles.helper, { color: colors.mutedForeground }]}>
+            الأسماء البديلة:{" "}
+            <Text style={{ color: colors.foreground }}>
+              {product.aliases.length ? product.aliases.join("، ") : "—"}
+            </Text>
+          </Text>
+        </View>
       </Panel>
     );
   }
@@ -751,7 +808,7 @@ export function ProductFactsPanel({
               />
               <Text style={[styles.helper, { color: colors.mutedForeground }]}>
                 المتاح بعد الحجز:{" "}
-                {formatArabicNumber(availableDraftStock(draft))}
+                {formatArabicNumber(availableDraftStock(draft, stockReserved))}
               </Text>
             </View>
             <NoteLine text="تتبع المخزون مفعّل؛ يُشتق التوفر تلقائيًا من الكمية الفعلية ناقص المحجوز للطلبات." />
@@ -1431,9 +1488,9 @@ export function ProductHistoryPanels({
                 </Text>
                 {change.opaque ? null : (
                   <Text
-                    style={[styles.helper, { color: colors.mutedForeground }]}
+                    style={[styles.transition, { color: colors.foreground }]}
                   >
-                    {change.before} ← {change.after}
+                    {change.transition}
                   </Text>
                 )}
                 <Text
@@ -1468,6 +1525,14 @@ export function ProductHistoryPanels({
 
 const styles = StyleSheet.create({
   helper: { fontSize: 12, lineHeight: 18, textAlign: "right" },
+  factList: { gap: 2 },
+  productTitle: {
+    fontSize: 20,
+    lineHeight: 30,
+    fontWeight: "800",
+    textAlign: "right",
+    writingDirection: "rtl",
+  },
   micro: { fontSize: 11.5, lineHeight: 17, textAlign: "right" },
   body: { fontSize: 14, lineHeight: 22, textAlign: "right" },
   gate: { fontSize: 14, fontWeight: "700", lineHeight: 22, textAlign: "right" },
@@ -1489,7 +1554,19 @@ const styles = StyleSheet.create({
   diffBox: { gap: 7, padding: 10, borderRadius: 12, borderWidth: 1 },
   diffRow: { gap: 2 },
   diffLabel: { fontSize: 12.5, fontWeight: "700", textAlign: "right" },
-  diffValues: { fontSize: 12, lineHeight: 18, textAlign: "right" },
+  diffValues: {
+    fontSize: 12,
+    lineHeight: 18,
+    textAlign: "right",
+    writingDirection: "rtl",
+  },
+  transition: {
+    fontSize: 13,
+    lineHeight: 20,
+    fontWeight: "600",
+    textAlign: "right",
+    writingDirection: "rtl",
+  },
   actionRow: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   inlineActionButton: { minHeight: 44, justifyContent: "center" },
   inlineAction: { alignItems: "center", flexDirection: "row", gap: 4 },

@@ -478,6 +478,32 @@ export function diffProductDraft(
   return changes;
 }
 
+/**
+ * Drops `stockOnHand` from an update when the merchant did not touch it.
+ *
+ * `PUT /social/products/:id` treats `stockOnHand` as an absolute count and
+ * keeps the stored one when the field is absent. The editor always held the
+ * count it loaded, so an order shipped while the screen was open (the server
+ * decrements `stock_on_hand` on fulfilment) was silently undone by an unrelated
+ * save — a description edit restored the old count and logged a phantom
+ * "adjustment" movement. Only an intentional quantity or tracking change is
+ * sent now; creation (`baseline === null`) always sends the opening balance.
+ */
+export function withoutUntouchedStock<T extends ProductDraftValues>(
+  draft: T,
+  baseline: ProductDraftValues | null,
+): T {
+  if (!baseline) return draft;
+  const trackingUnchanged =
+    Boolean(draft.inventoryTracked) === Boolean(baseline.inventoryTracked);
+  const stockUnchanged =
+    (draft.stockOnHand ?? 0) === (baseline.stockOnHand ?? 0);
+  if (!trackingUnchanged || !stockUnchanged) return draft;
+  const next = { ...draft };
+  delete next.stockOnHand;
+  return next;
+}
+
 export type ProductDraftIssue = {
   field: ProductEditField;
   message: string;

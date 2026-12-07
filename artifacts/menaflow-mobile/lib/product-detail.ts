@@ -78,6 +78,8 @@ export type ChangeRow = {
   label: string;
   before: string;
   after: string;
+  /** `before ← after`, safe to render in a right-to-left paragraph. */
+  transition: string;
   /** `ai`, `customer`, `merchant`, or whatever the server recorded. */
   source: string;
   sourceLabel: string;
@@ -96,13 +98,72 @@ const FIELD_LABELS: Readonly<Record<string, string>> = {
   availability: "التوفر",
   mediaUrls: "الوسائط",
   media: "الوسائط",
-  sku: "الرمز",
+  sku: "رقم المنتج / SKU",
   aliases: "الأسماء البديلة",
   inventoryTracked: "تتبّع المخزون",
   stockOnHand: "المخزون",
   lowStockThreshold: "حد التنبيه",
-  status: "الحالة",
+  status: "حالة السجل",
+  verifiedAt: "الاعتماد",
 };
+
+/** Stored enum values the change log used to print raw (`draft`, `in_stock`). */
+const VALUE_LABELS: Readonly<Record<string, Readonly<Record<string, string>>>> =
+  {
+    status: { draft: "مسودة", active: "مفعّل", archived: "مؤرشف" },
+    availability: {
+      unknown: "غير محدد",
+      in_stock: "متوفر",
+      out_of_stock: "غير متوفر",
+      preorder: "طلب مسبق",
+    },
+  };
+
+/** Fields whose values are amounts or counts, shown grouped (`3,500`). */
+const NUMERIC_FIELDS = new Set([
+  "price",
+  "costPrice",
+  "stockOnHand",
+  "lowStockThreshold",
+]);
+
+const MEDIA_FIELDS = new Set(["mediaUrls", "media"]);
+
+function groupedNumber(value: string | number): string | null {
+  const text = String(value).trim();
+  if (!/^\d+(?:\.\d+)?$/.test(text)) return null;
+  const parsed = Number(text);
+  return Number.isFinite(parsed)
+    ? new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 }).format(
+        parsed,
+      )
+    : null;
+}
+
+function mediaCount(count: number): string {
+  if (count <= 0) return "بلا وسائط";
+  if (count === 1) return "وسيط واحد";
+  if (count === 2) return "وسيطان";
+  return count <= 10 ? `${count} وسائط` : `${count} وسيطًا`;
+}
+
+function itemCount(count: number): string {
+  return count <= 10 ? `${count} عناصر` : `${count} عنصرًا`;
+}
+
+/**
+ * "before ← after" that reads correctly in a right-to-left screen.
+ *
+ * The old row was plain `{before} ← {after}` text. When both values were Latin
+ * (`draft`, `in_stock`) the paragraph resolved left-to-right and the arrow
+ * pointed at the *old* value, so "draft → active" read as "active → draft";
+ * an empty before (`""`) collapsed the left side entirely. A leading RLM fixes
+ * the paragraph direction and first-strong isolates (FSI…PDI) keep each value
+ * from reordering across the arrow, whatever script it is in.
+ */
+export function beforeAfterText(before: string, after: string): string {
+  return `\u200F\u2068${before}\u2069 ← \u2068${after}\u2069`;
+}
 
 const SOURCE_LABELS: Readonly<Record<string, string>> = {
   ai: "الذكاء الاصطناعي",
@@ -122,22 +183,52 @@ const SOURCE_LABELS: Readonly<Record<string, string>> = {
  * merchant; an empty value becomes `—` so "cleared" is distinguishable from
  * "nothing happened".
  */
-function readableValue(value: unknown): { text: string; opaque: boolean } {
-  if (value === null || value === undefined || value === "") {
+function readableValue(
+  field: string,
+  value: unknown,
+): { text: string; opaque: boolean } {
+  if (field === "verifiedAt") {
+    return { text: value ? "معتمد" : "غير معتمد", opaque: false };
+  }
+  if (MEDIA_FIELDS.has(field) && Array.isArray(value)) {
+    // Storage ids mean nothing to a merchant; the count is what changed.
+    return { text: mediaCount(value.length), opaque: false };
+  }
+  if (
+    value === null ||
+    value === undefined ||
+    value === "" ||
+    (Array.isArray(value) && value.length === 0)
+  ) {
     return { text: "—", opaque: false };
   }
-  if (typeof value === "string") return { text: value, opaque: false };
-  if (typeof value === "number" || typeof value === "boolean") {
-    return { text: String(value), opaque: false };
+  if (typeof value === "string") {
+    const label = VALUE_LABELS[field]?.[value];
+    if (label) return { text: label, opaque: false };
+    if (NUMERIC_FIELDS.has(field)) {
+      return { text: groupedNumber(value) ?? value, opaque: false };
+    }
+    return { text: value, opaque: false };
+  }
+  if (typeof value === "number") {
+    return {
+      text: NUMERIC_FIELDS.has(field)
+        ? (groupedNumber(value) ?? String(value))
+        : String(value),
+      opaque: false,
+    };
+  }
+  if (typeof value === "boolean") {
+    return { text: value ? "مفعّل" : "متوقف", opaque: false };
   }
   if (Array.isArray(value)) {
     const strings = value.every((item) => typeof item === "string");
     if (strings && value.length <= 3) {
       return { text: value.join("، "), opaque: false };
     }
-    // A media list is a count, not a JSON dump; anything else structured has no
-    // honest one-line rendering, so say how big it is rather than print syntax.
-    return { text: `${value.length} عنصر`, opaque: true };
+    // Anything else structured has no honest one-line rendering, so say how
+    // big it is rather than print syntax.
+    return { text: itemCount(value.length), opaque: true };
   }
   if (typeof value === "object") return { text: "قيمة مركّبة", opaque: true };
   return { text: String(value), opaque: true };
@@ -169,8 +260,8 @@ export function changeRows(
       return rightAt - leftAt;
     })
     .map((change) => {
-      const before = readableValue(change.beforeValue);
-      const after = readableValue(change.afterValue);
+      const before = readableValue(change.field, change.beforeValue);
+      const after = readableValue(change.field, change.afterValue);
       const source = change.sourceType ?? "system";
       return {
         id: change.id,
@@ -178,6 +269,7 @@ export function changeRows(
         label: FIELD_LABELS[change.field] ?? change.field,
         before: before.text,
         after: after.text,
+        transition: beforeAfterText(before.text, after.text),
         source,
         sourceLabel: SOURCE_LABELS[source] ?? source,
         actorId: change.actorId ?? null,
