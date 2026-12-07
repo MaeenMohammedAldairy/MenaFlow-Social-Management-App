@@ -94,6 +94,32 @@ export function variantProductName(name: unknown, label: string): string {
   return `${base} — ${size}`;
 }
 
+/**
+ * The SKU for one size when a single request writes several sizes.
+ *
+ * `mena_products_workspace_sku_key` makes a SKU unique per workspace, so
+ * copying the advertisement's SKU onto every size made the second insert fail
+ * and rolled back the whole request with a generic server error. Each size
+ * gets the family code plus its own label (`23505` → `23505-42`), the same
+ * family convention the order lookup already matches by prefix. A SKU that
+ * already ends with the label is kept as written. The result stays within the
+ * 100-character column rule.
+ */
+export function variantProductSku(sku: unknown, label: string): string | null {
+  const base = typeof sku === "string" ? sku.trim() : "";
+  if (!base) return null;
+  const suffix = toLatinDigits(label)
+    .trim()
+    .replace(/\s+/g, "-")
+    .replace(/-+/g, "-");
+  if (!suffix) return base.slice(0, 100);
+  if (folded(base).endsWith(folded(suffix))) return base.slice(0, 100);
+  const joined = `${base}-${suffix}`;
+  return joined.length <= 100
+    ? joined
+    : `${base.slice(0, Math.max(1, 99 - suffix.length))}-${suffix}`.slice(0, 100);
+}
+
 /** Product ids a suggestion records as created from it. */
 export function createdProductIds(value: unknown): string[] {
   if (!value || typeof value !== "object" || Array.isArray(value)) return [];

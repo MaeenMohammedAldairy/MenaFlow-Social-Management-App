@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  beforeAfterText,
   changeRows,
   detailNotes,
   matchesProductId,
@@ -92,12 +93,12 @@ test("a cleared value reads as an em dash, not as null", () => {
       createdAt: "2026-12-01T00:00:00.000Z",
     },
   ]);
-  assert.equal(rows[0].before, "9000");
+  assert.equal(rows[0].before, "9,000", "amounts are grouped like the price label");
   assert.equal(rows[0].after, "—");
   assert.equal(rows[0].opaque, false, "clearing a field is readable");
 });
 
-test("a long media list is a count, not a JSON dump", () => {
+test("a media list is a count, never storage ids", () => {
   const rows = changeRows([
     {
       id: "a",
@@ -107,9 +108,24 @@ test("a long media list is a count, not a JSON dump", () => {
       createdAt: "2026-12-01T00:00:00.000Z",
     },
   ]);
-  assert.equal(rows[0].before, "4 عنصر");
+  assert.equal(rows[0].before, "4 وسائط");
+  assert.equal(rows[0].after, "وسيط واحد");
+  assert.equal(rows[0].opaque, false);
+});
+
+test("a long non-media list is a count, not a JSON dump", () => {
+  const rows = changeRows([
+    {
+      id: "a",
+      field: "aliases",
+      beforeValue: ["a", "b", "c", "d"],
+      afterValue: ["a"],
+      createdAt: "2026-12-01T00:00:00.000Z",
+    },
+  ]);
+  assert.equal(rows[0].before, "4 عناصر");
   assert.equal(rows[0].opaque, true);
-  assert.equal(rows[0].after, "a.jpg", "a short list is still readable");
+  assert.equal(rows[0].after, "a", "a short list is still readable");
 });
 
 test("a structured value is described, never printed", () => {
@@ -286,4 +302,36 @@ test("a cached product for another id is rejected", () => {
   assert.equal(matchesProductId({ id: "a" }, "b"), false);
   assert.equal(matchesProductId(null, "a"), false);
   assert.equal(matchesProductId(undefined, "a"), false);
+});
+
+test("change values are shown in Arabic, never as stored enums", () => {
+  const rows = changeRows([
+    { id: "s", field: "status", beforeValue: "draft", afterValue: "active", createdAt: "2026-12-06T23:29:00.000Z" },
+    { id: "v", field: "availability", beforeValue: "unknown", afterValue: "in_stock", createdAt: "2026-12-06T23:28:00.000Z" },
+    { id: "p", field: "price", beforeValue: "2500.00", afterValue: "3500", createdAt: "2026-12-06T23:27:00.000Z" },
+    { id: "a", field: "aliases", beforeValue: [], afterValue: ["نسائي"], createdAt: "2026-12-06T23:26:00.000Z" },
+    { id: "t", field: "inventoryTracked", beforeValue: false, afterValue: true, createdAt: "2026-12-06T23:25:00.000Z" },
+    { id: "f", field: "verifiedAt", beforeValue: null, afterValue: "2026-12-06T23:24:00.000Z", createdAt: "2026-12-06T23:24:00.000Z" },
+  ]);
+  const byId = Object.fromEntries(rows.map((row) => [row.id, row]));
+  assert.equal(byId.s.label, "حالة السجل");
+  assert.deepEqual([byId.s.before, byId.s.after], ["مسودة", "مفعّل"]);
+  assert.deepEqual([byId.v.before, byId.v.after], ["غير محدد", "متوفر"]);
+  assert.deepEqual([byId.p.before, byId.p.after], ["2,500", "3,500"]);
+  // An empty list was "" and collapsed one side of the arrow.
+  assert.deepEqual([byId.a.before, byId.a.after], ["—", "نسائي"]);
+  assert.deepEqual([byId.t.before, byId.t.after], ["متوقف", "مفعّل"]);
+  assert.equal(byId.f.label, "الاعتماد");
+  assert.deepEqual([byId.f.before, byId.f.after], ["غير معتمد", "معتمد"]);
+  for (const row of rows) {
+    assert.doesNotMatch(row.transition, /draft|active|in_stock|unknown|true|false/);
+  }
+});
+
+test("before ← after keeps its order in a right-to-left paragraph", () => {
+  const text = beforeAfterText("draft", "active");
+  // RLM forces RTL; each value is isolated so Latin text cannot flip the arrow.
+  assert.equal(text, "\u200F\u2068draft\u2069 ← \u2068active\u2069");
+  assert.ok(text.indexOf("draft") < text.indexOf("←"));
+  assert.ok(text.indexOf("←") < text.indexOf("active"));
 });

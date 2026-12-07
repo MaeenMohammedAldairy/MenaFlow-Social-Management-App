@@ -30,11 +30,10 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { KeyboardStickyView } from "react-native-keyboard-controller";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { router, useLocalSearchParams, usePreventRemove } from "expo-router";
 import { showAppNotice } from "@/components/AppFeedback";
 import { CairoText as Text } from "@/components/CairoTypography";
-import { LucideIcon as Icon } from "@/components/LucideIcon";
 import {
   ActionButton,
   BrandHeader,
@@ -73,6 +72,7 @@ import {
   getCatalogProduct,
   getInventoryMovements,
   getProductChanges,
+  verifyCatalogProduct,
   type CatalogProduct,
 } from "@/lib/product-catalog-api";
 import { shareTextContent } from "@/lib/export-delivery";
@@ -623,6 +623,50 @@ export function ProductDetailScreen({
     });
   };
 
+  const verify = useMutation({
+    mutationFn: (id: string) => verifyCatalogProduct(id),
+    onSuccess: (verified) => {
+      const userKey = userId ?? "local";
+      queryClient.setQueryData<CatalogProduct>(
+        ["catalog-product", userKey, activeWorkspaceId, verified.id],
+        (current) =>
+          ({
+            ...current,
+            ...verified,
+            // The write response omits history; keep it until the refetch.
+            publicationHistory:
+              verified.publicationHistory ?? current?.publicationHistory,
+          }) as CatalogProduct,
+      );
+      for (const queryKey of [
+        ["product-catalog", userKey],
+        ["catalog-product", userKey, activeWorkspaceId, verified.id],
+        ["product-changes", userKey, activeWorkspaceId, verified.id],
+        ["product-post-candidates", userKey],
+      ]) {
+        void queryClient.invalidateQueries({ queryKey });
+      }
+      setBanner(
+        verified.publicationBlockers.length
+          ? "تم اعتماد المنتج. أكمل البيانات الناقصة ليصبح جاهزًا للنشر."
+          : "تم اعتماد المنتج وأصبح جاهزًا للنشر والرد الآلي.",
+      );
+      scrollRef.current?.scrollTo({ y: 0, animated: true });
+      showAppNotice({
+        title: "تم الاعتماد",
+        message: "اعتُمدت بيانات المنتج للنشر والرد الآلي.",
+        tone: "success",
+      });
+    },
+    onError: (cause) => {
+      showAppNotice({
+        title: "تعذّر اعتماد المنتج",
+        message: formatUserErrorMessage(cause, "أعد المحاولة بعد قليل."),
+        tone: "error",
+      });
+    },
+  });
+
   const startPublish = () => {
     if (!product) return;
     router.push({
@@ -661,7 +705,7 @@ export function ProductDetailScreen({
   if (mode === "existing" && !productId) {
     return (
       <Page>
-        <BrandHeader title="المنتج" back={backTarget} />
+        <BrandHeader title="تفاصيل المنتج" back={backTarget} />
         <EmptyState
           icon="alert-circle"
           title="المنتج غير معروف"
@@ -680,7 +724,7 @@ export function ProductDetailScreen({
   if (mode === "existing" && !product) {
     return (
       <Page>
-        <BrandHeader title="المنتج" back={backTarget} />
+        <BrandHeader title="تفاصيل المنتج" back={backTarget} />
         {productQuery.isPending || !scopeReady ? (
           <Panel>
             <View
@@ -763,38 +807,15 @@ export function ProductDetailScreen({
     !workflow.busy &&
     (workflow.isDirty || !activeEdit.id || canExplicitlyVerify),
   );
-  const title =
-    mode === "create"
-      ? "منتج جديد"
-      : editing
-        ? `تعديل: ${product?.name.trim() || "منتج بدون اسم"}`
-        : product?.name.trim() || "منتج بدون اسم";
+  // One fixed header for every product: the name and price now lead the page
+  // right under the media, so repeating them (truncated) in the header only
+  // competed with the back, bell and account controls for space.
+  const title = mode === "create" ? "منتج جديد" : "تفاصيل المنتج";
   const subtitle = editing
     ? workflow.isDirty
       ? "وضع التعديل · لديك تغييرات غير محفوظة"
-      : "وضع التعديل · نفس ترتيب شاشة العرض"
-    : (product?.priceLabel ?? "راجع البيانات وأكمل الناقص");
-  const headerAction =
-    !editing && product && mayWrite ? (
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="تعديل المنتج داخل الصفحة"
-        onPress={() => enterEdit(null)}
-        style={({ pressed }) => [
-          styles.headerEdit,
-          {
-            backgroundColor: colors.accent,
-            borderColor: colors.controlBorder,
-            opacity: pressed ? 0.75 : 1,
-          },
-        ]}
-      >
-        <Icon name="edit-3" size={16} color={colors.primary} />
-        <Text style={[styles.headerEditText, { color: colors.primary }]}>
-          تعديل
-        </Text>
-      </Pressable>
-    ) : null;
+      : "وضع التعديل"
+    : undefined;
   const mediaError =
     issueField === "media" || (editorError && mediaRelatedError(editorError))
       ? editorError
@@ -894,12 +915,7 @@ export function ProductDetailScreen({
           ) : undefined
         }
       >
-        <BrandHeader
-          title={title}
-          subtitle={subtitle}
-          back={backTarget}
-          action={headerAction}
-        />
+        <BrandHeader title={title} subtitle={subtitle} back={backTarget} />
 
         {banner ? (
           <Text
@@ -981,6 +997,20 @@ export function ProductDetailScreen({
           </View>
         </Panel>
 
+        <ProductFactsPanel
+          product={product}
+          draft={viewDraft}
+          editing={Boolean(activeEdit)}
+          busy={workflow.busy}
+          issueField={issueField}
+          editorError={editorError}
+          extractionDraft={Boolean(activeEdit?.extractionSuggestionId)}
+          stockReserved={stockReserved}
+          anchors={anchors}
+          onUpdate={workflow.updateDraft}
+          onEditField={enterEdit}
+        />
+
         <ProductReadinessPanel
           product={product}
           draft={viewDraft}
@@ -1010,19 +1040,14 @@ export function ProductDetailScreen({
           onEditField={enterEdit}
           onOverrideReason={workflow.updateOverrideReason}
           onPublish={startPublish}
-        />
-
-        <ProductFactsPanel
-          product={product}
-          draft={viewDraft}
-          editing={Boolean(activeEdit)}
-          busy={workflow.busy}
-          issueField={issueField}
-          editorError={editorError}
-          extractionDraft={Boolean(activeEdit?.extractionSuggestionId)}
-          anchors={anchors}
-          onUpdate={workflow.updateDraft}
-          onEditField={enterEdit}
+          onVerify={
+            product
+              ? () => {
+                  if (!verify.isPending) verify.mutate(product.id);
+                }
+              : undefined
+          }
+          verifying={verify.isPending}
         />
 
         <ProductPostTextPanel
@@ -1089,16 +1114,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 9,
   },
-  headerEdit: {
-    minHeight: 44,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    paddingHorizontal: 12,
-    borderRadius: 12,
-    borderWidth: 1,
-  },
-  headerEditText: { fontSize: 13, fontWeight: "700" },
   saveBar: {
     borderTopWidth: StyleSheet.hairlineWidth,
     paddingTop: 10,

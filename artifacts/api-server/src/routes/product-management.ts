@@ -22,6 +22,8 @@ import {
 import { storeMetaPostImage } from "../lib/meta-post-media.ts";
 
 import {
+  PRODUCT_SKU_CONFLICT_MESSAGE,
+  isProductSkuConflict,
   parseProductInput,
   productFactsChanged,
   publishedPostProductDraft,
@@ -307,7 +309,7 @@ router.post(
     ...productInput,
     mediaUrls: [...productMediaUrls],
   };
-  const created = await db.transaction(async (transaction) => {
+  const createProduct = () => db.transaction(async (transaction) => {
     const now = new Date();
     const [product] = await transaction
       .insert(products)
@@ -449,6 +451,18 @@ router.post(
     }
     return { product, importedPostId };
   });
+  let created: Awaited<ReturnType<typeof createProduct>>;
+  try {
+    created = await createProduct();
+  } catch (error) {
+    // The SKU pre-check above runs outside this transaction; a concurrent save
+    // can still win the unique index. Answer the same 409 instead of a 500.
+    if (isProductSkuConflict(error)) {
+      res.status(409).json({ error: PRODUCT_SKU_CONFLICT_MESSAGE });
+      return;
+    }
+    throw error;
+  }
   if (created.importedPostId) notifyPostsChanged(ownerId);
   res.status(201).json({
     product: await catalogProductResponse(
@@ -499,7 +513,7 @@ router.put(
       return;
     }
   }
-  const updateResult = await db.transaction(async (transaction) => {
+  const runProductUpdate = () => db.transaction(async (transaction) => {
     const [current] = await transaction
       .select()
       .from(products)
@@ -583,6 +597,16 @@ router.put(
     );
     return { product: updated, changes };
   });
+  let updateResult: Awaited<ReturnType<typeof runProductUpdate>>;
+  try {
+    updateResult = await runProductUpdate();
+  } catch (error) {
+    if (isProductSkuConflict(error)) {
+      res.status(409).json({ error: PRODUCT_SKU_CONFLICT_MESSAGE });
+      return;
+    }
+    throw error;
+  }
   if ("error" in updateResult) {
     if (updateResult.error === "NOT_FOUND") {
       res.status(404).json({ error: "لم يتم العثور على المنتج." });

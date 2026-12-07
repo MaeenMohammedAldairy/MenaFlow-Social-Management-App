@@ -44,6 +44,7 @@ import {
   setProductPostText as generatedSetProductPostText,
   updateCatalogProduct as generatedUpdateCatalogProduct,
   uploadProductMedia as generatedUploadProductMedia,
+  verifyCatalogProduct as generatedVerifyCatalogProduct,
   type CatalogProduct as GeneratedCatalogProduct,
   type GetWhatsAppProductExtractionsStatusItem,
   type ImportedMetaPost as GeneratedImportedMetaPost,
@@ -506,6 +507,16 @@ export async function updateCatalogProduct(input: {
       ...(input.verify ? { verify: true } : {}),
     })
   ).product;
+}
+
+/**
+ * Explicit human verification of a product's saved facts, without editing.
+ * The server activates the product and stamps `verifiedAt`.
+ */
+export async function verifyCatalogProduct(
+  productId: string,
+): Promise<CatalogProduct> {
+  return (await generatedVerifyCatalogProduct(productId)).product;
 }
 
 export async function importProductCandidate(

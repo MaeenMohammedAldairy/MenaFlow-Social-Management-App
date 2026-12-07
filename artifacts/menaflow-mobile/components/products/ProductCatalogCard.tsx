@@ -47,9 +47,15 @@ export const ProductCard = React.memo(function ProductCard({
   // The server's price string: one format for the card, the share text and the post.
   const formattedPrice = product.priceLabel;
 
+  // Active but never verified is not publishable; the card used to say only
+  // "مفعّل", so it looked identical to an approved product.
+  const awaitingVerification =
+    product.status === "active" && !product.verifiedAt;
   const statusLabel =
     product.status === "active"
-      ? "مفعّل"
+      ? awaitingVerification
+        ? "مفعّل · غير معتمد"
+        : "مفعّل · معتمد"
       : product.status === "archived"
         ? "مؤرشف"
         : "مسودة";
@@ -143,7 +149,7 @@ export const ProductCard = React.memo(function ProductCard({
                 styles.badge,
                 {
                   color:
-                    product.status === "active"
+                    product.status === "active" && !awaitingVerification
                       ? colors.primary
                       : colors.warning,
                   backgroundColor: colors.accent,

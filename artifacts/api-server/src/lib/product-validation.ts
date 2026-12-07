@@ -122,6 +122,11 @@ export function parseProductInput(value: unknown): ProductInput | null {
   const stockOnHand = input.stockOnHand;
   const lowStockThreshold = input.lowStockThreshold;
   const inventoryReason = input.inventoryReason;
+  // The explicit human verification flag. It used to be declared on
+  // `ProductInput` but never read here, so every route saw `verify` as
+  // undefined: "حفظ واعتماد" saved the product as active and left
+  // `verifiedAt` null, which kept it "غير معتمد" and unpublishable.
+  const verify = input.verify;
   const aliases = Array.isArray(input.aliases) ? input.aliases : [];
   const mediaUrls = Array.isArray(input.mediaUrls) ? input.mediaUrls : [];
 
@@ -154,6 +159,7 @@ export function parseProductInput(value: unknown): ProductInput | null {
       (!Number.isInteger(lowStockThreshold) ||
         (lowStockThreshold as number) < 0 ||
         (lowStockThreshold as number) > 2_000_000_000)) ||
+    (verify !== undefined && typeof verify !== "boolean") ||
     (inventoryReason !== undefined &&
       (typeof inventoryReason !== "string" ||
         inventoryReason.trim().length > 240)) ||
@@ -194,7 +200,37 @@ export function parseProductInput(value: unknown): ProductInput | null {
     ...(typeof inventoryReason === "string"
       ? { inventoryReason: inventoryReason.trim() }
       : {}),
+    ...(verify === true ? { verify: true } : {}),
   };
+}
+
+/** Partial unique index on `(workspace_id, sku)` for non-null SKUs. */
+export const PRODUCT_SKU_UNIQUE_CONSTRAINT = "mena_products_workspace_sku_key";
+
+export const PRODUCT_SKU_CONFLICT_MESSAGE =
+  "رقم المنتج مستخدم بالفعل في مساحة العمل.";
+
+/**
+ * True when a write failed on the workspace SKU unique index.
+ *
+ * The routes check the SKU before writing, but that read happens outside the
+ * write's transaction, so two concurrent saves (or a path that skipped the
+ * check) still reach the index. Drizzle wraps the driver error, so both the
+ * error and its `cause` are inspected.
+ */
+export function isProductSkuConflict(error: unknown): boolean {
+  const candidates: unknown[] = [error];
+  if (error && typeof error === "object" && "cause" in error) {
+    candidates.push((error as { cause?: unknown }).cause);
+  }
+  return candidates.some((candidate) => {
+    if (!candidate || typeof candidate !== "object") return false;
+    const record = candidate as { code?: unknown; constraint?: unknown };
+    return (
+      record.code === "23505" &&
+      record.constraint === PRODUCT_SKU_UNIQUE_CONSTRAINT
+    );
+  });
 }
 
 /** Fields quoted to customers by auto-replies/orders and published to Meta. */

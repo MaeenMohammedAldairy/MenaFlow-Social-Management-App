@@ -26,6 +26,7 @@ import {
   productDraftStorageKey,
   reconcileDraftPreviews,
   resolveProductSaveAction,
+  withoutUntouchedStock,
   type MediaPreviewItem,
   type ProductEditField,
   type ProductEditorSeed,
@@ -155,16 +156,21 @@ function normalizedDraftForSave(
   value: ProductDraft,
   baseline: BaselineMeta | null,
 ): ProductDraft {
-  return {
-    ...value,
-    price: value.price?.trim() ? normalizeMoneyForSave(value.price) : null,
-    costPrice: value.costPrice?.trim()
-      ? normalizeMoneyForSave(value.costPrice)
-      : null,
-    inventoryReason: hasStockQuantityChange(value, baseline)
-      ? (value.inventoryReason ?? "")
-      : "",
-  };
+  // An untouched quantity is omitted so the server keeps its current count
+  // (orders may have moved it since this editor loaded).
+  return withoutUntouchedStock(
+    {
+      ...value,
+      price: value.price?.trim() ? normalizeMoneyForSave(value.price) : null,
+      costPrice: value.costPrice?.trim()
+        ? normalizeMoneyForSave(value.costPrice)
+        : null,
+      inventoryReason: hasStockQuantityChange(value, baseline)
+        ? (value.inventoryReason ?? "")
+        : "",
+    },
+    baseline?.value ?? null,
+  );
 }
 
 export function useProductEditorWorkflow({
