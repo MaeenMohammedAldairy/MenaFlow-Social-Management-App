@@ -127,6 +127,7 @@ export const menaMetaAutoReplySettings = pgTable(
       .notNull()
       .default("friendly_professional"),
     instructions: text("instructions").notNull().default(""),
+    autoReplyTestedHash: text("auto_reply_tested_hash"),
     updatedAt: timestamp("updated_at", { withTimezone: true })
       .notNull()
       .defaultNow(),

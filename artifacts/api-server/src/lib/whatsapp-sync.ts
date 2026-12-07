@@ -1757,6 +1757,18 @@ async function processWhatsAppAutoReplyAsync(input: {
   // `sending` (so a crash from here on is read as "may have landed"), send,
   // record the outbound message in the conversation, settle the event as sent.
   const deliverReply = async (text: string): Promise<void> => {
+    const bodyText = text.trim();
+    // Never call the provider with an empty message — the generated reply
+    // should already be non-empty by this point, but a redaction/finalize
+    // accident must degrade to a stopped event, never to a blank send.
+    if (!bodyText) {
+      await stopWhatsAppAutoReplyEvent({
+        claimId: input.claimId,
+        workspaceId: input.connection.workspaceId,
+        errorCode: "EMPTY_REPLY_TEXT",
+      });
+      return;
+    }
     // Final gate immediately before the provider call. The webhook persists a
     // STOP without taking this lock, so a consent change that lands while the
     // reply was being generated is still seen here and cancels the send.
@@ -1771,6 +1783,39 @@ async function processWhatsAppAutoReplyAsync(input: {
         claimId: input.claimId,
         workspaceId: input.connection.workspaceId,
         errorCode: "CUSTOMER_OPTED_OUT",
+      });
+      return;
+    }
+    // Re-check the superseded/ceiling guards right before the send as well —
+    // the model may have thought for seconds and a newer message may have
+    // arrived since the pre-generation check.
+    if (
+      await chatHasNewerWaitingWhatsAppAutoReply({
+        workspaceId: input.connection.workspaceId,
+        instanceName: input.instanceName,
+        remoteJidHash: input.remoteJidHash,
+        claimId: input.claimId,
+        messageTimestamp: input.messageTimestamp,
+      })
+    ) {
+      await stopWhatsAppAutoReplyEvent({
+        claimId: input.claimId,
+        workspaceId: input.connection.workspaceId,
+        errorCode: autoReplySupersededCode,
+      });
+      return;
+    }
+    if (
+      (await countRecentWhatsAppAutoReplies({
+        workspaceId: input.connection.workspaceId,
+        instanceName: input.instanceName,
+        remoteJidHash: input.remoteJidHash,
+      })) >= whatsAppAutoReplyHourlyLimit()
+    ) {
+      await stopWhatsAppAutoReplyEvent({
+        claimId: input.claimId,
+        workspaceId: input.connection.workspaceId,
+        errorCode: autoReplyLoopGuardCode,
       });
       return;
     }
@@ -1790,7 +1835,7 @@ async function processWhatsAppAutoReplyAsync(input: {
     const replyMessageId = await sendWhatsAppAutoReply(
       input.instanceName,
       input.remoteJid,
-      text,
+      bodyText,
     );
     const sentAt = new Date();
     await db
@@ -1801,7 +1846,7 @@ async function processWhatsAppAutoReplyAsync(input: {
           workspaceId: input.connection.workspaceId,
           instanceName: input.instanceName,
           remoteJid: input.remoteJid,
-          text,
+          text: bodyText,
           status: "sent",
           messageTimestamp: sentAt,
           providerMessageId: replyMessageId,

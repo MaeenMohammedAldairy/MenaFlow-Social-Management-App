@@ -191,26 +191,98 @@ export function whatsappDirectSenderNameFromPayload(
   return null;
 }
 
+// WhatsApp customers write digits in Latin, Arabic-Indic (٠..٩) and Extended
+// Arabic-Indic (۰..۹) forms. Every phone/number pattern below has to accept
+// all three, otherwise a number like ٠٥٥٠٠٠٠٠٠٠ leaks into the prompt while a
+// latin twin is redacted.
+const AR_INDIC_DIGITS = "٠-٩";
+const EXT_AR_INDIC_DIGITS = "۰-۹";
+const ALL_DIGITS = `0-9${AR_INDIC_DIGITS}${EXT_AR_INDIC_DIGITS}`;
+
+/** Converts any Unicode decimal digits in `value` to ASCII digits. */
+export function normalizeAutoReplyDigits(value: string): string {
+  return value.replace(/[٠-٩]/g, (digit) =>
+    String("٠١٢٣٤٥٦٧٨٩".indexOf(digit)),
+  ).replace(/[۰-۹]/g, (digit) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(digit)));
+}
+
+function countDigits(value: string): number {
+  const ascii = normalizeAutoReplyDigits(value);
+  let count = 0;
+  for (const char of ascii) if (char >= "0" && char <= "9") count += 1;
+  return count;
+}
+
+const CURRENCY_CONTEXT =
+  /(?:ريال|ر\s*\.\s*س|ر\s*\.\s*ي|سعودي|يمني|جنيه|درهم|دينار|دولار|sar|yer|aed|egp|usd|﷼|\$)/iu;
+
+function isPriceWithCurrency(context: string): boolean {
+  return CURRENCY_CONTEXT.test(context);
+}
+
+const PHONE_CANDIDATE = new RegExp(
+  `[+]?[${ALL_DIGITS}][${ALL_DIGITS}\\s().-]{5,25}[${ALL_DIGITS}]`,
+  "gu",
+);
+const EMAIL_PATTERN = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/gu;
+const URL_PATTERN = /(?:https?:\/\/|www\.)[^\s<>()"']+/giu;
+const WHATSAPP_JID_PATTERN = new RegExp(
+  `[${ALL_DIGITS}]{5,20}(?:-[${ALL_DIGITS}]+)?@(?:s\\.whatsapp\\.net|g\\.us|lid|c\\.us|newsletter)`,
+  "giu",
+);
+
+/**
+ * Scrubs private customer data from free text before it is handed to an AI
+ * provider. Applied by both automatic-reply queues (Meta and WhatsApp) and by
+ * any code that serializes a customer message into a prompt.
+ *
+ * Deliberately conservative on *labels* (name, phone, delivery address): a
+ * labelled field is redacted wholesale, whatever it contains. Unlabelled
+ * content is redacted only when it unambiguously looks private — an email, a
+ * URL, a WhatsApp JID or a phone-shaped run of 7–15 digits.
+ */
 export function redactWhatsAppPrivateData(value: string): string {
   const labeled = value
     .replace(
-      /(?:اسم\s*(?:العميل|المستلم)|الاسم|customer\s*name|name)\s*[:：=-]\s*[^\n,]+/giu,
+      /(?:اسم\s*(?:العميل|المستلم|المستخدم)?|الاسم|customer\s*name|name)\s*[:：=-]\s*[^\n,]+/giu,
       "الاسم: [محذوف]",
     )
     .replace(
-      /(?:رقم\s*(?:الهاتف|الجوال|التواصل)|الهاتف|الجوال|phone)\s*[:：=-]?\s*[+]?\d[\d\s().-]{5,23}\d/giu,
+      new RegExp(
+        `(?:رقم\\s*(?:الهاتف|الجوال|التواصل|الهاتف الجوال)|الهاتف|الجوال|رقم\\s*التواصل|phone(?:\\s*number)?)\\s*[:：=-]?\\s*[+]?[${ALL_DIGITS}][${ALL_DIGITS}\\s().-]{5,23}[${ALL_DIGITS}]`,
+        "giu",
+      ),
       "رقم الهاتف: [محذوف]",
     )
     .replace(
       /(?:عنوان\s*التوصيل(?:\s*بالتفصيل)?|العنوان|مكان\s*التوصيل|delivery\s*address|address)\s*[:：=-]\s*[^\n]+/giu,
       "عنوان التوصيل: [محذوف]",
     );
-  return labeled.replace(/[+]?\d[\d\s().-]{5,23}\d/gu, (candidate) => {
-    const digits = candidate.replace(/\D/gu, "");
-    return digits.length >= 7 && digits.length <= 15
-      ? "[رقم محذوف]"
-      : candidate;
-  });
+  return labeled
+    .replace(EMAIL_PATTERN, "[بريد محذوف]")
+    .replace(URL_PATTERN, "[رابط محذوف]")
+    .replace(WHATSAPP_JID_PATTERN, "[رقم محذوف]")
+    .replace(PHONE_CANDIDATE, (candidate, offset, whole) => {
+      // A price written next to a currency word is catalog information the
+      // reply needs — redacting it would teach the model the wrong price.
+      const context = whole.slice(
+        Math.max(0, offset - 24),
+        offset + candidate.length + 24,
+      );
+      if (isPriceWithCurrency(context)) return candidate;
+      const digits = countDigits(candidate);
+      return digits >= 7 && digits <= 15 ? "[رقم محذوف]" : candidate;
+    });
+}
+
+/** Channel-neutral alias used by the Meta automatic-reply path. */
+export const redactPrivateOrderData = redactWhatsAppPrivateData;
+
+/** Redacts every turn of a conversation before it enters an AI prompt. */
+export function redactPrivateDataTurns<
+  T extends { role: "customer" | "business"; text: string },
+>(turns: readonly T[]): T[] {
+  return turns.map((turn) => ({ ...turn, text: redactPrivateOrderData(turn.text) }));
 }
 
 export function whatsappDirectMessageExpiry(
