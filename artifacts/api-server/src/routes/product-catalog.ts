@@ -338,7 +338,9 @@ router.get(productIdPath, requireWorkspace, async (req, res) => {
   );
 
   res.json(
-    GetCatalogProductResponse.parse({
+    // Validate the wire representation: Drizzle returns Date objects, while
+    // the API schema describes their serialized ISO strings.
+    GetCatalogProductResponse.parse(JSON.parse(JSON.stringify({
       product: {
         ...(await catalogProductResponse(
           product,
@@ -348,7 +350,7 @@ router.get(productIdPath, requireWorkspace, async (req, res) => {
         )),
         publicationHistory
       }
-    })
+    })))
   );
 });
 
