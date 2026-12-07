@@ -71,9 +71,16 @@ export function readMigrationFiles() {
  * Minimal Supabase-side objects referenced by migrations so the migration chain
  * applies verbatim on vanilla PostgreSQL: the `anon`/`authenticated` roles used
  * by lockdown REVOKEs and the `storage.buckets` row for `whatsapp-media`.
+ *
+ * `pgcrypto` is preinstalled on Supabase (Supabase projects get it in the
+ * `extensions` schema and a search_path that finds it), and one migration
+ * relies on its `digest()` for a one-time data backfill. A vanilla scratch
+ * database has no such ambient extension, so install it here rather than edit
+ * an already-applied migration.
  */
 export async function ensureVanillaPgShims(client) {
   await client.query(`
+    CREATE EXTENSION IF NOT EXISTS pgcrypto;
     DO $$
     BEGIN
       IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'anon') THEN
@@ -105,7 +112,12 @@ export async function applyMigrationsToSchema(client, schemaName) {
   );
   const originalSearchPath = (await client.query("SHOW search_path")).rows[0].search_path;
   try {
-    await client.query(`SET search_path TO "${schemaName}"`);
+    // Migrations call extension helpers (e.g. digest() from the pgcrypto
+    // shim installed into public) unqualified, and Supabase resolves those
+    // through the ambient search_path — so keep public visible here too.
+    // Unqualified DDL still lands in the isolated schema: it stays the first
+    // entry in the path.
+    await client.query(`SET search_path TO "${schemaName}", public`);
     for (const { name, sql } of readMigrationFiles()) {
       const scoped = sql
         .replaceAll("storage.buckets", `"${schemaName}".storage_buckets`)
