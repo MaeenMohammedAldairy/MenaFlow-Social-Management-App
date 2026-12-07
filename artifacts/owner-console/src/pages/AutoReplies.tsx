@@ -23,6 +23,15 @@ const statusBarColors: Record<string, string> = {
   [formatStatus("skipped")]: "bg-sky-400/60",
 };
 
+const errorCodeLabels: Record<string, string> = {
+  AUTO_REPLY_FACTS_UNVERIFIED: "أرقام غير مطابقة للكتالوج (مسحوب للمراجعة)",
+  AUTO_REPLY_LOOP_GUARD: "تجاوز حد الساعة للمراجعة",
+  SUPERSEDED_BY_NEWER_MESSAGE: "سبقته رسالة أحدث",
+};
+function errorCodeLabel(code: string): string {
+  return errorCodeLabels[code] ?? code;
+}
+
 type ChannelAutoReplyData = AutoRepliesResponse["whatsapp"];
 
 function ChannelSummaryCard({
@@ -38,7 +47,7 @@ function ChannelSummaryCard({
 }) {
   return (
     <Card title={title} hint={`النافذة: ${windowLabel}`}>
-      <dl className="mb-4 grid grid-cols-2 gap-3 text-sm">
+      <dl className="mb-4 grid grid-cols-3 gap-3 text-sm">
         <div className="rounded-xl border border-white/10 bg-white/[0.02] p-3">
           <dt className="text-xs text-slate-400">مستحق الآن</dt>
           <dd className="tabular mt-1 text-lg text-slate-100">
@@ -49,6 +58,15 @@ function ChannelSummaryCard({
           <dt className="text-xs text-slate-400">أقدم انتظار</dt>
           <dd className="mt-1 text-lg text-slate-100">
             {formatAge(channel.oldestPendingAt)}
+          </dd>
+        </div>
+        <div
+          className="rounded-xl border border-amber-400/20 bg-amber-400/[0.05] p-3"
+          title="ردود وُلّدت لكنها فشلت في فحص الحقائق — لم تُرسل، وتنتظر اعتماد التاجر من داخل الوارد."
+        >
+          <dt className="text-xs text-amber-200/80">بانتظار الاعتماد</dt>
+          <dd className="tabular mt-1 text-lg text-amber-100">
+            {formatNumber(channel.withheld)}
           </dd>
         </div>
       </dl>
@@ -73,7 +91,9 @@ function ChannelSummaryCard({
               key={row.errorCode}
               className="flex items-center justify-between gap-3 rounded-lg border border-white/5 bg-white/[0.02] px-3 py-2"
             >
-              <span className="text-xs text-slate-300">{row.errorCode}</span>
+              <span className="text-xs text-slate-300">
+                {errorCodeLabel(row.errorCode)}
+              </span>
               <span className="tabular text-xs text-slate-400">
                 {formatNumber(row.total)}
               </span>

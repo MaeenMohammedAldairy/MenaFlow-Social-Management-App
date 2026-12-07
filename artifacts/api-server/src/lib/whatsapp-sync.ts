@@ -129,7 +129,7 @@ import {
   shouldSyncWhatsAppMessage,
 } from "../lib/whatsapp-sync-options";
 import {
-  generateWhatsAppAutoReply,
+  generateWhatsAppAutoReplyDecision,
   sendWhatsAppAutoReply,
 } from "../lib/whatsapp-auto-reply";
 import {
@@ -2073,7 +2073,7 @@ async function processWhatsAppAutoReplyAsync(input: {
           );
         }
 
-        const reply = await generateWhatsAppAutoReply(
+        const generation = await generateWhatsAppAutoReplyDecision(
           input.connection.workspaceId,
           redactWhatsAppPrivateData(input.customerMessage),
           {
@@ -2100,6 +2100,45 @@ async function processWhatsAppAutoReplyAsync(input: {
             isNewArrivalsQuery,
           },
         );
+        const reply = generation.text;
+        if (generation.decision === "withheld") {
+          // Never send an unverified auto reply: record the event as failed
+          // with the code, and park the best rejected suggestion as a
+          // failed outbound row the merchant can review and resend by hand.
+          await stopWhatsAppAutoReplyEvent({
+            claimId: input.claimId,
+            workspaceId: input.connection.workspaceId,
+            errorCode: "AUTO_REPLY_FACTS_UNVERIFIED",
+          });
+          try {
+            await db.insert(menaWhatsAppDirectMessages)
+              .values(
+                outboundWhatsAppDirectMessageValues({
+                  ownerId: input.connection.ownerId,
+                  workspaceId: input.connection.workspaceId,
+                  instanceName: input.instanceName,
+                  remoteJid: input.remoteJid,
+                  text: reply,
+                  status: "failed",
+                  messageTimestamp: new Date(),
+                  errorCode: "AUTO_REPLY_FACTS_UNVERIFIED",
+                }),
+              )
+              .onConflictDoNothing();
+          } catch (draftError) {
+            logger.warn(
+              {
+                workspaceId: input.connection.workspaceId,
+                errorCode:
+                  draftError instanceof Error
+                    ? draftError.message
+                    : "DRAFT_RECORD_FAILED",
+              },
+              "Failed to record the withheld auto-reply suggestion",
+            );
+          }
+          return;
+        }
 
         await deliverReply(reply);
       },

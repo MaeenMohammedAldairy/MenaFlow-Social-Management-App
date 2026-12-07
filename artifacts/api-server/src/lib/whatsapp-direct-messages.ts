@@ -314,10 +314,12 @@ export function outboundWhatsAppDirectMessageValues(input: {
   instanceName: string;
   remoteJid: string;
   text: string;
-  status: "sending" | "sent";
+  status: "sending" | "sent" | "failed";
   messageTimestamp: Date;
   providerMessageId?: string | null;
   clientRequestId?: string | null;
+  /** Machine code for failed rows (e.g. the withheld auto-reply marker). */
+  errorCode?: string | null;
 }) {
   const conversationKey = whatsappDirectConversationKeys(
     input.workspaceId,
@@ -339,6 +341,7 @@ export function outboundWhatsAppDirectMessageValues(input: {
       : { clientRequestId: input.clientRequestId }),
     direction: "outbound" as const,
     status: input.status,
+    ...(input.errorCode === undefined ? {} : { errorCode: input.errorCode }),
     encryptedTextBody: encryptWhatsAppDirectMessageValue(
       normalizeWhatsAppDirectMessageText(input.text),
     ),

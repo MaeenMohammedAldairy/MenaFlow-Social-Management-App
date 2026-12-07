@@ -73,7 +73,7 @@ export type AutoReplyFactCheckInput = {
 };
 
 export type AutoReplyFactCheckResult =
-  | { ok: true }
+  | { ok: true; violations: [] }
   | {
       ok: false;
       /** Stable machine code for logs and dashboards. */
@@ -82,6 +82,11 @@ export type AutoReplyFactCheckResult =
         | "PRICE_NOT_IN_CATALOG"
         | "QUANTITY_MISMATCH"
         | "AVAILABILITY_CONTRADICTION";
+      /**
+       * Human-readable Arabic descriptions of what failed — written to be
+       * fed straight back into the model as correction instructions.
+       */
+      violations: string[];
     };
 
 const PRICE_LIKE_MIN = 100;
@@ -206,12 +211,34 @@ function isPriceCandidate(
   return false;
 }
 
+/** Short Arabic hint of what the catalog *does* allow, for correction turns. */
+function describeAllowedFacts(input: AutoReplyFactCheckInput): string {
+  const bits: string[] = [];
+  const product = input.matchingProduct;
+  if (product?.price != null) bits.push(`السعر المعتمد: ${product.price}`);
+  if (typeof product?.availableQuantity === "number") {
+    bits.push(`الكمية: ${product.availableQuantity}`);
+  }
+  const summary = [
+    ...(input.catalogSummary ?? []),
+    ...(input.matchingProductCandidates ?? []),
+  ];
+  const prices = summary
+    .map((item) => priceToNumber(item.price))
+    .filter((value): value is number => value !== null)
+    .slice(0, 5)
+    .map((value) => String(Math.round(value * 100) / 100));
+  if (prices.length > 0) bits.push(`أسعار الكتالوج: ${prices.join("، ")}`);
+  if (bits.length === 0) return "";
+  return ` — ${bits.join("، ")}`;
+}
+
 export function verifyAutoReplyFacts(
   input: AutoReplyFactCheckInput,
 ): AutoReplyFactCheckResult {
   const reply = input.reply ?? "";
   const ascii = normalizeAutoReplyDigits(reply);
-  if (!ascii.trim()) return { ok: true };
+  if (!ascii.trim()) return { ok: true, violations: [] };
 
   const allowed = collectAllowedNumbers(input);
   const matches: RegExpExecArray[] = [];
@@ -237,7 +264,13 @@ export function verifyAutoReplyFacts(
       typeof input.matchingProduct?.availableQuantity === "number"
     ) {
       if (!nearlyEqual(value, input.matchingProduct.availableQuantity)) {
-        return { ok: false, code: "QUANTITY_MISMATCH" };
+        return {
+          ok: false,
+          code: "QUANTITY_MISMATCH",
+          violations: [
+            `ذكرت الكمية ${value} بينما الكمية المتوفرة فعليًا ${input.matchingProduct.availableQuantity}.`,
+          ],
+        };
       }
       continue;
     }
@@ -251,9 +284,23 @@ export function verifyAutoReplyFacts(
     if (allowed.has(Math.round(value * 100) / 100)) continue;
     if (allowed.size === 0 && !input.matchingProduct) {
       // No catalog at all: every currency-adjacent amount is ungrounded.
-      return { ok: false, code: "UNGROUNDED_PRICE" };
+      return {
+        ok: false,
+        code: "UNGROUNDED_PRICE",
+        violations: [
+          `ذكرت المبلغ ${value} ولا توجد أي أسعار معتمدة في البيانات المرفقة. يجب ألا تذكر أي سعر — قل إنك ستتأكد أو اسأل عن المنتج بالضبط.`,
+        ],
+      };
     }
-    return { ok: false, code: "PRICE_NOT_IN_CATALOG" };
+    return {
+      ok: false,
+      code: "PRICE_NOT_IN_CATALOG",
+      violations: [
+        `ذكرت السعر ${value} وهو غير موجود في الكتالوج المعتمد${
+          describeAllowedFacts(input)
+        }. لا يجوز ذكر سعر آخر غير هذه المعتمدة.`,
+      ],
+    };
   }
 
   const product = input.matchingProduct;
@@ -271,13 +318,25 @@ export function verifyAutoReplyFacts(
       product.availability === "in_stock" ||
       (trackedQuantity !== null && trackedQuantity > 0);
     if (claimsAvailable && outOfStock) {
-      return { ok: false, code: "AVAILABILITY_CONTRADICTION" };
+      return {
+        ok: false,
+        code: "AVAILABILITY_CONTRADICTION",
+        violations: [
+          "ذكرت أن المنتج متوفر بينما الكتالوج المعتمد يقول إنه غير متوفر حاليًا.",
+        ],
+      };
     }
     if (claimsUnavailable && inStock) {
-      return { ok: false, code: "AVAILABILITY_CONTRADICTION" };
+      return {
+        ok: false,
+        code: "AVAILABILITY_CONTRADICTION",
+        violations: [
+          "ذكرت أن المنتج غير متوفر بينما الكتالوج المعتمد يقول إنه متوفر.",
+        ],
+      };
     }
   }
-  return { ok: true };
+  return { ok: true, violations: [] };
 }
 
 /**

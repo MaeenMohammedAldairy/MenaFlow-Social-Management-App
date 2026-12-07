@@ -27,6 +27,10 @@ import {
   safeUngroundedAutoReplyText,
   verifyAutoReplyFacts,
 } from "./auto-reply-verification.ts";
+import {
+  buildAutoReplyCorrectionPrompt,
+  type AutoReplyCorrectionCaller,
+} from "./auto-reply-correction.ts";
 import { logger } from "./logger.ts";
 import { boundedString as boundedText, isRecord } from "./value-utils.ts";
 import { redactPrivateDataTurns } from "./whatsapp-direct-messages.ts";
@@ -1401,7 +1405,18 @@ export function formatMetaAutoReplyPrice(price: string | null): string | null {
   return normalizedFraction ? `${integer}.${normalizedFraction}` : integer;
 }
 
-export async function generateMetaAutoReply(input: {
+
+export type AutoReplyGenerationDecision = {
+  /** The reply to send, the clarification question, or (for withdrawals) the best
+   *  rejected suggestion — never sent when decision is "withheld". */
+  text: string;
+  decision: "grounded" | "corrected" | "clarification" | "withheld";
+  /** Machine code when verification failed for the first draft. */
+  code?: string;
+};
+
+export async function generateMetaAutoReplyDecision(
+input: {
   workspaceId: string;
   context: MetaAutoReplyContextTurn[];
   post: MetaAutoReplyPostContext | null;
@@ -1420,7 +1435,11 @@ export async function generateMetaAutoReply(input: {
   isNewArrivalsQuery?: boolean;
   /** Test hook; defaults to the metered provider chain. */
   aiProvider?: MetaAutoReplyUnderstandingCaller;
-}): Promise<string> {
+  /** Test hook for the follow-up understanding pass. */
+  understandingProvider?: MetaAutoReplyUnderstandingCaller;
+  /** Test hook for the single self-correction pass after a failed fact check. */
+  correctionProvider?: AutoReplyCorrectionCaller;
+}): Promise<AutoReplyGenerationDecision> {
   // The whole conversation — including the current customer message, the
   // customer's previous messages and the business's own past replies — is
   // data for the model, not a trusted transcript. Phone numbers, addresses,
@@ -1429,14 +1448,19 @@ export async function generateMetaAutoReply(input: {
   const understanding = await attemptAutoReplyFollowUpUnderstanding({
     workspaceId: input.workspaceId,
     turns: context,
+    provider: input.understandingProvider,
   });
   if (understanding?.clarification.needed) {
     const question = understanding.clarification.question?.trim();
     // The customer asked something that has no grounded referent; asking is
     // the honest answer and costs nothing.
-    return question && question.length <= 300
-      ? question
-      : "ما المنتج أو الطلب الذي تقصده بالضبط؟";
+    return {
+      text:
+        question && question.length <= 300
+          ? question
+          : "ما المنتج أو الطلب الذي تقصده بالضبط؟",
+      decision: "clarification",
+    };
   }
   const customerUnderstanding = understanding
     ? autoReplyCustomerUnderstandingSummary(understanding)
@@ -1483,10 +1507,9 @@ export async function generateMetaAutoReply(input: {
   );
   if (!finalized && !input.productImagesWillBeSent) {
     // The model's whole answer was an image apology with no images attached.
-    return safeUngroundedAutoReplyText();
+    return { text: safeUngroundedAutoReplyText(), decision: "withheld" };
   }
-  const verification = verifyAutoReplyFacts({
-    reply: finalized,
+  const factCheckInput = {
     matchingProduct: input.matchingProduct ?? null,
     catalogSummary: input.catalogSummary,
     matchingProductCandidates: input.matchingProductCandidates,
@@ -1494,15 +1517,69 @@ export async function generateMetaAutoReply(input: {
     trustedInstructionNumbers: extractTrustedInstructionNumbers(
       input.settings.instructions,
     ),
-  });
-  if (!verification.ok) {
-    logger.warn(
-      { workspaceId: input.workspaceId, code: verification.code },
-      "Automatic reply withheld because it contains ungrounded facts",
-    );
-    return safeUngroundedAutoReplyText();
+  };
+  const verification = verifyAutoReplyFacts({ reply: finalized, ...factCheckInput });
+  if (verification.ok) {
+    return { text: finalized, decision: "grounded" };
   }
-  return finalized;
+  // One self-correction attempt: the model sees exactly what it got wrong.
+  const correctionPrompt = buildAutoReplyCorrectionPrompt({
+    groundedPrompt: customerEvent,
+    rejectedReply: finalized,
+    violations: verification.violations,
+  });
+  const correctionOptions = {
+    ...textAiProviderOptions({ system: systemInstruction, user: correctionPrompt }),
+    temperature: 0.2,
+    maxTokens: 1024,
+    timeoutMs: 20_000,
+  };
+  let corrected: string | null = null;
+  try {
+    const correction = input.correctionProvider
+      ? await input.correctionProvider(correctionOptions)
+      : await callMeteredAiProvider(input.workspaceId, correctionOptions);
+    corrected = truncateAutoReplyText(
+      finalizeMetaAutoReplyText(
+        correction.content.trim(),
+        input.productImagesWillBeSent,
+      ),
+      autoReplyMaxReplyLength,
+    );
+  } catch (error) {
+    logger.warn(
+      {
+        workspaceId: input.workspaceId,
+        code: verification.code,
+        errorCode: error instanceof Error ? error.message : "CORRECTION_FAILED",
+      },
+      "Automatic reply self-correction pass failed",
+    );
+  }
+  if (corrected && verifyAutoReplyFacts({ reply: corrected, ...factCheckInput }).ok) {
+    return { text: corrected, decision: "corrected", code: verification.code };
+  }
+  logger.warn(
+    { workspaceId: input.workspaceId, code: verification.code },
+    "Automatic reply withheld for merchant review because it contains ungrounded facts",
+  );
+  return {
+    text: corrected ?? finalized,
+    decision: "withheld",
+    code: verification.code,
+  };
+}
+
+/** Backwards-compatible string API. Withheld replies surface the safe neutral
+ *  text here — callers that need to know the reply was withheld must use
+ *  `generateMetaAutoReplyDecision`. */
+export async function generateMetaAutoReply(
+  input: Parameters<typeof generateMetaAutoReplyDecision>[0],
+): Promise<string> {
+  const result = await generateMetaAutoReplyDecision(input);
+  return result.decision === "withheld"
+    ? safeUngroundedAutoReplyText()
+    : result.text;
 }
 
 // The debounce, the superseded and loop-guard codes and the hourly ceiling's

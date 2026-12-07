@@ -12,6 +12,10 @@ import {
   safeUngroundedAutoReplyText,
   verifyAutoReplyFacts,
 } from "./auto-reply-verification.ts";
+import {
+  buildAutoReplyCorrectionPrompt,
+  type AutoReplyCorrectionCaller,
+} from "./auto-reply-correction.ts";
 import { logger } from "./logger.ts";
 import {
   buildWhatsAppAutoReplySystemInstruction,
@@ -59,16 +63,31 @@ export function finalizeWhatsAppAutoReplyText(reply: string): string {
   return truncateAutoReplyText(cleaned, autoReplyMaxReplyLength);
 }
 
-export async function generateWhatsAppAutoReply(
+export type WhatsAppAutoReplyDecision = {
+  /** The reply to send / clarification question / best rejected suggestion.
+   *  When decision is "withheld", `text` is never sent. */
+  text: string;
+  decision: "grounded" | "corrected" | "clarification" | "withheld";
+  /** Machine code when the fact check on the first draft failed. */
+  code?: string;
+};
+
+export async function generateWhatsAppAutoReplyDecision(
   workspaceId: string,
   customerMessage: string,
   settings: WhatsAppAutoReplySettings,
   contextTurns: WhatsAppAutoReplyContextTurn[] = [],
   matchingProduct: WhatsAppAutoReplyProductContext | null = null,
   catalogContext?: AutoReplyCatalogPromptContext,
-  /** Test hook; defaults to the metered provider chain. */
-  options?: { aiProvider?: (options: import("./ai-provider.ts").AiProviderOptions) => Promise<import("./ai-provider.ts").AiProviderResult> },
-): Promise<string> {
+  /** Test hooks; aiProvider defaults to the metered provider chain. */
+  options?: {
+    aiProvider?: (options: import("./ai-provider.ts").AiProviderOptions) => Promise<import("./ai-provider.ts").AiProviderResult>;
+    /** Test hook for the follow-up understanding pass. */
+    understandingProvider?: (options: import("./ai-provider.ts").AiProviderOptions) => Promise<import("./ai-provider.ts").AiProviderResult>;
+    /** Test hook for the single self-correction pass. */
+    correctionProvider?: AutoReplyCorrectionCaller;
+  },
+): Promise<WhatsAppAutoReplyDecision> {
   const isFirstCustomerMessage =
     contextTurns.length === 0 ||
     !contextTurns.some((turn) => turn.role === "business");
@@ -79,12 +98,17 @@ export async function generateWhatsAppAutoReply(
   const understanding = await attemptAutoReplyFollowUpUnderstanding({
     workspaceId,
     turns: redactedTurns,
+    provider: options?.understandingProvider,
   });
   if (understanding?.clarification.needed) {
     const question = understanding.clarification.question?.trim();
-    return question && question.length <= 300
-      ? question
-      : "ما المنتج أو الطلب الذي تقصده بالضبط؟";
+    return {
+      text:
+        question && question.length <= 300
+          ? question
+          : "ما المنتج أو الطلب الذي تقصده بالضبط؟",
+      decision: "clarification",
+    };
   }
   const customerUnderstanding = understanding
     ? autoReplyCustomerUnderstandingSummary(understanding)
@@ -132,8 +156,7 @@ export async function generateWhatsAppAutoReply(
   if (!reply) {
     throw new Error("WHATSAPP_AUTO_REPLY_INVALID_RESPONSE");
   }
-  const verification = verifyAutoReplyFacts({
-    reply,
+  const factCheckInput = {
     matchingProduct,
     catalogSummary: catalogProducts,
     matchingProductCandidates,
@@ -141,15 +164,77 @@ export async function generateWhatsAppAutoReply(
     trustedInstructionNumbers: extractTrustedInstructionNumbers(
       settings.instructions,
     ),
-  });
-  if (!verification.ok) {
-    logger.warn(
-      { workspaceId, code: verification.code },
-      "WhatsApp automatic reply withheld because it contains ungrounded facts",
-    );
-    return safeUngroundedAutoReplyText();
+  };
+  const verification = verifyAutoReplyFacts({ reply, ...factCheckInput });
+  if (verification.ok) {
+    return { text: reply, decision: "grounded" };
   }
-  return reply;
+  // One self-correction attempt: the model sees exactly what it got wrong.
+  const correctionPrompt = buildAutoReplyCorrectionPrompt({
+    groundedPrompt: userText,
+    rejectedReply: reply,
+    violations: verification.violations,
+  });
+  const correctionOptions = {
+    ...textAiProviderOptions({ system: systemInstruction, user: correctionPrompt }),
+    temperature: 0.2,
+    maxTokens: 1024,
+    timeoutMs: 20_000,
+  };
+  let corrected: string | null = null;
+  try {
+    const correction = options?.correctionProvider
+      ? await options.correctionProvider(correctionOptions)
+      : await callMeteredAiProvider(workspaceId, correctionOptions);
+    corrected = finalizeWhatsAppAutoReplyText(correction.content);
+  } catch (error) {
+    logger.warn(
+      {
+        workspaceId,
+        code: verification.code,
+        errorCode: error instanceof Error ? error.message : "CORRECTION_FAILED",
+      },
+      "WhatsApp automatic reply self-correction pass failed",
+    );
+  }
+  if (corrected && verifyAutoReplyFacts({ reply: corrected, ...factCheckInput }).ok) {
+    return { text: corrected, decision: "corrected", code: verification.code };
+  }
+  logger.warn(
+    { workspaceId, code: verification.code },
+    "WhatsApp automatic reply withheld for merchant review because it contains ungrounded facts",
+  );
+  return {
+    text: corrected ?? reply,
+    decision: "withheld",
+    code: verification.code,
+  };
+}
+
+/** Backwards-compatible string API. Withheld replies surface the safe neutral
+ *  text here — callers that need to know the reply was withheld must use
+ *  `generateWhatsAppAutoReplyDecision`. */
+export async function generateWhatsAppAutoReply(
+  workspaceId: string,
+  customerMessage: string,
+  settings: WhatsAppAutoReplySettings,
+  contextTurns: WhatsAppAutoReplyContextTurn[] = [],
+  matchingProduct: WhatsAppAutoReplyProductContext | null = null,
+  catalogContext?: AutoReplyCatalogPromptContext,
+  options?: Parameters<typeof generateWhatsAppAutoReplyDecision>[6],
+): Promise<string> {
+  const result = await generateWhatsAppAutoReplyDecision(
+    workspaceId,
+    customerMessage,
+    settings,
+    contextTurns,
+    matchingProduct,
+    catalogContext,
+    options,
+  );
+  return result.decision === "withheld"
+    ? safeUngroundedAutoReplyText()
+    : result.text;
 }
 
 export async function sendWhatsAppAutoReply(

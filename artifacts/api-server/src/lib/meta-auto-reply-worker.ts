@@ -25,7 +25,7 @@ import {
   posts,
 } from "@workspace/db";
 import {
-  generateMetaAutoReply,
+  generateMetaAutoReplyDecision,
   metaPostSearchTerms,
   metaAutoReplyEnabled,
   metaBusinessInfoRequested,
@@ -1074,12 +1074,12 @@ async function processJob(job: typeof menaMetaAutoReplyJobs.$inferSelect) {
         : [];
     const replyImages =
       orderIntake.kind === "draft" ? orderProductImageUrls : productImageUrls;
-    const reply =
+    const generation =
       orderIntake.kind === "reply"
-        ? orderIntake.text
+        ? { text: orderIntake.text, decision: "grounded" as const }
         : orderIntake.kind === "draft"
-          ? formatMetaOrderDraftReply(orderIntake)
-          : await generateMetaAutoReply({
+          ? { text: formatMetaOrderDraftReply(orderIntake), decision: "grounded" as const }
+          : await generateMetaAutoReplyDecision({
               workspaceId: job.workspaceId,
               context,
               post,
@@ -1105,6 +1105,20 @@ async function processJob(job: typeof menaMetaAutoReplyJobs.$inferSelect) {
               totalVerifiedProducts: catalogContext.totalVerifiedProducts,
               isNewArrivalsQuery: catalogContext.isNewArrivalsQuery,
             });
+    const reply = generation.text;
+    if (generation.decision === "withheld") {
+      // Do NOT send anything. The rejected suggestion is stored on the item
+      // for the merchant to review and send manually from the inbox —
+      // the auto reply never reaches the customer on its own.
+      await stashMetaAutoReplyDraft({
+        itemId: item.id,
+        workspaceId: job.workspaceId,
+        text: reply,
+        code: generation.code ?? null,
+      });
+      await markJob(job.id, job.workspaceId, "skipped", "AUTO_REPLY_FACTS_UNVERIFIED");
+      return;
+    }
     const [latestSettings] = await db
       .select()
       .from(menaMetaAutoReplySettings)
@@ -1345,4 +1359,49 @@ export async function processMetaAutoReplyQueue(limit = 5): Promise<void> {
 
 export function createMetaAutoReplyJobId(): string {
   return randomUUID();
+}
+
+
+/**
+ * The auto reply was generated but failed the deterministic fact check even
+ * after one self-correction pass. Persist the best rejected suggestion on the
+ * inbox item so the merchant sees it in the conversation and can send it
+ * (or something else) manually. Never sent automatically.
+ */
+async function stashMetaAutoReplyDraft(input: {
+  itemId: string;
+  workspaceId: string;
+  text: string;
+  code: string | null;
+}): Promise<void> {
+  try {
+    await db
+      .update(menaMetaInboxItems)
+      .set({
+        metadata: sql`coalesce(${menaMetaInboxItems.metadata}, '{}'::jsonb)
+          || ${JSON.stringify({
+            autoReplyDraft: {
+              text: input.text,
+              code: input.code,
+              at: new Date().toISOString(),
+            },
+          })}::jsonb`,
+      })
+      .where(
+        and(
+          eq(menaMetaInboxItems.id, input.itemId),
+          eq(menaMetaInboxItems.workspaceId, input.workspaceId),
+        ),
+      );
+  } catch (error) {
+    logger.warn(
+      {
+        workspaceId: input.workspaceId,
+        itemId: input.itemId,
+        errorCode:
+          error instanceof Error ? error.message : "DRAFT_STASH_FAILED",
+      },
+      "Failed to store the withheld auto-reply draft for merchant review",
+    );
+  }
 }

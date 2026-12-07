@@ -393,6 +393,26 @@ router.get("/auto-replies", async (req, res) => {
         .orderBy(desc(count()))
         .limit(10),
     ]);
+  const [whatsappWithheld, metaWithheld] = await Promise.all([
+    db
+      .select({ total: count() })
+      .from(menaWhatsAppAutoReplyEvents)
+      .where(
+        and(
+          gte(menaWhatsAppAutoReplyEvents.createdAt, window.since),
+          eq(menaWhatsAppAutoReplyEvents.errorCode, "AUTO_REPLY_FACTS_UNVERIFIED"),
+        ),
+      ),
+    db
+      .select({ total: count() })
+      .from(menaMetaAutoReplyJobs)
+      .where(
+        and(
+          gte(menaMetaAutoReplyJobs.createdAt, window.since),
+          eq(menaMetaAutoReplyJobs.errorCode, "AUTO_REPLY_FACTS_UNVERIFIED"),
+        ),
+      ),
+  ]);
 
   const [whatsappBacklog, metaBacklog, whatsappOldest, metaOldest] =
     await Promise.all([
@@ -476,6 +496,9 @@ router.get("/auto-replies", async (req, res) => {
                 ...metaAutoReplyPausedCodes.map((code) =>
                   like(menaMetaAutoReplyJobs.errorCode, `${code}%`),
                 ),
+                // Withheld replies awaiting merchant review: the owner should
+                // see their rate per tone/instructions tuple, not nothing.
+                eq(menaMetaAutoReplyJobs.errorCode, "AUTO_REPLY_FACTS_UNVERIFIED"),
               ),
             ),
           ),
@@ -497,6 +520,7 @@ router.get("/auto-replies", async (req, res) => {
         errorCode: row.errorCode ?? "—",
         total: intValue(row.total),
       })),
+      withheld: intValue(whatsappWithheld[0]?.total),
       backlog: intValue(whatsappBacklog[0]?.total),
       oldestPendingAt: whatsappOldest[0]?.oldest ?? null,
       recentFailures: whatsappRecent,
@@ -510,6 +534,7 @@ router.get("/auto-replies", async (req, res) => {
         errorCode: row.errorCode ?? "—",
         total: intValue(row.total),
       })),
+      withheld: intValue(metaWithheld[0]?.total),
       backlog: intValue(metaBacklog[0]?.total),
       oldestPendingAt: metaOldest[0]?.oldest ?? null,
       recentFailures: metaRecent,

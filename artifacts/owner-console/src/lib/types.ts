@@ -55,6 +55,7 @@ export type AutoRepliesResponse = {
   whatsapp: {
     byStatus: StatusCount[];
     topErrors: ErrorCount[];
+    withheld: number;
     backlog: number;
     oldestPendingAt: string | null;
     recentFailures: AutoReplyFailure[];
@@ -62,6 +63,7 @@ export type AutoRepliesResponse = {
   meta: {
     byStatus: StatusCount[];
     topErrors: ErrorCount[];
+    withheld: number;
     backlog: number;
     oldestPendingAt: string | null;
     recentFailures: AutoReplyFailure[];

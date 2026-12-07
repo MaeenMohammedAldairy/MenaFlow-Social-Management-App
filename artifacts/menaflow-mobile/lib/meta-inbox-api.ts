@@ -14,6 +14,7 @@
 import {
   listMetaInbox as generatedListMetaInbox,
   sendMetaInboxReply as generatedSendMetaInboxReply,
+  dismissMetaAutoReplyDraft as generatedDismissMetaAutoReplyDraft,
   retryMetaInboxAutoReply as generatedRetryMetaInboxAutoReply,
   confirmMetaInboxReplyNotSent as generatedConfirmMetaInboxReplyNotSent,
   getMetaAutoReplySettings as generatedGetMetaAutoReplySettings,
@@ -111,6 +112,12 @@ export async function sendMetaInboxReply(
   text: string,
 ): Promise<{ sent: boolean }> {
   return generatedSendMetaInboxReply(itemId, { text });
+}
+
+export async function dismissMetaAutoReplyDraft(
+  itemId: string,
+): Promise<{ dismissed: true }> {
+  return generatedDismissMetaAutoReplyDraft(itemId);
 }
 
 export async function retryMetaAutoReply(itemId: string): Promise<{
