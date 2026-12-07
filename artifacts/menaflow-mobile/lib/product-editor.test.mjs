@@ -338,6 +338,33 @@ test("media merge keeps invisible ids removable and refreshes signed URLs withou
   );
 });
 
+test("autosave restore keeps API previews when stored previews are absent or stale", () => {
+  const apiPreviews = [
+    { id: "a", url: "fresh-signed-a", mediaType: "image" },
+    { id: "b", url: "fresh-signed-b", mediaType: "video" },
+  ];
+  // A stored draft with no mediaPreviews (`parsed.mediaPreviews ?? []`) still
+  // gets every saved preview from the API.
+  assert.deepEqual(reconcileDraftPreviews(["a", "b"], [], apiPreviews), [
+    { id: "a", url: "fresh-signed-a", mediaType: "image" },
+    { id: "b", url: "fresh-signed-b", mediaType: "video" },
+  ]);
+  // Fresh API signed URLs win per id while an unsaved device pick survives in
+  // the draft's media order.
+  const stored = [
+    { id: "a", url: "expired-signed-a", mediaType: "image" },
+    { id: "local", url: "file:///device-pick.jpg", mediaType: "image" },
+  ];
+  assert.deepEqual(
+    reconcileDraftPreviews(["local", "a", "b"], stored, apiPreviews),
+    [
+      { id: "local", url: "file:///device-pick.jpg", mediaType: "image" },
+      { id: "a", url: "fresh-signed-a", mediaType: "image" },
+      { id: "b", url: "fresh-signed-b", mediaType: "video" },
+    ],
+  );
+});
+
 test("media reorder supports main, earlier and later without out-of-bounds moves", () => {
   const ids = ["a", "b", "c"];
   assert.deepEqual(moveDraftMedia(ids, "c", "main"), ["c", "a", "b"]);
