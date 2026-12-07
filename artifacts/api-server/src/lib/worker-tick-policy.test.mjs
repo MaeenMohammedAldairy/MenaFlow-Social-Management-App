@@ -106,6 +106,26 @@ test("Vercel's own cron secret is honoured when no dedicated one is set", () => 
   assert.equal(dedicated.code, "TICK_TOKEN_REJECTED");
 });
 
+test("a set but too-short dedicated secret does not fall back to CRON_SECRET", () => {
+  // Regression: the rule in worker-tick-policy.ts says a half-configured dedicated
+  // secret disables the route. Falling through to CRON_SECRET accepted a valid
+  // cron token in exactly that state.
+  const env = { MENA_WORKER_TICK_SECRET: "short", CRON_SECRET: ROTATED };
+  assert.deepEqual(workerTickSecrets(env), []);
+  const decision = decideWorkerTickAccess({
+    authorization: `Bearer ${ROTATED}`,
+    env,
+  });
+  assert.equal(decision.allowed, false);
+  assert.equal(decision.code, "TICK_DISABLED");
+
+  // A blank dedicated value counts as unset, so CRON_SECRET still applies.
+  assert.deepEqual(
+    workerTickSecrets({ MENA_WORKER_TICK_SECRET: "   ", CRON_SECRET: ROTATED }),
+    [ROTATED],
+  );
+});
+
 test("the bearer scheme is matched leniently, the token is not", () => {
   const env = { MENA_WORKER_TICK_SECRET: SECRET };
   for (const authorization of [

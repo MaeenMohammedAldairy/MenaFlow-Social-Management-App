@@ -9,6 +9,23 @@ export function isLocalAuthDisabled(): boolean {
   );
 }
 
+/**
+ * Values copied verbatim from the `.env.example` templates. A copied template
+ * passes a length check, so production startup refuses these explicitly rather
+ * than encrypting tokens or verifying webhooks with a publicly known secret.
+ */
+const PLACEHOLDER_SECRET_PREFIX =
+  /^(your[-_]|replace[-_]?with|change[-_]?me|example[-_]|placeholder)/i;
+const PLACEHOLDER_SECRET_FRAGMENT = /replace-with|your-secure/i;
+
+export function isPlaceholderSecret(value: string): boolean {
+  const trimmed = value.trim();
+  return (
+    PLACEHOLDER_SECRET_PREFIX.test(trimmed) ||
+    PLACEHOLDER_SECRET_FRAGMENT.test(trimmed)
+  );
+}
+
 export function assertProductionConfiguration(): void {
   if (process.env.NODE_ENV !== "production") return;
 
@@ -54,12 +71,26 @@ export function assertProductionConfiguration(): void {
     );
   }
 
+  if (isPlaceholderSecret(process.env.ENCRYPTION_KEY)) {
+    throw new Error(
+      "ENCRYPTION_KEY is still the placeholder value from .env.example; generate a random key before starting in production.",
+    );
+  }
+
   if (
     process.env.ENCRYPTION_KEY_PREVIOUS &&
     process.env.ENCRYPTION_KEY_PREVIOUS.length < 32
   ) {
     throw new Error(
       "ENCRYPTION_KEY_PREVIOUS must contain at least 32 characters when configured.",
+    );
+  }
+  if (
+    process.env.ENCRYPTION_KEY_PREVIOUS &&
+    isPlaceholderSecret(process.env.ENCRYPTION_KEY_PREVIOUS)
+  ) {
+    throw new Error(
+      "ENCRYPTION_KEY_PREVIOUS is still a placeholder value from .env.example; remove it or set a random key.",
     );
   }
 
@@ -103,6 +134,14 @@ export function assertProductionConfiguration(): void {
     if (!evolutionWebhookSecret) {
       throw new Error(
         "WHATSAPP_EVOLUTION_WEBHOOK_SECRET must be configured in production when Evolution is enabled; it must not fall back to WHATSAPP_EVOLUTION_API_KEY.",
+      );
+    }
+    if (
+      isPlaceholderSecret(evolutionApiKey) ||
+      isPlaceholderSecret(evolutionWebhookSecret)
+    ) {
+      throw new Error(
+        "WHATSAPP_EVOLUTION_API_KEY and WHATSAPP_EVOLUTION_WEBHOOK_SECRET must not be placeholder values from .env.example.",
       );
     }
     if (evolutionWebhookSecret === evolutionApiKey) {

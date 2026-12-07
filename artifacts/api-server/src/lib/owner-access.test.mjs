@@ -5,6 +5,7 @@ import {
   canManageMetaConnections,
   canWriteProducts,
   isLocalAuthDisabled,
+  isPlaceholderSecret,
   requestOwnerId,
 } from "./owner-access.ts";
 
@@ -336,5 +337,50 @@ test("production refuses to start without object storage, so uploads cannot fail
         () => assertProductionConfiguration(),
         /media storage: insecure/,
       ),
+  );
+});
+
+test("placeholder secrets copied from .env.example are recognised", () => {
+  for (const value of [
+    "your-secure-32-char-random-key-here-123456",
+    "replace-with-a-random-evolution-api-key",
+    "replace-with-a-random-secret",
+    "change-me-please-change-me-please-1234",
+    "example-key-do-not-use-in-production-000",
+  ]) {
+    assert.equal(isPlaceholderSecret(value), true, value);
+  }
+  for (const value of [
+    "a-production-encryption-key-with-at-least-32-chars",
+    "9f8c2b7e4d1a6f03c5e8b2d7a4f1c9e6",
+    "generated-key-7Hq2mZpL0vXwR4tY9cKd",
+  ]) {
+    assert.equal(isPlaceholderSecret(value), false, value);
+  }
+});
+
+test("production refuses an ENCRYPTION_KEY copied from the template, without echoing it", () => {
+  const placeholder = "your-secure-32-char-random-key-here-123456";
+  withEnvironment(
+    {
+      NODE_ENV: "production",
+      MENA_AUTH_DISABLED: undefined,
+      CLERK_SECRET_KEY: "secret",
+      CLERK_PUBLISHABLE_KEY: "publishable",
+      ENCRYPTION_KEY: placeholder,
+      SUPABASE_URL: "https://project.supabase.co",
+      SUPABASE_SERVICE_ROLE_KEY: "service-role-key",
+      SUPABASE_STORAGE_BUCKET: "whatsapp-media",
+      WHATSAPP_EVOLUTION_API_KEY: undefined,
+      WHATSAPP_EVOLUTION_WEBHOOK_SECRET: undefined,
+    },
+    () => {
+      assert.throws(
+        () => assertProductionConfiguration(),
+        (error) =>
+          /placeholder value from \.env\.example/.test(error.message) &&
+          !error.message.includes(placeholder),
+      );
+    },
   );
 });

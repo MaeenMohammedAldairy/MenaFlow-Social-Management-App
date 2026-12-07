@@ -1,6 +1,6 @@
 # Production deployment
 
-MenaFlow is deployed as separate services: an Express API, PostgreSQL, and an Expo application. No hosting provider or production deployment is configured by this repository, so these steps prepare and verify a deployment but do not deploy it.
+MenaFlow is deployed as separate services: an Express API, PostgreSQL, and an Expo application. No hosting provider or production deployment of the API is configured by this repository, so these steps prepare and verify a deployment but do not deploy it. The root `vercel.json` only configures SPA routing for the Expo web build (it does not host the API; its rewrites leave `/api/` and `/owner` to the API).
 
 ## API service
 
@@ -64,7 +64,7 @@ curl -fsS -X POST "$API_URL/api/internal/worker-tick" \
 
 Three ways to drive it, in order of how much they change the deployment:
 
-1. **Vercel Cron.** Declare the path in `vercel.json` (`"crons": [{ "path": "/api/internal/worker-tick", "schedule": "* * * * *" }]`) and set `CRON_SECRET`. The route accepts **both `GET` and `POST`** (`routes/worker-tick.ts`): Vercel Cron always sends `GET` with `Authorization: Bearer <CRON_SECRET>`, while external schedulers typically send `POST` (as in the `curl` example above). Both methods return `Cache-Control: no-store` and are fail-closed when neither secret is configured. Note the plan limit: Hobby allows one schedule per day, so a minute-level cadence needs Pro.
+1. **Vercel Cron — not available from this repository as shipped.** `vercel.json` serves the web app only: it declares no `crons` (asserted by `artifacts/menaflow-mobile/app/sso-callback.test.mjs`), and its SPA rewrite excludes `/api/` and `/owner`, so a cron pointed at `/api/internal/worker-tick` on a Vercel deployment that does not run the API would reach nothing. If the API is later deployed as a Vercel project, add the cron there and set `CRON_SECRET`; Vercel sends it as `Authorization: Bearer <CRON_SECRET>`. The route accepts **both `GET` and `POST`** (`routes/worker-tick.ts`) with the same bearer check; both return `Cache-Control: no-store` and are fail-closed when no secret is configured. Hobby allows one schedule per day, so a minute-level cadence needs Pro. For the API as shipped, use option 2 or an external scheduler sending `POST`.
 2. **A scheduled command** — GitHub Action, `systemd` timer, a container `command` — running `pnpm --filter @workspace/api-server run start:worker` with `MENA_WORKER_RUN_ONCE=true`. It takes one pass, logs `ran`/`failed`/`busy`/`deferred`, exits `1` if any worker failed, and exits. Set `MENA_WORKER_TICK_BUDGET_MS=0` to always take every queue. `MENA_WORKER_NAME` narrows it to one family, exactly as in loop mode.
 3. **A long-lived worker service** running `start:worker` (no `MENA_WORKER_RUN_ONCE`), which is the original layout: timers, no HTTP surface. Keep it to one replica for `meta-webhook-subscriptions` as above, and do not run it alongside the API process.
 
@@ -124,6 +124,7 @@ Configure these API variables in the hosting provider's secret/configuration man
 - `NODE_ENV=production`, `PORT`, `DATABASE_URL`
 - `CLERK_SECRET_KEY`, and `CLERK_PUBLISHABLE_KEY` (or `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`)
 - `ENCRYPTION_KEY` (at least 32 characters); optionally `ENCRYPTION_KEY_PREVIOUS` during a controlled rotation only
+  Encrypted values written by this release use the `v2:` format (scrypt-derived key; see `artifacts/api-server/src/lib/meta-token-crypto.ts`). Older rows stay readable; they become v2 only when a value is written again (for example a token refresh, or a read through the `ENCRYPTION_KEY_PREVIOUS` path). **Do not roll the API back to a build that predates `v2:`** — those builds cannot read rows written after the upgrade.
 - `MENA_CORS_ORIGINS`: comma-separated exact HTTPS origins for browser clients. Native mobile requests without an `Origin` header remain supported.
 - `FACEBOOK_APP_ID`, `FACEBOOK_APP_SECRET`, and `MENA_FACEBOOK_REDIRECT_URI` (public HTTPS callback) when enabling Meta
 - `MENA_META_WEBHOOK_VERIFY_TOKEN` (a private random string shared only with the Meta App Dashboard) when enabling Meta messages and comments
@@ -283,7 +284,7 @@ docker compose logs -f api            # the first line that names a missing vari
 What the file guarantees, and why each decision is written down:
 
 - **One API process owns the queues.** In-process workers start only after the process acquires the PostgreSQL advisory lock in `artifacts/api-server/src/lib/queue-driver-lock.ts`; an extra replica still serves HTTP but does not run queue loops. The compose file declares one `api` service because one is enough, and `scripts/deploy-contract.test.mjs` fails if a replica is added without a deliberate decision. External cron (`GET`/`POST /api/internal/worker-tick`) or `start:worker` remain available when HTTP and workers are split across services.
-- **Evolution is bound to `127.0.0.1`** (`127.0.0.1:${EVOLUTION_PORT:-8082}:8080`). Its unauthenticated management surface is not exposed to the internet; only `api` publishes `${API_PORT:-8080}:8080`, which should sit behind a TLS reverse proxy restricted by `MENA_CORS_ORIGINS`.
+- **Evolution is bound to `127.0.0.1`** (`127.0.0.1:${EVOLUTION_PORT:-8082}:8080`). Its unauthenticated management surface is not exposed to the internet; only `api` publishes `${API_PORT:-8080}:8080`, which should sit behind a TLS reverse proxy restricted by `MENA_CORS_ORIGINS`. Until a proxy exists, Compose sets `MENA_TRUST_PROXY=false` so a client cannot forge `X-Forwarded-For` to choose its own rate-limit key; once the proxy is in place, set `MENA_TRUST_PROXY=1` in `.env`.
 - **Bridge state lives in a named volume** (`menaflow_evolution_instances`, mounted at `/evolution/instances` for Evolution's SQLite store), not a bind mount: a bind mount inherits host permissions and is the usual way a container "loses" its state between restarts. Application data lives in managed Supabase Postgres and Supabase Storage, not on the Compose host.
 - **Evolution is pinned** (`EVOLUTION_IMAGE`). `latest` turns a restart into a silent upgrade of the component that talks to WhatsApp.
 - **No Postgres service.** `lib/db/src/index.ts` refuses any host other than `*.supabase.co` / `*.pooler.supabase.com`. The database is managed at Supabase because the media bucket lives there too; a compose Postgres would pass its health check and then fail on the first query. `scripts/deploy-contract.test.mjs` fails if one is added back.

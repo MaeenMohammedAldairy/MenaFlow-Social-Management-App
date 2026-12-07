@@ -67,13 +67,16 @@ function splitList(value: string | undefined): string[] {
  * `MENA_WORKER_TICK_SECRET` is the dedicated name and wins on its own. It falls
  * back to `CRON_SECRET` — which Vercel sends automatically as
  * `Authorization: Bearer <CRON_SECRET>` for a cron declared in `vercel.json` — only
- * when no dedicated value is configured.
+ * when `MENA_WORKER_TICK_SECRET` is not set at all. A value that is set but too
+ * short yields no secrets (route disabled); it never falls through to
+ * `CRON_SECRET`, because that is the half-configured state rule 1 forbids.
  */
 export function workerTickSecrets(
   env: NodeJS.ProcessEnv = process.env,
 ): string[] {
-  const dedicated = splitList(env.MENA_WORKER_TICK_SECRET);
-  if (dedicated.length > 0) return dedicated;
+  if ((env.MENA_WORKER_TICK_SECRET ?? "").trim() !== "") {
+    return splitList(env.MENA_WORKER_TICK_SECRET);
+  }
   return splitList(env.CRON_SECRET);
 }
 
