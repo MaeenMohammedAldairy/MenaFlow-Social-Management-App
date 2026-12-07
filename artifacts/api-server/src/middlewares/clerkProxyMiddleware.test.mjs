@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   allowedClerkProxyHosts,
   clerkProxyMiddleware,
+  getClerkClientIp,
   getClerkProxyHost,
 } from "./clerkProxyMiddleware.ts";
 
@@ -126,4 +127,25 @@ test("production Clerk proxy fails closed when no allowed host is configured", a
       else process.env[key] = value;
     }
   }
+});
+
+test("getClerkClientIp forwards the edge proxy's last x-forwarded-for hop, not the client's first", () => {
+  assert.equal(
+    getClerkClientIp({
+      headers: { "x-forwarded-for": "10.9.9.9, 198.51.100.7" },
+      socket: { remoteAddress: "10.0.0.2" },
+    }),
+    "198.51.100.7",
+  );
+  assert.equal(
+    getClerkClientIp({
+      headers: { "x-forwarded-for": ["10.9.9.9", "198.51.100.7"] },
+      socket: { remoteAddress: "10.0.0.2" },
+    }),
+    "198.51.100.7",
+  );
+  assert.equal(
+    getClerkClientIp({ headers: {}, socket: { remoteAddress: "10.0.0.2" } }),
+    "10.0.0.2",
+  );
 });

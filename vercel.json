@@ -10,7 +10,7 @@
       "destination": "/"
     },
     {
-      "source": "/((?!_expo/|assets/|favicon\\.ico$|metadata\\.json$).*)",
+      "source": "/((?!_expo/|assets/|api(?:/|$)|owner(?:/|$)|favicon\\.ico$|metadata\\.json$).*)",
       "destination": "/"
     }
   ]

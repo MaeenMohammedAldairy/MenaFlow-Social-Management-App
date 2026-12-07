@@ -33,6 +33,11 @@ services:
       PORT: "8080"
       # Inside the compose network the bridge is reached by service name.
       WHATSAPP_EVOLUTION_BASE_URL: ${WHATSAPP_EVOLUTION_BASE_URL:-http://evolution:8080}
+      # This file publishes the API port directly, so no proxy hop is trusted by
+      # default: req.ip is the socket address, and a client cannot choose its own
+      # rate-limit key with X-Forwarded-For. Set MENA_TRUST_PROXY=1 in .env when a
+      # TLS reverse proxy sits in front of this port.
+      MENA_TRUST_PROXY: ${MENA_TRUST_PROXY:-false}
     ports:
       - "${API_PORT:-8080}:8080"
     depends_on:

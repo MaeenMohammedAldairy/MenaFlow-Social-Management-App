@@ -373,7 +373,7 @@ Vite SPA من أربع صفحات: **Overview** (توزيع الخطط، حال�
 
 ## 18. السكربتات و CI والتكوين
 
-**سكربتات جذرية:** `migrate-whatsapp-albums.js` · `migrate-workspaces.mjs` · `whatsapp-group-identity-migration.mjs` · `report-whatsapp-album-post-candidates.js` · `preview-whatsapp-media-recovery.js` · `export-product-review-fixtures.mjs` · `dev-instagram-tunnel.mjs` · `post-merge.sh` — **ترحيلات بيانات** لا مخطط. وفي `api-server/scripts/`: نقل الوسائط إلى Supabase.
+**سكربتات جذرية:** `migrate-whatsapp-albums.js` · `migrate-workspaces.mjs` · `whatsapp-group-identity-migration.mjs` · `report-whatsapp-album-post-candidates.js` · `preview-whatsapp-media-recovery.js` · `export-product-review-fixtures.mjs` · `dev-instagram-tunnel.mjs` — **ترحيلات بيانات** لا مخطط. وفي `api-server/scripts/`: نقل الوسائط إلى Supabase.
 
 **CI (`.github/workflows/ci.yml`):** خدمة `postgres:16-alpine` → تثبيت مقفل → `lint` (يشمل الخادم والسكربتات والجوال ولوحة المالك مع `react-hooks`) → **بوابة انحراف المخطط** (إعادة توليد لقطة Drizzle وأي فرق = فشل) → **بوابة انحراف العقد** (إعادة توليد Orval وأي فرق = فشل) → تطبيق كل الترحيلات على قاعدة صفرية (`scripts/verify-migrations.mjs`) → `pnpm test` مع `MENAFLOW_REQUIRE_PG=true` وبوابة `verify-pg-tap.mjs` تمنع تخطّي اختبارات PostgreSQL وتثبت تشغيل ملفاتها الـ11 → `typecheck` → بناء الخادم → `expo export` للويب. إضافة إلى CodeQL وDependabot.
 

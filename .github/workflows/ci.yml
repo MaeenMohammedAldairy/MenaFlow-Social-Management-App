@@ -93,3 +93,13 @@ jobs:
       # is non-destructive. See section 4.5 of the recommendations report.
       - name: Build the mobile bundle (expo export)
         run: pnpm --filter @workspace/menaflow-mobile exec expo export --platform web --output-dir /tmp/expo-export
+
+  # Builds the production image exactly as Dockerfile defines it. Nothing else
+  # in CI runs `docker build`, so a broken COPY or a stale stage reference was
+  # only discovered by whoever deployed next.
+  docker-image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build the API image
+        run: docker build --tag menaflow-api:ci .

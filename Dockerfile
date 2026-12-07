@@ -37,7 +37,6 @@ COPY lib/api-zod/package.json lib/api-zod/
 COPY lib/api-client-react/package.json lib/api-client-react/
 COPY lib/db/package.json lib/db/
 COPY lib/legal/package.json lib/legal/
-COPY scripts/package.json scripts/
 
 RUN pnpm install --frozen-lockfile
 

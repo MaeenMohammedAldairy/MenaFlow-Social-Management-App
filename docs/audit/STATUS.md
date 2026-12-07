@@ -16,7 +16,7 @@
 | `pnpm lint` | نظيف (يشمل السكربتات والجوال ولوحة المالك + `react-hooks/rules-of-hooks` + `exhaustive-deps`) |
 | `pnpm test` (بلا خادم PG) | **1739 ناجح / 0 فاشل / 12 متخطّى** (11 اختبار PG + 1 تثبيتات مراجعة غير مُصدَّرة) |
 | `pnpm test` بـ`MENAFLOW_REQUIRE_PG=true` (PostgreSQL 17.12 UTF-8 فعلي) | **1750 ناجح / 0 فاشل / 1 متخطّى** (المتخطّى الوحيد `reviewed extraction fixtures` غير المرتبط بـPG؛ `verify-pg-tap.mjs` يتحقق من تشغيل ملفات PG الـ11 ومنع تخطّي PG) |
-| `node scripts/verify-migrations.mjs` | **56 هجرة** طُبّقت حرفياً على قاعدة مؤقتة من `template0` (51 جدولاً في `public`) ثم حُذفت تلقائياً |
+| `node scripts/verify-migrations.mjs` | **59 هجرة** طُبّقت حرفياً على قاعدة مؤقتة من `template0` (54 جدولاً في `public`) ثم حُذفت تلقائياً |
 | انحراف المخطط (`drizzle generate`) | بلا تغيير («No schema changes, nothing to migrate») |
 | انحراف العقد (`orval codegen`) | مطابق ومتكرر بلا فرق (`indexFiles: false` يحمي ملفات `index.ts` اليدوية) |
 | البناء الكامل (`pnpm build`) | ناجح: خادم esbuild + لوحة مالك Vite + تصدير Expo ويب غير هدّام إلى `dist/` |
@@ -57,7 +57,7 @@
 | حدود الحقول التفاعلية | `border` 1.34:1 | **61 حدّاً** → `controlBorder` (3.39:1 فاتح / 3.20:1 داكن) ✓ |
 | مقاييس التصميم | غير موجودة | `constants/design.ts`: خط/مسافة/نصف قطر + توكن `radius` الميت حُذف |
 | البدائيات | 27 Modal/3 شرائح/صور مزدوجة | `AppSheet`/`AppChip`/`AppImage` + ترحيل شاشة المنشورات كإثبات |
-| `ProductCatalogScreen` | 5472 سطراً | **3657** (أنماط + مكونات مراجعة منفصلة؛ تقسيم التبويبات مؤجّل بقرار موثّق) |
+| `ProductCatalogScreen` | 5472 سطراً | **3932** (أنماط + مكونات مراجعة منفصلة؛ تقسيم التبويبات مؤجّل بقرار موثّق) |
 | قائمة المنشورات | بلا memo/ضبط | `PostCard` memo + معالجات ثابتة + FlatList مضبوط |
 | `StudioContext` | قناة واحدة | state + actions منفصلان (`useStudioActions`)؛ compose/sources لا تُعاد رسمها بالمزامنة |
 | testID | 6 | **28** لنقاط القرار الحرجة |
