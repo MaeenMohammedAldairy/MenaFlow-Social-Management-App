@@ -27,10 +27,6 @@ import {
   type ProductExtractionSuggestion,
 } from "@/lib/product-catalog-api";
 import {
-  draftFromProduct,
-  type ProductDraft,
-} from "@/hooks/use-product-editor-workflow";
-import {
   extractedProductDifferences,
   productAvailabilityLabel,
   productComparisonLabel,
@@ -203,58 +199,6 @@ export function EvidenceHighlightedText({
       {pieces.length ? pieces : text}
     </Text>
   );
-}
-
-export function editorDraftDiff(
-  product: CatalogProduct,
-  draft: ProductDraft,
-): Array<{ label: string; before: string; after: string }> {
-  const baseline = draftFromProduct(product);
-  const fields: Array<[keyof ProductDraft, string]> = [
-    ["name", "الاسم"],
-    ["sku", "رقم المنتج"],
-    ["description", "الوصف"],
-    ["price", "السعر"],
-    ["currency", "العملة"],
-    ["availability", "التوفر"],
-    ["status", "حالة السجل"],
-    ["stockOnHand", "الكمية المتاحة"],
-    ["lowStockThreshold", "حد التنبيه"],
-  ];
-  return fields
-    .filter(([key]) =>
-      Array.isArray(baseline[key]) && Array.isArray(draft[key])
-        ? JSON.stringify(baseline[key]) !== JSON.stringify(draft[key])
-        : baseline[key] !== draft[key],
-    )
-    .map(([key, label]) => ({
-      label,
-      before: formatProposalFieldValue(key, baseline[key]),
-      after: formatProposalFieldValue(key, draft[key]),
-    }));
-}
-
-function formatProposalFieldValue(field: keyof ProductDraft, value: unknown): string {
-  if (field === "availability") {
-    const label = productAvailabilityLabel(value, "");
-    return label || formatProposalValue(value);
-  }
-  if (field === "status") {
-    return (
-      {
-        active: "مفعّل في الكتالوج",
-        draft: "مسودة",
-        archived: "مؤرشف",
-      }[String(value)] ?? formatProposalValue(value)
-    );
-  }
-  return formatProposalValue(value);
-}
-
-function formatProposalValue(value: unknown): string {
-  if (value === null || value === undefined || value === "") return "فارغ";
-  if (Array.isArray(value)) return value.join("، ") || "فارغ";
-  return String(value);
 }
 
 const proposalStatusLabels: Record<ProductChangeProposal["status"], string> = {
@@ -572,7 +516,7 @@ export function ProductExtractionCard({
   onQuickApprove?: (answers?: ExtractionQuickAnswers) => void;
   /** The currencies the server can write a price in, for the currency question. */
   currencies?: ReadonlyArray<{ code: string; label: string }>;
-  onCreateDraft: () => void;
+  onCreateDraft: (answers?: ExtractionQuickAnswers) => void;
   onSelectPriceOption?: (price: string) => void;
   onDismiss: () => void;
   onRestore: () => void;
@@ -1260,7 +1204,20 @@ export function ProductExtractionCard({
               secondary
               compact
               disabled={actionPending}
-              onPress={onCreateDraft}
+              onPress={() =>
+                onCreateDraft({
+                  ...(hasSizes && answers.variant
+                    ? { variants: [answers.variant] }
+                    : {}),
+                  ...(answers.currency ? { currency: answers.currency } : {}),
+                  ...(answers.availability
+                    ? {
+                        availability:
+                          answers.availability as ExtractionQuickAnswers["availability"],
+                      }
+                    : {}),
+                })
+              }
             />
           </View>
         ) : (
@@ -1271,7 +1228,20 @@ export function ProductExtractionCard({
             icon="file-plus"
             secondary={suggestion.status === "possible_duplicate"}
             disabled={actionPending}
-            onPress={onCreateDraft}
+            onPress={() =>
+              onCreateDraft({
+                ...(hasSizes && answers.variant
+                  ? { variants: [answers.variant] }
+                  : {}),
+                ...(answers.currency ? { currency: answers.currency } : {}),
+                ...(answers.availability
+                  ? {
+                      availability:
+                        answers.availability as ExtractionQuickAnswers["availability"],
+                    }
+                  : {}),
+              })
+            }
           />
         )
       ) : null}

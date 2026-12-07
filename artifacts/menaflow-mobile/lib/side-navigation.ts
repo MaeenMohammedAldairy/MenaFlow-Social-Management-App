@@ -51,7 +51,12 @@ export const SIDE_NAV_ITEMS: readonly SideNavItem[] = [
     key: "products",
     label: "المنتجات",
     href: "/(tabs)/products",
-    matchPrefixes: ["/products", "/product-catalog"],
+    matchPrefixes: [
+      "/products",
+      "/product-catalog",
+      "/product-review",
+      "/product",
+    ],
   },
   {
     key: "content",

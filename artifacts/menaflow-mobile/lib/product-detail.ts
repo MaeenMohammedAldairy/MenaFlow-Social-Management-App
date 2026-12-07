@@ -97,6 +97,8 @@ const FIELD_LABELS: Readonly<Record<string, string>> = {
   mediaUrls: "الوسائط",
   media: "الوسائط",
   sku: "الرمز",
+  aliases: "الأسماء البديلة",
+  inventoryTracked: "تتبّع المخزون",
   stockOnHand: "المخزون",
   lowStockThreshold: "حد التنبيه",
   status: "الحالة",

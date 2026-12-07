@@ -36,6 +36,17 @@ test("isSideNavItemActive accurately highlights active route without /more or /i
   assert.equal(isSideNavItemActive("/", itemsByKey.get("home")), true);
   assert.equal(isSideNavItemActive("/products", itemsByKey.get("home")), false);
   assert.equal(isSideNavItemActive("/products", itemsByKey.get("products")), true);
+  // The product workspace (view/edit/create) and review queue stay under المنتجات
+  // without `/product` swallowing `/product-catalog` or `/product-review`.
+  for (const path of [
+    "/product-catalog",
+    "/product-review",
+    "/product/prod-1",
+    "/product/new",
+  ]) {
+    assert.equal(isSideNavItemActive(path, itemsByKey.get("products")), true, path);
+    assert.equal(isSideNavItemActive(path, itemsByKey.get("content")), false, path);
+  }
 
   // /more is the Orders tab root; it must match orders and NOT reports/settings
   assert.equal(isSideNavItemActive("/more", itemsByKey.get("orders")), true);

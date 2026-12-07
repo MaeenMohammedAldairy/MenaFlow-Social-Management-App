@@ -22,15 +22,49 @@ catalog context for automatic replies. Price and currency come from the
 dedicated catalog fields, availability comes from its explicit status, and
 product descriptions and specifications come from reviewed catalog fields.
 Marketing copy in old posts is not a trusted source for any of those facts.
-Draft and archived products are excluded. Saving an active product records its
-verification time; staff should update the record whenever its price or
-availability changes.
+Draft and archived products are excluded. An active product's verification time
+is re-sealed only by an explicit verification save (`verify: true`): first
+activation, reactivation from draft/archive, an unverified active record, or a
+save that changes verified facts (`name`, `aliases`, `description`, `price`,
+`currency`, derived `availability`, or `mediaUrls` including order). Editing
+only cost, SKU, stock quantity, or alert threshold saves as an ordinary update
+without re-stamping verification. Staff should review and re-save whenever
+price or availability changes.
 
 Products and their linked posts are scoped to a workspace. Archiving a product
 does not delete it or its post links, and it can be reactivated after review.
-The product editor can upload up to 20 images or videos (20 MB per file) from
+The product workspace can upload up to 20 images or videos (20 MB per file) from
 the device library. Uploaded files use the configured WhatsApp media storage
 backend and remain attached to the product draft until removed.
+
+## Single product workspace (view, inline edit, create)
+
+`/product/[id]` and `/product/new` render the same screen
+(`components/products/ProductDetailScreen.tsx` + `ProductDetailPanels.tsx`)
+with one section order in both view and edit: gallery, readiness & verification
+(with live before/after diff), data & pricing (with live unit-cost margin),
+post text (including a warning when a manual/AI caption still quotes a changed
+price or availability), inventory & movements, then publication and change
+history.
+
+- Entry points: catalog add/empty actions open `/product/new`; card open opens
+  `/product/[id]`; card edit/complete opens `/product/[id]?edit=1&field=…`.
+  Legacy `/product-catalog?editProductId=…` links redirect there.
+- Pre-creation handoffs (WhatsApp suggestion review, Meta post scan) stage a
+  short-lived in-memory seed with `stageProductEditorSeed` and open
+  `/product/new?seed=<token>`. Quick card answers (currency, availability, one
+  chosen size) are applied to the seed once so later manual edits are not
+  overwritten by the variant endpoint. Unsaved edits autosave under a
+  user + workspace + target-scoped key on the device only.
+- After its first save, `/product/new` replaces itself with `/product/[id]`.
+  Extraction suggestions always save as unverified drafts first; possible
+  duplicates require an explicit override reason.
+- Owners and admins can edit, verify, and publish; workspace members get the
+  same screen read-only with copy/share. Unsaved navigation is guarded both by
+  the back/cancel actions and `usePreventRemove`.
+- `ProductPublishModal` stays on the catalog route (`?publishProductId=…`) for
+  account selection, per-product post text, and queue progress; saving a
+  product never rewrites `postText*`.
 
 ## Extracting products from WhatsApp messages
 
@@ -58,7 +92,7 @@ quotes are discarded. Relevant aliases may be generated from the product name
 and source context. Stored media attached to the source messages is still
 linked to the resulting product draft and shown in the catalog; media still
 downloading is allowed to finish before its source message is analyzed. Draft
-media can be reviewed and removed in the product editor.
+media can be reviewed and removed in the product workspace.
 
 A currency is read strictly from the quoted source text: a three-letter code, or
 a currency named with its nationality («ريال يمني», «الريال السعودي»). Two
