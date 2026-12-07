@@ -4,6 +4,7 @@ import {
   db,
   menaMetaConnections,
   posts,
+  productPosts,
   productPublicationJobs,
   products,
 } from "@workspace/db";
@@ -172,6 +173,14 @@ async function preparePost(job: PublicationJob) {
         publishResults: {},
         updatedAt: new Date(),
       });
+      await transaction
+        .insert(productPosts)
+        .values({
+          workspaceId: job.workspaceId,
+          productId: product.id,
+          postId,
+        })
+        .onConflictDoNothing();
     } else {
       await transaction
         .update(posts)

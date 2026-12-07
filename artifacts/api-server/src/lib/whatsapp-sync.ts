@@ -7,7 +7,6 @@ import {
   gte,
   inArray,
   isNull,
-  isNotNull,
   lte,
   lt,
   ne,
@@ -25,7 +24,6 @@ import {
   menaWhatsAppMessageMedia,
   menaWhatsAppMessages,
   menaWhatsAppSyncStates,
-  products,
   whatsappProductExtractionJobs,
 } from "@workspace/db";
 import { randomUUID } from "node:crypto";
@@ -135,10 +133,13 @@ import {
   sendWhatsAppAutoReply,
 } from "../lib/whatsapp-auto-reply";
 import {
-  matchMetaAutoReplyProduct,
-  formatMetaAutoReplyPrice,
+  metaPostSearchText,
   retryMetaAutoReplyGeneration,
 } from "../lib/meta-auto-reply";
+import {
+  resolveAutoReplyCatalogContext,
+  toWhatsAppAutoReplyProductContext,
+} from "../lib/auto-reply-catalog";
 import { isDirectIncomingWhatsAppMessage } from "../lib/whatsapp-auto-reply-policy";
 import { notifyCustomerMessage } from "./push-notifications";
 import {
@@ -1956,6 +1957,7 @@ async function processWhatsAppAutoReplyAsync(input: {
             .select({
               direction: menaWhatsAppDirectMessages.direction,
               encryptedTextBody: menaWhatsAppDirectMessages.encryptedTextBody,
+              messageTimestamp: menaWhatsAppDirectMessages.messageTimestamp,
             })
             .from(menaWhatsAppDirectMessages)
             .where(
@@ -1970,7 +1972,7 @@ async function processWhatsAppAutoReplyAsync(input: {
               desc(menaWhatsAppDirectMessages.messageTimestamp),
               desc(menaWhatsAppDirectMessages.createdAt),
             )
-            .limit(10);
+            .limit(20);
 
           contextTurns = buildWhatsAppDirectMessageContext(
             recentMessages.reverse().map((message) => ({
@@ -1978,7 +1980,12 @@ async function processWhatsAppAutoReplyAsync(input: {
               textBody: decryptWhatsAppDirectMessageValue(
                 message.encryptedTextBody,
               ),
+              messageTimestamp: message.messageTimestamp,
             })),
+            {
+              currentTimestamp: input.messageTimestamp ?? new Date(),
+              maxTurns: 20,
+            },
           );
         } catch (contextError) {
           logger.warn(
@@ -1988,34 +1995,32 @@ async function processWhatsAppAutoReplyAsync(input: {
         }
 
         let matchingProduct = null;
+        let catalogSummary: Awaited<
+          ReturnType<typeof resolveAutoReplyCatalogContext>
+        >["catalogSummary"] = [];
+        let matchingProductCandidates: Awaited<
+          ReturnType<typeof resolveAutoReplyCatalogContext>
+        >["matchingProductCandidates"] = [];
+        let totalVerifiedProducts: number | null = null;
+        let isNewArrivalsQuery = false;
         try {
-          const activeProducts = await db
-            .select()
-            .from(products)
-            .where(
-              and(
-                eq(products.workspaceId, input.connection.workspaceId),
-                eq(products.status, "active"),
-                isNotNull(products.verifiedAt),
-              ),
-            )
-            .orderBy(desc(products.updatedAt))
-            .limit(100);
-
-          const matched = matchMetaAutoReplyProduct(
-            activeProducts,
+          const searchText = metaPostSearchText(
             input.customerMessage,
+            contextTurns,
           );
-          if (matched) {
-            matchingProduct = {
-              name: matched.name,
-              sku: matched.sku,
-              price: formatMetaAutoReplyPrice(matched.price),
-              currency: matched.currency,
-              availability: matched.availability,
-              description: matched.description,
-            };
-          }
+          const catalogContext = await resolveAutoReplyCatalogContext({
+            workspaceId: input.connection.workspaceId,
+            currentMessage: input.customerMessage,
+            searchText,
+            allowBrowseSummary: true,
+          });
+          matchingProduct = catalogContext.matchingProduct
+            ? toWhatsAppAutoReplyProductContext(catalogContext.matchingProduct)
+            : null;
+          catalogSummary = catalogContext.catalogSummary;
+          matchingProductCandidates = catalogContext.matchingProductCandidates;
+          totalVerifiedProducts = catalogContext.totalVerifiedProducts;
+          isNewArrivalsQuery = catalogContext.isNewArrivalsQuery;
         } catch (productError) {
           logger.warn(
             { productError },
@@ -2043,6 +2048,12 @@ async function processWhatsAppAutoReplyAsync(input: {
             text: redactWhatsAppPrivateData(turn.text),
           })),
           matchingProduct,
+          {
+            catalogSummary,
+            matchingProductCandidates,
+            totalVerifiedProducts,
+            isNewArrivalsQuery,
+          },
         );
 
         await deliverReply(reply);
