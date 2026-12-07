@@ -1,5 +1,9 @@
 import { createHash, createHmac, randomUUID } from "node:crypto";
 import {
+  AUTO_REPLY_CONTEXT_MAX_AGE_MS,
+  AUTO_REPLY_SESSION_GAP_MS,
+} from "./auto-reply-policy.ts";
+import {
   decryptSensitiveValue,
   encryptSensitiveValue,
 } from "./meta-token-crypto.ts";
@@ -275,13 +279,50 @@ export function buildWhatsAppDirectMessageContext(
   messages: Array<{
     direction: "inbound" | "outbound";
     textBody: string;
+    messageTimestamp?: Date | null;
   }>,
+  options?: {
+    currentTimestamp?: Date | null;
+    sessionGapMs?: number;
+    maxAgeMs?: number;
+    maxTurns?: number;
+  },
 ) {
-  return messages
+  const maxTurns = options?.maxTurns ?? 10;
+  const sessionGapMs = options?.sessionGapMs ?? AUTO_REPLY_SESSION_GAP_MS;
+  const maxAgeMs = options?.maxAgeMs ?? AUTO_REPLY_CONTEXT_MAX_AGE_MS;
+  const nonEmpty = messages
     .map((message) => ({
-      role: message.direction === "outbound" ? ("business" as const) : ("customer" as const),
+      role:
+        message.direction === "outbound"
+          ? ("business" as const)
+          : ("customer" as const),
       text: normalizeWhatsAppDirectMessageText(message.textBody),
+      timestamp:
+        message.messageTimestamp instanceof Date &&
+        !Number.isNaN(message.messageTimestamp.getTime())
+          ? message.messageTimestamp.getTime()
+          : null,
     }))
-    .filter((message) => message.text.length > 0)
-    .slice(-10);
+    .filter((message) => message.text.length > 0);
+
+  const anchorTime =
+    options?.currentTimestamp instanceof Date &&
+    !Number.isNaN(options.currentTimestamp.getTime())
+      ? options.currentTimestamp.getTime()
+      : nonEmpty.at(-1)?.timestamp ?? null;
+
+  const selected: Array<{ role: "customer" | "business"; text: string }> = [];
+  let nextTime = anchorTime;
+  for (let index = nonEmpty.length - 1; index >= 0; index -= 1) {
+    if (selected.length >= maxTurns) break;
+    const entry = nonEmpty[index]!;
+    if (anchorTime !== null && entry.timestamp !== null) {
+      if (nextTime !== null && nextTime - entry.timestamp > sessionGapMs) break;
+      if (anchorTime - entry.timestamp > maxAgeMs) break;
+      nextTime = entry.timestamp;
+    }
+    selected.unshift({ role: entry.role, text: entry.text });
+  }
+  return selected;
 }

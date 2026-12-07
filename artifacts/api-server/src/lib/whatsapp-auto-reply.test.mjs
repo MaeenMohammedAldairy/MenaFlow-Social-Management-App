@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   buildWhatsAppAutoReplyPrompt,
+  buildWhatsAppAutoReplySystemInstruction,
   autoReplySettingsHash,
   isDirectIncomingWhatsAppMessage,
 } from "./whatsapp-auto-reply-policy.ts";
@@ -118,3 +119,29 @@ test("supports context turns for multi-turn conversations", async () => {
     "أهلاً مقاس الطاولة 10*20*30 سم مع ضمان و توصيل",
   );
 });
+
+test("keeps business instructions active alongside verifiedProduct and guards against stale business turns", () => {
+  const withProduct = buildWhatsAppAutoReplySystemInstruction(
+    {
+      language: "ar",
+      tone: "friendly_professional",
+      instructions: "التوصيل داخل صنعاء 1000 ريال.",
+    },
+    false,
+    true,
+  );
+  assert.match(withProduct, /اتبع تعليمات النشاط أدناه بدقة/);
+  assert.match(withProduct, /التوصيل داخل صنعاء 1000 ريال/);
+  assert.match(withProduct, /verifiedProduct/);
+  assert.match(withProduct, /features/);
+  assert.match(withProduct, /role: "business" السابقة في conversation هي سياق محادثة فقط/);
+
+  const browseInstruction = buildWhatsAppAutoReplySystemInstruction(
+    { language: "ar", tone: "concise", instructions: "" },
+    true,
+    false,
+  );
+  assert.match(browseInstruction, /catalogProducts/);
+  assert.match(browseInstruction, /matchingProductCandidates/);
+});
+

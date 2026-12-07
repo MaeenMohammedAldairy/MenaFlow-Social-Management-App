@@ -109,6 +109,20 @@ export const autoReplyLoopGuardCode = "AUTO_REPLY_LOOP_GUARD";
  */
 export const autoReplyDefaultHourlyLimit = 12;
 
+/**
+ * Maximum silence between two consecutive messages before automatic-reply
+ * context starts a fresh session. Stops a days-old reply from leaking into a
+ * customer's brand-new inquiry (for instance, returning after three days to
+ * ask what is available or what is new).
+ */
+export const AUTO_REPLY_SESSION_GAP_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Hard ceiling on how far back automatic-reply conversation context reaches
+ * relative to the current inbound message, even in an active thread.
+ */
+export const AUTO_REPLY_CONTEXT_MAX_AGE_MS = 48 * 60 * 60 * 1000;
+
 /** The ceiling an operator may raise the limit to; beyond it is not a guard. */
 export const autoReplyHourlyLimitCeiling = 100;
 

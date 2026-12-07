@@ -1,19 +1,19 @@
-import { and, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { autoReplySettingsHash } from "../lib/whatsapp-auto-reply-policy";
 import {
   db,
   menaWhatsAppAutoReplyEvents,
   menaWhatsAppConnections,
   menaWhatsAppDirectMessages,
-  products,
 } from "@workspace/db";
 import { Router, type IRouter, type Response } from "express";
 import { requireOwnerId } from "../lib/owner-access";
 import { generateWhatsAppAutoReply } from "../lib/whatsapp-auto-reply";
+import { metaPostSearchText } from "../lib/meta-auto-reply";
 import {
-  matchMetaAutoReplyProduct,
-  formatMetaAutoReplyPrice,
-} from "../lib/meta-auto-reply";
+  resolveAutoReplyCatalogContext,
+  toWhatsAppAutoReplyProductContext,
+} from "../lib/auto-reply-catalog";
 import type {
   WhatsAppAutoReplyLanguage,
   WhatsAppAutoReplyTone,
@@ -415,34 +415,30 @@ router.post(
     }
     try {
       let matchingProduct = null;
+      let catalogSummary: Awaited<
+        ReturnType<typeof resolveAutoReplyCatalogContext>
+      >["catalogSummary"] = [];
+      let matchingProductCandidates: Awaited<
+        ReturnType<typeof resolveAutoReplyCatalogContext>
+      >["matchingProductCandidates"] = [];
+      let totalVerifiedProducts: number | null = null;
+      let isNewArrivalsQuery = false;
       try {
-        const activeProducts = await db
-          .select()
-          .from(products)
-          .where(
-            and(
-              eq(products.workspaceId, workspaceId),
-              eq(products.status, "active"),
-              isNotNull(products.verifiedAt),
-            ),
-          )
-          .orderBy(desc(products.updatedAt))
-          .limit(100);
-
-        const matched = matchMetaAutoReplyProduct(
-          activeProducts,
-          customerMessage,
-        );
-        if (matched) {
-          matchingProduct = {
-            name: matched.name,
-            sku: matched.sku,
-            price: formatMetaAutoReplyPrice(matched.price),
-            currency: matched.currency,
-            availability: matched.availability,
-            description: matched.description,
-          };
-        }
+        const catalogContext = await resolveAutoReplyCatalogContext({
+          workspaceId,
+          currentMessage: customerMessage,
+          searchText: metaPostSearchText(customerMessage, [
+            { role: "customer", text: customerMessage },
+          ]),
+          allowBrowseSummary: true,
+        });
+        matchingProduct = catalogContext.matchingProduct
+          ? toWhatsAppAutoReplyProductContext(catalogContext.matchingProduct)
+          : null;
+        catalogSummary = catalogContext.catalogSummary;
+        matchingProductCandidates = catalogContext.matchingProductCandidates;
+        totalVerifiedProducts = catalogContext.totalVerifiedProducts;
+        isNewArrivalsQuery = catalogContext.isNewArrivalsQuery;
       } catch {
         // ignore product lookup failure in test
       }
@@ -453,6 +449,12 @@ router.post(
         settings,
         [],
         matchingProduct,
+        {
+          catalogSummary,
+          matchingProductCandidates,
+          totalVerifiedProducts,
+          isNewArrivalsQuery,
+        },
       );
       await db
         .update(menaWhatsAppConnections)

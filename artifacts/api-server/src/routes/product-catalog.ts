@@ -214,6 +214,12 @@ router.get(
             sql`${posts.publishResults}->'instagram'->>'status' = 'published'`,
           ),
           isNull(productPosts.productId),
+          sql`not exists (
+            select 1
+            from ${productPublicationJobs}
+            where ${productPublicationJobs.workspaceId} = ${posts.workspaceId}
+              and ${productPublicationJobs.postId} = ${posts.id}
+          )`,
           ...(query ? [or(ilike(posts.title, pattern), ilike(posts.body, pattern))] : []),
           sql`(length(btrim(coalesce(${posts.title}, ''))) > 0 or length(btrim(coalesce(${posts.body}, ''))) > 0)`,
         ),
