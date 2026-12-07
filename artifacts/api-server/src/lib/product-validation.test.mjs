@@ -290,3 +290,30 @@ test("verifiedAt requires explicit verification when product facts change", asyn
     null,
   );
 });
+
+test("parseProductInput carries the explicit verify flag through to the routes", async () => {
+  const { resolveVerifiedAt } = await import("./product-validation.ts");
+  const now = new Date("2026-12-07T12:00:00Z");
+
+  // Regression: "حفظ واعتماد" sent verify:true but the parser dropped it, so a
+  // draft saved as active ended "مفعّل" yet "غير معتمد" and unpublishable.
+  const verified = parseProductInput({ ...validProduct, status: "active", verify: true });
+  assert.equal(verified?.verify, true);
+  assert.equal(
+    resolveVerifiedAt({
+      nextStatus: verified.status,
+      factsChanged: false,
+      explicitVerify: verified.verify === true,
+      now,
+      currentStatus: "draft",
+      currentVerifiedAt: null,
+    }),
+    now,
+  );
+
+  // Absent or false means no verification request.
+  assert.equal("verify" in parseProductInput({ ...validProduct, status: "active" }), false);
+  assert.equal("verify" in parseProductInput({ ...validProduct, verify: false }), false);
+  // A non-boolean flag is a malformed request, not a silent "no".
+  assert.equal(parseProductInput({ ...validProduct, verify: "true" }), null);
+});
