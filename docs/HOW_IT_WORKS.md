@@ -301,7 +301,7 @@ PostgreSQL على Supabase فقط (`lib/db` يرفض أي مضيف غير `*.sup
    → إلى كل mena_push_notification_tokens لأعضاء المساحة (لا يوجد recipientUserId في أي مرسل)
    → التطبيق يستقبل الإشعار ويفتح المسار إن كان في ALLOWED_ALERT_ROUTES (lib/alert-routes.ts)
 ```
-بدون `EXPO_PUSH_ACCESS_TOKEN`: `isPushDeliveryConfigured()` = false → العامل لا يعمل **ولا تُدرَج إشعارات أصلاً** (لا تراكم صامت). الاحتفاظ 14 يوماً، 5 محاولات.
+بدون `EXPO_PUSH_ACCESS_TOKEN`: `isPushDeliveryConfigured()` = false → العامل لا يعمل **ولا تُدرَج إشعارات أصلاً** (لا تراكم صامت). الاحتفاظ 14 يوماً، 5 محاولات، و90 يوماً لتنبيهات الحصة لأن مفتاحها يدلّ على فترة الفوترة لا على وقت محدّد.
 
 ---
 
