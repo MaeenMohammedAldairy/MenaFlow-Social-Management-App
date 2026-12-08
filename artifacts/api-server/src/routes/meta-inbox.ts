@@ -270,8 +270,29 @@ router.get("/social/meta-inbox", requireWorkspace, async (req, res) => {
       // Why the automatic reply stopped, so the app can explain it instead of
       // showing one generic "could not send" banner for every cause.
       autoReplyErrorCode,
+      // A reply that failed the fact check and was saved for the merchant to
+      // review instead of being sent. Cleared on any successful reply.
+      autoReplyDraft: autoReplyDraftFromMetadata(item.metadata),
     })),
   });
 });
+
+
+type AutoReplyDraftValue = { text: string; code: string | null; at: string | null };
+
+function autoReplyDraftFromMetadata(
+  metadata: Record<string, unknown> | null | undefined,
+): AutoReplyDraftValue | null {
+  const raw = metadata?.["autoReplyDraft"];
+  if (!raw || typeof raw !== "object") return null;
+  const record = raw as Record<string, unknown>;
+  const text = typeof record.text === "string" ? record.text.trim() : "";
+  if (!text || text.length > 4000) return null;
+  return {
+    text,
+    code: typeof record.code === "string" ? record.code : null,
+    at: typeof record.at === "string" ? record.at : null,
+  };
+}
 
 export default router;

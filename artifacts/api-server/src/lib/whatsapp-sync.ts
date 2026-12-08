@@ -128,8 +128,10 @@ import {
   filterWhatsAppMediaItems,
   shouldSyncWhatsAppMessage,
 } from "../lib/whatsapp-sync-options";
+import { recordAutoReplyDecision } from "./auto-reply-decision";
+import { notifyAutoReplyDraft } from "./push-notifications";
 import {
-  generateWhatsAppAutoReply,
+  generateWhatsAppAutoReplyDecision,
   sendWhatsAppAutoReply,
 } from "../lib/whatsapp-auto-reply";
 import {
@@ -1756,7 +1758,22 @@ async function processWhatsAppAutoReplyAsync(input: {
   // the same sequence, which used to be written out twice: mark the event
   // `sending` (so a crash from here on is read as "may have landed"), send,
   // record the outbound message in the conversation, settle the event as sent.
-  const deliverReply = async (text: string): Promise<void> => {
+  const deliverReply = async (
+    text: string,
+    decision: "grounded" | "corrected" | "clarification" = "grounded",
+  ): Promise<void> => {
+    const bodyText = text.trim();
+    // Never call the provider with an empty message — the generated reply
+    // should already be non-empty by this point, but a redaction/finalize
+    // accident must degrade to a stopped event, never to a blank send.
+    if (!bodyText) {
+      await stopWhatsAppAutoReplyEvent({
+        claimId: input.claimId,
+        workspaceId: input.connection.workspaceId,
+        errorCode: "EMPTY_REPLY_TEXT",
+      });
+      return;
+    }
     // Final gate immediately before the provider call. The webhook persists a
     // STOP without taking this lock, so a consent change that lands while the
     // reply was being generated is still seen here and cancels the send.
@@ -1771,6 +1788,39 @@ async function processWhatsAppAutoReplyAsync(input: {
         claimId: input.claimId,
         workspaceId: input.connection.workspaceId,
         errorCode: "CUSTOMER_OPTED_OUT",
+      });
+      return;
+    }
+    // Re-check the superseded/ceiling guards right before the send as well —
+    // the model may have thought for seconds and a newer message may have
+    // arrived since the pre-generation check.
+    if (
+      await chatHasNewerWaitingWhatsAppAutoReply({
+        workspaceId: input.connection.workspaceId,
+        instanceName: input.instanceName,
+        remoteJidHash: input.remoteJidHash,
+        claimId: input.claimId,
+        messageTimestamp: input.messageTimestamp,
+      })
+    ) {
+      await stopWhatsAppAutoReplyEvent({
+        claimId: input.claimId,
+        workspaceId: input.connection.workspaceId,
+        errorCode: autoReplySupersededCode,
+      });
+      return;
+    }
+    if (
+      (await countRecentWhatsAppAutoReplies({
+        workspaceId: input.connection.workspaceId,
+        instanceName: input.instanceName,
+        remoteJidHash: input.remoteJidHash,
+      })) >= whatsAppAutoReplyHourlyLimit()
+    ) {
+      await stopWhatsAppAutoReplyEvent({
+        claimId: input.claimId,
+        workspaceId: input.connection.workspaceId,
+        errorCode: autoReplyLoopGuardCode,
       });
       return;
     }
@@ -1790,7 +1840,7 @@ async function processWhatsAppAutoReplyAsync(input: {
     const replyMessageId = await sendWhatsAppAutoReply(
       input.instanceName,
       input.remoteJid,
-      text,
+      bodyText,
     );
     const sentAt = new Date();
     await db
@@ -1801,7 +1851,7 @@ async function processWhatsAppAutoReplyAsync(input: {
           workspaceId: input.connection.workspaceId,
           instanceName: input.instanceName,
           remoteJid: input.remoteJid,
-          text,
+          text: bodyText,
           status: "sent",
           messageTimestamp: sentAt,
           providerMessageId: replyMessageId,
@@ -1825,6 +1875,12 @@ async function processWhatsAppAutoReplyAsync(input: {
           ),
         ),
       );
+    await recordAutoReplyDecision({
+      table: "whatsapp",
+      id: input.claimId,
+      workspaceId: input.connection.workspaceId,
+      decision,
+    });
   };
   try {
     if (!isWhatsAppDirectPhoneJid(input.remoteJid)) {
@@ -1942,7 +1998,7 @@ async function processWhatsAppAutoReplyAsync(input: {
           text: input.customerMessage,
         });
         if (orderIntake.kind !== "ignored") {
-          await deliverReply(orderIntake.text);
+          await deliverReply(orderIntake.text, "grounded");
           return;
         }
 
@@ -2028,7 +2084,7 @@ async function processWhatsAppAutoReplyAsync(input: {
           );
         }
 
-        const reply = await generateWhatsAppAutoReply(
+        const generation = await generateWhatsAppAutoReplyDecision(
           input.connection.workspaceId,
           redactWhatsAppPrivateData(input.customerMessage),
           {
@@ -2055,8 +2111,67 @@ async function processWhatsAppAutoReplyAsync(input: {
             isNewArrivalsQuery,
           },
         );
+        const reply = generation.text;
+        if (generation.decision === "withheld") {
+          // Never send an unverified auto reply: record the event as failed
+          // with the code, and park the best rejected suggestion as a
+          // failed outbound row the merchant can review and resend by hand.
+          await stopWhatsAppAutoReplyEvent({
+            claimId: input.claimId,
+            workspaceId: input.connection.workspaceId,
+            errorCode: "AUTO_REPLY_FACTS_UNVERIFIED",
+          });
+          await recordAutoReplyDecision({
+            table: "whatsapp",
+            id: input.claimId,
+            workspaceId: input.connection.workspaceId,
+            decision: "withheld",
+          });
+          await notifyAutoReplyDraft({
+            workspaceId: input.connection.workspaceId,
+            channel: "whatsapp",
+            // Only feeds the dedupe bucket (route stays /inbox/whatsapp):
+            // one alert per chat per hour, not one per workspace.
+            conversationId: input.remoteJidHash,
+          });
+          try {
+            await db.insert(menaWhatsAppDirectMessages)
+              .values(
+                outboundWhatsAppDirectMessageValues({
+                  ownerId: input.connection.ownerId,
+                  workspaceId: input.connection.workspaceId,
+                  instanceName: input.instanceName,
+                  remoteJid: input.remoteJid,
+                  text: reply,
+                  status: "failed",
+                  messageTimestamp: new Date(),
+                  errorCode: "AUTO_REPLY_FACTS_UNVERIFIED",
+                }),
+              )
+              .onConflictDoNothing();
+          } catch (draftError) {
+            logger.warn(
+              {
+                workspaceId: input.connection.workspaceId,
+                errorCode:
+                  draftError instanceof Error
+                    ? draftError.message
+                    : "DRAFT_RECORD_FAILED",
+              },
+              "Failed to record the withheld auto-reply suggestion",
+            );
+          }
+          return;
+        }
 
-        await deliverReply(reply);
+        await deliverReply(
+          reply,
+          generation.decision === "corrected"
+            ? "corrected"
+            : generation.decision === "clarification"
+              ? "clarification"
+              : "grounded",
+        );
       },
     });
     if (consentGate.status === "opted_out") {

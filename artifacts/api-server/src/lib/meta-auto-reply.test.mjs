@@ -2539,3 +2539,196 @@ test("instructs model never to apologize for images unless customerRequestedImag
   assert.equal(serialized.isNewArrivalsQuery, true);
 });
 
+
+test("English requests like 'send me the price' are not image requests; real image requests still are", () => {
+  assert.equal(
+    requestedMetaProductImages("send me the price", []),
+    false,
+  );
+  assert.equal(
+    requestedMetaProductImages("show me the details", []),
+    false,
+  );
+  assert.equal(
+    requestedMetaProductImages("send me a photo of it", []),
+    true,
+  );
+  assert.equal(
+    requestedMetaProductImages("show me the pictures", []),
+    true,
+  );
+});
+
+test("finalize keeps sentences that mix images with checkable facts", () => {
+  assert.equal(
+    finalizeMetaAutoReplyText(
+      "السعر 6500 ريال وسأرسل لك الصور الآن.",
+      true,
+    ),
+    "السعر 6500 ريال وسأرسل لك الصور الآن.",
+  );
+  assert.equal(
+    finalizeMetaAutoReplyText("تفضل صور المنتج المتوفرة.", true),
+    "",
+  );
+});
+
+test("follow-up understanding resolves ambiguous references and falls back safely", async () => {
+  const {
+    attemptAutoReplyFollowUpUnderstanding,
+    isAutoReplyFollowUpMessage,
+  } = await import("./meta-auto-reply.ts");
+  assert.equal(isAutoReplyFollowUpMessage("طيب كم سعره؟"), true);
+  assert.equal(isAutoReplyFollowUpMessage("مرحبا"), false);
+
+  // A non-follow-up never reaches the provider.
+  let calls = 0;
+  const unused = async () => {
+    calls += 1;
+    throw new Error("provider must not be called");
+  };
+  const skipped = await attemptAutoReplyFollowUpUnderstanding({
+    workspaceId: "workspace-1",
+    turns: [{ role: "customer", text: "مرحبا" }],
+    provider: unused,
+  });
+  assert.equal(skipped, null);
+  assert.equal(calls, 0);
+
+  // An ambiguous follow-up gets the strict, evidence-checked answer.
+  const resolved = await attemptAutoReplyFollowUpUnderstanding({
+    workspaceId: "workspace-1",
+    turns: understandingTurns(),
+    provider: async () => ({
+      content: JSON.stringify(validUnderstanding()),
+      model: "test",
+      provider: "openai",
+    }),
+  });
+  assert.equal(resolved?.topicRelation.value, "continuation");
+
+  // A provider failure degrades to no understanding, never to a failed reply.
+  const degraded = await attemptAutoReplyFollowUpUnderstanding({
+    workspaceId: "workspace-1",
+    turns: understandingTurns(),
+    provider: async () => {
+      throw new Error("GEMINI_HTTP_503");
+    },
+  });
+  assert.equal(degraded, null);
+});
+
+test("the reply prompt serializes customer understanding when provided", () => {
+  const prompt = buildMetaAutoReplyPrompt(
+    understandingTurns(),
+    null,
+    "",
+    false,
+    null,
+    null,
+    {
+      customerUnderstanding: {
+        goal: "معرفة سعر المنتج المشار إليه",
+        topicRelation: "continuation",
+        topicConfidence: 0.94,
+        requests: [{ description: "معرفة السعر" }],
+      },
+    },
+  );
+  assert.match(prompt, /"customerUnderstanding"/);
+  assert.match(prompt, /معرفة سعر المنتج المشار إليه/);
+});
+
+test("end to end: the reply path redacts secrets and withholds an invented price", async () => {
+  const { generateMetaAutoReply } = await import("./meta-auto-reply.ts");
+  const product = {
+    sku: "HEATER-17",
+    name: "دفاية فليم",
+    aliases: [],
+    description: "دفاية كهربائية للمنزل",
+    price: "6500",
+    currency: "YER",
+    availability: "in_stock",
+    availableQuantity: 3,
+    verifiedAt: "2026-11-01T00:00:00.000Z",
+  };
+  let captured = null;
+  const withheld = await generateMetaAutoReply({
+    workspaceId: "workspace-1",
+    context: [
+      { role: "customer", text: "سعره؟" },
+    ],
+    post: null,
+    contactInfo: "",
+    pageBusinessInfo: null,
+    productImagesWillBeSent: false,
+    isFirstCustomerMessage: false,
+    platform: "facebook",
+    kind: "message",
+    settings: { language: "ar", tone: "friendly_professional", instructions: "" },
+    matchingProduct: product,
+    aiProvider: async (options) => {
+      captured = options;
+      return { content: "السعر 5200 ريال فقط.", model: "test", provider: "openai" };
+    },
+  });
+  assert.match(withheld, /أؤكد|تقدر توضح/);
+  assert.doesNotMatch(captured.openAiMessages[1].content, /5200/);
+
+  const redactedContext = [
+    { role: "customer", text: "سعره؟ رقمي 967777123456" },
+  ];
+  await generateMetaAutoReply({
+    workspaceId: "workspace-1",
+    context: redactedContext,
+    post: null,
+    contactInfo: "",
+    pageBusinessInfo: null,
+    productImagesWillBeSent: false,
+    isFirstCustomerMessage: false,
+    platform: "facebook",
+    kind: "message",
+    settings: { language: "ar", tone: "friendly_professional", instructions: "" },
+    matchingProduct: product,
+    aiProvider: async (options) => {
+      captured = options;
+      return { content: "السعر 6500 ريال وهي متوفرة.", model: "test", provider: "openai" };
+    },
+  });
+  assert.equal(captured.openAiMessages[1].content.includes("967777123456"), false);
+  assert.match(captured.openAiMessages[1].content, /6500/);
+});
+
+test("end to end: a grounded reply passes through unchanged", async () => {
+  const { generateMetaAutoReply } = await import("./meta-auto-reply.ts");
+  const product = {
+    sku: "HEATER-17",
+    name: "دفاية فليم",
+    aliases: [],
+    description: "دفاية كهربائية للمنزل",
+    price: "6500",
+    currency: "YER",
+    availability: "in_stock",
+    availableQuantity: 3,
+    verifiedAt: "2026-11-01T00:00:00.000Z",
+  };
+  const reply = await generateMetaAutoReply({
+    workspaceId: "workspace-1",
+    context: [{ role: "customer", text: "سعره؟" }],
+    post: null,
+    contactInfo: "",
+    pageBusinessInfo: null,
+    productImagesWillBeSent: false,
+    isFirstCustomerMessage: false,
+    platform: "facebook",
+    kind: "message",
+    settings: { language: "ar", tone: "friendly_professional", instructions: "" },
+    matchingProduct: product,
+    aiProvider: async () => ({
+      content: "السعر 6500 ريال وهي متوفرة.",
+      model: "test",
+      provider: "openai",
+    }),
+  });
+  assert.equal(reply, "السعر 6500 ريال وهي متوفرة.");
+});

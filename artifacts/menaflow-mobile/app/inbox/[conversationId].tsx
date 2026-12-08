@@ -25,6 +25,7 @@ import { formatArabicDateTime, formatArabicNumber } from "@/lib/formatting";
 import { formatUserErrorMessage } from "@/lib/user-error-message";
 import {
   confirmMetaInboxReplyNotSent,
+  dismissMetaAutoReplyDraft,
   getMetaInbox,
   retryMetaAutoReply,
   sendMetaInboxReply,
@@ -106,6 +107,17 @@ function InboxConversationContent({ userId }: { userId: string | null }) {
     onError: (error) =>
       setActionError(
         formatUserErrorMessage(error, "تعذر تأكيد نتيجة محاولة الرد."),
+      ),
+    onSettled: () =>
+      queryClient.invalidateQueries({ queryKey: inboxListQueryKey }),
+  });
+
+  const dismissAutoReplyDraft = useMutation({
+    mutationFn: (item: MetaInboxItem) => dismissMetaAutoReplyDraft(item.id),
+    onSuccess: () => setActionError(null),
+    onError: (error) =>
+      setActionError(
+        formatUserErrorMessage(error, "تعذر تجاهل الاقتراح."),
       ),
     onSettled: () =>
       queryClient.invalidateQueries({ queryKey: inboxListQueryKey }),
@@ -378,6 +390,18 @@ function InboxConversationContent({ userId }: { userId: string | null }) {
                     setActionError(null);
                     reply.mutate({ item, text: drafts[item.id]?.trim() ?? "" });
                   }}
+                  onSendAutoReplyDraft={(text) => {
+                    setActionError(null);
+                    reply.mutate({ item, text });
+                  }}
+                  onDismissAutoReplyDraft={() => {
+                    setActionError(null);
+                    dismissAutoReplyDraft.mutate(item);
+                  }}
+                  dismissingAutoReplyDraft={
+                    dismissAutoReplyDraft.isPending &&
+                    dismissAutoReplyDraft.variables?.id === item.id
+                  }
                   onConfirmUnknown={() => {
                     setActionError(null);
                     confirmRetry.mutate(item);

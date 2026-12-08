@@ -7,7 +7,11 @@ import {
   formatStatus,
   statusTone,
 } from "../lib/format";
-import type { AutoRepliesResponse, AutoReplyFailure } from "../lib/types";
+import type {
+  AutoRepliesResponse,
+  AutoReplyDecisions,
+  AutoReplyFailure,
+} from "../lib/types";
 import { Badge, BarList, Card, Empty, StateNote } from "../components/ui";
 
 const windows = [
@@ -23,7 +27,72 @@ const statusBarColors: Record<string, string> = {
   [formatStatus("skipped")]: "bg-sky-400/60",
 };
 
+const errorCodeLabels: Record<string, string> = {
+  AUTO_REPLY_FACTS_UNVERIFIED: "أرقام غير مطابقة للكتالوج (مسحوب للمراجعة)",
+  AUTO_REPLY_LOOP_GUARD: "تجاوز حد الساعة للمراجعة",
+  SUPERSEDED_BY_NEWER_MESSAGE: "سبقته رسالة أحدث",
+};
+function errorCodeLabel(code: string): string {
+  return errorCodeLabels[code] ?? code;
+}
+
 type ChannelAutoReplyData = AutoRepliesResponse["whatsapp"];
+
+const decisionChips: Array<{
+  key: keyof AutoReplyDecisions;
+  label: string;
+  className: string;
+}> = [
+  {
+    key: "grounded",
+    label: "من أول محاولة",
+    className: "border-emerald-400/20 bg-emerald-400/5 text-emerald-200",
+  },
+  {
+    key: "corrected",
+    label: "صُحّح ذاتيًا",
+    className: "border-sky-400/20 bg-sky-400/5 text-sky-200",
+  },
+  {
+    key: "clarification",
+    label: "طلب توضيح من العميل",
+    className: "border-violet-400/20 bg-violet-400/5 text-violet-200",
+  },
+  {
+    key: "withheld",
+    label: "مسحوب للمراجعة",
+    className: "border-amber-400/20 bg-amber-400/5 text-amber-200",
+  },
+];
+
+function DecisionStrip({ decisions }: { decisions: AutoReplyDecisions }) {
+  const total =
+    decisions.grounded +
+    decisions.corrected +
+    decisions.clarification +
+    decisions.withheld;
+  if (total === 0) return null;
+  return (
+    <div className="mb-4">
+      <p
+        className="mb-2 text-xs text-slate-400"
+        title="قرار خط المعالجة افهم ← أنشئ ← تحقق ← صحّح لكل رد آلي في النافذة."
+      >
+        قرار خط المعالجة
+      </p>
+      <div className="flex flex-wrap gap-2">
+        {decisionChips.map((chip) => (
+          <span
+            key={chip.key}
+            className={`tabular rounded-lg border px-2 py-1 text-xs ${chip.className}`}
+          >
+            {chip.label}: {formatNumber(decisions[chip.key])}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 function ChannelSummaryCard({
   title,
@@ -38,7 +107,7 @@ function ChannelSummaryCard({
 }) {
   return (
     <Card title={title} hint={`النافذة: ${windowLabel}`}>
-      <dl className="mb-4 grid grid-cols-2 gap-3 text-sm">
+      <dl className="mb-4 grid grid-cols-3 gap-3 text-sm">
         <div className="rounded-xl border border-white/10 bg-white/[0.02] p-3">
           <dt className="text-xs text-slate-400">مستحق الآن</dt>
           <dd className="tabular mt-1 text-lg text-slate-100">
@@ -51,7 +120,18 @@ function ChannelSummaryCard({
             {formatAge(channel.oldestPendingAt)}
           </dd>
         </div>
+        <div
+          className="rounded-xl border border-amber-400/20 bg-amber-400/[0.05] p-3"
+          title="ردود وُلّدت لكنها فشلت في فحص الحقائق — لم تُرسل، وتنتظر اعتماد التاجر من داخل الوارد."
+        >
+          <dt className="text-xs text-amber-200/80">بانتظار الاعتماد</dt>
+          <dd className="tabular mt-1 text-lg text-amber-100">
+            {formatNumber(channel.withheld)}
+          </dd>
+        </div>
       </dl>
+
+      {channel.decisions ? <DecisionStrip decisions={channel.decisions} /> : null}
 
       <p className="mb-2 text-xs text-slate-400">توزيع الحالات</p>
       <BarList
@@ -73,7 +153,9 @@ function ChannelSummaryCard({
               key={row.errorCode}
               className="flex items-center justify-between gap-3 rounded-lg border border-white/5 bg-white/[0.02] px-3 py-2"
             >
-              <span className="text-xs text-slate-300">{row.errorCode}</span>
+              <span className="text-xs text-slate-300">
+                {errorCodeLabel(row.errorCode)}
+              </span>
               <span className="tabular text-xs text-slate-400">
                 {formatNumber(row.total)}
               </span>

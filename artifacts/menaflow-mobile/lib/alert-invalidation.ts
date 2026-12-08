@@ -6,7 +6,7 @@
  * screen that has not heard about it yet — the banner says "a customer is waiting
  * for your reply" above a conversation list that still looks empty until the next
  * timer tick. That gap is what makes long polling periods safe to use: freshness
- * for the four alertable events comes from the event, and the timer is only the
+ * for the alertable events comes from the event, and the timer is only the
  * fallback for when push does not arrive at all.
  *
  * Not everything the app caches is in React Query: the post list lives in
@@ -30,13 +30,15 @@
  *
  * Mirrors the `mena_push_notification_outbox_event_type_check` constraint. Kept
  * as a literal union rather than imported, because the mobile app must not depend
- * on server internals and the two are reconciled by the tests below.
+ * on server internals and the two are reconciled by the tests below (which read
+ * the newest migration that defines the constraint).
  */
 export type AlertEventType =
   | "customer_message"
   | "publish_failure"
   | "new_order"
-  | "quota_exhausted";
+  | "quota_exhausted"
+  | "auto_reply_draft";
 
 /** A React Query key prefix: `["meta-inbox"]` matches every key starting with it. */
 export type QueryKeyPrefix = readonly string[];
@@ -63,6 +65,18 @@ const PREFIXES_BY_EVENT_TYPE: Record<AlertEventType, readonly QueryKeyPrefix[]> 
      */
     publish_failure: [["product-publication-jobs"], ["product-catalog"]],
 
+    /**
+     * A reply was withheld from sending and waits as a draft for the merchant to
+     * approve in the inbox. The inbox list and any open WhatsApp thread carry the
+     * suggestion (Meta: a card in the thread; WhatsApp: a failed outbound row that
+     * prefills the composer), so those refresh.
+     */
+    auto_reply_draft: [
+      ["meta-inbox"],
+      ["whatsapp-direct-inbox"],
+      ["whatsapp-direct-messages"],
+    ],
+
     /** A draft order was created from a conversation. */
     new_order: [["orders"], ["order-summary"]],
 
@@ -87,15 +101,17 @@ const PREFIXES_BY_EVENT_TYPE: Record<AlertEventType, readonly QueryKeyPrefix[]> 
  * Only `publish_failure` does. A publication failure changes a post's status and
  * its error, which is exactly what the dashboard's "a post failed to publish" hero
  * and the bell's failed-post count are built from; leaving them stale meant the
- * alert announced a failure the screen then contradicted. The other three events
- * leave posts untouched: a customer message and a draft order change conversations
- * and orders, and `quota_exhausted` changes nothing cached (see its note above).
+ * alert announced a failure the screen then contradicted. The other four events
+ * leave posts untouched: a customer message, a draft order and a withheld reply
+ * change conversations, and `quota_exhausted` changes nothing cached (see its
+ * note above).
  */
 const POSTS_SYNC_BY_EVENT_TYPE: Record<AlertEventType, boolean> = {
   customer_message: false,
   publish_failure: true,
   new_order: false,
   quota_exhausted: false,
+  auto_reply_draft: false,
 };
 
 const KNOWN_EVENT_TYPES: readonly string[] = Object.keys(PREFIXES_BY_EVENT_TYPE);
@@ -146,7 +162,7 @@ export function postsSyncForAlertData(data: unknown): boolean {
  * The event types this build recognises, for tests and diagnostics.
  *
  * Exposed rather than derived at each call site so a test can assert the mapping
- * covers every type the server may send, and so a future fifth type shows up as a
+ * covers every type the server may send, and so a future type shows up as a
  * missing key instead of silently invalidating nothing.
  */
 export const KNOWN_ALERT_EVENT_TYPES: readonly AlertEventType[] =

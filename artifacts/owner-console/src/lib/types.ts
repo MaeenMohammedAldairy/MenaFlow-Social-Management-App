@@ -49,12 +49,25 @@ export type AutoReplyFailure = {
   completedAt: string | null;
 };
 
+export type AutoReplyDecisions = {
+  grounded: number;
+  corrected: number;
+  clarification: number;
+  withheld: number;
+};
+
 export type AutoRepliesResponse = {
   window: "24h" | "7d" | "30d";
   since: string;
   whatsapp: {
     byStatus: StatusCount[];
     topErrors: ErrorCount[];
+    withheld: number;
+    /**
+     * Pipeline decision telemetry. `null` until the
+     * `auto_reply_decision` migration lands; the page hides the row then.
+     */
+    decisions?: AutoReplyDecisions | null;
     backlog: number;
     oldestPendingAt: string | null;
     recentFailures: AutoReplyFailure[];
@@ -62,6 +75,8 @@ export type AutoRepliesResponse = {
   meta: {
     byStatus: StatusCount[];
     topErrors: ErrorCount[];
+    withheld: number;
+    decisions?: AutoReplyDecisions | null;
     backlog: number;
     oldestPendingAt: string | null;
     recentFailures: AutoReplyFailure[];

@@ -25,7 +25,7 @@ import {
   posts,
 } from "@workspace/db";
 import {
-  generateMetaAutoReply,
+  generateMetaAutoReplyDecision,
   metaPostSearchTerms,
   metaAutoReplyEnabled,
   metaBusinessInfoRequested,
@@ -51,6 +51,8 @@ import {
   autoReplyLoopGuardCode,
   autoReplySupersededCode,
 } from "./auto-reply-policy";
+import { recordAutoReplyDecision } from "./auto-reply-decision";
+import { notifyAutoReplyDraft } from "./push-notifications";
 import { planAutoReplyFailure } from "./auto-reply-failure";
 import { formatMetaOrderDraftReply } from "./meta-order-messages";
 import { processMetaOrderIntake } from "./meta-order-intake";
@@ -98,6 +100,78 @@ function isMetaCdnUrl(url: URL): boolean {
 }
 
 type RelevantPost = { title: string; body: string; mediaUrls: string[] };
+
+/**
+ * Two guards that must hold both *before* an AI generation is spent and again
+ * immediately before the send leaves. A newer customer message can arrive, or
+ * the conversation can hit the hourly ceiling, while the model is thinking;
+ * without the second check the stale reply is what reaches the customer.
+ */
+async function conversationHitHourlyCeiling(
+  workspaceId: string,
+  platform: "facebook" | "instagram",
+  conversationId: string,
+): Promise<boolean> {
+  const [recentReplies] = await db
+    .select({ total: sql<number>`count(*)::int` })
+    .from(menaMetaAutoReplyJobs)
+    .innerJoin(
+      menaMetaInboxItems,
+      eq(menaMetaInboxItems.id, menaMetaAutoReplyJobs.inboxItemId),
+    )
+    .where(
+      and(
+        eq(menaMetaAutoReplyJobs.workspaceId, workspaceId),
+        eq(menaMetaAutoReplyJobs.status, "sent"),
+        eq(menaMetaInboxItems.platform, platform),
+        eq(menaMetaInboxItems.conversationId, conversationId),
+        gt(
+          menaMetaAutoReplyJobs.completedAt,
+          new Date(Date.now() - 60 * 60 * 1000),
+        ),
+      ),
+    );
+  return (recentReplies?.total ?? 0) >= metaAutoReplyHourlyLimit();
+}
+
+async function hasNewerPendingConversationJob(
+  job: Pick<typeof menaMetaAutoReplyJobs.$inferSelect, "workspaceId">,
+  item: Pick<
+    typeof menaMetaInboxItems.$inferSelect,
+    | "id"
+    | "kind"
+    | "platform"
+    | "conversationId"
+    | "actorId"
+  >,
+): Promise<boolean> {
+  const [newestPendingJob] = await db
+    .select({ inboxItemId: menaMetaAutoReplyJobs.inboxItemId })
+    .from(menaMetaAutoReplyJobs)
+    .innerJoin(
+      menaMetaInboxItems,
+      eq(menaMetaInboxItems.id, menaMetaAutoReplyJobs.inboxItemId),
+    )
+    .where(
+      and(
+        eq(menaMetaAutoReplyJobs.workspaceId, job.workspaceId),
+        inArray(menaMetaAutoReplyJobs.status, ["queued", "processing"]),
+        eq(menaMetaInboxItems.platform, item.platform),
+        eq(menaMetaInboxItems.kind, item.kind),
+        eq(menaMetaInboxItems.conversationId, item.conversationId),
+        ...(item.kind === "comment" && item.actorId
+          ? [eq(menaMetaInboxItems.actorId, item.actorId)]
+          : []),
+      ),
+    )
+    .orderBy(
+      desc(menaMetaInboxItems.occurredAt),
+      desc(menaMetaInboxItems.createdAt),
+      desc(menaMetaInboxItems.id),
+    )
+    .limit(1);
+  return Boolean(newestPendingJob && newestPendingJob.inboxItemId !== item.id);
+}
 
 async function findRelevantCatalogContext(
   workspaceId: string,
@@ -240,7 +314,9 @@ function rankRelevantPost(
       ).length;
       return { post, score: titleMatches * 2 + bodyMatches };
     })
-    .filter(({ score }) => score > 0)
+    // One weak term (a single matching body word) is not enough to pull an
+    // unrelated post — and its photos — into a customer reply.
+    .filter(({ score }) => score >= 2)
     .sort((left, right) => right.score - left.score);
   if (!ranked[0] || (ranked[1] && ranked[1].score === ranked[0].score)) {
     return null;
@@ -720,26 +796,11 @@ async function processJob(job: typeof menaMetaAutoReplyJobs.$inferSelect) {
 
   // A page and another automated page can answer each other forever and spend
   // the workspace AI quota on messages no customer reads.
-  const [recentReplies] = await db
-    .select({ total: sql<number>`count(*)::int` })
-    .from(menaMetaAutoReplyJobs)
-    .innerJoin(
-      menaMetaInboxItems,
-      eq(menaMetaInboxItems.id, menaMetaAutoReplyJobs.inboxItemId),
-    )
-    .where(
-      and(
-        eq(menaMetaAutoReplyJobs.workspaceId, job.workspaceId),
-        eq(menaMetaAutoReplyJobs.status, "sent"),
-        eq(menaMetaInboxItems.platform, item.platform),
-        eq(menaMetaInboxItems.conversationId, item.conversationId),
-        gt(
-          menaMetaAutoReplyJobs.completedAt,
-          new Date(Date.now() - 60 * 60 * 1000),
-        ),
-      ),
-    );
-  if ((recentReplies?.total ?? 0) >= metaAutoReplyHourlyLimit()) {
+  if (await conversationHitHourlyCeiling(
+    job.workspaceId,
+    item.platform,
+    item.conversationId,
+  )) {
     await markJob(
       job.id,
       job.workspaceId,
@@ -752,32 +813,7 @@ async function processJob(job: typeof menaMetaAutoReplyJobs.$inferSelect) {
   // Coalesce a burst: when a newer message/comment in the same conversation is
   // already waiting its own reply, let that one answer the whole thread instead
   // of sending one AI reply (and one AI generation) per message.
-  const [newestPendingJob] = await db
-    .select({ inboxItemId: menaMetaAutoReplyJobs.inboxItemId })
-    .from(menaMetaAutoReplyJobs)
-    .innerJoin(
-      menaMetaInboxItems,
-      eq(menaMetaInboxItems.id, menaMetaAutoReplyJobs.inboxItemId),
-    )
-    .where(
-      and(
-        eq(menaMetaAutoReplyJobs.workspaceId, job.workspaceId),
-        inArray(menaMetaAutoReplyJobs.status, ["queued", "processing"]),
-        eq(menaMetaInboxItems.platform, item.platform),
-        eq(menaMetaInboxItems.kind, item.kind),
-        eq(menaMetaInboxItems.conversationId, item.conversationId),
-        ...(item.kind === "comment" && item.actorId
-          ? [eq(menaMetaInboxItems.actorId, item.actorId)]
-          : []),
-      ),
-    )
-    .orderBy(
-      desc(menaMetaInboxItems.occurredAt),
-      desc(menaMetaInboxItems.createdAt),
-      desc(menaMetaInboxItems.id),
-    )
-    .limit(1);
-  if (newestPendingJob && newestPendingJob.inboxItemId !== item.id) {
+  if (await hasNewerPendingConversationJob(job, item)) {
     await markJob(
       job.id,
       job.workspaceId,
@@ -1040,12 +1076,12 @@ async function processJob(job: typeof menaMetaAutoReplyJobs.$inferSelect) {
         : [];
     const replyImages =
       orderIntake.kind === "draft" ? orderProductImageUrls : productImageUrls;
-    const reply =
+    const generation =
       orderIntake.kind === "reply"
-        ? orderIntake.text
+        ? { text: orderIntake.text, decision: "grounded" as const }
         : orderIntake.kind === "draft"
-          ? formatMetaOrderDraftReply(orderIntake)
-          : await generateMetaAutoReply({
+          ? { text: formatMetaOrderDraftReply(orderIntake), decision: "grounded" as const }
+          : await generateMetaAutoReplyDecision({
               workspaceId: job.workspaceId,
               context,
               post,
@@ -1071,6 +1107,32 @@ async function processJob(job: typeof menaMetaAutoReplyJobs.$inferSelect) {
               totalVerifiedProducts: catalogContext.totalVerifiedProducts,
               isNewArrivalsQuery: catalogContext.isNewArrivalsQuery,
             });
+    const reply = generation.text;
+    if (generation.decision === "withheld") {
+      // Do NOT send anything. The rejected suggestion is stored on the item
+      // for the merchant to review and send manually from the inbox —
+      // the auto reply never reaches the customer on its own.
+      await stashMetaAutoReplyDraft({
+        itemId: item.id,
+        workspaceId: job.workspaceId,
+        text: reply,
+        code: generation.code ?? null,
+      });
+      await markJob(job.id, job.workspaceId, "skipped", "AUTO_REPLY_FACTS_UNVERIFIED");
+      await recordAutoReplyDecision({
+        table: "meta",
+        id: job.id,
+        workspaceId: job.workspaceId,
+        decision: "withheld",
+      });
+      await notifyAutoReplyDraft({
+        workspaceId: job.workspaceId,
+        channel: item.platform,
+        conversationId: item.conversationId,
+        platform: item.platform,
+      });
+      return;
+    }
     const [latestSettings] = await db
       .select()
       .from(menaMetaAutoReplySettings)
@@ -1096,6 +1158,32 @@ async function processJob(job: typeof menaMetaAutoReplyJobs.$inferSelect) {
       .limit(1);
     if (!latestItem || latestItem.replyText) {
       await markJob(job.id, job.workspaceId, "skipped", "ITEM_ALREADY_REPLIED");
+      return;
+    }
+    // Final gate immediately before the send: the model may have thought for
+    // seconds. A newer message waiting on its own reply, or a conversation
+    // that hit the hourly ceiling while the reply was being generated, both
+    // mean this answer must not reach the customer.
+    if (await conversationHitHourlyCeiling(
+      job.workspaceId,
+      item.platform,
+      item.conversationId,
+    )) {
+      await markJob(
+        job.id,
+        job.workspaceId,
+        "skipped",
+        autoReplyLoopGuardCode,
+      );
+      return;
+    }
+    if (await hasNewerPendingConversationJob(job, item)) {
+      await markJob(
+        job.id,
+        job.workspaceId,
+        "skipped",
+        autoReplySupersededCode,
+      );
       return;
     }
     const reservation = await reserveMetaInboxReply(job.workspaceId, item.id);
@@ -1209,6 +1297,17 @@ async function processJob(job: typeof menaMetaAutoReplyJobs.$inferSelect) {
       return;
     }
     await markJob(job.id, job.workspaceId, "sent", null);
+    await recordAutoReplyDecision({
+      table: "meta",
+      id: job.id,
+      workspaceId: job.workspaceId,
+      decision:
+        generation.decision === "corrected"
+          ? "corrected"
+          : generation.decision === "clarification"
+            ? "clarification"
+            : "grounded",
+    });
   } catch (error) {
     if (
       externalSendStarted &&
@@ -1285,4 +1384,49 @@ export async function processMetaAutoReplyQueue(limit = 5): Promise<void> {
 
 export function createMetaAutoReplyJobId(): string {
   return randomUUID();
+}
+
+
+/**
+ * The auto reply was generated but failed the deterministic fact check even
+ * after one self-correction pass. Persist the best rejected suggestion on the
+ * inbox item so the merchant sees it in the conversation and can send it
+ * (or something else) manually. Never sent automatically.
+ */
+async function stashMetaAutoReplyDraft(input: {
+  itemId: string;
+  workspaceId: string;
+  text: string;
+  code: string | null;
+}): Promise<void> {
+  try {
+    await db
+      .update(menaMetaInboxItems)
+      .set({
+        metadata: sql`coalesce(${menaMetaInboxItems.metadata}, '{}'::jsonb)
+          || ${JSON.stringify({
+            autoReplyDraft: {
+              text: input.text,
+              code: input.code,
+              at: new Date().toISOString(),
+            },
+          })}::jsonb`,
+      })
+      .where(
+        and(
+          eq(menaMetaInboxItems.id, input.itemId),
+          eq(menaMetaInboxItems.workspaceId, input.workspaceId),
+        ),
+      );
+  } catch (error) {
+    logger.warn(
+      {
+        workspaceId: input.workspaceId,
+        itemId: input.itemId,
+        errorCode:
+          error instanceof Error ? error.message : "DRAFT_STASH_FAILED",
+      },
+      "Failed to store the withheld auto-reply draft for merchant review",
+    );
+  }
 }

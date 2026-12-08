@@ -255,6 +255,11 @@ export const menaWhatsAppAutoReplyEvents = pgTable(
     leaseExpiresAt: timestamp("lease_expires_at", { withTimezone: true }),
     replyMessageId: text("reply_message_id"),
     errorCode: text("error_code"),
+    /** How the reply pipeline decided: grounded/corrected/clarification/withheld.
+     *  Null on rows recorded before the decision telemetry existed. */
+    autoReplyDecision: text("auto_reply_decision").$type<
+      "grounded" | "corrected" | "clarification" | "withheld"
+    >(),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),

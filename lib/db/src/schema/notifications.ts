@@ -136,7 +136,7 @@ export const pushNotificationOutbox = pgTable(
     ),
     check(
       "mena_push_notification_outbox_event_type_check",
-      sql`${table.eventType} IN ('customer_message', 'publish_failure', 'new_order', 'quota_exhausted')`,
+      sql`${table.eventType} IN ('customer_message', 'publish_failure', 'new_order', 'quota_exhausted', 'auto_reply_draft')`,
     ),
     check(
       "mena_push_notification_outbox_status_check",

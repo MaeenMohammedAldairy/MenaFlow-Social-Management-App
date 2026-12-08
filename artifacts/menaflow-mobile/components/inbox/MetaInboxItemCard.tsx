@@ -25,9 +25,12 @@ export function MetaInboxItemCard({
   onReply,
   onConfirmUnknown,
   onRetryAutoReply,
+  onSendAutoReplyDraft,
+  onDismissAutoReplyDraft,
   sending,
   confirmingUnknown,
   retryingAutoReply,
+  dismissingAutoReplyDraft,
 }: {
   item: MetaInboxItem;
   replyText: string;
@@ -35,9 +38,14 @@ export function MetaInboxItemCard({
   onReply: () => void;
   onConfirmUnknown: () => void;
   onRetryAutoReply: () => void;
+  /** Send the withheld suggestion as-is. */
+  onSendAutoReplyDraft?: (text: string) => void;
+  /** Remove the withheld suggestion without sending it. */
+  onDismissAutoReplyDraft?: () => void;
   sending: boolean;
   confirmingUnknown: boolean;
   retryingAutoReply: boolean;
+  dismissingAutoReplyDraft?: boolean;
 }) {
   const colors = useColors();
   const autoReplyPaused =
@@ -174,6 +182,81 @@ export function MetaInboxItemCard({
               </Text>
             </Pressable>
           ) : null}
+        </View>
+      ) : null}
+
+      {item.autoReplyDraft?.text &&
+      !item.replyText &&
+      !item.replyStatus &&
+      onSendAutoReplyDraft ? (
+        <View
+          style={[
+            styles.draftSuggestion,
+            {
+              backgroundColor: colors.accent,
+              borderColor: colors.warning,
+            },
+          ]}
+        >
+          <View style={styles.replyHeading}>
+            <Icon name="sparkles" size={13} color={colors.warning} />
+            <Text
+              style={[styles.draftHeading, { color: colors.warning }]}
+            >
+              اقتراح رد آلي — يحتاج اعتمادك
+            </Text>
+          </View>
+          <Text
+            selectable
+            style={[styles.message, { color: colors.foreground }]}
+          >
+            {item.autoReplyDraft.text}
+          </Text>
+          <Text
+            style={[styles.draftHint, { color: colors.mutedForeground }]}
+          >
+            لم يُرسل هذا الرد لأنه لم يجتز فحص مطابقة الكتالوج. يمكنك إرساله كما هو أو تعديله في حقل الرد.
+          </Text>
+          <View style={styles.draftActions}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="إرسال الاقتراح كما هو"
+              onPress={() => onSendAutoReplyDraft(item.autoReplyDraft!.text)}
+              style={[
+                styles.draftSend,
+                { backgroundColor: colors.primary },
+              ]}
+            >
+              <Icon name="send" size={14} color={colors.primaryForeground} />
+              <Text style={[styles.draftSendText, { color: colors.primaryForeground }]}>
+                إرسال الاقتراح
+              </Text>
+            </Pressable>
+            {onDismissAutoReplyDraft ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="تجاهل الاقتراح"
+                disabled={dismissingAutoReplyDraft}
+                onPress={onDismissAutoReplyDraft}
+                style={[
+                  styles.draftDismiss,
+                  {
+                    borderColor: colors.controlBorder,
+                    opacity: dismissingAutoReplyDraft ? 0.6 : 1,
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.draftDismissText,
+                    { color: colors.mutedForeground },
+                  ]}
+                >
+                  {dismissingAutoReplyDraft ? "جارٍ التجاهل..." : "تجاهل"}
+                </Text>
+              </Pressable>
+            ) : null}
+          </View>
         </View>
       ) : null}
 
@@ -340,6 +423,49 @@ const styles = StyleSheet.create({
     fontSize: 14,
     textAlign: "right",
     writingDirection: "rtl",
+  },
+  draftSuggestion: {
+    gap: 8,
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 11,
+  },
+  draftHeading: {
+    fontSize: 12.5,
+    fontWeight: "700",
+    textAlign: "right",
+  },
+  draftHint: {
+    fontSize: 11.5,
+    lineHeight: 17,
+    textAlign: "right",
+  },
+  draftActions: {
+    flexDirection: "row",
+    gap: 10,
+    justifyContent: "flex-start",
+  },
+  draftSend: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    borderRadius: 999,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+  },
+  draftSendText: {
+    fontSize: 12.5,
+    fontWeight: "700",
+  },
+  draftDismiss: {
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    justifyContent: "center",
+  },
+  draftDismissText: {
+    fontSize: 12.5,
   },
   sendButton: {
     width: 44,

@@ -254,3 +254,41 @@ test("uses Evolution's pushName/senderName fields and rejects non-names", () => 
   assert.equal(normalizeWhatsAppDirectSenderName("x".repeat(121)), null);
   assert.equal(normalizeWhatsAppDirectSenderName(42), null);
 });
+
+test("redacts phone numbers written in Arabic-Indic and Extended Arabic-Indic digits", () => {
+  const arabicDigits = redactWhatsAppPrivateData("كلمني على ٠٩٦٧٧٧٧١٢٣٤٥٦ بسرعة");
+  assert.equal(arabicDigits.includes("٧٧٧١٢٣٤٥٦"), false);
+  const extended = redactWhatsAppPrivateData("رقمي ۰۹۶۷۷۷۱۲۳۴۵۶");
+  assert.equal(extended.includes("۷۷۷۱۲۳۴۵۶"), false);
+});
+
+test("redacts emails, URLs and WhatsApp JIDs anywhere in free text", () => {
+  const redacted = redactWhatsAppPrivateData(
+    "مراسلتي على fatima@example.com أو عبر https://wa.me/967777123456 أو 967777123456@s.whatsapp.net",
+  );
+  assert.equal(redacted.includes("fatima@example.com"), false);
+  assert.equal(redacted.includes("wa.me"), false);
+  assert.equal(redacted.includes("@s.whatsapp.net"), false);
+});
+
+test("keeps prices written next to a currency word while redacting phone-shaped runs", () => {
+  const kept = redactWhatsAppPrivateData("السيارة بسعر 1250000 ريال فقط");
+  assert.match(kept, /1250000 ريال/);
+  const redacted = redactWhatsAppPrivateData("رقمي المفضل 967777123456 متاح دائما");
+  assert.equal(redacted.includes("967777123456"), false);
+});
+
+test("redactPrivateDataTurns scrubs every turn including business replies", async () => {
+  const { redactPrivateDataTurns } = await import("./whatsapp-direct-messages.ts");
+  const turns = redactPrivateDataTurns([
+    { role: "customer", text: "رقم طلبي 967777123456" },
+    { role: "business", text: "تم تسجيله على 967777123456 بنجاح" },
+  ]);
+  assert.ok(turns.every((turn) => !turn.text.includes("967777123456")));
+});
+
+test("redaction is idempotent on already-scrubbed text", () => {
+  const once = redactWhatsAppPrivateData("رقم الهاتف: +967777123456");
+  const twice = redactWhatsAppPrivateData(once);
+  assert.equal(twice, once);
+});
