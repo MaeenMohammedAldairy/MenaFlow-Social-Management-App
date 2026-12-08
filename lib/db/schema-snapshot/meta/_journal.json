@@ -190,6 +190,20 @@
       "when": 1796760406819,
       "tag": "0026_military_songbird",
       "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1796762831337,
+      "tag": "0027_odd_thunderbolt_ross",
+      "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1796763649963,
+      "tag": "0028_bright_prima",
+      "breakpoints": true
     }
   ]
 }

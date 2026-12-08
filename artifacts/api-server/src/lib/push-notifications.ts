@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { and, asc, desc, eq, inArray, lt, lte, or, sql } from "drizzle-orm";
 import {
   db,
+  pool,
   pushNotificationOutbox,
   pushNotificationTokens,
   workspaceMembers,
@@ -214,7 +215,9 @@ export async function unregisterPushToken(
  * stopped receiving, and so a reinstall re-enables instead of inserting a second
  * row for the same string.
  */
-export async function disableUnregisteredTokens(tokens: string[]): Promise<number> {
+export async function disableUnregisteredTokens(
+  tokens: string[],
+): Promise<number> {
   if (tokens.length === 0) return 0;
 
   const updated = await db
@@ -247,9 +250,7 @@ export async function disableUnregisteredTokens(tokens: string[]): Promise<numbe
 export async function pruneStalePushTokens(
   olderThanDays = 90,
 ): Promise<number> {
-  const cutoff = new Date(
-    Date.now() - olderThanDays * 24 * 60 * 60 * 1000,
-  );
+  const cutoff = new Date(Date.now() - olderThanDays * 24 * 60 * 60 * 1000);
 
   const deleted = await db
     .delete(pushNotificationTokens)
@@ -500,12 +501,13 @@ function retryDelayMs(attempts: number): number {
 
 async function settle(
   id: string,
-  status: "sent" | "failed" | "unknown",
+  status: "queued" | "sent" | "failed" | "unknown",
   options: {
     error?: string | null;
     nextRunAt?: Date;
     recipientCount?: number;
     sentAt?: Date | null;
+    retryTokens?: string[] | null;
   } = {},
 ): Promise<void> {
   const now = new Date();
@@ -516,6 +518,7 @@ async function settle(
       lastError: options.error ?? null,
       nextRunAt: options.nextRunAt ?? now,
       leaseExpiresAt: null,
+      retryTokens: options.retryTokens ?? null,
       ...(options.sentAt ? { sentAt: options.sentAt } : {}),
       ...(typeof options.recipientCount === "number"
         ? { recipientCount: options.recipientCount }
@@ -612,15 +615,22 @@ async function claimDueNotifications(now: Date) {
 async function deliverOne(
   row: typeof pushNotificationOutbox.$inferSelect,
 ): Promise<void> {
-  const recipients = await resolveRecipients(
+  const resolved = await resolveRecipients(
     row.workspaceId,
     row.recipientUserId,
   );
+  const pending = row.retryTokens === null ? null : new Set(row.retryTokens);
+  const recipients = pending
+    ? resolved.filter((recipient) => pending.has(recipient.token))
+    : resolved;
 
   if (recipients.length === 0) {
     // Nobody has registered a device yet. Not an error, and retrying cannot
     // change it, so the row settles immediately.
-    await settle(row.id, "sent", { recipientCount: 0, sentAt: new Date() });
+    await settle(row.id, "sent", {
+      recipientCount: row.recipientCount,
+      sentAt: new Date(),
+    });
     return;
   }
 
@@ -635,7 +645,11 @@ async function deliverOne(
     })
     .where(eq(pushNotificationOutbox.id, row.id));
 
-  const payload = { title: row.title, body: row.body, data: row.data as Record<string, string> };
+  const payload = {
+    title: row.title,
+    body: row.body,
+    data: row.data as Record<string, string>,
+  };
   const results: SendPushResult[] = [];
 
   for (const chunk of chunkPushMessages(
@@ -650,30 +664,50 @@ async function deliverOne(
     );
   }
 
+  // Persist each accepted ticket before settling the outbox row. If this write
+  // fails after a send, the catch path marks the outcome unknown, never resends.
+  const tickets = results.flatMap((result) => result.acceptedTickets ?? []);
+  if (tickets.length > 0) {
+    await pool.query(
+      `INSERT INTO public.mena_push_receipts (ticket_id, notification_id, token)
+      SELECT t.id, $1, t.token FROM unnest($2::text[], $3::text[]) AS t(id, token)
+      ON CONFLICT (ticket_id) DO NOTHING`,
+      [
+        row.id,
+        tickets.map((ticket) => ticket.id),
+        tickets.map((ticket) => ticket.token),
+      ],
+    );
+  }
+
   const notRegistered = results.flatMap((result) => result.deviceNotRegistered);
   await disableUnregisteredTokens(notRegistered);
 
-  const accepted = results.reduce((total, result) => total + result.accepted, 0);
+  const accepted = results.reduce(
+    (total, result) => total + result.accepted,
+    0,
+  );
   const retryable = results.flatMap((result) => result.retryable);
   const permanent = results.flatMap((result) => result.permanent);
-  const requestError = results.find((result) => result.requestError)?.requestError;
+  const requestError = results.find(
+    (result) => result.requestError,
+  )?.requestError;
   const lastError =
-    requestError ?? results.find((result) => result.lastErrorMessage)?.lastErrorMessage;
+    requestError ??
+    results.find((result) => result.lastErrorMessage)?.lastErrorMessage;
 
-  // Settlement rules, in the order they are checked:
-  //
-  //   accepted > 0            → sent. Partial success is success: the devices
-  //                             that got through must not be alerted again just
-  //                             because a different token turned out to be dead.
-  //   nothing, retryable,     → failed with a scheduled retry. Expo said "later"
-  //   attempts left             (429, 5xx, dropped request).
-  //   nothing, otherwise      → failed, terminal. Either the retry budget is
-  //                             spent or every token was rejected outright.
-  if (accepted > 0) {
-    await settle(row.id, "sent", {
-      error: lastError,
-      recipientCount: accepted,
-      sentAt: new Date(),
+  const totalAccepted = row.recipientCount + accepted;
+
+  // A transport failure can occur after Expo accepted a request. Retrying it
+  // blindly could alert the same device twice; leave it for investigation.
+  if (
+    results.some((result) =>
+      result.requestError?.startsWith("EXPO_REQUEST_FAILED:"),
+    )
+  ) {
+    await settle(row.id, "unknown", {
+      error: "PUSH_SEND_RESULT_UNKNOWN",
+      recipientCount: totalAccepted,
     });
     return;
   }
@@ -688,10 +722,11 @@ async function deliverOne(
       ? retryAfterSeconds * 1000
       : retryDelayMs(row.attempts);
 
-    await settle(row.id, "failed", {
+    await settle(row.id, "queued", {
       error: lastError ?? "PUSH_DELIVERY_INCOMPLETE",
       nextRunAt: new Date(Date.now() + delayMs),
-      recipientCount: 0,
+      recipientCount: totalAccepted,
+      retryTokens: retryable,
     });
     logger.warn(
       {
@@ -704,6 +739,15 @@ async function deliverOne(
       },
       "Push notification delivery failed and will be retried",
     );
+    return;
+  }
+
+  if (totalAccepted > 0) {
+    await settle(row.id, "sent", {
+      error: lastError,
+      recipientCount: totalAccepted,
+      sentAt: new Date(),
+    });
     return;
   }
 
@@ -745,12 +789,42 @@ export async function processPushNotificationQueue(): Promise<number> {
     try {
       await deliverOne(row);
     } catch (error) {
-      // An unexpected throw is a code or database fault, not an Expo rejection:
-      // release the row for another attempt instead of losing the alert.
-      await settle(row.id, "failed", {
-        error: error instanceof Error ? error.message : "PUSH_DELIVERY_ERROR",
-        nextRunAt: new Date(Date.now() + retryDelayMs(row.attempts)),
-      }).catch(() => undefined);
+      // Before sending, a retry is safe. After entering `sending`, an exception
+      // may have occurred after Expo accepted a message; never blindly resend it.
+      const now = new Date();
+      const errorText =
+        error instanceof Error ? error.message : "PUSH_DELIVERY_ERROR";
+      await db
+        .update(pushNotificationOutbox)
+        .set({
+          status: row.attempts < maxAttempts() ? "queued" : "failed",
+          lastError: errorText,
+          nextRunAt: new Date(now.getTime() + retryDelayMs(row.attempts)),
+          leaseExpiresAt: null,
+          updatedAt: now,
+        })
+        .where(
+          and(
+            eq(pushNotificationOutbox.id, row.id),
+            eq(pushNotificationOutbox.status, "processing"),
+          ),
+        )
+        .catch(() => undefined);
+      await db
+        .update(pushNotificationOutbox)
+        .set({
+          status: "unknown",
+          lastError: "PUSH_SEND_RESULT_UNKNOWN",
+          leaseExpiresAt: null,
+          updatedAt: now,
+        })
+        .where(
+          and(
+            eq(pushNotificationOutbox.id, row.id),
+            eq(pushNotificationOutbox.status, "sending"),
+          ),
+        )
+        .catch(() => undefined);
       logger.error(
         { err: error, notificationId: row.id, eventType: row.eventType },
         "Push notification delivery threw",

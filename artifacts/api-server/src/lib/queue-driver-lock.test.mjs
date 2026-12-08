@@ -75,6 +75,7 @@ function fakePool() {
     connections: 0,
     clients,
     failSelectOne: false,
+    failUnlock: false,
     async connect() {
       pool.connections += 1;
       const id = pool.connections;
@@ -101,6 +102,7 @@ function fakePool() {
             return { rows: [{ locked }] };
           }
           if (sql.includes("pg_advisory_unlock")) {
+            if (pool.failUnlock) throw new Error("unlock failed");
             if (holder === id) holder = null;
             return { rows: [{ pg_advisory_unlock: true }] };
           }
@@ -110,7 +112,8 @@ function fakePool() {
           }
           throw new Error(`unexpected query: ${sql}`);
         },
-        release: () => {
+        release: (destroy) => {
+          client.destroyed = Boolean(destroy);
           if (released) throw new Error("release called twice");
           released = true;
           if (holder === id) holder = null;
@@ -268,4 +271,13 @@ test("keep-alive query failure triggers lock recovery", async () => {
 
   await controller.stop();
   assert.equal(releasedCount, 2);
+});
+
+
+test("a failed unlock destroys the session instead of returning a lock to the pool", async () => {
+  const pool = fakePool();
+  const lock = await acquireQueueDriverLock({ pool, log: { error: () => {}, warn: () => {} } });
+  pool.failUnlock = true;
+  await lock.release();
+  assert.equal(pool.clients[0].destroyed, true);
 });

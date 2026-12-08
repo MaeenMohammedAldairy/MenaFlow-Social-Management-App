@@ -1,5 +1,9 @@
-import { processWhatsAppWebhookInbox, purgeExpiredWhatsAppWebhookDeliveries } from "./whatsapp-webhook-inbox.ts";
+import {
+  processWhatsAppWebhookInbox,
+  purgeExpiredWhatsAppWebhookDeliveries,
+} from "./whatsapp-webhook-inbox.ts";
 import { logger } from "./logger";
+import { processPushReceiptQueue } from "./push-receipts.ts";
 import {
   startBackgroundWorkerLoop,
   type BackgroundWorkerLoopHandle,
@@ -63,6 +67,7 @@ type WorkerName =
   | "product-publication"
   | "media-download"
   | "media-thumbnails"
+  | "push-receipts"
   | "push-notifications"
   | "push-notification-retention";
 
@@ -333,6 +338,16 @@ const workers: WorkerDefinition[] = [
     errorMessage: "Push notification queue poll failed",
   },
   {
+    name: "push-receipts",
+    intervalMs: 60_000,
+    enabled: () =>
+      process.env.PUSH_NOTIFICATION_WORKER_ENABLED !== "false" &&
+      isPushDeliveryConfigured(),
+    run: processPushReceiptQueue,
+    disabledMessage: "Push receipt worker disabled",
+    errorMessage: "Push receipt poll failed",
+  },
+  {
     // Settled rows are kept only so a repeated dedupe bucket still collides;
     // purging them hourly is what keeps that constraint from growing forever.
     name: "push-notification-retention",
@@ -358,7 +373,11 @@ const workers: WorkerDefinition[] = [
 let workerPassRotationOffset = 0;
 
 export async function runAppWorkersOnce(
-  options: { only?: readonly string[] | null; budgetMs?: number } = {},
+  options: {
+    only?: readonly string[] | null;
+    budgetMs?: number;
+    shouldContinue?: () => boolean;
+  } = {},
 ): Promise<WorkerPassResult> {
   const only = options.only && options.only.length > 0 ? options.only : null;
   const startOffset = only ? 0 : workerPassRotationOffset;
@@ -366,7 +385,9 @@ export async function runAppWorkersOnce(
     workerPassRotationOffset = (workerPassRotationOffset + 1) % workers.length;
   }
   if (!(await processSchemaGate.shouldRun())) {
-    const selected = only ? workers.filter((w) => only.includes(w.name)) : workers;
+    const selected = only
+      ? workers.filter((w) => only.includes(w.name))
+      : workers;
     return {
       ran: [],
       disabled: selected.filter((w) => !w.enabled()).map((w) => w.name),
@@ -392,6 +413,7 @@ export async function runAppWorkersOnce(
     })),
     only,
     budgetMs: options.budgetMs,
+    shouldContinue: options.shouldContinue,
     startOffset,
   });
 }
@@ -425,7 +447,10 @@ export function startAppWorkerLoops(selectedName = "all"): AppWorkerLoops {
           return 0;
         },
         (error) => {
-          logger.error({ err: error, worker: worker.name }, worker.errorMessage);
+          logger.error(
+            { err: error, worker: worker.name },
+            worker.errorMessage,
+          );
         },
         worker.intervalMs,
         false,

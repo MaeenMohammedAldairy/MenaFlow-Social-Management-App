@@ -1,0 +1,1 @@
+ALTER TABLE "mena_push_notification_outbox" ADD COLUMN "retry_tokens" jsonb;

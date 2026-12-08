@@ -2,6 +2,14 @@ import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 import express from "express";
 
+let lockAvailable = true;
+let lockReleases = 0;
+const dbMock = mock.module("@workspace/db", { namedExports: { pool: {} } });
+const lockMock = mock.module("../lib/queue-driver-lock.ts", { namedExports: {
+  acquireQueueDriverLock: async () => ({ ownsQueues: lockAvailable, heldByAnother: !lockAvailable, release: async () => { lockReleases++; } }),
+} });
+test.after(() => { dbMock.restore(); lockMock.restore(); });
+
 const calls = [];
 let nextResult = null;
 const workersMock = mock.module("../lib/app-workers.ts", {
@@ -40,7 +48,10 @@ for (const method of ["GET", "POST"]) {
     const body = await res.json();
     assert.deepEqual(body.ran, ["product-publication"]);
     assert.equal(body.budgetMs, 25_000);
-    assert.deepEqual(calls, [{ only: ["product-publication"], budgetMs: 25_000 }]);
+    assert.equal(calls.length, 1);
+    assert.deepEqual(calls[0].only, ["product-publication"]);
+    assert.equal(calls[0].budgetMs, 25_000);
+    assert.equal(calls[0].shouldContinue(), true);
   });
 
   test(`${method} returns 503 naming missing migrations when the schema gate pauses the pass`, async () => {
@@ -80,3 +91,38 @@ for (const method of ["GET", "POST"]) {
     assert.deepEqual(calls, []);
   });
 }
+
+test("a failed worker produces a non-success status for scheduler monitoring", async () => {
+  nextResult = { ran: [], failed: [{ name: "push", error: "failure" }], busy: [], deferred: [] };
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}/api/internal/worker-tick`, {
+      headers: { authorization: `Bearer ${secret}` },
+    });
+    assert.equal(res.status, 503);
+    assert.equal((await res.json()).code, "WORKER_TICK_PARTIAL_FAILURE");
+  } finally {
+    nextResult = null;
+  }
+});
+
+
+test("a tick refuses to run while another driver holds the lock", async () => {
+  calls.length = 0;
+  lockAvailable = false;
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}/api/internal/worker-tick`, { headers: { authorization: `Bearer ${secret}` } });
+    assert.equal(res.status, 503);
+    assert.equal((await res.json()).code, "WORKER_DRIVER_BUSY");
+    assert.deepEqual(calls, []);
+  } finally { lockAvailable = true; }
+});
+
+test("a tick releases its lock after a failure", async () => {
+  const before = lockReleases;
+  nextResult = { ran: [], failed: [{ name: "push", error: "failed" }], busy: [], deferred: [] };
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}/api/internal/worker-tick`, { headers: { authorization: `Bearer ${secret}` } });
+    assert.equal(res.status, 503);
+    assert.equal(lockReleases, before + 1);
+  } finally { nextResult = null; }
+});

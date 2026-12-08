@@ -223,15 +223,17 @@ export async function acquireQueueDriverLock(
         if (released) return;
         released = true;
         cleanupConnectionHandlers();
+        let destroy = false;
         try {
           // Closing the connection is what actually drops the lock; the explicit
           // unlock keeps the intent readable and shortens the window if the pool
           // ever changes to keep connections alive.
           await client.query("SELECT pg_advisory_unlock($1)", [key]);
         } catch (error) {
+          destroy = true;
           log.warn({ err: error }, "Queue driver lock: unlock query failed; closing the connection");
         } finally {
-          client.release();
+          client.release(destroy);
         }
       },
     };
@@ -262,6 +264,8 @@ export function startQueueDriverLockController(options: {
   key?: number;
   retryMs?: number;
   keepAliveMs?: number;
+  /** Keep standalone workers alive while waiting for another driver. */
+  keepProcessAlive?: boolean;
   log?: LockLogger;
   onAcquire: () => void | Promise<void>;
   onRelease: () => void | Promise<void>;
@@ -290,7 +294,7 @@ export function startQueueDriverLockController(options: {
       retryTimer = null;
       enqueueAttempt();
     }, retryMs);
-    retryTimer.unref?.();
+    if (!options.keepProcessAlive) retryTimer.unref?.();
   };
 
   const enqueueTransition = (task: () => Promise<void>) => {

@@ -172,3 +172,15 @@ test("the worker list and the tick share one definition, not two", async () => {
   assert.match(tick, /runAppWorkersOnce/);
   assert.match(tick, /workerTickAccessDecision|decideWorkerTickAccess/);
 });
+
+
+test("no new workers start after driver ownership is lost", async () => {
+  let owned = true;
+  const result = await runWorkerPass({
+    inFlight: new Set(),
+    shouldContinue: () => owned,
+    definitions: [worker("first", { run: async () => { owned = false; } }), worker("second")],
+  });
+  assert.deepEqual(result.ran, ["first"]);
+  assert.deepEqual(result.deferred, ["second"]);
+});

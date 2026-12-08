@@ -4,12 +4,7 @@
  * Pure apart from one injected `fetch`, so the error classification — the part
  * worth testing — runs in CI without a network and without a database.
  *
- * Scope note: this handles *tickets*, which is the response to a send request
- * and the only place Expo reports `DeviceNotRegistered`. Expo also offers a
- * second *receipts* endpoint that reports whether a delivered message reached
- * the device. Receipts are deliberately not implemented: nothing in this
- * product can act on "accepted but not delivered" differently from "delivered",
- * while tickets do carry an actionable signal (stop using this token).
+ * Expo tickets identify asynchronous receipts; acceptance is not delivery.
  */
 
 export const EXPO_PUSH_URL = "https://exp.host/--/api/v2/push/send";
@@ -41,12 +36,13 @@ export type PushTicketError = {
 };
 
 export type PushTicket =
-  | { status: "ok"; id?: string }
-  | { status: "error"; error: PushTicketError };
+  { status: "ok"; id?: string } | { status: "error"; error: PushTicketError };
 
 export type SendPushResult = {
   /** Tickets Expo accepted. Acceptance is not delivery. */
   accepted: number;
+  /** Ticket identifiers that can later be checked against Expo receipts. */
+  acceptedTickets?: Array<{ id: string; token: string }>;
   /** Tokens Expo will never accept again — the caller must disable them. */
   deviceNotRegistered: string[];
   /** Tokens whose failure may be transient; the caller may retry. */
@@ -67,10 +63,7 @@ export type SendPushResult = {
  * to be transient than fatal and dropping an alert silently is the worse
  * failure.
  */
-const PERMANENT_ERROR_CODES = new Set([
-  "MessageTooBig",
-  "InvalidCredentials",
-]);
+const PERMANENT_ERROR_CODES = new Set(["MessageTooBig", "InvalidCredentials"]);
 
 export function chunkPushMessages(
   messages: PushMessage[],
@@ -126,7 +119,8 @@ export function buildPushRequestInit(
     // The Expo response can be large for a 100-message batch.
     "accept-encoding": "gzip, deflate",
   };
-  if (accessToken?.trim()) headers.authorization = `Bearer ${accessToken.trim()}`;
+  if (accessToken?.trim())
+    headers.authorization = `Bearer ${accessToken.trim()}`;
 
   return {
     method: "POST",
@@ -167,6 +161,15 @@ export function classifyPushResponse(
     return result;
   }
 
+  // A short response leaves the missing recipients unaccounted for. Retry only
+  // those recipients, not tickets already accepted by Expo.
+  if (data.length !== messages.length) {
+    result.requestError = "EXPO_RESPONSE_TICKET_COUNT_MISMATCH";
+    result.retryable.push(
+      ...messages.slice(data.length).map((message) => message.to),
+    );
+  }
+
   data.forEach((ticket, index) => {
     const token = messages[index]?.to;
     if (!token) return;
@@ -174,13 +177,19 @@ export function classifyPushResponse(
     const status = (ticket as PushTicket | null)?.status;
     if (status === "ok") {
       result.accepted += 1;
+      const id = (ticket as { id?: unknown }).id;
+      if (typeof id === "string" && id.length > 0) {
+        (result.acceptedTickets ??= []).push({ id, token });
+      }
       return;
     }
 
-    const details = (ticket as { details?: { error?: string } } | null)?.details;
+    const details = (ticket as { details?: { error?: string } } | null)
+      ?.details;
     const code = details?.error;
     const message =
-      (ticket as { message?: string } | null)?.message ?? "UNKNOWN_TICKET_ERROR";
+      (ticket as { message?: string } | null)?.message ??
+      "UNKNOWN_TICKET_ERROR";
 
     // Keeps the first ticket error, which is the one worth putting in
     // last_error; a batch of failures almost always shares a single cause.
@@ -220,7 +229,12 @@ export async function sendPushBatch(
   options: SendPushOptions = {},
 ): Promise<SendPushResult> {
   if (messages.length === 0) {
-    return { accepted: 0, deviceNotRegistered: [], retryable: [], permanent: [] };
+    return {
+      accepted: 0,
+      deviceNotRegistered: [],
+      retryable: [],
+      permanent: [],
+    };
   }
   if (messages.length > MAX_MESSAGES_PER_REQUEST) {
     throw new Error(
@@ -240,7 +254,9 @@ export async function sendPushBatch(
     });
 
     if (response.status === 429) {
-      const retryAfterSeconds = parseRetryAfter(response.headers.get("retry-after"));
+      const retryAfterSeconds = parseRetryAfter(
+        response.headers.get("retry-after"),
+      );
       return {
         accepted: 0,
         deviceNotRegistered: [],
@@ -260,8 +276,9 @@ export async function sendPushBatch(
 
     if (!response.ok) {
       // 5xx and unexpected 4xx are transport-level: retry the whole batch.
-      const detail = (payload as { errors?: Array<{ message?: string }> } | null)
-        ?.errors?.[0]?.message;
+      const detail = (
+        payload as { errors?: Array<{ message?: string }> } | null
+      )?.errors?.[0]?.message;
       return {
         accepted: 0,
         deviceNotRegistered: [],
@@ -282,6 +299,53 @@ export async function sendPushBatch(
       permanent: [],
       requestError: `EXPO_REQUEST_FAILED:${reason}`,
     };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export const EXPO_RECEIPTS_URL = "https://exp.host/--/api/v2/push/getReceipts";
+
+/** Returns raw Expo receipt data; missing IDs are still pending. */
+export async function fetchPushReceipts(
+  ids: string[],
+  options: {
+    accessToken?: string | null;
+    fetchImpl?: typeof fetch;
+    timeoutMs?: number;
+  } = {},
+): Promise<Record<string, unknown>> {
+  if (ids.length === 0) return {};
+  if (ids.length > 1000)
+    throw new Error("Expo receipt requests accept at most 1000 IDs");
+  const headers: Record<string, string> = {
+    "content-type": "application/json",
+    accept: "application/json",
+  };
+  if (options.accessToken?.trim())
+    headers.authorization = `Bearer ${options.accessToken.trim()}`;
+  const controller = new AbortController();
+  const timer = setTimeout(
+    () => controller.abort(),
+    options.timeoutMs ?? 10_000,
+  );
+  try {
+    const response = await (options.fetchImpl ?? fetch)(EXPO_RECEIPTS_URL, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ ids }),
+      signal: controller.signal,
+    });
+    if (!response.ok) throw new Error(`EXPO_RECEIPTS_HTTP_${response.status}`);
+    const payload = (await response.json()) as { data?: unknown };
+    if (
+      !payload ||
+      !payload.data ||
+      typeof payload.data !== "object" ||
+      Array.isArray(payload.data)
+    )
+      throw new Error("EXPO_RECEIPTS_INVALID_RESPONSE");
+    return payload.data as Record<string, unknown>;
   } finally {
     clearTimeout(timer);
   }

@@ -1,6 +1,8 @@
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import express, { type Express } from "express";
+import { pool } from "@workspace/db";
+import { PostgresRateLimitStore } from "./lib/postgres-rate-limit-store";
 import cors from "cors";
 import helmet from "helmet";
 import rateLimit, { ipKeyGenerator } from "express-rate-limit";
@@ -45,7 +47,20 @@ const rateLimitKey = (req: express.Request): string => {
   const userId = requestOwnerId(req);
   return userId ? `user:${userId}` : requestIpKey(req);
 };
+// Production uses a shared store by default. Development and tests can use the
+// in-memory store; an explicit setting also permits testing PostgreSQL locally.
+const rateStoreMode =
+  process.env.MENA_RATE_LIMIT_STORE ??
+  (process.env.NODE_ENV === "production" ? "postgres" : "memory");
+if (!["postgres", "memory"].includes(rateStoreMode))
+  throw new Error("MENA_RATE_LIMIT_STORE must be postgres or memory");
+const rateStore = (name: string) =>
+  rateStoreMode === "postgres"
+    ? new PostgresRateLimitStore(pool, name)
+    : undefined;
+
 const clerkAuthRateLimit = rateLimit({
+  store: rateStore("clerk-auth"),
   windowMs: 15 * 60_000,
   limit: 120,
   standardHeaders: true,
@@ -59,6 +74,7 @@ const clerkAuthRateLimit = rateLimit({
   },
 });
 const evolutionWebhookRateLimit = rateLimit({
+  store: rateStore("evolution-webhook"),
   windowMs: 60_000,
   limit: 1_200,
   standardHeaders: true,
@@ -72,6 +88,7 @@ const evolutionWebhookRateLimit = rateLimit({
   },
 });
 const ownerConsoleRateLimit = rateLimit({
+  store: rateStore("owner-console"),
   windowMs: 60_000,
   limit: 120,
   standardHeaders: true,
@@ -85,6 +102,7 @@ const ownerConsoleRateLimit = rateLimit({
   },
 });
 const apiRateLimit = rateLimit({
+  store: rateStore("api"),
   windowMs: 60_000,
   limit: 300,
   standardHeaders: true,
@@ -105,6 +123,7 @@ const apiRateLimit = rateLimit({
   },
 });
 const aiContentRateLimit = rateLimit({
+  store: rateStore("ai-content"),
   windowMs: 60_000,
   limit: 8,
   standardHeaders: false,
@@ -246,9 +265,12 @@ if (ownerConsoleAvailable) {
   });
 } else {
   app.get(/^\/owner(?:\/.*)?$/, (_req, res) => {
-    res.status(503).type("text/plain").send(
-      "Owner console is not built. Run `pnpm --filter @workspace/owner-console run build` and restart the API.",
-    );
+    res
+      .status(503)
+      .type("text/plain")
+      .send(
+        "Owner console is not built. Run `pnpm --filter @workspace/owner-console run build` and restart the API.",
+      );
   });
 }
 

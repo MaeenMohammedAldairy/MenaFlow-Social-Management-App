@@ -57,6 +57,7 @@ mock.module("drizzle-orm", { namedExports: {
     if (parts.join("?").includes("coalesce")) {
       return (row) => values[0](row) ?? values[1](row);
     }
+    if (parts.join("") === "now() + interval '15 minutes'") return drizzle.sql(parts, ...values);
     throw new Error(`unexpected SQL in auto-accept test: ${parts.join("?")}`);
   },
 } });

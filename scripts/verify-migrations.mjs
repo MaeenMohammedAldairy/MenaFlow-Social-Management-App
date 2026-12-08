@@ -1,7 +1,9 @@
 /**
  * Applies every `supabase/migrations/*.sql` file verbatim, in filename order,
  * against a fresh disposable scratch PostgreSQL database created from template0
- * and dropped on exit — so CI's migration gate never mutates the database that
+ * and compare its public columns against the latest Drizzle snapshot. It does
+ * not check types, defaults or constraints. The scratch database is dropped on
+ * exit — so CI's migration gate never mutates the database that
  * the integration test step uses next.
  *
  * Usage:
@@ -10,6 +12,8 @@
  */
 import { createRequire } from "node:module";
 import path from "node:path";
+import { readFileSync, readdirSync } from "node:fs";
+import { missingSnapshotColumns } from "./schema-migration-parity.mjs";
 import { fileURLToPath } from "node:url";
 import {
   ensureVanillaPgShims,
@@ -60,6 +64,13 @@ try {
       throw new Error(`Migration ${name} failed: ${error.message}`, { cause: error });
     }
   }
+  const snapshotDir = path.resolve(here, "../lib/db/schema-snapshot/meta");
+  const latestSnapshot = readdirSync(snapshotDir).filter((name) => /^\d+_snapshot\.json$/.test(name)).sort().at(-1);
+  if (!latestSnapshot) throw new Error("No Drizzle schema snapshot found");
+  const snapshot = JSON.parse(readFileSync(path.join(snapshotDir, latestSnapshot), "utf8"));
+  const columns = await scratch.query("SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = 'public'");
+  const missing = missingSnapshotColumns(snapshot, columns.rows);
+  if (missing.length) throw new Error(`Migrations are missing Drizzle schema columns:\n${missing.join("\n")}`);
   const applied = await scratch.query(
     "SELECT COUNT(*)::int AS n FROM information_schema.tables WHERE table_schema = 'public'",
   );

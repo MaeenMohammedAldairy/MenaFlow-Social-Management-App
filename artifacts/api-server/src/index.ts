@@ -30,7 +30,13 @@ let shutdownPromise: Promise<void> | null = null;
 
 const server = app.listen(port, "0.0.0.0", () => {
   logger.info({ host: "0.0.0.0", port }, "Server listening");
-  void startQueuesOnceLocked();
+  if (process.env.MENA_API_WORKERS_ENABLED !== "false") {
+    startQueuesOnceLocked();
+  } else {
+    logger.info(
+      "API background workers disabled; an external driver is required",
+    );
+  }
 });
 
 // The listen callback receives no error; a bind failure (e.g. EADDRINUSE) is
