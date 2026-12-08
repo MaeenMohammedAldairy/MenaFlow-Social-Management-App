@@ -1,3 +1,4 @@
+import { guardAutoReplyFacts } from "./auto-reply-fact-guard.ts";
 import { evolutionRequest } from "./whatsapp-evolution.ts";
 import {
   callMeteredAiProvider,
@@ -9,7 +10,6 @@ import {
 } from "./whatsapp-auto-reply-policy.ts";
 import { whatsappDirectPhoneNumber } from "./whatsapp-direct-messages.ts";
 import type { AutoReplyCatalogPromptContext } from "./meta-auto-reply.ts";
-
 
 export type WhatsAppAutoReplyContextTurn = {
   role: "customer" | "business";
@@ -41,10 +41,10 @@ export function finalizeWhatsAppAutoReplyText(reply: string): string {
     .replace(/^#+\s+/gm, "")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
-  if (cleaned.length <= 2000) return cleaned;
-  const sliced = cleaned.slice(0, 2000);
-  const lastBreak = Math.max(sliced.lastIndexOf("\n"), sliced.lastIndexOf(" "));
-  return (lastBreak > 1800 ? sliced.slice(0, lastBreak) : sliced).trim();
+  if (!cleaned || cleaned.length > 2000) {
+    throw new Error("WHATSAPP_AUTO_REPLY_INVALID_RESPONSE");
+  }
+  return cleaned;
 }
 
 export async function generateWhatsAppAutoReply(
@@ -93,7 +93,10 @@ export async function generateWhatsAppAutoReply(
   });
   // Incomplete-response guard (finish_reason handled inside callAiProvider for OpenAI;
   // for Gemini MAX_TOKENS is already thrown — no extra check needed here).
-  return finalizeWhatsAppAutoReplyText(result.content);
+  return guardAutoReplyFacts(finalizeWhatsAppAutoReplyText(result.content), {
+    products: [matchingProduct, ...catalogProducts, ...matchingProductCandidates],
+    instructions: settings.instructions,
+  });
 }
 
 export async function sendWhatsAppAutoReply(
@@ -113,7 +116,8 @@ export async function sendWhatsAppAutoReply(
     response && typeof response === "object"
       ? (response as Record<string, unknown>)
       : null;
-  const key = body?.key && typeof body.key === "object"
+  const key =
+    body?.key && typeof body.key === "object"
     ? (body.key as Record<string, unknown>)
     : null;
   return typeof key?.id === "string" ? key.id : null;

@@ -145,3 +145,10 @@ test("keeps business instructions active alongside verifiedProduct and guards ag
   assert.match(browseInstruction, /matchingProductCandidates/);
 });
 
+
+test("rejects empty and overlong generated replies instead of cutting them", async () => {
+  const { finalizeWhatsAppAutoReplyText } = await import("./whatsapp-auto-reply.ts");
+  assert.throws(() => finalizeWhatsAppAutoReplyText(" "), /WHATSAPP_AUTO_REPLY_INVALID_RESPONSE/);
+  assert.throws(() => finalizeWhatsAppAutoReplyText("a".repeat(2001)), /WHATSAPP_AUTO_REPLY_INVALID_RESPONSE/);
+  assert.equal(finalizeWhatsAppAutoReplyText("a".repeat(2000)).length, 2000);
+});
