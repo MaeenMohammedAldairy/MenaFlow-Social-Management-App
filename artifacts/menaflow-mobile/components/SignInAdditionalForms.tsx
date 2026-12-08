@@ -36,6 +36,7 @@ type SharedFormProps = {
 export function SecondFactorForm({
   signInStatus,
   availableFactors,
+  secondFactorSentAt,
   secondFactor,
   verificationCode,
   setVerificationCode,
@@ -48,6 +49,8 @@ export function SecondFactorForm({
   loading,
 }: SharedFormProps & {
   signInStatus: string;
+  /** When the last code was sent; drives the resend cooldown. */
+  secondFactorSentAt: number | null;
   availableFactors: Array<{
     strategy: SecondFactorStrategy;
     safeIdentifier?: string | null;
@@ -61,6 +64,13 @@ export function SecondFactorForm({
   secondFactorLabel: (strategy: SecondFactorStrategy) => string;
 }) {
   const colors = useAuthTheme();
+  const [clock, setClock] = useState(() => Date.now());
+  const resendSeconds = resendSecondsRemaining(secondFactorSentAt, clock);
+  React.useEffect(() => {
+    if (resendSeconds <= 0) return;
+    const timer = setTimeout(() => setClock(Date.now()), 1_000);
+    return () => clearTimeout(timer);
+  }, [resendSeconds]);
 
   return (
     <>
@@ -169,18 +179,34 @@ export function SecondFactorForm({
           {secondFactor === "email_code" || secondFactor === "phone_code" ? (
             <Pressable
               accessibilityRole="button"
-              accessibilityState={{ disabled: loading, busy: loading }}
+              accessibilityState={{
+                disabled: loading || resendSeconds > 0,
+                busy: loading,
+              }}
+              accessibilityHint={
+                resendSeconds > 0
+                  ? "انتظر انتهاء العدّاد قبل طلب رمز آخر."
+                  : undefined
+              }
               onPress={() => void resendSecondFactor()}
-              disabled={loading}
+              disabled={loading || resendSeconds > 0}
               style={styles.inlineLinkButton}
             >
               <Text
                 style={[
                   authStyles.linkText,
-                  { color: colors.primary, textAlign: "center" },
+                  {
+                    color:
+                      loading || resendSeconds > 0
+                        ? colors.disabledForeground
+                        : colors.primary,
+                    textAlign: "center",
+                  },
                 ]}
               >
-                {loading ? "جارٍ إرسال الرمز…" : "إعادة إرسال رمز التحقق"}
+                {loading
+                  ? "جارٍ إرسال الرمز…"
+                  : resendButtonLabel(resendSeconds, "إعادة إرسال رمز التحقق")}
               </Text>
             </Pressable>
           ) : null}

@@ -546,6 +546,8 @@ export default function SignUpScreen() {
   };
 
   const verifyCode = async () => {
+    // Also reached from the return key, which ignores the disabled button.
+    if (!code.trim() || loading) return;
     setErrorMessage("");
     try {
       if (emailAlreadyVerified()) {

@@ -61,6 +61,7 @@ export default function SignInScreen() {
     resetStep,
     setResetStep,
     resetCodeSentAt,
+    secondFactorSentAt,
     newPassword,
     setNewPassword,
     showNewPassword,
@@ -132,6 +133,7 @@ export default function SignInScreen() {
         {requiresSecondFactor ? (
           <SecondFactorForm
             signInStatus={signIn.status}
+            secondFactorSentAt={secondFactorSentAt}
             availableFactors={availableFactors}
             secondFactor={secondFactor}
             verificationCode={verificationCode}

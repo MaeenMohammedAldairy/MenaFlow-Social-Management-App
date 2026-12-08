@@ -53,6 +53,11 @@ export function useSignInFlow() {
   const [errorMessage, setErrorMessage] = useState("");
   const [successMessage, setSuccessMessage] = useState("");
   const [resetCodeSentAt, setResetCodeSentAt] = useState<number | null>(null);
+  // When the last second-factor code was accepted for sending; drives the
+  // resend cooldown so the button cannot be spammed into a rate-limit error.
+  const [secondFactorSentAt, setSecondFactorSentAt] = useState<number | null>(
+    null,
+  );
   const [socialLoading, setSocialLoading] = useState<
     "google" | "facebook" | null
   >(null);
@@ -127,6 +132,9 @@ export function useSignInFlow() {
   };
 
   const submit = async () => {
+    // The return key on the password field calls this directly, so the guard
+    // must live here: a disabled button alone does not stop Enter.
+    if (!emailAddress.trim() || !password || busy) return;
     setErrorMessage("");
     try {
       const { error } = await signIn.password({
@@ -195,6 +203,8 @@ export function useSignInFlow() {
             "تعذر إرسال رمز التحقق. حاول مرة أخرى.",
           ),
         );
+      } else if (strategy === "email_code" || strategy === "phone_code") {
+        setSecondFactorSentAt(Date.now());
       }
     } catch (error) {
       setErrorMessage(
@@ -208,6 +218,7 @@ export function useSignInFlow() {
 
   const resendSecondFactor = async () => {
     if (secondFactor !== "email_code" && secondFactor !== "phone_code") return;
+    if (!canResendAt(secondFactorSentAt, Date.now())) return;
     setErrorMessage("");
     setSuccessMessage("");
 
@@ -224,6 +235,7 @@ export function useSignInFlow() {
           ),
         );
       } else {
+        setSecondFactorSentAt(Date.now());
         setSuccessMessage("تم إرسال رمز تحقق جديد.");
       }
     } catch (error) {
@@ -252,6 +264,7 @@ export function useSignInFlow() {
         return;
       }
       setSecondFactor(null);
+      setSecondFactorSentAt(null);
       setVerificationCode("");
       setPassword("");
     } catch (error) {
@@ -265,7 +278,7 @@ export function useSignInFlow() {
   };
 
   const verifySecondFactor = async () => {
-    if (!secondFactor || !verificationCode.trim()) return;
+    if (!secondFactor || !verificationCode.trim() || loading) return;
     setErrorMessage("");
     setSuccessMessage("");
 
@@ -310,6 +323,7 @@ export function useSignInFlow() {
   };
 
   const startPasswordReset = async () => {
+    if (loading) return;
     if (!emailAddress.trim()) {
       setErrorMessage(
         "أدخل بريدك الإلكتروني أولاً لإرسال رمز إعادة تعيين كلمة المرور.",
@@ -412,6 +426,7 @@ export function useSignInFlow() {
   };
 
   const verifyPasswordResetCode = async () => {
+    if (!verificationCode.trim() || loading) return;
     setErrorMessage("");
     setSuccessMessage("");
     try {
@@ -440,6 +455,7 @@ export function useSignInFlow() {
   };
 
   const finishPasswordReset = async () => {
+    if (!newPassword || loading) return;
     setErrorMessage("");
     setSuccessMessage("");
     try {
@@ -590,6 +606,7 @@ export function useSignInFlow() {
     resetStep,
     setResetStep,
     resetCodeSentAt,
+    secondFactorSentAt,
     newPassword,
     setNewPassword,
     showNewPassword,
