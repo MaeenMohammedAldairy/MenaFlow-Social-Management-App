@@ -119,7 +119,10 @@ function ClerkSsoCallbackScreen() {
             style={[styles.retryButton, { backgroundColor: colors.primary }]}
           >
             <Text
-              style={[styles.retryButtonText, { color: colors.primaryForeground }]}
+              style={[
+                styles.retryButtonText,
+                { color: colors.primaryForeground },
+              ]}
             >
               العودة لتسجيل الدخول
             </Text>
@@ -127,8 +130,15 @@ function ClerkSsoCallbackScreen() {
         </>
       ) : (
         <>
-          <ActivityIndicator color={colors.primary} size="large" />
-          <Text style={[styles.label, { color: colors.foreground }]}>
+          <ActivityIndicator
+            color={colors.primary}
+            size="large"
+            accessibilityLabel="جارٍ إكمال تسجيل الدخول"
+          />
+          <Text
+            accessibilityLiveRegion="polite"
+            style={[styles.label, { color: colors.foreground }]}
+          >
             جارٍ إكمال تسجيل الدخول...
           </Text>
         </>
