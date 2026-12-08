@@ -1,3 +1,4 @@
+import { guardAutoReplyFacts } from "./auto-reply-fact-guard.ts";
 import type {
   AiProviderOptions,
   AiProviderResult,
@@ -1196,6 +1197,7 @@ export function buildMetaAutoReplySystemInstruction(
     `المنصة: ${channel}. ${interaction}`,
     `أسلوب الرد: ${autoReplyToneInstructions[settings.tone]}.`,
     "أجب عن آخر رسالة فقط. استخدم سجل المحادثة لحل الإشارات الواضحة مثل الضمائر، ولا تُدخل منتجًا أو سعرًا أو صورة من موضوع سابق غير ذي صلة.",
+    "إذا أجاب العميل بنعم عن سؤال طرحته سابقًا، تابع الطلب بدل تكرار السؤال: قدّم التفاصيل المعتمدة إن كانت واضحة، وإلا اسأل عن المنتج أو التفصيل المطلوب دون افتراضه.",
     "رسائل role: \"business\" السابقة في conversation هي سياق محادثة فقط لفهم المراجع والضمائر؛ لا تعتبرها مصدرًا معتمدًا لحقائق الكتالوج الحالية أو الأسعار أو التوفر، ولا تفترض أبدًا أن منتجًا ذُكر في رد سابق هو المنتج الوحيد المتوفر في المتجر.",
     "إذا كانت الرسالة تحية أو سؤالًا عامًا مثل «من أنت؟» أو «ماذا تعمل؟»، أجب باختصار عن خدمة العملاء دون اقتراح منتج أو إرسال صور أو ذكر بيانات التواصل.",
     "استخدم معلومات الملف التجاري المرفقة من صفحة Meta للإجابة عن أسئلة العنوان والهاتف والموقع الإلكتروني وساعات العمل، ولا تضف بيانات غير موجودة فيها.",
@@ -1339,7 +1341,13 @@ export async function generateMetaAutoReply(input: {
   if (!reply || reply.length > 2000) {
     throw new Error("META_AUTO_REPLY_INVALID_RESPONSE");
   }
-  return finalizeMetaAutoReplyText(reply, input.productImagesWillBeSent);
+  return guardAutoReplyFacts(
+    finalizeMetaAutoReplyText(reply, input.productImagesWillBeSent),
+    {
+      products: [input.matchingProduct, ...(input.catalogSummary ?? []), ...(input.matchingProductCandidates ?? [])],
+      instructions: input.settings.instructions,
+    },
+  );
 }
 
 // The debounce, the superseded and loop-guard codes and the hourly ceiling's

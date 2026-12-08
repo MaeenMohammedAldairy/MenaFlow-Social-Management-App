@@ -101,12 +101,12 @@ import {
   resolveWhatsAppAlbumSource,
   whatsappAlbumId,
 } from "../lib/whatsapp-albums";
-import { isConfirmedWhatsAppMediaGroupSource, resolveWhatsAppMediaGroupSource } from "../lib/whatsapp-album-relations";
-import { whatsappAlbumUpsertValues } from "./whatsapp-album-upsert.ts";
 import {
-  EvolutionApiError,
-  evolutionRequest,
-} from "../lib/whatsapp-evolution";
+  isConfirmedWhatsAppMediaGroupSource,
+  resolveWhatsAppMediaGroupSource,
+} from "../lib/whatsapp-album-relations";
+import { whatsappAlbumUpsertValues } from "./whatsapp-album-upsert.ts";
+import { EvolutionApiError, evolutionRequest } from "../lib/whatsapp-evolution";
 import {
   buildWhatsAppHistoryQuery,
   extractWhatsAppHistoryRecords,
@@ -180,7 +180,10 @@ export function trackActiveWhatsAppSyncStates(
 ): () => void {
   const uniqueIds = [...new Set(syncStateIds.filter(Boolean))];
   for (const id of uniqueIds) {
-    activeWhatsAppSyncCounts.set(id, (activeWhatsAppSyncCounts.get(id) ?? 0) + 1);
+    activeWhatsAppSyncCounts.set(
+      id,
+      (activeWhatsAppSyncCounts.get(id) ?? 0) + 1,
+    );
   }
   let released = false;
   return () => {
@@ -722,10 +725,9 @@ async function persistImportedMessage(
       .for("share");
     if (!targetGroup) return null;
 
-    const selectableGroupIds = [
-      groupId,
-      targetGroup.parentGroupId,
-    ].filter((id): id is string => Boolean(id));
+    const selectableGroupIds = [groupId, targetGroup.parentGroupId].filter(
+      (id): id is string => Boolean(id),
+    );
     const selections = await transaction
       .select({
         id: menaWhatsAppGroupSelections.id,
@@ -777,10 +779,7 @@ async function persistImportedMessage(
             eq(menaWhatsAppMessages.instanceName, instanceName),
             eq(menaWhatsAppMessages.groupId, groupId),
             eq(menaWhatsAppMessages.mediaGroupId, parentGroupId),
-            eq(
-              menaWhatsAppMessages.mediaGroupSource,
-              "protocol_association",
-            ),
+            eq(menaWhatsAppMessages.mediaGroupSource, "protocol_association"),
           ),
         )
         .limit(1);
@@ -877,7 +876,8 @@ async function persistImportedMessage(
         mediaGroupSource: menaWhatsAppMessages.mediaGroupSource,
         mediaDownloadStatus: menaWhatsAppMessages.mediaDownloadStatus,
       });
-    await recordWhatsAppSenderObservation({
+    await recordWhatsAppSenderObservation(
+      {
       workspaceId,
       ownerId,
       instanceName,
@@ -890,7 +890,9 @@ async function persistImportedMessage(
       businessPhone,
       displayName: senderName,
       seenAt: effectiveRow.messageTimestamp ?? effectiveRow.updatedAt,
-    }, transaction);
+      },
+      transaction,
+    );
     if (
       saved &&
       sourceSelected &&
@@ -927,13 +929,22 @@ async function persistImportedMessage(
         );
     }
     if (
-      saved && effectiveRow.mediaGroupId && saved.mediaGroupId !== effectiveRow.mediaGroupId &&
+      saved &&
+      effectiveRow.mediaGroupId &&
+      saved.mediaGroupId !== effectiveRow.mediaGroupId &&
       isConfirmedWhatsAppMediaGroupSource(saved.mediaGroupSource)
     ) {
-      logger.warn({ workspaceId, groupId, messageId: saved.id },
-        "WHATSAPP_ALBUM_IDENTITY_CONFLICT");
+      logger.warn(
+        { workspaceId, groupId, messageId: saved.id },
+        "WHATSAPP_ALBUM_IDENTITY_CONFLICT",
+      );
     }
-    if (saved && albumAssociation && albumSource.mediaGroupId && saved.mediaGroupId === albumSource.mediaGroupId) {
+    if (
+      saved &&
+      albumAssociation &&
+      albumSource.mediaGroupId &&
+      saved.mediaGroupId === albumSource.mediaGroupId
+    ) {
       const [parent] = await transaction
         .update(menaWhatsAppMessages)
         .set({
@@ -1039,7 +1050,10 @@ export function createWhatsAppHistorySharedScanCache(): WhatsAppHistorySharedSca
 /** Cooperative controls for a history scan: a liveness beat and a stop check. */
 type WhatsAppHistoryFetchControls = {
   /** Called after every page; the caller uses it to prove the run is alive. */
-  onPage?: (info: { page: number; recordCount: number }) => void | Promise<void>;
+  onPage?: (info: {
+    page: number;
+    recordCount: number;
+  }) => void | Promise<void>;
   /** Returning false stops the scan and keeps whatever was collected. */
   shouldContinue?: () => boolean;
   /** Optional predicate so non-importable records do not consume `maxNewMessages`. */
@@ -1081,10 +1095,7 @@ async function fetchHistoryForGroup(
   for (const jidField of jidFields) {
     if (budgetReached) break;
     if (filterIgnored && jidField !== "remoteJid") break;
-    if (
-      maxNewMessages !== undefined &&
-      newMessageCount >= maxNewMessages
-    ) {
+    if (maxNewMessages !== undefined && newMessageCount >= maxNewMessages) {
       break;
     }
     const seenPageRecordIds = new Set<string>();
@@ -1107,7 +1118,12 @@ async function fetchHistoryForGroup(
               {
                 method: "POST",
                 body: JSON.stringify(
-                  buildWhatsAppHistoryQuery(groupJid, pageSize, "remoteJid", page),
+                  buildWhatsAppHistoryQuery(
+                    groupJid,
+                    pageSize,
+                    "remoteJid",
+                    page,
+                  ),
                 ),
               },
               30_000,
@@ -1231,17 +1247,11 @@ async function fetchHistoryForGroup(
         ) {
           newMessageCount += 1;
         }
-        if (
-          maxNewMessages !== undefined &&
-          newMessageCount >= maxNewMessages
-        ) {
+        if (maxNewMessages !== undefined && newMessageCount >= maxNewMessages) {
           break;
         }
       }
-      if (
-        maxNewMessages !== undefined &&
-        newMessageCount >= maxNewMessages
-      ) {
+      if (maxNewMessages !== undefined && newMessageCount >= maxNewMessages) {
         break;
       }
       if (scanPastCursor || scanPageCapReached) break;
@@ -1691,9 +1701,9 @@ export async function syncGroupHistory(
         stats.failed > 0
           ? (firstFailureCode ?? "WHATSAPP_MESSAGE_IMPORT_FAILED")
           : historyBudgetReached
-            // Not a fault: the run stopped on its budget and the next sync
+            ? // Not a fault: the run stopped on its budget and the next sync
             // continues from the cursor this one advanced.
-            ? "WHATSAPP_HISTORY_RUN_BUDGET_REACHED"
+              "WHATSAPP_HISTORY_RUN_BUDGET_REACHED"
             : historyScanCapReached
               ? "WHATSAPP_HISTORY_SCAN_CAP_REACHED"
               : stats.imported === 0 && stats.skipped > 0
@@ -1770,11 +1780,43 @@ async function processWhatsAppAutoReplyAsync(input: {
       await stopWhatsAppAutoReplyEvent({
         claimId: input.claimId,
         workspaceId: input.connection.workspaceId,
+        attempts: input.attempts,
         errorCode: "CUSTOMER_OPTED_OUT",
       });
       return;
     }
-    await db
+    // A worker can lose its lease while waiting for the consent lock or AI.
+    // Only the still-current attempt may transition to sending.
+    const [enabled] = await db
+      .select({ autoReplyEnabled: menaWhatsAppConnections.autoReplyEnabled })
+      .from(menaWhatsAppConnections)
+      .where(
+        eq(menaWhatsAppConnections.workspaceId, input.connection.workspaceId),
+      )
+      .limit(1);
+    if (!enabled?.autoReplyEnabled) {
+      await db
+        .update(menaWhatsAppAutoReplyEvents)
+        .set({
+          status: "failed",
+          errorCode: "AUTO_REPLY_DISABLED",
+          leaseExpiresAt: null,
+          completedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(menaWhatsAppAutoReplyEvents.id, input.claimId),
+            eq(
+              menaWhatsAppAutoReplyEvents.workspaceId,
+              input.connection.workspaceId,
+            ),
+            eq(menaWhatsAppAutoReplyEvents.status, "processing"),
+            eq(menaWhatsAppAutoReplyEvents.attempts, input.attempts),
+          ),
+        );
+      return;
+    }
+    const [sending] = await db
       .update(menaWhatsAppAutoReplyEvents)
       .set({
         status: "sending",
@@ -1783,9 +1825,17 @@ async function processWhatsAppAutoReplyAsync(input: {
       .where(
         and(
           eq(menaWhatsAppAutoReplyEvents.id, input.claimId),
+          eq(
+            menaWhatsAppAutoReplyEvents.workspaceId,
+            input.connection.workspaceId,
+          ),
           eq(menaWhatsAppAutoReplyEvents.status, "processing"),
+          eq(menaWhatsAppAutoReplyEvents.attempts, input.attempts),
+          gt(menaWhatsAppAutoReplyEvents.leaseExpiresAt, new Date()),
         ),
-      );
+      )
+      .returning({ id: menaWhatsAppAutoReplyEvents.id });
+    if (!sending) return;
     sendStarted = true;
     const replyMessageId = await sendWhatsAppAutoReply(
       input.instanceName,
@@ -1857,7 +1907,9 @@ async function processWhatsAppAutoReplyAsync(input: {
         autoReplyInstructions: menaWhatsAppConnections.autoReplyInstructions,
       })
       .from(menaWhatsAppConnections)
-      .where(eq(menaWhatsAppConnections.workspaceId, input.connection.workspaceId))
+      .where(
+        eq(menaWhatsAppConnections.workspaceId, input.connection.workspaceId),
+      )
       .limit(1);
 
     if (!latestConnection?.autoReplyEnabled) {
@@ -1889,6 +1941,7 @@ async function processWhatsAppAutoReplyAsync(input: {
       await stopWhatsAppAutoReplyEvent({
         claimId: input.claimId,
         workspaceId: input.connection.workspaceId,
+        attempts: input.attempts,
         errorCode: whatsAppAutoReplyWindowExpiredCode,
       });
       return;
@@ -1907,6 +1960,7 @@ async function processWhatsAppAutoReplyAsync(input: {
       await stopWhatsAppAutoReplyEvent({
         claimId: input.claimId,
         workspaceId: input.connection.workspaceId,
+        attempts: input.attempts,
         errorCode: autoReplySupersededCode,
       });
       return;
@@ -1921,6 +1975,7 @@ async function processWhatsAppAutoReplyAsync(input: {
       await stopWhatsAppAutoReplyEvent({
         claimId: input.claimId,
         workspaceId: input.connection.workspaceId,
+        attempts: input.attempts,
         errorCode: autoReplyLoopGuardCode,
       });
       return;
@@ -1946,7 +2001,10 @@ async function processWhatsAppAutoReplyAsync(input: {
           return;
         }
 
-        let contextTurns: Array<{ role: "customer" | "business"; text: string }> = [];
+        let contextTurns: Array<{
+          role: "customer" | "business";
+          text: string;
+        }> = [];
         try {
           const conversationKeys = whatsappDirectConversationKeys(
             input.connection.workspaceId,
@@ -1962,9 +2020,15 @@ async function processWhatsAppAutoReplyAsync(input: {
             .from(menaWhatsAppDirectMessages)
             .where(
               and(
-                eq(menaWhatsAppDirectMessages.workspaceId, input.connection.workspaceId),
+                eq(
+                  menaWhatsAppDirectMessages.workspaceId,
+                  input.connection.workspaceId,
+                ),
                 eq(menaWhatsAppDirectMessages.instanceName, input.instanceName),
-                inArray(menaWhatsAppDirectMessages.remoteJidHash, conversationKeys),
+                inArray(
+                  menaWhatsAppDirectMessages.remoteJidHash,
+                  conversationKeys,
+                ),
                 gt(menaWhatsAppDirectMessages.expiresAt, new Date()),
               ),
             )
@@ -2063,6 +2127,7 @@ async function processWhatsAppAutoReplyAsync(input: {
       await stopWhatsAppAutoReplyEvent({
         claimId: input.claimId,
         workspaceId: input.connection.workspaceId,
+        attempts: input.attempts,
         errorCode: "CUSTOMER_OPTED_OUT",
       });
     }
@@ -2119,6 +2184,8 @@ async function processWhatsAppAutoReplyAsync(input: {
             menaWhatsAppAutoReplyEvents.workspaceId,
             input.connection.workspaceId,
           ),
+          eq(menaWhatsAppAutoReplyEvents.attempts, input.attempts),
+          eq(menaWhatsAppAutoReplyEvents.status, sendStarted ? "sending" : "processing"),
         ),
       );
   }
@@ -2131,14 +2198,17 @@ async function claimNextWhatsAppAutoReplyEvent() {
       .select()
       .from(menaWhatsAppAutoReplyEvents)
       .where(
-        or(
-          and(
-            eq(menaWhatsAppAutoReplyEvents.status, "queued"),
-            lte(menaWhatsAppAutoReplyEvents.nextRunAt, now),
-          ),
-          and(
-            eq(menaWhatsAppAutoReplyEvents.status, "processing"),
-            lt(menaWhatsAppAutoReplyEvents.leaseExpiresAt, now),
+        and(
+          sql`${menaWhatsAppAutoReplyEvents.attempts} < 3`,
+          or(
+            and(
+              eq(menaWhatsAppAutoReplyEvents.status, "queued"),
+              lte(menaWhatsAppAutoReplyEvents.nextRunAt, now),
+            ),
+            and(
+              eq(menaWhatsAppAutoReplyEvents.status, "processing"),
+              lt(menaWhatsAppAutoReplyEvents.leaseExpiresAt, now),
+            ),
           ),
         ),
       )
@@ -2159,7 +2229,9 @@ async function claimNextWhatsAppAutoReplyEvent() {
   });
 }
 
-export async function processWhatsAppAutoReplyQueue(limit = 5): Promise<number> {
+export async function processWhatsAppAutoReplyQueue(
+  limit = 5,
+): Promise<number> {
   let processed = 0;
   for (let count = 0; count < limit; count += 1) {
     const event = await claimNextWhatsAppAutoReplyEvent();
@@ -2182,7 +2254,10 @@ export async function processWhatsAppAutoReplyQueue(limit = 5): Promise<number> 
           and(
             eq(menaWhatsAppDirectMessages.workspaceId, event.workspaceId),
             eq(menaWhatsAppDirectMessages.instanceName, event.instanceName),
-            eq(menaWhatsAppDirectMessages.providerMessageId, event.remoteMessageId),
+            eq(
+              menaWhatsAppDirectMessages.providerMessageId,
+              event.remoteMessageId,
+            ),
             eq(menaWhatsAppDirectMessages.direction, "inbound"),
           ),
         )
@@ -2234,6 +2309,7 @@ export async function processWhatsAppAutoReplyQueue(limit = 5): Promise<number> 
 async function stopWhatsAppAutoReplyEvent(input: {
   claimId: string;
   workspaceId: string;
+  attempts: number;
   errorCode: string;
 }): Promise<void> {
   await db
@@ -2248,6 +2324,8 @@ async function stopWhatsAppAutoReplyEvent(input: {
       and(
         eq(menaWhatsAppAutoReplyEvents.id, input.claimId),
         eq(menaWhatsAppAutoReplyEvents.workspaceId, input.workspaceId),
+        eq(menaWhatsAppAutoReplyEvents.status, "processing"),
+        eq(menaWhatsAppAutoReplyEvents.attempts, input.attempts),
       ),
     );
 }
@@ -2446,7 +2524,9 @@ function recordWhatsAppInboundOutcome(
 }
 
 /** Internal consumer for events authenticated before their durable enqueue. */
-export async function processAcceptedWhatsAppWebhookEvent(body: unknown): Promise<void> {
+export async function processAcceptedWhatsAppWebhookEvent(
+  body: unknown,
+): Promise<void> {
   const payload = asRecord(body);
   if (!payload) {
     recordWhatsAppInboundOutcome(
@@ -2469,7 +2549,11 @@ export async function processAcceptedWhatsAppWebhookEvent(body: unknown): Promis
   const webhookBatch = extractWhatsAppWebhookBatch(payload);
   if (webhookBatch) {
     for (const message of webhookBatch) {
-      await processAcceptedWhatsAppWebhookEvent({ ...payload, data: message, messages: undefined });
+      await processAcceptedWhatsAppWebhookEvent({
+        ...payload,
+        data: message,
+        messages: undefined,
+      });
     }
     return;
   }
@@ -2495,7 +2579,11 @@ export async function processAcceptedWhatsAppWebhookEvent(body: unknown): Promis
   if (!remoteJid || !instanceName) {
     recordWhatsAppInboundOutcome(
       describeWhatsAppInboundOutcome("MISSING_INSTANCE_OR_JID"),
-      { eventName, hasInstance: Boolean(instanceName), hasJid: Boolean(remoteJid) },
+      {
+        eventName,
+        hasInstance: Boolean(instanceName),
+        hasJid: Boolean(remoteJid),
+      },
     );
     return;
   }
@@ -2508,7 +2596,9 @@ export async function processAcceptedWhatsAppWebhookEvent(body: unknown): Promis
   if (matchingConnections.length !== 1) {
     recordWhatsAppInboundOutcome(
       describeWhatsAppInboundOutcome(
-        matchingConnections.length > 1 ? "AMBIGUOUS_INSTANCE" : "UNKNOWN_INSTANCE",
+        matchingConnections.length > 1
+          ? "AMBIGUOUS_INSTANCE"
+          : "UNKNOWN_INSTANCE",
       ),
       { eventName, instanceName, matches: matchingConnections.length },
     );
@@ -2608,16 +2698,13 @@ export async function processAcceptedWhatsAppWebhookEvent(body: unknown): Promis
         : null;
   let directConversationKey: string | null = null;
   let directMessageTimestamp: Date | null = null;
-  if (
-    isDirectConversationMessage &&
-    directMessageId &&
-    directRemoteJid
-  ) {
+  if (isDirectConversationMessage && directMessageId && directRemoteJid) {
     const direction = eventKey?.fromMe === true ? "outbound" : "inbound";
     const directMessage = eventMessage ?? eventPayload;
     // Only an inbound payload carries the customer's own pushName. Never let
     // an outbound/business name overwrite the stored contact name.
-    const directSenderName = direction === "inbound"
+    const directSenderName =
+      direction === "inbound"
       ? whatsappDirectSenderNameFromPayload(eventPayload, directMessage)
       : null;
     // A media-only DM has no conversation or caption. Store a typed Arabic
@@ -2686,7 +2773,10 @@ export async function processAcceptedWhatsAppWebhookEvent(body: unknown): Promis
           .from(menaWhatsAppDirectMessages)
           .where(
             and(
-              eq(menaWhatsAppDirectMessages.workspaceId, connection.workspaceId),
+              eq(
+                menaWhatsAppDirectMessages.workspaceId,
+                connection.workspaceId,
+              ),
               eq(menaWhatsAppDirectMessages.instanceName, instanceName),
               eq(menaWhatsAppDirectMessages.remoteJidHash, conversationKey),
               eq(menaWhatsAppDirectMessages.providerMessageId, directMessageId),
@@ -2697,7 +2787,10 @@ export async function processAcceptedWhatsAppWebhookEvent(body: unknown): Promis
       // A redelivered payload can carry a name the first delivery lacked. Only
       // this nullable display column changes — never the conversation key,
       // ownership, body, direction or provider message id.
-      if (directSenderName && directMessageRow.senderName !== directSenderName) {
+      if (
+        directSenderName &&
+        directMessageRow.senderName !== directSenderName
+      ) {
         await db
           .update(menaWhatsAppDirectMessages)
           .set({ senderName: directSenderName })
@@ -2775,16 +2868,13 @@ export async function processAcceptedWhatsAppWebhookEvent(body: unknown): Promis
     );
   }
   if (eventName === "MESSAGES_UPSERT") {
-    recordWhatsAppInboundOutcome(
-      describeWhatsAppInboundOutcome("PROCESSED"),
-      {
+    recordWhatsAppInboundOutcome(describeWhatsAppInboundOutcome("PROCESSED"), {
         workspaceId: connection.workspaceId,
         instanceName,
         eventName,
         directIncoming: isDirectIncoming,
         autoReplyQueued: autoReplyDecision.shouldQueue,
-      },
-    );
+    });
   }
   if (autoReplyDecision.shouldQueue) {
     const customerMessage = extractWhatsAppTextFromMessage(
