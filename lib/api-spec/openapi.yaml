@@ -4886,6 +4886,10 @@ components:
             - type: "null"
         toStatus:
           $ref: "#/components/schemas/OrderStatus"
+        buyerNotifyStatus:
+          type: string
+          enum: [pending, processing, sending, sent, skipped, unknown, failed]
+          description: Buyer progress notification delivery state; unknown needs manual verification.
         createdAt:
           type: string
           format: date-time
@@ -4897,6 +4901,10 @@ components:
           type: string
         toStatus:
           $ref: "#/components/schemas/DeliveryStatus"
+        buyerNotifyStatus:
+          type: string
+          enum: [pending, processing, sending, sent, skipped, unknown, failed]
+          description: Buyer progress notification delivery state; unknown needs manual verification.
         createdAt:
           type: string
           format: date-time

@@ -311,6 +311,16 @@ class Insert {
     return this;
   }
 
+  /**
+   * The fake has no unique indexes, so it cannot decide which insert to drop.
+   * Callers use this for a race that the real database resolves with an index,
+   * and then re-read the row — which is why returning `this` is enough: the
+   * re-read is what the caller trusts, and the test can assert on it.
+   */
+  onConflictDoNothing() {
+    return this;
+  }
+
   returning(projection) {
     this.returningProjection = projection;
     return this;

@@ -6,6 +6,7 @@ import { matchMetaAutoReplyProduct } from "./meta-auto-reply.ts";
 import {
   parseMetaOrderPhone,
   parseMetaOrderQuantity,
+  parseStandaloneOrderPhone,
 } from "./order-intake-parsing.ts";
 
 export type CustomerOrderDetails = {
@@ -45,14 +46,15 @@ export function parseWhatsAppOrderDetails(input: {
     /(?:رقم\s*(?:الهاتف|الجوال|التواصل)|الهاتف|الجوال|phone)\s*[:：=-]/iu.test(
       text,
     );
-  const phone = phoneIsExpected ? parseMetaOrderPhone(text) : null;
+  const standalonePhone = awaitingField !== "product" ? parseStandaloneOrderPhone(text) : null;
+  const phone = phoneIsExpected ? parseMetaOrderPhone(text) : standalonePhone;
   const addressFromLabel = parseMetaOrderLabeledValue(
     text,
     "عنوان التوصيل بالتفصيل|عنوان التوصيل|العنوان|مكان التوصيل|address",
     500,
   );
   const addressFromAwaitedField =
-    awaitingField === "address" && text.trim().length >= 5
+    awaitingField === "address" && !standalonePhone && text.trim().length >= 5
       ? text.trim().slice(0, 500)
       : null;
 
@@ -61,7 +63,7 @@ export function parseWhatsAppOrderDetails(input: {
     quantity: parseMetaOrderQuantity(text, awaitingField === "quantity"),
     customerName:
       nameFromLabel ??
-      (awaitingField === "name" && text.trim().length <= 160
+      (awaitingField === "name" && !standalonePhone && text.trim().length <= 160
         ? text.trim()
         : null),
     customerPhone: phone,

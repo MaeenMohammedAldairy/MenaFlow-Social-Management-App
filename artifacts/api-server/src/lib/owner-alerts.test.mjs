@@ -96,3 +96,9 @@ test("every alert says what it is and what to do about it", () => {
     assert.ok(["critical", "warning"].includes(alert.severity));
   }
 });
+
+test("media worker alerts use its current registered name", () => {
+  const media = { ...healthy.workers[0], name: "media-download" };
+  assert.deepEqual(codes({ ...healthy, workers: [{ ...media, stale: true }] }), ["worker-stale:media-download"]);
+  assert.deepEqual(codes({ ...healthy, workers: [{ ...media, consecutiveErrors: 3 }] }), ["worker-failing:media-download"]);
+});

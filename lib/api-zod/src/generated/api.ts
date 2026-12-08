@@ -1709,11 +1709,13 @@ export const ListOrdersResponse = zod.object({
   "id": zod.string(),
   "fromStatus": zod.union([zod.enum(['draft', 'confirmed', 'preparing', 'shipped', 'completed', 'cancelled']),zod.null()]),
   "toStatus": zod.enum(['draft', 'confirmed', 'preparing', 'shipped', 'completed', 'cancelled']),
+  "buyerNotifyStatus": zod.enum(['pending', 'processing', 'sending', 'sent', 'skipped', 'unknown', 'failed']).optional().describe('Buyer progress notification delivery state; unknown needs manual verification.'),
   "createdAt": zod.string().datetime({"offset":true})
 })),
   "deliveryEvents": zod.array(zod.object({
   "id": zod.string(),
   "toStatus": zod.enum(['pending', 'ready', 'picked_up', 'in_transit', 'delivered', 'failed', 'returned']),
+  "buyerNotifyStatus": zod.enum(['pending', 'processing', 'sending', 'sent', 'skipped', 'unknown', 'failed']).optional().describe('Buyer progress notification delivery state; unknown needs manual verification.'),
   "createdAt": zod.string().datetime({"offset":true})
 }))
 })),
@@ -1807,11 +1809,13 @@ export const CreateOrderResponse = zod.object({
   "id": zod.string(),
   "fromStatus": zod.union([zod.enum(['draft', 'confirmed', 'preparing', 'shipped', 'completed', 'cancelled']),zod.null()]),
   "toStatus": zod.enum(['draft', 'confirmed', 'preparing', 'shipped', 'completed', 'cancelled']),
+  "buyerNotifyStatus": zod.enum(['pending', 'processing', 'sending', 'sent', 'skipped', 'unknown', 'failed']).optional().describe('Buyer progress notification delivery state; unknown needs manual verification.'),
   "createdAt": zod.string().datetime({"offset":true})
 })),
   "deliveryEvents": zod.array(zod.object({
   "id": zod.string(),
   "toStatus": zod.enum(['pending', 'ready', 'picked_up', 'in_transit', 'delivered', 'failed', 'returned']),
+  "buyerNotifyStatus": zod.enum(['pending', 'processing', 'sending', 'sent', 'skipped', 'unknown', 'failed']).optional().describe('Buyer progress notification delivery state; unknown needs manual verification.'),
   "createdAt": zod.string().datetime({"offset":true})
 }))
 })
@@ -1881,11 +1885,13 @@ export const UpdateOrderStatusResponse = zod.object({
   "id": zod.string(),
   "fromStatus": zod.union([zod.enum(['draft', 'confirmed', 'preparing', 'shipped', 'completed', 'cancelled']),zod.null()]),
   "toStatus": zod.enum(['draft', 'confirmed', 'preparing', 'shipped', 'completed', 'cancelled']),
+  "buyerNotifyStatus": zod.enum(['pending', 'processing', 'sending', 'sent', 'skipped', 'unknown', 'failed']).optional().describe('Buyer progress notification delivery state; unknown needs manual verification.'),
   "createdAt": zod.string().datetime({"offset":true})
 })),
   "deliveryEvents": zod.array(zod.object({
   "id": zod.string(),
   "toStatus": zod.enum(['pending', 'ready', 'picked_up', 'in_transit', 'delivered', 'failed', 'returned']),
+  "buyerNotifyStatus": zod.enum(['pending', 'processing', 'sending', 'sent', 'skipped', 'unknown', 'failed']).optional().describe('Buyer progress notification delivery state; unknown needs manual verification.'),
   "createdAt": zod.string().datetime({"offset":true})
 }))
 })
@@ -1966,11 +1972,13 @@ export const UpdateOrderDeliveryResponse = zod.object({
   "id": zod.string(),
   "fromStatus": zod.union([zod.enum(['draft', 'confirmed', 'preparing', 'shipped', 'completed', 'cancelled']),zod.null()]),
   "toStatus": zod.enum(['draft', 'confirmed', 'preparing', 'shipped', 'completed', 'cancelled']),
+  "buyerNotifyStatus": zod.enum(['pending', 'processing', 'sending', 'sent', 'skipped', 'unknown', 'failed']).optional().describe('Buyer progress notification delivery state; unknown needs manual verification.'),
   "createdAt": zod.string().datetime({"offset":true})
 })),
   "deliveryEvents": zod.array(zod.object({
   "id": zod.string(),
   "toStatus": zod.enum(['pending', 'ready', 'picked_up', 'in_transit', 'delivered', 'failed', 'returned']),
+  "buyerNotifyStatus": zod.enum(['pending', 'processing', 'sending', 'sent', 'skipped', 'unknown', 'failed']).optional().describe('Buyer progress notification delivery state; unknown needs manual verification.'),
   "createdAt": zod.string().datetime({"offset":true})
 }))
 })

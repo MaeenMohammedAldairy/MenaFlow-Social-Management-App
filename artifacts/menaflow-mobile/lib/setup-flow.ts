@@ -193,3 +193,63 @@ export function setupChecklistProgress(
     isComplete: completed === requiredKeys.length,
   };
 }
+
+/**
+ * The AsyncStorage key holding "this device hid the خطوات البدء card".
+ *
+ * Per workspace, like the studio cache (`lib/studio-storage-key.ts`). It was one
+ * global key, so hiding the card on one workspace hid the onboarding guidance on
+ * every workspace this device had signed into — including a different
+ * merchant's, because AsyncStorage survives sign-out. Nothing cleared it either,
+ * and the card is the only place the dashboard says what is still owed.
+ *
+ * Pure, like the rest of this module, so the scoping rule is asserted rather
+ * than assumed: an empty or whitespace id falls back to the unscoped key, which
+ * is what the dashboard used before a workspace resolved.
+ */
+export const SETUP_CHECKLIST_DISMISSED_KEY =
+  "menaflow:setup-checklist-dismissed";
+
+export function setupChecklistDismissedKey(
+  workspaceId: string | null | undefined,
+): string {
+  const scope = workspaceId?.trim();
+  return scope ? `${SETUP_CHECKLIST_DISMISSED_KEY}:${scope}` : SETUP_CHECKLIST_DISMISSED_KEY;
+}
+
+/**
+ * Whether the compose screen may promise a publish rather than only a draft.
+ *
+ * A post can only reach a platform through a connection that is actually
+ * authorised, so `إرسال للمراجعة` and `جدولة النشر` are disabled (and refused, in
+ * the submit handler) until one exists. `مسودة` deliberately stays available: it
+ * is stored on the device and needs no platform, which is the whole reason the
+ * screen is not walled off during the funnel.
+ *
+ * Three states, and only the third blocks:
+ * - `unknown` — the connections query has not answered. Claiming "not connected"
+ *   here would disable the button for a merchant who *is* connected, on every
+ *   cold start and on every flaky network.
+ * - `unknown` — it failed. The screen keeps the buttons usable and lets the
+ *   server answer; the alternative is a permanently disabled button with no way
+ *   to tell a network problem from a missing account.
+ * - `disconnected` / `connected` — the answer, once there is one.
+ */
+export type PublishingAvailability = "unknown" | "connected" | "disconnected";
+
+export function publishingAvailability(input: {
+  /** The connections query answered successfully. */
+  known: boolean;
+  /** An eligible account exists — `hasEligibleSocialConnection`'s answer. */
+  hasEligibleConnection: boolean;
+}): PublishingAvailability {
+  if (!input.known) return "unknown";
+  return input.hasEligibleConnection ? "connected" : "disconnected";
+}
+
+/** The one thing the compose screen acts on: only a known negative blocks. */
+export function publishingBlocked(
+  availability: PublishingAvailability,
+): boolean {
+  return availability === "disconnected";
+}

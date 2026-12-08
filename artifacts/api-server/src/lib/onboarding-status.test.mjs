@@ -62,15 +62,75 @@ test("a missing progress row reads as not started, never as completed", async ()
   );
   assert.equal(status.currentStep, 0);
   assert.equal(status.started, false);
+});
 
-  // The same answer from the write path, and it must not invent a row.
+test("a workspace with no row is healed by the first write instead of trapping the merchant", async () => {
+  // Regression: `resolveWorkspaceContext` creates the onboarding row only for a
+  // user with zero memberships. A merchant attached to any other workspace (an
+  // invite, a restored workspace, a row created before the funnel existed) had
+  // no row — and this function used to write nothing, so "حفظ ومتابعة" saved the
+  // business info and advanced only in memory, `/setup` reloaded at step 0, and
+  // `skip` never completed. With the guard sending `completed === false` back to
+  // `/setup`, that merchant could not leave the funnel at all.
+  seed(null);
+
   const progress = await applyOnboardingAction({
     workspaceId: WORKSPACE,
     userId: USER,
     action: "skip"
   });
-  assert.deepEqual(progress, { step: 0, completed: false, changed: false });
-  assert.equal(db.state.tables.workspaceOnboarding.length, 0);
+
+  assert.deepEqual(progress, { step: 3, completed: true, changed: true });
+  assert.equal(
+    db.state.tables.workspaceOnboarding.length,
+    1,
+    "the row the funnel needs must be created, not skipped"
+  );
+  const healed = db.state.tables.workspaceOnboarding[0];
+  assert.equal(healed.workspaceId, WORKSPACE);
+  assert.equal(healed.userId, USER);
+  assert.equal(healed.currentStep, 3);
+  assert.equal(healed.completed, true);
+
+  // And it is a real row from then on: the status reads the completion.
+  const status = await getWorkspaceOnboardingStatus(WORKSPACE, USER);
+  assert.equal(status.completed, true);
+  assert.equal(status.started, false);
+});
+
+test("the first advance on a workspace with no row starts at step 0", async () => {
+  // The funnel's own first write ("حفظ ومتابعة"): the healed row must begin at
+  // step 0 so `expectedStep: 0` matches, exactly as provisioning does.
+  seed(null);
+
+  const progress = await applyOnboardingAction({
+    workspaceId: WORKSPACE,
+    userId: USER,
+    action: "advance",
+    expectedStep: 0
+  });
+
+  assert.deepEqual(progress, { step: 1, completed: false, changed: true });
+  assert.equal(db.state.tables.workspaceOnboarding[0].currentStep, 1);
+});
+
+test("healing does not overwrite another user's row in the same workspace", async () => {
+  db.state.tables.workspaceOnboarding = [
+    { ...row(3, true), id: "other", userId: "someone-else" }
+  ];
+
+  const progress = await applyOnboardingAction({
+    workspaceId: WORKSPACE,
+    userId: USER,
+    action: "skip"
+  });
+
+  assert.deepEqual(progress, { step: 3, completed: true, changed: true });
+  assert.equal(db.state.tables.workspaceOnboarding.length, 2);
+  const untouched = db.state.tables.workspaceOnboarding.find(
+    (item) => item.userId === "someone-else"
+  );
+  assert.deepEqual(untouched, { ...row(3, true), id: "other", userId: "someone-else" });
 });
 
 test("advancing writes the next step and reports the change", async () => {
@@ -132,6 +192,8 @@ test("an already-completed funnel ignores further actions", async () => {
 });
 
 test("another user's row in the same workspace is not touched", async () => {
+  // The row that exists belongs to a colleague, so the caller's own read is
+  // empty — it must act on that (a fresh row of its own), never on theirs.
   db.state.tables.workspaceOnboarding = [
     { ...row(0, false), id: "other", userId: "someone-else" }
   ];
@@ -142,8 +204,16 @@ test("another user's row in the same workspace is not touched", async () => {
   });
   assert.equal(
     progress.step,
-    0,
-    "the read must be scoped to the requesting user"
+    1,
+    "the caller's own progress starts at 0 and advances to 1"
   );
-  assert.equal(db.state.tables.workspaceOnboarding[0].currentStep, 0);
+  const colleague = db.state.tables.workspaceOnboarding.find(
+    (item) => item.userId === "someone-else"
+  );
+  assert.equal(
+    colleague.currentStep,
+    0,
+    "the read and the write must be scoped to the requesting user"
+  );
+  assert.equal(colleague.completed, false);
 });

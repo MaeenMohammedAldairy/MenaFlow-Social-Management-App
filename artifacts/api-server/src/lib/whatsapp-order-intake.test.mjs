@@ -66,3 +66,15 @@ test("recognizes explicit order cancellation phrases", () => {
   assert.equal(isMetaOrderCancellation("تراجع"), true);
   assert.equal(isMetaOrderCancellation("أريد الطلب"), false);
 });
+test("a standalone phone arriving before the requested field is not mistaken for a name or address", () => {
+  for (const awaitingField of ["quantity", "name", "address"]) {
+    const parsed = parseWhatsAppOrderDetails({
+      text: "+٩٦٧ ٧٧٧ ١٢٣ ٤٥٦", awaitingField,
+      existing: { customerName: null, customerPhone: null, deliveryAddress: null }, products,
+    });
+    assert.equal(parsed.customerPhone, "+967777123456");
+    assert.equal(parsed.customerName, null);
+    assert.equal(parsed.deliveryAddress, null);
+    assert.equal(parsed.quantity, null);
+  }
+});

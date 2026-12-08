@@ -1,5 +1,5 @@
 import { randomUUID, timingSafeEqual } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { and, eq, inArray, isNull } from "drizzle-orm";
 import { Router } from "express";
 import {
   db,
@@ -201,6 +201,7 @@ router.post("/social/meta/webhook", async (req, res) => {
           workspaceId: connection.workspaceId,
           ...item,
           metadata: { media },
+          autoReplySchedulingPending: true,
         };
       });
       const inserted = await db.transaction((transaction) =>
@@ -219,9 +220,30 @@ router.post("/social/meta/webhook", async (req, res) => {
             text: menaMetaInboxItems.text,
           }),
       );
-      if (inserted.length === 0) continue;
       totals.stored += inserted.length;
-      const items: MetaInboundItem[] = inserted;
+      // Redelivery can repair a failed job insert after the inbox transaction
+      // committed. Existing jobs remain protected by their unique constraint;
+      // already replied or uncertain items must never be requeued.
+      const items: MetaInboundItem[] = await db
+        .select({
+          id: menaMetaInboxItems.id,
+          workspaceId: menaMetaInboxItems.workspaceId,
+          platform: menaMetaInboxItems.platform,
+          kind: menaMetaInboxItems.kind,
+          conversationId: menaMetaInboxItems.conversationId,
+          actorId: menaMetaInboxItems.actorId,
+          actorName: menaMetaInboxItems.actorName,
+          text: menaMetaInboxItems.text,
+        })
+        .from(menaMetaInboxItems)
+        .where(and(
+          eq(menaMetaInboxItems.workspaceId, connection.workspaceId),
+          eq(menaMetaInboxItems.platform, platform),
+          inArray(menaMetaInboxItems.externalId, prepared.map((event) => event.externalId)),
+          eq(menaMetaInboxItems.autoReplySchedulingPending, true),
+          isNull(menaMetaInboxItems.replyText),
+          isNull(menaMetaInboxItems.replyStatus),
+        ));
 
       // Step 2: optional automation. Its own errors are contained; the items
       // above are already stored and cannot be rolled back.
@@ -261,11 +283,19 @@ router.post("/social/meta/webhook", async (req, res) => {
           );
         },
       });
+      if (scheduling.reason !== "queue_failed" && items.length) {
+        await db.update(menaMetaInboxItems)
+          .set({ autoReplySchedulingPending: false })
+          .where(and(
+            eq(menaMetaInboxItems.workspaceId, connection.workspaceId),
+            inArray(menaMetaInboxItems.id, items.map((item) => item.id)),
+          ));
+      }
       totals.queued += scheduling.queuedItemIds.length;
 
       // Step 3: tell the merchant. This runs even when the reply worker has
       // never been deployed, is stopped, or the reply queue failed.
-      const notifications = metaInboundNotifications(items, scheduling.queuedItemIds);
+      const notifications = metaInboundNotifications(inserted, scheduling.queuedItemIds);
       const notified = await Promise.allSettled(
         notifications.map(({ item }) =>
           notifyCustomerMessage({
@@ -283,7 +313,7 @@ router.post("/social/meta/webhook", async (req, res) => {
       outcomeLog("INBOX_STORED", {
         accountId,
         workspaceId: connection.workspaceId,
-        stored: items.length,
+        stored: inserted.length,
         notified: notified.length - notificationFailures,
       });
 

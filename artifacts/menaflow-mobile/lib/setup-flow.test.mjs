@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { canEditBusinessInfo, setupChecklistProgress } from "./setup-flow.ts";
+import {
+  canEditBusinessInfo,
+  publishingAvailability,
+  publishingBlocked,
+  SETUP_CHECKLIST_DISMISSED_KEY,
+  setupChecklistDismissedKey,
+  setupChecklistProgress,
+} from "./setup-flow.ts";
 
 const OWNER = { role: "owner" };
 const MEMBER = { role: "member" };
@@ -132,4 +139,63 @@ test("progress keeps display order and ignores steps it is not given", () => {
   assert.deepEqual(progress.requiredKeys, ["first-post", "accounts"]);
   assert.deepEqual([progress.completed, progress.total], [1, 2]);
   assert.equal(progress.isComplete, false);
+});
+
+test("the checklist dismissal is stored per workspace, never globally", () => {
+  // Regression: one global key meant hiding «خطوات البدء» on one workspace hid
+  // it on every workspace this device signed into — a shared device kept it
+  // across sign-outs, so it hid another merchant's onboarding guidance too.
+  assert.equal(
+    setupChecklistDismissedKey("ws-a"),
+    `${SETUP_CHECKLIST_DISMISSED_KEY}:ws-a`,
+  );
+  assert.notEqual(
+    setupChecklistDismissedKey("ws-a"),
+    setupChecklistDismissedKey("ws-b"),
+  );
+});
+
+test("an unresolved workspace falls back to the unscoped key instead of throwing", () => {
+  // The dashboard renders before a workspace resolves; it must read *a* key,
+  // and the pre-scoping key is what it read then.
+  for (const missing of [null, undefined, "", "   "]) {
+    assert.equal(setupChecklistDismissedKey(missing), SETUP_CHECKLIST_DISMISSED_KEY);
+  }
+});
+
+test("a connected account lets compose promise a publish", () => {
+  assert.equal(
+    publishingAvailability({ known: true, hasEligibleConnection: true }),
+    "connected",
+  );
+  assert.equal(
+    publishingBlocked(
+      publishingAvailability({ known: true, hasEligibleConnection: true }),
+    ),
+    false,
+  );
+});
+
+test("a known absence of any account blocks publish, never the draft", () => {
+  // The bug: compose let an unconnected merchant submit, and the server refused
+  // every channel one by one. Only a *known* negative blocks here — `submit`
+  // still allows `draft`, which is stored on the device.
+  const availability = publishingAvailability({
+    known: true,
+    hasEligibleConnection: false,
+  });
+  assert.equal(availability, "disconnected");
+  assert.equal(publishingBlocked(availability), true);
+});
+
+test("a loading or failed connections query does not disable a connected merchant", () => {
+  // Both are "unknown". Treating them as disconnected disabled إرسال/جدولة on
+  // every cold start and every flaky network, for a merchant who *is* connected.
+  for (const known of [false]) {
+    for (const hasEligibleConnection of [false, true]) {
+      const availability = publishingAvailability({ known, hasEligibleConnection });
+      assert.equal(availability, "unknown");
+      assert.equal(publishingBlocked(availability), false);
+    }
+  }
 });

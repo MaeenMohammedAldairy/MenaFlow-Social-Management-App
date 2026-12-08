@@ -82,6 +82,7 @@ function orderResponse(
     id: string;
     toStatus: DeliveryStatus;
     createdAt: Date;
+    buyerNotifyStatus?: string;
   }> = [],
 ) {
   return {
@@ -127,11 +128,13 @@ function orderResponse(
       fromStatus: event.fromStatus,
       toStatus: event.toStatus,
       createdAt: event.createdAt,
+      buyerNotifyStatus: event.buyerNotifyStatus,
     })),
     deliveryEvents: deliveryEvents.map((event) => ({
       id: event.id,
       toStatus: event.toStatus,
       createdAt: event.createdAt,
+      buyerNotifyStatus: event.buyerNotifyStatus,
     })),
   };
 }
@@ -256,6 +259,7 @@ router.get("/social/orders", requireWorkspace, async (req, res) => {
             id: menaOrderDeliveryEvents.id,
             orderId: menaOrderDeliveryEvents.orderId,
             toStatus: menaOrderDeliveryEvents.toStatus,
+            buyerNotifyStatus: menaOrderDeliveryEvents.buyerNotifyStatus,
             createdAt: menaOrderDeliveryEvents.createdAt,
           })
           .from(menaOrderDeliveryEvents)
@@ -387,6 +391,12 @@ router.patch(
         current.whatsappConfirmationStatus === "sending"
       ) {
         return { error: "WHATSAPP_CONFIRMATION_IN_PROGRESS" as const };
+      }
+      if (
+        status === "cancelled" &&
+        current.metaConfirmationStatus === "sending"
+      ) {
+        return { error: "META_CONFIRMATION_IN_PROGRESS" as const };
       }
       const items = await transaction
         .select()
@@ -585,6 +595,17 @@ router.patch(
           whatsappConfirmationError: "ORDER_CANCELLED_BEFORE_CONFIRMATION",
         };
       }
+      if (
+        status === "cancelled" &&
+        (current.metaConfirmationStatus === "queued" || current.metaConfirmationStatus === "processing")
+      ) {
+        confirmationUpdate = {
+          ...confirmationUpdate,
+          metaConfirmationStatus: "not_required",
+          metaConfirmationLeaseExpiresAt: null,
+          metaConfirmationError: "ORDER_CANCELLED_BEFORE_CONFIRMATION",
+        };
+      }
       const [updated] = await transaction
         .update(menaOrders)
         .set({
@@ -665,6 +686,7 @@ router.patch(
           .select({
             id: menaOrderDeliveryEvents.id,
             toStatus: menaOrderDeliveryEvents.toStatus,
+            buyerNotifyStatus: menaOrderDeliveryEvents.buyerNotifyStatus,
             createdAt: menaOrderDeliveryEvents.createdAt,
           })
           .from(menaOrderDeliveryEvents)
@@ -687,7 +709,8 @@ router.patch(
         | "PRODUCT_NOT_FOUND"
         | "INSUFFICIENT_STOCK"
         | "INVENTORY_RESERVATION_MISSING"
-        | "WHATSAPP_CONFIRMATION_IN_PROGRESS",
+        | "WHATSAPP_CONFIRMATION_IN_PROGRESS"
+        | "META_CONFIRMATION_IN_PROGRESS",
         readonly [number, string]
       > = {
         NOT_FOUND: [404, "لم يتم العثور على الطلب."],
@@ -704,6 +727,10 @@ router.patch(
         INVENTORY_RESERVATION_MISSING: [
           409,
           "تعذر التحقق من حجز المخزون. حدّث الطلب وتواصل مع الدعم إذا تكرر الخطأ.",
+        ],
+        META_CONFIRMATION_IN_PROGRESS: [
+          409,
+          "يجري إرسال تأكيد Meta لهذا الطلب. انتظر ظهور نتيجة الإرسال قبل الإلغاء.",
         ],
         WHATSAPP_CONFIRMATION_IN_PROGRESS: [
           409,
@@ -999,6 +1026,7 @@ router.patch(
           .select({
             id: menaOrderDeliveryEvents.id,
             toStatus: menaOrderDeliveryEvents.toStatus,
+            buyerNotifyStatus: menaOrderDeliveryEvents.buyerNotifyStatus,
             createdAt: menaOrderDeliveryEvents.createdAt,
           })
           .from(menaOrderDeliveryEvents)
