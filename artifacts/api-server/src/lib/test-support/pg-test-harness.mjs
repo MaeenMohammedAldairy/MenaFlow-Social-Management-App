@@ -106,6 +106,16 @@ export async function ensureVanillaPgShims(client) {
  */
 export async function applyMigrationsToSchema(client, schemaName) {
   assert.match(schemaName, /^[a-z][a-z0-9_]*$/, "schema name must be a safe identifier");
+  // The chain calls digest() (pgcrypto — preinstalled on Supabase) in one
+  // grandfathering migration, and the test database is vanilla PostgreSQL.
+  // Install the extension here (public, kept on the search_path below)
+  // rather than rewrite an already-applied migration. Tolerate a concurrent
+  // suite winning the CREATE race: both end up with the extension present.
+  try {
+    await client.query(`CREATE EXTENSION IF NOT EXISTS pgcrypto`);
+  } catch (error) {
+    if (!/already exists|duplicate/i.test(String(error?.message))) throw error;
+  }
   await client.query(`CREATE SCHEMA "${schemaName}"`);
   await client.query(
     `CREATE TABLE "${schemaName}".storage_buckets (id text PRIMARY KEY, name text NOT NULL, public boolean NOT NULL DEFAULT false)`,
