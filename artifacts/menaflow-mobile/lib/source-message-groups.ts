@@ -61,6 +61,14 @@ function confirmedAlbumId(message: WhatsAppMessage): string | null {
     : null;
 }
 
+function albumGroupKey(albumId: string): string {
+  return albumId.startsWith("album:") ? albumId : `album:${albumId}`;
+}
+
+function normalizeCandidateGroupKey(key: string): string {
+  return key.startsWith("album:album:") ? key.slice("album:".length) : key;
+}
+
 type DisplayedMediaEntry = {
   message: WhatsAppMessage;
   item: WhatsAppMessageMedia;
@@ -76,7 +84,7 @@ function sortWhatsAppMediaEntries(entries: DisplayedMediaEntry[]): DisplayedMedi
   }>();
   for (const entry of entries) {
     const albumId = confirmedAlbumId(entry.message);
-    const key = albumId ? `album:${albumId}` : `message:${entry.message.id}`;
+    const key = albumId ? albumGroupKey(albumId) : `message:${entry.message.id}`;
     const group = groups.get(key) ?? {
       key,
       albumId,
@@ -351,7 +359,7 @@ export function groupWhatsAppMessages(
   for (const message of messages) {
     const albumId = confirmedAlbumId(message);
     const candidateGroupKey = albumId
-      ? `album:${albumId}`
+      ? albumGroupKey(albumId)
       : `message:${message.id}`;
     const media = mediaByCandidateGroup.get(candidateGroupKey) ?? [];
     media.push(...message.media.map((item) => ({ message, item })));
@@ -374,12 +382,15 @@ export function groupWhatsAppMessages(
       const sourceMsg = messagesById.get(suggestion.sourceMessageId);
       const sourceAlbumId = sourceMsg ? confirmedAlbumId(sourceMsg) : null;
       const sourceGroupKey = sourceAlbumId
-        ? `album:${sourceAlbumId}`
+        ? albumGroupKey(sourceAlbumId)
         : `message:${suggestion.sourceMessageId}`;
+      const normalizedCandKey = normalizeCandidateGroupKey(
+        suggestion.candidateGroupKey,
+      );
       const undirectedGroupPair =
-        sourceGroupKey <= suggestion.candidateGroupKey
-          ? `${sourceGroupKey}\u0000${suggestion.candidateGroupKey}`
-          : `${suggestion.candidateGroupKey}\u0000${sourceGroupKey}`;
+        sourceGroupKey <= normalizedCandKey
+          ? `${sourceGroupKey}\u0000${normalizedCandKey}`
+          : `${normalizedCandKey}\u0000${sourceGroupKey}`;
       if (seenUndirectedSuggestionPairs.has(undirectedGroupPair)) continue;
       seenUndirectedSuggestionPairs.add(undirectedGroupPair);
       const targetMessageId = messagesById.has(suggestion.sourceMessageId)
@@ -525,13 +536,16 @@ export function groupWhatsAppMessages(
         candidateIsDisplayed && !sourceIsDisplayed ? "source" : "candidate";
       // When multiple photos inside the same card are matched to the same
       // external source offer, render that external proposal once per card.
+      const normalizedCandKey = normalizeCandidateGroupKey(
+        suggestion.candidateGroupKey,
+      );
       const dedupKey = previewSide === "source"
         ? `source:${suggestion.sourceMessageId}`
-        : `candidate:${suggestion.candidateGroupKey}`;
+        : `candidate:${normalizedCandKey}`;
       if (seenDisplaySuggestionKeys.has(dedupKey)) return [];
       seenDisplaySuggestionKeys.add(dedupKey);
       const candidateMedia =
-        mediaByCandidateGroup.get(suggestion.candidateGroupKey) ?? [];
+        mediaByCandidateGroup.get(normalizedCandKey) ?? [];
       return [{
         ...suggestion,
         candidateMedia,
@@ -582,4 +596,290 @@ export function groupWhatsAppMessages(
         group.associationSuggestions.length === 0
       ),
   );
+}
+
+export type SavedAssociationEndpoint = {
+  messageId: string;
+  groupKey: string;
+  text: string | null;
+  hasMedia: boolean;
+  timestamp: string | null;
+  albumId: string | null;
+  albumPhotoCount: number;
+  mediaItems: WhatsAppMessageMedia[];
+  isEmptyAlbumContainer: boolean;
+  photoOrdinal: number | null;
+};
+
+export type DisplayedSavedWhatsAppAssociation = {
+  key: string;
+  pairs: Array<{ firstMessageId: string; secondMessageId: string }>;
+  primary: SavedAssociationEndpoint;
+  secondary: SavedAssociationEndpoint;
+};
+
+function isStoredVisualMedia(item: WhatsAppMessageMedia): boolean {
+  return (
+    item.downloadStatus === "stored" &&
+    Boolean(item.thumbnailUrl || item.url) &&
+    (item.mediaType === "image" || item.mediaType === "video")
+  );
+}
+
+function dedupeMediaItems(
+  items: readonly WhatsAppMessageMedia[],
+): WhatsAppMessageMedia[] {
+  const seen = new Set<string>();
+  const result: WhatsAppMessageMedia[] = [];
+  for (const item of items) {
+    const key = item.id || item.thumbnailUrl || item.url || "";
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    result.push(item);
+  }
+  return result;
+}
+
+/**
+ * Normalize raw accepted pairwise edges for card display:
+ * - Always orient text -> media instead of lexicographical UUID order.
+ * - Collapse redundant legacy edges between the same anchor and members of
+ *   the same confirmed WhatsApp album (including empty `albumMessage` container
+ *   rows) into one row whose `pairs` carries every underlying edge for undo.
+ * - Attach stored thumbnails and 1-based ordinals for multi-photo loose links.
+ */
+export function groupSavedWhatsAppAssociations(
+  group: Pick<
+    DisplayedWhatsAppMessageGroup,
+    "messages" | "media" | "acceptedContentAssociations"
+  >,
+): DisplayedSavedWhatsAppAssociation[] {
+  if (group.acceptedContentAssociations.length === 0) return [];
+  const messagesById = new Map(
+    group.messages.map((message) => [message.id, message]),
+  );
+  const mediaByMessageId = new Map<string, WhatsAppMessageMedia[]>();
+  const mediaByAlbumId = new Map<string, WhatsAppMessageMedia[]>();
+  const albumMessageCountById = new Map<string, number>();
+  const albumExpectedCountById = new Map<string, number>();
+  const albumEarliestTimestampById = new Map<string, string>();
+
+  for (const message of group.messages) {
+    const albumId = confirmedAlbumId(message);
+    if (!albumId) continue;
+    const isContainer =
+      !message.mediaAvailable &&
+      !message.textBody?.trim() &&
+      !message.caption?.trim() &&
+      (message.messageType?.toLowerCase() === "albummessage" ||
+        message.mediaGroupSource === "provider_album_container");
+    if (!isContainer) {
+      albumMessageCountById.set(
+        albumId,
+        (albumMessageCountById.get(albumId) ?? 0) + 1,
+      );
+    }
+    if (
+      typeof message.mediaGroupExpectedCount === "number" &&
+      message.mediaGroupExpectedCount > 0
+    ) {
+      albumExpectedCountById.set(
+        albumId,
+        Math.max(
+          albumExpectedCountById.get(albumId) ?? 0,
+          message.mediaGroupExpectedCount,
+        ),
+      );
+    }
+    const ts = message.messageTimestamp ?? message.createdAt ?? null;
+    if (ts) {
+      const current = albumEarliestTimestampById.get(albumId);
+      if (
+        !current ||
+        compareTimestampValues(timestampValue(ts), timestampValue(current)) < 0
+      ) {
+        albumEarliestTimestampById.set(albumId, ts);
+      }
+    }
+  }
+
+  for (const entry of group.media) {
+    if (!isStoredVisualMedia(entry.item)) continue;
+    const ownerId = resolveWhatsAppMediaOwnerMessageId(entry);
+    const list = mediaByMessageId.get(ownerId) ?? [];
+    list.push(entry.item);
+    mediaByMessageId.set(ownerId, list);
+    const ownerMsg = messagesById.get(ownerId) ?? entry.message;
+    const albumId = confirmedAlbumId(ownerMsg);
+    if (albumId) {
+      const albList = mediaByAlbumId.get(albumId) ?? [];
+      albList.push(entry.item);
+      mediaByAlbumId.set(albumId, albList);
+    }
+  }
+
+  const buildEndpoint = (
+    messageId: string,
+    rawText: string | null,
+    rawHasMedia: boolean,
+    rawTimestamp: string | null,
+  ): SavedAssociationEndpoint => {
+    const msg = messagesById.get(messageId);
+    const albumId = msg ? confirmedAlbumId(msg) : null;
+    const trimmedText = rawText?.trim() || null;
+    const mediaItems = dedupeMediaItems(
+      albumId
+        ? (mediaByAlbumId.get(albumId) ?? [])
+        : (mediaByMessageId.get(messageId) ?? []),
+    );
+    const albumPhotoCount = albumId
+      ? Math.max(
+          mediaItems.length,
+          albumMessageCountById.get(albumId) ?? 0,
+          albumExpectedCountById.get(albumId) ?? 0,
+        )
+      : 0;
+    const isEmptyAlbumContainer = Boolean(
+      !trimmedText &&
+        !rawHasMedia &&
+        mediaItems.length === 0 &&
+        (msg?.messageType?.toLowerCase() === "albummessage" ||
+          msg?.mediaGroupSource === "provider_album_container"),
+    );
+    return {
+      messageId,
+      groupKey: albumId ? albumGroupKey(albumId) : `message:${messageId}`,
+      text: trimmedText,
+      hasMedia: rawHasMedia || mediaItems.length > 0 || albumPhotoCount > 0,
+      timestamp:
+        (albumId ? albumEarliestTimestampById.get(albumId) : null) ??
+        rawTimestamp,
+      albumId,
+      albumPhotoCount,
+      mediaItems,
+      isEmptyAlbumContainer,
+      photoOrdinal: null,
+    };
+  };
+
+  const mergedByKey = new Map<string, DisplayedSavedWhatsAppAssociation>();
+  for (const association of group.acceptedContentAssociations) {
+    const first = buildEndpoint(
+      association.firstMessageId,
+      association.firstText,
+      association.firstHasMedia,
+      association.firstTimestamp,
+    );
+    const second = buildEndpoint(
+      association.secondMessageId,
+      association.secondText,
+      association.secondHasMedia,
+      association.secondTimestamp,
+    );
+    // Orient text -> media consistently; otherwise chronological -> stable key.
+    const firstHasText = Boolean(first.text);
+    const secondHasText = Boolean(second.text);
+    let primary = first;
+    let secondary = second;
+    if (!firstHasText && secondHasText) {
+      primary = second;
+      secondary = first;
+    } else if (firstHasText === secondHasText) {
+      const timeCmp = compareTimestampValues(
+        timestampValue(first.timestamp),
+        timestampValue(second.timestamp),
+      );
+      if (timeCmp > 0 || (timeCmp === 0 && first.groupKey > second.groupKey)) {
+        primary = second;
+        secondary = first;
+      }
+    }
+
+    // Skip degenerate intra-album edges if any legacy row connects two members
+    // of the exact same confirmed album.
+    const undirectedKey =
+      primary.groupKey <= secondary.groupKey
+        ? `${primary.groupKey}\u0000${secondary.groupKey}`
+        : `${secondary.groupKey}\u0000${primary.groupKey}`;
+    const rawPair = {
+      firstMessageId: association.firstMessageId,
+      secondMessageId: association.secondMessageId,
+    };
+    const existing = mergedByKey.get(undirectedKey);
+    if (!existing) {
+      mergedByKey.set(undirectedKey, {
+        key: undirectedKey,
+        pairs: [rawPair],
+        primary,
+        secondary,
+      });
+      continue;
+    }
+    const pairAlreadyAdded = existing.pairs.some(
+      (p) =>
+        (p.firstMessageId === rawPair.firstMessageId &&
+          p.secondMessageId === rawPair.secondMessageId) ||
+        (p.firstMessageId === rawPair.secondMessageId &&
+          p.secondMessageId === rawPair.firstMessageId),
+    );
+    if (!pairAlreadyAdded) {
+      existing.pairs.push(rawPair);
+    }
+    // Prefer a real non-container representative with text/media when merging
+    // an empty `albumMessage` edge with real album photo edges.
+    const mergeEndpoint = (
+      curr: SavedAssociationEndpoint,
+      incoming: SavedAssociationEndpoint,
+    ): SavedAssociationEndpoint => ({
+      ...curr,
+      messageId:
+        curr.isEmptyAlbumContainer && !incoming.isEmptyAlbumContainer
+          ? incoming.messageId
+          : curr.messageId,
+      text: curr.text ?? incoming.text,
+      hasMedia: curr.hasMedia || incoming.hasMedia,
+      albumPhotoCount: Math.max(curr.albumPhotoCount, incoming.albumPhotoCount),
+      mediaItems: dedupeMediaItems([...curr.mediaItems, ...incoming.mediaItems]),
+      isEmptyAlbumContainer:
+        curr.isEmptyAlbumContainer && incoming.isEmptyAlbumContainer,
+      timestamp:
+        compareTimestampValues(
+          timestampValue(incoming.timestamp),
+          timestampValue(curr.timestamp),
+        ) < 0
+          ? incoming.timestamp
+          : curr.timestamp,
+    });
+    if (existing.primary.groupKey === primary.groupKey) {
+      existing.primary = mergeEndpoint(existing.primary, primary);
+      existing.secondary = mergeEndpoint(existing.secondary, secondary);
+    } else {
+      existing.primary = mergeEndpoint(existing.primary, secondary);
+      existing.secondary = mergeEndpoint(existing.secondary, primary);
+    }
+  }
+
+  const results = [...mergedByKey.values()].sort(
+    (left, right) =>
+      compareTimestampValues(
+        timestampValue(left.secondary.timestamp),
+        timestampValue(right.secondary.timestamp),
+      ) || left.key.localeCompare(right.key),
+  );
+
+  // Number loose (non-album) media-only secondary rows when >= 2 appear on the
+  // same card so rows with identical relative timestamps remain distinguishable.
+  const looseMediaRows = results.filter(
+    (item) =>
+      !item.secondary.text &&
+      !item.secondary.albumId &&
+      item.secondary.hasMedia,
+  );
+  if (looseMediaRows.length >= 2) {
+    looseMediaRows.forEach((item, index) => {
+      item.secondary = { ...item.secondary, photoOrdinal: index + 1 };
+    });
+  }
+
+  return results;
 }

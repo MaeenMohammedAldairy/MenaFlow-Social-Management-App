@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  buildAcceptLinkDecisions,
   buildCheckedPhotoDecisions,
   describeLinkRuleAr,
   formatGapAr,
@@ -107,4 +108,57 @@ test("undirectedMessagePairKey collapses mirrored A->B and B->A pairs identicall
     undirectedMessagePairKey("msg-a", "msg-b"),
     undirectedMessagePairKey("msg-a", "msg-c"),
   );
+});
+
+test("buildAcceptLinkDecisions sends a single edge for confirmed albums (full or partial selection)", () => {
+  // All 4 photos checked -> 1 edge targeting candidateMessageId, 0 exclusions.
+  const fullAlbum = buildAcceptLinkDecisions({
+    sourceMessageId: "text-1",
+    candidateMessageId: "photo-2",
+    candidateMessageIds: ["photo-1", "photo-2", "photo-3", "photo-4"],
+    checkedMessageIds: ["photo-1", "photo-2", "photo-3", "photo-4"],
+    isConfirmedAlbum: true,
+  });
+  assert.deepEqual(fullAlbum, {
+    decisions: [{ firstMessageId: "text-1", secondMessageId: "photo-2", decision: "accepted" }],
+    excludedMessageIds: [],
+  });
+
+  // Unchecking the default candidateMessageId picks the first kept photo + returns excluded ids.
+  const partialAlbum = buildAcceptLinkDecisions({
+    sourceMessageId: "text-1",
+    candidateMessageId: "photo-1",
+    candidateMessageIds: ["photo-1", "photo-2", "photo-3"],
+    checkedMessageIds: ["photo-2", "photo-3"],
+    isConfirmedAlbum: true,
+  });
+  assert.deepEqual(partialAlbum, {
+    decisions: [{ firstMessageId: "text-1", secondMessageId: "photo-2", decision: "accepted" }],
+    excludedMessageIds: ["photo-1"],
+  });
+
+  // Unchecking every photo produces no decisions.
+  const emptyAlbum = buildAcceptLinkDecisions({
+    sourceMessageId: "text-1",
+    candidateMessageId: "photo-1",
+    candidateMessageIds: ["photo-1", "photo-2"],
+    checkedMessageIds: [],
+    isConfirmedAlbum: true,
+  });
+  assert.deepEqual(emptyAlbum.decisions, []);
+  assert.deepEqual(emptyAlbum.excludedMessageIds, ["photo-1", "photo-2"]);
+
+  // Explicit non-album multi-photo group keeps per-photo batch decisions.
+  const nonAlbum = buildAcceptLinkDecisions({
+    sourceMessageId: "text-1",
+    candidateMessageId: "photo-1",
+    candidateMessageIds: ["photo-1", "photo-2", "photo-3"],
+    checkedMessageIds: ["photo-1", "photo-3"],
+    isConfirmedAlbum: false,
+  });
+  assert.deepEqual(nonAlbum.decisions, [
+    { firstMessageId: "text-1", secondMessageId: "photo-1", decision: "accepted" },
+    { firstMessageId: "text-1", secondMessageId: "photo-3", decision: "accepted" },
+  ]);
+  assert.deepEqual(nonAlbum.excludedMessageIds, ["photo-2"]);
 });

@@ -40,3 +40,13 @@ export function canShareWhatsAppMediaGroup(input: {
 export function whatsappScopedAlbumKey(groupId: string, mediaGroupId: string): string {
   return JSON.stringify([groupId, mediaGroupId]);
 }
+
+/** Format a confirmed album's group key without doubling an existing `album:` prefix. */
+export function whatsAppAlbumGroupKey(mediaGroupId: string): string {
+  return mediaGroupId.startsWith("album:") ? mediaGroupId : `album:${mediaGroupId}`;
+}
+
+/** Collapse legacy double-prefixed `album:album:...` candidate keys. */
+export function normalizeWhatsAppCandidateGroupKey(key: string): string {
+  return key.startsWith("album:album:") ? key.slice("album:".length) : key;
+}

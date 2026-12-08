@@ -40,7 +40,10 @@ import {
   type WhatsAppAssociationSuggestion,
   type WhatsAppSuggestionMessage,
 } from "./whatsapp-association-suggestions.ts";
-import { isConfirmedWhatsAppMediaGroupSource } from "./whatsapp-album-relations.ts";
+import {
+  isConfirmedWhatsAppMediaGroupSource,
+  whatsAppAlbumGroupKey,
+} from "./whatsapp-album-relations.ts";
 import { connectedWhatsAppMessageIds } from "./whatsapp-content-association-logic.ts";
 import type { WhatsAppImageFingerprint } from "./whatsapp-image-fingerprint.ts";
 import {
@@ -411,7 +414,7 @@ export function groupVisionMatchDecisions(
     const message = byId.get(decision.imageId);
     if (!message) continue;
     const album = confirmedAlbumOf(message);
-    const key = album ? `album:${album}` : `message:${message.id}`;
+    const key = album ? whatsAppAlbumGroupKey(album) : `message:${message.id}`;
     const current = byGroup.get(key);
     const best = current ? betterDecision(current.decision, decision) : decision;
     byGroup.set(key, {
@@ -424,7 +427,9 @@ export function groupVisionMatchDecisions(
   // Album members that were not compared (a pending photo, or one past the
   // per-group reading cap) still belong to the album the link is written to.
   for (const group of byGroup.values()) {
-    const album = group.key.startsWith("album:") ? group.key.slice("album:".length) : null;
+    const rep = byId.get(group.imageId);
+    const album = (rep ? confirmedAlbumOf(rep) : null) ??
+      (group.key.startsWith("album:") ? group.key.slice("album:".length) : null);
     if (!album) continue;
     for (const message of messages) {
       if (confirmedAlbumOf(message) === album && !group.memberIds.includes(message.id)) {
@@ -608,15 +613,17 @@ export function visionReviewSuggestions(input: {
       textIds,
     });
     if (blocked === "reply" || blocked === "already_linked") continue;
-    const candidateMediaGroupId = group.key.startsWith("album:")
-      ? group.key.slice("album:".length)
-      : null;
+    const candidateMediaGroupId = confirmedAlbumOf(imageMessage) ??
+      (group.key.startsWith("album:") ? group.key.slice("album:".length) : null);
+    const candidateGroupKey = candidateMediaGroupId
+      ? whatsAppAlbumGroupKey(candidateMediaGroupId)
+      : group.key;
     const textMs = whatsAppSuggestionMessageTimeMs(textMessage);
     const imageMs = whatsAppSuggestionMessageTimeMs(imageMessage);
     suggestions.push({
       sourceMessageId: textMessage.id,
       candidateMessageId: imageMessage.id,
-      candidateGroupKey: group.key,
+      candidateGroupKey,
       candidateMediaGroupId,
       sourceText: whatsAppSuggestionMessageText(textMessage),
       candidateText: whatsAppSuggestionMessageText(imageMessage),
