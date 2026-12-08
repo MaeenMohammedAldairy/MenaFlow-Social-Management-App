@@ -9,13 +9,11 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@clerk/expo";
 import { Redirect, router, type Href, useLocalSearchParams } from "expo-router";
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { ActivityIndicator, Pressable, StyleSheet, View } from "react-native";
 import {
-  ActivityIndicator,
-  Pressable,
-  StyleSheet,
-  View,
-} from "react-native";
-import { CairoText as Text, CairoTextInput as TextInput } from "@/components/CairoTypography";
+  CairoText as Text,
+  CairoTextInput as TextInput,
+} from "@/components/CairoTypography";
 import {
   ActionButton,
   AppSwitch,
@@ -143,9 +141,10 @@ function WhatsAppReplyContent({
     settingsInitialized.current = true;
   }, [settingsQuery.data]);
 
-
   const testIsCurrent = useMemo(
-    () => Boolean(testedSettings) && testedSettings === settingsFingerprint(settings),
+    () =>
+      Boolean(testedSettings) &&
+      testedSettings === settingsFingerprint(settings),
     [settings, testedSettings],
   );
 
@@ -171,7 +170,9 @@ function WhatsAppReplyContent({
       });
       setTestReply(result.reply);
       setTestedSettings(settingsFingerprint(settings));
-      setSettingsNotice("تم إنشاء رد تجريبي. لم يتم إرسال أي رسالة إلى العميل.");
+      setSettingsNotice(
+        "تم إنشاء رد تجريبي. لم يتم إرسال أي رسالة إلى العميل.",
+      );
     } catch (error) {
       setSettingsError(
         errorMessage(error, "تعذّر إنشاء الرد التجريبي. حاول مرة أخرى."),
@@ -193,8 +194,10 @@ function WhatsAppReplyContent({
     try {
       const saved = await saveWhatsAppAutoReplySettings(settings);
       setSettings(saved);
-      queryClient.setQueryData(queryKey, (current: typeof settingsQuery.data) =>
-        current ? { ...current, settings: saved } : current,
+      queryClient.setQueryData(
+        queryKey,
+        (current: typeof settingsQuery.data) =>
+          current ? { ...current, settings: saved } : current,
       );
       setSettingsNotice("تم حفظ إعدادات الردود بنجاح.");
     } catch (error) {
@@ -213,17 +216,21 @@ function WhatsAppReplyContent({
 
   const retrySettings = () => void settingsQuery.refetch();
   const returnHref: Href =
-    returnTo === "connect-accounts"
-      ? "/connect-accounts"
-      : returnTo === "inbox"
-        ? "/(tabs)/inbox"
-        : "/(tabs)/more/sources";
+    returnTo === "setup"
+      ? "/setup"
+      : returnTo === "connect-accounts"
+        ? "/connect-accounts"
+        : returnTo === "inbox"
+          ? "/(tabs)/inbox"
+          : "/(tabs)/more/sources";
   const returnLabel =
-    returnTo === "connect-accounts"
-      ? "العودة إلى الإعداد الأولي"
-      : returnTo === "inbox"
-        ? "العودة إلى صندوق الوارد"
-        : "العودة إلى المصادر";
+    returnTo === "setup"
+      ? "العودة إلى خطوة الأتمتة"
+      : returnTo === "connect-accounts"
+        ? "العودة إلى ربط الحسابات"
+        : returnTo === "inbox"
+          ? "العودة إلى صندوق الوارد"
+          : "العودة إلى المصادر";
   const returnToPreviousScreen = () => navigateBack(returnHref);
 
   return (
@@ -253,7 +260,8 @@ function WhatsAppReplyContent({
         embedded ? (
           <Panel>
             <Text style={[styles.bodySmall, { color: colors.mutedForeground }]}>
-              أكمل ربط حساب واتساب من زر «ربط الآن» أعلاه لإعداد الردود التلقائية.
+              أكمل ربط حساب واتساب من زر «ربط الآن» أعلاه لإعداد الردود
+              التلقائية.
             </Text>
           </Panel>
         ) : (
@@ -285,7 +293,9 @@ function WhatsAppReplyContent({
                   tone={functionalStatus.tone}
                 />
               </View>
-              <Text style={[styles.bodySmall, { color: colors.mutedForeground }]}>
+              <Text
+                style={[styles.bodySmall, { color: colors.mutedForeground }]}
+              >
                 {functionalStatus.message}
               </Text>
             </Panel>
@@ -293,8 +303,9 @@ function WhatsAppReplyContent({
 
           <Panel>
             <Text style={[styles.bodySmall, { color: colors.mutedForeground }]}>
-              يُرسل نص الرسالة الفردية إلى مزود الذكاء الاصطناعي المهيأ على الخادم
-              لإنشاء الرد، ولا تُستخدم رسائل المجموعات. اختبر الرد قبل تفعيله.
+              يُرسل نص الرسالة الفردية إلى مزود الذكاء الاصطناعي المهيأ على
+              الخادم لإنشاء الرد، ولا تُستخدم رسائل المجموعات. اختبر الرد قبل
+              تفعيله.
             </Text>
 
             <View style={[styles.switchRow, { borderColor: colors.border }]}>
@@ -302,8 +313,12 @@ function WhatsAppReplyContent({
                 <Text style={[styles.fieldTitle, { color: colors.foreground }]}>
                   الردود بالذكاء الاصطناعي
                 </Text>
-                <Text style={[styles.bodySmall, { color: colors.mutedForeground }]}>
-                  {settings.enabled ? "الرد التلقائي مفعّل" : "متوقف حتى تفعيله بعد الاختبار"}
+                <Text
+                  style={[styles.bodySmall, { color: colors.mutedForeground }]}
+                >
+                  {settings.enabled
+                    ? "الرد التلقائي مفعّل"
+                    : "متوقف حتى تفعيله بعد الاختبار"}
                 </Text>
               </View>
               <AppSwitch
@@ -372,8 +387,13 @@ function WhatsAppReplyContent({
                   },
                 ]}
               />
-              <Text style={[styles.bodySmall, { color: colors.mutedForeground }]}>
-                يعتمد الرد الآلي على منتجاتك والتعليمات المكتوبة هنا ({formatArabicNumber(settings.instructions.length)} / {formatArabicNumber(2000)} حرف)؛ تجنّب كتابة أسعار أو تفاصيل غير مؤكدة.
+              <Text
+                style={[styles.bodySmall, { color: colors.mutedForeground }]}
+              >
+                يعتمد الرد الآلي على منتجاتك والتعليمات المكتوبة هنا (
+                {formatArabicNumber(settings.instructions.length)} /{" "}
+                {formatArabicNumber(2000)} حرف)؛ تجنّب كتابة أسعار أو تفاصيل غير
+                مؤكدة.
               </Text>
             </View>
 
@@ -384,9 +404,18 @@ function WhatsAppReplyContent({
               <View style={styles.presetChipsRow}>
                 {[
                   { label: "سعر وتوفر", text: "كم سعر المنتج وهل متوفر الآن؟" },
-                  { label: "مواصفات وألوان", text: "هل يتوفر منه ألوان أو مقاسات ثانية؟" },
-                  { label: "طلب وشراء", text: "أريد طلب حبة، كيف طريقة الدفع والتوصيل؟" },
-                  { label: "أوقات وعنوان", text: "أين موقعكم ومتى أوقات دوامكم؟" },
+                  {
+                    label: "مواصفات وألوان",
+                    text: "هل يتوفر منه ألوان أو مقاسات ثانية؟",
+                  },
+                  {
+                    label: "طلب وشراء",
+                    text: "أريد طلب حبة، كيف طريقة الدفع والتوصيل؟",
+                  },
+                  {
+                    label: "أوقات وعنوان",
+                    text: "أين موقعكم ومتى أوقات دوامكم؟",
+                  },
                 ].map((preset) => (
                   <Text
                     key={preset.label}
@@ -434,8 +463,11 @@ function WhatsAppReplyContent({
                   },
                 ]}
               />
-              <Text style={[styles.bodySmall, { color: colors.mutedForeground }]}>
-                رسالة الاختبار تُرسل إلى مزود الذكاء الاصطناعي لإنتاج معاينة فقط، ولا تصل إلى واتساب.
+              <Text
+                style={[styles.bodySmall, { color: colors.mutedForeground }]}
+              >
+                رسالة الاختبار تُرسل إلى مزود الذكاء الاصطناعي لإنتاج معاينة فقط،
+                ولا تصل إلى واتساب.
               </Text>
               <ActionButton
                 label={testing ? "جارٍ إنشاء المعاينة…" : "اختبار الرد"}
@@ -445,8 +477,15 @@ function WhatsAppReplyContent({
                 onPress={() => void runReplyTest()}
               />
               {testReply ? (
-                <View style={[styles.previewCard, { backgroundColor: colors.accent }]}>
-                  <Text style={[styles.fieldTitle, { color: colors.foreground }]}>
+                <View
+                  style={[
+                    styles.previewCard,
+                    { backgroundColor: colors.accent },
+                  ]}
+                >
+                  <Text
+                    style={[styles.fieldTitle, { color: colors.foreground }]}
+                  >
                     معاينة الرد
                   </Text>
                   <Text style={[styles.body, { color: colors.foreground }]}>
@@ -460,7 +499,10 @@ function WhatsAppReplyContent({
             </View>
 
             {settingsError ? (
-              <Text accessibilityRole="alert" style={[styles.notice, { color: colors.destructive }]}>
+              <Text
+                accessibilityRole="alert"
+                style={[styles.notice, { color: colors.destructive }]}
+              >
                 {settingsError}
               </Text>
             ) : null}
@@ -489,7 +531,6 @@ function WhatsAppReplyContent({
               onPress={() => router.push("/(tabs)/more/sources")}
             />
           </Panel>
-
         </>
       )}
     </>
@@ -519,7 +560,12 @@ function ChoiceButton({
         },
       ]}
     >
-      <Text style={[styles.choiceLabel, { color: selected ? colors.primary : colors.foreground }]}>
+      <Text
+        style={[
+          styles.choiceLabel,
+          { color: selected ? colors.primary : colors.foreground },
+        ]}
+      >
         {label}
       </Text>
     </Pressable>
@@ -600,13 +646,13 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     borderRadius: 20,
     borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: "center",
+    justifyContent: "center",
   },
   presetChipsRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
     gap: 8,
     marginTop: 8,
   },

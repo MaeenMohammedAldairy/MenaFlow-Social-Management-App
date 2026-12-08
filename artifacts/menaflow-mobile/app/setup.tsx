@@ -3,6 +3,7 @@ import {
   getOnboardingStatus,
   getSocialConnections,
   confirmSocialAccountsSetup,
+  getGetSocialConnectionsQueryKey,
   getOnboardingStatusQueryKey,
   saveOnboardingProgress,
   updateWorkspaceCurrent,
@@ -15,6 +16,7 @@ import {
   ArrowRight,
   Check,
   ChevronDown,
+  ChevronLeft,
   Info,
   LayoutDashboard,
   X,
@@ -32,6 +34,7 @@ import { LinearGradient } from "expo-linear-gradient";
 import { BrandMark } from "@/components/BrandMark";
 import { OfflineBanner } from "@/components/OfflineBanner";
 import { OnboardingStepper } from "@/components/OnboardingStepper";
+import { SocialPlatformIcon } from "@/components/SocialPlatformIcon";
 import { KeyboardAwareScrollViewCompat } from "@/components/KeyboardAwareScrollViewCompat";
 import { hasEligibleSocialConnection } from "@workspace/api-zod";
 import {
@@ -50,6 +53,8 @@ import {
   isBootstrapWorkspaceName,
 } from "@/lib/setup-flow";
 import { formatUserErrorMessage } from "@/lib/user-error-message";
+import { markSetupCompleted } from "@/lib/setup-reminders";
+import { isSourceConnected, type SourceKey } from "@/lib/sources-status";
 import { CountryPickerModal } from "@/components/sources/CountryPickerModal";
 import { getCountries, type CountryCode } from "libphonenumber-js";
 
@@ -68,6 +73,28 @@ const BUSINESS_TYPES = [
 ] as const;
 
 type StepKey = "business" | "channel" | "automation" | "success";
+
+const REPLY_CHANNEL_OPTIONS: ReadonlyArray<{
+  key: SourceKey;
+  title: string;
+  description: string;
+}> = [
+  {
+    key: "facebook",
+    title: "ردود فيسبوك",
+    description: "الرسائل الخاصة والتعليقات وتعليمات الرد الذكي",
+  },
+  {
+    key: "instagram",
+    title: "ردود إنستغرام",
+    description: "الرسائل الخاصة والتعليقات وتعليمات الرد الذكي",
+  },
+  {
+    key: "whatsapp",
+    title: "ردود واتساب",
+    description: "الرد الذكي على رسائل العملاء والأسئلة المتكررة",
+  },
+];
 
 export default function SetupRoute() {
   const { activeWorkspaceId } = useWorkspace();
@@ -104,6 +131,16 @@ function AuthenticatedSetup() {
   const completed = status.data?.completed === true;
 
   const [step, setStep] = React.useState<StepKey>("business");
+  const connectionsQuery = useQuery({
+    queryKey: [...getGetSocialConnectionsQueryKey(), userId ?? null],
+    queryFn: () => getSocialConnections({ timeoutMs: 20000 }),
+    enabled: Boolean(userId && activeWorkspaceId && step === "automation"),
+    retry: false,
+    staleTime: 15_000,
+  });
+  const replyChannelOptions = REPLY_CHANNEL_OPTIONS.filter(({ key }) =>
+    isSourceConnected(connectionsQuery.data, key),
+  );
   const [name, setName] = React.useState("");
   const [businessType, setBusinessType] = React.useState<string | null>(null);
   const [nameTouched, setNameTouched] = React.useState(false);
@@ -245,6 +282,9 @@ function AuthenticatedSetup() {
       invalidateWorkspaceList();
       const exit = pendingExit;
       setPendingExit(null);
+      if (exit !== "connect" && next.socialAccountsCompleted) {
+        void markSetupCompleted();
+      }
       router.replace(exit === "connect" ? "/connect-accounts" : "/(tabs)");
     },
     onSettled: () => {
@@ -270,14 +310,28 @@ function AuthenticatedSetup() {
           { timeoutMs: 20000 },
           2,
         );
+        if (!current.completed) throw new Error("Setup progress changed");
+        // `advance` already completed setup on the server and computed
+        // `socialAccountsCompleted` from the live rows. Cache that immediately:
+        // the extra check below calls the WhatsApp provider (503 on a slow
+        // provider) and used to report "setup failed" after setup had finished.
+        queryClient.setQueryData(onboardingKey, current);
       }
-      if (!current.completed) throw new Error("Setup progress changed");
-      // Preserve the existing server-side eligible-account check. A connection
-      // may have expired while the user was on this screen.
       if (!current.socialAccountsCompleted) {
-        const connections = await getSocialConnections({ timeoutMs: 20000 });
-        if (hasEligibleSocialConnection(connections))
-          current = await confirmSocialAccountsSetup({ timeoutMs: 20000 });
+        try {
+          const connections = await getSocialConnections({ timeoutMs: 20000 });
+          if (hasEligibleSocialConnection(connections)) {
+            current = await confirmSocialAccountsSetup({ timeoutMs: 20000 });
+          }
+        } catch (error) {
+          // Best-effort live re-verification only. Setup is already complete;
+          // the launch screen and dashboard checklist reflect an unconfirmed
+          // account without trapping the merchant on this step.
+          console.warn(
+            "Unable to re-verify social accounts after setup:",
+            error,
+          );
+        }
       }
       return current;
     },
@@ -927,44 +981,103 @@ function AuthenticatedSetup() {
                 <Text
                   style={[styles.description, { color: theme.mutedForeground }]}
                 >
-                  يمكنك تخصيص إعدادات الردود من صفحة إعدادات المحادثات في أي
-                  وقت.
+                  اضبط الرد الذكي والأسئلة المتكررة لكل قناة مرتبطة، أو تابع
+                  الآن وعدّلها لاحقًا من صفحة «الرد الآلي».
                 </Text>
-                {["الأسئلة الشائعة", "الردود الذكية", "إعدادات المحادثات"].map(
-                  (label) => (
-                    <Pressable
-                      key={label}
-                      accessibilityRole="button"
-                      onPress={() => router.push("/inbox/reply-settings")}
+                {connectionsQuery.isPending ? (
+                  <View
+                    style={[
+                      styles.automationOption,
+                      {
+                        borderColor: theme.border,
+                        backgroundColor: theme.inputSurface,
+                      },
+                    ]}
+                  >
+                    <ActivityIndicator size="small" color={theme.primary} />
+                    <Text
                       style={[
-                        styles.select,
+                        styles.automationDescription,
+                        { color: theme.mutedForeground },
+                      ]}
+                    >
+                      جارٍ التحقق من القنوات المرتبطة…
+                    </Text>
+                  </View>
+                ) : replyChannelOptions.length > 0 ? (
+                  replyChannelOptions.map((option) => (
+                    <Pressable
+                      key={option.key}
+                      accessibilityRole="button"
+                      accessibilityLabel={`فتح ${option.title}`}
+                      accessibilityHint={option.description}
+                      disabled={busy}
+                      onPress={() =>
+                        router.push({
+                          pathname: "/inbox/reply-settings",
+                          params: {
+                            channel: option.key,
+                            returnTo: "setup",
+                          },
+                        })
+                      }
+                      style={({ pressed }) => [
+                        styles.automationOption,
                         {
-                          width: "100%",
-                          borderColor: theme.controlBorder,
+                          borderColor: pressed
+                            ? theme.primary
+                            : theme.controlBorder,
                           backgroundColor: theme.inputSurface,
+                          opacity: busy ? 0.6 : 1,
                         },
                       ]}
                     >
-                      <ArrowLeft size={17} color={theme.primary} />
-                      <Text
-                        style={[styles.selectText, { color: theme.foreground }]}
+                      <View
+                        style={[
+                          styles.automationIcon,
+                          { backgroundColor: theme.primarySoft },
+                        ]}
                       >
-                        {label}
-                      </Text>
+                        <SocialPlatformIcon platform={option.key} size={24} />
+                      </View>
+                      <View style={styles.automationCopy}>
+                        <Text
+                          style={[
+                            styles.automationTitle,
+                            { color: theme.foreground },
+                          ]}
+                        >
+                          {option.title}
+                        </Text>
+                        <Text
+                          style={[
+                            styles.automationDescription,
+                            { color: theme.mutedForeground },
+                          ]}
+                        >
+                          {option.description}
+                        </Text>
+                      </View>
+                      <ChevronLeft size={18} color={theme.primary} />
                     </Pressable>
-                  ),
+                  ))
+                ) : (
+                  <View
+                    style={[
+                      styles.infoBanner,
+                      { backgroundColor: theme.primarySoft },
+                    ]}
+                  >
+                    <Info size={18} color={theme.primary} />
+                    <Text
+                      style={[styles.infoText, { color: theme.foreground }]}
+                    >
+                      {connectionsQuery.isError
+                        ? "تعذّر تحميل القنوات الآن. يمكنك المتابعة وضبط الردود لاحقًا من صفحة «الرد الآلي»."
+                        : "لا توجد قناة مرتبطة جاهزة بعد. ارجع إلى خطوة ربط الحسابات لربط قناة، أو تابع واضبط الردود بعد الربط."}
+                    </Text>
+                  </View>
                 )}
-                <View
-                  style={[
-                    styles.infoBanner,
-                    { backgroundColor: theme.primarySoft },
-                  ]}
-                >
-                  <Info size={18} color={theme.primary} />
-                  <Text style={[styles.infoText, { color: theme.foreground }]}>
-                    يمكنك تخصيص الردود حسب المنصة المستخدمة.
-                  </Text>
-                </View>
                 {formError ? (
                   <Text
                     accessibilityRole="alert"
@@ -996,6 +1109,16 @@ function AuthenticatedSetup() {
                     },
                   ]}
                 >
+                  {finishAutomation.isPending ? (
+                    <ActivityIndicator
+                      size="small"
+                      color={
+                        busy
+                          ? theme.disabledForeground
+                          : theme.primaryForeground
+                      }
+                    />
+                  ) : null}
                   <Text
                     style={[
                       styles.primaryButtonText,
@@ -1008,26 +1131,48 @@ function AuthenticatedSetup() {
                   >
                     {finishAutomation.isPending ? "جارٍ الحفظ…" : "متابعة"}
                   </Text>
-                  <ArrowLeft
-                    size={18}
-                    color={
-                      busy ? theme.disabledForeground : theme.primaryForeground
-                    }
-                  />
+                  {!finishAutomation.isPending ? (
+                    <ArrowLeft
+                      size={18}
+                      color={
+                        busy
+                          ? theme.disabledForeground
+                          : theme.primaryForeground
+                      }
+                    />
+                  ) : null}
                 </Pressable>
                 <Pressable
                   accessibilityRole="button"
+                  accessibilityState={{
+                    disabled: busy,
+                    busy: finishSetup.isPending,
+                  }}
                   disabled={busy}
                   onPress={() => handleExit("dashboard")}
-                  style={[
+                  style={({ pressed }) => [
                     styles.secondaryButton,
-                    { borderColor: theme.border },
+                    {
+                      borderColor: theme.border,
+                      backgroundColor: busy ? theme.disabled : theme.card,
+                      opacity: !busy && pressed ? 0.8 : 1,
+                    },
                   ]}
                 >
+                  {finishSetup.isPending ? (
+                    <ActivityIndicator
+                      size="small"
+                      color={busy ? theme.disabledForeground : theme.foreground}
+                    />
+                  ) : null}
                   <Text
                     style={[
                       styles.secondaryButtonText,
-                      { color: theme.foreground },
+                      {
+                        color: busy
+                          ? theme.disabledForeground
+                          : theme.foreground,
+                      },
                     ]}
                   >
                     إكمال لاحقًا
@@ -1083,10 +1228,18 @@ function AuthenticatedSetup() {
                 ) : null}
                 <Pressable
                   accessibilityRole="button"
-                  onPress={() => router.replace("/(tabs)")}
-                  style={[
+                  onPress={() => {
+                    if (status.data?.socialAccountsCompleted) {
+                      void markSetupCompleted();
+                    }
+                    router.replace("/(tabs)");
+                  }}
+                  style={({ pressed }) => [
                     styles.primaryButton,
-                    { backgroundColor: theme.primary },
+                    {
+                      backgroundColor: theme.primary,
+                      opacity: pressed ? 0.88 : 1,
+                    },
                   ]}
                 >
                   <Text
@@ -1097,6 +1250,7 @@ function AuthenticatedSetup() {
                   >
                     الانتقال إلى لوحة التحكم
                   </Text>
+                  <ArrowLeft size={18} color={theme.primaryForeground} />
                 </Pressable>
                 <Pressable
                   accessibilityRole="button"
@@ -1253,6 +1407,33 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   selectText: { flex: 1, fontSize: 14, textAlign: "right" },
+  automationOption: {
+    width: "100%",
+    minHeight: 64,
+    borderRadius: 14,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  automationIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    alignItems: "center",
+    justifyContent: "center",
+    flexShrink: 0,
+  },
+  automationCopy: { flex: 1, minWidth: 0, gap: 2 },
+  automationTitle: { fontSize: 14, fontWeight: "800", textAlign: "right" },
+  automationDescription: {
+    flex: 1,
+    fontSize: 12.5,
+    lineHeight: 19,
+    textAlign: "right",
+  },
   typeList: { borderWidth: 1, borderRadius: 14, overflow: "hidden" },
   typeOption: {
     minHeight: 44,

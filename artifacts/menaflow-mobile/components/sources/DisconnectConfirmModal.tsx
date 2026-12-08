@@ -2,6 +2,7 @@ import React from "react";
 import {
   ActivityIndicator,
   Modal,
+  Platform,
   Pressable,
   StyleSheet,
   View,
@@ -80,7 +81,9 @@ export function DisconnectConfirmModal({
                 { color: colors.mutedForeground },
               ]}
             >
-              سيتم فصل حساب {dialog.accountName} من مساحة عملك.
+              سيتم فصل حساب {"\u2068"}
+              {dialog.accountName}
+              {"\u2069"} من مساحة عملك.
               {dialog.platform === "facebook" && hasInstagramConnected
                 ? " وسيُفصل حساب إنستغرام المرتبط به أيضًا."
                 : null}
@@ -92,9 +95,7 @@ export function DisconnectConfirmModal({
           {dialog.status === "pending" ? (
             <View style={styles.loadingRow}>
               <ActivityIndicator color={colors.primary} />
-              <Text
-                style={[styles.loadingLabel, { color: colors.foreground }]}
-              >
+              <Text style={[styles.loadingLabel, { color: colors.foreground }]}>
                 جارٍ تنفيذ طلب الفصل…
               </Text>
             </View>
@@ -180,7 +181,8 @@ export function DisconnectConfirmModal({
 const styles = StyleSheet.create({
   modalOverlay: {
     flex: 1,
-    direction: "rtl",
+    // Web inherits `dir="rtl"` from the root document; RNW rejects this key.
+    ...(Platform.OS === "web" ? {} : { direction: "rtl" as const }),
     justifyContent: "center",
     alignItems: "center",
     padding: 24,
