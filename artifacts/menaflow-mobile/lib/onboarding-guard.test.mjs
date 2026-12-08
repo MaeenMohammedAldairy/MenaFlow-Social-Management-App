@@ -132,3 +132,29 @@ test("a trailing-slash path is not mistaken for the dashboard during the funnel"
   assert.equal(onboardingRedirectTarget("/inbox/", inProgress), "/setup");
   assert.equal(onboardingRedirectTarget("/more/", inProgress), "/setup");
 });
+
+test("the legal documents stay readable during the funnel", () => {
+  // Regression: these are public by definition — `app/route-registration.test.mjs`
+  // requires them to be reachable signed in *and* signed out — yet the funnel
+  // bounced them to /setup. Sign-up links to both from inside the funnel, and
+  // the data-deletion instructions are how a merchant withdraws, so redirecting
+  // them at the one moment they are looking for it is the worst case.
+  for (const status of [
+    INTRO,
+    { ...INTRO, currentStep: 1 },
+    SOCIAL_DUE,
+    DONE,
+  ]) {
+    for (const pathname of [
+      "/legal/privacy",
+      "/legal/terms",
+      "/legal/data-deletion",
+    ]) {
+      assert.equal(
+        onboardingRedirectTarget(pathname, status),
+        null,
+        `${pathname} يجب أن يبقى متاحًا في كل مراحل الإعداد`,
+      );
+    }
+  }
+});

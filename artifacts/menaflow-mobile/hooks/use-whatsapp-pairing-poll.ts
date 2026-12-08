@@ -1,4 +1,5 @@
 import {
+  getGetOnboardingStatusQueryKey,
   getGetSocialConnectionsQueryKey,
   getSocialConnections,
   getWhatsAppConnectionStatus,
@@ -73,15 +74,20 @@ export function useWhatsAppPairingPoll({
       );
     };
     const completeConnection = async () => {
-      await queryClient.invalidateQueries({
-        queryKey: getGetSocialConnectionsQueryKey(),
-      });
+      await Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: getGetSocialConnectionsQueryKey(),
+        }),
+        queryClient.invalidateQueries({
+          queryKey: getGetOnboardingStatusQueryKey(),
+        }),
+      ]);
       if (!active) return;
       setInput(null);
       setSetupInitialized(false);
       router.push({
         pathname: "/whatsapp-setup",
-        params: includeWhatsApp ? { returnTo: "connect-accounts" } : undefined,
+        params: includeWhatsApp ? { returnTo: "connect-accounts" } : {},
       });
     };
     checkConnection = async () => {

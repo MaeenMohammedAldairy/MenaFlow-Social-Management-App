@@ -2,6 +2,7 @@ import React from "react";
 import {
   ActivityIndicator,
   Modal,
+  Platform,
   Pressable,
   StyleSheet,
   View,
@@ -274,7 +275,8 @@ export function WhatsAppConnectionSheet({
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-    direction: "rtl",
+    // Web inherits `dir="rtl"` from the root document; RNW rejects this key.
+    ...(Platform.OS === "web" ? {} : { direction: "rtl" as const }),
     justifyContent: "flex-end",
   },
   backdrop: {

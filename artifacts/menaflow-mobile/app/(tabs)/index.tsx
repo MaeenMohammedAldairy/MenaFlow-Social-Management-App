@@ -134,13 +134,24 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
     void consumeSetupCompleted().then((completed) => {
       if (active && completed) setShowSetupBanner(true);
     });
-    void isSetupChecklistDismissed().then((dismissed) => {
+    return () => {
+      active = false;
+    };
+  }, []);
+  // Read after the workspace resolves, and re-read when it changes: the flag is
+  // stored per workspace (`lib/setup-reminders.ts`), so reading it before there
+  // is one both missed the real key and carried the previous workspace's answer
+  // across a switch in the same session.
+  React.useEffect(() => {
+    if (!activeWorkspaceId) return;
+    let active = true;
+    void isSetupChecklistDismissed(activeWorkspaceId).then((dismissed) => {
       if (active) setSetupChecklistDismissed(dismissed);
     });
     return () => {
       active = false;
     };
-  }, []);
+  }, [activeWorkspaceId]);
   const [retryingHeroConnections, setRetryingHeroConnections] = useState(false);
   const [retryingConnectionsFor, setRetryingConnectionsFor] = useState<
     Partial<Record<"facebook" | "instagram" | "whatsapp", boolean>>
@@ -543,7 +554,7 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
               accessibilityLabel="إخفاء خطوات البدء"
               onPress={() => {
                 setSetupChecklistDismissed(true);
-                void dismissSetupChecklist();
+                void dismissSetupChecklist(activeWorkspaceId);
               }}
               hitSlop={8}
             >

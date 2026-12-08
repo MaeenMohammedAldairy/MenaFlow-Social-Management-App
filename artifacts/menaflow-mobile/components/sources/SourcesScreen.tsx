@@ -12,6 +12,7 @@ import {
   getGetSocialConnectionsQueryKey,
   getListWhatsAppLinkReviewsQueryKey,
   listWhatsAppLinkReviews,
+  getGetOnboardingStatusQueryKey,
   getOnboardingStatus,
   getOnboardingStatusQueryKey,
   getSocialConnections,
@@ -33,9 +34,12 @@ import {
   type OrphanCleanupSummary,
 } from "@/lib/whatsapp-orphan-cleanup-copy";
 import {
+  formatInstagramHandle,
   isSourceConnected,
+  socialSetupStatusCopy,
   sourceDetail as sourceDetailFor,
   sourceStatus as sourceStatusFor,
+  summarizeSourceConnections,
 } from "@/lib/sources-status";
 import { deviceCountry, parseWhatsAppPhoneNumber } from "@/lib/whatsapp-phone";
 import { POLL_AGGREGATE_MS } from "@/lib/poll-intervals";
@@ -50,6 +54,7 @@ import * as WebBrowser from "expo-web-browser";
 import { randomUUID } from "expo-crypto";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "@clerk/expo";
+import { ArrowLeft } from "lucide-react-native";
 import {
   getCountries,
   getCountryCallingCode,
@@ -261,7 +266,10 @@ function SourcesContent({
     returnTo,
     view,
     section,
-    reviewGroupJid, reviewGroupFilter, reviewRequestId, reviewMode,
+    reviewGroupJid,
+    reviewGroupFilter,
+    reviewRequestId,
+    reviewMode,
   } = useLocalSearchParams<{
     connect?: string;
     reconnect?: string;
@@ -429,6 +437,20 @@ function SourcesContent({
         : false,
   });
   const connections = connectionsQuery.data;
+  // `socialAccountsCompleted` on the onboarding status is derived server-side
+  // from these same connection rows, and its cache lives for five minutes with
+  // no window-focus refetch. Refreshing connections without it left the root
+  // layout and dashboard checklist reading the pre-connect/pre-disconnect answer.
+  const invalidateConnectionQueries = async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({
+        queryKey: getGetSocialConnectionsQueryKey(),
+      }),
+      queryClient.invalidateQueries({
+        queryKey: getGetOnboardingStatusQueryKey(),
+      }),
+    ]);
+  };
   const invalidateGroupMessagesCache = (groupJid?: string) => {
     const scope = whatsappGroupMessagesCacheScope({
       workspaceId: activeWorkspaceId,
@@ -449,7 +471,8 @@ function SourcesContent({
       : connections?.instagram?.authorizationStatus === "ready"
         ? {
             platform: "Instagram",
-            accountName: `@${connections.instagram.accountName}`,
+            accountName:
+              formatInstagramHandle(connections.instagram.accountName) ?? "",
           }
         : connections?.whatsapp?.connectionState === "connected"
           ? {
@@ -470,29 +493,55 @@ function SourcesContent({
   const hasConnectedSocialAccount = connections
     ? hasEligibleSocialConnection(connections)
     : false;
+  const sourceSummary = summarizeSourceConnections(connections);
+  const setupStatusCopy = socialSetupStatusCopy(sourceSummary, {
+    isLoading: connectionsQuery.isPending,
+    isError: connectionsQuery.isError,
+  });
   const onboardingQuery = useQuery({
     queryKey: getOnboardingStatusQueryKey(userId),
     queryFn: () => getOnboardingStatus({ timeoutMs: 20000 }),
     enabled: isFocused && Boolean(userId),
     retry: false,
   });
-  const inOnboarding = includeWhatsApp && onboardingQuery.data?.completed === false;
+  const inOnboarding =
+    includeWhatsApp && onboardingQuery.data?.completed === false;
   const socialSetupPending =
-    (onboardingQuery.data?.completed === true && !onboardingQuery.data.socialAccountsCompleted) || inOnboarding;
+    (onboardingQuery.data?.completed === true &&
+      !onboardingQuery.data.socialAccountsCompleted) ||
+    inOnboarding;
+  // Disabled queries (no `userId`) stay `isPending` forever in React Query v5;
+  // only an authenticated, still-unresolved status gates the footer buttons.
+  const onboardingPending = Boolean(userId) && onboardingQuery.isPending;
+  const onboardingFailed =
+    Boolean(userId) && onboardingQuery.isError && !onboardingQuery.data;
+  const showContinueAction =
+    socialSetupPending || (Boolean(userId) && !onboardingQuery.data);
   const progressLock = useRef(false);
   const progressSetup = useMutation({
     mutationFn: async (action: "advance" | "skip") => {
       const current = await getOnboardingStatus({ timeoutMs: 20000 });
-      if (current.completed || (action === "advance" && current.currentStep >= 2)) return current;
-      const next = await saveOnboardingProgress(action, { timeoutMs: 20000 }, action === "advance" ? 1 : undefined);
-      if (action === "advance" && !next.completed && next.currentStep < 2) throw new Error("Setup progress changed");
+      if (
+        current.completed ||
+        (action === "advance" && current.currentStep >= 2)
+      )
+        return current;
+      const next = await saveOnboardingProgress(
+        action,
+        { timeoutMs: 20000 },
+        action === "advance" ? 1 : undefined,
+      );
+      if (action === "advance" && !next.completed && next.currentStep < 2)
+        throw new Error("Setup progress changed");
       return next;
     },
     onSuccess: (status, action) => {
       queryClient.setQueryData(getOnboardingStatusQueryKey(userId), status);
       router.replace(action === "skip" ? "/(tabs)" : "/setup");
     },
-    onSettled: () => { progressLock.current = false; },
+    onSettled: () => {
+      progressLock.current = false;
+    },
   });
   const startProgress = (action: "advance" | "skip") => {
     if (progressLock.current) return;
@@ -542,9 +591,10 @@ function SourcesContent({
     staleTime: 5 * 60 * 1000,
   });
   const displayedMessageGroups = useMemo(
-    () => sortDisplayedWhatsAppMessageGroupsByRecency(
-      groupWhatsAppMessages(loadedGroupMessages),
-    ),
+    () =>
+      sortDisplayedWhatsAppMessageGroupsByRecency(
+        groupWhatsAppMessages(loadedGroupMessages),
+      ),
     [loadedGroupMessages],
   );
 
@@ -596,7 +646,7 @@ function SourcesContent({
 
   const openUnifiedLinkReviews = (groupId?: string | null) => {
     const matched = groupId
-      ? allSyncGroups.find((group) => group.groupId === groupId) ?? null
+      ? (allSyncGroups.find((group) => group.groupId === groupId) ?? null)
       : null;
     if (matched) {
       void openGroupMessagesRef.current(
@@ -661,14 +711,19 @@ function SourcesContent({
     try {
       const setup = await postMetaConnect({ integration: platform });
       if (Platform.OS === "web" && typeof window !== "undefined") {
-        window.sessionStorage.setItem(
-          META_OAUTH_RETURN_CONTEXT_KEY,
-          includeWhatsApp
-            ? "onboarding"
-            : isPublishingAccounts
-              ? "publishing"
-              : "sources",
-        );
+        try {
+          window.sessionStorage.setItem(
+            META_OAUTH_RETURN_CONTEXT_KEY,
+            includeWhatsApp
+              ? "onboarding"
+              : isPublishingAccounts
+                ? "publishing"
+                : "sources",
+          );
+        } catch {
+          // Storage-restricted webviews can still complete OAuth; `/oauth/meta`
+          // falls back to `/connect-accounts` when no context was stored.
+        }
         window.location.assign(setup.authorizationUrl);
         return;
       }
@@ -678,9 +733,7 @@ function SourcesContent({
         metaReturnUrl,
       );
       if (result.type === "success") {
-        await queryClient.invalidateQueries({
-          queryKey: getGetSocialConnectionsQueryKey(),
-        });
+        await invalidateConnectionQueries();
         const status = new URL(result.url).searchParams.get("status");
         if (
           status === "facebook_connected" ||
@@ -688,7 +741,8 @@ function SourcesContent({
         ) {
           const detail = new URL(result.url).searchParams.get("detail");
           showAppNotice({
-            title: platform === "instagram" ? "تم ربط إنستغرام" : "تم ربط فيسبوك",
+            title:
+              platform === "instagram" ? "تم ربط إنستغرام" : "تم ربط فيسبوك",
             message:
               detail ||
               (platform === "instagram"
@@ -708,14 +762,16 @@ function SourcesContent({
         } else {
           showAppNotice({
             title: "تعذر تأكيد الربط",
-            message: "لم يصل تأكيد من الخادم. تحقق من حالة الحساب ثم أعد المحاولة.",
+            message:
+              "لم يصل تأكيد من الخادم. تحقق من حالة الحساب ثم أعد المحاولة.",
             tone: "error",
           });
         }
       } else if (result.type === "cancel" || result.type === "dismiss") {
         showAppNotice({
           title: "تم إلغاء الربط",
-          message: "لم يتم ربط الحساب. يمكنك المحاولة مرة أخرى أو متابعة الإعداد لاحقًا.",
+          message:
+            "لم يتم ربط الحساب. يمكنك المحاولة مرة أخرى أو متابعة الإعداد لاحقًا.",
           tone: "info",
         });
       }
@@ -755,9 +811,7 @@ function SourcesContent({
             }
           : current,
     );
-    await queryClient.invalidateQueries({
-      queryKey: getGetSocialConnectionsQueryKey(),
-    });
+    await invalidateConnectionQueries();
     setDisconnectDialog((current) =>
       current
         ? {
@@ -919,9 +973,7 @@ function SourcesContent({
     setWhatsappError("");
     try {
       await deleteWhatsAppConnection({ cancelPairing: true });
-      await queryClient.invalidateQueries({
-        queryKey: getGetSocialConnectionsQueryKey(),
-      });
+      await invalidateConnectionQueries();
       setWhatsappInput(null);
     } catch (error) {
       setWhatsappError(
@@ -1006,17 +1058,16 @@ function SourcesContent({
       setGroupsFetchEnabled(true);
       setWhatsappSetupOpen(false);
       setWhatsappSetupInitialized(false);
-      await queryClient.invalidateQueries({
-        queryKey: getGetSocialConnectionsQueryKey(),
-      });
+      await invalidateConnectionQueries();
       setDisconnectDialog((current) =>
         current
           ? {
               ...current,
               status: "success",
-              message: result.evolutionInstanceDeleted === false
-                ? "أُزيل ربط واتساب المحفوظ لهذا الحساب. لم تُحذف الرسائل أو البيانات المحفوظة."
-                : "تم فصل واتساب من مساحة العمل. لم تُحذف الرسائل أو البيانات المحفوظة.",
+              message:
+                result.evolutionInstanceDeleted === false
+                  ? "أُزيل ربط واتساب المحفوظ لهذا الحساب. لم تُحذف الرسائل أو البيانات المحفوظة."
+                  : "تم فصل واتساب من مساحة العمل. لم تُحذف الرسائل أو البيانات المحفوظة.",
             }
           : current,
       );
@@ -1145,9 +1196,9 @@ function SourcesContent({
     queryFn: () => listWhatsAppLinkReviews({ status: "pending", limit: 1 }),
     enabled: Boolean(
       !isPublishingAccounts &&
-        activeWorkspaceId &&
-        connections &&
-        isSourceConnected(connections, "whatsapp"),
+      activeWorkspaceId &&
+      connections &&
+      isSourceConnected(connections, "whatsapp"),
     ),
     staleTime: 30_000,
     refetchInterval: POLL_AGGREGATE_MS,
@@ -1156,11 +1207,11 @@ function SourcesContent({
     linkReviewSummaryQuery.data?.summary.pendingCount ?? 0;
   const activeGroupIsSyncing = Boolean(
     activeGroupJid &&
-      (Boolean(clientTrackedSyncs[activeGroupJid]) ||
-        allSyncGroups.some(
-          (group) =>
-            group.groupJid === activeGroupJid && group.status === "running",
-        )),
+    (Boolean(clientTrackedSyncs[activeGroupJid]) ||
+      allSyncGroups.some(
+        (group) =>
+          group.groupJid === activeGroupJid && group.status === "running",
+      )),
   );
   const previousGroupSyncStatusesRef = useRef<{
     scopeKey: string;
@@ -1221,13 +1272,25 @@ function SourcesContent({
   // Manual refresh only — automatic polling must not flip the refresh button
   // into a disabled "جارٍ التحديث…" state.
   const [refreshing, setRefreshing] = useState(false);
+  const [refreshNotice, setRefreshNotice] = useState<string | null>(null);
   const refreshSources = async () => {
     if (refreshing) return;
     setRefreshing(true);
+    setRefreshNotice(null);
     try {
-      await connectionsQuery.refetch();
-      if (isFocused && connections?.whatsapp) {
+      const [result] = await Promise.all([
+        connectionsQuery.refetch(),
+        userId
+          ? onboardingQuery.refetch().catch(() => null)
+          : Promise.resolve(null),
+      ]);
+      if (isFocused && result.data?.whatsapp) {
         await syncStatusQuery.refetch();
+      }
+      if (!result.isError) {
+        // The error panel already reports failures; a successful tap otherwise
+        // looked identical to a dead button when no status value changed.
+        setRefreshNotice("تم تحديث حالة الحسابات الآن.");
       }
     } finally {
       setRefreshing(false);
@@ -1287,7 +1350,11 @@ function SourcesContent({
       const msg = "أدخل عدداً صحيحاً من 1 إلى 10000 لكل مجموعة.";
       setSyncNotice(msg);
       if (inModal) {
-        notifySync({ title: "عدد الرسائل غير صالح", message: msg, tone: "warning" });
+        notifySync({
+          title: "عدد الرسائل غير صالح",
+          message: msg,
+          tone: "warning",
+        });
       }
       return;
     }
@@ -1307,12 +1374,17 @@ function SourcesContent({
           "لتبدأ المزامنة، فعّل خيارًا واحدًا على الأقل: مزامنة الرسائل أو الصور أو الفيديوهات.";
         setSyncNotice(msg);
         if (inModal) {
-          notifySync({ title: "فعّل خيار مزامنة", message: msg, tone: "warning" });
+          notifySync({
+            title: "فعّل خيار مزامنة",
+            message: msg,
+            tone: "warning",
+          });
         }
       } else if (result.status === "no_selected_groups") {
         notifySync({
           title: "لا توجد مجموعات محددة",
-          message: "اختر مجموعة واتساب واحدة على الأقل من «إدارة المجموعات» قبل بدء المزامنة.",
+          message:
+            "اختر مجموعة واتساب واحدة على الأقل من «إدارة المجموعات» قبل بدء المزامنة.",
           tone: "info",
         });
       } else if (result.status === "no_linked_announcement_groups") {
@@ -1370,13 +1442,15 @@ function SourcesContent({
         if (result.status === "already_running") {
           notifySync({
             title: "المزامنة قيد التنفيذ",
-            message: "هناك عملية استيراد سابقة لم تنتهِ بعد. انتظر حتى تكتمل قبل بدء مزامنة أخرى.",
+            message:
+              "هناك عملية استيراد سابقة لم تنتهِ بعد. انتظر حتى تكتمل قبل بدء مزامنة أخرى.",
             tone: "info",
           });
         } else {
-          const targetLabel = targetGroupJid && result.groups[0]
-            ? `مجموعة «${result.groups[0].groupName}»`
-            : formatArabicGroupsGenitive(result.groups.length);
+          const targetLabel =
+            targetGroupJid && result.groups[0]
+              ? `مجموعة «${result.groups[0].groupName}»`
+              : formatArabicGroupsGenitive(result.groups.length);
           notifySync({
             title: "بدأت المزامنة",
             message: syncPreviousMessages
@@ -1810,7 +1884,10 @@ function SourcesContent({
     setGroupMessagesOpen(false);
   };
 
-  const openProductsForMessage = (messageId: string, groupSourceMessageIds?: string[]) => {
+  const openProductsForMessage = (
+    messageId: string,
+    groupSourceMessageIds?: string[],
+  ) => {
     closeGroupMessages();
     router.push({
       pathname: "/product-review",
@@ -1992,13 +2069,16 @@ function SourcesContent({
     }
   };
 
-  const batchAddWhatsAppGroupsToProductReview = async (messageIds: string[]) => {
+  const batchAddWhatsAppGroupsToProductReview = async (
+    messageIds: string[],
+  ) => {
     if (!messageIds.length || batchConvertingWhatsApp) return;
     const session = groupMessagesSessionRef.current;
     const groupJid = activeGroupJid;
     setBatchConvertingWhatsApp(true);
     try {
-      const { queuedMessages, groupSourceMessageIds } = await analyzeWhatsAppProductMessages(messageIds);
+      const { queuedMessages, groupSourceMessageIds } =
+        await analyzeWhatsAppProductMessages(messageIds);
       void invalidateAllWhatsAppCaches(groupJid, {
         includeSyncStatus: true,
         includeProducts: true,
@@ -2007,18 +2087,28 @@ function SourcesContent({
         void reloadLoadedGroupPagesInPlace(groupJid);
       }
       showGroupMessagesFeedback(session, {
-        title: queuedMessages > 0 ? "تمت الإضافة لقائمة مراجعة المنتجات" : "لم تُضَف مهام جديدة",
-        message: queuedMessages > 0
-          ? `أُرسلت ${formatArabicMessagesCount(queuedMessages)} إلى مراجعة المنتجات.`
-          : "الرسائل المحددة قيد التحليل حاليًا أو سبقت مراجعتها.",
+        title:
+          queuedMessages > 0
+            ? "تمت الإضافة لقائمة مراجعة المنتجات"
+            : "لم تُضَف مهام جديدة",
+        message:
+          queuedMessages > 0
+            ? `أُرسلت ${formatArabicMessagesCount(queuedMessages)} إلى مراجعة المنتجات.`
+            : "الرسائل المحددة قيد التحليل حاليًا أو سبقت مراجعتها.",
         tone: "success",
         actionLabel: "عرض في المنتجات",
         onAction: () => {
           if (groupSourceMessageIds?.length) {
-            openProductsForMessage(groupSourceMessageIds[0], groupSourceMessageIds);
+            openProductsForMessage(
+              groupSourceMessageIds[0],
+              groupSourceMessageIds,
+            );
           } else {
             closeGroupMessages();
-            router.push({ pathname: "/product-review", params: { reviewRequestId: randomUUID() } });
+            router.push({
+              pathname: "/product-review",
+              params: { reviewRequestId: randomUUID() },
+            });
           }
         },
       });
@@ -2051,7 +2141,10 @@ function SourcesContent({
               openProductsForMessage(sourceIds[0], sourceIds);
             } else {
               closeGroupMessages();
-              router.push({ pathname: "/product-review", params: { reviewRequestId: randomUUID() } });
+              router.push({
+                pathname: "/product-review",
+                params: { reviewRequestId: randomUUID() },
+              });
             }
           },
         });
@@ -2170,13 +2263,21 @@ function SourcesContent({
 
   const openedReviewRequest = useRef<string | null>(null);
   useEffect(() => {
-    if (!scopeReady || isPublishingAccounts || typeof reviewRequestId !== "string" ||
-        typeof reviewGroupJid !== "string" || !/^\d+(?:-\d+)?@g\.us$/.test(reviewGroupJid) ||
-        openedReviewRequest.current === reviewRequestId) return;
+    if (
+      !scopeReady ||
+      isPublishingAccounts ||
+      typeof reviewRequestId !== "string" ||
+      typeof reviewGroupJid !== "string" ||
+      !/^\d+(?:-\d+)?@g\.us$/.test(reviewGroupJid) ||
+      openedReviewRequest.current === reviewRequestId
+    )
+      return;
     if (reviewMode === "link_reviews") {
       if (!syncStatusQuery.data && allSyncGroups.length === 0) return;
       openedReviewRequest.current = reviewRequestId;
-      const groupName = allSyncGroups.find((group) => group.groupJid === reviewGroupJid)?.groupName;
+      const groupName = allSyncGroups.find(
+        (group) => group.groupJid === reviewGroupJid,
+      )?.groupName;
       void openGroupMessagesRef.current(
         reviewGroupJid,
         groupName || "مجموعة واتساب",
@@ -2186,9 +2287,24 @@ function SourcesContent({
       return;
     }
     openedReviewRequest.current = reviewRequestId;
-    const groupName = allSyncGroups.find((group) => group.groupJid === reviewGroupJid)?.groupName;
-    void openGroupMessagesRef.current(reviewGroupJid, groupName || "مجموعة واتساب", reviewGroupFilter === "issues" ? "issues" : "all");
-  }, [scopeReady, isPublishingAccounts, reviewGroupJid, reviewGroupFilter, reviewRequestId, reviewMode, allSyncGroups, syncStatusQuery.data]);
+    const groupName = allSyncGroups.find(
+      (group) => group.groupJid === reviewGroupJid,
+    )?.groupName;
+    void openGroupMessagesRef.current(
+      reviewGroupJid,
+      groupName || "مجموعة واتساب",
+      reviewGroupFilter === "issues" ? "issues" : "all",
+    );
+  }, [
+    scopeReady,
+    isPublishingAccounts,
+    reviewGroupJid,
+    reviewGroupFilter,
+    reviewRequestId,
+    reviewMode,
+    allSyncGroups,
+    syncStatusQuery.data,
+  ]);
 
   // ─── Status helpers ──────────────────────────────────────────────────────────
   // The rules themselves — what "connected" means for each platform, and the words
@@ -2210,6 +2326,7 @@ function SourcesContent({
     });
 
   const handlePress = (key: SourceKey) => {
+    if (connectionsQuery.isPending) return;
     if (key === "instagram") {
       if (connections?.instagram) {
         if (
@@ -2242,10 +2359,14 @@ function SourcesContent({
   };
 
   const handleSourceCardPress = (key: SourceKey) => {
+    if (connectionsQuery.isPending) return;
     if (isConnected(key)) {
       router.push({
         pathname: "/account/[platform]",
-        params: { platform: key, ...(includeWhatsApp ? { returnTo: "onboarding" } : {}) },
+        params: {
+          platform: key,
+          ...(includeWhatsApp ? { returnTo: "onboarding" } : {}),
+        },
       });
       return;
     }
@@ -2259,7 +2380,7 @@ function SourcesContent({
       key === "whatsapp" &&
       connections?.whatsapp?.connectionState === "connecting"
     ) {
-      return "متابعة ربط واتساب";
+      return "متابعة الربط";
     }
     if (key === "whatsapp" && connections?.whatsapp) return "إعادة الربط";
     if (
@@ -2272,13 +2393,22 @@ function SourcesContent({
       return "إعادة التفويض";
     }
     if (isConnected(key)) return "إلغاء الربط";
-    if (key === "instagram" && !isConnected(key)) return "ربط الحساب";
     return "ربط الحساب";
   };
 
-  const connectActionsRef = useRef({ connectMeta, connectWhatsApp, handlePress, isConnected });
+  const connectActionsRef = useRef({
+    connectMeta,
+    connectWhatsApp,
+    handlePress,
+    isConnected,
+  });
   useEffect(() => {
-    connectActionsRef.current = { connectMeta, connectWhatsApp, handlePress, isConnected };
+    connectActionsRef.current = {
+      connectMeta,
+      connectWhatsApp,
+      handlePress,
+      isConnected,
+    };
   });
 
   useEffect(() => {
@@ -2303,7 +2433,10 @@ function SourcesContent({
     if (actions.isConnected(platform)) {
       router.replace({
         pathname: "/account/[platform]",
-        params: { platform, ...(includeWhatsApp ? { returnTo: "onboarding" } : {}) },
+        params: {
+          platform,
+          ...(includeWhatsApp ? { returnTo: "onboarding" } : {}),
+        },
       });
     } else {
       actions.handlePress(platform);
@@ -2319,7 +2452,9 @@ function SourcesContent({
 
   return (
     <Page
-      contentMaxWidth={!isPublishingAccounts ? 680 : undefined}
+      contentMaxWidth={
+        !isPublishingAccounts ? 680 : includeWhatsApp ? 600 : undefined
+      }
       refreshControl={
         <RefreshControl
           refreshing={refreshing}
@@ -2329,46 +2464,90 @@ function SourcesContent({
         />
       }
       bottomPadding={
-        socialSetupPending && !hasConnectedSocialAccount ? 24 : undefined
+        includeWhatsApp && isPublishingAccounts
+          ? 32
+          : socialSetupPending && !hasConnectedSocialAccount
+            ? 24
+            : undefined
       }
     >
       {includeWhatsApp && isPublishingAccounts ? (
         <View style={styles.setupHero}>
           <BrandMark height={28} />
           <OnboardingStepper activeIndex={1} />
-          <Text style={[styles.setupHeroTitle, { color: colors.foreground }]}>ربط حساباتك</Text>
-          <Text style={[styles.setupHeroSubtitle, { color: colors.mutedForeground }]}>اربط حساباتك على منصات التواصل الاجتماعي لتتمكن من النشر والردود التلقائية</Text>
-          <Pressable accessibilityRole="button" accessibilityLabel="العودة إلى بيانات النشاط" onPress={() => router.replace({ pathname: "/setup", params: { edit: "business" } })} style={styles.setupBack}>
-            <Icon name="chevron-right" size={18} color={colors.primary} />
-            <Text style={{ color: colors.primary }}>العودة</Text>
+          <Text
+            accessibilityRole="header"
+            style={[styles.setupHeroTitle, { color: colors.foreground }]}
+          >
+            ربط حساباتك
+          </Text>
+          <Text
+            style={[
+              styles.setupHeroSubtitle,
+              { color: colors.mutedForeground },
+            ]}
+          >
+            اربط حسابًا واحدًا على الأقل للبدء بالنشر والردود التلقائية، ويمكنك
+            إضافة بقية المنصات في أي وقت.
+          </Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="السابق: النشاط التجاري"
+            accessibilityState={{
+              disabled:
+                progressSetup.isPending || completeSocialSetup.isPending,
+            }}
+            disabled={progressSetup.isPending || completeSocialSetup.isPending}
+            onPress={() =>
+              router.replace({
+                pathname: "/setup",
+                params: { edit: "business" },
+              })
+            }
+            style={({ pressed }) => [
+              styles.setupBack,
+              {
+                borderColor: colors.border,
+                backgroundColor: pressed ? colors.secondary : colors.card,
+                opacity:
+                  progressSetup.isPending || completeSocialSetup.isPending
+                    ? 0.6
+                    : 1,
+              },
+            ]}
+          >
+            <Icon name="chevron-right" size={16} color={colors.primary} />
+            <Text style={[styles.setupBackText, { color: colors.primary }]}>
+              السابق
+            </Text>
           </Pressable>
         </View>
       ) : (
-      <BrandHeader
-        title={
-          socialSetupPending && isPublishingAccounts
-            ? "اربط حساباتك الاجتماعية مع MenaFlow"
-            : isPublishingAccounts
-              ? "حسابات النشر"
-              : "مصادر البيانات"
-        }
-        back={
-          back ??
-          (returnTo === "settings"
-            ? {
-                href: "/(tabs)/more/settings",
-                label: "العودة إلى الإعدادات",
-              }
-            : { href: "/(tabs)", label: "العودة إلى الرئيسية" })
-        }
-        subtitle={
-          socialSetupPending && isPublishingAccounts
-            ? "اختر منصة واحدة للبدء. يمكنك إضافة البقية لاحقًا."
-            : isPublishingAccounts
-              ? "اربط وأدر حسابات فيسبوك وإنستغرام المستخدمة للنشر."
-              : "اربط واتساب لاستيراد رسائل المجموعات ومتابعة مزامنتها."
-        }
-      />
+        <BrandHeader
+          title={
+            socialSetupPending && isPublishingAccounts
+              ? "اربط حساباتك الاجتماعية مع MenaFlow"
+              : isPublishingAccounts
+                ? "حسابات النشر"
+                : "مصادر البيانات"
+          }
+          back={
+            back ??
+            (returnTo === "settings"
+              ? {
+                  href: "/(tabs)/more/settings",
+                  label: "العودة إلى الإعدادات",
+                }
+              : { href: "/(tabs)", label: "العودة إلى الرئيسية" })
+          }
+          subtitle={
+            socialSetupPending && isPublishingAccounts
+              ? "اختر منصة واحدة للبدء. يمكنك إضافة البقية لاحقًا."
+              : isPublishingAccounts
+                ? "اربط وأدر حسابات فيسبوك وإنستغرام المستخدمة للنشر."
+                : "اربط واتساب لاستيراد رسائل المجموعات ومتابعة مزامنتها."
+          }
+        />
       )}
 
       {socialSetupPending && !(includeWhatsApp && isPublishingAccounts) && (
@@ -2427,7 +2606,9 @@ function SourcesContent({
               {connectionsQuery.isError
                 ? "تعذر التحقق من الحسابات. أعد المحاولة."
                 : eligibleSocialAccount
-                  ? `${eligibleSocialAccount.accountName} جاهز للمتابعة.`
+                  ? [eligibleSocialAccount.accountName, "جاهز للمتابعة."]
+                      .filter(Boolean)
+                      .join(" ")
                   : "اربط منصة واحدة؛ البقية اختيارية."}
             </Text>
             {socialSetupPending && isPublishingAccounts && (
@@ -2446,9 +2627,19 @@ function SourcesContent({
                 {hasConnectedSocialAccount && !connectionsQuery.isError && (
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityState={{ busy: completeSocialSetup.isPending || progressSetup.isPending }}
-                    disabled={completeSocialSetup.isPending || progressSetup.isPending}
-                    onPress={() => inOnboarding ? startProgress("advance") : completeSocialSetup.mutate()}
+                    accessibilityState={{
+                      busy:
+                        completeSocialSetup.isPending ||
+                        progressSetup.isPending,
+                    }}
+                    disabled={
+                      completeSocialSetup.isPending || progressSetup.isPending
+                    }
+                    onPress={() =>
+                      inOnboarding
+                        ? startProgress("advance")
+                        : completeSocialSetup.mutate()
+                    }
                     style={[
                       styles.onboardingContinue,
                       {
@@ -2459,7 +2650,8 @@ function SourcesContent({
                       },
                     ]}
                   >
-                    {completeSocialSetup.isPending || progressSetup.isPending ? (
+                    {completeSocialSetup.isPending ||
+                    progressSetup.isPending ? (
                       <ActivityIndicator color={colors.primaryForeground} />
                     ) : (
                       <Text
@@ -2511,7 +2703,7 @@ function SourcesContent({
         </Panel>
       )}
 
-      {onboardingQuery.isError && (
+      {onboardingFailed && (
         <Panel style={styles.onboardingActions}>
           <Text style={[styles.error, { color: colors.destructive }]}>
             تعذر التحقق من حالة الإعداد. أعد المحاولة قبل المتابعة.
@@ -2548,6 +2740,8 @@ function SourcesContent({
           sourceKeys={["facebook", "instagram", "whatsapp"]}
           refreshLabel="تحديث حالة الحسابات"
           isRefreshing={refreshing}
+          isLoading={connectionsQuery.isPending}
+          refreshNotice={refreshNotice}
           connections={connections}
           busySources={busySources}
           disconnectingSource={disconnectingSource}
@@ -2572,124 +2766,253 @@ function SourcesContent({
         />
       ) : null}
 
-      {includeWhatsApp && isPublishingAccounts && (() => {
-        const continueDisabled =
-          !hasConnectedSocialAccount ||
-          connectionsQuery.isError ||
-          connectionsQuery.isPending ||
-          onboardingQuery.isPending ||
-          onboardingQuery.isError ||
-          completeSocialSetup.isPending ||
-          progressSetup.isPending;
-        const skipDisabled =
-          progressSetup.isPending ||
-          onboardingQuery.isPending ||
-          onboardingQuery.isError;
-        return (
-          <View style={styles.setupFooter}>
-            <View style={[styles.setupHint, { backgroundColor: colors.accent }]}>
-              <Icon name="info" size={18} color={colors.accentForeground} />
-              <Text style={[styles.setupHintText, { color: colors.accentForeground }]}>
-                {connectionsQuery.isPending
-                  ? "جارٍ التحقق من الحسابات…"
-                  : connectionsQuery.isError
-                    ? "تعذر التحقق من الحسابات. أعد المحاولة."
-                    : hasConnectedSocialAccount
-                      ? "حسابك جاهز للمتابعة"
-                      : "يمكنك ربط حساب واحد على الأقل للمتابعة"}
-              </Text>
-            </View>
-            {(completeSocialSetup.isError || progressSetup.isError) && (
-              <Text
-                accessibilityRole="alert"
-                style={[styles.error, { color: colors.destructive, textAlign: "center" }]}
-              >
-                تعذر حفظ حالة الإعداد. تحقق من اتصال الإنترنت ثم أعد المحاولة.
-              </Text>
-            )}
-            {socialSetupPending && (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="متابعة"
-                accessibilityState={{
-                  disabled: continueDisabled,
-                  busy: completeSocialSetup.isPending || progressSetup.isPending,
-                }}
-                disabled={continueDisabled}
-                onPress={() =>
-                  inOnboarding ? startProgress("advance") : completeSocialSetup.mutate()
+      {includeWhatsApp &&
+        isPublishingAccounts &&
+        (() => {
+          const advancePending =
+            completeSocialSetup.isPending ||
+            (progressSetup.isPending && progressSetup.variables === "advance");
+          const skipPending =
+            progressSetup.isPending && progressSetup.variables === "skip";
+          const anyProgressPending =
+            completeSocialSetup.isPending || progressSetup.isPending;
+          const connectionMutating =
+            disconnectingSource !== null ||
+            Object.values(busySources).some(Boolean);
+          const continueDisabled =
+            !hasConnectedSocialAccount ||
+            connectionsQuery.isError ||
+            connectionsQuery.isPending ||
+            onboardingPending ||
+            onboardingFailed ||
+            anyProgressPending ||
+            connectionMutating;
+          const skipDisabled =
+            anyProgressPending ||
+            onboardingPending ||
+            onboardingFailed ||
+            connectionMutating;
+          const hintPalette =
+            setupStatusCopy.tone === "ready"
+              ? {
+                  backgroundColor: colors.accent,
+                  foregroundColor: colors.accentForeground,
+                  icon: "check-circle" as const,
                 }
+              : setupStatusCopy.tone === "error"
+                ? {
+                    backgroundColor: colors.destructiveSoft,
+                    foregroundColor: colors.destructive,
+                    icon: "alert-circle" as const,
+                  }
+                : setupStatusCopy.tone === "attention"
+                  ? {
+                      backgroundColor: colors.warningSoft,
+                      foregroundColor: colors.warning,
+                      icon: "alert-circle" as const,
+                    }
+                  : {
+                      backgroundColor: colors.secondary,
+                      foregroundColor: colors.secondaryForeground,
+                      icon: "info" as const,
+                    };
+          const primaryForeground = continueDisabled
+            ? colors.disabledForeground
+            : colors.primaryForeground;
+          const secondaryForeground = skipDisabled
+            ? colors.disabledForeground
+            : colors.foreground;
+          return (
+            <View style={styles.setupFooter}>
+              <View
+                accessibilityLiveRegion="polite"
                 style={[
-                  styles.setupPrimary,
-                  {
-                    backgroundColor: continueDisabled
-                      ? colors.disabled
-                      : colors.primary,
-                  },
+                  styles.setupHint,
+                  { backgroundColor: hintPalette.backgroundColor },
                 ]}
               >
-                {completeSocialSetup.isPending || progressSetup.isPending ? (
+                {setupStatusCopy.tone === "loading" ? (
                   <ActivityIndicator
-                    color={
-                      continueDisabled
-                        ? colors.disabledForeground
-                        : colors.primaryForeground
-                    }
+                    size="small"
+                    color={hintPalette.foregroundColor}
                   />
                 ) : (
+                  <Icon
+                    name={hintPalette.icon}
+                    size={18}
+                    color={hintPalette.foregroundColor}
+                  />
+                )}
+                <Text
+                  style={[
+                    styles.setupHintText,
+                    { color: hintPalette.foregroundColor },
+                  ]}
+                >
+                  {setupStatusCopy.text}
+                </Text>
+              </View>
+              {(completeSocialSetup.isError || progressSetup.isError) && (
+                <Text
+                  accessibilityRole="alert"
+                  style={[
+                    styles.error,
+                    { color: colors.destructive, textAlign: "center" },
+                  ]}
+                >
+                  تعذر حفظ حالة الإعداد. تحقق من اتصال الإنترنت ثم أعد المحاولة.
+                </Text>
+              )}
+              {showContinueAction ? (
+                <>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      inOnboarding
+                        ? "متابعة إلى الأتمتة والردود"
+                        : "المتابعة إلى لوحة التحكم"
+                    }
+                    accessibilityState={{
+                      disabled: continueDisabled,
+                      busy: advancePending,
+                    }}
+                    disabled={continueDisabled}
+                    onPress={() =>
+                      inOnboarding
+                        ? startProgress("advance")
+                        : completeSocialSetup.mutate()
+                    }
+                    style={({ pressed }) => [
+                      styles.setupPrimary,
+                      {
+                        backgroundColor: continueDisabled
+                          ? colors.disabled
+                          : colors.primary,
+                        opacity: !continueDisabled && pressed ? 0.9 : 1,
+                      },
+                    ]}
+                  >
+                    {advancePending ? (
+                      <ActivityIndicator color={primaryForeground} />
+                    ) : (
+                      <>
+                        <Text
+                          style={[
+                            styles.setupPrimaryText,
+                            { color: primaryForeground },
+                          ]}
+                        >
+                          متابعة
+                        </Text>
+                        <ArrowLeft size={19} color={primaryForeground} />
+                      </>
+                    )}
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      inOnboarding
+                        ? "إكمال الإعداد لاحقًا والانتقال إلى لوحة التحكم"
+                        : "العودة إلى لوحة التحكم"
+                    }
+                    accessibilityState={{
+                      disabled: skipDisabled,
+                      busy: skipPending,
+                    }}
+                    disabled={skipDisabled}
+                    onPress={() =>
+                      inOnboarding
+                        ? startProgress("skip")
+                        : router.replace("/(tabs)")
+                    }
+                    style={({ pressed }) => [
+                      styles.setupSecondary,
+                      {
+                        borderColor: colors.border,
+                        backgroundColor: skipDisabled
+                          ? colors.disabled
+                          : colors.card,
+                        opacity: !skipDisabled && pressed ? 0.85 : 1,
+                      },
+                    ]}
+                  >
+                    {skipPending ? (
+                      <ActivityIndicator color={secondaryForeground} />
+                    ) : (
+                      <>
+                        <Text
+                          style={[
+                            styles.setupSecondaryText,
+                            { color: secondaryForeground },
+                          ]}
+                        >
+                          {inOnboarding ? "إكمال لاحقًا" : "لوحة التحكم"}
+                        </Text>
+                        <ArrowLeft size={17} color={secondaryForeground} />
+                      </>
+                    )}
+                  </Pressable>
+                </>
+              ) : (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="العودة إلى لوحة التحكم"
+                  accessibilityState={{
+                    disabled: anyProgressPending || connectionMutating,
+                  }}
+                  disabled={anyProgressPending || connectionMutating}
+                  onPress={() => router.replace("/(tabs)")}
+                  style={({ pressed }) => [
+                    styles.setupPrimary,
+                    {
+                      backgroundColor:
+                        anyProgressPending || connectionMutating
+                          ? colors.disabled
+                          : colors.primary,
+                      opacity: pressed ? 0.9 : 1,
+                    },
+                  ]}
+                >
                   <Text
                     style={[
                       styles.setupPrimaryText,
                       {
-                        color: continueDisabled
-                          ? colors.disabledForeground
-                          : colors.primaryForeground,
+                        color:
+                          anyProgressPending || connectionMutating
+                            ? colors.disabledForeground
+                            : colors.primaryForeground,
                       },
                     ]}
                   >
-                    متابعة  ←
+                    العودة إلى لوحة التحكم
                   </Text>
-                )}
-              </Pressable>
-            )}
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="متابعة الإعداد لاحقًا والانتقال إلى لوحة التحكم"
-              disabled={skipDisabled}
-              onPress={() =>
-                inOnboarding ? startProgress("skip") : router.replace("/(tabs)")
-              }
-              style={[
-                styles.setupSecondary,
-                {
-                  borderColor: colors.border,
-                  backgroundColor: skipDisabled ? colors.disabled : colors.card,
-                },
-              ]}
-            >
-              <Text
-                style={[
-                  styles.setupSecondaryText,
-                  {
-                    color: skipDisabled
-                      ? colors.disabledForeground
-                      : colors.foreground,
-                  },
-                ]}
-              >
-                إكمال لاحقًا  ←
-              </Text>
-            </Pressable>
-          </View>
-        );
-      })()}
+                  <ArrowLeft
+                    size={18}
+                    color={
+                      anyProgressPending || connectionMutating
+                        ? colors.disabledForeground
+                        : colors.primaryForeground
+                    }
+                  />
+                </Pressable>
+              )}
+            </View>
+          );
+        })()}
 
       {!isPublishingAccounts ? (
         connectionsQuery.isLoading && !connections ? (
           <Panel style={styles.syncEmptyPanel}>
-            <View style={{ alignItems: "center", gap: 10, paddingVertical: 18 }}>
+            <View
+              style={{ alignItems: "center", gap: 10, paddingVertical: 18 }}
+            >
               <ActivityIndicator size="large" color={colors.primary} />
-              <Text style={[styles.requirementBody, { color: colors.mutedForeground, textAlign: "center" }]}>
+              <Text
+                style={[
+                  styles.requirementBody,
+                  { color: colors.mutedForeground, textAlign: "center" },
+                ]}
+              >
                 جارٍ التحقق من حالة ربط واتساب…
               </Text>
             </View>
@@ -3078,19 +3401,70 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  setupHero: { alignItems: "center", gap: 8 },
-  setupHeroTitle: { fontSize: 27, fontWeight: "800", textAlign: "center" },
-  setupHeroSubtitle: { fontSize: 15, lineHeight: 25, textAlign: "center", maxWidth: 360 },
-  setupBack: { minHeight: 44, flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 10, paddingVertical: 8 },
-  setupFooter: { gap: 12 },
-  setupHint: { borderRadius: 30, padding: 13, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8 },
-  setupHintText: { fontSize: 14, fontWeight: "700", textAlign: "center", flexShrink: 1 },
-  setupPrimary: { minHeight: 54, borderRadius: 30, alignItems: "center", justifyContent: "center" },
-  setupPrimaryText: { fontSize: 18, fontWeight: "800" },
-  setupSecondary: { minHeight: 54, borderRadius: 30, borderWidth: 1, alignItems: "center", justifyContent: "center" },
-  setupSecondaryText: { fontSize: 16, fontWeight: "800" },
+  setupHero: { alignItems: "center", gap: 10 },
+  setupHeroTitle: { fontSize: 26, fontWeight: "800", textAlign: "center" },
+  setupHeroSubtitle: {
+    fontSize: 14.5,
+    lineHeight: 24,
+    textAlign: "center",
+    maxWidth: 400,
+  },
+  setupBack: {
+    minHeight: 44,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderWidth: 1,
+    borderRadius: 999,
+    marginTop: 2,
+  },
+  setupBackText: { fontSize: 13.5, fontWeight: "800" },
+  setupFooter: { gap: 12, marginTop: 4 },
+  setupHint: {
+    borderRadius: 16,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+  },
+  setupHintText: {
+    fontSize: 13.5,
+    lineHeight: 20,
+    fontWeight: "700",
+    textAlign: "right",
+    flexShrink: 1,
+  },
+  setupPrimary: {
+    minHeight: 54,
+    borderRadius: 16,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+  },
+  setupPrimaryText: { fontSize: 17, fontWeight: "800" },
+  setupSecondary: {
+    minHeight: 52,
+    borderRadius: 16,
+    borderWidth: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+  },
+  setupSecondaryText: { fontSize: 15, fontWeight: "800" },
   onboardingActions: { alignItems: "stretch", gap: 12, paddingTop: 2 },
-  onboardingSkip: { alignSelf: "center", paddingVertical: 10, paddingHorizontal: 12, minHeight: 44, justifyContent: "center" },
+  onboardingSkip: {
+    alignSelf: "center",
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    minHeight: 44,
+    justifyContent: "center",
+  },
   onboardingSkipText: { fontSize: 14, fontWeight: "600" },
   onboardingContinue: {
     minHeight: 48,

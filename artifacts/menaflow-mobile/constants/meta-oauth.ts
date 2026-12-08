@@ -1,6 +1,19 @@
-export const META_OAUTH_RETURN_CONTEXT_KEY = "menaflow.meta.oauth.return-context";
+export const META_OAUTH_RETURN_CONTEXT_KEY =
+  "menaflow.meta.oauth.return-context";
 
-export function metaOAuthErrorMessage(reason?: string, detail?: string): string {
+/** Where `/oauth/meta` sends the merchant after a same-tab Meta redirect. */
+export function metaOAuthReturnHref(
+  returnContext: string | null | undefined,
+): "/(tabs)/more/accounts" | "/(tabs)/more/sources" | "/connect-accounts" {
+  if (returnContext === "publishing") return "/(tabs)/more/accounts";
+  if (returnContext === "sources") return "/(tabs)/more/sources";
+  return "/connect-accounts";
+}
+
+export function metaOAuthErrorMessage(
+  reason?: string,
+  detail?: string,
+): string {
   switch (reason) {
     case "no_manageable_page":
       return detail

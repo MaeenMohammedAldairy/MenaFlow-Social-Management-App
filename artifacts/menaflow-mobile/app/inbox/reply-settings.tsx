@@ -60,7 +60,11 @@ function ReplySettingsContent({ userId }: { userId: string | null }) {
   );
 
   useEffect(() => {
-    if (requested === "whatsapp" || requested === "facebook" || requested === "instagram") {
+    if (
+      requested === "whatsapp" ||
+      requested === "facebook" ||
+      requested === "instagram"
+    ) {
       setOpenChannel(requested);
     } else if (requested === "meta") {
       setOpenChannel("facebook");
@@ -83,17 +87,20 @@ function ReplySettingsContent({ userId }: { userId: string | null }) {
     const enabled =
       platform === "facebook"
         ? Boolean(
-            data?.settings.facebookMessagesEnabled ||
-              data?.settings.facebookCommentsEnabled,
+            data?.settings?.facebookMessagesEnabled ||
+            data?.settings?.facebookCommentsEnabled,
           )
         : Boolean(
-            data?.settings.instagramMessagesEnabled ||
-              data?.settings.instagramCommentsEnabled,
+            data?.settings?.instagramMessagesEnabled ||
+            data?.settings?.instagramCommentsEnabled,
           );
-    const connected = data?.readiness[platform].connected === true;
+    const connected = data?.readiness?.[platform]?.connected === true;
     const label = platformLabel(platform);
     if (metaSettings.isPending) {
-      return { status: { label: "جارٍ التحقق", tone: "muted" }, hint: `جارٍ التحقق من حالة ${label}.` };
+      return {
+        status: { label: "جارٍ التحقق", tone: "muted" },
+        hint: `جارٍ التحقق من حالة ${label}.`,
+      };
     }
     if (metaSettings.isError) {
       return {
@@ -154,7 +161,7 @@ function ReplySettingsContent({ userId }: { userId: string | null }) {
             status: { label: "غير متصل", tone: "amber" },
             hint: "اربط حساب واتساب من شاشة القنوات قبل إعداد الردود.",
           }
-        : whatsAppSettings.data?.settings.enabled
+        : whatsAppSettings.data?.settings?.enabled
           ? whatsAppFunctional.tone === "amber"
             ? {
                 status: { label: whatsAppFunctional.label, tone: "amber" },
@@ -171,6 +178,8 @@ function ReplySettingsContent({ userId }: { userId: string | null }) {
 
   const toggleChannel = (channel: ReplyChannel) =>
     setOpenChannel((current) => (current === channel ? null : channel));
+  const inSetupFlow =
+    params.returnTo === "setup" || params.returnTo === "connect-accounts";
 
   return (
     <Page>
@@ -178,10 +187,13 @@ function ReplySettingsContent({ userId }: { userId: string | null }) {
         title="الرد الآلي"
         subtitle="أدِر الردود الذكية التلقائية على فيسبوك وإنستغرام وواتساب من مكان واحد."
         back={
-          // Arriving from the connect-accounts flow must not drop the user in the inbox.
-          params.returnTo === "connect-accounts"
-            ? { href: "/connect-accounts", label: "العودة إلى الإعداد الأولي" }
-            : { href: "/(tabs)/inbox", label: "العودة إلى المحادثات" }
+          // Arriving from the setup funnel must not drop the user in the inbox
+          // when there is no navigation stack entry to pop (e.g. web reload).
+          params.returnTo === "setup"
+            ? { href: "/setup", label: "العودة إلى خطوة الأتمتة" }
+            : params.returnTo === "connect-accounts"
+              ? { href: "/connect-accounts", label: "العودة إلى ربط الحسابات" }
+              : { href: "/(tabs)/inbox", label: "العودة إلى المحادثات" }
         }
       />
 
@@ -197,7 +209,9 @@ function ReplySettingsContent({ userId }: { userId: string | null }) {
                   !whatsAppSettings.isPending &&
                   !whatsAppSettings.isError &&
                   !whatsAppConnected
-                    ? ("/(tabs)/more/sources" as const)
+                    ? inSetupFlow
+                      ? ("/connect-accounts" as const)
+                      : ("/(tabs)/more/sources" as const)
                     : null,
               }
             : {
@@ -208,8 +222,10 @@ function ReplySettingsContent({ userId }: { userId: string | null }) {
                 connectHref:
                   !metaSettings.isPending &&
                   !metaSettings.isError &&
-                  metaSettings.data?.readiness[channel].connected !== true
-                    ? ("/(tabs)/more/accounts" as const)
+                  metaSettings.data?.readiness?.[channel]?.connected !== true
+                    ? inSetupFlow
+                      ? ("/connect-accounts" as const)
+                      : ("/(tabs)/more/accounts" as const)
                     : null,
               };
         return (
@@ -227,7 +243,10 @@ function ReplySettingsContent({ userId }: { userId: string | null }) {
               {channel === "whatsapp" ? (
                 <WhatsAppReplyPanel returnTo={params.returnTo} embedded />
               ) : (
-                <MetaAutoReplySettingsPanel userId={userId} platform={channel} />
+                <MetaAutoReplySettingsPanel
+                  userId={userId}
+                  platform={channel}
+                />
               )}
             </ChannelCard>
           </View>
@@ -255,7 +274,11 @@ function ChannelCard({
   expanded: boolean;
   onToggle: () => void;
   hint: string;
-  connectHref: "/(tabs)/more/accounts" | "/(tabs)/more/sources" | null;
+  connectHref:
+    | "/connect-accounts"
+    | "/(tabs)/more/accounts"
+    | "/(tabs)/more/sources"
+    | null;
   children: React.ReactNode;
 }) {
   const colors = useColors();
@@ -275,7 +298,11 @@ function ChannelCard({
           <View style={styles.cardHeading}>
             <View style={styles.cardIcons}>
               {platforms.map((platform) => (
-                <SocialPlatformIcon key={platform} platform={platform} size={22} />
+                <SocialPlatformIcon
+                  key={platform}
+                  platform={platform}
+                  size={22}
+                />
               ))}
             </View>
             <View style={styles.cardCopy}>
@@ -285,7 +312,15 @@ function ChannelCard({
               {note ? (
                 <Text
                   numberOfLines={1}
-                  style={[styles.cardNote, { color: colors.mutedForeground }]}
+                  style={[
+                    styles.cardNote,
+                    {
+                      color: colors.mutedForeground,
+                      writingDirection: /^[+\d]/.test(note.trim())
+                        ? "ltr"
+                        : "rtl",
+                    },
+                  ]}
                 >
                   {note}
                 </Text>
@@ -307,9 +342,7 @@ function ChannelCard({
         </Pressable>
       </Panel>
       <View style={styles.statusRow}>
-        <Text
-          style={[styles.statusLine, { color: colors.mutedForeground }]}
-        >
+        <Text style={[styles.statusLine, { color: colors.mutedForeground }]}>
           {hint}
         </Text>
         {connectHref ? (
@@ -328,7 +361,12 @@ function ChannelCard({
             ]}
           >
             <Icon name="link-2" size={14} color={colors.accentForeground} />
-            <Text style={[styles.connectInlineLabel, { color: colors.accentForeground }]}>
+            <Text
+              style={[
+                styles.connectInlineLabel,
+                { color: colors.accentForeground },
+              ]}
+            >
               ربط الآن
             </Text>
           </Pressable>

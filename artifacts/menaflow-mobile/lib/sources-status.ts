@@ -28,6 +28,7 @@ export type SourceConnectionState = {
   authorizationReason?: string | null;
   connectionState?: string | null;
   accountName?: string | null;
+  phoneNumber?: string | null;
 };
 
 export type SourceConnections = {
@@ -125,10 +126,19 @@ export function sourceStatus(
   return "غير مربوط";
 }
 
+/** `@handle` for a non-empty Instagram username, without a doubled or lone `@`. */
+export function formatInstagramHandle(
+  accountName: string | null | undefined,
+): string | null {
+  const username = accountName?.trim().replace(/^@+/, "") ?? "";
+  return username ? `@${username}` : null;
+}
+
 /**
  * The secondary line under a source name: the account identity when things are
  * fine, or the reason attention is needed when they are not. `null` means the card
- * shows one line only.
+ * falls back to its platform description rather than printing a dangling
+ * `"صفحة: "` or `"@"`.
  */
 export function sourceDetail(
   connections: SourceConnections | null | undefined,
@@ -142,15 +152,23 @@ export function sourceDetail(
     if (connection.authorizationStatus === "needs_reauthorization") {
       return metaReauthorizationReason(connections, key);
     }
-    return key === "facebook"
-      ? `صفحة: ${connection.accountName ?? ""}`
-      : `@${connection.accountName ?? ""}`;
+    if (key === "instagram") {
+      return formatInstagramHandle(connection.accountName);
+    }
+    const pageName = connection.accountName?.trim();
+    return pageName ? `صفحة: ${pageName}` : null;
   }
   if (key === "whatsapp") {
     const connection = connections?.whatsapp;
     if (!connection) return null;
     if (isSourceConnected(connections, "whatsapp")) {
-      return WHATSAPP_WORKING_MESSAGE;
+      const identity =
+        connection.phoneNumber?.trim() || connection.accountName?.trim() || "";
+      // Arabic first sets a strong RTL anchor; FSI…PDI keeps the LTR phone
+      // number intact after it while `CairoText` retains right alignment.
+      return identity
+        ? `${WHATSAPP_WORKING_MESSAGE} · \u2068${identity}\u2069`
+        : WHATSAPP_WORKING_MESSAGE;
     }
     if (connection.connectionState === "connecting") {
       return "يتم التحقق من الاتصال تلقائيًا.";
@@ -158,4 +176,111 @@ export function sourceDetail(
     return WHATSAPP_REPAIRING_MESSAGE;
   }
   return null;
+}
+
+/**
+ * Base direction for `sourceDetail`. A handle is wholly LTR: inside an RTL text
+ * run its leading `@` is neutral and jumps to the right edge (`t3ch.stor3@`).
+ * Giving that line `writingDirection: "ltr"` with `textAlign: "right"` keeps
+ * `@t3ch.stor3` in reading order on the same right edge. Mixed Arabic lines use
+ * isolates above and stay RTL.
+ */
+export function sourceDetailWritingDirection(
+  detail: string | null | undefined,
+): "ltr" | "rtl" {
+  return detail?.startsWith("@") ? "ltr" : "rtl";
+}
+
+export type SourceConnectionsSummary = {
+  connectedCount: number;
+  connectedNames: string[];
+  /** Saved accounts that are neither ready nor still pairing. */
+  attentionCount: number;
+  hasConnected: boolean;
+};
+
+const SOURCE_ORDER: readonly SourceKey[] = [
+  "facebook",
+  "instagram",
+  "whatsapp",
+];
+
+const SOURCE_NAMES: Record<SourceKey, string> = {
+  facebook: "فيسبوك",
+  instagram: "إنستغرام",
+  whatsapp: "واتساب",
+};
+
+export function summarizeSourceConnections(
+  connections: SourceConnections | null | undefined,
+): SourceConnectionsSummary {
+  const connectedNames: string[] = [];
+  let attentionCount = 0;
+  for (const key of SOURCE_ORDER) {
+    const connection = connections?.[key];
+    if (isSourceConnected(connections, key)) {
+      connectedNames.push(SOURCE_NAMES[key]);
+    } else if (
+      connection &&
+      !(key === "whatsapp" && connection.connectionState === "connecting")
+    ) {
+      attentionCount += 1;
+    }
+  }
+  return {
+    connectedCount: connectedNames.length,
+    connectedNames,
+    attentionCount,
+    hasConnected: connectedNames.length > 0,
+  };
+}
+
+/** Natural Arabic enumeration: «أ»، «أ وب»، «أ، ب، وج». */
+export function joinArabicNames(names: readonly string[]): string {
+  if (names.length <= 1) return names[0] ?? "";
+  if (names.length === 2) return `${names[0]} و${names[1]}`;
+  return `${names.slice(0, -1).join("، ")} و${names[names.length - 1]}`;
+}
+
+export type SocialSetupStatusCopy = {
+  tone: "loading" | "error" | "ready" | "attention" | "empty";
+  text: string;
+};
+
+/** Contextual footer line: says what is ready, what needs attention, or how to proceed. */
+export function socialSetupStatusCopy(
+  summary: SourceConnectionsSummary,
+  state: { isLoading: boolean; isError: boolean },
+): SocialSetupStatusCopy {
+  if (state.isLoading) {
+    return { tone: "loading", text: "جارٍ التحقق من الحسابات…" };
+  }
+  if (state.isError) {
+    return {
+      tone: "error",
+      text: "تعذّر التحقق من الحسابات. حدّث الحالة ثم أعد المحاولة.",
+    };
+  }
+  if (summary.hasConnected) {
+    const ready = `تم ربط ${joinArabicNames(summary.connectedNames)} — جاهز للمتابعة`;
+    return {
+      tone: "ready",
+      text:
+        summary.attentionCount === 1
+          ? `${ready}، وحساب آخر يحتاج إلى انتباهك.`
+          : summary.attentionCount > 1
+            ? `${ready}، وبقية الحسابات تحتاج إلى انتباهك.`
+            : `${ready}.`,
+    };
+  }
+  if (summary.attentionCount > 0) {
+    return {
+      tone: "attention",
+      text: "الحساب المحفوظ يحتاج إلى إعادة تفويض أو إصلاح، أو يمكنك ربط حساب آخر للمتابعة.",
+    };
+  }
+  return {
+    tone: "empty",
+    text: "اربط حسابًا واحدًا على الأقل للمتابعة الآن، أو أكمل الإعداد لاحقًا.",
+  };
 }
