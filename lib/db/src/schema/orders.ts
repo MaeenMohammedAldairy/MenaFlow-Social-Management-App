@@ -282,6 +282,10 @@ export const menaOrderEvents = pgTable(
     actorId: text("actor_id").notNull(),
     fromStatus: text("from_status").$type<OrderStatus>(),
     toStatus: text("to_status").$type<OrderStatus>().notNull(),
+    buyerNotifyStatus: text("buyer_notify_status")
+      .$type<"pending" | "processing" | "sending" | "sent" | "skipped" | "unknown" | "failed">()
+      .notNull().default("pending"),
+    buyerNotifyLeaseExpiresAt: timestamp("buyer_notify_lease_expires_at", { withTimezone: true }),
     buyerNotifiedAt: timestamp("buyer_notified_at", { withTimezone: true }),
     buyerNotifyAttempts: integer("buyer_notify_attempts").notNull().default(0),
     buyerNotifyNextAttemptAt: timestamp("buyer_notify_next_attempt_at", { withTimezone: true }),
@@ -325,6 +329,10 @@ export const menaOrderDeliveryEvents = pgTable(
     actorId: text("actor_id").notNull(),
     fromStatus: text("from_status").$type<DeliveryStatus>(),
     toStatus: text("to_status").$type<DeliveryStatus>().notNull(),
+    buyerNotifyStatus: text("buyer_notify_status")
+      .$type<"pending" | "processing" | "sending" | "sent" | "skipped" | "unknown" | "failed">()
+      .notNull().default("pending"),
+    buyerNotifyLeaseExpiresAt: timestamp("buyer_notify_lease_expires_at", { withTimezone: true }),
     buyerNotifiedAt: timestamp("buyer_notified_at", { withTimezone: true }),
     buyerNotifyAttempts: integer("buyer_notify_attempts").notNull().default(0),
     buyerNotifyNextAttemptAt: timestamp("buyer_notify_next_attempt_at", { withTimezone: true }),

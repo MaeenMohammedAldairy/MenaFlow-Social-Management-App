@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, sql } from "drizzle-orm";
 import {
   db,
   menaMetaConnections,
@@ -19,10 +19,8 @@ import {
 } from "./order-confirmation-queue";
 import {
   META_CONFIRMATION_LEASE_MS,
-  ORDER_CONFIRMATION_MAX_ATTEMPTS,
   isMetaPermissionSendError,
-  isTransientMetaSendError,
-  orderConfirmationRetryDelayMs,
+  isOrderConfirmationDeliverable,
 } from "./order-confirmation-policy";
 
 const messageReplyWindowMs = 24 * 60 * 60 * 1000;
@@ -80,7 +78,7 @@ const metaOrderConfirmationQueue: OrderConfirmationQueue = {
   process: processOrder,
 };
 
-async function updateConfirmation(
+async function updateClaimedConfirmation(
   orderId: string,
   workspaceId: string,
   status:
@@ -97,6 +95,7 @@ async function updateConfirmation(
     leaseExpiresAt?: Date | null;
     sentAt?: Date | null;
   } = {},
+  attempt: number,
 ): Promise<void> {
   await db
     .update(menaOrders)
@@ -109,11 +108,19 @@ async function updateConfirmation(
       updatedAt: new Date(),
     })
     .where(
-      and(eq(menaOrders.id, orderId), eq(menaOrders.workspaceId, workspaceId)),
+      and(eq(menaOrders.id, orderId), eq(menaOrders.workspaceId, workspaceId),
+        eq(menaOrders.metaConfirmationAttempts, attempt),
+        inArray(menaOrders.metaConfirmationStatus, ["processing", "sending"]),
+        gt(menaOrders.metaConfirmationLeaseExpiresAt, new Date())),
     );
 }
 
 async function processOrder(order: typeof menaOrders.$inferSelect) {
+  const updateConfirmation = (
+    orderId: string, workspaceId: string,
+    status: Parameters<typeof updateClaimedConfirmation>[2],
+    options: Parameters<typeof updateClaimedConfirmation>[3] = {},
+  ) => updateClaimedConfirmation(orderId, workspaceId, status, options, order.metaConfirmationAttempts);
   const [[source], [connection], items] = await Promise.all([
     db
       .select()
@@ -141,9 +148,9 @@ async function processOrder(order: typeof menaOrders.$inferSelect) {
       )
       .orderBy(asc(menaOrderItems.createdAt)),
   ]);
-  if (order.status === "cancelled") {
+  if (!isOrderConfirmationDeliverable(order.status)) {
     await updateConfirmation(order.id, order.workspaceId, "failed", {
-      error: "ORDER_CANCELLED_BEFORE_CONFIRMATION_MESSAGE",
+      error: order.status === "cancelled" ? "ORDER_CANCELLED_BEFORE_CONFIRMATION_MESSAGE" : "ORDER_NOT_CONFIRMED_AT_SEND",
     });
     return;
   }
@@ -246,6 +253,9 @@ async function processOrder(order: typeof menaOrders.$inferSelect) {
         and(
           eq(menaOrders.id, order.id),
           eq(menaOrders.metaConfirmationStatus, "processing"),
+          eq(menaOrders.metaConfirmationAttempts, order.metaConfirmationAttempts),
+          gt(menaOrders.metaConfirmationLeaseExpiresAt, new Date()),
+          sql`${menaOrders.status} IN ('confirmed', 'preparing', 'shipped', 'completed')`,
         ),
       )
       .returning({ id: menaOrders.id });
@@ -288,22 +298,6 @@ async function processOrder(order: typeof menaOrders.$inferSelect) {
     if (error instanceof MetaInboxGraphError && isMetaPermissionSendError(error)) {
       await updateConfirmation(order.id, order.workspaceId, "manual_followup", {
         error: "META_PERMISSION_REQUIRED",
-      });
-      return;
-    }
-    // Retry transient transport/5xx/rate-limit failures while attempts remain,
-    // not only HTTP 429.
-    if (
-      error instanceof MetaInboxGraphError &&
-      !externalSendSucceeded &&
-      order.metaConfirmationAttempts < ORDER_CONFIRMATION_MAX_ATTEMPTS &&
-      isTransientMetaSendError(error)
-    ) {
-      await updateConfirmation(order.id, order.workspaceId, "queued", {
-        error: error.status === 429 ? "META_RATE_LIMITED" : "META_TRANSIENT_RETRY",
-        nextRunAt: new Date(
-          Date.now() + orderConfirmationRetryDelayMs(order.metaConfirmationAttempts),
-        ),
       });
       return;
     }

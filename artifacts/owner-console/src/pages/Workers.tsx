@@ -16,7 +16,7 @@ export function Workers({ token }: { token: string }) {
     <div className="space-y-5">
       <div
         className={`rounded-2xl border px-5 py-4 text-sm ${
-          data.database.ok
+          data.database.ok && data.workers.length > 0 && data.attention === 0
             ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-200"
             : "border-rose-500/40 bg-rose-500/10 text-rose-200"
         }`}
@@ -24,16 +24,20 @@ export function Workers({ token }: { token: string }) {
         {data.database.ok
           ? `قاعدة البيانات متاحة (${formatDuration(data.database.latencyMs)}). `
           : "تعذّر الوصول إلى قاعدة البيانات. "}
-        {data.attention > 0
-          ? `${formatNumber(data.attention)} عامل يحتاج انتباهك.`
-          : "كل العمال يعملون بلا أخطاء ظاهرة."}
+        {data.workers.length === 0
+          ? "لا توجد عمال مسجّلون في هذه العملية."
+          : data.attention > 0
+            ? `${formatNumber(data.attention)} عامل يحتاج انتباهك.`
+            : data.database.ok
+              ? "العمال المسجّلون في هذه العملية بلا أخطاء ظاهرة."
+              : "تعذّر التحقق من سلامة الخدمة بالكامل."}
       </div>
 
       {data.workers.length === 0 ? (
         <Card title="لا عمال مسجّلين">
           <Empty>
-            لم يبدأ أي عامل في هذه العملية. إن كنت تشغّل الـAPI فقط فهذا خلل:
-            العمال يجب أن يقلعوا معه.
+            لم يبدأ أي عامل في هذه العملية. قد تكون نسخة احتياطية لا تملك قفل
+            تشغيل الطوابير؛ تحقّق من نسخة العامل وسجلات القفل قبل تحديد سبب الغياب.
           </Empty>
         </Card>
       ) : (
@@ -49,6 +53,8 @@ export function Workers({ token }: { token: string }) {
                 <h3 className="font-mono text-sm text-slate-100">{worker.name}</h3>
                 {worker.stale ? (
                   <Badge tone="bad">متوقف</Badge>
+                ) : worker.consecutiveErrors > 0 ? (
+                  <Badge tone="bad">يحتاج انتباهًا</Badge>
                 ) : worker.running ? (
                   <Badge tone="info">يعمل الآن</Badge>
                 ) : (

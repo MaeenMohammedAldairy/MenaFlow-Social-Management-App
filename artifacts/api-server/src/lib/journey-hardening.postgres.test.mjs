@@ -83,6 +83,65 @@ test("journey hardening holds against full production DDL", pgTestOptions({ time
 
   const db = drizzle(pool);
 
+  await t.test("Meta inbox outbox recovers queue insertion exactly once", async () => {
+    await pool.query(`INSERT INTO mena_meta_auto_reply_settings
+      (id, owner_id, workspace_id, enabled, facebook_messages_enabled)
+      VALUES ('settings-recovery', 'owner', 'ws', true, true)`);
+    await pool.query(`INSERT INTO mena_meta_inbox_items
+      (id, owner_id, workspace_id, platform, kind, external_id, conversation_id, text, occurred_at, auto_reply_scheduling_pending)
+      VALUES ('meta-outbox-test', 'owner', 'ws', 'facebook', 'message', 'meta-outbox-provider', 'person', 'مرحبا', now(), true)`);
+    const { recoverMetaInboundScheduling } = await import("./meta-inbound-recovery.ts");
+    await Promise.all([recoverMetaInboundScheduling(), recoverMetaInboundScheduling()]);
+    const { rows } = await pool.query(`SELECT auto_reply_scheduling_pending,
+      (SELECT count(*)::int FROM mena_meta_auto_reply_jobs WHERE inbox_item_id = 'meta-outbox-test') AS jobs
+      FROM mena_meta_inbox_items WHERE id = 'meta-outbox-test'`);
+    assert.equal(rows[0].auto_reply_scheduling_pending, false);
+    assert.equal(rows[0].jobs, 1);
+    await pool.query(`DELETE FROM mena_meta_auto_reply_jobs WHERE inbox_item_id = 'meta-outbox-test'`);
+    await pool.query(`DELETE FROM mena_meta_inbox_items WHERE id = 'meta-outbox-test'`);
+    await pool.query(`DELETE FROM mena_meta_auto_reply_settings WHERE id = 'settings-recovery'`);
+  });
+
+  await t.test("Meta direct turns cannot overtake an earlier leased job", async () => {
+    await pool.query(`INSERT INTO mena_meta_inbox_items
+      (id, owner_id, workspace_id, platform, kind, external_id, conversation_id, text, occurred_at)
+      VALUES ('ordered-meta-1', 'owner', 'ws', 'facebook', 'message', 'ordered-p1', 'ordered-chat', 'أريد طلب المنتج', now() - interval '2 seconds'),
+             ('ordered-meta-2', 'owner', 'ws', 'facebook', 'message', 'ordered-p2', 'ordered-chat', '777123456', now() - interval '1 second')`);
+    await pool.query(`INSERT INTO mena_meta_auto_reply_jobs (id, owner_id, workspace_id, inbox_item_id, next_run_at, created_at)
+      VALUES ('ordered-job-1', 'owner', 'ws', 'ordered-meta-1', now(), now() - interval '2 seconds'),
+             ('ordered-job-2', 'owner', 'ws', 'ordered-meta-2', now(), now() - interval '1 second')`);
+    const { claimNextMetaAutoReplyJob } = await import("./meta-auto-reply-worker.ts");
+    const first = await claimNextMetaAutoReplyJob();
+    assert.equal(first.id, "ordered-job-1");
+    assert.equal(await claimNextMetaAutoReplyJob(), null);
+    await pool.query(`UPDATE mena_meta_auto_reply_jobs SET status = 'sent' WHERE id = 'ordered-job-1'`);
+    assert.equal((await claimNextMetaAutoReplyJob()).id, "ordered-job-2");
+    await pool.query(`DELETE FROM mena_meta_inbox_items WHERE id IN ('ordered-meta-1', 'ordered-meta-2')`);
+  });
+
+  await t.test("WhatsApp direct turns cannot overtake an earlier leased job", async () => {
+    const { encryptWhatsAppDirectMessageValue, whatsappDirectConversationKeys } = await import("./whatsapp-direct-messages.ts");
+    const jid = "967777000020@s.whatsapp.net";
+    const hash = whatsappDirectConversationKeys("ws", "inst", jid)[0];
+    const encryptedJid = encryptWhatsAppDirectMessageValue(jid);
+    const encryptedText = encryptWhatsAppDirectMessageValue("رسالة");
+    await pool.query(`INSERT INTO mena_whatsapp_direct_messages
+      (id, owner_id, workspace_id, instance_name, provider_message_id, remote_jid_hash, encrypted_remote_jid, direction, encrypted_text_body, message_timestamp, expires_at)
+      VALUES ('ordered-wa-1', 'owner', 'ws', 'inst', 'ordered-wa-p1', $1, $2, 'inbound', $3, now() - interval '2 seconds', now() + interval '1 day'),
+             ('ordered-wa-2', 'owner', 'ws', 'inst', 'ordered-wa-p2', $1, $2, 'inbound', $3, now() - interval '1 second', now() + interval '1 day')`, [hash, encryptedJid, encryptedText]);
+    await pool.query(`INSERT INTO mena_whatsapp_auto_reply_events
+      (id, owner_id, workspace_id, instance_name, remote_message_id, next_run_at)
+      VALUES ('ordered-wa-job-1', 'owner', 'ws', 'inst', 'ordered-wa-p1', now() - interval '2 seconds'),
+             ('ordered-wa-job-2', 'owner', 'ws', 'inst', 'ordered-wa-p2', now() - interval '1 second')`);
+    const { claimNextWhatsAppAutoReplyEvent } = await import("./whatsapp-sync.ts");
+    assert.equal((await claimNextWhatsAppAutoReplyEvent()).id, "ordered-wa-job-1");
+    assert.equal(await claimNextWhatsAppAutoReplyEvent(), null);
+    await pool.query(`UPDATE mena_whatsapp_auto_reply_events SET status = 'sent' WHERE id = 'ordered-wa-job-1'`);
+    assert.equal((await claimNextWhatsAppAutoReplyEvent()).id, "ordered-wa-job-2");
+    await pool.query(`DELETE FROM mena_whatsapp_auto_reply_events WHERE id IN ('ordered-wa-job-1', 'ordered-wa-job-2')`);
+    await pool.query(`DELETE FROM mena_whatsapp_direct_messages WHERE id IN ('ordered-wa-1', 'ordered-wa-2')`);
+  });
+
   await t.test("Finding 4: 'return' movement type restocks once and redispatch re-ships", async () => {
     const { createWorkspaceOrder } = await import("./order-service.ts");
     const { applyOrderInventoryChanges } = await import("./order-inventory.ts");
@@ -176,6 +235,34 @@ test("journey hardening holds against full production DDL", pgTestOptions({ time
     );
     assert.equal(returnMoves.length, 1);
     assert.equal(returnMoves[0].stockDelta, 3);
+  });
+
+  await t.test("Meta intake recovers the same committed draft when a later turn arrives", async () => {
+    await pool.query(`INSERT INTO mena_meta_inbox_items
+      (id, owner_id, workspace_id, platform, kind, external_id, conversation_id, actor_id, text, occurred_at)
+      VALUES ('meta-draft-original', 'owner', 'ws', 'facebook', 'message', 'meta-draft-provider-1', 'meta-draft-chat', 'buyer', 'صنعاء', now() - interval '3 minutes'),
+             ('meta-draft-later', 'owner', 'ws', 'facebook', 'message', 'meta-draft-provider-2', 'meta-draft-chat', 'buyer', 'حسناً', now())`);
+    const { createWorkspaceOrder } = await import("./order-service.ts");
+    const created = await createWorkspaceOrder({
+      clientRequestId: "meta_intake_stable_request_001",
+      customerName: "سارة", customerPhone: "777000000", deliveryAddress: "صنعاء حدة",
+      notes: "", sourceMetaInboxItemId: "meta-draft-original",
+      items: [{ productId: "prod-ret", quantity: 1 }],
+    }, "owner", "ws");
+    assert.ok(!("error" in created));
+    await pool.query(`INSERT INTO mena_meta_order_intakes
+      (id, workspace_id, platform, conversation_id, actor_id, status, product_id, quantity,
+       customer_name, customer_phone, delivery_address, last_inbox_item_id, client_request_id, updated_at)
+      VALUES ('meta-draft-intake', 'ws', 'facebook', 'meta-draft-chat', 'buyer', 'creating', 'prod-ret', 1,
+              'سارة', '777000000', 'صنعاء حدة', 'meta-draft-original', 'meta_intake_stable_request_001', now() - interval '3 minutes')`);
+    const { menaMetaInboxItems } = realDbSchema;
+    const { eq } = await import("drizzle-orm");
+    const [item] = await db.select().from(menaMetaInboxItems).where(eq(menaMetaInboxItems.id, "meta-draft-later"));
+    const { processMetaOrderIntake } = await import("./meta-order-intake.ts");
+    assert.equal((await processMetaOrderIntake({ item, workspaceId: "ws" })).kind, "draft");
+    assert.equal((await processMetaOrderIntake({ item, workspaceId: "ws" })).kind, "draft", "same turn replays the saved draft");
+    const { rows } = await pool.query(`SELECT count(*)::int AS count FROM mena_orders WHERE client_request_id = 'meta_intake_stable_request_001'`);
+    assert.equal(rows[0].count, 1);
   });
 
   await t.test("Finding 6: concurrent thumbnail workers do not double-process; permanent decode fails terminally", async () => {
@@ -316,7 +403,7 @@ test("journey hardening holds against full production DDL", pgTestOptions({ time
     assert.equal(turnTwo.length, 1, "contact turn does not load unrelated newest products");
   });
 
-  await t.test("Finding 13: buyer-notify transient retry schedules buyer_notify_next_attempt_at without mutating created_at", async () => {
+  await t.test("buyer notifications never retry an ambiguous send and recover expired leases", async () => {
     const realAutoReply = await import("./whatsapp-auto-reply.ts");
     let failSend = true;
     const sendMock = mock.module("./whatsapp-auto-reply.ts", {
@@ -368,33 +455,45 @@ test("journey hardening holds against full production DDL", pgTestOptions({ time
       assert.equal(await processOrderBuyerNotifications(), 0, "transient 503 is not counted as sent");
       const { rows: afterRetry } = await pool.query(
         `SELECT created_at, buyer_notified_at, buyer_notify_attempts, buyer_notify_next_attempt_at,
-                (buyer_notify_next_attempt_at > now()) AS scheduled_in_future
+                buyer_notify_status
          FROM mena_order_events WHERE id = 'evt-notify-1'`,
       );
       assert.equal(afterRetry[0].created_at.toISOString(), originalEventTime, "created_at audit timestamp is NEVER overwritten");
-      assert.equal(afterRetry[0].buyer_notified_at, null);
+      assert.ok(afterRetry[0].buyer_notified_at, "legacy lock retained after an ambiguous send");
       assert.equal(afterRetry[0].buyer_notify_attempts, 1);
-      assert.equal(afterRetry[0].scheduled_in_future, true, "backoff scheduled on buyer_notify_next_attempt_at");
-
-      // Backoff honored: an immediate second pass must not re-claim the row.
-      assert.equal(await processOrderBuyerNotifications(), 0);
-      const { rows: stillBackedOff } = await pool.query(
-        `SELECT buyer_notify_attempts FROM mena_order_events WHERE id = 'evt-notify-1'`,
-      );
-      assert.equal(stillBackedOff[0].buyer_notify_attempts, 1, "future next_attempt_at blocks premature retry");
-
-      // Once due, retry succeeds and marks notified.
+      assert.equal(afterRetry[0].buyer_notify_status, "unknown", "503 after send is ambiguous");
+      assert.equal(afterRetry[0].buyer_notify_next_attempt_at, null);
       failSend = false;
-      await pool.query(
-        `UPDATE mena_order_events SET buyer_notify_next_attempt_at = now() - interval '1 second' WHERE id = 'evt-notify-1'`,
+      assert.equal(await processOrderBuyerNotifications(), 0, "unknown send is not duplicated");
+      const { rows: stillUnknown } = await pool.query(
+        `SELECT buyer_notify_attempts, buyer_notify_status FROM mena_order_events WHERE id = 'evt-notify-1'`,
       );
-      assert.equal(await processOrderBuyerNotifications(), 1);
-      const { rows: afterSent } = await pool.query(
-        `SELECT created_at, buyer_notified_at, buyer_notify_attempts FROM mena_order_events WHERE id = 'evt-notify-1'`,
-      );
-      assert.ok(afterSent[0].buyer_notified_at, "buyer_notified_at set after successful send");
-      assert.equal(afterSent[0].buyer_notify_attempts, 2);
-      assert.equal(afterSent[0].created_at.toISOString(), originalEventTime);
+      assert.equal(stillUnknown[0].buyer_notify_attempts, 1);
+      assert.equal(stillUnknown[0].buyer_notify_status, "unknown");
+
+      await pool.query(`INSERT INTO mena_order_events
+        (id, workspace_id, order_id, actor_id, from_status, to_status,
+         buyer_notify_status, buyer_notify_attempts, buyer_notify_lease_expires_at)
+        VALUES
+        ('evt-interrupted-before-send', 'ws', $1, 'owner', 'preparing', 'shipped', 'processing', 1, now() - interval '1 minute'),
+        ('evt-interrupted-during-send', 'ws', $1, 'owner', 'preparing', 'shipped', 'sending', 1, now() - interval '1 minute')`, [orderId]);
+      assert.equal(await processOrderBuyerNotifications(), 1, "pre-send interruption can be retried");
+      const { rows: recovered } = await pool.query(`SELECT id, buyer_notify_status, buyer_notify_attempts, buyer_notified_at
+        FROM mena_order_events WHERE id IN ('evt-interrupted-before-send', 'evt-interrupted-during-send') ORDER BY id`);
+      assert.equal(recovered[0].buyer_notify_status, "sent");
+      assert.equal(recovered[0].buyer_notify_attempts, 2);
+      assert.ok(recovered[0].buyer_notified_at);
+      assert.equal(recovered[1].buyer_notify_status, "unknown");
+      assert.equal(recovered[1].buyer_notify_attempts, 1);
+      assert.equal(recovered[1].buyer_notified_at, null); // this fixture simulates a pre-existing interrupted send
+      await pool.query(`INSERT INTO mena_order_events
+        (id, workspace_id, order_id, actor_id, from_status, to_status, buyer_notified_at, buyer_notify_attempts)
+        VALUES ('evt-legacy-claim', 'ws', $1, 'owner', 'preparing', 'shipped', now(), 1)`, [orderId]);
+      assert.equal(await processOrderBuyerNotifications(), 0, "an old worker claim must never be re-sent");
+      const { rows: legacy } = await pool.query(`SELECT buyer_notify_status, buyer_notify_attempts
+        FROM mena_order_events WHERE id = 'evt-legacy-claim'`);
+      assert.equal(legacy[0].buyer_notify_status, "unknown");
+      assert.equal(legacy[0].buyer_notify_attempts, 1);
     } finally {
       sendMock.restore();
     }

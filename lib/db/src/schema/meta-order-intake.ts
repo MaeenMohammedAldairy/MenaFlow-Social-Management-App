@@ -34,6 +34,7 @@ export const menaMetaOrderIntakes = pgTable(
     deliveryAddress: text("delivery_address"),
     desiredDeliveryTime: text("desired_delivery_time"),
     lastInboxItemId: text("last_inbox_item_id"),
+    clientRequestId: text("client_request_id"),
     draftOrderId: text("draft_order_id"),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()

@@ -29,6 +29,7 @@ export const menaMetaInboxItems = pgTable(
     actorName: text("actor_name"),
     text: text("text").notNull(),
     occurredAt: timestamp("occurred_at", { withTimezone: true }).notNull(),
+    autoReplySchedulingPending: boolean("auto_reply_scheduling_pending").notNull().default(false),
     replyText: text("reply_text"),
     replyExternalId: text("reply_external_id"),
     repliedAt: timestamp("replied_at", { withTimezone: true }),

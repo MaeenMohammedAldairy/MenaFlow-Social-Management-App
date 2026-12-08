@@ -87,6 +87,9 @@ test(
         // would stop noticing when one is added without a schema sentinel.
         "20261206010000_product_cost_price.sql",
         "20261206020000_post_metrics.sql",
+        "20261208202313_meta_order_intake_idempotency.sql",
+        "20261208202326_buyer_notification_leases.sql",
+        "20261208202333_meta_reply_scheduling_outbox.sql",
       ],
     );
     await applyFiles(admin, schemaName, pre56);
@@ -131,6 +134,10 @@ test(
       "mena_whatsapp_direct_message_media.thumbnail_lease_expires_at",
       "mena_order_events.buyer_notify_next_attempt_at",
       "mena_order_delivery_events.buyer_notify_next_attempt_at",
+      "mena_order_events.buyer_notify_status",
+      "mena_order_delivery_events.buyer_notify_lease_expires_at",
+      "mena_meta_inbox_items.auto_reply_scheduling_pending",
+      "mena_meta_order_intakes.client_request_id",
       "mena_whatsapp_senders.id",
       "mena_whatsapp_link_candidates.id",
       "mena_whatsapp_bundle_member_overrides.id",

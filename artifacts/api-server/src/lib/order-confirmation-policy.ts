@@ -74,3 +74,8 @@ export function isTransientMetaSendError(error: {
   }
   return error.code !== undefined && META_TRANSIENT_CODES.has(error.code);
 }
+
+/** A delayed confirmation is still valid after preparation or shipment. */
+export function isOrderConfirmationDeliverable(status: string): boolean {
+  return status === "confirmed" || status === "preparing" || status === "shipped" || status === "completed";
+}

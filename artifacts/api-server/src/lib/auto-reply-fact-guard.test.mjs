@@ -35,3 +35,11 @@ test("does not confirm common product claims without a source", () => {
     "أهلاً، كيف يمكننا مساعدتك؟",
   );
 });
+
+test("blocks unsupported confirmation, availability and currency claims", () => {
+  const unavailable = { products: [{ price: "4000", currency: "YER", availability: "out_of_stock" }], instructions: "" };
+  assert.equal(guardAutoReplyFacts("متوفر الآن", unavailable), fallback);
+  assert.equal(guardAutoReplyFacts("غير متوفر الآن", unavailable), "غير متوفر الآن");
+  assert.equal(guardAutoReplyFacts("4000 USD", unavailable), fallback);
+  assert.match(guardAutoReplyFacts("تم تأكيد طلبك", unavailable), /يرجى التواصل/);
+});
