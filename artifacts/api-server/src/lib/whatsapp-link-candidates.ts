@@ -14,6 +14,7 @@ import { randomUUID } from "node:crypto";
 import { and, eq, inArray, ne, or, sql } from "drizzle-orm";
 import { db, menaWhatsAppMessages } from "@workspace/db";
 import {
+  menaWhatsAppContentAssociations,
   menaWhatsAppLinkCandidates,
   type WhatsAppLinkCandidateStatus,
 } from "@workspace/db/schema";
@@ -29,7 +30,10 @@ import {
 import {
   WHATSAPP_MEDIA_GROUP_SOURCES,
   isConfirmedWhatsAppMediaGroupSource,
+  normalizeWhatsAppCandidateGroupKey,
+  whatsAppAlbumGroupKey,
 } from "./whatsapp-album-relations.ts";
+import { isEmptyWhatsAppAlbumContainer } from "./whatsapp-product-bundle-settle.ts";
 import {
   connectedWhatsAppMessageIds,
   isOptionalWhatsAppTableUnavailable,
@@ -106,22 +110,41 @@ export function toLinkCandidateRecord(input: {
   };
   const albumMediaGroupId =
     suggestion.candidateMediaGroupId ??
+    (candidateMessage.mediaGroupId &&
+    isConfirmedWhatsAppMediaGroupSource(candidateMessage.mediaGroupSource)
+      ? candidateMessage.mediaGroupId
+      : null) ??
     (suggestion.candidateGroupKey.startsWith("album:")
-      ? suggestion.candidateGroupKey.slice("album:".length)
+      ? normalizeWhatsAppCandidateGroupKey(suggestion.candidateGroupKey).slice("album:".length)
       : null);
-  const candidateIds = albumMediaGroupId && input.allMessages
-    ? input.allMessages
-        .filter((item) =>
-          item.mediaGroupId === albumMediaGroupId &&
-          isConfirmedWhatsAppMediaGroupSource(item.mediaGroupSource),
-        )
-        .map((item) => item.id)
-        .sort()
+  const candidateGroupKey = albumMediaGroupId
+    ? whatsAppAlbumGroupKey(albumMediaGroupId)
+    : normalizeWhatsAppCandidateGroupKey(suggestion.candidateGroupKey);
+  const albumMembers = albumMediaGroupId && input.allMessages
+    ? input.allMessages.filter((item) =>
+        item.mediaGroupId === albumMediaGroupId &&
+        isConfirmedWhatsAppMediaGroupSource(item.mediaGroupSource),
+      )
     : [];
+  // Exclude empty `albumMessage` metadata containers (`!hasText && !mediaAvailable`)
+  // while keeping real photos whose bytes are still pending download.
+  const candidateIds = albumMembers
+    .filter((item) =>
+      !isEmptyWhatsAppAlbumContainer({
+        textBody: item.textBody,
+        caption: item.caption,
+        mediaAvailable: item.mediaAvailable,
+        mediaCount: item.mediaCount,
+        mediaGroupId: item.mediaGroupId,
+        mediaGroupSource: item.mediaGroupSource,
+      }),
+    )
+    .map((item) => item.id)
+    .sort();
   if (candidateIds.length === 0) candidateIds.push(suggestion.candidateMessageId);
   return {
     candidateMessageId: suggestion.candidateMessageId,
-    candidateGroupKey: suggestion.candidateGroupKey,
+    candidateGroupKey,
     candidateMediaGroupId: albumMediaGroupId,
     reason: suggestion.reason,
     rule: evidence.rule,
@@ -131,6 +154,7 @@ export function toLinkCandidateRecord(input: {
       ...evidence,
       candidateMediaCount: suggestion.candidateMediaCount,
       candidateMessageIds: candidateIds,
+      ...(albumMediaGroupId ? { candidateMediaGroupId: albumMediaGroupId } : {}),
     },
   };
 }
@@ -214,6 +238,27 @@ export function selectLinkCandidatesToPersist(input: {
     return resolved;
   };
 
+  const isClaimedMediaForExternalLink = (
+    message: WhatsAppSuggestionMessage,
+    component: readonly string[],
+  ): boolean => {
+    const isAlbum = Boolean(
+      message.mediaGroupId &&
+      isConfirmedWhatsAppMediaGroupSource(message.mediaGroupSource),
+    );
+    const ownIds = isAlbum && message.mediaGroupId
+      ? (albumMembersById.get(message.mediaGroupId) ?? [message.id])
+      : [message.id];
+    const ownSet = new Set(ownIds);
+    const hasExternalText = component.some((id) => {
+      if (ownSet.has(id)) return false;
+      const peer = input.messagesById.get(id);
+      return Boolean(peer && whatsAppSuggestionMessageText(peer));
+    });
+    if (!hasExternalText) return false;
+    return isAlbum || !whatsAppSuggestionMessageText(message);
+  };
+
   const chosenByGroupPair = new Map<string, SelectedLinkCandidate>();
   for (const suggestions of input.suggestionsByMessage.values()) {
     for (const suggestion of suggestions) {
@@ -247,6 +292,15 @@ export function selectLinkCandidatesToPersist(input: {
         allMessages,
       });
       if (!row) continue;
+      // Do not surface competing non-reply candidates against a media-only photo
+      // or confirmed album already accepted into another text-bearing bundle.
+      if (
+        row.rule !== "reply" &&
+        (isClaimedMediaForExternalLink(sourceMessage, sourceComponent) ||
+          isClaimedMediaForExternalLink(candidateMessage, candidateComponent))
+      ) {
+        continue;
+      }
 
       const sourceGroupKey = whatsAppSuggestionGroupKey(sourceMessage);
       const undirectedGroupPairKey = whatsappAssociationPairKey(
@@ -336,7 +390,10 @@ export async function persistWhatsAppLinkCandidates(input: {
       const srcGroupKey = srcMsg
         ? whatsAppSuggestionGroupKey(srcMsg)
         : `message:${existing.sourceMessageId}`;
-      const undirected = whatsappAssociationPairKey(srcGroupKey, existing.candidateGroupKey);
+      const normalizedCandKey = normalizeWhatsAppCandidateGroupKey(
+        existing.candidateGroupKey,
+      );
+      const undirected = whatsappAssociationPairKey(srcGroupKey, normalizedCandKey);
       existingDirectedByGroupPair.set(
         undirected,
         `${existing.sourceMessageId}\u0000${existing.candidateGroupKey}`,
@@ -497,9 +554,10 @@ export async function syncWhatsAppLinkCandidatesForDecision(input: {
           inArray(menaWhatsAppLinkCandidates.candidateMediaGroupId, albumIds),
         )
       : inArray(menaWhatsAppLinkCandidates.candidateMessageId, allEndpoints);
+    const now = new Date();
     await writer
       .update(menaWhatsAppLinkCandidates)
-      .set({ status, updatedAt: new Date() })
+      .set({ status, updatedAt: now })
       .where(and(
         eq(menaWhatsAppLinkCandidates.workspaceId, input.workspaceId),
         eq(menaWhatsAppLinkCandidates.instanceName, input.instanceName),
@@ -507,6 +565,146 @@ export async function syncWhatsAppLinkCandidatesForDecision(input: {
         inArray(menaWhatsAppLinkCandidates.sourceMessageId, allEndpoints),
         candidateTarget,
       ));
+
+    // When a pair is accepted into a text-bearing bundle, supersede other
+    // competing pending non-reply candidates touching the claimed media-only
+    // photo(s) or confirmed album(s). Text anchors themselves stay open so
+    // additional unlinked loose photos can still be suggested to them.
+    if (input.decision === "accepted" && menaWhatsAppContentAssociations) {
+      const acceptedEdges = await reader
+        .select({
+          leftMessageId: menaWhatsAppContentAssociations.leftMessageId,
+          rightMessageId: menaWhatsAppContentAssociations.rightMessageId,
+          decision: menaWhatsAppContentAssociations.decision,
+        })
+        .from(menaWhatsAppContentAssociations)
+        .where(and(
+          eq(menaWhatsAppContentAssociations.workspaceId, input.workspaceId),
+          eq(menaWhatsAppContentAssociations.instanceName, input.instanceName),
+          eq(menaWhatsAppContentAssociations.groupId, input.groupId),
+          eq(menaWhatsAppContentAssociations.decision, "accepted"),
+        ));
+      const typedEdges = acceptedEdges.map((edge) => ({
+        leftMessageId: edge.leftMessageId,
+        rightMessageId: edge.rightMessageId,
+        decision: "accepted" as const,
+      }));
+      const componentSet = new Set<string>(allEndpoints);
+      for (const seed of allEndpoints) {
+        for (const id of connectedWhatsAppMessageIds(seed, typedEdges)) {
+          componentSet.add(id);
+        }
+      }
+      const componentIds = [...componentSet];
+      if (componentIds.length >= 2) {
+        const componentRows = await reader
+          .select({
+            id: menaWhatsAppMessages.id,
+            textBody: menaWhatsAppMessages.textBody,
+            caption: menaWhatsAppMessages.caption,
+            mediaGroupId: menaWhatsAppMessages.mediaGroupId,
+            mediaGroupSource: menaWhatsAppMessages.mediaGroupSource,
+          })
+          .from(menaWhatsAppMessages)
+          .where(and(
+            eq(menaWhatsAppMessages.workspaceId, input.workspaceId),
+            inArray(menaWhatsAppMessages.id, componentIds),
+          ));
+        const componentAlbumIds = [...new Set(componentRows.flatMap((row) =>
+          row.mediaGroupId && isConfirmedWhatsAppMediaGroupSource(row.mediaGroupSource)
+            ? [row.mediaGroupId]
+            : [],
+        ))];
+        const extraAlbumIds = componentAlbumIds.filter((id) => !albumIds.includes(id));
+        const extraSiblingRows = extraAlbumIds.length > 0
+          ? await reader
+              .select({
+                id: menaWhatsAppMessages.id,
+                textBody: menaWhatsAppMessages.textBody,
+                caption: menaWhatsAppMessages.caption,
+                mediaGroupId: menaWhatsAppMessages.mediaGroupId,
+                mediaGroupSource: menaWhatsAppMessages.mediaGroupSource,
+              })
+              .from(menaWhatsAppMessages)
+              .where(and(
+                eq(menaWhatsAppMessages.workspaceId, input.workspaceId),
+                eq(menaWhatsAppMessages.instanceName, input.instanceName),
+                eq(menaWhatsAppMessages.groupId, input.groupId),
+                inArray(menaWhatsAppMessages.mediaGroupId, extraAlbumIds),
+                inArray(menaWhatsAppMessages.mediaGroupSource, [...WHATSAPP_MEDIA_GROUP_SOURCES]),
+              ))
+          : [];
+        const allComponentRows = [
+          ...new Map(
+            [...componentRows, ...extraSiblingRows].map((row) => [row.id, row]),
+          ).values(),
+        ];
+        const hasText = (row: { textBody: string | null; caption: string | null }) =>
+          Boolean(row.textBody?.trim() || row.caption?.trim());
+        const textRows = allComponentRows.filter(hasText);
+        if (textRows.length > 0) {
+          const claimedMessageIds = new Set<string>();
+          const claimedAlbumIds = new Set<string>();
+          for (const albId of componentAlbumIds) {
+            const hasExternalText = textRows.some(
+              (row) =>
+                !(
+                  row.mediaGroupId === albId &&
+                  isConfirmedWhatsAppMediaGroupSource(row.mediaGroupSource)
+                ),
+            );
+            if (!hasExternalText) continue;
+            claimedAlbumIds.add(albId);
+            for (const row of allComponentRows) {
+              if (
+                row.mediaGroupId === albId &&
+                isConfirmedWhatsAppMediaGroupSource(row.mediaGroupSource)
+              ) {
+                claimedMessageIds.add(row.id);
+              }
+            }
+          }
+          for (const row of allComponentRows) {
+            const inAlbum = Boolean(
+              row.mediaGroupId &&
+              isConfirmedWhatsAppMediaGroupSource(row.mediaGroupSource),
+            );
+            if (!inAlbum && !hasText(row)) {
+              claimedMessageIds.add(row.id);
+            }
+          }
+          const claimedMsgList = [...claimedMessageIds];
+          const claimedAlbList = [...claimedAlbumIds];
+          const competingPredicates = [
+            ...(claimedMsgList.length > 0
+              ? [
+                  inArray(menaWhatsAppLinkCandidates.sourceMessageId, claimedMsgList),
+                  inArray(menaWhatsAppLinkCandidates.candidateMessageId, claimedMsgList),
+                ]
+              : []),
+            ...(claimedAlbList.length > 0
+              ? [inArray(menaWhatsAppLinkCandidates.candidateMediaGroupId, claimedAlbList)]
+              : []),
+          ];
+          const competingMatch = competingPredicates.length > 0
+            ? or(...competingPredicates)
+            : undefined;
+          if (competingMatch) {
+            await writer
+              .update(menaWhatsAppLinkCandidates)
+              .set({ status: "superseded", updatedAt: now })
+              .where(and(
+                eq(menaWhatsAppLinkCandidates.workspaceId, input.workspaceId),
+                eq(menaWhatsAppLinkCandidates.instanceName, input.instanceName),
+                eq(menaWhatsAppLinkCandidates.groupId, input.groupId),
+                eq(menaWhatsAppLinkCandidates.status, "pending"),
+                ne(menaWhatsAppLinkCandidates.rule, "reply"),
+                competingMatch,
+              ));
+          }
+        }
+      }
+    }
   } catch (error) {
     if (!isOptionalWhatsAppTableUnavailable(error)) throw error;
   }

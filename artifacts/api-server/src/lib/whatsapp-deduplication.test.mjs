@@ -33,9 +33,15 @@ mock.module("@workspace/db", {
 const {
   findWhatsAppProductBundleSuggestions,
   selectAutoAcceptableProductBundleSuggestions,
+  whatsAppSuggestionGroupKey,
+  MAX_TEXTLESS_AMBIGUOUS_MEDIA_PER_RUN,
+  MAX_TEXT_ANCHORED_AMBIGUOUS_MEDIA_PER_RUN,
   WHATSAPP_BUNDLE_REASON,
 } = await import("./whatsapp-association-suggestions.ts");
-const { selectLinkCandidatesToPersist } = await import("./whatsapp-link-candidates.ts");
+const {
+  selectLinkCandidatesToPersist,
+  toLinkCandidateRecord,
+} = await import("./whatsapp-link-candidates.ts");
 const { whatsappAssociationPairKey } = await import("./whatsapp-content-association-logic.ts");
 const { dedupeWhatsAppSenderRows } = await import("./whatsapp-sender-registry.ts");
 const { visionReviewSuggestions } = await import("./whatsapp-vision-matching.ts");
@@ -345,4 +351,201 @@ test("isActivePendingLinkCandidate enforces manual mode, sender policies, aliase
     isActivePendingLinkCandidate({ ...base, candidate: { senderId: "phone:967777999999", messageStatus: "received" } }),
     false,
   );
+});
+
+test("toLinkCandidateRecord omits empty albumMessage container rows and avoids album:album: double prefix", () => {
+  const hashedAlbumId = "album:b4fe7c598a0e9b5cab72f3d1543af05898a0d078942da6601b047be6dd909996";
+  const text = msg({ id: "t-anchor", textBody: "قاعدة عالمية متحركة للغسالات السعر 5000", messageTimestamp: iso(0) });
+  const container = msg({
+    id: "alb-container",
+    mediaAvailable: false,
+    mediaCount: 0,
+    mediaGroupId: hashedAlbumId,
+    mediaGroupSource: "protocol_association",
+    messageTimestamp: iso(1_000),
+  });
+  const storedPhoto = msg({
+    id: "photo-1",
+    mediaAvailable: true,
+    mediaCount: 1,
+    storedMediaCount: 1,
+    mediaGroupId: hashedAlbumId,
+    mediaGroupSource: "protocol_association",
+    messageTimestamp: iso(1_500),
+  });
+  const pendingPhoto = msg({
+    id: "photo-2",
+    mediaAvailable: true,
+    mediaCount: 0,
+    storedMediaCount: 0,
+    mediaGroupId: hashedAlbumId,
+    mediaGroupSource: "protocol_association",
+    messageTimestamp: iso(2_000),
+  });
+
+  assert.equal(whatsAppSuggestionGroupKey(storedPhoto), hashedAlbumId);
+
+  const record = toLinkCandidateRecord({
+    sourceMessage: text,
+    candidateMessage: storedPhoto,
+    allMessages: [text, container, storedPhoto, pendingPhoto],
+    suggestion: {
+      sourceMessageId: text.id,
+      candidateMessageId: storedPhoto.id,
+      candidateGroupKey: `album:${hashedAlbumId}`,
+      candidateMediaGroupId: hashedAlbumId,
+      sourceText: text.textBody,
+      candidateText: null,
+      candidateMediaCount: 1,
+      reason: WHATSAPP_BUNDLE_REASON.mediaAfterProduct,
+    },
+  });
+  assert.ok(record);
+  assert.equal(record.candidateGroupKey, hashedAlbumId);
+  assert.equal(record.candidateMediaGroupId, hashedAlbumId);
+  assert.deepEqual(record.evidence.candidateMessageIds, ["photo-1", "photo-2"]);
+  assert.equal(record.evidence.candidateMediaGroupId, hashedAlbumId);
+});
+
+test("selectLinkCandidatesToPersist suppresses competing non-reply links to already-claimed media while keeping text anchors open", () => {
+  const t1 = msg({ id: "t1", textBody: "قاعدة عالمية متحركة للغسالات السعر 5000", messageTimestamp: iso(0) });
+  const t2 = msg({ id: "t2", textBody: "خاتم التسبيح الذكي السعر 2000", messageTimestamp: iso(1_000) });
+  const albP1 = msg({
+    id: "alb-p1",
+    mediaAvailable: true,
+    mediaCount: 1,
+    mediaGroupId: "album:abc",
+    mediaGroupSource: "protocol_association",
+    messageTimestamp: iso(2_000),
+  });
+  const albP2 = msg({
+    id: "alb-p2",
+    mediaAvailable: true,
+    mediaCount: 1,
+    mediaGroupId: "album:abc",
+    mediaGroupSource: "protocol_association",
+    messageTimestamp: iso(2_500),
+  });
+  const looseExtra = msg({
+    id: "loose-2",
+    mediaAvailable: true,
+    mediaCount: 1,
+    messageTimestamp: iso(3_000),
+  });
+  const messagesById = new Map([t1, t2, albP1, albP2, looseExtra].map((m) => [m.id, m]));
+  const decisions = new Map([[whatsappAssociationPairKey("t1", "alb-p1"), "accepted"]]);
+
+  const selected = selectLinkCandidatesToPersist({
+    messagesById,
+    decisions,
+    suggestionsByMessage: new Map([
+      ["t2", [{
+        sourceMessageId: "t2",
+        candidateMessageId: "alb-p2",
+        candidateGroupKey: "album:abc",
+        candidateMediaGroupId: "album:abc",
+        sourceText: t2.textBody,
+        candidateText: null,
+        candidateMediaCount: 2,
+        reason: "SAME_GROUP_SENDER_AND_TIME_ONLY_REQUIRES_REVIEW",
+      }]],
+      ["t1", [{
+        sourceMessageId: "t1",
+        candidateMessageId: "loose-2",
+        candidateGroupKey: "message:loose-2",
+        candidateMediaGroupId: null,
+        sourceText: t1.textBody,
+        candidateText: null,
+        candidateMediaCount: 1,
+        reason: WHATSAPP_BUNDLE_REASON.mediaAfterProduct,
+      }]],
+    ]),
+  });
+
+  // t2 -> album:abc is suppressed because album:abc is claimed by t1,
+  // while t1 -> loose-2 remains pending so extra unlinked photos can still attach.
+  assert.deepEqual(
+    selected.map((item) => `${item.suggestion.sourceMessageId}->${item.row.candidateMessageId}`),
+    ["t1->loose-2"],
+  );
+
+  // Explicit replies remain exempt.
+  const replySelected = selectLinkCandidatesToPersist({
+    messagesById,
+    decisions,
+    suggestionsByMessage: new Map([
+      ["t2", [{
+        sourceMessageId: "t2",
+        candidateMessageId: "alb-p2",
+        candidateGroupKey: "album:abc",
+        candidateMediaGroupId: "album:abc",
+        sourceText: t2.textBody,
+        candidateText: null,
+        candidateMediaCount: 2,
+        reason: WHATSAPP_BUNDLE_REASON.reply,
+        evidence: { rule: "reply", confidence: 0.95, autoAcceptable: true },
+      }]],
+    ]),
+  });
+  assert.equal(replySelected.length, 1);
+});
+
+test("self-contained captioned product photos do not chain into an unlabelled photo run and ambiguous bursts are capped", () => {
+  const leadPhoto = msg({
+    id: "lead-photo",
+    mediaAvailable: true,
+    mediaCount: 1,
+    messageTimestamp: iso(0),
+    createdAt: iso(0),
+  });
+  const catalogPhotos = Array.from({ length: 6 }, (_, i) =>
+    msg({
+      id: `cat-${i}`,
+      mediaAvailable: true,
+      mediaCount: 1,
+      caption: `فستان سهرة SHEIN رقم ${i + 1} مقاسات S M L XL السعر ${2000 + i * 100} ريال`,
+      messageTimestamp: iso((i + 1) * 5_000),
+      createdAt: iso((i + 1) * 5_000),
+    }),
+  );
+  const catalogSuggestions = findWhatsAppProductBundleSuggestions([leadPhoto, ...catalogPhotos]);
+  assert.equal(catalogSuggestions.get("lead-photo"), undefined);
+
+  // 25 unlabelled loose photos in one burst stay capped at MAX_TEXTLESS_AMBIGUOUS_MEDIA_PER_RUN.
+  const looseBurst = Array.from({ length: 25 }, (_, i) =>
+    msg({
+      id: `loose-${i}`,
+      mediaAvailable: true,
+      mediaCount: 1,
+      messageTimestamp: iso(i * 2_000),
+      createdAt: iso(i * 2_000),
+    }),
+  );
+  const textlessSuggestions = findWhatsAppProductBundleSuggestions(looseBurst);
+  const textlessAmbiguous = [...textlessSuggestions.values()]
+    .flat()
+    .filter((item) => item.reason === WHATSAPP_BUNDLE_REASON.ambiguousMedia);
+  assert.equal(textlessAmbiguous.length, MAX_TEXTLESS_AMBIGUOUS_MEDIA_PER_RUN);
+
+  // Text-anchored burst of 20 unlabelled loose photos stays capped at MAX_TEXT_ANCHORED_AMBIGUOUS_MEDIA_PER_RUN.
+  const anchor = msg({
+    id: "text-offer",
+    textBody: "عرض خاص تشكيلة حقائب جلد طبيعي السعر 4500 ريال",
+    messageTimestamp: iso(0),
+    createdAt: iso(0),
+  });
+  const anchoredPhotos = Array.from({ length: 20 }, (_, i) =>
+    msg({
+      id: `ap-${i}`,
+      mediaAvailable: true,
+      mediaCount: 1,
+      messageTimestamp: iso((i + 1) * 2_000),
+      createdAt: iso((i + 1) * 2_000),
+    }),
+  );
+  const anchoredSuggestions = findWhatsAppProductBundleSuggestions([anchor, ...anchoredPhotos]);
+  const anchoredAmbiguous = [...anchoredSuggestions.values()]
+    .flat()
+    .filter((item) => item.reason === WHATSAPP_BUNDLE_REASON.ambiguousMedia);
+  assert.equal(anchoredAmbiguous.length, MAX_TEXT_ANCHORED_AMBIGUOUS_MEDIA_PER_RUN);
 });

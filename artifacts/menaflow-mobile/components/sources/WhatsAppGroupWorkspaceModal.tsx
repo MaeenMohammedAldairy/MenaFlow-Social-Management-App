@@ -46,7 +46,7 @@ import {
 import { formatUserErrorMessage } from "@/lib/user-error-message";
 import {
   absoluteLinkReviewMediaUrl,
-  buildCheckedPhotoDecisions,
+  buildAcceptLinkDecisions,
   formatSenderIdentity,
   isUndoWindowOpen,
   linkAutomationDescriptionAr,
@@ -192,6 +192,10 @@ interface WhatsAppGroupWorkspaceModalProps {
     firstMessageId: string,
     secondMessageId: string,
   ) => Promise<void> | void;
+  onUndoAssociationPairs?: (
+    pairs: ReadonlyArray<{ firstMessageId: string; secondMessageId: string }>,
+    actionKey: string,
+  ) => Promise<void> | void;
   onWorkflowMutated: (options?: {
     reloadMessages?: boolean;
     includeSenders?: boolean;
@@ -240,6 +244,7 @@ export function WhatsAppGroupWorkspaceModal({
   onBatchAddToProductReview,
   onOpenLinkedProducts,
   onUndoAssociation,
+  onUndoAssociationPairs,
   onWorkflowMutated,
 }: WhatsAppGroupWorkspaceModalProps) {
   const colors = useColors();
@@ -374,9 +379,10 @@ export function WhatsAppGroupWorkspaceModal({
     setSenderMenuOpen(false);
   }, [groupJid, viewMode]);
 
-  // Reset inline settings drawer when entering all-groups scope
+  // Reset scope-local drawer and pending total when switching groups
   useEffect(() => {
     if (!activeGroupId) setSettingsOpen(false);
+    setSummaryPendingTotal(null);
   }, [activeGroupId]);
 
   // 5-second countdown timer for the Undo banner
@@ -559,7 +565,7 @@ export function WhatsAppGroupWorkspaceModal({
   const pendingBadgeCount = useMemo(() => {
     if (isManualMode) return 0;
     if (activeGroupId) {
-      return pendingItems.length;
+      return summaryPendingTotal ?? pendingItems.length;
     }
     return summaryPendingTotal ?? pendingLinkReviewCount;
   }, [
@@ -647,6 +653,14 @@ export function WhatsAppGroupWorkspaceModal({
       const excludedByBundleId = new Map<string, Set<string>>();
 
       try {
+        const isTargetConfirmedAlbum = (
+          item?: WhatsAppLinkReviewItem | null,
+        ): boolean => {
+          const rawAlbumId = item?.evidence?.candidateMediaGroupId;
+          if (rawAlbumId === undefined) return true;
+          return typeof rawAlbumId === "string" && rawAlbumId.trim().length > 0;
+        };
+
         if (targets.length === 1) {
           const target = targets[0];
           const pairKey = undirectedMessagePairKey(
@@ -665,28 +679,26 @@ export function WhatsAppGroupWorkspaceModal({
                     ),
                   ),
                 ]);
-          const checkedSet = new Set(target.checkedPhotoIds ?? candidatePhotoIds);
-          const excluded =
-            decision === "accepted" && target.checkedPhotoIds
-              ? candidatePhotoIds.filter((id) => !checkedSet.has(id))
-              : [];
-          const decisions: WhatsAppContentAssociationInput[] =
-            decision === "accepted" &&
-            candidatePhotoIds.length >= 2 &&
-            target.checkedPhotoIds
-              ? buildCheckedPhotoDecisions({
+          const acceptPlan =
+            decision === "accepted"
+              ? buildAcceptLinkDecisions({
                   sourceMessageId: target.sourceMessageId,
+                  candidateMessageId: target.candidateMessageId,
                   candidateMessageIds: candidatePhotoIds,
-                  excludedMessageIds: new Set(excluded),
-                  decision: "accepted",
+                  checkedMessageIds: target.checkedPhotoIds,
+                  isConfirmedAlbum: isTargetConfirmedAlbum(target.hydratedItem),
                 })
-              : [
-                  {
-                    firstMessageId: target.sourceMessageId,
-                    secondMessageId: target.candidateMessageId,
-                    decision,
-                  },
-                ];
+              : null;
+          const excluded = acceptPlan?.excludedMessageIds ?? [];
+          const decisions: WhatsAppContentAssociationInput[] = acceptPlan
+            ? acceptPlan.decisions
+            : [
+                {
+                  firstMessageId: target.sourceMessageId,
+                  secondMessageId: target.candidateMessageId,
+                  decision,
+                },
+              ];
 
           if (decisions.length === 0) {
             showToast("warning", "اختر صورة واحدة على الأقل للربط.");
@@ -741,24 +753,25 @@ export function WhatsAppGroupWorkspaceModal({
                       ),
                     ),
                   ]);
-            if (
-              decision === "accepted" &&
-              candidatePhotoIds.length >= 2 &&
-              target.checkedPhotoIds
-            ) {
-              const checkedSet = new Set(target.checkedPhotoIds);
-              const excluded = candidatePhotoIds.filter(
-                (id) => !checkedSet.has(id),
-              );
-              const built = buildCheckedPhotoDecisions({
+            if (decision === "accepted") {
+              const plan = buildAcceptLinkDecisions({
                 sourceMessageId: target.sourceMessageId,
+                candidateMessageId: target.candidateMessageId,
                 candidateMessageIds: candidatePhotoIds,
-                excludedMessageIds: new Set(excluded),
-                decision: "accepted",
+                checkedMessageIds: target.checkedPhotoIds,
+                isConfirmedAlbum: isTargetConfirmedAlbum(target.hydratedItem),
               });
-              decisions.push(...built);
-              if (excluded.length > 0) {
-                excludedByPairKey.set(pairKey, excluded);
+              decisions.push(...plan.decisions);
+              if (plan.excludedMessageIds.length > 0) {
+                for (const built of plan.decisions) {
+                  excludedByPairKey.set(
+                    undirectedMessagePairKey(
+                      built.firstMessageId,
+                      built.secondMessageId,
+                    ),
+                    plan.excludedMessageIds,
+                  );
+                }
               }
             } else {
               decisions.push({
@@ -820,7 +833,7 @@ export function WhatsAppGroupWorkspaceModal({
           });
         }
 
-        // Optimistic immediate removal from pending list
+        // Optimistic immediate removal from pending list & badge counter
         setPendingItems((curr) =>
           curr.filter((item) => {
             const candidateId =
@@ -831,6 +844,11 @@ export function WhatsAppGroupWorkspaceModal({
             );
           }),
         );
+        if (removedPairKeys.size > 0) {
+          setSummaryPendingTotal((total) =>
+            total === null ? null : Math.max(0, total - removedPairKeys.size),
+          );
+        }
         setSelectedLinkIds({});
 
         if (decision === "accepted" && acceptedPairs.length > 0) {
@@ -1018,6 +1036,26 @@ export function WhatsAppGroupWorkspaceModal({
       await refreshActiveReviewsSilently();
     },
     [onUndoAssociation, refreshActiveReviewsSilently],
+  );
+
+  const handleUndoSavedAssociationPairs = useCallback(
+    async (
+      pairs: ReadonlyArray<{ firstMessageId: string; secondMessageId: string }>,
+      actionKey: string,
+    ) => {
+      if (pairs.length === 0) return;
+      if (onUndoAssociationPairs) {
+        await Promise.resolve(onUndoAssociationPairs(pairs, actionKey));
+      } else {
+        for (const pair of pairs) {
+          await Promise.resolve(
+            onUndoAssociation(pair.firstMessageId, pair.secondMessageId),
+          );
+        }
+      }
+      await refreshActiveReviewsSilently();
+    },
+    [onUndoAssociation, onUndoAssociationPairs, refreshActiveReviewsSilently],
   );
 
   const handleAutomationChange = useCallback(
@@ -1338,6 +1376,9 @@ export function WhatsAppGroupWorkspaceModal({
           onUndoAssociation={(firstId, secondId) => {
             void handleUndoSavedAssociation(firstId, secondId);
           }}
+          onUndoAssociationPairs={(pairs, actionKey) => {
+            void handleUndoSavedAssociationPairs(pairs, actionKey);
+          }}
         />
       );
     },
@@ -1349,6 +1390,7 @@ export function WhatsAppGroupWorkspaceModal({
       handleToggleBundleMember,
       handleToggleSelectMessage,
       handleUndoSavedAssociation,
+      handleUndoSavedAssociationPairs,
       hydratedLinkReviewsByPair,
       onAddToProductReview,
       onOpenLinkedProducts,

@@ -2070,19 +2070,25 @@ function SourcesContent({
     }
   };
 
-  const undoWhatsAppAssociation = async (
-    firstMessageId: string,
-    secondMessageId: string,
+  const undoWhatsAppAssociationPairs = async (
+    pairs: ReadonlyArray<{ firstMessageId: string; secondMessageId: string }>,
+    actionKey: string,
   ) => {
-    const actionKey = `undo:${firstMessageId}:${secondMessageId}`;
+    if (pairs.length === 0) return;
     const session = groupMessagesSessionRef.current;
     const groupJid = activeGroupJid;
     setAssociationDecisionPending(actionKey);
+    let anyUndone = false;
+    let anyMembershipChanged = false;
     try {
-      const result = await undoWhatsAppContentAssociation({
-        firstMessageId,
-        secondMessageId,
-      });
+      for (const pair of pairs) {
+        const result = await undoWhatsAppContentAssociation({
+          firstMessageId: pair.firstMessageId,
+          secondMessageId: pair.secondMessageId,
+        });
+        if (result.undone) anyUndone = true;
+        if (result.groupMembershipChanged) anyMembershipChanged = true;
+      }
       await invalidateAllWhatsAppCaches(groupJid, {
         includeSyncStatus: true,
         includeProducts: true,
@@ -2092,15 +2098,24 @@ function SourcesContent({
         await reloadLoadedGroupPagesInPlace(groupJid);
       }
       showGroupMessagesFeedback(session, {
-        title: result.undone ? "تم إلغاء الربط" : "الفصل محفوظ مسبقًا",
-        message: result.groupMembershipChanged
+        title: anyUndone ? "تم إلغاء الربط" : "الفصل محفوظ مسبقًا",
+        message: anyMembershipChanged
           ? "فُصلت المجموعة. ستُعاد معالجة الرسائل إذا سبق تحليلها أو كان الاستخراج التلقائي مفعّلًا."
-          : result.undone
+          : anyUndone
             ? "أُلغي هذا الرابط، لكن قد تبقى الرسائل ضمن الحزمة عبر روابط أخرى محفوظة."
             : "هذا الزوج محفوظ بالفعل كرسالتين منفصلتين.",
         tone: "success",
       });
     } catch (error) {
+      if (anyUndone) {
+        await invalidateAllWhatsAppCaches(groupJid, {
+          includeSyncStatus: true,
+          includeProducts: true,
+        }).catch(() => undefined);
+        if (session === groupMessagesSessionRef.current && groupJid) {
+          await reloadLoadedGroupPagesInPlace(groupJid).catch(() => undefined);
+        }
+      }
       if (session !== groupMessagesSessionRef.current) return;
       showGroupMessagesFeedback(session, {
         title: "تعذّر إلغاء الربط",
@@ -2111,6 +2126,15 @@ function SourcesContent({
       setAssociationDecisionPending(null);
     }
   };
+
+  const undoWhatsAppAssociation = async (
+    firstMessageId: string,
+    secondMessageId: string,
+  ) =>
+    undoWhatsAppAssociationPairs(
+      [{ firstMessageId, secondMessageId }],
+      `undo:${firstMessageId}:${secondMessageId}`,
+    );
 
   const openGroupMessages = async (
     groupJid: string,
@@ -2979,6 +3003,9 @@ function SourcesContent({
         onOpenLinkedProducts={(messageId) => openProductsForMessage(messageId)}
         onUndoAssociation={(firstMessageId, secondMessageId) =>
           undoWhatsAppAssociation(firstMessageId, secondMessageId)
+        }
+        onUndoAssociationPairs={(pairs, actionKey) =>
+          undoWhatsAppAssociationPairs(pairs, actionKey)
         }
         onWorkflowMutated={async (options) => {
           await invalidateAllWhatsAppCaches(activeGroupJid, {

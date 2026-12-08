@@ -199,6 +199,76 @@ export function buildCheckedPhotoDecisions(input: {
     }));
 }
 
+/**
+ * Build minimal accept decisions for a link review suggestion.
+ *
+ * For a confirmed WhatsApp album, the server automatically expands a single
+ * accepted edge across all protocol album siblings; unchecked sibling photos
+ * are then split via `PATCH /social/whatsapp/bundles/:bundleId/members`.
+ * Sending one edge avoids duplicating N saved association rows (and N serial
+ * DB transactions) when accepting a multi-photo album.
+ */
+export function buildAcceptLinkDecisions(input: {
+  sourceMessageId: string;
+  candidateMessageId: string;
+  candidateMessageIds?: readonly string[];
+  checkedMessageIds?: readonly string[];
+  isConfirmedAlbum?: boolean;
+}): {
+  decisions: Array<{
+    firstMessageId: string;
+    secondMessageId: string;
+    decision: "accepted";
+  }>;
+  excludedMessageIds: string[];
+} {
+  const candidates = [
+    ...new Set((input.candidateMessageIds ?? []).filter((id) => id && id !== input.sourceMessageId)),
+  ];
+  if (candidates.length >= 2 && input.checkedMessageIds) {
+    const checkedSet = new Set(input.checkedMessageIds);
+    const kept = candidates.filter((id) => checkedSet.has(id));
+    const excludedMessageIds = candidates.filter((id) => !checkedSet.has(id));
+    if (kept.length === 0) {
+      return { decisions: [], excludedMessageIds };
+    }
+    if (input.isConfirmedAlbum !== false) {
+      const anchorId = kept.includes(input.candidateMessageId)
+        ? input.candidateMessageId
+        : kept[0];
+      return {
+        decisions: [
+          {
+            firstMessageId: input.sourceMessageId,
+            secondMessageId: anchorId,
+            decision: "accepted",
+          },
+        ],
+        excludedMessageIds,
+      };
+    }
+    return {
+      decisions: buildCheckedPhotoDecisions({
+        sourceMessageId: input.sourceMessageId,
+        candidateMessageIds: candidates,
+        excludedMessageIds: new Set(excludedMessageIds),
+        decision: "accepted",
+      }).map((item) => ({ ...item, decision: "accepted" as const })),
+      excludedMessageIds,
+    };
+  }
+  return {
+    decisions: [
+      {
+        firstMessageId: input.sourceMessageId,
+        secondMessageId: input.candidateMessageId,
+        decision: "accepted",
+      },
+    ],
+    excludedMessageIds: [],
+  };
+}
+
 export function isUndoWindowOpen(acceptedAtMs: number, nowMs: number): boolean {
   return nowMs - acceptedAtMs >= 0 && nowMs - acceptedAtMs < LINK_REVIEW_UNDO_WINDOW_MS;
 }
