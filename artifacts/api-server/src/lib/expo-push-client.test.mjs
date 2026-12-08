@@ -203,3 +203,32 @@ test("a successful send reports the accepted count", async () => {
   assert.deepEqual(result.retryable, []);
   assert.equal(result.lastErrorMessage, undefined);
 });
+
+test("missing tickets are retryable without retrying accepted recipients", () => {
+  const result = classifyPushResponse({ data: [{ status: "ok", id: "a" }] }, [message("t1"), message("t2")]);
+  assert.equal(result.accepted, 1);
+  assert.deepEqual(result.retryable, ["t2"]);
+  assert.equal(result.requestError, "EXPO_RESPONSE_TICKET_COUNT_MISMATCH");
+  const empty = classifyPushResponse({ data: [] }, [message("t1")]);
+  assert.deepEqual(empty.retryable, ["t1"]);
+});
+
+test("accepted tickets retain their IDs and associated tokens for receipt tracking", () => {
+  const result = classifyPushResponse({ data: [{ status: "ok", id: "ticket-a" }, { status: "ok", id: "ticket-b" }] }, [message("a"), message("b")]);
+  assert.deepEqual(result.acceptedTickets, [{ id: "ticket-a", token: "a" }, { id: "ticket-b", token: "b" }]);
+});
+
+test("receipt fetch sends the IDs and rejects invalid responses", async () => {
+  const { fetchPushReceipts, EXPO_RECEIPTS_URL } = await import("./expo-push-client.ts");
+  let request;
+  const data = await fetchPushReceipts(["ticket-a"], { accessToken: "access", fetchImpl: async (url, init) => {
+    request = { url, init };
+    return fakeResponse({ body: { data: { "ticket-a": { status: "ok" } } } });
+  } });
+  assert.equal(request.url, EXPO_RECEIPTS_URL);
+  assert.deepEqual(JSON.parse(request.init.body), { ids: ["ticket-a"] });
+  assert.equal(request.init.headers.authorization, "Bearer access");
+  assert.equal(data["ticket-a"].status, "ok");
+  await assert.rejects(fetchPushReceipts(["a"], { fetchImpl: async () => fakeResponse({ body: { data: [] } }) }), /INVALID_RESPONSE/);
+  await assert.rejects(fetchPushReceipts(["a"], { fetchImpl: async () => fakeResponse({ status: 503 }) }), /HTTP_503/);
+});

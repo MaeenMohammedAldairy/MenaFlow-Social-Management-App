@@ -108,7 +108,10 @@ export const pushNotificationOutbox = pgTable(
       .defaultNow(),
     leaseExpiresAt: timestamp("lease_expires_at", { withTimezone: true }),
     sentAt: timestamp("sent_at", { withTimezone: true }),
-    // How many devices actually received it. Zero is a legitimate outcome —
+    // Null on the first attempt; otherwise only these tokens are retried.
+    // Cleared on settlement, and protected by the same RLS as the outbox.
+    retryTokens: jsonb("retry_tokens").$type<string[] | null>(),
+    // How many devices Expo accepted. Acceptance is not delivery. Zero is a legitimate outcome —
     // it means nobody had registered a token yet, not that sending broke.
     recipientCount: integer("recipient_count").notNull().default(0),
     lastError: text("last_error"),
@@ -127,9 +130,7 @@ export const pushNotificationOutbox = pgTable(
     ),
     index("mena_push_notification_outbox_queue_idx")
       .on(table.status, table.nextRunAt)
-      .where(
-        sql`${table.status} IN ('queued', 'processing', 'sending')`,
-      ),
+      .where(sql`${table.status} IN ('queued', 'processing', 'sending')`),
     index("mena_push_notification_outbox_workspace_time_idx").on(
       table.workspaceId,
       table.createdAt,
@@ -156,3 +157,39 @@ export const pushNotificationOutbox = pgTable(
 export type PushNotificationToken = typeof pushNotificationTokens.$inferSelect;
 export type PushNotificationOutboxRow =
   typeof pushNotificationOutbox.$inferSelect;
+
+/** Expo's asynchronous receipt state; removed when its outbox row is purged. */
+export const pushReceipts = pgTable(
+  "mena_push_receipts",
+  {
+    ticketId: text("ticket_id").primaryKey(),
+    notificationId: text("notification_id").notNull().references(() => pushNotificationOutbox.id, { onDelete: "cascade" }),
+    token: text("token").notNull(),
+    status: text("status").notNull().default("pending"),
+    attempts: integer("attempts").notNull().default(0),
+    nextRunAt: timestamp("next_run_at", { withTimezone: true }).notNull().default(sql`now() + interval '15 minutes'`),
+    leaseExpiresAt: timestamp("lease_expires_at", { withTimezone: true }),
+    lastError: text("last_error"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("mena_push_receipts_due_idx").on(table.nextRunAt).where(sql`${table.status} = 'pending'`),
+    check("mena_push_receipts_status_check", sql`${table.status} IN ('pending', 'ok', 'error', 'expired')`),
+    check("mena_push_receipts_attempts_check", sql`${table.attempts} >= 0`),
+  ],
+);
+
+/** Fixed-window counters contain hashes, not raw client identities. */
+export const rateLimitCounters = pgTable(
+  "mena_rate_limit_counters",
+  {
+    keyHash: text("key_hash").primaryKey(),
+    hits: integer("hits").notNull(),
+    resetAt: timestamp("reset_at", { withTimezone: true }).notNull(),
+  },
+  (table) => [
+    index("mena_rate_limit_counters_expiry_idx").on(table.resetAt),
+    check("mena_rate_limit_counters_hits_check", sql`${table.hits} >= 0`),
+  ],
+);

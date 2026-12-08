@@ -36,16 +36,16 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
       # Regenerating from lib/db/src/schema must produce nothing new. If it does,
-      # the Drizzle schema moved and supabase/migrations/ — the only DDL that is
-      # applied — has no matching change yet, which is how a query for a column
-      # that does not exist reaches production. See section 4.1 of
+      # the Drizzle schema requires a snapshot update. This does not prove that
+      # supabase/migrations/ (the only DDL that is applied) matches
+      # the snapshot; they must also be reviewed separately. See section 4.1 of
       # docs/archive/menaflow-recommendations-2026-11-22.md.
       - name: Schema drift gate
         run: |
           pnpm --filter @workspace/db run generate
           git add -N lib/db/schema-snapshot
           if ! git diff --exit-code lib/db/schema-snapshot; then
-            echo "::error::lib/db/src/schema changed without a matching migration."
+            echo "::error::lib/db/src/schema changed without updating the schema snapshot."
             echo "Run 'pnpm --filter @workspace/db run generate', commit lib/db/schema-snapshot, and write the matching supabase/migrations/*.sql."
             exit 1
           fi
@@ -64,7 +64,8 @@ jobs:
             exit 1
           fi
       # Apply the real supabase/migrations/ chain verbatim against a disposable
-      # scratch database, then require every PG integration suite to run & pass.
+      # scratch database, compare its columns against the snapshot, then require
+      # every PG integration suite to run & pass.
       - name: Verify migrations apply on fresh PostgreSQL
         env:
           MENAFLOW_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/menaflow_test
@@ -86,6 +87,7 @@ jobs:
           node scripts/verify-pg-tap.mjs /tmp/menaflow-tests.tap
       - run: pnpm run typecheck
       - run: pnpm --filter @workspace/api-server run build
+      - run: pnpm --filter @workspace/owner-console run build
       # CI built only the API server, so a mobile bundle that fails to compile was
       # first discovered during a store build. `expo export` is used instead of the
       # package's own build script because that one deletes static-build/, which

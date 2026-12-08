@@ -94,9 +94,11 @@ export const REQUIRED_SCHEMA_COLUMNS: Readonly<Record<string, readonly string[]>
     "id", "workspace_id", "event_type", "recipient_user_id",
     "title", "body", "data", "dedupe_key",
     "status", "attempts", "next_run_at", "lease_expires_at",
-    "sent_at", "recipient_count", "last_error", "created_at",
+    "sent_at", "recipient_count", "retry_tokens", "last_error", "created_at",
     "updated_at",
   ],
+  "mena_rate_limit_counters": ["key_hash", "hits", "reset_at"],
+  "mena_push_receipts": ["ticket_id", "notification_id", "token", "status", "attempts", "next_run_at", "lease_expires_at", "last_error", "created_at", "updated_at"],
   "mena_push_notification_tokens": [
     "id", "user_id", "token", "platform",
     "device_id", "enabled", "last_seen_at", "created_at",

@@ -49,7 +49,9 @@ only happen if a merchant opened the app. A queue whose progress depends on
 customer traffic is not a queue.
 
 `POST /api/internal/worker-tick` runs one pass over the same worker list the loops
-use, and it is the piece a scheduler needs:
+use, and it is the piece a scheduler needs. It returns HTTP 503 with
+`WORKER_TICK_PARTIAL_FAILURE` if any worker fails; alert on non-2xx responses.
+It may still complete other workers during the same pass:
 
 ```
 curl -fsS -X POST "$API_URL/api/internal/worker-tick" \
@@ -58,7 +60,7 @@ curl -fsS -X POST "$API_URL/api/internal/worker-tick" \
 
 | Variable | Meaning |
 | --- | --- |
-| `MENA_WORKER_TICK_SECRET` | Comma-separated bearer secrets, each at least 24 characters. **Unset means the route answers `503 TICK_DISABLED` and touches no queue** — a deployment that has not decided is closed, not open. List two values while rotating. |
+| `MENA_WORKER_TICK_SECRET` | Comma-separated bearer secrets, each at least 24 characters. **Unset (and no `CRON_SECRET`) means the route answers `503 TICK_DISABLED` and touches no queue** — a deployment that has not decided is closed, not open. List two values while rotating. |
 | `CRON_SECRET` | Used when no dedicated secret is set: Vercel sends it automatically as `Authorization: Bearer <CRON_SECRET>` for a cron declared in `vercel.json`. |
 | `MENA_WORKER_TICK_BUDGET_MS` | Wall-clock limit for one pass (default `25000`, `0` = unlimited). Workers the budget did not reach come back as `deferred`, so a pass answers with what it skipped instead of being killed mid-flight. |
 
@@ -66,11 +68,17 @@ Three ways to drive it, in order of how much they change the deployment:
 
 1. **Vercel Cron — not available from this repository as shipped.** `vercel.json` serves the web app only: it declares no `crons` (asserted by `artifacts/menaflow-mobile/app/sso-callback.test.mjs`), and its SPA rewrite excludes `/api/` and `/owner`, so a cron pointed at `/api/internal/worker-tick` on a Vercel deployment that does not run the API would reach nothing. If the API is later deployed as a Vercel project, add the cron there and set `CRON_SECRET`; Vercel sends it as `Authorization: Bearer <CRON_SECRET>`. The route accepts **both `GET` and `POST`** (`routes/worker-tick.ts`) with the same bearer check; both return `Cache-Control: no-store` and are fail-closed when no secret is configured. Hobby allows one schedule per day, so a minute-level cadence needs Pro. For the API as shipped, use option 2 or an external scheduler sending `POST`.
 2. **A scheduled command** — GitHub Action, `systemd` timer, a container `command` — running `pnpm --filter @workspace/api-server run start:worker` with `MENA_WORKER_RUN_ONCE=true`. It takes one pass, logs `ran`/`failed`/`busy`/`deferred`, exits `1` if any worker failed, and exits. Set `MENA_WORKER_TICK_BUDGET_MS=0` to always take every queue. `MENA_WORKER_NAME` narrows it to one family, exactly as in loop mode.
-3. **A long-lived worker service** running `start:worker` (no `MENA_WORKER_RUN_ONCE`), which is the original layout: timers, no HTTP surface. Keep it to one replica for `meta-webhook-subscriptions` as above, and do not run it alongside the API process.
+3. **A long-lived worker service** running `start:worker` (no `MENA_WORKER_RUN_ONCE`), which is the original layout: timers, no HTTP surface. Keep it to one replica for `meta-webhook-subscriptions` as above, and set `MENA_API_WORKERS_ENABLED=false` on all API replicas.
 
 The route never reads a workspace's records and returns none, so the secret can be
-given to a scheduler without giving it the data. Overlap is refused, not queued:
-a tick that arrives while a worker is mid-pass reports it in `busy`. To restrict a
+given to a scheduler without giving it the data. All drivers (API loops, standalone workers, and ticks) acquire the same PostgreSQL
+session advisory lock. A tick returns `503 WORKER_DRIVER_BUSY` if another driver
+owns it. To use a scheduler or standalone worker instead of API loops, set
+`MENA_API_WORKERS_ENABLED=false` on **every** API replica. A lost lock stops new
+workers from starting, but cannot cancel an external request already in flight;
+individual queues still need idempotency and safe claims. Use a direct or
+session-pooled PostgreSQL connection, not transaction pooling, for this lock.
+To restrict a
 pass to one queue, append `?workers=media-download,product-extraction`. The `whatsapp-auto-replies` worker also
 stops answering a chat that receives more than
 `WHATSAPP_AUTO_REPLY_HOURLY_LIMIT` automatic replies in an hour (default 12,
@@ -268,6 +276,27 @@ happens first. `docs/INBOUND_DELIVERY_DIAGNOSTICS.md` covers the outcome
 vocabulary, the retention bounds, and the queries that decide which side of the
 webhook a delivery failure is on.
 
+## Push outbox retries and schema changes
+
+Apply `20261208210000_push_notification_retry_tokens.sql` before deploying this
+version. The readiness gate pauses workers until the new column is present.
+Retries now return to `queued` with only the tokens that need another attempt;
+accepted tickets are counted but do not prove device delivery. An interrupted or
+ambiguous send is parked as `unknown`, rather than blindly sent again. The `push-receipts` worker checks tickets after 15 minutes, records receipt
+errors and disables stale unregistered tokens. Missing receipts are retried for
+up to 24 hours; they are then marked expired. A ticket accepted without an ID or
+a process crash between Expo acceptance and ticket persistence cannot be tracked.
+
+Earlier versions stored some scheduled retries as `failed`, a terminal state
+that was never picked up. This migration does not automatically requeue old
+rows: distinguish terminal errors from previously scheduled retries and assess
+the risk of duplicate or stale alerts before any manual recovery.
+
+The migration CI check compares snapshot table and column **presence** against a
+freshly migrated database. It does not verify types, defaults, indexes,
+constraints, privileges, or row-level security; review and other tests remain
+necessary for those properties.
+
 ## Expo application
 
 Set `EXPO_PUBLIC_DOMAIN` to the public HTTPS API origin and configure `EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY` before creating a production app build. A production client build now fails early if the API origin is missing or points to localhost/non-HTTPS. `EXPO_PUBLIC_AUTH_DISABLED` is a development-only setting and must not be used to disable production authentication.
@@ -358,3 +387,19 @@ Override the lock key with `MENAFLOW_WORKER_LOCK_KEY` if a second deployment mus
 ## Deployment status
 
 The repository changes and local checks do not prove a deployment. Confirm the API and Expo services, provider callbacks, database readiness, and real Meta/Evolution operations in a staging environment before calling a release deployed.
+
+### Rate limits with multiple API replicas
+
+`MENA_RATE_LIMIT_STORE=postgres` (the production default) shares fixed-window
+counters across API replicas. `memory` remains available for local development;
+it is per-process and is not a global quota. Apply
+`20261208220000_shared_rate_limit_counters.sql` before deploying this version.
+The database store fails closed if PostgreSQL is unavailable: protected endpoints
+return an error rather than silently bypassing their limits. Health probes are
+mounted before the rate limiter. Counters store SHA-256 hashes rather than raw
+IP addresses or user IDs, and expired rows are removed opportunistically.
+
+Apply `20261208221000_expo_push_receipts.sql` before deploying receipt tracking.
+The worker requires `EXPO_PUSH_ACCESS_TOKEN` and the push worker to be enabled.
+Both schema changes are additive; no production migration is applied by a local
+build or by these instructions.

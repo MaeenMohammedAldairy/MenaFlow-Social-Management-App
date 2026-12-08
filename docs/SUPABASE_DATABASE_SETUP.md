@@ -350,3 +350,20 @@ caches previews on disk and refreshes both variants shortly before expiry.
 Original files remain available for publishing; thumbnail transformations do
 not replace or reduce the original. Content listing uses 20-record keyset
 pages, and it requests subsequent pages as the user scrolls.
+
+### Migration history reconciliation (2026-12-08)
+
+The production migration history included four later, duplicated applications of
+already-recorded migrations. Their versions are retained as documented no-op
+bridge files so fresh installations do not replay non-idempotent DDL. The
+`product_cost_price` and `post_metrics` files use production's recorded versions
+`20261207000359` and `20261207000406`. A database that had applied these files
+under the old repository-only versions `20261206010000` / `20261206020000` needs
+its own migration-history reconciliation; do not blindly reapply or delete its
+history. Production history itself was not edited for this reconciliation.
+
+The remote record `20261207010000` did not retain SQL statements. Its repository
+file is a reconstruction of the observed deny policies, not a byte-for-byte
+recovery of the original. The `20261207231249` file reproduces the recorded Meta
+hash backfill using PostgreSQL's built-in SHA-256. Review policies and data before
+using these historical bridges against any other existing database.

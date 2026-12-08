@@ -1,3 +1,5 @@
+import { pool } from "@workspace/db";
+import { acquireQueueDriverLock } from "../lib/queue-driver-lock.ts";
 import { Router, type IRouter, type Request, type Response } from "express";
 import { logger } from "../lib/logger.ts";
 import { runAppWorkersOnce } from "../lib/app-workers.ts";
@@ -51,6 +53,22 @@ async function handleWorkerTick(req: Request, res: Response): Promise<void> {
     return;
   }
 
+  let lockLost = false;
+  const lock = await acquireQueueDriverLock({
+    pool,
+    onLost: () => {
+      lockLost = true;
+    },
+  });
+  if (!lock.ownsQueues) {
+    res.status(503).json({
+      error: "تعذّر الحصول على قفل العمال.",
+      code: lock.heldByAnother
+        ? "WORKER_DRIVER_BUSY"
+        : "WORKER_DRIVER_UNAVAILABLE",
+    });
+    return;
+  }
   const budgetMs = workerTickBudgetMs();
   try {
     const result = await runAppWorkersOnce({
@@ -58,7 +76,14 @@ async function handleWorkerTick(req: Request, res: Response): Promise<void> {
         typeof req.query?.workers === "string" ? req.query.workers : null,
       ),
       budgetMs,
+      shouldContinue: () => !lockLost,
     });
+    if (lockLost) {
+      res
+        .status(503)
+        .json({ ...result, code: "WORKER_DRIVER_LOCK_LOST", budgetMs });
+      return;
+    }
     if (result.schemaBehind && result.schemaBehind.length > 0) {
       res.status(503).json({
         ...result,
@@ -72,6 +97,10 @@ async function handleWorkerTick(req: Request, res: Response): Promise<void> {
         { failed: result.failed, ran: result.ran.length },
         "Background worker pass reported failures",
       );
+      res
+        .status(503)
+        .json({ ...result, code: "WORKER_TICK_PARTIAL_FAILURE", budgetMs });
+      return;
     }
     res.json({ ...result, budgetMs });
   } catch (error) {
@@ -79,6 +108,8 @@ async function handleWorkerTick(req: Request, res: Response): Promise<void> {
     res
       .status(500)
       .json({ error: "تعذّر تنفيذ دورة العمال.", code: "WORKER_TICK_FAILED" });
+  } finally {
+    await lock.release();
   }
 }
 

@@ -76,20 +76,28 @@ test(
     assert.deepEqual(
       post55.map(({ name }) => name),
       [
+        "20261204010130_whatsapp_image_fingerprints.sql",
+        "20261204010335_drop_mena_content_jobs.sql",
         "20261204120000_align_post_subscription_usage_period.sql",
         "20261204130000_whatsapp_link_review_pipeline.sql",
         "20261204140000_order_return_media_dlq.sql",
+        "20261204183945_product_post_text.sql",
         "20261206000000_product_extraction_dismiss_recovery.sql",
         // The two this branch adds sit on the far side of the cutoff, so this
         // test applies them in its "recover" step and the gate must name them
         // as missing during the paused phase. Listing them is the point: an
         // assertion that silently accepts any set of post-cutoff migrations
         // would stop noticing when one is added without a schema sentinel.
-        "20261206010000_product_cost_price.sql",
-        "20261206020000_post_metrics.sql",
+        "20261207000359_product_cost_price.sql",
+        "20261207000406_post_metrics.sql",
+        "20261207010000_deny_by_default_client_role_policies.sql",
+        "20261207231249_meta_auto_reply_tested_hash.sql",
         "20261208202313_meta_order_intake_idempotency.sql",
         "20261208202326_buyer_notification_leases.sql",
         "20261208202333_meta_reply_scheduling_outbox.sql",
+        "20261208210000_push_notification_retry_tokens.sql",
+        "20261208220000_shared_rate_limit_counters.sql",
+        "20261208221000_expo_push_receipts.sql",
       ],
     );
     await applyFiles(admin, schemaName, pre56);
@@ -138,6 +146,9 @@ test(
       "mena_order_delivery_events.buyer_notify_lease_expires_at",
       "mena_meta_inbox_items.auto_reply_scheduling_pending",
       "mena_meta_order_intakes.client_request_id",
+      "mena_push_notification_outbox.retry_tokens",
+      "mena_push_receipts.ticket_id",
+      "mena_rate_limit_counters.key_hash",
       "mena_whatsapp_senders.id",
       "mena_whatsapp_link_candidates.id",
       "mena_whatsapp_bundle_member_overrides.id",

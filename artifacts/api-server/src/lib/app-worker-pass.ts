@@ -55,22 +55,22 @@ function describeError(error: unknown): string {
   return String(error).slice(0, 300);
 }
 
-export async function runWorkerPass(
-  input: {
-    definitions: readonly WorkerPassDefinition[];
-    /** Restrict the pass to these names — one queue can be driven alone. */
-    only?: readonly string[] | null;
-    /** Wall-clock limit for the pass; `0` means no limit. */
-    budgetMs?: number;
-    now?: () => number;
-    inFlight?: Set<string>;
-    /**
-     * Round-robin start index for unfiltered passes so a busy early worker that
-     * consumes the whole tick budget cannot starve tail workers on every tick.
-     */
-    startOffset?: number;
-  },
-): Promise<WorkerPassResult> {
+export async function runWorkerPass(input: {
+  definitions: readonly WorkerPassDefinition[];
+  /** Restrict the pass to these names — one queue can be driven alone. */
+  only?: readonly string[] | null;
+  /** Wall-clock limit for the pass; `0` means no limit. */
+  budgetMs?: number;
+  now?: () => number;
+  inFlight?: Set<string>;
+  /** Stop starting work if driver ownership is lost. */
+  shouldContinue?: () => boolean;
+  /**
+   * Round-robin start index for unfiltered passes so a busy early worker that
+   * consumes the whole tick budget cannot starve tail workers on every tick.
+   */
+  startOffset?: number;
+}): Promise<WorkerPassResult> {
   const now = input.now ?? (() => Date.now());
   const inFlight = input.inFlight ?? defaultInFlight;
   const budgetMs = input.budgetMs ?? 25_000;
@@ -87,19 +87,22 @@ export async function runWorkerPass(
     durationMs: 0,
   };
 
-  const definitions = !only && input.definitions.length > 0 && input.startOffset
-    ? [
-        ...input.definitions.slice(
-          ((input.startOffset % input.definitions.length) + input.definitions.length) %
-            input.definitions.length,
-        ),
-        ...input.definitions.slice(
-          0,
-          ((input.startOffset % input.definitions.length) + input.definitions.length) %
-            input.definitions.length,
-        ),
-      ]
-    : input.definitions;
+  const definitions =
+    !only && input.definitions.length > 0 && input.startOffset
+      ? [
+          ...input.definitions.slice(
+            ((input.startOffset % input.definitions.length) +
+              input.definitions.length) %
+              input.definitions.length,
+          ),
+          ...input.definitions.slice(
+            0,
+            ((input.startOffset % input.definitions.length) +
+              input.definitions.length) %
+              input.definitions.length,
+          ),
+        ]
+      : input.definitions;
 
   for (const definition of definitions) {
     if (only && !only.has(definition.name)) continue;
@@ -118,6 +121,10 @@ export async function runWorkerPass(
       result.deferred.push(definition.name);
       continue;
     }
+    if (input.shouldContinue && !input.shouldContinue()) {
+      result.deferred.push(definition.name);
+      continue;
+    }
     if (inFlight.has(definition.name)) {
       result.busy.push(definition.name);
       continue;
@@ -128,7 +135,10 @@ export async function runWorkerPass(
       await definition.run();
       result.ran.push(definition.name);
     } catch (error) {
-      result.failed.push({ name: definition.name, error: describeError(error) });
+      result.failed.push({
+        name: definition.name,
+        error: describeError(error),
+      });
     } finally {
       inFlight.delete(definition.name);
     }
