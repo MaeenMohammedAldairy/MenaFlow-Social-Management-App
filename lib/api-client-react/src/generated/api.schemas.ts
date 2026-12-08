@@ -176,16 +176,52 @@ export interface OrderItem {
   lineTotal: string;
 }
 
+/**
+ * Buyer progress notification delivery state; unknown needs manual verification.
+ */
+export type OrderEventBuyerNotifyStatus = typeof OrderEventBuyerNotifyStatus[keyof typeof OrderEventBuyerNotifyStatus];
+
+
+export const OrderEventBuyerNotifyStatus = {
+  pending: 'pending',
+  processing: 'processing',
+  sending: 'sending',
+  sent: 'sent',
+  skipped: 'skipped',
+  unknown: 'unknown',
+  failed: 'failed',
+} as const;
+
 export interface OrderEvent {
   id: string;
   fromStatus: OrderStatus | null;
   toStatus: OrderStatus;
+  /** Buyer progress notification delivery state; unknown needs manual verification. */
+  buyerNotifyStatus?: OrderEventBuyerNotifyStatus;
   createdAt: string;
 }
+
+/**
+ * Buyer progress notification delivery state; unknown needs manual verification.
+ */
+export type OrderDeliveryEventBuyerNotifyStatus = typeof OrderDeliveryEventBuyerNotifyStatus[keyof typeof OrderDeliveryEventBuyerNotifyStatus];
+
+
+export const OrderDeliveryEventBuyerNotifyStatus = {
+  pending: 'pending',
+  processing: 'processing',
+  sending: 'sending',
+  sent: 'sent',
+  skipped: 'skipped',
+  unknown: 'unknown',
+  failed: 'failed',
+} as const;
 
 export interface OrderDeliveryEvent {
   id: string;
   toStatus: DeliveryStatus;
+  /** Buyer progress notification delivery state; unknown needs manual verification. */
+  buyerNotifyStatus?: OrderDeliveryEventBuyerNotifyStatus;
   createdAt: string;
 }
 

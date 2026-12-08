@@ -396,10 +396,7 @@ export async function runAppWorkersOnce(
   });
 }
 
-export function startAppWorkerLoops(
-  selectedName = "all",
-  options: { excludeInlineMediaDownload?: boolean } = {},
-): AppWorkerLoops {
+export function startAppWorkerLoops(selectedName = "all"): AppWorkerLoops {
   if (
     selectedName !== "all" &&
     !workers.some((worker) => worker.name === selectedName)
@@ -414,14 +411,6 @@ export function startAppWorkerLoops(
   const handles: BackgroundWorkerLoopHandle[] = [];
 
   for (const worker of selectedWorkers) {
-    if (
-      options.excludeInlineMediaDownload &&
-      worker.name === "media-download" &&
-      process.env.WHATSAPP_MEDIA_DOWNLOAD_INLINE_WORKER_ENABLED === "true"
-    ) {
-      continue;
-    }
-
     if (!worker.enabled()) {
       if (worker.disabledMessage) logger.info(worker.disabledMessage);
       continue;

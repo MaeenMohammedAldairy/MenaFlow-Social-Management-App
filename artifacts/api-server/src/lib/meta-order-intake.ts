@@ -15,6 +15,7 @@ import {
   isMetaOrderIntent,
   parseMetaOrderPhone,
   parseMetaOrderQuantity,
+  parseStandaloneOrderPhone,
 } from "./order-intake-parsing.ts";
 export {
   isMetaOrderCancellation,
@@ -54,6 +55,7 @@ function parseAwaitedValue(
 ): Partial<Record<OrderIntakeField, string | number>> {
   const normalized = text.trim();
   if (!normalized || normalized.length > 500) return {};
+  if (field !== "phone" && field !== "product" && parseStandaloneOrderPhone(normalized)) return {};
   switch (field) {
     case "product": {
       const product = matchMetaAutoReplyProduct(productsList, normalized);
@@ -173,6 +175,8 @@ export async function processMetaOrderIntake(input: {
       awaitingField: menaMetaOrderIntakes.awaitingField,
       productId: menaMetaOrderIntakes.productId,
       updatedAt: menaMetaOrderIntakes.updatedAt,
+      lastInboxItemId: menaMetaOrderIntakes.lastInboxItemId,
+      draftOrderId: menaMetaOrderIntakes.draftOrderId,
     })
     .from(menaMetaOrderIntakes)
     .where(
@@ -187,7 +191,9 @@ export async function processMetaOrderIntake(input: {
     (!activeIntake ||
       activeIntake.status === "created" ||
       activeIntake.status === "cancelled") &&
-    !startsNewOrder
+    !startsNewOrder &&
+    !(activeIntake?.status === "created" &&
+      activeIntake.lastInboxItemId === item.id && activeIntake.draftOrderId)
   ) {
     return { kind: "ignored" };
   }
@@ -463,12 +469,21 @@ export async function processMetaOrderIntake(input: {
       );
     }
     const awaitingField = nextMissingField(values);
+    // Persist an idempotency key before leaving the intake transaction. On
+    // recovery, including recovery triggered by a later message, it must still
+    // name the original draft attempt rather than the latest inbound event.
+    const clientRequestId = isNew
+      ? requestIdFor(item.id)
+      : existing.clientRequestId ?? requestIdFor(
+          existing.status === "creating" ? existing.lastInboxItemId ?? item.id : item.id,
+        );
     const now = new Date();
     await transaction
       .update(menaMetaOrderIntakes)
       .set({
         status: "collecting",
         awaitingField,
+        clientRequestId,
         productId,
         quantity,
         customerName,
@@ -502,6 +517,7 @@ export async function processMetaOrderIntake(input: {
     return {
       kind: "ready" as const,
       intakeId: existing.id,
+      clientRequestId,
       values,
       awaitingField,
       isNew,
@@ -571,7 +587,7 @@ export async function processMetaOrderIntake(input: {
     throw new Error("META_ORDER_INTAKE_INCOMPLETE");
   }
   const orderInput: CreateOrderInput = {
-    clientRequestId: requestIdFor(item.id),
+    clientRequestId: result.clientRequestId,
     customerName: values.customerName,
     customerPhone: values.customerPhone,
     deliveryAddress: values.deliveryAddress,

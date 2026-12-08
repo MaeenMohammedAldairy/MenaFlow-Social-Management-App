@@ -2,14 +2,8 @@ import { pool } from "@workspace/db";
 import app from "./app";
 import { logger } from "./lib/logger";
 import { logPoolErrors } from "./lib/pool-error-logging";
-import {
-  startBackgroundWorkerLoop,
-  type BackgroundWorkerLoopHandle,
-} from "./lib/background-worker-loop";
-import { processWhatsAppMediaDownloadQueue } from "./lib/whatsapp-media-download";
 import { cancelActiveWhatsAppSyncsOnShutdown } from "./lib/whatsapp-sync";
 import { startAppWorkerLoops, type AppWorkerLoops } from "./lib/app-workers";
-import { processSchemaGate } from "./lib/schema-readiness";
 import {
   startQueueDriverLockController,
   type QueueDriverController,
@@ -31,7 +25,6 @@ if (Number.isNaN(port) || port <= 0) {
   throw new Error(`Invalid PORT value: "${rawPort}"`);
 }
 
-let mediaWorkerHandle: BackgroundWorkerLoopHandle | null = null;
 let appWorkerLoops: AppWorkerLoops | null = null;
 let shutdownPromise: Promise<void> | null = null;
 
@@ -62,44 +55,15 @@ server.on("error", (err) => {
 let queueDriverController: QueueDriverController | null = null;
 
 function startWorkers(): void {
-  appWorkerLoops = startAppWorkerLoops("all", {
-    excludeInlineMediaDownload: true,
-  });
-  if (
-    process.env.WHATSAPP_MEDIA_DOWNLOAD_INLINE_WORKER_ENABLED === "true" &&
-    process.env.WHATSAPP_MEDIA_DOWNLOAD_WORKER_ENABLED !== "false"
-  ) {
-    mediaWorkerHandle = startBackgroundWorkerLoop(
-      "evolution-media-download",
-      processWhatsAppMediaDownloadQueue,
-      (error) => {
-        logger.error(
-          { err: error },
-          "Evolution media inline worker poll failed",
-        );
-      },
-      3_000,
-      false,
-      {
-        beforeRun: () => processSchemaGate.shouldRun(),
-        suppressErrorLog: (error) => processSchemaGate.noteError(error),
-      },
-    );
-    logger.info("Evolution media inline worker started");
-  } else {
-    logger.info("Evolution media inline worker disabled");
-  }
+  // Every queue, including media downloads, has exactly one registration in
+  // app-workers. The former inline media loop ran this same queue a second way.
+  appWorkerLoops = startAppWorkerLoops("all");
 }
 
 async function stopWorkers(): Promise<void> {
   const loops = appWorkerLoops;
-  const mediaHandle = mediaWorkerHandle;
   appWorkerLoops = null;
-  mediaWorkerHandle = null;
-  await Promise.all([
-    loops?.stop() ?? Promise.resolve(),
-    mediaHandle?.stop() ?? Promise.resolve(),
-  ]);
+  await loops?.stop();
 }
 
 function startQueuesOnceLocked(): void {

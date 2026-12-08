@@ -289,7 +289,10 @@ function OrderManagementContent({
             order.metaConfirmationStatus === "sending" ||
             order.whatsappConfirmationStatus === "queued" ||
             order.whatsappConfirmationStatus === "processing" ||
-            order.whatsappConfirmationStatus === "sending",
+            order.whatsappConfirmationStatus === "sending" ||
+            [...order.events.filter((event) => event.toStatus === "shipped"),
+              ...order.deliveryEvents.filter((event) => event.toStatus === "delivered" || event.toStatus === "returned")]
+              .some((event) => event.buyerNotifyStatus === "pending" || event.buyerNotifyStatus === "processing" || event.buyerNotifyStatus === "sending"),
         ),
       )
         ? 5_000
@@ -1681,6 +1684,16 @@ function OrderManagementContent({
               ]}
             >
               {whatsappConfirmationLabel(order)}
+            </Text>
+          </View>
+        ) : null}
+        {[...order.events.filter((event) => event.toStatus === "shipped"),
+          ...order.deliveryEvents.filter((event) => event.toStatus === "delivered" || event.toStatus === "returned")]
+          .some((event) => event.buyerNotifyStatus === "unknown" || event.buyerNotifyStatus === "failed") ? (
+          <View style={styles.detailRow}>
+            <Icon name="alert-circle" size={14} color={colors.warning} />
+            <Text style={[styles.detailText, { color: colors.warning }]}>
+              تعذّر التحقق من وصول تحديث الطلب. راجع المحادثة وتابع مع العميل يدويًا قبل إعادة الإرسال.
             </Text>
           </View>
         ) : null}

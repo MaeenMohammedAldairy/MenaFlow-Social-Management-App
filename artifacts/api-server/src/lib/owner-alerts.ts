@@ -70,7 +70,7 @@ export function computeOwnerAlerts(input: OwnerAlertInput): OwnerAlert[] {
       "workers-not-running",
       "critical",
       "لا يوجد أي عامل مسجّل في هذه العملية.",
-      "العمال يقلعون مع الـAPI في index.ts. إن كانت لك عملية عمال منفصلة، افتح لوحة مالك لتلك العملية.",
+      "قد تكون هذه نسخة احتياطية لا تملك قفل الطوابير؛ تحقّق من نسخة العامل وسجلات القفل، أو من حالة المجدول إذا كنت تستخدم worker-tick.",
     );
   }
 

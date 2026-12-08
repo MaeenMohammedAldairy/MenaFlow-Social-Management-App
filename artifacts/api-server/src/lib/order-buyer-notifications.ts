@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, inArray, isNull, lt, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lt, sql } from "drizzle-orm";
 import {
   db,
   menaMetaConnections,
@@ -15,15 +15,9 @@ import {
   shouldNotifyBuyerForOrderEvent,
   type BuyerProgressKind,
 } from "./order-buyer-notifications-policy.ts";
-import {
-  isMetaPermissionSendError,
-  isTransientMetaSendError,
-  isTransientWhatsAppSendError,
-  orderConfirmationRetryDelayMs,
-} from "./order-confirmation-policy.ts";
+import { orderConfirmationRetryDelayMs } from "./order-confirmation-policy.ts";
 import { logger } from "./logger.ts";
 import {
-  MetaInboxGraphError,
   metaPageAccessToken,
   sendMetaInboxReply,
 } from "./meta-inbox-graph.ts";
@@ -48,8 +42,62 @@ type PendingNotification = {
 };
 
 const META_WINDOW_MS = 24 * 60 * 60 * 1000;
+const NOTIFY_LEASE_MS = 90_000;
+
+async function recoverStaleNotifications(): Promise<void> {
+  const now = new Date();
+  for (const table of [menaOrderEvents, menaOrderDeliveryEvents]) {
+    // During a rolling deploy the old worker marks buyerNotifiedAt without
+    // updating the new status. Treat those claims as ambiguous, never resend.
+    await db.update(table).set({ buyerNotifyStatus: "unknown" })
+      .where(and(eq(table.buyerNotifyStatus, "pending"), isNotNull(table.buyerNotifiedAt)));
+    // A crash before sending can be retried. Once sending began, delivery is
+    // ambiguous and must be reconciled manually rather than duplicated.
+    await db.update(table).set({
+      buyerNotifyStatus: "unknown", buyerNotifyLeaseExpiresAt: null,
+    }).where(and(eq(table.buyerNotifyStatus, "sending"), lt(table.buyerNotifyLeaseExpiresAt, now)));
+    await db.update(table).set({
+      buyerNotifyStatus: "failed", buyerNotifyLeaseExpiresAt: null,
+    }).where(and(eq(table.buyerNotifyStatus, "processing"), lt(table.buyerNotifyLeaseExpiresAt, now),
+      sql`${table.buyerNotifyAttempts} >= ${BUYER_NOTIFY_MAX_ATTEMPTS}`));
+    await db.update(table).set({
+      buyerNotifyStatus: "pending", buyerNotifyLeaseExpiresAt: null, buyerNotifiedAt: null,
+    }).where(and(eq(table.buyerNotifyStatus, "processing"), lt(table.buyerNotifyLeaseExpiresAt, now),
+      sql`${table.buyerNotifyAttempts} < ${BUYER_NOTIFY_MAX_ATTEMPTS}`));
+  }
+}
+
+async function beginNotificationSend(item: PendingNotification): Promise<boolean> {
+  const table = item.table === "order" ? menaOrderEvents : menaOrderDeliveryEvents;
+  const [row] = await db.update(table).set({
+    buyerNotifyStatus: "sending",
+    buyerNotifyLeaseExpiresAt: new Date(Date.now() + NOTIFY_LEASE_MS),
+  }).where(and(
+    eq(table.id, item.eventId), eq(table.workspaceId, item.workspaceId),
+    eq(table.buyerNotifyStatus, "processing"), eq(table.buyerNotifyAttempts, item.attempts),
+    gt(table.buyerNotifyLeaseExpiresAt, new Date()),
+  )).returning({ id: table.id });
+  return Boolean(row);
+}
+
+async function settleNotification(item: PendingNotification, outcome: "sent" | "skip" | "unknown" | "retry"): Promise<void> {
+  const table = item.table === "order" ? menaOrderEvents : menaOrderDeliveryEvents;
+  const retry = outcome === "retry" && item.attempts < BUYER_NOTIFY_MAX_ATTEMPTS;
+  await db.update(table).set({
+    buyerNotifyStatus: retry ? "pending" : outcome === "retry" ? "failed" : outcome === "skip" ? "skipped" : outcome,
+    buyerNotifyLeaseExpiresAt: null,
+    // Keep the legacy claim marker for terminal outcomes so an older worker
+    // cannot send the same event during a rolling deployment.
+    ...(outcome === "sent" ? { buyerNotifiedAt: new Date() } : retry ? { buyerNotifiedAt: null } : {}),
+    buyerNotifyNextAttemptAt: retry ? new Date(Date.now() + orderConfirmationRetryDelayMs(item.attempts)) : null,
+  }).where(and(eq(table.id, item.eventId), eq(table.workspaceId, item.workspaceId),
+    eq(table.buyerNotifyAttempts, item.attempts),
+    gt(table.buyerNotifyLeaseExpiresAt, new Date()),
+    inArray(table.buyerNotifyStatus, ["processing", "sending"])));
+}
 
 async function claimPendingNotifications(limit = 10): Promise<PendingNotification[]> {
+  await recoverStaleNotifications();
   const orderCandidates = await db
     .select({
       id: menaOrderEvents.id,
@@ -61,6 +109,7 @@ async function claimPendingNotifications(limit = 10): Promise<PendingNotificatio
     .where(
       and(
         eq(menaOrderEvents.toStatus, "shipped"),
+        eq(menaOrderEvents.buyerNotifyStatus, "pending"),
         isNull(menaOrderEvents.buyerNotifiedAt),
         lt(menaOrderEvents.buyerNotifyAttempts, BUYER_NOTIFY_MAX_ATTEMPTS),
         sql`coalesce(${menaOrderEvents.buyerNotifyNextAttemptAt}, ${menaOrderEvents.createdAt}) <= now()`,
@@ -81,6 +130,7 @@ async function claimPendingNotifications(limit = 10): Promise<PendingNotificatio
     .where(
       and(
         inArray(menaOrderDeliveryEvents.toStatus, ["delivered", "returned"]),
+        eq(menaOrderDeliveryEvents.buyerNotifyStatus, "pending"),
         isNull(menaOrderDeliveryEvents.buyerNotifiedAt),
         lt(menaOrderDeliveryEvents.buyerNotifyAttempts, BUYER_NOTIFY_MAX_ATTEMPTS),
         sql`coalesce(${menaOrderDeliveryEvents.buyerNotifyNextAttemptAt}, ${menaOrderDeliveryEvents.createdAt}) <= now()`,
@@ -112,20 +162,25 @@ async function claimPendingNotifications(limit = 10): Promise<PendingNotificatio
 
   const claimed: PendingNotification[] = [];
   for (const item of merged) {
-    // Single-statement atomic claim: replicas racing on the same event cannot
-    // both win because `buyer_notified_at IS NULL` is checked in the UPDATE.
+    // Atomic compare-and-set: replicas cannot both claim the same attempt.
     if (item.table === "order") {
       const [row] = await db
         .update(menaOrderEvents)
         .set({
+          buyerNotifyStatus: "processing",
+          // The old worker uses buyerNotifiedAt as its claim lock. Both old
+          // and new workers atomically compare-and-set this same marker.
           buyerNotifiedAt: new Date(),
+          buyerNotifyLeaseExpiresAt: new Date(Date.now() + NOTIFY_LEASE_MS),
           buyerNotifyNextAttemptAt: null,
           buyerNotifyAttempts: sql`${menaOrderEvents.buyerNotifyAttempts} + 1`,
         })
         .where(
           and(
             eq(menaOrderEvents.id, item.eventId),
+            eq(menaOrderEvents.buyerNotifyStatus, "pending"),
             isNull(menaOrderEvents.buyerNotifiedAt),
+            eq(menaOrderEvents.buyerNotifyAttempts, item.attempts),
           ),
         )
         .returning({ attempts: menaOrderEvents.buyerNotifyAttempts });
@@ -134,14 +189,20 @@ async function claimPendingNotifications(limit = 10): Promise<PendingNotificatio
       const [row] = await db
         .update(menaOrderDeliveryEvents)
         .set({
+          buyerNotifyStatus: "processing",
+          // The old worker uses buyerNotifiedAt as its claim lock. Both old
+          // and new workers atomically compare-and-set this same marker.
           buyerNotifiedAt: new Date(),
+          buyerNotifyLeaseExpiresAt: new Date(Date.now() + NOTIFY_LEASE_MS),
           buyerNotifyNextAttemptAt: null,
           buyerNotifyAttempts: sql`${menaOrderDeliveryEvents.buyerNotifyAttempts} + 1`,
         })
         .where(
           and(
             eq(menaOrderDeliveryEvents.id, item.eventId),
+            eq(menaOrderDeliveryEvents.buyerNotifyStatus, "pending"),
             isNull(menaOrderDeliveryEvents.buyerNotifiedAt),
+            eq(menaOrderDeliveryEvents.buyerNotifyAttempts, item.attempts),
           ),
         )
         .returning({ attempts: menaOrderDeliveryEvents.buyerNotifyAttempts });
@@ -151,34 +212,19 @@ async function claimPendingNotifications(limit = 10): Promise<PendingNotificatio
   return claimed;
 }
 
-async function releaseClaimForRetry(item: PendingNotification): Promise<void> {
-  if (item.attempts >= BUYER_NOTIFY_MAX_ATTEMPTS) return;
-  const nextDue = new Date(Date.now() + orderConfirmationRetryDelayMs(item.attempts));
-  if (item.table === "order") {
-    await db
-      .update(menaOrderEvents)
-      .set({ buyerNotifiedAt: null, buyerNotifyNextAttemptAt: nextDue })
-      .where(eq(menaOrderEvents.id, item.eventId));
-  } else {
-    await db
-      .update(menaOrderDeliveryEvents)
-      .set({ buyerNotifiedAt: null, buyerNotifyNextAttemptAt: nextDue })
-      .where(eq(menaOrderDeliveryEvents.id, item.eventId));
-  }
-}
-
 type ProgressOrder = typeof menaOrders.$inferSelect;
 
 async function sendWhatsAppProgress(
   order: ProgressOrder,
   text: string,
-): Promise<"sent" | "skip" | "retry"> {
+  item: PendingNotification,
+): Promise<"sent" | "skip" | "unknown" | "retry"> {
   if (!order.sourceWhatsAppInstanceName || !order.sourceConversationId) {
     return "skip";
   }
   const instanceName = order.sourceWhatsAppInstanceName;
   const customerId = order.sourceConversationId;
-  let outcome: "sent" | "skip" | "retry" = "skip";
+  let outcome: "sent" | "skip" | "unknown" | "retry" = "skip";
   await withWhatsAppAutomationConsent({
     store: whatsAppOptOutStore,
     lock: whatsAppOptOutLock,
@@ -217,6 +263,7 @@ async function sendWhatsAppProgress(
       const remoteJid = decryptWhatsAppDirectMessageValue(
         sourceMessage.encryptedRemoteJid,
       );
+      if (!(await beginNotificationSend(item))) return;
       try {
         const replyMessageId = await sendWhatsAppAutoReply(
           instanceName,
@@ -240,7 +287,8 @@ async function sendWhatsAppProgress(
           .onConflictDoNothing();
         outcome = "sent";
       } catch (error) {
-        outcome = isTransientWhatsAppSendError(error) ? "retry" : "skip";
+        logger.warn({ err: error, eventId: item.eventId }, "WhatsApp buyer notification outcome unknown");
+        outcome = "unknown";
       }
     },
   });
@@ -250,7 +298,8 @@ async function sendWhatsAppProgress(
 async function sendMetaProgress(
   order: ProgressOrder,
   text: string,
-): Promise<"sent" | "skip" | "retry"> {
+  item: PendingNotification,
+): Promise<"sent" | "skip" | "unknown" | "retry"> {
   if (
     (order.sourcePlatform !== "facebook" && order.sourcePlatform !== "instagram") ||
     !order.sourceMetaInboxItemId ||
@@ -324,6 +373,7 @@ async function sendMetaProgress(
           ),
         );
     }
+    if (!(await beginNotificationSend(item))) return "skip";
     await sendMetaInboxReply({
       platform: order.sourcePlatform,
       kind: "message",
@@ -336,21 +386,21 @@ async function sendMetaProgress(
     });
     return "sent";
   } catch (error) {
-    if (
-      error instanceof MetaInboxGraphError &&
-      !isMetaPermissionSendError(error) &&
-      isTransientMetaSendError(error)
-    ) {
-      return "retry";
-    }
-    return "skip";
+    // If the provider was called, delivery may have succeeded despite timeout.
+    // Pre-send faults are retried by the caller, but a sending row is unknown.
+    const [state] = await db.select({ status: (item.table === "order" ? menaOrderEvents : menaOrderDeliveryEvents).buyerNotifyStatus })
+      .from(item.table === "order" ? menaOrderEvents : menaOrderDeliveryEvents)
+      .where(eq((item.table === "order" ? menaOrderEvents : menaOrderDeliveryEvents).id, item.eventId)).limit(1);
+    logger.warn({ err: error, eventId: item.eventId }, "Meta buyer notification failed");
+    return state?.status === "sending" ? "unknown" : "retry";
   }
 }
 
 /**
  * Sends buyer updates for shipped / delivered / returned orders out of the
  * order event log. Manual orders (no platform source) and opted-out buyers are
- * marked done without sending; transient provider failures requeue with backoff.
+ * marked skipped without sending. Pre-send failures may retry under a lease;
+ * ambiguous sends remain unknown to avoid duplicate customer messages.
  */
 export async function processOrderBuyerNotifications(): Promise<number> {
   const pending = await claimPendingNotifications();
@@ -366,11 +416,17 @@ export async function processOrderBuyerNotifications(): Promise<number> {
         ),
       )
       .limit(1);
-    if (!order || !order.sourcePlatform) continue;
+    if (!order || !order.sourcePlatform) {
+      await settleNotification(item, "skip");
+      continue;
+    }
 
     // A shipped notification is meaningless if the order was already cancelled
     // or returned before the worker got to it.
-    if (item.kind === "shipped" && order.status === "cancelled") continue;
+    if (item.kind === "shipped" && order.status === "cancelled") {
+      await settleNotification(item, "skip");
+      continue;
+    }
 
     const text = formatBuyerOrderProgressMessage({
       kind: item.kind,
@@ -378,15 +434,17 @@ export async function processOrderBuyerNotifications(): Promise<number> {
       trackingNumber: order.trackingNumber,
       deliveryProvider: order.deliveryProvider,
     });
-    const outcome =
-      order.sourcePlatform === "whatsapp"
-        ? await sendWhatsAppProgress(order, text)
-        : await sendMetaProgress(order, text);
-    if (outcome === "retry") {
-      await releaseClaimForRetry(item);
-      continue;
+    try {
+      const outcome = order.sourcePlatform === "whatsapp"
+        ? await sendWhatsAppProgress(order, text, item)
+        : await sendMetaProgress(order, text, item);
+      await settleNotification(item, outcome);
+      if (outcome === "sent") sent += 1;
+    } catch (error) {
+      // Unhandled pre-send errors leave processing under its lease; the next
+      // recovery sweep retries it. A sending lease is instead marked unknown.
+      logger.error({ err: error, eventId: item.eventId }, "Buyer notification interrupted");
     }
-    if (outcome === "sent") sent += 1;
   }
   if (sent > 0) {
     logger.info({ sent, claimed: pending.length }, "Order buyer progress notifications sent");

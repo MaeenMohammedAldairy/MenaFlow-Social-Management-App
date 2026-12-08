@@ -41,3 +41,14 @@ test("each channel's lease is pinned: a stale row is reaped after a minute on Wh
   assert.equal(WHATSAPP_CONFIRMATION_LEASE_MS, 60_000);
   assert.equal(META_CONFIRMATION_LEASE_MS, 90_000);
 });
+
+
+test("delayed confirmations remain valid after preparation and shipping but never for drafts or cancellations", async () => {
+  const { isOrderConfirmationDeliverable } = await import("./order-confirmation-policy.ts");
+  for (const status of ["confirmed", "preparing", "shipped", "completed"]) {
+    assert.equal(isOrderConfirmationDeliverable(status), true, status);
+  }
+  for (const status of ["draft", "cancelled", "unknown"]) {
+    assert.equal(isOrderConfirmationDeliverable(status), false, status);
+  }
+});
