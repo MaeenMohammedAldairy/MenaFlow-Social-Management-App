@@ -2,11 +2,15 @@ import React from "react";
 import { ActivityIndicator, Pressable, StyleSheet, View } from "react-native";
 import type { SocialConnectionsResponse } from "@workspace/api-client-react";
 import { CairoText as Text } from "@/components/CairoTypography";
-import { LucideIcon as Icon } from "@/components/LucideIcon";
-import { ActionButton, Panel, SectionTitle, StatusPill } from "@/components/Ui";
+import {
+  LucideIcon as Icon,
+  type LucideIconName,
+} from "@/components/LucideIcon";
+import { Panel, SectionTitle, StatusPill } from "@/components/Ui";
 import { SocialPlatformIcon } from "@/components/SocialPlatformIcon";
 import { useColors } from "@/hooks/useColors";
 import { useAuthTheme } from "@/hooks/useAuthTheme";
+import { sourceDetailWritingDirection } from "@/lib/sources-status";
 import { formatUserErrorMessage } from "@/lib/user-error-message";
 
 export type SourceKey = "instagram" | "facebook" | "whatsapp";
@@ -20,9 +24,9 @@ type SourceDefinition = {
 // Onboarding copy from the approved setup design (shown only in the
 // onboarding variant; the regular sources view keeps its own descriptions).
 const onboardingDescriptions: Record<SourceKey, string> = {
-  facebook: "ربط حساب فيسبوك لإدارة صفحاتك والنشر عليها",
-  instagram: "ربط حساب إنستغرام لمشاركة محتواك تلقائيًا",
-  whatsapp: "ربط حساب واتساب للرد على العملاء وتأكيد الطلبيات",
+  facebook: "إدارة صفحتك والنشر عليها والرد على رسائلها وتعليقاتها",
+  instagram: "مشاركة المحتوى والرد على الرسائل والتعليقات تلقائيًا",
+  whatsapp: "الرد على العملاء واستيراد عروض المنتجات من المجموعات",
 };
 
 const sources: SourceDefinition[] = [
@@ -51,6 +55,10 @@ interface SourcesConnectionsPanelProps {
   sectionTitle?: string;
   refreshLabel: string;
   isRefreshing: boolean;
+  /** Initial load: connections are still unknown, so connect actions wait. */
+  isLoading?: boolean;
+  /** Result of the latest manual refresh, announced politely beside the button. */
+  refreshNotice?: string | null;
   connections?: SocialConnectionsResponse;
   busySources: Record<SourceKey, boolean>;
   disconnectingSource: SourceKey | null;
@@ -74,6 +82,8 @@ export function SourcesConnectionsPanel({
   sectionTitle,
   refreshLabel,
   isRefreshing,
+  isLoading = false,
+  refreshNotice,
   connections,
   busySources,
   disconnectingSource,
@@ -102,7 +112,7 @@ export function SourcesConnectionsPanel({
     : null;
 
   return (
-    <Panel style={[styles.panel, onboarding && { backgroundColor: "transparent", borderWidth: 0, padding: 0, shadowOpacity: 0, elevation: 0 } ]}>
+    <Panel style={[styles.panel, onboarding && styles.onboardingPanel]}>
       {sectionTitle ? (
         <View style={styles.sectionHeader}>
           <View style={styles.sectionTitleGroup}>
@@ -121,36 +131,36 @@ export function SourcesConnectionsPanel({
           style={[
             styles.errorPanel,
             {
-              backgroundColor: colors.secondary,
+              backgroundColor: colors.destructiveSoft,
               borderColor: colors.destructive,
             },
           ]}
         >
-          <View
-            style={[
-              styles.errorIcon,
-              { backgroundColor: colors.card },
-            ]}
-          >
+          <View style={[styles.errorIcon, { backgroundColor: colors.card }]}>
             <Icon name="alert-circle" size={18} color={colors.destructive} />
           </View>
           <View style={styles.errorCopy}>
             <Text style={[styles.errorTitle, { color: colors.foreground }]}>
-              تعذر تحديث حالة المصادر
+              تعذر تحديث حالة الحسابات
             </Text>
-            <Text style={[styles.error, { color: colors.mutedForeground }]}>
+            <Text style={[styles.error, { color: colors.foreground }]}>
               {readableConnectionError}
             </Text>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="إعادة محاولة تحميل حالة المصادر"
+              accessibilityLabel="إعادة محاولة تحميل حالة الحسابات"
+              accessibilityState={{
+                disabled: isRefreshing,
+                busy: isRefreshing,
+              }}
               disabled={isRefreshing}
               onPress={onRefresh}
-              style={[
+              style={({ pressed }) => [
                 styles.errorRetry,
                 {
                   borderColor: colors.destructive,
-                  opacity: isRefreshing ? 0.6 : 1,
+                  backgroundColor: colors.card,
+                  opacity: isRefreshing ? 0.6 : pressed ? 0.8 : 1,
                 },
               ]}
             >
@@ -167,8 +177,9 @@ export function SourcesConnectionsPanel({
 
       {visibleSources.map((source) => {
         const connected = isConnected(source.key);
-        const sourceBusy =
-          busySources[source.key] || disconnectingSource === source.key;
+        const isDisconnecting = disconnectingSource === source.key;
+        const sourceBusy = busySources[source.key] || isDisconnecting;
+        const actionDisabled = sourceBusy || isLoading;
         const reauthorizationRequired =
           source.key === "facebook"
             ? connections?.facebook?.authorizationStatus ===
@@ -176,41 +187,73 @@ export function SourcesConnectionsPanel({
             : source.key === "instagram" &&
               connections?.instagram?.authorizationStatus ===
                 "needs_reauthorization";
-        const connectionNeedsAttention =
-          reauthorizationRequired ||
-          (source.key === "whatsapp" &&
-            Boolean(connections?.whatsapp) &&
-            !connected);
+        const savedWhatsApp =
+          source.key === "whatsapp" && Boolean(connections?.whatsapp);
         const whatsappConnecting =
           source.key === "whatsapp" &&
           connections?.whatsapp?.connectionState === "connecting";
-        const whatsappActionLabel = busySources.whatsapp
-          ? "جارٍ الربط…"
-          : connected
+        const connectionNeedsAttention =
+          reauthorizationRequired ||
+          (savedWhatsApp && !connected && !whatsappConnecting);
+        const manageMode = connected && !reauthorizationRequired;
+        const primaryBusy = sourceBusy && !isDisconnecting;
+        const primaryLabel = manageMode
+          ? source.key === "whatsapp"
             ? "إعدادات المجموعات"
+            : "إدارة الحساب"
+          : isLoading
+            ? "جارٍ التحقق…"
+            : buttonLabel(source.key);
+        const primaryIcon: LucideIconName = manageMode
+          ? source.key === "whatsapp"
+            ? "users"
+            : "settings"
+          : reauthorizationRequired
+            ? "refresh-cw"
             : whatsappConnecting
-              ? "متابعة الربط"
-              : "إعادة الربط";
-        const statusTone = sourceBusy || whatsappConnecting
-          ? "blue"
-          : connected && !reauthorizationRequired
-            ? "green"
-            : connectionNeedsAttention
-              ? "amber"
-              : "muted";
+              ? "clock"
+              : "link-2";
+        const onPrimaryPress = manageMode
+          ? source.key === "whatsapp"
+            ? onOpenWhatsAppSetup
+            : () => onSourceCardPress(source.key)
+          : source.key === "whatsapp"
+            ? onConnectWhatsApp
+            : () => onSourceAction(source.key);
+        const showDisconnect =
+          manageMode || (savedWhatsApp && !whatsappConnecting);
+        const onDisconnectPress =
+          source.key === "whatsapp"
+            ? onDisconnectWhatsApp
+            : () => onSourceAction(source.key);
+        const statusTone =
+          primaryBusy || whatsappConnecting
+            ? "blue"
+            : manageMode
+              ? "green"
+              : connectionNeedsAttention
+                ? "amber"
+                : "muted";
         const statusLabel = sourceStatus(source.key);
         const detail = sourceDetail(source.key);
+        const detailDirection = sourceDetailWritingDirection(detail);
+
+        const primaryForeground = actionDisabled
+          ? colors.disabledForeground
+          : manageMode
+            ? colors.primary
+            : colors.primaryForeground;
 
         return (
           <View
             key={source.key}
             style={[
               styles.sourceCard,
-              compactLayout && !onboarding && styles.sourceCardCompact,
+              compactLayout ? styles.sourceCardStacked : styles.sourceCardWide,
               onboarding && styles.onboardingCard,
               {
                 backgroundColor: onboarding ? theme.card : colors.background,
-                borderColor: connected
+                borderColor: manageMode
                   ? colors.primary
                   : connectionNeedsAttention
                     ? colors.warning
@@ -222,259 +265,254 @@ export function SourcesConnectionsPanel({
               accessibilityRole="button"
               accessibilityLabel={`${source.name}، ${statusLabel}`}
               accessibilityHint={
-                connected ? "يفتح تفاصيل الحساب" : "يبدأ ربط الحساب"
+                manageMode ? "يفتح تفاصيل الحساب" : "يبدأ ربط الحساب"
               }
-              onPress={() => onSourceCardPress(source.key)}
-              disabled={sourceBusy}
-              style={[
+              accessibilityState={{
+                disabled: actionDisabled,
+                busy: sourceBusy,
+              }}
+              onPress={() =>
+                manageMode ? onSourceCardPress(source.key) : onPrimaryPress()
+              }
+              disabled={actionDisabled}
+              style={({ pressed }) => [
                 styles.sourceIdentity,
-                compactLayout && !onboarding && styles.sourceIdentityCompact,
-                onboarding && styles.onboardingIdentity,
-                sourceBusy && styles.disabledSource,
+                compactLayout && styles.sourceIdentityStacked,
+                actionDisabled && styles.disabledSource,
+                !actionDisabled && pressed && styles.pressedIdentity,
               ]}
             >
               <View
-                style={[styles.sourceIcon, { backgroundColor: onboarding ? "transparent" : colors.accent }]}
+                style={[
+                  styles.sourceIcon,
+                  {
+                    backgroundColor: onboarding
+                      ? colors.secondary
+                      : colors.accent,
+                  },
+                ]}
               >
-                <SocialPlatformIcon platform={source.key} size={onboarding ? 38 : 28} />
+                <SocialPlatformIcon platform={source.key} size={30} />
               </View>
-              <View style={[styles.sourceCopy, onboarding && { alignItems: "flex-end" }]}>
-                <View style={[styles.sourceTitleLine, onboarding && { justifyContent: "flex-end" }]}>
+              <View style={styles.sourceCopy}>
+                <View style={styles.sourceTitleLine}>
                   <Text
+                    numberOfLines={1}
                     style={[styles.sourceName, { color: colors.foreground }]}
                   >
                     {source.name}
                   </Text>
-                  <StatusPill label={statusLabel} tone={statusTone} />
+                  <StatusPill
+                    label={statusLabel}
+                    tone={statusTone}
+                    style={styles.statusPill}
+                  />
                 </View>
                 <Text
-                  numberOfLines={2}
+                  numberOfLines={detailDirection === "ltr" ? 1 : 2}
                   style={[
                     styles.sourceDescription,
-                    { color: colors.secondaryForeground },
+                    {
+                      color: reauthorizationRequired
+                        ? colors.warning
+                        : colors.mutedForeground,
+                      writingDirection: detailDirection,
+                      textAlign: "right",
+                    },
                   ]}
                 >
-                  {detail ?? (onboarding ? onboardingDescriptions[source.key] : source.description)}
+                  {detail ??
+                    (onboarding
+                      ? onboardingDescriptions[source.key]
+                      : source.description)}
                 </Text>
               </View>
             </Pressable>
 
-            {source.key === "whatsapp" && connections?.whatsapp ? (
-              <View style={styles.cardActions}>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={whatsappActionLabel}
-                  accessibilityState={{
-                    disabled: sourceBusy,
-                    busy:
-                      busySources.whatsapp && disconnectingSource !== "whatsapp",
-                  }}
-                  disabled={sourceBusy}
-                  onPress={connected ? onOpenWhatsAppSetup : onConnectWhatsApp}
-                  style={({ pressed }) => [
-                    styles.connectButton,
-                    {
-                      borderColor: sourceBusy ? colors.border : colors.primary,
-                      backgroundColor: sourceBusy ? colors.disabled : colors.primary,
-                      opacity: !sourceBusy && pressed ? 0.8 : 1,
-                    },
-                  ]}
-                >
-                  {busySources.whatsapp &&
-                  disconnectingSource !== "whatsapp" ? (
-                    <ActivityIndicator
-                      size="small"
-                      color={sourceBusy ? colors.disabledForeground : colors.primaryForeground}
-                    />
-                  ) : (
-                    <Icon
-                      name={connected ? "settings" : "link-2"}
-                      size={14}
-                      color={sourceBusy ? colors.disabledForeground : colors.primaryForeground}
-                    />
-                  )}
-                  <Text
-                    style={[
-                      styles.connectLabel,
-                      { color: sourceBusy ? colors.disabledForeground : colors.primaryForeground },
-                    ]}
-                  >
-                    {whatsappActionLabel}
-                  </Text>
-                </Pressable>
-                {connected ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="إلغاء ربط واتساب"
-                    accessibilityState={{
-                      disabled: sourceBusy,
-                      busy: disconnectingSource === "whatsapp",
-                    }}
-                    disabled={sourceBusy}
-                    onPress={onDisconnectWhatsApp}
-                    style={({ pressed }) => [
-                      styles.disconnectButton,
-                      {
-                        borderColor: colors.border,
-                        backgroundColor: sourceBusy ? colors.disabled : "transparent",
-                        opacity: !sourceBusy && pressed ? 0.76 : 1,
-                      },
-                    ]}
-                  >
-                    <Icon
-                      name="x-circle"
-                      size={15}
-                      color={sourceBusy ? colors.disabledForeground : colors.destructive}
-                    />
-                    <Text
-                      style={[
-                        styles.disconnectLabel,
-                        { color: sourceBusy ? colors.disabledForeground : colors.destructive },
-                      ]}
-                    >
-                      إلغاء الربط
-                    </Text>
-                  </Pressable>
-                ) : null}
-              </View>
-            ) : connected && !reauthorizationRequired ? (
-              <View style={styles.cardActions}>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={`إدارة حساب ${source.name}`}
-                  accessibilityState={{ disabled: sourceBusy, busy: sourceBusy }}
-                  disabled={sourceBusy}
-                  onPress={() => onSourceCardPress(source.key)}
-                  style={({ pressed }) => [
-                    styles.connectButton,
-                    {
-                      borderColor: sourceBusy ? colors.border : colors.primary,
-                      backgroundColor: sourceBusy ? colors.disabled : colors.primary,
-                      opacity: !sourceBusy && pressed ? 0.8 : 1,
-                    },
-                  ]}
-                >
-                  <Icon
-                    name="settings"
-                    size={14}
-                    color={sourceBusy ? colors.disabledForeground : colors.primaryForeground}
-                  />
-                  <Text
-                    style={[
-                      styles.connectLabel,
-                      { color: sourceBusy ? colors.disabledForeground : colors.primaryForeground },
-                    ]}
-                  >
-                    إدارة الحساب
-                  </Text>
-                </Pressable>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={`إلغاء ربط ${source.name}`}
-                  disabled={sourceBusy}
-                  onPress={() => onSourceAction(source.key)}
-                  style={[
-                    styles.disconnectButton,
-                    {
-                      borderColor: colors.border,
-                      backgroundColor: sourceBusy ? colors.disabled : "transparent",
-                    },
-                  ]}
-                >
-                  {sourceBusy ? (
-                    <ActivityIndicator
-                      size="small"
-                      color={colors.disabledForeground}
-                    />
-                  ) : (
-                    <Icon
-                      name="x-circle"
-                      size={15}
-                      color={colors.destructive}
-                    />
-                  )}
-                  <Text
-                    style={[
-                      styles.disconnectLabel,
-                      { color: sourceBusy ? colors.disabledForeground : colors.destructive },
-                    ]}
-                  >
-                    {disconnectingSource === source.key
-                      ? "جارٍ الفصل…"
-                      : "إلغاء الربط"}
-                  </Text>
-                </Pressable>
-              </View>
-            ) : (
+            <View
+              style={[
+                styles.cardActions,
+                compactLayout
+                  ? styles.cardActionsStacked
+                  : styles.cardActionsWide,
+              ]}
+            >
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={
-                  reauthorizationRequired
-                    ? `إعادة تفويض ${source.name}`
-                    : `ربط ${source.name}`
+                  manageMode
+                    ? source.key === "whatsapp"
+                      ? "إعدادات مجموعات واتساب"
+                      : `إدارة حساب ${source.name}`
+                    : primaryLabel
                 }
-                disabled={sourceBusy}
-                onPress={() => onSourceAction(source.key)}
-                style={[
-                  styles.connectButton,
+                accessibilityState={{
+                  disabled: actionDisabled,
+                  busy: primaryBusy,
+                }}
+                disabled={actionDisabled}
+                onPress={onPrimaryPress}
+                style={({ pressed }) => [
+                  styles.actionButton,
+                  compactLayout && styles.primaryCardActionStacked,
                   {
-                    borderColor: sourceBusy
+                    borderColor: actionDisabled
                       ? colors.border
-                      : onboarding
-                        ? colors.accent
+                      : manageMode
+                        ? colors.controlBorder
                         : colors.primary,
-                    backgroundColor: sourceBusy
+                    backgroundColor: actionDisabled
                       ? colors.disabled
-                      : onboarding
-                        ? colors.accent
+                      : manageMode
+                        ? colors.secondary
                         : colors.primary,
+                    opacity: !actionDisabled && pressed ? 0.82 : 1,
                   },
                 ]}
               >
-                {sourceBusy ? (
-                  <ActivityIndicator
-                    size="small"
-                    color={colors.disabledForeground}
-                  />
+                {primaryBusy ? (
+                  <ActivityIndicator size="small" color={primaryForeground} />
                 ) : (
                   <Icon
-                    name="link"
-                    size={14}
-                    color={onboarding ? colors.accentForeground : colors.primaryForeground}
+                    name={primaryIcon}
+                    size={15}
+                    color={primaryForeground}
                   />
                 )}
                 <Text
-                  style={[
-                    styles.connectLabel,
+                  numberOfLines={1}
+                  style={[styles.actionLabel, { color: primaryForeground }]}
+                >
+                  {primaryLabel}
+                </Text>
+              </Pressable>
+
+              {showDisconnect ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`إلغاء ربط ${source.name}`}
+                  accessibilityState={{
+                    disabled: actionDisabled,
+                    busy: isDisconnecting,
+                  }}
+                  disabled={actionDisabled}
+                  onPress={onDisconnectPress}
+                  style={({ pressed }) => [
+                    styles.actionButton,
+                    styles.disconnectCardAction,
+                    compactLayout && styles.disconnectCardActionStacked,
                     {
-                      color: sourceBusy
-                        ? colors.disabledForeground
-                        : onboarding
-                          ? colors.accentForeground
-                          : colors.primaryForeground,
+                      borderColor: actionDisabled
+                        ? colors.border
+                        : colors.controlBorder,
+                      backgroundColor: actionDisabled
+                        ? colors.disabled
+                        : "transparent",
+                      opacity: !actionDisabled && pressed ? 0.76 : 1,
                     },
                   ]}
                 >
-                  {buttonLabel(source.key)}
-                </Text>
-              </Pressable>
-            )}
+                  {isDisconnecting ? (
+                    <ActivityIndicator
+                      size="small"
+                      color={colors.destructive}
+                    />
+                  ) : (
+                    <Icon
+                      name="x-circle"
+                      size={15}
+                      color={
+                        actionDisabled
+                          ? colors.disabledForeground
+                          : colors.destructive
+                      }
+                    />
+                  )}
+                  <Text
+                    numberOfLines={1}
+                    style={[
+                      styles.actionLabel,
+                      {
+                        color: actionDisabled
+                          ? colors.disabledForeground
+                          : colors.destructive,
+                      },
+                    ]}
+                  >
+                    {isDisconnecting ? "جارٍ الفصل…" : "إلغاء الربط"}
+                  </Text>
+                </Pressable>
+              ) : null}
+            </View>
           </View>
         );
-        })}
-      <ActionButton
-        label={isRefreshing ? "جارٍ التحديث…" : refreshLabel}
-        icon={isRefreshing ? "clock" : "refresh-cw"}
-        secondary
-        disabled={isRefreshing}
-        onPress={onRefresh}
-      />
+      })}
+
+      <View style={styles.refreshRow}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={refreshLabel}
+          accessibilityState={{ disabled: isRefreshing, busy: isRefreshing }}
+          disabled={isRefreshing}
+          onPress={onRefresh}
+          style={({ pressed }) => [
+            styles.refreshButton,
+            {
+              borderColor: colors.border,
+              backgroundColor: isRefreshing
+                ? colors.disabled
+                : onboarding
+                  ? theme.card
+                  : colors.card,
+              opacity: !isRefreshing && pressed ? 0.8 : 1,
+            },
+          ]}
+        >
+          {isRefreshing ? (
+            <ActivityIndicator size="small" color={colors.primary} />
+          ) : (
+            <Icon name="refresh-cw" size={15} color={colors.primary} />
+          )}
+          <Text
+            style={[
+              styles.refreshLabel,
+              {
+                color: isRefreshing
+                  ? colors.disabledForeground
+                  : colors.primary,
+              },
+            ]}
+          >
+            {isRefreshing ? "جارٍ التحديث…" : refreshLabel}
+          </Text>
+        </Pressable>
+        {refreshNotice && !isRefreshing && !readableConnectionError ? (
+          <View accessibilityLiveRegion="polite" style={styles.refreshNotice}>
+            <Icon name="check-circle" size={15} color={colors.primary} />
+            <Text
+              style={[
+                styles.refreshNoticeText,
+                { color: colors.mutedForeground },
+              ]}
+            >
+              {refreshNotice}
+            </Text>
+          </View>
+        ) : null}
+      </View>
     </Panel>
   );
 }
 
 const styles = StyleSheet.create({
-  panel: { gap: 14 },
+  panel: { gap: 12 },
+  onboardingPanel: {
+    backgroundColor: "transparent",
+    borderWidth: 0,
+    padding: 0,
+    shadowOpacity: 0,
+    elevation: 0,
+  },
   sectionHeader: {
     flexDirection: "row",
     alignItems: "center",
@@ -513,75 +551,116 @@ const styles = StyleSheet.create({
   errorTitle: { fontSize: 14, fontWeight: "800", textAlign: "right" },
   sourceCard: {
     borderWidth: 1,
-    borderRadius: 17,
-    padding: 12,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 9,
-  },
-  onboardingCard: { flexDirection: "row", borderRadius: 22, minHeight: 104 },
-  onboardingIdentity: { flexDirection: "row" },
-  sourceCardCompact: {
-    flexDirection: "column",
-    alignItems: "stretch",
+    borderRadius: 18,
+    padding: 14,
     gap: 12,
   },
-  sourceIdentity: {
-    flex: 1,
+  sourceCardStacked: {
+    flexDirection: "column",
+    alignItems: "stretch",
+  },
+  sourceCardWide: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 9,
   },
-  sourceIdentityCompact: { width: "100%" },
-  disabledSource: { opacity: 0.6 },
+  onboardingCard: { borderRadius: 20 },
+  sourceIdentity: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: 48,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+  },
+  sourceIdentityStacked: { width: "100%" },
+  disabledSource: { opacity: 0.65 },
+  pressedIdentity: { opacity: 0.82 },
   sourceIcon: {
     width: 46,
     height: 46,
-    borderRadius: 15,
+    borderRadius: 14,
     alignItems: "center",
     justifyContent: "center",
+    flexShrink: 0,
   },
-  sourceCopy: { flex: 1, alignItems: "flex-start", gap: 3 },
+  sourceCopy: { flex: 1, minWidth: 0, gap: 4 },
   sourceTitleLine: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
+    gap: 8,
+    flexWrap: "nowrap",
+  },
+  sourceName: {
+    fontSize: 15.5,
+    fontWeight: "800",
+    textAlign: "right",
+    flexShrink: 1,
+  },
+  statusPill: { flexShrink: 0 },
+  sourceDescription: {
+    fontSize: 13,
+    lineHeight: 19,
+    textAlign: "right",
+  },
+  cardActions: { gap: 8 },
+  cardActionsStacked: {
+    width: "100%",
+    flexDirection: "row",
     flexWrap: "wrap",
   },
-  sourceName: { fontSize: 15, fontWeight: "800" },
-  sourceDescription: { fontSize: 13.5, lineHeight: 20, textAlign: "right" },
-  cardActions: {
-    gap: 7,
-    alignItems: "stretch",
-    minWidth: 132,
+  cardActionsWide: {
+    flexDirection: "row",
+    alignItems: "center",
     flexShrink: 0,
   },
-  connectButton: {
+  actionButton: {
     borderWidth: 1,
-    borderRadius: 14,
+    borderRadius: 13,
     minHeight: 44,
-    paddingHorizontal: 14,
+    paddingHorizontal: 12,
     paddingVertical: 8,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 6,
   },
-  connectLabel: { fontSize: 13.5, fontWeight: "800" },
-  disconnectButton: {
-    borderWidth: 1,
-    borderRadius: 14,
+  primaryCardActionStacked: { flexGrow: 1.25, flexBasis: 148 },
+  disconnectCardAction: { backgroundColor: "transparent" },
+  disconnectCardActionStacked: { flexGrow: 1, flexBasis: 108 },
+  actionLabel: { fontSize: 13, fontWeight: "800", flexShrink: 1 },
+  refreshRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    flexWrap: "wrap",
+    gap: 10,
+    marginTop: 2,
+  },
+  refreshButton: {
     minHeight: 44,
+    borderWidth: 1,
+    borderRadius: 13,
     paddingHorizontal: 14,
-    paddingVertical: 7,
+    paddingVertical: 8,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "transparent",
-    gap: 5,
+    gap: 7,
   },
-  disconnectLabel: { fontSize: 13.5, fontWeight: "700" },
-  error: { fontSize: 13.5, lineHeight: 20, textAlign: "right" },
+  refreshLabel: { fontSize: 13, fontWeight: "800" },
+  refreshNotice: {
+    flex: 1,
+    minWidth: 180,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  refreshNoticeText: {
+    flexShrink: 1,
+    fontSize: 12.5,
+    lineHeight: 18,
+    textAlign: "right",
+  },
+  error: { fontSize: 13, lineHeight: 20, textAlign: "right" },
   errorRetry: {
     marginTop: 6,
     alignSelf: "flex-start",

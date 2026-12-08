@@ -514,7 +514,8 @@ export function WhatsAppPairingModal({
 const styles = StyleSheet.create({
   modalOverlay: {
     flex: 1,
-    direction: "rtl",
+    // Web inherits `dir="rtl"` from the root document; RNW rejects this key.
+    ...(Platform.OS === "web" ? {} : { direction: "rtl" as const }),
     justifyContent: "center",
     alignItems: "center",
     padding: 24,

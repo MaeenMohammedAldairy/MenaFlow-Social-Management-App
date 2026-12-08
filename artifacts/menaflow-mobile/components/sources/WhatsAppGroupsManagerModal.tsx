@@ -953,7 +953,8 @@ export function WhatsAppGroupsManagerModal({
 const styles = StyleSheet.create({
   page: {
     flex: 1,
-    direction: "rtl",
+    // Web inherits `dir="rtl"` from the root document; RNW rejects this key.
+    ...(Platform.OS === "web" ? {} : { direction: "rtl" as const }),
   },
   header: {
     flexDirection: "row",

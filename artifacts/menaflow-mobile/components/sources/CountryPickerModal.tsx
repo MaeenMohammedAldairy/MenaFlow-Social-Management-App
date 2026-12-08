@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from "react";
 import {
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -190,7 +191,8 @@ export function CountryPickerModal({
 const styles = StyleSheet.create({
   modalOverlay: {
     flex: 1,
-    direction: "rtl",
+    // Web inherits `dir="rtl"` from the root document; RNW rejects this key.
+    ...(Platform.OS === "web" ? {} : { direction: "rtl" as const }),
     justifyContent: "center",
     alignItems: "center",
     padding: 24,

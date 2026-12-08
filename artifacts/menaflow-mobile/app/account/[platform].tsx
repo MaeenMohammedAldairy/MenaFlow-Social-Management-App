@@ -352,7 +352,17 @@ function AccountDetailsContent({ userId }: { userId: string | null }) {
                     </Text>
                   </View>
                 ) : null}
-                <Text style={[styles.accountName, { color: colors.foreground }]}>
+                <Text
+                  style={[
+                    styles.accountName,
+                    {
+                      color: colors.foreground,
+                      writingDirection: /^[+@\d]/.test(details.accountName.trim())
+                        ? "ltr"
+                        : "rtl",
+                    },
+                  ]}
+                >
                   {details.accountName}
                 </Text>
                 {details.category || details.description ? (
