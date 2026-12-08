@@ -6,6 +6,7 @@ import {
   isShortTextInquiry,
   translateLinkedPostStatusAr,
   whatsAppGroupConversionBlocker,
+  groupSavedWhatsAppAssociations,
   groupWhatsAppMessages,
   mergeLoadedWhatsAppMessages,
   resolveWhatsAppMediaOwnerMessageId,
@@ -1042,5 +1043,129 @@ test("groupWhatsAppMessages exposes detachedFromBundleId only on detached cards 
     resolveWhatsAppMediaOwnerMessageId(detachedCard.media[0]),
     "photo-detached",
   );
+});
+
+test("groupSavedWhatsAppAssociations collapses legacy pairwise album edges, strips uuid flip, and attaches thumbnails", () => {
+  const albumId = "album:b4fe7c598a0e9b5cab72f3d1543af05898a0d078942da6601b047be6dd909996";
+  const ts = "2026-12-07T23:25:18.000Z";
+  const text = "*قاعدة عالمية متحركة وقابلة للتعديل للغسالات والثلاجات.*";
+  const textMsg = message({
+    id: "88e3138d-text",
+    textBody: text,
+    contentBundleId: "bundle-1",
+    messageTimestamp: ts,
+    acceptedContentAssociations: [
+      { firstMessageId: "0538-p1", secondMessageId: "88e3138d-text", firstText: null, secondText: text, firstHasMedia: true, secondHasMedia: false, firstTimestamp: ts, secondTimestamp: ts },
+      { firstMessageId: "809b-p2", secondMessageId: "88e3138d-text", firstText: null, secondText: text, firstHasMedia: true, secondHasMedia: false, firstTimestamp: ts, secondTimestamp: ts },
+      { firstMessageId: "88e3138d-text", secondMessageId: "9701-p3", firstText: text, secondText: null, firstHasMedia: false, secondHasMedia: true, firstTimestamp: ts, secondTimestamp: ts },
+      { firstMessageId: "88e3138d-text", secondMessageId: "d9ab-container", firstText: text, secondText: null, firstHasMedia: false, secondHasMedia: false, firstTimestamp: ts, secondTimestamp: ts },
+      { firstMessageId: "88e3138d-text", secondMessageId: "ea2d-p4", firstText: text, secondText: null, firstHasMedia: false, secondHasMedia: true, firstTimestamp: ts, secondTimestamp: ts },
+    ],
+  });
+  const container = message({
+    id: "d9ab-container",
+    messageType: "albumMessage",
+    mediaAvailable: false,
+    mediaGroupId: albumId,
+    mediaGroupSource: "protocol_association",
+    mediaGroupExpectedCount: 4,
+    contentBundleId: "bundle-1",
+    messageTimestamp: ts,
+  });
+  const photos = ["0538-p1", "809b-p2", "9701-p3", "ea2d-p4"].map((id, idx) =>
+    message({
+      id,
+      messageType: "imageMessage",
+      mediaAvailable: true,
+      mediaGroupId: albumId,
+      mediaGroupSource: "protocol_association",
+      contentBundleId: "bundle-1",
+      messageTimestamp: ts,
+      media: [{
+        id: `media-${idx}`,
+        mediaType: "image",
+        downloadStatus: "stored",
+        thumbnailUrl: `https://example.test/thumb-${idx}.webp`,
+        url: `https://example.test/full-${idx}.jpg`,
+      }],
+    }),
+  );
+
+  const [bundleCard] = groupWhatsAppMessages([textMsg, container, ...photos]);
+  const saved = groupSavedWhatsAppAssociations(bundleCard);
+  assert.equal(saved.length, 1, "all 5 legacy edges to the same album collapse into 1 displayed row");
+  assert.equal(saved[0].pairs.length, 5, "all 5 raw pairs stay attached for single-tap undo");
+  assert.equal(saved[0].primary.text, text, "text is always displayed first");
+  assert.equal(saved[0].secondary.albumId, albumId);
+  assert.equal(saved[0].secondary.albumPhotoCount, 4);
+  assert.equal(saved[0].secondary.mediaItems.length, 4);
+  assert.equal(saved[0].secondary.isEmptyAlbumContainer, false);
+});
+
+test("groupSavedWhatsAppAssociations numbers multiple loose photos and normalizes legacy album:album: keys", () => {
+  const ts1 = "2026-12-07T23:25:18.000Z";
+  const ts2 = "2026-12-07T23:25:19.000Z";
+  const [looseCard] = groupWhatsAppMessages([
+    message({
+      id: "z-text",
+      textBody: "منتج بصور فردية",
+      contentBundleId: "bundle-loose",
+      messageTimestamp: ts1,
+      acceptedContentAssociations: [
+        { firstMessageId: "a-photo", secondMessageId: "z-text", firstText: null, secondText: "منتج بصور فردية", firstHasMedia: true, secondHasMedia: false, firstTimestamp: ts1, secondTimestamp: ts1 },
+        { firstMessageId: "b-photo", secondMessageId: "z-text", firstText: null, secondText: "منتج بصور فردية", firstHasMedia: true, secondHasMedia: false, firstTimestamp: ts2, secondTimestamp: ts1 },
+      ],
+    }),
+    message({
+      id: "a-photo",
+      mediaAvailable: true,
+      contentBundleId: "bundle-loose",
+      messageTimestamp: ts1,
+      media: [{ id: "ma", mediaType: "image", downloadStatus: "stored", url: "https://example.test/a.jpg" }],
+    }),
+    message({
+      id: "b-photo",
+      mediaAvailable: true,
+      contentBundleId: "bundle-loose",
+      messageTimestamp: ts2,
+      media: [{ id: "mb", mediaType: "image", downloadStatus: "stored", url: "https://example.test/b.jpg" }],
+    }),
+  ]);
+  const saved = groupSavedWhatsAppAssociations(looseCard);
+  assert.equal(saved.length, 2);
+  assert.equal(saved[0].primary.messageId, "z-text");
+  assert.equal(saved[1].primary.messageId, "z-text");
+  assert.deepEqual(saved.map((item) => item.secondary.photoOrdinal), [1, 2]);
+  assert.equal(saved[0].secondary.mediaItems[0]?.id, "ma");
+  assert.equal(saved[1].secondary.mediaItems[0]?.id, "mb");
+
+  // Legacy double-prefixed album:album:<hex> resolves album media preview cleanly.
+  const albumId = "album:deadbeef";
+  const cards = groupWhatsAppMessages([
+    message({
+      id: "offer",
+      textBody: "عرض ألبوم",
+      associationSuggestions: [{
+        sourceMessageId: "offer",
+        candidateMessageId: "alb-photo",
+        candidateGroupKey: `album:${albumId}`,
+        candidateMediaGroupId: albumId,
+        sourceText: "عرض ألبوم",
+        candidateText: null,
+        candidateMediaCount: 1,
+        reason: "WHATSAPP_MEDIA_FOLLOWS_PRODUCT_ANCHOR",
+      }],
+    }),
+    message({
+      id: "alb-photo",
+      mediaAvailable: true,
+      mediaGroupId: albumId,
+      mediaGroupSource: "protocol_association",
+      media: [{ id: "m-alb", mediaType: "image", downloadStatus: "stored", url: "https://example.test/alb.jpg" }],
+    }),
+  ]);
+  const offerCard = cards.find((card) => card.messages.some((m) => m.id === "offer"));
+  assert.equal(offerCard?.associationSuggestions[0]?.candidateMedia.length, 1);
+  assert.equal(offerCard?.associationSuggestions[0]?.candidateMedia[0]?.item.id, "m-alb");
 });
 

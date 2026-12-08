@@ -26,11 +26,13 @@ import {
 import type { WhatsAppLinkReviewItem } from "@workspace/api-client-react";
 import {
   canConvertWhatsAppMessageGroup,
+  groupSavedWhatsAppAssociations,
   isShortTextInquiry,
   resolveWhatsAppMediaOwnerMessageId,
   translateLinkedPostStatusAr,
   whatsAppGroupConversionBlocker,
   type DisplayedWhatsAppMessageGroup,
+  type SavedAssociationEndpoint,
 } from "@/lib/source-message-groups";
 import {
   absoluteLinkReviewMediaUrl,
@@ -78,21 +80,48 @@ type Props = {
   ) => void;
   bundleMemberPendingKey?: string | null;
   onUndoAssociation: (firstMessageId: string, secondMessageId: string) => void;
+  onUndoAssociationPairs?: (
+    pairs: ReadonlyArray<{ firstMessageId: string; secondMessageId: string }>,
+    actionKey: string,
+  ) => void;
 };
 
-function describeAssociationEndpoint(
-  text: string | null,
-  hasMedia: boolean,
-  timestamp: string | null,
+function formatAlbumMediaLabelAr(photoCount: number): string {
+  if (photoCount <= 0) return "ألبوم مرفق";
+  if (photoCount === 1) return "ألبوم (صورة واحدة)";
+  if (photoCount === 2) return "ألبوم (صورتان)";
+  if (photoCount >= 3 && photoCount <= 10) {
+    return `ألبوم (${formatArabicNumber(photoCount)} صور)`;
+  }
+  return `ألبوم (${formatArabicNumber(photoCount)} صورة)`;
+}
+
+function describeSavedAssociationEndpoint(
+  endpoint: SavedAssociationEndpoint,
 ): string {
-  const trimmed = text?.trim() ?? "";
-  const content = trimmed
-    ? `«${trimmed.slice(0, 100)}${trimmed.length > 100 ? "…" : ""}»`
-    : hasMedia
-      ? "صورة أو وسيط مرفق"
-      : "رسالة بلا نص";
+  const trimmed = endpoint.text?.trim() ?? "";
+  let content: string;
+  if (trimmed) {
+    const snippet = `«${trimmed.slice(0, 100)}${trimmed.length > 100 ? "…" : ""}»`;
+    content = endpoint.albumId && endpoint.albumPhotoCount > 0
+      ? `${snippet} · ${formatAlbumMediaLabelAr(endpoint.albumPhotoCount)}`
+      : snippet;
+  } else if (endpoint.albumId) {
+    content = endpoint.isEmptyAlbumContainer && endpoint.albumPhotoCount === 0
+      ? "حاوية ألبوم"
+      : formatAlbumMediaLabelAr(endpoint.albumPhotoCount);
+  } else if (endpoint.hasMedia) {
+    content = endpoint.photoOrdinal !== null
+      ? `صورة ${formatArabicNumber(endpoint.photoOrdinal)}`
+      : "صورة أو وسيط مرفق";
+  } else if (endpoint.isEmptyAlbumContainer) {
+    content = "حاوية ألبوم";
+  } else {
+    content = "رسالة بلا نص";
+  }
   const time =
-    formatArabicRelativeTime(timestamp) ?? formatArabicDateTime(timestamp);
+    formatArabicRelativeTime(endpoint.timestamp) ??
+    formatArabicDateTime(endpoint.timestamp);
   return time ? `${content} · ${time}` : content;
 }
 
@@ -112,6 +141,7 @@ export function WhatsAppMessageGroupCard({
   onToggleBundleMember,
   bundleMemberPendingKey,
   onUndoAssociation,
+  onUndoAssociationPairs,
 }: Props) {
   const colors = useColors();
   const [textExpanded, setTextExpanded] = useState(false);
@@ -121,8 +151,12 @@ export function WhatsAppMessageGroupCard({
   const [uncheckedPhotosByPair, setUncheckedPhotosByPair] = useState<
     Record<string, Record<string, true>>
   >({});
+  const savedAssociations = useMemo(
+    () => groupSavedWhatsAppAssociations(group),
+    [group],
+  );
   const showSavedAssociationItems =
-    group.acceptedContentAssociations.length <= 1 || savedAssociationsExpanded;
+    savedAssociations.length <= 1 || savedAssociationsExpanded;
   const pendingSuggestionCount = group.associationSuggestions.length;
   const [inquiryExpanded, setInquiryExpanded] = useState(false);
   const [brokenImageIds, setBrokenImageIds] = useState<Record<string, boolean>>(
@@ -1345,7 +1379,7 @@ export function WhatsAppMessageGroupCard({
       ) : null}
 
       {!selectionMode &&
-      (group.acceptedContentAssociations.length > 0 || canEditBundlePhotos) ? (
+      (savedAssociations.length > 0 || canEditBundlePhotos) ? (
         <View
           style={[
             styles.savedAssociationsCard,
@@ -1360,7 +1394,7 @@ export function WhatsAppMessageGroupCard({
           >
             <Pressable
               accessibilityRole="button"
-              disabled={group.acceptedContentAssociations.length <= 1}
+              disabled={savedAssociations.length <= 1}
               onPress={() =>
                 setSavedAssociationsExpanded((current) => !current)
               }
@@ -1368,8 +1402,10 @@ export function WhatsAppMessageGroupCard({
             >
               <Icon name="link-2" size={15} color={colors.primary} />
               <Text style={[styles.associationTitle, { color: colors.foreground }]}>
-                {group.acceptedContentAssociations.length > 0
-                  ? `روابط محفوظة (${formatArabicNumber(group.acceptedContentAssociations.length)})`
+                {savedAssociations.length > 0
+                  ? savedAssociations.length === 1
+                    ? `رابط محفوظ (${formatArabicNumber(1)})`
+                    : `روابط محفوظة (${formatArabicNumber(savedAssociations.length)})`
                   : "صور الحزمة المرتبطة"}
               </Text>
             </Pressable>
@@ -1404,7 +1440,7 @@ export function WhatsAppMessageGroupCard({
                   </Text>
                 </Pressable>
               ) : null}
-              {group.acceptedContentAssociations.length > 1 ? (
+              {savedAssociations.length > 1 ? (
                 <Pressable
                   accessibilityRole="button"
                   onPress={() =>
@@ -1492,30 +1528,94 @@ export function WhatsAppMessageGroupCard({
               </View>
             </View>
           ) : null}
-          {showSavedAssociationItems ? group.acceptedContentAssociations.map((association) => {
-            const actionKey = `undo:${association.firstMessageId}:${association.secondMessageId}`;
-            const pending = associationDecisionPending === actionKey;
-            const firstPreview = describeAssociationEndpoint(
-              association.firstText,
-              association.firstHasMedia,
-              association.firstTimestamp,
+          {showSavedAssociationItems ? savedAssociations.map((association) => {
+            const firstPair = association.pairs[0];
+            const actionKey =
+              association.pairs.length === 1 && firstPair
+                ? `undo:${firstPair.firstMessageId}:${firstPair.secondMessageId}`
+                : `undo:group:${association.key}`;
+            const pending =
+              associationDecisionPending === actionKey ||
+              association.pairs.some(
+                (pair) =>
+                  associationDecisionPending ===
+                  `undo:${pair.firstMessageId}:${pair.secondMessageId}`,
+              );
+            const primaryPreview = describeSavedAssociationEndpoint(
+              association.primary,
             );
-            const secondPreview = describeAssociationEndpoint(
-              association.secondText,
-              association.secondHasMedia,
-              association.secondTimestamp,
+            const secondaryPreview = describeSavedAssociationEndpoint(
+              association.secondary,
             );
+            const renderThumbStrip = (endpoint: SavedAssociationEndpoint) => {
+              if (endpoint.mediaItems.length === 0) return null;
+              const visibleThumbs = endpoint.mediaItems.slice(0, 4);
+              const extraCount = endpoint.mediaItems.length - visibleThumbs.length;
+              return (
+                <View style={styles.inlinePhotoStrip}>
+                  {visibleThumbs.map((item) => {
+                    const thumbUri = mediaUrlForApp(
+                      item.thumbnailUrl || item.url || "",
+                    );
+                    const fullUri = mediaUrlForApp(
+                      item.url || item.thumbnailUrl || "",
+                    );
+                    return (
+                      <Pressable
+                        key={item.id}
+                        accessibilityRole="button"
+                        accessibilityLabel="معاينة الصورة المرتبطة"
+                        onPress={() => (fullUri ? onPreview(fullUri) : undefined)}
+                        style={[
+                          styles.savedAssociationThumbWrap,
+                          { borderColor: colors.border },
+                        ]}
+                      >
+                        <Image
+                          source={{ uri: thumbUri }}
+                          style={styles.inlineThumbImg}
+                          contentFit="cover"
+                          cachePolicy="memory-disk"
+                        />
+                      </Pressable>
+                    );
+                  })}
+                  {extraCount > 0 ? (
+                    <View
+                      style={[
+                        styles.savedAssociationThumbMore,
+                        {
+                          backgroundColor: colors.card,
+                          borderColor: colors.border,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.inlineThumbMoreText,
+                          { color: colors.foreground },
+                        ]}
+                      >
+                        +{formatArabicNumber(extraCount)}
+                      </Text>
+                    </View>
+                  ) : null}
+                </View>
+              );
+            };
             return (
               <View
-                key={`${association.firstMessageId}:${association.secondMessageId}`}
+                key={association.key}
                 style={[styles.savedAssociationItem, { borderTopColor: colors.border }]}
               >
                 <Text style={[styles.savedAssociationPreview, { color: colors.foreground }]}>
-                  ١ · {firstPreview}
+                  ١ · {primaryPreview}
                 </Text>
+                {renderThumbStrip(association.primary)}
                 <Text style={[styles.savedAssociationPreview, { color: colors.foreground }]}>
-                  ٢ · {secondPreview}
+                  ٢ · {secondaryPreview}
                 </Text>
+                {renderThumbStrip(association.secondary)}
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel="إلغاء ربط الرسالتين المحفوظ"
@@ -1529,11 +1629,22 @@ export function WhatsAppMessageGroupCard({
                         {
                           text: "إلغاء الربط",
                           style: "destructive",
-                          onPress: () =>
-                            onUndoAssociation(
-                              association.firstMessageId,
-                              association.secondMessageId,
-                            ),
+                          onPress: () => {
+                            if (
+                              association.pairs.length > 1 &&
+                              onUndoAssociationPairs
+                            ) {
+                              onUndoAssociationPairs(
+                                association.pairs,
+                                actionKey,
+                              );
+                            } else if (firstPair) {
+                              onUndoAssociation(
+                                firstPair.firstMessageId,
+                                firstPair.secondMessageId,
+                              );
+                            }
+                          },
                         },
                       ],
                     )
@@ -2013,6 +2124,21 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 18,
     textAlign: "right",
+  },
+  savedAssociationThumbWrap: {
+    width: 44,
+    height: 44,
+    borderRadius: 8,
+    borderWidth: 1,
+    overflow: "hidden",
+  },
+  savedAssociationThumbMore: {
+    width: 44,
+    height: 44,
+    borderRadius: 8,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
   },
   undoAssociationButton: {
     alignSelf: "flex-start",

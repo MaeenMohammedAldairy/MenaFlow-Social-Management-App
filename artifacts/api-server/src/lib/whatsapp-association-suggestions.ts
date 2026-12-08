@@ -1,6 +1,7 @@
 import {
   canShareWhatsAppMediaGroup,
   isConfirmedWhatsAppMediaGroupSource,
+  whatsAppAlbumGroupKey,
 } from "./whatsapp-album-relations.ts";
 import { normalizeArabicDigits } from "./arabic-digits.ts";
 import { stripArabicDiacritics } from "./arabic-text.ts";
@@ -797,9 +798,12 @@ function messageCreatedAtTime(message: WhatsAppSuggestionMessage): number {
   return Number.isFinite(value) ? value : Number.POSITIVE_INFINITY;
 }
 
+export const MAX_TEXTLESS_AMBIGUOUS_MEDIA_PER_RUN = 6;
+export const MAX_TEXT_ANCHORED_AMBIGUOUS_MEDIA_PER_RUN = 10;
+
 export function whatsAppSuggestionGroupKey(message: WhatsAppSuggestionMessage): string {
-  return isConfirmedCandidateAlbum(message)
-    ? `album:${message.mediaGroupId}`
+  return isConfirmedCandidateAlbum(message) && message.mediaGroupId
+    ? whatsAppAlbumGroupKey(message.mediaGroupId)
     : `message:${message.id}`;
 }
 
@@ -845,10 +849,13 @@ type ProductBundleRun = {
   anchorIdentityTokens: Set<string>;
   /** The anchor's model/SKU signatures. */
   anchorIdentifiers: ProductIdentifiers;
+  firstTime: number;
   lastTime: number;
   lastSenderId: string | null;
   unlabelledMediaCount: number;
+  ambiguousMediaSuggestions: number;
   hasMedia: boolean;
+  hasSelfContainedMedia: boolean;
   greetingAnchor: boolean;
   mediaGroupIds: Set<string>;
 };
@@ -1131,8 +1138,14 @@ export function findWhatsAppProductBundleSuggestions(
     run.lastTime = Math.max(run.lastTime, messageTime(message));
     run.lastSenderId = message.senderId;
     run.hasMedia = run.hasMedia || hasMessageMedia(message);
+    if (isSelfContainedProductMedia(message)) {
+      run.hasSelfContainedMedia = true;
+    }
     if (hasMessageMedia(message) && !messageText(message)) {
       run.unlabelledMediaCount += 1;
+    }
+    if (reason === WHATSAPP_BUNDLE_REASON.ambiguousMedia) {
+      run.ambiguousMediaSuggestions += 1;
     }
     if (isConfirmedCandidateAlbum(message) && message.mediaGroupId) {
       run.mediaGroupIds.add(message.mediaGroupId);
@@ -1210,8 +1223,12 @@ export function findWhatsAppProductBundleSuggestions(
           }
           // Two independent captioned product photos (each already carrying its
           // own photo + full product description/price) are separate catalog
-          // listings and must not cross-link on shared spec/category words.
-          if (messageIsSelfContainedMedia && isSelfContainedProductMedia(anchor)) {
+          // listings and must not cross-link on shared spec/category words —
+          // including when the run started on an earlier captionless photo.
+          if (
+            messageIsSelfContainedMedia &&
+            (run.hasSelfContainedMedia || isSelfContainedProductMedia(anchor))
+          ) {
             return false;
           }
           // Two complete standalone price-bearing text ads (even for the same
@@ -1239,8 +1256,14 @@ export function findWhatsAppProductBundleSuggestions(
             return false;
           }
           return [...tokens].some((token) => run.anchorTokens.has(token)) ||
-            // Out-of-order arrival: the photo/price came first, the name later.
-            (run.anchorTokens.size === 0 && run.hasMedia && !run.greetingAnchor);
+            // Out-of-order arrival: the photo/price came first, the text name
+            // later. A self-contained captioned product photo already carries
+            // its own image + full offer so it starts its own run instead of
+            // swallowing a preceding unlabelled photo burst.
+            (!messageIsSelfContainedMedia &&
+              run.anchorTokens.size === 0 &&
+              run.hasMedia &&
+              !run.greetingAnchor);
         })
       : [];
     // A name with no overlap starts a new bundle even when it follows another
@@ -1299,10 +1322,13 @@ export function findWhatsAppProductBundleSuggestions(
         anchorTokens: tokens,
         anchorIdentityTokens: identityTokens,
         anchorIdentifiers: identifiers,
+        firstTime: time,
         lastTime: time,
         lastSenderId: message.senderId,
         unlabelledMediaCount: hasMedia && !text?.trim() ? 1 : 0,
+        ambiguousMediaSuggestions: 0,
         hasMedia,
+        hasSelfContainedMedia: messageIsSelfContainedMedia,
         greetingAnchor: isGreetingLike(text),
         mediaGroupIds: new Set(),
       };
@@ -1339,7 +1365,7 @@ export function findWhatsAppProductBundleSuggestions(
     // onto an already-complete captioned photo.
     if (!continuation && hasMedia && active) {
       const activeAnchor = byId.get(active.anchorId);
-      if (activeAnchor && isSelfContainedProductMedia(activeAnchor)) {
+      if (active.hasSelfContainedMedia || (activeAnchor && isSelfContainedProductMedia(activeAnchor))) {
         for (let index = runs.length - 1; index >= 0; index--) {
           const candidateRun = runs[index];
           const candidateAnchor = byId.get(candidateRun.anchorId);
@@ -1381,8 +1407,34 @@ export function findWhatsAppProductBundleSuggestions(
           : active.unlabelledMediaCount === 0
             ? WHATSAPP_BUNDLE_REASON.mediaAfterProduct
             : WHATSAPP_BUNDLE_REASON.ambiguousMedia;
-      attach(active, message, reason);
-      continue;
+      if (reason === WHATSAPP_BUNDLE_REASON.ambiguousMedia) {
+        const cap = active.anchorTokens.size === 0
+          ? MAX_TEXTLESS_AMBIGUOUS_MEDIA_PER_RUN
+          : MAX_TEXT_ANCHORED_AMBIGUOUS_MEDIA_PER_RUN;
+        const withinRunSpan = Math.abs(time - active.firstTime) <= maxWindowMs;
+        if (active.ambiguousMediaSuggestions >= cap || !withinRunSpan) {
+          // Absorb overflow unlabelled loose photos into the run without
+          // emitting unbounded low-confidence sequence suggestions (and
+          // without spawning fresh textless anchor runs mid-burst).
+          if (withinRunSpan) {
+            active.memberIds.add(message.id);
+            runByMessage.set(message.id, active);
+            active.lastTime = Math.max(active.lastTime, time);
+            active.unlabelledMediaCount += 1;
+            if (isConfirmedCandidateAlbum(message) && message.mediaGroupId) {
+              active.mediaGroupIds.add(message.mediaGroupId);
+              recordAlbumRun(message.mediaGroupId, active);
+            }
+            continue;
+          }
+        } else {
+          attach(active, message, reason);
+          continue;
+        }
+      } else {
+        attach(active, message, reason);
+        continue;
+      }
     }
 
     const run: ProductBundleRun = {
@@ -1391,10 +1443,13 @@ export function findWhatsAppProductBundleSuggestions(
       anchorTokens: new Set(),
       anchorIdentityTokens: new Set(),
       anchorIdentifiers: { models: new Set(), skus: new Set() },
+      firstTime: time,
       lastTime: time,
       lastSenderId: message.senderId,
       unlabelledMediaCount: hasMedia && !text?.trim() ? 1 : 0,
+      ambiguousMediaSuggestions: 0,
       hasMedia,
+      hasSelfContainedMedia: false,
       greetingAnchor: isGreetingLike(text) || promoHypeText,
       mediaGroupIds: new Set(),
     };
