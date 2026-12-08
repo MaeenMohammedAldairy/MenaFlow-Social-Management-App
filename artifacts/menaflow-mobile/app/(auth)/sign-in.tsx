@@ -23,6 +23,7 @@ import {
   resolveSignUpRequirements,
 } from "@/lib/sign-up-requirements";
 import {
+  readRememberMePreference,
   readRememberedEmail,
   syncRememberedEmail,
 } from "@/lib/remembered-email";
@@ -97,6 +98,9 @@ export default function SignInScreen() {
 
   React.useEffect(() => {
     let active = true;
+    void readRememberMePreference().then((value) => {
+      if (active) setRemember(value);
+    });
     void readRememberedEmail().then((stored) => {
       if (!active || !stored) return;
       setEmailAddress((current) =>

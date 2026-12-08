@@ -9,6 +9,21 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
  * single call and the address is never read when the user opted out.
  */
 const STORAGE_KEY = "menaflow.auth.remembered-email";
+/**
+ * The checkbox state itself. Stored separately because an absent e-mail cannot
+ * tell "never ticked" from "unticked": without this, an unticked box came back
+ * ticked on the next visit.
+ */
+const REMEMBER_FLAG_KEY = "menaflow.auth.remember-me";
+
+/** Whether the checkbox was last left ticked. Defaults to ticked. */
+export async function readRememberMePreference(): Promise<boolean> {
+  try {
+    return (await AsyncStorage.getItem(REMEMBER_FLAG_KEY)) !== "0";
+  } catch {
+    return true;
+  }
+}
 
 export async function readRememberedEmail(): Promise<string | null> {
   try {
@@ -47,6 +62,11 @@ export async function syncRememberedEmail(
   email: string,
   remember: boolean,
 ): Promise<void> {
+  try {
+    await AsyncStorage.setItem(REMEMBER_FLAG_KEY, remember ? "1" : "0");
+  } catch {
+    // Preference is a convenience; never block a sign-in on it.
+  }
   if (remember) {
     await rememberEmail(email);
   } else {
