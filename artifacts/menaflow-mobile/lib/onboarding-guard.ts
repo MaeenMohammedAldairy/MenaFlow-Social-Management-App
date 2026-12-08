@@ -72,6 +72,24 @@ const FUNNEL_SCREENS_DURING_SETUP: readonly string[] = [
   "/whatsapp-setup",
 ];
 
+/**
+ * The legal documents. Public by definition, and the app's own route test
+ * requires them to be reachable signed in *and* signed out — but they were
+ * still bounced to `/setup` during the funnel, because the allowlist above is
+ * about the funnel's *own* screens and these are not.
+ *
+ * That is the worst possible moment to lose them: sign-up links to «سياسة
+ * الخصوصية» and «شروط الاستخدام», and a merchant who taps one from the setup
+ * screen (to re-read what they accepted, or to reach the data-deletion
+ * instructions Settings will not show until setup is done) was thrown back to
+ * the form. Prefix-matched so a future `legal/*` document needs no new entry.
+ */
+const PUBLIC_DOCUMENT_PREFIX = "/legal/";
+
+function isPublicDocument(pathname: string): boolean {
+  return pathname.startsWith(PUBLIC_DOCUMENT_PREFIX);
+}
+
 function isFunnelScreenDuringSetup(pathname: string): boolean {
   // The dashboard `"/"` (the `(tabs)` group index resolves to the root path) is
   // matched exactly: an `endsWith` on "/" would accept any trailing-slash path,
@@ -90,6 +108,9 @@ export function onboardingRedirectTarget(
   status: OnboardingRouteStatus,
 ): OnboardingRedirect | null {
   if (!status.completed) {
+    // The documents are readable before, during and after setup. Checked first
+    // so no funnel rule can shadow them.
+    if (isPublicDocument(pathname)) return null;
     // Exact match on purpose: endsWith("/setup") would also accept
     // "/whatsapp-setup", trapping the user on a sheet they cannot complete
     // before the concise setup itself is done.

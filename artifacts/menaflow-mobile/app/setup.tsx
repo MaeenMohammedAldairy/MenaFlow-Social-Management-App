@@ -209,17 +209,33 @@ function AuthenticatedSetup() {
             ? await saveOnboardingProgress("advance", { timeoutMs: 20000 }, 0)
             : current;
         queryClient.setQueryData(onboardingKey, next);
+        return next;
       }
+      return null;
     },
-    onSuccess: () => {
-      setFormError(null);
+    onSuccess: (next) => {
       invalidateWorkspaceList();
       if (completed) {
         // Checklist edit path: no channel hand-off, just go back.
+        setFormError(null);
         if (router.canGoBack()) router.back();
         else router.replace("/(tabs)");
         return;
       }
+      // Only hand off once the business step is actually persisted. The linking
+      // screen is behind the funnel guard, which lets it through only when
+      // `currentStep > 0`; navigating there after a save that did not stick
+      // (a lost response, or a second tap that the server correctly refused)
+      // sent the merchant to `/connect-accounts` and bounced them straight back
+      // to this form with no explanation at all. Staying here with the reason is
+      // the honest outcome — the business info itself is already saved.
+      if (!next || next.completed || next.currentStep < 1) {
+        setFormError(
+          "تم حفظ بيانات النشاط، لكن لم يتم تأكيد الانتقال للخطوة التالية. أعد المحاولة للمتابعة.",
+        );
+        return;
+      }
+      setFormError(null);
       setStep("channel");
       router.replace("/connect-accounts");
     },

@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { Router } from "express";
 import {
   GetOnboardingStatusResponse,
@@ -11,7 +11,6 @@ import {
   db,
   menaMetaConnections,
   menaWhatsAppConnections,
-  workspaceOnboarding,
 } from "@workspace/db";
 import { metaAuthorizationStatus } from "../lib/meta-oauth";
 import {
@@ -201,34 +200,23 @@ router.post(
       // The check above is what "complete" means now: the flag used to be stored
       // here, but it was only ever set and never reset, so the status is derived
       // from the live connections (`socialAccountsCompletedForWorkspace`) and the
-      // column is gone. The row is still required to exist and be completed.
-      const [progress] = await db
-        .select({
-          step: workspaceOnboarding.currentStep,
-          completed: workspaceOnboarding.completed,
-        })
-        .from(workspaceOnboarding)
-        .where(
-          and(
-            eq(workspaceOnboarding.workspaceId, workspaceId),
-            eq(workspaceOnboarding.userId, userId),
-            eq(workspaceOnboarding.completed, true),
-          ),
-        )
-        .limit(1);
-
-      if (!progress) {
-        res.status(409).json({ error: "تعذر العثور على إعداد مساحة العمل." });
-        return;
-      }
+      // column is gone.
+      //
+      // This used to fail with 409 unless a *completed* row already existed,
+      // which made the endpoint unusable for exactly the merchant who needs it
+      // most: one linked to a workspace this code never provisioned (so no
+      // onboarding row — see the heal in `applyOnboardingAction`). The answer is
+      // now the status itself: an unfinished funnel reads `completed: false`,
+      // and the screen that called this shows the funnel instead of an error
+      // naming a row the merchant cannot see, let alone create.
+      const progress = await getWorkspaceOnboardingStatus(workspaceId, userId);
 
       res.json(
         GetOnboardingStatusResponse.parse({
-          started: !progress.completed,
-          currentStep: progress.step,
+          started: progress.started,
+          currentStep: progress.currentStep,
           completed: progress.completed,
-          socialAccountsCompleted:
-            await socialAccountsCompletedForWorkspace(workspaceId),
+          socialAccountsCompleted: progress.socialAccountsCompleted,
         }),
       );
     } catch (error) {
