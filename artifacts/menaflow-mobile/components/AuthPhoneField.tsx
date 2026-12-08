@@ -98,7 +98,8 @@ export function AuthPhoneField({
           keyboardType="phone-pad"
           textContentType="telephoneNumber"
           autoComplete="tel"
-          placeholder="56 123 4567"
+          placeholder={callingCode === "967" ? "77X XXX XXX" : "56 123 4567"}
+          returnKeyType="done"
           placeholderTextColor={theme.mutedForeground}
           style={[
             authStyles.input,

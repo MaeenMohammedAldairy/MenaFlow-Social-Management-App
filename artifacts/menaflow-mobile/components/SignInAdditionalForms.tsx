@@ -323,6 +323,7 @@ export function PasswordResetForm({
                 accessibilityRole="button"
                 onPress={() => void verifyPasswordResetCode()}
                 disabled={disabled}
+                accessibilityState={{ disabled, busy: loading }}
                 style={[
                   authStyles.button,
                   {
@@ -422,6 +423,12 @@ export function PasswordResetForm({
               ]}
               accessibilityLabel="كلمة المرور الجديدة"
               {...inputFocusProps("new-password")}
+              returnKeyType="go"
+              onSubmitEditing={() => {
+                if (newPassword.length >= passwordMinLength && !loading) {
+                  void finishPasswordReset();
+                }
+              }}
             />
             <PasswordVisibilityToggle
               visible={showNewPassword}
@@ -440,6 +447,7 @@ export function PasswordResetForm({
                 accessibilityRole="button"
                 onPress={() => void finishPasswordReset()}
                 disabled={disabled}
+                accessibilityState={{ disabled, busy: loading }}
                 style={[
                   authStyles.button,
                   {
@@ -512,6 +520,10 @@ export function PasswordResetForm({
               ]}
               accessibilityLabel="البريد الإلكتروني"
               {...inputFocusProps("reset-email")}
+              returnKeyType="go"
+              onSubmitEditing={() => {
+                if (emailAddress.trim() && !loading) void startPasswordReset();
+              }}
             />
           </View>
           {(() => {
@@ -521,6 +533,7 @@ export function PasswordResetForm({
                 accessibilityRole="button"
                 onPress={() => void startPasswordReset()}
                 disabled={disabled}
+                accessibilityState={{ disabled, busy: loading }}
                 style={[
                   authStyles.button,
                   {
