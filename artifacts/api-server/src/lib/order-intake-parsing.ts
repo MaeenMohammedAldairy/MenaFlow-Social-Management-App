@@ -87,3 +87,10 @@ export function parseMetaOrderPhone(text: string): string | null {
     ? `${candidate.startsWith("+") ? "+" : ""}${digits}`
     : null;
 }
+
+/** A standalone phone may arrive before the requested field in a message burst. */
+export function parseStandaloneOrderPhone(text: string): string | null {
+  const normalized = normalizeArabicDigits(text).trim();
+  if (!/^[+]?\d[\d\s().-]*\d$/u.test(normalized)) return null;
+  return parseMetaOrderPhone(normalized);
+}

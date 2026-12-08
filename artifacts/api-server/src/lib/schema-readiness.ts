@@ -29,10 +29,14 @@ export const REQUIRED_SCHEMA_COLUMNS: Readonly<Record<string, readonly string[]>
   ],
   "mena_order_delivery_events": [
     "buyer_notified_at", "buyer_notify_attempts", "buyer_notify_next_attempt_at",
+    "buyer_notify_status", "buyer_notify_lease_expires_at",
   ],
   "mena_order_events": [
     "buyer_notified_at", "buyer_notify_attempts", "buyer_notify_next_attempt_at",
+    "buyer_notify_status", "buyer_notify_lease_expires_at",
   ],
+  "mena_meta_inbox_items": ["auto_reply_scheduling_pending"],
+  "mena_meta_order_intakes": ["client_request_id"],
   "mena_order_items": [
     "order_id",
   ],

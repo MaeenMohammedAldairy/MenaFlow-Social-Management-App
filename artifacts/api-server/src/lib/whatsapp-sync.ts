@@ -82,7 +82,6 @@ import {
 import {
   autoReplyLoopGuardCode,
   autoReplyNextRunAt,
-  autoReplySupersededCode,
 } from "../lib/auto-reply-policy";
 import {
   planAutoReplyFailure,
@@ -1946,25 +1945,6 @@ async function processWhatsAppAutoReplyAsync(input: {
       });
       return;
     }
-    // A newer message in the same chat may have its own waiting reply; drop
-    // this stale answer before spending an AI generation on it.
-    if (
-      await chatHasNewerWaitingWhatsAppAutoReply({
-        workspaceId: input.connection.workspaceId,
-        instanceName: input.instanceName,
-        remoteJidHash: input.remoteJidHash,
-        claimId: input.claimId,
-        messageTimestamp: input.messageTimestamp,
-      })
-    ) {
-      await stopWhatsAppAutoReplyEvent({
-        claimId: input.claimId,
-        workspaceId: input.connection.workspaceId,
-        attempts: input.attempts,
-        errorCode: autoReplySupersededCode,
-      });
-      return;
-    }
     if (
       (await countRecentWhatsAppAutoReplies({
         workspaceId: input.connection.workspaceId,
@@ -2191,7 +2171,7 @@ async function processWhatsAppAutoReplyAsync(input: {
   }
 }
 
-async function claimNextWhatsAppAutoReplyEvent() {
+export async function claimNextWhatsAppAutoReplyEvent() {
   const now = new Date();
   return db.transaction(async (transaction) => {
     const [candidate] = await transaction
@@ -2200,6 +2180,27 @@ async function claimNextWhatsAppAutoReplyEvent() {
       .where(
         and(
           sql`${menaWhatsAppAutoReplyEvents.attempts} < 3`,
+          // Do not let later inbound turns overtake an earlier unfinished turn,
+          // including while that earlier row is locked by another worker.
+          sql`NOT EXISTS (
+            SELECT 1 FROM mena_whatsapp_direct_messages current_message
+            JOIN mena_whatsapp_direct_messages earlier
+              ON earlier.workspace_id = current_message.workspace_id
+              AND earlier.instance_name = current_message.instance_name
+              AND earlier.remote_jid_hash = current_message.remote_jid_hash
+              AND earlier.direction = 'inbound'
+              AND (earlier.message_timestamp, earlier.created_at, earlier.id) <
+                  (current_message.message_timestamp, current_message.created_at, current_message.id)
+            JOIN mena_whatsapp_auto_reply_events prior
+              ON prior.workspace_id = earlier.workspace_id
+              AND prior.instance_name = earlier.instance_name
+              AND prior.remote_message_id = earlier.provider_message_id
+            WHERE current_message.workspace_id = ${menaWhatsAppAutoReplyEvents.workspaceId}
+              AND current_message.instance_name = ${menaWhatsAppAutoReplyEvents.instanceName}
+              AND current_message.provider_message_id = ${menaWhatsAppAutoReplyEvents.remoteMessageId}
+              AND current_message.direction = 'inbound'
+              AND prior.status IN ('queued', 'processing', 'sending')
+          )`,
           or(
             and(
               eq(menaWhatsAppAutoReplyEvents.status, "queued"),
@@ -2334,48 +2335,6 @@ async function stopWhatsAppAutoReplyEvent(input: {
  * True when a newer message in the same chat already has its own waiting
  * reply, so the reply being generated now would answer an older message.
  */
-async function chatHasNewerWaitingWhatsAppAutoReply(input: {
-  workspaceId: string;
-  instanceName: string;
-  remoteJidHash: string;
-  claimId: string;
-  messageTimestamp: Date;
-}): Promise<boolean> {
-  const [newer] = await db
-    .select({ id: menaWhatsAppAutoReplyEvents.id })
-    .from(menaWhatsAppAutoReplyEvents)
-    .innerJoin(
-      menaWhatsAppDirectMessages,
-      and(
-        eq(
-          menaWhatsAppDirectMessages.workspaceId,
-          menaWhatsAppAutoReplyEvents.workspaceId,
-        ),
-        eq(
-          menaWhatsAppDirectMessages.instanceName,
-          menaWhatsAppAutoReplyEvents.instanceName,
-        ),
-        eq(
-          menaWhatsAppDirectMessages.providerMessageId,
-          menaWhatsAppAutoReplyEvents.remoteMessageId,
-        ),
-        eq(menaWhatsAppDirectMessages.direction, "inbound"),
-      ),
-    )
-    .where(
-      and(
-        eq(menaWhatsAppAutoReplyEvents.workspaceId, input.workspaceId),
-        eq(menaWhatsAppAutoReplyEvents.instanceName, input.instanceName),
-        eq(menaWhatsAppDirectMessages.remoteJidHash, input.remoteJidHash),
-        inArray(menaWhatsAppAutoReplyEvents.status, ["queued", "processing"]),
-        gt(menaWhatsAppDirectMessages.messageTimestamp, input.messageTimestamp),
-        ne(menaWhatsAppAutoReplyEvents.id, input.claimId),
-      ),
-    )
-    .limit(1);
-  return Boolean(newer);
-}
-
 /**
  * Automatic replies already sent to this chat during the last hour.
  *
@@ -2419,79 +2378,6 @@ async function countRecentWhatsAppAutoReplies(input: {
       ),
     );
   return row?.total ?? 0;
-}
-
-/**
- * Keep one waiting reply per chat.
- *
- * Customers often send two or three short messages in a row. Queueing a reply
- * for every message produced several AI answers (and spent several AI
- * generations) for the same conversation, some of them already stale. When the
- * chat already has a reply that has not started yet, that reply is moved to the
- * newest message and its timer restarted instead of queueing a second one.
- *
- * Returns false when there was nothing to reuse, so the caller inserts a row.
- */
-async function coalesceQueuedWhatsAppAutoReply(input: {
-  workspaceId: string;
-  instanceName: string;
-  remoteJidHash: string;
-  remoteMessageId: string;
-  messageTimestamp: Date | null;
-  nextRunAt: Date;
-}): Promise<boolean> {
-  const [pending] = await db
-    .select({ id: menaWhatsAppAutoReplyEvents.id })
-    .from(menaWhatsAppAutoReplyEvents)
-    .innerJoin(
-      menaWhatsAppDirectMessages,
-      and(
-        eq(
-          menaWhatsAppDirectMessages.workspaceId,
-          menaWhatsAppAutoReplyEvents.workspaceId,
-        ),
-        eq(
-          menaWhatsAppDirectMessages.instanceName,
-          menaWhatsAppAutoReplyEvents.instanceName,
-        ),
-        eq(
-          menaWhatsAppDirectMessages.providerMessageId,
-          menaWhatsAppAutoReplyEvents.remoteMessageId,
-        ),
-        eq(menaWhatsAppDirectMessages.direction, "inbound"),
-      ),
-    )
-    .where(
-      and(
-        eq(menaWhatsAppAutoReplyEvents.workspaceId, input.workspaceId),
-        eq(menaWhatsAppAutoReplyEvents.instanceName, input.instanceName),
-        eq(menaWhatsAppDirectMessages.remoteJidHash, input.remoteJidHash),
-        eq(menaWhatsAppAutoReplyEvents.status, "queued"),
-        gt(menaWhatsAppAutoReplyEvents.nextRunAt, new Date()),
-        ...(input.messageTimestamp
-          ? [
-              lte(
-                menaWhatsAppDirectMessages.messageTimestamp,
-                input.messageTimestamp,
-              ),
-            ]
-          : []),
-      ),
-    )
-    .orderBy(desc(menaWhatsAppAutoReplyEvents.nextRunAt))
-    .limit(1);
-  if (!pending) return false;
-  const updated = await db
-    .update(menaWhatsAppAutoReplyEvents)
-    .set({ remoteMessageId: input.remoteMessageId, nextRunAt: input.nextRunAt })
-    .where(
-      and(
-        eq(menaWhatsAppAutoReplyEvents.id, pending.id),
-        eq(menaWhatsAppAutoReplyEvents.status, "queued"),
-      ),
-    )
-    .returning({ id: menaWhatsAppAutoReplyEvents.id });
-  return updated.length > 0;
 }
 
 /**
@@ -2882,30 +2768,18 @@ export async function processAcceptedWhatsAppWebhookEvent(
     );
     if (customerMessage && remoteMessageId) {
       const nextRunAt = autoReplyNextRunAt();
-      const coalesced =
-        directConversationKey !== null &&
-        (await coalesceQueuedWhatsAppAutoReply({
+      await db
+        .insert(menaWhatsAppAutoReplyEvents)
+        .values({
+          id: randomUUID(),
+          ownerId: connection.ownerId,
           workspaceId: connection.workspaceId,
           instanceName,
-          remoteJidHash: directConversationKey,
           remoteMessageId,
-          messageTimestamp: directMessageTimestamp,
+          status: "queued",
           nextRunAt,
-        }));
-      if (!coalesced) {
-        await db
-          .insert(menaWhatsAppAutoReplyEvents)
-          .values({
-            id: randomUUID(),
-            ownerId: connection.ownerId,
-            workspaceId: connection.workspaceId,
-            instanceName,
-            remoteMessageId,
-            status: "queued",
-            nextRunAt,
-          })
-          .onConflictDoNothing();
-      }
+        })
+        .onConflictDoNothing();
     }
   } else if (
     // A direct customer message that no automatic reply will answer, which is

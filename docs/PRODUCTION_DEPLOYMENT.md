@@ -103,9 +103,24 @@ confirmed. It never resends an ambiguous send result.
 The `whatsapp-direct-message-retention` worker removes expired private WhatsApp
 messages in bounded batches; keep it enabled wherever the direct inbox is used.
 
-Evolution media downloads can run through the API's inline loop with
-`WHATSAPP_MEDIA_DOWNLOAD_INLINE_WORKER_ENABLED=true`; the regular API worker
-loop skips that same queue when the inline loop is enabled.
+Evolution media downloads use the single `media-download` worker registered in
+`app-workers.ts`. It runs in the API process by default and is disabled only by
+`WHATSAPP_MEDIA_DOWNLOAD_WORKER_ENABLED=false`. The former
+`WHATSAPP_MEDIA_DOWNLOAD_INLINE_WORKER_ENABLED` setting is ignored: existing
+`true` or `false` values do not disable media processing or start a second loop.
+Monitoring should use the `media-download` heartbeat rather than the removed
+`evolution-media-download` name. For an external monitor with a name-specific
+filter, update that filter during the rollout: old API instances may still report
+`evolution-media-download` until replaced, while this release reports
+`media-download`. Verify the new name in `workers`, alert on its `stale` or
+repeated `consecutiveErrors`, and alert if an expected worker is missing after
+the startup grace period. `/api/readyz` returns HTTP 200 even for stale workers,
+so a status-code-only check is insufficient. Worker snapshots are per process:
+replicas without the queue-driver lock may legitimately have no workers, and a
+separate worker or scheduled tick is not reflected in an API process's loop
+snapshots. Configure monitoring against the actual queue driver and inspect the
+appropriate scheduler/job health when using ticks. An external monitoring service
+must be configured separately; this repository does not provision one.
 
 ### Owner console
 
@@ -128,7 +143,7 @@ Configure these API variables in the hosting provider's secret/configuration man
 - `MENA_CORS_ORIGINS`: comma-separated exact HTTPS origins for browser clients. Native mobile requests without an `Origin` header remain supported.
 - `FACEBOOK_APP_ID`, `FACEBOOK_APP_SECRET`, and `MENA_FACEBOOK_REDIRECT_URI` (public HTTPS callback) when enabling Meta
 - `MENA_META_WEBHOOK_VERIFY_TOKEN` (a private random string shared only with the Meta App Dashboard) when enabling Meta messages and comments
-- `WHATSAPP_MEDIA_DOWNLOAD_INLINE_WORKER_ENABLED=true` to process Evolution media-download jobs inside the API Web Service
+- `WHATSAPP_MEDIA_DOWNLOAD_WORKER_ENABLED=false` only if deliberately disabling Evolution media-download processing (enabled by default)
 - `MENA_FACEBOOK_WEB_ORIGINS` for explicitly allowed browser return origins where applicable
 - `MENA_PUBLIC_MEDIA_BASE_URL` (public HTTPS API origin) when publishing media that Meta must fetch
 - `WHATSAPP_EVOLUTION_BASE_URL`, `WHATSAPP_EVOLUTION_API_KEY`, `WHATSAPP_EVOLUTION_WEBHOOK_SECRET`, and `WHATSAPP_EVOLUTION_WEBHOOK_URL` (public HTTPS callback) when enabling Evolution. The webhook secret is **required** in production and must be a dedicated random value **different from** `WHATSAPP_EVOLUTION_API_KEY`: this API stores it in the provider's webhook configuration, so reusing the admin key would widen a webhook leak into full control over every WhatsApp instance. Development may still fall back to the API key.
@@ -215,7 +230,7 @@ The API exposes unauthenticated `GET /api/healthz` for liveness and `GET /api/re
 If a new build starts against a database that has not yet received its migrations, the API protects queues and logs automatically:
 
 - `GET /api/readyz` checks every post-baseline column/table in `artifacts/api-server/src/lib/schema-readiness.ts` (`REQUIRED_SCHEMA_COLUMNS`, guarded by a Drizzle snapshot-diff test in CI) plus required function markers (`REQUIRED_SCHEMA_FUNCTIONS`). While anything is missing it answers `503` with `{ status: "error", missingSchema: [...], action: "..." }`.
-- All background worker loops, the Evolution inline media worker, and `/api/internal/worker-tick` share one process-wide gate (`processSchemaGate`). While the schema is behind, queue passes are held without executing queries; `/api/internal/worker-tick` answers `503 SCHEMA_BEHIND_MIGRATIONS` and `MENA_WORKER_RUN_ONCE=true` exits `1`.
+- All background worker loops and `/api/internal/worker-tick` share one process-wide gate (`processSchemaGate`). While the schema is behind, queue passes are held without executing queries; `/api/internal/worker-tick` answers `503 SCHEMA_BEHIND_MIGRATIONS` and `MENA_WORKER_RUN_ONCE=true` exits `1`.
 - Instead of every worker logging `Failed query` stack traces every 3 seconds, the gate emits **one** rate-limited `SCHEMA_BEHIND_MIGRATIONS` error per 60 seconds naming the exact missing `table.column` / function and the remediation command (`npx supabase db push --linked`). API requests that hit an undefined column/table (`42P01`/`42703`) return `503 SCHEMA_BEHIND_MIGRATIONS` rather than a `500` stack trace.
 - The gate re-checks the catalog at most once every 15 seconds while behind. **Applying the pending migrations resumes all workers automatically on the next check — no API restart or redeploy is required** (`SCHEMA_READY_RESUMING_WORKERS` is logged once). Steady-state ticks add zero catalog queries once ready.
 

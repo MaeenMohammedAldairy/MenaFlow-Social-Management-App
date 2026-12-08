@@ -56,8 +56,8 @@ MenaFlow نظام من أربعة أجزاء تتحدث مع خادم واحد،
 
 ### 3.1 الإقلاع (`artifacts/api-server/src/index.ts`)
 1. يقرأ `PORT` (يُرمي خطأ إن غاب) ويستمع على `0.0.0.0`.
-2. عند الاستماع يستدعي `startQueuesOnceLocked()`: لا تبدأ العمال إلا بعد الاستحواذ على **قفل PostgreSQL الاستشاري** (`queue-driver-lock.ts`). النسخة التي لا تفوز بالقفل تخدم HTTP فقط دون أن تستهلك الطوابير مرتين. عند الفوز يُشغّل `startAppWorkerLoops("all", { excludeInlineMediaDownload: true })`.
-3. إذا `WHATSAPP_MEDIA_DOWNLOAD_INLINE_WORKER_ENABLED=true` يشغّل حلقة إضافية لتنزيل الوسائط كل 3 ثوانٍ.
+2. عند الاستماع يستدعي `startQueuesOnceLocked()`: لا تبدأ العمال إلا بعد الاستحواذ على **قفل PostgreSQL الاستشاري** (`queue-driver-lock.ts`). النسخة التي لا تفوز بالقفل تخدم HTTP فقط دون أن تستهلك الطوابير مرتين. عند الفوز يُشغّل `startAppWorkerLoops("all")`، بما فيها عامل تنزيل الوسائط الموحد.
+3. عامل `media-download` يعمل كل 3 ثوانٍ ما لم يُضبط `WHATSAPP_MEDIA_DOWNLOAD_WORKER_ENABLED=false`؛ متغير الحلقة القديمة `WHATSAPP_MEDIA_DOWNLOAD_INLINE_WORKER_ENABLED` لم يعد مستخدمًا ولا يوقف العامل.
 4. عند `SIGTERM/SIGINT`: يوقف العمال، يغلق الخادم، يغلق اتصال القاعدة.
 
 يوجد مدخل ثانٍ `worker.ts` (`pnpm --filter @workspace/api-server run start:worker`) يشغّل **نفس قائمة العمال** في عملية منفصلة، مع `MENA_WORKER_NAME` لاختيار عامل واحد و`MENA_WORKER_RUN_ONCE=true` لتمريرة واحدة تنتهي (لجدولة خارجية). **لا تشغّله مع الخادم معاً** — كلاهما يستهلك نفس الطوابير.

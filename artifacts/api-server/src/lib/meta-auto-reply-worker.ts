@@ -1,3 +1,4 @@
+import { recoverMetaInboundScheduling } from "./meta-inbound-recovery.ts";
 import { randomUUID } from "node:crypto";
 import {
   and,
@@ -462,7 +463,7 @@ async function markJob(
   // This function only records the automation outcome.
 }
 
-async function claimNextJob() {
+export async function claimNextMetaAutoReplyJob() {
   const now = new Date();
   await db
     .update(menaMetaInboxItems)
@@ -513,15 +514,34 @@ async function claimNextJob() {
       .select()
       .from(menaMetaAutoReplyJobs)
       .where(
-        or(
-          and(
-            eq(menaMetaAutoReplyJobs.status, "queued"),
-            lte(menaMetaAutoReplyJobs.nextRunAt, now),
+        and(
+          or(
+            and(
+              eq(menaMetaAutoReplyJobs.status, "queued"),
+              lte(menaMetaAutoReplyJobs.nextRunAt, now),
+            ),
+            and(
+              eq(menaMetaAutoReplyJobs.status, "processing"),
+              lt(menaMetaAutoReplyJobs.leaseExpiresAt, now),
+            ),
           ),
-          and(
-            eq(menaMetaAutoReplyJobs.status, "processing"),
-            lt(menaMetaAutoReplyJobs.leaseExpiresAt, now),
-          ),
+          // A later direct message cannot overtake an unfinished earlier one.
+          // The earlier row remains visible while locked by another worker.
+          sql`NOT EXISTS (
+            SELECT 1 FROM mena_meta_inbox_items current_item
+            JOIN mena_meta_inbox_items earlier
+              ON earlier.workspace_id = current_item.workspace_id
+              AND earlier.platform = current_item.platform
+              AND earlier.conversation_id = current_item.conversation_id
+              AND earlier.kind = 'message'
+              AND (earlier.occurred_at, earlier.created_at, earlier.id) <
+                  (current_item.occurred_at, current_item.created_at, current_item.id)
+            JOIN mena_meta_auto_reply_jobs prior
+              ON prior.workspace_id = earlier.workspace_id AND prior.inbox_item_id = earlier.id
+            WHERE current_item.id = ${menaMetaAutoReplyJobs.inboxItemId}
+              AND current_item.kind = 'message'
+              AND prior.status IN ('queued', 'processing', 'sending')
+          )`,
         ),
       )
       .orderBy(asc(menaMetaAutoReplyJobs.createdAt))
@@ -733,6 +753,9 @@ async function processJob(job: typeof menaMetaAutoReplyJobs.$inferSelect) {
         eq(menaMetaAutoReplyJobs.status, "sent"),
         eq(menaMetaInboxItems.platform, item.platform),
         eq(menaMetaInboxItems.conversationId, item.conversationId),
+        ...(item.kind === "comment" && item.actorId
+          ? [eq(menaMetaInboxItems.actorId, item.actorId)]
+          : []),
         gt(
           menaMetaAutoReplyJobs.completedAt,
           new Date(Date.now() - 60 * 60 * 1000),
@@ -744,9 +767,8 @@ async function processJob(job: typeof menaMetaAutoReplyJobs.$inferSelect) {
     return;
   }
 
-  // Coalesce a burst: when a newer message/comment in the same conversation is
-  // already waiting its own reply, let that one answer the whole thread instead
-  // of sending one AI reply (and one AI generation) per message.
+  // Comments may coalesce per author. Direct messages must be processed in
+  // order because each turn can contain a different order field.
   const [newestPendingJob] = await db
     .select({ inboxItemId: menaMetaAutoReplyJobs.inboxItemId })
     .from(menaMetaAutoReplyJobs)
@@ -772,7 +794,7 @@ async function processJob(job: typeof menaMetaAutoReplyJobs.$inferSelect) {
       desc(menaMetaInboxItems.id),
     )
     .limit(1);
-  if (newestPendingJob && newestPendingJob.inboxItemId !== item.id) {
+  if (item.kind === "comment" && newestPendingJob && newestPendingJob.inboxItemId !== item.id) {
     await markJob(job.id, job.workspaceId, "skipped", autoReplySupersededCode);
     return;
   }
@@ -1244,11 +1266,12 @@ async function processJob(job: typeof menaMetaAutoReplyJobs.$inferSelect) {
 }
 
 export async function processMetaAutoReplyQueue(limit = 5): Promise<void> {
+  await recoverMetaInboundScheduling();
   if (processing) return;
   processing = true;
   try {
     for (let count = 0; count < limit; count += 1) {
-      const job = await claimNextJob();
+      const job = await claimNextMetaAutoReplyJob();
       if (!job) break;
       try {
         await processJob(job);
