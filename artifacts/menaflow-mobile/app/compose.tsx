@@ -1,6 +1,6 @@
 import * as Haptics from 'expo-haptics';
 import * as ImagePicker from 'expo-image-picker';
-import { useLocalSearchParams, usePreventRemove } from 'expo-router';
+import { router, useLocalSearchParams, usePreventRemove } from 'expo-router';
 import React, { useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, StyleSheet, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -13,6 +13,7 @@ import { KeyboardAwareScrollViewCompat } from '@/components/KeyboardAwareScrollV
 import { ActionButton, BrandHeader, confirmDiscardChanges, navigateBack, Panel, SectionTitle } from '@/components/Ui';
 import { useStudioActions, type Channel } from '@/context/StudioContext';
 import { useWorkspace } from '@/context/WorkspaceContext';
+import { useAuth } from '@clerk/expo';
 import { useColors } from '@/hooks/useColors';
 import {
   composeDraftStorageKey,
@@ -20,9 +21,19 @@ import {
   parseSavedComposeDraft,
 } from '@/lib/compose-draft-storage';
 import { formatArabicNumber, normalizeArabicDigits } from '@/lib/formatting';
+import {
+  publishingAvailability,
+  publishingBlocked,
+} from '@/lib/setup-flow';
 import { uploadProductMedia } from '@/lib/product-catalog-api';
 import { formatUserErrorMessage } from '@/lib/user-error-message';
-import { useGenerateAiContent } from '@workspace/api-client-react';
+import {
+  getGetSocialConnectionsQueryKey as getSocialConnectionsQueryKey,
+  getSocialConnections,
+  useGenerateAiContent,
+} from '@workspace/api-client-react';
+import { useQuery } from '@tanstack/react-query';
+import { hasEligibleSocialConnection } from '@workspace/api-zod';
 
 type SelectedMedia = { id: string; url: string; mediaType: string };
 
@@ -35,7 +46,10 @@ export default function ComposeScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const { addPost } = useStudioActions();
-  const { activeWorkspaceId } = useWorkspace();
+  const { activeWorkspaceId, scopeReady } = useWorkspace();
+  // Local-auth development has no Clerk session; the key then falls back to the
+  // same `local` namespace the other readers use, so the entry is still shared.
+  const { userId } = useAuth();
   const draftKey = composeDraftStorageKey(activeWorkspaceId);
   const { channel: initialChannel } = useLocalSearchParams<{ channel?: string }>();
   const initialSelected: Channel[] =
@@ -70,6 +84,37 @@ export default function ComposeScreen() {
   const [scheduleError, setScheduleError] = useState('');
   const allowRemovalRef = useRef(false);
   const aiGeneration = useGenerateAiContent();
+
+  // Whether publishing is possible at all. The funnel used to keep a merchant
+  // who had not linked a platform out of `/compose`; since that wall was removed
+  // (it also blocked Settings and every other tab), this screen let them write a
+  // post, pick القنوات and submit — and the server then refused every channel,
+  // one failure per platform. The answer is not a wall but a truthful state:
+  // say what is missing, keep the draft (مسودة needs no connection), and keep
+  // إرسال/جدولة disabled instead of promising a publish that cannot happen.
+  //
+  // Same key shape as every other connections reader (SourcesScreen, dashboard,
+  // reports): the signed-in user, not the workspace id, because the root layout
+  // clears the whole cache when the workspace changes. Sharing the entry means
+  // this costs no extra request and cannot disagree with the screens the merchant
+  // just came from.
+  const connectionsQuery = useQuery({
+    queryKey: [...getSocialConnectionsQueryKey(), userId ?? 'local'],
+    queryFn: () => getSocialConnections(),
+    enabled: scopeReady,
+    staleTime: 30_000,
+  });
+  // The rule lives in `lib/setup-flow.ts`, where the "unknown is not a negative"
+  // distinction is asserted: a loading or failed query must not disable the
+  // buttons for a merchant who is in fact connected.
+  const publishingUnavailable = publishingBlocked(
+    publishingAvailability({
+      known: connectionsQuery.isSuccess,
+      hasEligibleConnection: connectionsQuery.isSuccess
+        ? hasEligibleSocialConnection(connectionsQuery.data)
+        : false,
+    }),
+  );
 
   useEffect(() => {
     let active = true;
@@ -177,6 +222,17 @@ export default function ComposeScreen() {
 
   const submit = async (status: 'draft' | 'review' | 'scheduled') => {
     if (saving || mediaUploading) return;
+    // مسودة is device-local and needs no platform — that is what makes it the
+    // one thing an unconnected merchant can usefully do here. Anything that
+    // promises a publish waits for a connected account, with the reason stated.
+    if (status !== 'draft' && publishingUnavailable) {
+      showAppNotice({
+        title: 'اربط حسابًا للنشر',
+        message: 'لا يوجد حساب فيسبوك أو إنستغرام مفوَّض بعد. اربط حسابًا أولًا، أو احفظ المحتوى كمسودة.',
+        tone: 'error',
+      });
+      return;
+    }
     if (!body.trim()) {
       showAppNotice({ title: 'أضف نص المنشور', message: 'اكتب محتوى قبل حفظ المسودة.', tone: 'error' });
       return;
@@ -723,6 +779,32 @@ export default function ComposeScreen() {
             </Text>
           </View>
         </View>
+        {publishingUnavailable ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="اربط حسابًا للنشر"
+            onPress={() => router.push('/(tabs)/more/accounts')}
+            style={({ pressed }) => [
+              styles.connectNotice,
+              {
+                backgroundColor: colors.secondary,
+                borderColor: colors.controlBorder,
+                opacity: pressed ? 0.8 : 1,
+              },
+            ]}
+          >
+            <Icon name="link-2" size={17} color={colors.primary} />
+            <View style={styles.connectNoticeCopy}>
+              <Text style={[styles.connectNoticeTitle, { color: colors.foreground }]}>
+                اربط حسابًا لتتمكن من النشر
+              </Text>
+              <Text style={[styles.connectNoticeBody, { color: colors.mutedForeground }]}>
+                لا يوجد حساب فيسبوك أو إنستغرام مفوَّض. يمكنك الحفظ كمسودة الآن، والنشر بعد الربط.
+              </Text>
+            </View>
+            <Icon name="chevron-left" size={17} color={colors.primary} />
+          </Pressable>
+        ) : null}
         <View style={styles.channelChips}>
           {channelOptions.map((channel) => {
             const active = selected.includes(channel.key);
@@ -894,14 +976,14 @@ export default function ComposeScreen() {
             icon="check"
             secondary={scheduleOpen}
             onPress={() => submit('review')}
-            disabled={!body.trim() || saving || mediaUploading}
+            disabled={!body.trim() || saving || mediaUploading || publishingUnavailable}
           />
           <ActionButton
             label={saving ? 'جارٍ الحفظ…' : 'جدولة النشر'}
             icon="clock"
             secondary={!scheduleOpen}
             onPress={() => submit('scheduled')}
-            disabled={!body.trim() || saving || mediaUploading}
+            disabled={!body.trim() || saving || mediaUploading || publishingUnavailable}
           />
         </View>
         <View style={[styles.disclaimerBox, { backgroundColor: colors.secondary }]}>
@@ -974,6 +1056,18 @@ const styles = StyleSheet.create({
   scheduleField: { flex: 1, gap: 6 },
   scheduleInput: { minHeight: 44, fontSize: 14 },
   formActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  connectNotice: {
+    minHeight: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    borderWidth: 1,
+    borderRadius: 13,
+    padding: 12,
+  },
+  connectNoticeCopy: { flex: 1, gap: 3 },
+  connectNoticeTitle: { fontSize: 13.5, fontWeight: '800', textAlign: 'right' },
+  connectNoticeBody: { fontSize: 12.5, lineHeight: 19, textAlign: 'right' },
   disclaimerBox: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, borderRadius: 12, padding: 11 },
   disclaimer: { flex: 1, fontSize: 13, textAlign: 'right', lineHeight: 20 },
   helper: { fontSize: 13.5, lineHeight: 20, textAlign: 'right' },

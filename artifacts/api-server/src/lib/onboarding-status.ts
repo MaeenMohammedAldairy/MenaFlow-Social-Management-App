@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import {
   GetOnboardingStatusResponse,
@@ -112,7 +113,7 @@ export async function applyOnboardingAction(input: {
 }): Promise<{ step: number; completed: boolean; changed: boolean } | null> {
   const { workspaceId, userId, action, expectedStep } = input;
   return db.transaction(async (transaction) => {
-    const [current] = await transaction
+    let [current] = await transaction
       .select({
         step: workspaceOnboarding.currentStep,
         completed: workspaceOnboarding.completed,
@@ -128,17 +129,56 @@ export async function applyOnboardingAction(input: {
       .limit(1);
 
     if (!current) {
-      // No row is "not started", not "done": the row is created by workspace
-      // resolution, so its absence means the funnel never ran and the merchant
-      // must be sent through it. Reporting it as complete let a `skip` from this
-      // state return a 200 that the screens read as "setup finished" while the
-      // dashboard checklist still said otherwise. `changed: false` because a
-      // read must not write.
-      return {
-        step: MISSING_ONBOARDING_STATUS.currentStep,
-        completed: MISSING_ONBOARDING_STATUS.completed,
-        changed: false,
-      };
+      // No row is "not started", not "done": reporting it as complete let a
+      // `skip` from this state return a 200 that the screens read as "setup
+      // finished" while the dashboard checklist still said otherwise.
+      //
+      // It also used to be a *trap*. `resolveWorkspaceContext` creates the row
+      // only for a user with zero memberships, so a merchant attached to a
+      // workspace it did not provision (an invite, a restored workspace, any
+      // row created before the funnel existed) had no row — and with no row,
+      // this function wrote nothing, so "حفظ ومتابعة" advanced to step 1
+      // without persisting, `/setup` came back at step 0 on the next load, and
+      // `skip` never completed either. The guard (`completed === false` →
+      // `/setup`) then pinned them to the funnel permanently. Creating the row
+      // here is the write that makes the funnel escapable, and it uses the same
+      // bootstrap values as provisioning (step 0, unfinished) so a legacy
+      // workspace is treated exactly like a fresh one.
+      //
+      // `onConflictDoNothing` covers two devices racing this first write: both
+      // see no row, both insert, and the unique `(workspace_id, user_id)` index
+      // lets exactly one through. The re-read below is the authoritative state
+      // either way, so the second caller simply acts on the row the first one
+      // created instead of failing with a unique violation.
+      await transaction
+        .insert(workspaceOnboarding)
+        .values({
+          // The table's primary key is a plain text column with no default, so
+          // provisioning (`workspace-context.ts`) generates one too.
+          id: randomUUID(),
+          workspaceId,
+          userId,
+          currentStep: MISSING_ONBOARDING_STATUS.currentStep,
+          completed: MISSING_ONBOARDING_STATUS.completed,
+        })
+        .onConflictDoNothing();
+      const [healed] = await transaction
+        .select({
+          step: workspaceOnboarding.currentStep,
+          completed: workspaceOnboarding.completed,
+        })
+        .from(workspaceOnboarding)
+        .where(
+          and(
+            eq(workspaceOnboarding.workspaceId, workspaceId),
+            eq(workspaceOnboarding.userId, userId),
+          ),
+        )
+        .limit(1);
+      // Still nothing: answered with a 409 upstream. `null` keeps its meaning of
+      // "this row could not be read or written", never "setup is done".
+      if (!healed) return null;
+      current = healed;
     }
 
     const next = transitionOnboardingProgress(current, action, expectedStep);

@@ -138,9 +138,27 @@ merchant who skipped setup able to sit on the dashboard and nowhere else —
 including Settings, where account deletion lives.
 
 A missing progress row means **not started**, not completed
-(`MISSING_ONBOARDING_STATUS`). A row is created by workspace resolution, so its
-absence means the funnel never ran. Reporting it as complete let a brand-new
+(`MISSING_ONBOARDING_STATUS`). Reporting it as complete let a brand-new
 workspace skip `/setup` entirely.
+
+The row is normally created by workspace resolution, which only provisions a
+user with **zero memberships**. Any other merchant — invited, restored, or
+attached to a workspace created before the funnel existed — therefore had no
+row, and the write path used to refuse to create one. That was a trap rather
+than a nudge: `advance` returned `changed: false`, so "حفظ ومتابعة" saved the
+business info but never persisted the step, `/setup` reloaded at step 0, `skip`
+could not complete, and the guard (`completed === false` → `/setup`) pinned the
+merchant inside the funnel for good. `applyOnboardingAction` now **heals** the
+missing row on the first write (step 0, unfinished — the same bootstrap values
+as provisioning) so the funnel is always escapable, and
+`/onboarding/social-accounts/complete` answers with the real status instead of a
+409 about a row the merchant cannot see.
+
+**Legal documents during the funnel.** `/legal/privacy`, `/legal/terms` and
+`/legal/data-deletion` stay reachable in every stage: they are public by
+definition (see `app/route-registration.test.mjs`), sign-up links to two of
+them, and the deletion instructions are how a merchant withdraws. The funnel
+used to bounce them to `/setup`.
 
 **Preserving state.** `app/setup.tsx` has no unsaved-work guard: the funnel
 screens are reached by explicit buttons, and the form keeps its values in React
@@ -181,8 +199,10 @@ concurrency contract is testable:
 
 - The row is read `FOR UPDATE`, so a double-tap serialises.
 - `expectedStep` makes the second call a no-op instead of a double advance.
-- A missing row returns step 0 / `completed: false` with `changed: false`; a
-  read must not write.
+- A missing row is **created** at step 0 / `completed: false` before the action
+  is applied (`onConflictDoNothing` + re-read, so two devices racing the first
+  write end up acting on one row). Only if the row still cannot be read does the
+  call return `null`, which the route answers with a 409.
 - `socialAccountsCompleted` is **computed** from the live connection rows
   (`socialAccountsCompletedForWorkspace`). The stored column it used to read was
   only ever written `true` and was dropped in migration `20261125002000`.
