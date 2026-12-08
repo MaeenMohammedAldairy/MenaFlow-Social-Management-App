@@ -73,6 +73,10 @@ export function SecondFactorForm({
         <Pressable
           key={factor.strategy}
           accessibilityRole="button"
+          accessibilityState={{
+            selected: secondFactor === factor.strategy,
+            disabled: loading,
+          }}
           onPress={() => void selectSecondFactor(factor.strategy)}
           disabled={loading}
           style={[

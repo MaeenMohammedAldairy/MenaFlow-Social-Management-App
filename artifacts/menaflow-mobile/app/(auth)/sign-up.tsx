@@ -5,7 +5,7 @@ import { AuthPhoneField } from "@/components/AuthPhoneField";
 import type { CountryCode } from "libphonenumber-js";
 import { deviceCountry, parseWhatsAppPhoneNumber } from "@/lib/whatsapp-phone";
 import { Link, router } from "expo-router";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Platform, Pressable, StyleSheet, View } from "react-native";
 import {
   ArrowLeft,
@@ -78,6 +78,12 @@ export default function SignUpScreen() {
     "google" | "facebook" | null
   >(null);
   const [focusedField, setFocusedField] = useState<string | null>(null);
+  // Return-key chaining: name → e-mail → password → confirmation → submit.
+  // `returnKeyType` promised the next step without moving focus to it.
+  const emailInputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
+  const passwordInputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
+  const confirmPasswordInputRef =
+    useRef<React.ComponentRef<typeof TextInput>>(null);
 
   useEffect(() => {
     if (Platform.OS !== "web" || typeof window === "undefined") return;
@@ -154,6 +160,11 @@ export default function SignUpScreen() {
 
   const passwordMismatch =
     confirmPassword.length > 0 && password !== confirmPassword;
+  // Shown only while a too-short password is being typed; the button is
+  // disabled until the length is met, so the reason must be visible here.
+  const passwordTooShort =
+    password.length > 0 && password.length < requirements.passwordMinLength;
+  const passwordLengthHint = `كلمة المرور يجب أن تكون ${requirements.passwordMinLength} أحرف على الأقل.`;
   const canCreate =
     username.trim().length > 0 &&
     nameError === null &&
@@ -1029,6 +1040,12 @@ export default function SignUpScreen() {
                     ]}
                     accessibilityLabel="كلمة المرور"
                     {...inputFocusProps("oauth-password")}
+                    ref={passwordInputRef}
+                    returnKeyType="next"
+                    submitBehavior="submit"
+                    onSubmitEditing={() =>
+                      confirmPasswordInputRef.current?.focus()
+                    }
                   />
                   <PasswordVisibilityToggle
                     visible={showPassword}
@@ -1036,6 +1053,14 @@ export default function SignUpScreen() {
                     size={18}
                   />
                 </View>
+                {passwordTooShort ? (
+                  <Text
+                    accessibilityLiveRegion="polite"
+                    style={[authStyles.hint, { color: theme.mutedForeground }]}
+                  >
+                    {passwordLengthHint}
+                  </Text>
+                ) : null}
                 <Text style={[authStyles.label, { color: theme.foreground }]}>
                   إعادة إدخال كلمة المرور
                 </Text>
@@ -1043,7 +1068,9 @@ export default function SignUpScreen() {
                   style={[
                     ...inputRowStyle(
                       "oauth-confirm-password",
-                      passwordMismatch ? theme.destructive : theme.border,
+                      passwordMismatch
+                        ? theme.destructive
+                        : theme.controlBorder,
                     ),
                   ]}
                 >
@@ -1065,6 +1092,11 @@ export default function SignUpScreen() {
                     ]}
                     accessibilityLabel="إعادة إدخال كلمة المرور"
                     {...inputFocusProps("oauth-confirm-password")}
+                    ref={confirmPasswordInputRef}
+                    onSubmitEditing={() => {
+                      if (canCompleteOAuth) void completeOAuthSignUp();
+                    }}
+                    returnKeyType="go"
                   />
                   <PasswordVisibilityToggle
                     visible={showConfirmPassword}
@@ -1093,6 +1125,10 @@ export default function SignUpScreen() {
               testID="sign-up-complete-oauth"
               onPress={() => void completeOAuthSignUp()}
               disabled={!canCompleteOAuth}
+              accessibilityState={{
+                disabled: !canCompleteOAuth,
+                busy: loading,
+              }}
               style={[
                 authStyles.button,
                 {
@@ -1149,7 +1185,7 @@ export default function SignUpScreen() {
               style={[
                 ...inputRowStyle(
                   "username",
-                  nameError ? theme.destructive : theme.border,
+                  nameError ? theme.destructive : theme.controlBorder,
                 ),
               ]}
             >
@@ -1174,6 +1210,9 @@ export default function SignUpScreen() {
                 accessibilityLabel={nameCopy.accessibilityLabel}
                 accessibilityHint={nameCopy.hint}
                 {...inputFocusProps("username")}
+                returnKeyType="next"
+                submitBehavior="submit"
+                onSubmitEditing={() => emailInputRef.current?.focus()}
               />
             </View>
             {nameError ? (
@@ -1208,6 +1247,16 @@ export default function SignUpScreen() {
                 ]}
                 accessibilityLabel="البريد الإلكتروني"
                 {...inputFocusProps("email")}
+                ref={emailInputRef}
+                returnKeyType={
+                  requirements.phoneNumberRequired ? "done" : "next"
+                }
+                submitBehavior="submit"
+                onSubmitEditing={() => {
+                  if (!requirements.phoneNumberRequired) {
+                    passwordInputRef.current?.focus();
+                  }
+                }}
               />
             </View>
 
@@ -1253,6 +1302,10 @@ export default function SignUpScreen() {
                 ]}
                 accessibilityLabel="كلمة المرور"
                 {...inputFocusProps("password")}
+                ref={passwordInputRef}
+                returnKeyType="next"
+                submitBehavior="submit"
+                onSubmitEditing={() => confirmPasswordInputRef.current?.focus()}
               />
               <PasswordVisibilityToggle
                 visible={showPassword}
@@ -1260,6 +1313,14 @@ export default function SignUpScreen() {
                 size={18}
               />
             </View>
+            {passwordTooShort ? (
+              <Text
+                accessibilityLiveRegion="polite"
+                style={[authStyles.hint, { color: theme.mutedForeground }]}
+              >
+                {passwordLengthHint}
+              </Text>
+            ) : null}
 
             <Text style={[authStyles.label, { color: theme.foreground }]}>
               إعادة إدخال كلمة المرور
@@ -1268,7 +1329,7 @@ export default function SignUpScreen() {
               style={[
                 ...inputRowStyle(
                   "confirm-password",
-                  passwordMismatch ? theme.destructive : theme.border,
+                  passwordMismatch ? theme.destructive : theme.controlBorder,
                 ),
               ]}
             >
@@ -1290,7 +1351,10 @@ export default function SignUpScreen() {
                 ]}
                 accessibilityLabel="إعادة إدخال كلمة المرور"
                 {...inputFocusProps("confirm-password")}
-                onSubmitEditing={startSignUp}
+                ref={confirmPasswordInputRef}
+                onSubmitEditing={() => {
+                  if (canCreate) void startSignUp();
+                }}
                 returnKeyType="go"
               />
               <PasswordVisibilityToggle
@@ -1316,6 +1380,7 @@ export default function SignUpScreen() {
               testID="sign-up-submit"
               onPress={startSignUp}
               disabled={!canCreate}
+              accessibilityState={{ disabled: !canCreate, busy: loading }}
               style={[
                 authStyles.button,
                 { backgroundColor: canCreate ? theme.primary : theme.disabled },

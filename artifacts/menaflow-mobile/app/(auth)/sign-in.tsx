@@ -295,6 +295,10 @@ export default function SignInScreen() {
                   onPress={handleSubmit}
                   testID="sign-in-submit"
                   disabled={submitDisabled}
+                  accessibilityState={{
+                    disabled: submitDisabled,
+                    busy: loading,
+                  }}
                   style={[
                     authStyles.button,
                     {
