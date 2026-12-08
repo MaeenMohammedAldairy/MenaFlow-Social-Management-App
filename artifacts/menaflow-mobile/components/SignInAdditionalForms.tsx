@@ -16,6 +16,11 @@ import {
 import { authStyles } from "@/components/AuthFrame";
 import { AuthAlert } from "@/components/AuthAlert";
 import { useAuthTheme } from "@/hooks/useAuthTheme";
+import {
+  canSaveNewPassword,
+  canSendResetCode,
+  canVerifyCode,
+} from "@/lib/auth-form-rules";
 import type { ResetStep, SecondFactorStrategy } from "@/hooks/use-sign-in-flow";
 import {
   resendButtonLabel,
@@ -146,7 +151,10 @@ export function SecondFactorForm({
             />
           </View>
           {(() => {
-            const disabled = !verificationCode.trim() || loading;
+            const disabled = !canVerifyCode({
+              code: verificationCode,
+              loading,
+            });
             return (
               <Pressable
                 accessibilityRole="button"
@@ -343,7 +351,10 @@ export function PasswordResetForm({
             />
           </View>
           {(() => {
-            const disabled = !verificationCode.trim() || loading;
+            const disabled = !canVerifyCode({
+              code: verificationCode,
+              loading,
+            });
             return (
               <Pressable
                 accessibilityRole="button"
@@ -466,8 +477,11 @@ export function PasswordResetForm({
             {`${passwordMinLength} أحرف على الأقل. اختر كلمة مرور لم تستخدمها في موقع آخر.`}
           </Text>
           {(() => {
-            const tooShort = newPassword.length < passwordMinLength;
-            const disabled = tooShort || loading;
+            const disabled = !canSaveNewPassword({
+              newPassword,
+              minLength: passwordMinLength,
+              loading,
+            });
             return (
               <Pressable
                 accessibilityRole="button"
@@ -553,7 +567,10 @@ export function PasswordResetForm({
             />
           </View>
           {(() => {
-            const disabled = !emailAddress.trim() || loading;
+            const disabled = !canSendResetCode({
+              email: emailAddress,
+              loading,
+            });
             return (
               <Pressable
                 accessibilityRole="button"

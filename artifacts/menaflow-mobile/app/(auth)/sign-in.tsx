@@ -17,6 +17,7 @@ import {
 } from "@/components/SignInAdditionalForms";
 import { AuthAlert } from "@/components/AuthAlert";
 import { useAuthTheme } from "@/hooks/useAuthTheme";
+import { canSignIn } from "@/lib/auth-form-rules";
 import { useSignInFlow } from "@/hooks/use-sign-in-flow";
 import {
   type ClerkEnvironmentLike,
@@ -291,7 +292,11 @@ export default function SignInScreen() {
             {errorMessage ? <AuthAlert message={errorMessage} /> : null}
 
             {(() => {
-              const submitDisabled = !emailAddress.trim() || !password || busy;
+              const submitDisabled = !canSignIn({
+                email: emailAddress,
+                password,
+                busy,
+              });
               const submitFg = submitDisabled
                 ? theme.disabledForeground
                 : theme.primaryForeground;

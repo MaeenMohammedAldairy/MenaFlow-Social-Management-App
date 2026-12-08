@@ -7,6 +7,7 @@ import { useAuthTheme } from "@/hooks/useAuthTheme";
 import { getAuthErrorMessage } from "@/lib/auth-error-message";
 import { resolveNativeSsoOutcome } from "@/lib/oauth-flow";
 import { canResendAt } from "@/lib/resend-cooldown";
+import { canSignIn, canVerifyCode } from "@/lib/auth-form-rules";
 import {
   requiresSecondFactor as statusNeedsSecondFactor,
   signInOutcome,
@@ -134,7 +135,7 @@ export function useSignInFlow() {
   const submit = async () => {
     // The return key on the password field calls this directly, so the guard
     // must live here: a disabled button alone does not stop Enter.
-    if (!emailAddress.trim() || !password || busy) return;
+    if (!canSignIn({ email: emailAddress, password, busy })) return;
     setErrorMessage("");
     try {
       const { error } = await signIn.password({
@@ -278,7 +279,8 @@ export function useSignInFlow() {
   };
 
   const verifySecondFactor = async () => {
-    if (!secondFactor || !verificationCode.trim() || loading) return;
+    if (!secondFactor || !canVerifyCode({ code: verificationCode, loading }))
+      return;
     setErrorMessage("");
     setSuccessMessage("");
 
@@ -426,7 +428,7 @@ export function useSignInFlow() {
   };
 
   const verifyPasswordResetCode = async () => {
-    if (!verificationCode.trim() || loading) return;
+    if (!canVerifyCode({ code: verificationCode, loading })) return;
     setErrorMessage("");
     setSuccessMessage("");
     try {

@@ -23,6 +23,12 @@ import { AuthFrame, authStyles } from "@/components/AuthFrame";
 import { GoogleLogo } from "@/components/GoogleLogo";
 import { SocialPlatformIcon } from "@/components/SocialPlatformIcon";
 import { useAuthTheme } from "@/hooks/useAuthTheme";
+import {
+  canCompleteSocialSignUp,
+  canCreateAccount,
+  canVerifyCode,
+  isPasswordTooShort,
+} from "@/lib/auth-form-rules";
 import { getAuthErrorMessage } from "@/lib/auth-error-message";
 import {
   isOAuthSignUpMissingRequirements,
@@ -162,28 +168,42 @@ export default function SignUpScreen() {
     confirmPassword.length > 0 && password !== confirmPassword;
   // Shown only while a too-short password is being typed; the button is
   // disabled until the length is met, so the reason must be visible here.
-  const passwordTooShort =
-    password.length > 0 && password.length < requirements.passwordMinLength;
+  const passwordTooShort = isPasswordTooShort(
+    password,
+    requirements.passwordMinLength,
+  );
   const passwordLengthHint = `كلمة المرور يجب أن تكون ${requirements.passwordMinLength} أحرف على الأقل.`;
-  const canCreate =
-    username.trim().length > 0 &&
-    nameError === null &&
-    emailAddress.trim().length > 0 &&
-    (!requirements.phoneNumberRequired || phoneNumber.trim().length > 0) &&
-    password.length >= requirements.passwordMinLength &&
-    password === confirmPassword &&
-    acceptedTerms &&
-    !busy;
-  const canCompleteOAuth =
-    (!oauthNeedsUsername || username.trim().length > 0) &&
-    (!oauthNeedsFirstName || firstName.trim().length > 0) &&
-    (!oauthNeedsLastName || lastName.trim().length > 0) &&
-    (!oauthNeedsPhone || phoneNumber.trim().length > 0) &&
-    (!oauthNeedsPassword ||
-      (password.length >= requirements.passwordMinLength &&
-        password === confirmPassword)) &&
-    (!oauthNeedsLegal || acceptedTerms) &&
-    !busy;
+  const canCreate = canCreateAccount({
+    username,
+    nameError,
+    email: emailAddress,
+    phoneRequired: requirements.phoneNumberRequired,
+    phone: phoneNumber,
+    password,
+    confirmPassword,
+    minPasswordLength: requirements.passwordMinLength,
+    acceptedTerms,
+    busy,
+  });
+  const canCompleteOAuth = canCompleteSocialSignUp({
+    needs: {
+      username: oauthNeedsUsername,
+      firstName: oauthNeedsFirstName,
+      lastName: oauthNeedsLastName,
+      phone: oauthNeedsPhone,
+      password: oauthNeedsPassword,
+      legal: oauthNeedsLegal,
+    },
+    username,
+    firstName,
+    lastName,
+    phone: phoneNumber,
+    password,
+    confirmPassword,
+    minPasswordLength: requirements.passwordMinLength,
+    acceptedTerms,
+    busy,
+  });
 
   // `theme.controlBorder`, not `theme.border`: see the note in
   // use-sign-in-flow.ts — 3.39:1 vs 1.34:1 for a non-text control outline.
@@ -547,7 +567,7 @@ export default function SignUpScreen() {
 
   const verifyCode = async () => {
     // Also reached from the return key, which ignores the disabled button.
-    if (!code.trim() || loading) return;
+    if (!canVerifyCode({ code, loading })) return;
     setErrorMessage("");
     try {
       if (emailAlreadyVerified()) {
@@ -755,7 +775,7 @@ export default function SignUpScreen() {
             {errorMessage ? <AuthAlert message={errorMessage} /> : null}
 
             {(() => {
-              const verifyDisabled = !code.trim() || loading;
+              const verifyDisabled = !canVerifyCode({ code, loading });
               const verifyFg = verifyDisabled
                 ? theme.disabledForeground
                 : theme.primaryForeground;
