@@ -31,12 +31,69 @@ export { queryPrefixesForAlertData } from "./alert-invalidation";
 export const ANDROID_ALERT_CHANNEL_ID = "menaflow-alerts";
 
 const TOKEN_STORAGE_KEY = "menaflow.push-token";
+export const TOKEN_RESYNC_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
 export type PushSetupOutcome =
   | { status: "registered"; token: string }
   | { status: "unsupported"; reason: "not-a-device" | "no-project-id" }
   | { status: "denied" }
   | { status: "failed"; reason: string };
+
+type StoredPushTokenState = {
+  token: string;
+  syncedAt: number;
+};
+
+export function parseStoredPushTokenState(
+  raw: string | null,
+): StoredPushTokenState | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith("{")) {
+    try {
+      const parsed = JSON.parse(trimmed) as {
+        token?: unknown;
+        syncedAt?: unknown;
+      };
+      if (typeof parsed.token === "string" && parsed.token.trim()) {
+        return {
+          token: parsed.token,
+          syncedAt:
+            typeof parsed.syncedAt === "number" &&
+            Number.isFinite(parsed.syncedAt)
+              ? parsed.syncedAt
+              : 0,
+        };
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+  return { token: trimmed, syncedAt: 0 };
+}
+
+export function shouldSyncPushToken(
+  stored: StoredPushTokenState | null,
+  token: string,
+  now = Date.now(),
+): boolean {
+  if (!stored || stored.token !== token) return true;
+  if (!stored.syncedAt || now < stored.syncedAt) return true;
+  return now - stored.syncedAt >= TOKEN_RESYNC_INTERVAL_MS;
+}
+
+export function hasPushPermission(permission: {
+  granted?: boolean;
+  ios?: { status?: number };
+}): boolean {
+  return Boolean(
+    permission.granted ||
+      permission.ios?.status ===
+        Notifications.IosAuthorizationStatus.PROVISIONAL,
+  );
+}
 
 /**
  * Creates the Android alert channel.
@@ -79,14 +136,13 @@ export async function registerDeviceForPush(): Promise<PushSetupOutcome> {
     await ensureAndroidAlertChannel();
 
     const existing = await Notifications.getPermissionsAsync();
-    const permission =
-      existing.granted || existing.ios?.status === Notifications.IosAuthorizationStatus.PROVISIONAL
-        ? existing
-        : await Notifications.requestPermissionsAsync({
-            ios: { allowAlert: true, allowBadge: true, allowSound: true },
-          });
+    const permission = hasPushPermission(existing)
+      ? existing
+      : await Notifications.requestPermissionsAsync({
+          ios: { allowAlert: true, allowBadge: true, allowSound: true },
+        });
 
-    if (!permission.granted) {
+    if (!hasPushPermission(permission)) {
       // Denied is a legitimate, persistent state. Do not prompt again: Android
       // stops showing the dialog and iOS treats a repeat request as a no-op.
       return { status: "denied" };
@@ -97,12 +153,12 @@ export async function registerDeviceForPush(): Promise<PushSetupOutcome> {
     });
     if (!token) return { status: "failed", reason: "EMPTY_PUSH_TOKEN" };
 
-    // Always registered, even when the token is unchanged. The server upsert is
-    // idempotent, and skipping it is what stopped a device from ever coming
-    // back: `last_seen_at` stayed at the first registration, so a token the
-    // server had disabled after `DeviceNotRegistered` (or whose row had been
-    // evicted) could never be re-enabled, because the cached value matched and
-    // the request was never sent.
+    // Always register on launch, even when the token is unchanged. The server
+    // upsert is idempotent, and skipping it is what stopped a device from ever
+    // coming back: `last_seen_at` stayed at the first registration, so a token
+    // the server had disabled after `DeviceNotRegistered` (or whose row had
+    // been evicted) could never be re-enabled, because the cached value
+    // matched and the request was never sent.
     const platform =
       Platform.OS === "ios" ? "ios" : Platform.OS === "android" ? "android" : "web";
 
@@ -111,7 +167,10 @@ export async function registerDeviceForPush(): Promise<PushSetupOutcome> {
       platform,
       deviceId: (Constants.deviceId as string | undefined) ?? null,
     });
-    await AsyncStorage.setItem(TOKEN_STORAGE_KEY, token);
+    await AsyncStorage.setItem(
+      TOKEN_STORAGE_KEY,
+      JSON.stringify({ token, syncedAt: Date.now() }),
+    );
 
     return { status: "registered", token };
   } catch (error) {
@@ -130,7 +189,8 @@ export async function registerDeviceForPush(): Promise<PushSetupOutcome> {
  * time anybody signs in on it, because registration overwrites the same row.
  */
 export async function unregisterDeviceForPush(): Promise<void> {
-  const token = await AsyncStorage.getItem(TOKEN_STORAGE_KEY).catch(() => null);
+  const raw = await AsyncStorage.getItem(TOKEN_STORAGE_KEY).catch(() => null);
+  const token = parseStoredPushTokenState(raw)?.token ?? null;
   await AsyncStorage.removeItem(TOKEN_STORAGE_KEY).catch(() => undefined);
   if (!token) return;
 

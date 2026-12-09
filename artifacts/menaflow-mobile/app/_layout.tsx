@@ -308,11 +308,63 @@ function AppNavigator({ isSignedIn }: { isSignedIn: boolean }) {
 function AuthenticatedAppNavigator() {
   const { getToken, isSignedIn, userId } = useAuth();
   const { signOut } = useClerk();
+  const getTokenRef = React.useRef(getToken);
+  const [authTokenGetterReady, setAuthTokenGetterReady] = useState(false);
+  getTokenRef.current = getToken;
+
+  useEffect(() => {
+    setAuthTokenGetter(() => getTokenRef.current());
+    setAuthTokenGetterReady(true);
+    return () => setAuthTokenGetter(null);
+  }, []);
+
+  return (
+    <SessionAppNavigator
+      isSignedIn={Boolean(isSignedIn)}
+      userId={userId ?? null}
+      storageUserKey={userId ?? null}
+      authReady={authTokenGetterReady}
+      signOut={signOut}
+      enableClerkFeatures
+    />
+  );
+}
+
+function LocalAppNavigator() {
+  useEffect(() => {
+    setAuthTokenGetter(null);
+  }, []);
+
+  return (
+    <SessionAppNavigator
+      isSignedIn
+      userId={null}
+      storageUserKey="local"
+      authReady
+      signOut={async () => {}}
+      enableClerkFeatures={false}
+    />
+  );
+}
+
+function SessionAppNavigator({
+  isSignedIn,
+  userId,
+  storageUserKey,
+  authReady,
+  signOut,
+  enableClerkFeatures,
+}: {
+  isSignedIn: boolean;
+  userId: string | null;
+  storageUserKey: string | null;
+  authReady: boolean;
+  signOut: () => Promise<void>;
+  enableClerkFeatures: boolean;
+}) {
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const pathname = usePathname();
-  const getTokenRef = React.useRef(getToken);
-  const [authTokenGetterReady, setAuthTokenGetterReady] = useState(false);
   const [apiErrorNotice, setApiErrorNotice] = useState<ApiErrorNotice | null>(
     null,
   );
@@ -320,9 +372,8 @@ function AuthenticatedAppNavigator() {
     userId: string;
     workspaceId: string | null;
   } | null>(null);
-  getTokenRef.current = getToken;
   const activeWorkspaceId =
-    workspaceSelection && workspaceSelection.userId === userId
+    workspaceSelection && workspaceSelection.userId === storageUserKey
       ? workspaceSelection.workspaceId
       : null;
   const activeWorkspaceIdRef = React.useRef<string | null>(null);
@@ -334,7 +385,7 @@ function AuthenticatedAppNavigator() {
   }, [offline]);
 
   const workspaceListQuery = useQuery({
-    queryKey: ["workspace-list", userId ?? null],
+    queryKey: ["workspace-list", storageUserKey ?? null],
     // Through the generated client so a refusal arrives as an `ApiError`: the
     // cache-level `reportApiError` raises the session banner on 401 and the
     // retryable notice on 5xx, which a bare `Error("WORKSPACE_LIST_LOAD_FAILED")`
@@ -342,27 +393,27 @@ function AuthenticatedAppNavigator() {
     // validate it, and a malformed entry must not become the active workspace.
     queryFn: async (): Promise<WorkspaceSummary[]> =>
       (await listWorkspaces()).workspaces.filter(isWorkspaceSummary),
-    enabled: Boolean(isSignedIn && userId && authTokenGetterReady),
+    enabled: Boolean(isSignedIn && storageUserKey && authReady),
     retry: false,
   });
 
   const onboarding = useQuery({
-    queryKey: getOnboardingStatusQueryKey(userId ?? null),
+    queryKey: getOnboardingStatusQueryKey(userId),
     queryFn: () => getOnboardingStatus(),
-    enabled: Boolean(isSignedIn && userId && authTokenGetterReady),
+    enabled: Boolean(enableClerkFeatures && isSignedIn && userId && authReady),
     retry: false,
   });
 
   useEffect(() => {
-    if (!userId || !onboarding.data) return;
+    if (!storageUserKey || !onboarding.data) return;
     void queryClient.invalidateQueries({
-      queryKey: ["workspace-list", userId],
+      queryKey: ["workspace-list", storageUserKey],
     });
-  }, [onboarding.data, userId]);
+  }, [onboarding.data, storageUserKey]);
 
   useEffect(() => {
     let active = true;
-    if (!userId) {
+    if (!storageUserKey) {
       setWorkspaceSelection(null);
       return () => {
         active = false;
@@ -370,32 +421,36 @@ function AuthenticatedAppNavigator() {
     }
 
     setWorkspaceSelection(null);
-    void AsyncStorage.getItem(`menaflow.active-workspace:${userId}`)
+    void AsyncStorage.getItem(`menaflow.active-workspace:${storageUserKey}`)
       .then((workspaceId) => {
-        if (active) setWorkspaceSelection({ userId, workspaceId });
+        if (active) {
+          setWorkspaceSelection({ userId: storageUserKey, workspaceId });
+        }
       })
       .catch((error) => {
         console.error("Unable to load active workspace:", error);
-        if (active) setWorkspaceSelection({ userId, workspaceId: null });
+        if (active) {
+          setWorkspaceSelection({ userId: storageUserKey, workspaceId: null });
+        }
       });
     return () => {
       active = false;
     };
-  }, [userId]);
+  }, [storageUserKey]);
 
   useEffect(() => {
     if (
-      !userId ||
-      workspaceSelection?.userId !== userId ||
+      !storageUserKey ||
+      workspaceSelection?.userId !== storageUserKey ||
       !workspaceListQuery.data
     ) {
       return;
     }
     if (workspaceListQuery.data.length === 0) {
       if (workspaceSelection.workspaceId !== null) {
-        setWorkspaceSelection({ userId, workspaceId: null });
+        setWorkspaceSelection({ userId: storageUserKey, workspaceId: null });
         void AsyncStorage.removeItem(
-          `menaflow.active-workspace:${userId}`,
+          `menaflow.active-workspace:${storageUserKey}`,
         ).catch((error) => {
           console.error("Unable to clear active workspace:", error);
         });
@@ -409,23 +464,27 @@ function AuthenticatedAppNavigator() {
 
     const firstWorkspaceId = workspaceListQuery.data[0]?.id ?? null;
     if (workspaceSelection.workspaceId === firstWorkspaceId) return;
-    setWorkspaceSelection({ userId, workspaceId: firstWorkspaceId });
+    setWorkspaceSelection({
+      userId: storageUserKey,
+      workspaceId: firstWorkspaceId,
+    });
     if (firstWorkspaceId) {
       void AsyncStorage.setItem(
-        `menaflow.active-workspace:${userId}`,
+        `menaflow.active-workspace:${storageUserKey}`,
         firstWorkspaceId,
       ).catch((error) => {
         console.error("Unable to save active workspace:", error);
       });
     }
-  }, [userId, workspaceSelection, workspaceListQuery.data]);
+  }, [storageUserKey, workspaceSelection, workspaceListQuery.data]);
 
   // The single answer to "may a workspace-scoped request go out yet", shared by
   // every screen through the context rather than re-derived per query.
   const workspaceScopeReady = workspaceQueryEnabled({
     isLocalAuthDisabled,
     activeWorkspaceId,
-    selectionApplied: Boolean(userId) && workspaceSelection?.userId === userId,
+    selectionApplied:
+      Boolean(storageUserKey) && workspaceSelection?.userId === storageUserKey,
     workspaceListSettled: workspaceListQuery.isFetched,
     workspaceListFailed: workspaceListQuery.isError,
   });
@@ -444,7 +503,7 @@ function AuthenticatedAppNavigator() {
 
   const selectWorkspace = async (workspaceId: string): Promise<void> => {
     if (
-      !userId ||
+      !storageUserKey ||
       !workspaceListQuery.data?.some(
         (workspace) => workspace.id === workspaceId,
       )
@@ -452,15 +511,15 @@ function AuthenticatedAppNavigator() {
       return;
     }
     await AsyncStorage.setItem(
-      `menaflow.active-workspace:${userId}`,
+      `menaflow.active-workspace:${storageUserKey}`,
       workspaceId,
     );
     queryClient.clear();
-    setWorkspaceSelection({ userId, workspaceId });
+    setWorkspaceSelection({ userId: storageUserKey, workspaceId });
   };
 
   useEffect(() => {
-    if (!isSignedIn || !onboarding.data) return;
+    if (!enableClerkFeatures || !isSignedIn || !onboarding.data) return;
     if (pathname === "/sso-callback" || pathname === "/oauth/meta") return;
 
     // The funnel rules live in one tested pure function rather than inline:
@@ -469,13 +528,7 @@ function AuthenticatedAppNavigator() {
     // every tap straight back, which read as a dead button.
     const redirect = onboardingRedirectTarget(pathname, onboarding.data);
     if (redirect) router.replace(redirect);
-  }, [isSignedIn, onboarding.data, pathname]);
-
-  useEffect(() => {
-    setAuthTokenGetter(() => getTokenRef.current());
-    setAuthTokenGetterReady(true);
-    return () => setAuthTokenGetter(null);
-  }, []);
+  }, [enableClerkFeatures, isSignedIn, onboarding.data, pathname]);
 
   useEffect(() => {
     setWorkspaceIdGetter(() => activeWorkspaceIdRef.current);
@@ -573,7 +626,7 @@ function AuthenticatedAppNavigator() {
     }
   };
 
-  if (!authTokenGetterReady) return null;
+  if (!authReady) return null;
 
   return (
     <WorkspaceContext.Provider
@@ -587,20 +640,24 @@ function AuthenticatedAppNavigator() {
       }}
     >
       <StudioProvider
-        key={userId ?? "signed-out"}
+        key={storageUserKey ?? "signed-out"}
         storageNamespace={
           // Scoped by workspace as well as by user: the cached page of posts and
           // the auto-publish settings belong to one workspace, and the switcher in
           // settings is reachable, so a user-scoped key showed the previous
           // workspace's posts until a manual pull-to-refresh. Null while the
-          // active workspace is still being resolved, which the store reads as
-          // "not ready" rather than as "this workspace has no posts".
-          workspaceStorageNamespace(userId, activeWorkspaceId)
+          // active workspace is still being resolved (except in local-auth mode
+          // when no workspace list exists yet, which uses `"local"`).
+          enableClerkFeatures
+            ? workspaceStorageNamespace(userId, activeWorkspaceId)
+            : activeWorkspaceId
+              ? workspaceStorageNamespace("local", activeWorkspaceId)
+              : "local"
         }
       >
         <AppFeedbackProvider>
           <View style={styles.navigator}>
-            <AppNavigator isSignedIn={Boolean(isSignedIn)} />
+            <AppNavigator isSignedIn={isSignedIn} />
             {apiErrorNotice ? (
               <View
                 accessibilityRole="alert"
@@ -765,11 +822,7 @@ export default function RootLayout() {
             <WebFocusRing />
             <KeyboardProvider>
               {isLocalAuthDisabled ? (
-                <StudioProvider>
-                  <AppFeedbackProvider>
-                    <AppNavigator isSignedIn />
-                  </AppFeedbackProvider>
-                </StudioProvider>
+                <LocalAppNavigator />
               ) : (
                 <ClerkProvider
                   publishableKey={clerkPublishableKey}

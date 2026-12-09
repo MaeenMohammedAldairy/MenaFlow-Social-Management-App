@@ -40,6 +40,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, statSync, unlinkSync } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 const USAGE = `الاستخدام:
   node scripts/db-backup.mjs backup
@@ -78,6 +79,42 @@ function databaseUrl() {
   const url = process.env.DATABASE_URL?.trim();
   if (!url) fail(2, "DATABASE_URL غير مضبوط.");
   return url;
+}
+
+/**
+ * Strips any embedded password from a PostgreSQL URL so credentials pass via
+ * `PGPASSWORD` in the child environment rather than process arguments (`ps`).
+ */
+export function splitDatabaseConnectionUrl(rawUrl) {
+  const parsed = new URL(rawUrl);
+  const password = parsed.password ? decodeURIComponent(parsed.password) : "";
+  if (parsed.password) {
+    parsed.password = "";
+  }
+  return {
+    sanitizedUrl: parsed.toString(),
+    password,
+  };
+}
+
+export function buildDatabaseChildEnv(baseEnv, password) {
+  if (!password) return baseEnv;
+  return {
+    ...baseEnv,
+    PGPASSWORD: password,
+  };
+}
+
+export function buildBackupArgs(sanitizedUrl, file) {
+  return [
+    "--format=custom",
+    "--schema=public",
+    "--no-owner",
+    "--no-acl",
+    "--compress=6",
+    `--file=${file}`,
+    sanitizedUrl,
+  ];
 }
 
 /** Host and database name only; credentials never reach the console or a log. */
@@ -163,17 +200,12 @@ function backup() {
   const pgDump = requireCommand("pg_dump", process.env.PG_DUMP);
   const pgRestore = requireCommand("pg_restore", process.env.PG_RESTORE);
   const source = describeDatabase(url);
+  const { sanitizedUrl, password } = splitDatabaseConnectionUrl(url);
+  const dbEnv = buildDatabaseChildEnv(process.env, password);
   const file = path.join(directory, `menaflow-${timestamp()}.dump`);
 
   console.log(`→ نسخ ${source.database}@${source.host}:${source.port} إلى ${file}`);
-  const dump = run(pgDump, [
-    "--format=custom",
-    "--no-owner",
-    "--no-acl",
-    "--compress=6",
-    `--file=${file}`,
-    url,
-  ]);
+  const dump = run(pgDump, buildBackupArgs(sanitizedUrl, file), { env: dbEnv });
   if (dump.status !== 0) {
     fail(3, `فشل pg_dump: ${(dump.stderr ?? "").trim().slice(0, 600)}`);
   }
@@ -203,23 +235,32 @@ function restore(file, intoUrl) {
     fail(1, "قاعدة الهدف هي نفسها قاعدة المصدر. الاستعادة تكون إلى قاعدة مؤقتة، ثم تُقارن وتُنقل يدوياً بقرار.");
   }
 
+  const { sanitizedUrl, password } = splitDatabaseConnectionUrl(intoUrl);
+  const dbEnv = buildDatabaseChildEnv(process.env, password);
+
   console.log(`→ استعادة ${path.basename(file)} إلى ${target.database}@${target.host}:${target.port}`);
   // --clean --if-exists makes the scratch database reproducible across attempts.
-  const result = run(pgRestore, ["--clean", "--if-exists", "--no-owner", "--no-acl", `--dbname=${intoUrl}`, file], {
-    quiet: false,
-  });
+  const result = run(
+    pgRestore,
+    ["--clean", "--if-exists", "--no-owner", "--no-acl", `--dbname=${sanitizedUrl}`, file],
+    { quiet: false, env: dbEnv },
+  );
   if (result.status !== 0) {
     fail(3, "فشل pg_restore. القاعدة المؤقتة قد تكون جزئية؛ أعد إنشاءها قبل المحاولة التالية.");
   }
 
   // The only proof that matters: the core tables are there and queryable.
-  const check = run(psql, [
-    intoUrl,
-    "--tuples-only",
-    "--no-psqlrc",
-    "--command",
-    "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';",
-  ]);
+  const check = run(
+    psql,
+    [
+      sanitizedUrl,
+      "--tuples-only",
+      "--no-psqlrc",
+      "--command",
+      "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';",
+    ],
+    { env: dbEnv },
+  );
   if (check.status !== 0) fail(3, `تعذّر التحقق من القاعدة المستعادة: ${(check.stderr ?? "").trim().slice(0, 400)}`);
   const tables = Number((check.stdout ?? "").trim());
   if (!Number.isInteger(tables) || tables < 40) {
@@ -228,20 +269,30 @@ function restore(file, intoUrl) {
   console.log(`✓ استُعيدت ${tables} جدولاً. دوّن التاريخ في docs/PRODUCTION_DEPLOYMENT.md → سجل اختبار الاستعادة.`);
 }
 
-const [command, ...rest] = process.argv.slice(2);
-if (!command || command === "--help" || command === "-h") {
-  console.log(USAGE);
-  process.exit(command ? 0 : 1);
+export function main(argv = process.argv.slice(2)) {
+  const [command, ...rest] = argv;
+  if (!command || command === "--help" || command === "-h") {
+    console.log(USAGE);
+    process.exit(command ? 0 : 1);
+  }
+  if (command === "backup") {
+    backup();
+  } else if (command === "verify") {
+    if (!rest[0]) fail(1, USAGE);
+    verify(rest[0], requireCommand("pg_restore", process.env.PG_RESTORE));
+  } else if (command === "restore") {
+    const file = rest[0];
+    const intoIndex = rest.indexOf("--into");
+    if (!file || intoIndex === -1) fail(1, USAGE);
+    restore(file, rest[intoIndex + 1]);
+  } else {
+    fail(1, `أمر غير معروف: ${command}\n${USAGE}`);
+  }
 }
-if (command === "backup") {
-  backup();
-} else if (command === "verify") {
-  verify(rest[0], requireCommand("pg_restore", process.env.PG_RESTORE));
-} else if (command === "restore") {
-  const file = rest[0];
-  const intoIndex = rest.indexOf("--into");
-  if (!file || intoIndex === -1) fail(1, USAGE);
-  restore(file, rest[intoIndex + 1]);
-} else {
-  fail(1, `أمر غير معروف: ${command}\n${USAGE}`);
+
+if (
+  process.argv[1] &&
+  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+) {
+  main();
 }

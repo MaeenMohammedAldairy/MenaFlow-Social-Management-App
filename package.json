@@ -26,6 +26,10 @@
     "typecheck": "pnpm run typecheck:libs && pnpm -r --filter \"./artifacts/**\" --if-present run typecheck"
   },
   "private": true,
+  "engines": {
+    "node": ">=22.0.0",
+    "pnpm": ">=12.8.1"
+  },
   "devDependencies": {
     "eslint": "^10.15.0",
     "eslint-plugin-react-hooks": "^7.1.1",

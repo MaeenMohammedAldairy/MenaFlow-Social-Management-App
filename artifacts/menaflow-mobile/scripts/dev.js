@@ -63,18 +63,14 @@ function getLanAddress() {
 }
 
 const configuredApiDomain = process.env.EXPO_PUBLIC_DOMAIN?.trim();
+const apiPort = process.env.PORT?.trim() || "5000";
 const lanAddress = getLanAddress();
 const apiDomain =
   configuredApiDomain && !isLoopbackDomain(configuredApiDomain)
     ? configuredApiDomain
     : lanAddress
-      ? `http://${lanAddress}:5000`
-      : null;
-if (!apiDomain) {
-  throw new Error(
-    "Unable to determine this computer's LAN address. Set EXPO_PUBLIC_DOMAIN to its LAN URL, such as http://192.168.1.10:5000.",
-  );
-}
+      ? `http://${lanAddress}:${apiPort}`
+      : configuredApiDomain || `http://localhost:${apiPort}`;
 
 const env = {
   ...process.env,
@@ -82,6 +78,7 @@ const env = {
   EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY:
     process.env.CLERK_PUBLISHABLE_KEY ||
     process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY ||
+    process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY ||
     "",
   EXPO_PUBLIC_AUTH_DISABLED: process.env.EXPO_PUBLIC_AUTH_DISABLED || "false",
 };

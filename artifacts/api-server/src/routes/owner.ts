@@ -24,6 +24,9 @@ import {
   menaWhatsAppConnections,
   menaWhatsAppDirectMessages,
   menaWhatsAppMessageMedia,
+  pushNotificationOutbox,
+  pushNotificationTokens,
+  pushReceipts,
   whatsappProductExtractionJobs,
   workspaceMembers,
   workspaceSubscriptions,
@@ -33,6 +36,8 @@ import {
 import { getAuth } from "@clerk/express";
 import { backgroundWorkerSnapshots } from "../lib/background-worker-loop";
 import { computeOwnerAlerts } from "../lib/owner-alerts";
+import { clientCrashSummary } from "../lib/client-error-reports.ts";
+import { createOwnerAlertNotifier } from "../lib/owner-alert-webhook.ts";
 import { metaAutoReplyPausedCodes } from "../lib/meta-auto-reply";
 import {
   clampOwnerLimit,
@@ -41,6 +46,7 @@ import {
   ownerUsagePeriodKey,
   parseOwnerWindow,
   resolveOwnerConsoleAccess,
+  workspaceUsagePeriodKeyForSubscription,
 } from "../lib/owner-console.ts";
 import { isLocalAuthDisabled } from "../lib/owner-access";
 import { logger } from "../lib/logger";
@@ -54,6 +60,14 @@ import { logger } from "../lib/logger";
  * leaked console session cannot change a workspace.
  */
 const router: IRouter = Router();
+
+// Wired here rather than inside lib/owner-alert-webhook.ts so the lib stays
+// HTTP-free and testable; the singleton lives for the process lifetime so the
+// 10-minute throttle survives the console's 30-second polls.
+const notifyCriticalAlerts = createOwnerAlertNotifier({
+  fetchImpl: (url, init) => fetch(url, init),
+  log: { warn: (obj, msg) => logger.warn(obj, msg) },
+});
 
 const failedStatuses = ["failed", "unknown"] as const;
 
@@ -150,11 +164,24 @@ router.get("/alerts", async (_req, res) => {
     }
   }
 
+  // Client crash reports from the mobile error boundary. A table that has not
+  // been migrated yet reports nothing — the SCHEMA_BEHIND_MIGRATIONS path
+  // already names that as its own problem.
+  let clientCrashOccurrences24h = 0;
+  if (databaseOk && schemaPresent) {
+    try {
+      clientCrashOccurrences24h = (await clientCrashSummary(24)).occurrences;
+    } catch {
+      // Best effort: crash reporting diagnostics must not break the banner.
+    }
+  }
+
   const alerts = computeOwnerAlerts({
     databaseOk,
     schemaPresent,
     workers: backgroundWorkerSnapshots(),
     pushAlertsWithoutRecipients,
+    clientCrashOccurrences24h,
     env: process.env,
   });
 
@@ -163,6 +190,11 @@ router.get("/alerts", async (_req, res) => {
     alerts,
     critical: alerts.filter((entry) => entry.severity === "critical").length,
     warnings: alerts.filter((entry) => entry.severity === "warning").length,
+  });
+  // Fire-and-forget: a webhook that hangs or fails must not delay or break
+  // the console response. The notifier throttles to one send per 10 minutes.
+  void notifyCriticalAlerts(alerts, process.env).catch((error: unknown) => {
+    logger.warn({ err: error }, "Critical owner alert webhook dispatch failed");
   });
 });
 
@@ -195,6 +227,9 @@ router.get("/overview", async (_req, res) => {
     metaBacklog,
     extractionHealth,
     mediaHealth,
+    pushTokenHealth,
+    pushOutboxHealth,
+    pushReceiptHealth,
   ] = await Promise.all([
     db
       .select({
@@ -306,6 +341,25 @@ router.get("/overview", async (_req, res) => {
         failed24h: sql<number>`(count(*) filter (where ${menaWhatsAppMessageMedia.downloadStatus} = 'failed' and ${menaWhatsAppMessageMedia.updatedAt} >= ${since24h}))::int`,
       })
       .from(menaWhatsAppMessageMedia),
+    db
+      .select({
+        activeTokens: sql<number>`(count(*) filter (where ${pushNotificationTokens.enabled}))::int`,
+      })
+      .from(pushNotificationTokens),
+    db
+      .select({
+        queued: sql<number>`(count(*) filter (where ${pushNotificationOutbox.status} in ('queued', 'processing', 'sending')))::int`,
+        failed24h: sql<number>`(count(*) filter (where ${pushNotificationOutbox.status} = 'failed' and ${pushNotificationOutbox.updatedAt} >= ${since24h}))::int`,
+        unknown24h: sql<number>`(count(*) filter (where ${pushNotificationOutbox.status} = 'unknown' and ${pushNotificationOutbox.updatedAt} >= ${since24h}))::int`,
+      })
+      .from(pushNotificationOutbox),
+    db
+      .select({
+        pending: sql<number>`(count(*) filter (where ${pushReceipts.status} = 'pending'))::int`,
+        error24h: sql<number>`(count(*) filter (where ${pushReceipts.status} = 'error' and ${pushReceipts.updatedAt} >= ${since24h}))::int`,
+        expired24h: sql<number>`(count(*) filter (where ${pushReceipts.status} = 'expired' and ${pushReceipts.updatedAt} >= ${since24h}))::int`,
+      })
+      .from(pushReceipts),
   ]);
 
   res.json({
@@ -368,6 +422,15 @@ router.get("/overview", async (_req, res) => {
     mediaDownloads: {
       pending: intValue(mediaHealth[0]?.pending),
       failed24h: intValue(mediaHealth[0]?.failed24h),
+    },
+    push: {
+      activeTokens: intValue(pushTokenHealth[0]?.activeTokens),
+      outboxQueued: intValue(pushOutboxHealth[0]?.queued),
+      outboxFailed24h: intValue(pushOutboxHealth[0]?.failed24h),
+      outboxUnknown24h: intValue(pushOutboxHealth[0]?.unknown24h),
+      receiptsPending: intValue(pushReceiptHealth[0]?.pending),
+      receiptsError24h: intValue(pushReceiptHealth[0]?.error24h),
+      receiptsExpired24h: intValue(pushReceiptHealth[0]?.expired24h),
     },
   });
 });
@@ -568,7 +631,7 @@ router.get("/workspaces", async (req, res) => {
     typeof req.query["search"] === "string"
       ? req.query["search"].trim().slice(0, 80)
       : "";
-  const periodKey = ownerUsagePeriodKey();
+  const now = new Date();
 
   const rows = await db
     .select({
@@ -592,29 +655,18 @@ router.get("/workspaces", async (req, res) => {
     return;
   }
 
-  const [subscriptions, usage, members, whatsapp, meta] = await Promise.all([
+  const [subscriptions, members, whatsapp, meta] = await Promise.all([
     db
       .select({
         workspaceId: workspaceSubscriptions.workspaceId,
         planId: workspaceSubscriptions.planId,
         status: workspaceSubscriptions.status,
         trialEndsAt: workspaceSubscriptions.trialEndsAt,
+        currentPeriodStart: workspaceSubscriptions.currentPeriodStart,
+        currentPeriodEnd: workspaceSubscriptions.currentPeriodEnd,
       })
       .from(workspaceSubscriptions)
       .where(inArray(workspaceSubscriptions.workspaceId, ids)),
-    db
-      .select({
-        workspaceId: workspaceSubscriptionUsage.workspaceId,
-        aiGenerations: workspaceSubscriptionUsage.aiGenerations,
-        postsCreated: workspaceSubscriptionUsage.postsCreated,
-      })
-      .from(workspaceSubscriptionUsage)
-      .where(
-        and(
-          inArray(workspaceSubscriptionUsage.workspaceId, ids),
-          eq(workspaceSubscriptionUsage.periodKey, periodKey),
-        ),
-      ),
     db
       .select({ workspaceId: workspaceMembers.workspaceId, total: count() })
       .from(workspaceMembers)
@@ -639,13 +691,44 @@ router.get("/workspaces", async (req, res) => {
       .where(inArray(menaMetaConnections.workspaceId, ids)),
   ]);
 
+  const subscriptionByWorkspace = new Map(
+    subscriptions.map((entry) => [entry.workspaceId, entry]),
+  );
+  const periodKeyByWorkspace = new Map(
+    ids.map((id) => [
+      id,
+      workspaceUsagePeriodKeyForSubscription(
+        subscriptionByWorkspace.get(id),
+        now,
+      ),
+    ]),
+  );
+  const periodKeys = Array.from(new Set(periodKeyByWorkspace.values()));
+  const usage = await db
+    .select({
+      workspaceId: workspaceSubscriptionUsage.workspaceId,
+      periodKey: workspaceSubscriptionUsage.periodKey,
+      aiGenerations: workspaceSubscriptionUsage.aiGenerations,
+      postsCreated: workspaceSubscriptionUsage.postsCreated,
+    })
+    .from(workspaceSubscriptionUsage)
+    .where(
+      and(
+        inArray(workspaceSubscriptionUsage.workspaceId, ids),
+        inArray(workspaceSubscriptionUsage.periodKey, periodKeys),
+      ),
+    );
+
   res.json({
     hasMore,
     items: page.map((row) => {
-      const subscription = subscriptions.find(
-        (entry) => entry.workspaceId === row.id,
+      const subscription = subscriptionByWorkspace.get(row.id);
+      const expectedPeriodKey = periodKeyByWorkspace.get(row.id);
+      const usageRow = usage.find(
+        (entry) =>
+          entry.workspaceId === row.id &&
+          entry.periodKey === expectedPeriodKey,
       );
-      const usageRow = usage.find((entry) => entry.workspaceId === row.id);
       const connection = whatsapp.find((entry) => entry.workspaceId === row.id);
       const metaRow = meta.find((entry) => entry.workspaceId === row.id);
       return {
@@ -675,26 +758,33 @@ router.get("/workspaces", async (req, res) => {
 
 router.get("/workspaces/:id", async (req, res) => {
   const workspaceId = req.params["id"] ?? "";
-  const [workspace] = await db
-    .select({
-      id: workspaces.id,
-      name: workspaces.name,
-      createdAt: workspaces.createdAt,
-      createdBy: workspaces.createdBy,
-      updatedAt: workspaces.updatedAt,
-    })
-    .from(workspaces)
-    .where(eq(workspaces.id, workspaceId))
-    .limit(1);
+  const now = new Date();
+  const [[workspace], subscription] = await Promise.all([
+    db
+      .select({
+        id: workspaces.id,
+        name: workspaces.name,
+        createdAt: workspaces.createdAt,
+        createdBy: workspaces.createdBy,
+        updatedAt: workspaces.updatedAt,
+      })
+      .from(workspaces)
+      .where(eq(workspaces.id, workspaceId))
+      .limit(1),
+    db
+      .select()
+      .from(workspaceSubscriptions)
+      .where(eq(workspaceSubscriptions.workspaceId, workspaceId))
+      .limit(1),
+  ]);
   if (!workspace) {
     res.status(404).json({ error: "المساحة غير موجودة." });
     return;
   }
 
-  const since7d = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
-  const periodKey = ownerUsagePeriodKey();
+  const since7d = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+  const periodKey = workspaceUsagePeriodKeyForSubscription(subscription[0], now);
   const [
-    subscription,
     usage,
     members,
     whatsapp,
@@ -703,11 +793,6 @@ router.get("/workspaces/:id", async (req, res) => {
     whatsappReplies,
     metaReplies,
   ] = await Promise.all([
-    db
-      .select()
-      .from(workspaceSubscriptions)
-      .where(eq(workspaceSubscriptions.workspaceId, workspaceId))
-      .limit(1),
     db
       .select()
       .from(workspaceSubscriptionUsage)

@@ -122,6 +122,8 @@ import type {
   PushTokenRegisteredResponse,
   PushTokenRemovedResponse,
   ReadinessResponse,
+  ReportClientError202,
+  ReportClientErrorBody,
   RunWorkerTickGetParams,
   RunWorkerTickParams,
   ScannedPostExtraction,
@@ -3934,6 +3936,82 @@ export function useListPushTokens<TData = Awaited<ReturnType<typeof listPushToke
 
 
 
+
+export const getReportClientErrorUrl = () => {
+
+
+
+
+  return `/api/diagnostics/client-errors`
+}
+
+/**
+ * Best-effort crash intake for the mobile error boundary. Called before sign-in completes, so it is unauthenticated; writes are deduplicated per (code, UTC day) and rate limited per IP. The mobile app calls this endpoint with a plain fetch rather than the generated client, so this entry documents the contract for the server and for future clients.
+ * @summary Report a mobile app crash
+ */
+export const reportClientError = async (reportClientErrorBody: ReportClientErrorBody, options?: Parameters<typeof customFetch>[1]): Promise<ReportClientError202> => {
+
+  return customFetch<ReportClientError202>(getReportClientErrorUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(reportClientErrorBody)
+  }
+);}
+
+
+
+
+
+export const getReportClientErrorMutationKey = () => ['reportClientError'] as const;
+
+export const getReportClientErrorMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof reportClientError>>, TError,ReportClientErrorMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof reportClientError>>, TError,ReportClientErrorMutationVariables, TContext> => {
+
+const mutationKey = getReportClientErrorMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof reportClientError>>, ReportClientErrorMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  reportClientError(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ReportClientErrorMutationResult = NonNullable<Awaited<ReturnType<typeof reportClientError>>>
+    export type ReportClientErrorMutationBody = BodyType<ReportClientErrorBody>
+    export type ReportClientErrorMutationError = ErrorType<ApiError>
+    export type ReportClientErrorMutationVariables = {data: BodyType<ReportClientErrorBody>}
+
+    /**
+ * Best-effort crash intake for the mobile error boundary. Called before sign-in completes, so it is unauthenticated; writes are deduplicated per (code, UTC day) and rate limited per IP. The mobile app calls this endpoint with a plain fetch rather than the generated client, so this entry documents the contract for the server and for future clients.
+ * @summary Report a mobile app crash
+ */
+export const useReportClientError = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof reportClientError>>, TError,ReportClientErrorMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof reportClientError>>,
+        TError,
+        ReportClientErrorMutationVariables,
+        TContext
+      > => {
+      return useMutation(getReportClientErrorMutationOptions(options));
+    }
 
 export const getGetOrderSummaryUrl = () => {
 

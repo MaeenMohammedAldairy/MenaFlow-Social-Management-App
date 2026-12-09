@@ -1,7 +1,7 @@
 # MenaFlow — one host, two processes.
 #
 # What runs here:
-#   api        the Express process (HTTP + the 19 in-process workers)
+#   api        the Express process (HTTP + the 27 in-process workers)
 #   evolution  the WhatsApp bridge the API talks to
 #
 # What deliberately does NOT run here:

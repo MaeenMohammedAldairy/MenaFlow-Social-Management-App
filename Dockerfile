@@ -65,8 +65,7 @@ RUN groupadd --system --gid 1001 menaflow \
   && useradd --system --uid 1001 --gid menaflow --create-home menaflow
 
 ENV NODE_ENV=production \
-    PORT=8080 \
-    MENA_UPLOADS_FALLBACK_ROOT=/data/fallback
+    PORT=8080
 
 WORKDIR /app
 
@@ -77,11 +76,6 @@ WORKDIR /app
 COPY --from=build --chown=menaflow:menaflow /app/artifacts/api-server/dist /app/artifacts/api-server/dist
 COPY --from=build --chown=menaflow:menaflow /prod/api/node_modules /app/artifacts/api-server/node_modules
 COPY --from=build --chown=menaflow:menaflow /app/artifacts/owner-console/dist /app/artifacts/owner-console/dist
-
-# Local media fallback is development-only; the directory exists so that a
-# misconfigured production instance fails at startup validation (BUG-009) with a
-# clear message rather than a permission error at upload time.
-RUN mkdir -p /data/fallback && chown -R menaflow:menaflow /data
 
 USER menaflow
 
