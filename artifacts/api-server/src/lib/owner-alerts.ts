@@ -30,6 +30,15 @@ export type OwnerAlertInput = {
   schemaPresent: boolean;
   /** Worker snapshots from this process; empty means they never started. */
   workers: WorkerHealth[];
+  /**
+   * Settled push alerts in the last 24 hours that reached no registered device.
+   *
+   * `recipient_count = 0` is a legitimate outcome for a single alert, so it is
+   * not an error on its own — but a deployment where every alert reaches nobody
+   * is delivering nothing while every other signal reads healthy. The count is
+   * what turns that silence into a banner.
+   */
+  pushAlertsWithoutRecipients: number;
   env: Record<string, string | undefined>;
 };
 
@@ -98,6 +107,15 @@ export function computeOwnerAlerts(input: OwnerAlertInput): OwnerAlert[] {
       "warning",
       "إشعارات الدفع معطّلة: لا يوجد EXPO_PUSH_ACCESS_TOKEN.",
       "بدون هذا المفتاح لا يُرسل أي إشعار ولا تُصفّ التنبيهات، فلا يعرف التاجر أن منشوراً فشل أو طلباً وصل. أنشئ المفتاح بنطاق «Send push notifications» فقط.",
+    );
+  }
+
+  if (input.pushAlertsWithoutRecipients > 0) {
+    push(
+      "push-no-recipients",
+      "warning",
+      `تنبيهات وصلت إلى صفر جهاز (${input.pushAlertsWithoutRecipients} في آخر 24 ساعة).`,
+      "أُرسلت هذه التنبيهات إلى تجار لا يملكون جهازاً مسجّلاً. تحقّق من أن التطبيق يطلب إذن الإشعارات ويسجّل رمز الجهاز عند تسجيل الدخول، ومن أن الأجهزة لم تُعطَّل بعد DeviceNotRegistered.",
     );
   }
 
