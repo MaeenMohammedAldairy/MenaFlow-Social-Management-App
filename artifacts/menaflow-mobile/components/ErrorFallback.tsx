@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState } from "react";
 import {
   Modal,
   Platform,
@@ -6,13 +6,13 @@ import {
   ScrollView,
   StyleSheet,
   View,
-} from 'react-native';
-import { CairoText as Text } from '@/components/CairoTypography';
-import { LucideIcon as Icon } from '@/components/LucideIcon';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useColors } from '@/hooks/useColors';
-import { reloadAppAsync } from 'expo';
-import { describeError } from '@/lib/error-diagnostics';
+} from "react-native";
+import { CairoText as Text } from "@/components/CairoTypography";
+import { LucideIcon as Icon } from "@/components/LucideIcon";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useColors } from "@/hooks/useColors";
+import { reloadAppAsync } from "expo";
+import { describeError } from "@/lib/error-diagnostics";
 
 export type ErrorFallbackProps = {
   error: Error;
@@ -40,7 +40,7 @@ export function ErrorFallback({
     try {
       await reloadAppAsync();
     } catch (restartError) {
-      console.error('Failed to restart app:', restartError);
+      console.error("Failed to restart app:", restartError);
       setIsRestarting(false);
       resetError();
     }
@@ -58,9 +58,9 @@ export function ErrorFallback({
   };
 
   const monoFont = Platform.select({
-    ios: 'Menlo',
-    android: 'monospace',
-    default: 'monospace',
+    ios: "Menlo",
+    android: "monospace",
+    default: "monospace",
   });
 
   return (
@@ -136,9 +136,12 @@ export function ErrorFallback({
           style={styles.detailsToggle}
         >
           <Text
-            style={[styles.detailsToggleText, { color: colors.mutedForeground }]}
+            style={[
+              styles.detailsToggleText,
+              { color: colors.mutedForeground },
+            ]}
           >
-            {showDetails ? 'إخفاء التفاصيل التقنية' : 'عرض التفاصيل التقنية'}
+            {showDetails ? "إخفاء التفاصيل التقنية" : "عرض التفاصيل التقنية"}
           </Text>
         </Pressable>
         {showDetails ? (
@@ -156,18 +159,20 @@ export function ErrorFallback({
               ]}
             >
               {`الرمز: ${diagnostics.code}\nالنوع: ${diagnostics.name}\nالرسالة: ${diagnostics.message}${
-                diagnostics.stack ? `\n\n${diagnostics.stack}` : ''
+                diagnostics.stack ? `\n\n${diagnostics.stack}` : ""
               }${
                 componentStack
                   ? `\n\nمسار المكوّنات:\n${componentStack.trim()}`
-                  : ''
+                  : ""
               }`}
             </Text>
           </View>
         ) : null}
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={isRestarting ? 'جارٍ إعادة تحميل التطبيق' : 'إعادة تحميل التطبيق'}
+          accessibilityLabel={
+            isRestarting ? "جارٍ إعادة تحميل التطبيق" : "إعادة تحميل التطبيق"
+          }
           accessibilityState={{ disabled: isRestarting, busy: isRestarting }}
           disabled={isRestarting}
           onPress={() => void handleRestart()}
@@ -180,14 +185,14 @@ export function ErrorFallback({
           ]}
         >
           <Icon
-            name={isRestarting ? 'clock' : 'refresh-cw'}
+            name={isRestarting ? "clock" : "refresh-cw"}
             size={18}
             color={colors.primaryForeground}
           />
           <Text
             style={[styles.buttonText, { color: colors.primaryForeground }]}
           >
-            {isRestarting ? 'جارٍ إعادة التحميل…' : 'أعد المحاولة'}
+            {isRestarting ? "جارٍ إعادة التحميل…" : "أعد المحاولة"}
           </Text>
         </Pressable>
       </View>
@@ -199,7 +204,9 @@ export function ErrorFallback({
           transparent={true}
           onRequestClose={() => setIsModalVisible(false)}
         >
-          <View style={[styles.modalOverlay, { backgroundColor: colors.overlay }]}>
+          <View
+            style={[styles.modalOverlay, { backgroundColor: colors.overlay }]}
+          >
             <View
               /* Keeps VoiceOver/TalkBack from walking into the screen behind the
                  modal — invisible in the layout, but the difference between a
@@ -271,16 +278,16 @@ export function ErrorFallback({
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    width: '100%',
-    height: '100%',
-    justifyContent: 'center',
-    alignItems: 'center',
+    width: "100%",
+    height: "100%",
+    justifyContent: "center",
+    alignItems: "center",
     paddingHorizontal: 20,
   },
   content: {
-    alignItems: 'center',
+    alignItems: "center",
     gap: 22,
-    width: '100%',
+    width: "100%",
     maxWidth: 480,
     padding: 32,
     borderWidth: 1,
@@ -294,77 +301,90 @@ const styles = StyleSheet.create({
     width: 72,
     height: 72,
     borderRadius: 24,
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: "center",
+    justifyContent: "center",
     borderWidth: 1,
   },
-  errorCode: { fontSize: 12.5, textAlign: 'center' },
-  detailsToggle: { minHeight: 44, justifyContent: 'center', paddingVertical: 2 },
-  detailsToggleText: { fontSize: 13, fontWeight: '700', textDecorationLine: 'underline' },
+  errorCode: { fontSize: 12, textAlign: "center" },
+  detailsToggle: {
+    minHeight: 44,
+    justifyContent: "center",
+    paddingVertical: 2,
+  },
+  detailsToggleText: {
+    fontSize: 13,
+    fontWeight: "700",
+    textDecorationLine: "underline",
+  },
   detailsBox: {
-    width: '100%',
+    width: "100%",
     maxHeight: 220,
     padding: 12,
     borderRadius: 12,
     borderWidth: 1,
   },
-  detailsText: { fontSize: 12, lineHeight: 18, textAlign: 'left', writingDirection: 'ltr' },
+  detailsText: {
+    fontSize: 12,
+    lineHeight: 18,
+    textAlign: "left",
+    writingDirection: "ltr",
+  },
   messageGroup: {
-    alignItems: 'center',
+    alignItems: "center",
     gap: 10,
   },
   title: {
     fontSize: 23,
-    fontWeight: '800',
-    textAlign: 'center',
+    fontWeight: "800",
+    textAlign: "center",
     lineHeight: 34,
   },
   message: {
     fontSize: 15,
-    textAlign: 'center',
+    textAlign: "center",
     lineHeight: 24,
     maxWidth: 340,
   },
   topButton: {
-    position: 'absolute',
+    position: "absolute",
     start: 16,
     width: 44,
     height: 44,
     borderRadius: 12,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
     zIndex: 10,
   },
   button: {
     minHeight: 52,
-    alignSelf: 'stretch',
+    alignSelf: "stretch",
     borderRadius: 16,
     paddingHorizontal: 18,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
     gap: 9,
   },
   buttonText: {
-    fontWeight: '700',
-    textAlign: 'center',
+    fontWeight: "700",
+    textAlign: "center",
     fontSize: 14,
   },
   modalOverlay: {
     flex: 1,
-    justifyContent: 'flex-end',
+    justifyContent: "flex-end",
   },
   modalContainer: {
-    width: '100%',
-    height: '90%',
+    width: "100%",
+    height: "90%",
     borderTopLeftRadius: 16,
     borderTopRightRadius: 16,
   },
   modalHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
     paddingHorizontal: 16,
     paddingTop: 16,
     paddingBottom: 12,
@@ -372,13 +392,13 @@ const styles = StyleSheet.create({
   },
   modalTitle: {
     fontSize: 20,
-    fontWeight: '600',
+    fontWeight: "600",
   },
   closeButton: {
     width: 44,
     height: 44,
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: "center",
+    justifyContent: "center",
   },
   modalScrollView: {
     flex: 1,
@@ -387,15 +407,15 @@ const styles = StyleSheet.create({
     padding: 16,
   },
   errorContainer: {
-    width: '100%',
+    width: "100%",
     borderRadius: 8,
-    overflow: 'hidden',
+    overflow: "hidden",
     padding: 16,
   },
   errorText: {
     fontSize: 12,
     lineHeight: 18,
-    width: '100%',
-    writingDirection: 'ltr',
+    width: "100%",
+    writingDirection: "ltr",
   },
 });

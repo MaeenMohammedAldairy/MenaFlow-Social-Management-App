@@ -391,6 +391,7 @@ export function SourcesConnectionsPanel({
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel={`إلغاء ربط ${source.name}`}
+                  testID={`source-disconnect-${source.key}`}
                   accessibilityState={{
                     disabled: actionDisabled,
                     busy: isDisconnecting,
@@ -591,7 +592,7 @@ const styles = StyleSheet.create({
     flexWrap: "nowrap",
   },
   sourceName: {
-    fontSize: 15.5,
+    fontSize: 16,
     fontWeight: "800",
     textAlign: "right",
     flexShrink: 1,
@@ -656,7 +657,7 @@ const styles = StyleSheet.create({
   },
   refreshNoticeText: {
     flexShrink: 1,
-    fontSize: 12.5,
+    fontSize: 12,
     lineHeight: 18,
     textAlign: "right",
   },

@@ -1,11 +1,5 @@
 import React from "react";
-import {
-  Modal,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  View,
-} from "react-native";
+import { Modal, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { CairoText as Text } from "@/components/CairoTypography";
 import { LucideIcon as Icon } from "@/components/LucideIcon";
@@ -57,6 +51,7 @@ export function AppSheet({
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`إغلاق ${title}`}
+          testID="sheet-backdrop"
           onPress={onClose}
           style={[styles.backdrop, { backgroundColor: colors.overlay }]}
         />

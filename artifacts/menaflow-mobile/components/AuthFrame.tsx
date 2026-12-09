@@ -65,7 +65,11 @@ export function AuthFrame({
       <BrandMark height={withHero ? (compact ? 22 : 26) : 34} />
       <Text
         style={[
-          withHero ? (compact ? styles.brandNameHeroCompact : styles.brandNameHero) : styles.brandName,
+          withHero
+            ? compact
+              ? styles.brandNameHeroCompact
+              : styles.brandNameHero
+            : styles.brandName,
           { color: theme.foreground },
         ]}
       >
@@ -93,7 +97,8 @@ export function AuthFrame({
         contentContainerStyle={[
           styles.content,
           {
-            paddingTop: Math.max(insets.top, Platform.OS === "web" ? 20 : 10) + 12,
+            paddingTop:
+              Math.max(insets.top, Platform.OS === "web" ? 20 : 10) + 12,
             paddingBottom: Math.max(insets.bottom, 24) + 12,
           },
         ]}
@@ -381,7 +386,11 @@ const styles = StyleSheet.create({
   },
   brandName: { fontSize: 26, fontWeight: "900", letterSpacing: -0.6 },
   brandNameHero: { fontSize: 20, fontWeight: "900", letterSpacing: -0.5 },
-  brandNameHeroCompact: { fontSize: 17, fontWeight: "900", letterSpacing: -0.4 },
+  brandNameHeroCompact: {
+    fontSize: 17,
+    fontWeight: "900",
+    letterSpacing: -0.4,
+  },
   heading: { alignItems: "center", gap: 6 },
   title: {
     fontSize: 25,
@@ -403,9 +412,9 @@ const styles = StyleSheet.create({
   },
   heroTitleCompact: { fontSize: 21, lineHeight: 30 },
   heroSubtitle: {
-    fontSize: 13.5,
+    fontSize: 14,
     lineHeight: 22,
     textAlign: "right",
   },
-  heroSubtitleCompact: { fontSize: 12.5, lineHeight: 20 },
+  heroSubtitleCompact: { fontSize: 12, lineHeight: 20 },
 });

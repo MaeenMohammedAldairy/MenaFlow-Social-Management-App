@@ -165,6 +165,6 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     paddingHorizontal: 20,
   },
-  buttonText: { fontSize: 14.5, fontWeight: "800" },
-  autoReturnNote: { fontSize: 12.5, lineHeight: 18, textAlign: "center" },
+  buttonText: { fontSize: 15, fontWeight: "800" },
+  autoReturnNote: { fontSize: 12, lineHeight: 18, textAlign: "center" },
 });

@@ -1578,14 +1578,14 @@ const styles = StyleSheet.create({
   },
   setupBannerCopy: { flex: 1, gap: 2 },
   setupBannerTitle: { fontSize: 15, fontWeight: "800" },
-  setupBannerBody: { fontSize: 13.5, lineHeight: 20 },
+  setupBannerBody: { fontSize: 14, lineHeight: 20 },
   setupBannerAction: {
     minHeight: 44,
     justifyContent: "center",
     borderRadius: 10,
     paddingHorizontal: 14,
   },
-  setupBannerActionText: { fontSize: 13.5, fontWeight: "700" },
+  setupBannerActionText: { fontSize: 14, fontWeight: "700" },
   setupBannerDismiss: {
     minWidth: 44,
     minHeight: 44,
@@ -1602,7 +1602,7 @@ const styles = StyleSheet.create({
   },
   setupCardTitleGroup: { flexDirection: "row", alignItems: "center", gap: 8 },
   setupCardTitle: { fontSize: 15, fontWeight: "800" },
-  setupCardProgress: { fontSize: 12.5, fontWeight: "700" },
+  setupCardProgress: { fontSize: 12, fontWeight: "700" },
   setupStepRow: {
     minHeight: 44,
     flexDirection: "row",
@@ -1633,7 +1633,7 @@ const styles = StyleSheet.create({
     fontWeight: "800",
     textAlign: "right",
   },
-  orderNotificationText: { fontSize: 13.5, lineHeight: 20, textAlign: "right" },
+  orderNotificationText: { fontSize: 14, lineHeight: 20, textAlign: "right" },
   hero: {
     borderRadius: 20,
     borderWidth: 1,
@@ -1704,10 +1704,10 @@ const styles = StyleSheet.create({
     fontWeight: "700",
   },
   metricDescription: { fontSize: 13, lineHeight: 18, textAlign: "right" },
-  link: { fontSize: 13.5, fontWeight: "700" },
+  link: { fontSize: 14, fontWeight: "700" },
   channelHeading: { gap: 3 },
   channelSectionSubtitle: {
-    fontSize: 13.5,
+    fontSize: 14,
     lineHeight: 20,
     textAlign: "right",
   },
@@ -1772,7 +1772,7 @@ const styles = StyleSheet.create({
   },
   channelName: { fontSize: 14, fontWeight: "700", flexShrink: 1 },
   channelState: {
-    fontSize: 12.5,
+    fontSize: 12,
     lineHeight: 16,
     textAlign: "center",
     flexShrink: 1,
@@ -1789,13 +1789,13 @@ const styles = StyleSheet.create({
   },
   channelHintText: {
     flex: 1,
-    fontSize: 13.5,
+    fontSize: 14,
     lineHeight: 20,
     textAlign: "right",
   },
   channelAccount: {
     maxWidth: "100%",
-    fontSize: 12.5,
+    fontSize: 12,
     lineHeight: 16,
     textAlign: "center",
   },
@@ -1830,7 +1830,7 @@ const styles = StyleSheet.create({
   },
   activityStatus: { alignSelf: "flex-start" },
   activityTitle: { fontSize: 14, fontWeight: "700", textAlign: "right" },
-  activityDescription: { fontSize: 13.5, lineHeight: 20, textAlign: "right" },
+  activityDescription: { fontSize: 14, lineHeight: 20, textAlign: "right" },
   activityPlatform: {
     flexDirection: "row",
     alignItems: "center",

@@ -1,17 +1,31 @@
 import { randomUUID } from "expo-crypto";
-import React, { useState } from 'react';
-import { Pressable, RefreshControl, StyleSheet, View } from 'react-native';
-import { CairoText as Text } from '@/components/CairoTypography';
-import { LucideIcon as Icon } from '@/components/LucideIcon';
-import { ActionButton, BrandHeader, EmptyState, Page, Panel, SectionTitle } from '@/components/Ui';
-import { useColors } from '@/hooks/useColors';
-import { router } from 'expo-router';
-import { getGetSocialConnectionsQueryKey, getPostReportSummary, getSocialConnections } from '@workspace/api-client-react';
-import { useQuery } from '@tanstack/react-query';
-import { useAuth } from '@clerk/expo';
-import { isLocalAuthDisabled } from '@/constants/auth';
-import { formatArabicNumber } from '@/lib/formatting';
-import { getProductExtractionMetrics, type ProductExtractionMetrics } from '@/lib/product-catalog-api';
+import React, { useState } from "react";
+import { Pressable, RefreshControl, StyleSheet, View } from "react-native";
+import { CairoText as Text } from "@/components/CairoTypography";
+import { LucideIcon as Icon } from "@/components/LucideIcon";
+import {
+  ActionButton,
+  BrandHeader,
+  EmptyState,
+  Page,
+  Panel,
+  SectionTitle,
+} from "@/components/Ui";
+import { useColors } from "@/hooks/useColors";
+import { router } from "expo-router";
+import {
+  getGetSocialConnectionsQueryKey,
+  getPostReportSummary,
+  getSocialConnections,
+} from "@workspace/api-client-react";
+import { useQuery } from "@tanstack/react-query";
+import { useAuth } from "@clerk/expo";
+import { isLocalAuthDisabled } from "@/constants/auth";
+import { formatArabicNumber } from "@/lib/formatting";
+import {
+  getProductExtractionMetrics,
+  type ProductExtractionMetrics,
+} from "@/lib/product-catalog-api";
 
 export function ReportsScreen() {
   if (isLocalAuthDisabled) return <ReportsScreenContent userId={null} />;
@@ -29,18 +43,18 @@ function ReportsScreenContent({ userId }: { userId: string | null }) {
   const [dateRange, setDateRange] = useState<"all" | "7" | "30">("30");
 
   const reportSummaryQuery = useQuery({
-    queryKey: ['posts', 'report-summary', userId ?? 'local', dateRange],
+    queryKey: ["posts", "report-summary", userId ?? "local", dateRange],
     queryFn: () => getPostReportSummary({ range: dateRange }),
   });
   const connectionsQuery = useQuery({
     queryKey: [
       ...getGetSocialConnectionsQueryKey(),
-      userId ?? 'local',
+      userId ?? "local",
     ] as const,
     queryFn: getSocialConnections,
   });
   const extractionMetricsQuery = useQuery({
-    queryKey: ['product-extraction-metrics', userId ?? 'local'],
+    queryKey: ["product-extraction-metrics", userId ?? "local"],
     queryFn: getProductExtractionMetrics,
   });
   const connections = connectionsQuery.data;
@@ -60,7 +74,9 @@ function ReportsScreenContent({ userId }: { userId: string | null }) {
   const displayCount = (value: number) =>
     summary ? formatArabicNumber(value) : "—";
 
-  const hasConnections = Boolean(connections?.facebook || connections?.instagram);
+  const hasConnections = Boolean(
+    connections?.facebook || connections?.instagram,
+  );
 
   const onRefresh = async () => {
     setRefreshing(true);
@@ -105,11 +121,18 @@ function ReportsScreenContent({ userId }: { userId: string | null }) {
 
       {reportSummaryQuery.isError ? (
         <Panel style={styles.connectionNotice}>
-          <Text style={[styles.connectionNoticeText, { color: colors.mutedForeground }]}>
+          <Text
+            style={[
+              styles.connectionNoticeText,
+              { color: colors.mutedForeground },
+            ]}
+          >
             تعذّر تحميل أرقام التقرير كاملة من الخادم.
           </Text>
           <ActionButton
-            label={reportSummaryQuery.isFetching ? "جارٍ التحميل…" : "إعادة المحاولة"}
+            label={
+              reportSummaryQuery.isFetching ? "جارٍ التحميل…" : "إعادة المحاولة"
+            }
             icon={reportSummaryQuery.isFetching ? "clock" : "refresh-cw"}
             secondary
             disabled={reportSummaryQuery.isFetching}
@@ -149,7 +172,10 @@ function ReportsScreenContent({ userId }: { userId: string | null }) {
         <View style={styles.rangeOptions}>
           {[
             { value: "7" as const, label: `آخر ${formatArabicNumber(7)} أيام` },
-            { value: "30" as const, label: `آخر ${formatArabicNumber(30)} يوماً` },
+            {
+              value: "30" as const,
+              label: `آخر ${formatArabicNumber(30)} يوماً`,
+            },
             { value: "all" as const, label: "كل الفترات" },
           ].map((item) => (
             <Pressable
@@ -161,7 +187,9 @@ function ReportsScreenContent({ userId }: { userId: string | null }) {
                 styles.rangeChip,
                 {
                   backgroundColor:
-                    dateRange === item.value ? colors.primary : colors.secondary,
+                    dateRange === item.value
+                      ? colors.primary
+                      : colors.secondary,
                   borderColor:
                     dateRange === item.value ? colors.primary : colors.border,
                 },
@@ -184,16 +212,41 @@ function ReportsScreenContent({ userId }: { userId: string | null }) {
           ))}
         </View>
         <Text style={[styles.rangeHint, { color: colors.mutedForeground }]}>
-          تُحتسب العناصر حسب تاريخ الرسالة المصدر، أو تاريخ إنشاء المحتوى عند عدم توفره. هذه مؤشرات حجم وليست بيانات الوصول أو التفاعل.
+          تُحتسب العناصر حسب تاريخ الرسالة المصدر، أو تاريخ إنشاء المحتوى عند عدم
+          توفره. هذه مؤشرات حجم وليست بيانات الوصول أو التفاعل.
         </Text>
       </Panel>
 
       <View style={styles.statsGrid}>
         {[
-          { label: 'إجمالي المحتوى', value: displayCount(totalPosts), icon: 'file-text' as const, tint: colors.primary, status: 'all' },
-          { label: 'مسودات', value: displayCount(draft), icon: 'edit-3' as const, tint: colors.blue, status: 'draft' },
-          { label: 'قيد المراجعة', value: displayCount(review), icon: 'eye' as const, tint: colors.warning, status: 'review' },
-          { label: 'منشورات منشورة', value: displayCount(published), icon: 'send' as const, tint: colors.green, status: 'published' },
+          {
+            label: "إجمالي المحتوى",
+            value: displayCount(totalPosts),
+            icon: "file-text" as const,
+            tint: colors.primary,
+            status: "all",
+          },
+          {
+            label: "مسودات",
+            value: displayCount(draft),
+            icon: "edit-3" as const,
+            tint: colors.blue,
+            status: "draft",
+          },
+          {
+            label: "قيد المراجعة",
+            value: displayCount(review),
+            icon: "eye" as const,
+            tint: colors.warning,
+            status: "review",
+          },
+          {
+            label: "منشورات منشورة",
+            value: displayCount(published),
+            icon: "send" as const,
+            tint: colors.green,
+            status: "published",
+          },
         ].map((item) => (
           <Pressable
             key={item.label}
@@ -216,10 +269,7 @@ function ReportsScreenContent({ userId }: { userId: string | null }) {
             <Panel style={styles.statCard}>
               <View style={styles.statCardHeading}>
                 <View
-                  style={[
-                    styles.statIcon,
-                    { backgroundColor: colors.accent },
-                  ]}
+                  style={[styles.statIcon, { backgroundColor: colors.accent }]}
                 >
                   <Icon name={item.icon} size={17} color={item.tint} />
                 </View>
@@ -227,7 +277,9 @@ function ReportsScreenContent({ userId }: { userId: string | null }) {
                   {item.value}
                 </Text>
               </View>
-              <Text style={[styles.statLabel, { color: colors.mutedForeground }]}>
+              <Text
+                style={[styles.statLabel, { color: colors.mutedForeground }]}
+              >
                 {item.label}
               </Text>
             </Panel>
@@ -241,82 +293,166 @@ function ReportsScreenContent({ userId }: { userId: string | null }) {
           action={
             <Pressable
               accessibilityRole="button"
-              onPress={() =>
-                router.push("/(tabs)/more/accounts")
-              }
+              onPress={() => router.push("/(tabs)/more/accounts")}
               hitSlop={10}
             >
-              <Text style={[styles.link, { color: colors.primary }]}>حسابات النشر</Text>
+              <Text style={[styles.link, { color: colors.primary }]}>
+                حسابات النشر
+              </Text>
             </Pressable>
           }
         />
         <View style={styles.channelsList}>
-          <View style={[styles.channelItem, { borderColor: colors.border, backgroundColor: colors.background }]}>
+          <View
+            style={[
+              styles.channelItem,
+              {
+                borderColor: colors.border,
+                backgroundColor: colors.background,
+              },
+            ]}
+          >
             <View style={styles.channelMeta}>
-              <View style={[styles.channelIconWrap, { backgroundColor: colors.accent }]}>
+              <View
+                style={[
+                  styles.channelIconWrap,
+                  { backgroundColor: colors.accent },
+                ]}
+              >
                 <Icon name="instagram" size={18} color={colors.instagram} />
               </View>
               <View style={styles.channelInfo}>
-                <Text numberOfLines={2} ellipsizeMode="tail" style={[styles.channelTitle, { color: colors.foreground }]}>
+                <Text
+                  numberOfLines={2}
+                  ellipsizeMode="tail"
+                  style={[styles.channelTitle, { color: colors.foreground }]}
+                >
                   {connections?.instagram
                     ? `إنستغرام (@${connections.instagram.accountName})`
                     : "إنستغرام"}
                 </Text>
-                <Text style={[styles.channelSub, { color: colors.mutedForeground }]}>
+                <Text
+                  style={[styles.channelSub, { color: colors.mutedForeground }]}
+                >
                   محتوى مخصص للقناة
                 </Text>
               </View>
             </View>
-            <View style={[styles.channelCount, { backgroundColor: colors.accent }]}>
-              <Text style={[styles.channelCountText, { color: colors.instagram }]}>{displayCount(igPosts)}</Text>
+            <View
+              style={[styles.channelCount, { backgroundColor: colors.accent }]}
+            >
+              <Text
+                style={[styles.channelCountText, { color: colors.instagram }]}
+              >
+                {displayCount(igPosts)}
+              </Text>
             </View>
           </View>
-          <View style={[styles.channelItem, { borderColor: colors.border, backgroundColor: colors.background }]}>
+          <View
+            style={[
+              styles.channelItem,
+              {
+                borderColor: colors.border,
+                backgroundColor: colors.background,
+              },
+            ]}
+          >
             <View style={styles.channelMeta}>
-              <View style={[styles.channelIconWrap, { backgroundColor: colors.accent }]}>
+              <View
+                style={[
+                  styles.channelIconWrap,
+                  { backgroundColor: colors.accent },
+                ]}
+              >
                 <Icon name="facebook" size={18} color={colors.facebook} />
               </View>
               <View style={styles.channelInfo}>
-                <Text numberOfLines={2} ellipsizeMode="tail" style={[styles.channelTitle, { color: colors.foreground }]}>
+                <Text
+                  numberOfLines={2}
+                  ellipsizeMode="tail"
+                  style={[styles.channelTitle, { color: colors.foreground }]}
+                >
                   {connections?.facebook
                     ? `فيسبوك (${connections.facebook.accountName})`
                     : "فيسبوك"}
                 </Text>
-                <Text style={[styles.channelSub, { color: colors.mutedForeground }]}>
+                <Text
+                  style={[styles.channelSub, { color: colors.mutedForeground }]}
+                >
                   محتوى مخصص للقناة
                 </Text>
               </View>
             </View>
-            <View style={[styles.channelCount, { backgroundColor: colors.accent }]}>
-              <Text style={[styles.channelCountText, { color: colors.facebook }]}>{displayCount(fbPosts)}</Text>
+            <View
+              style={[styles.channelCount, { backgroundColor: colors.accent }]}
+            >
+              <Text
+                style={[styles.channelCountText, { color: colors.facebook }]}
+              >
+                {displayCount(fbPosts)}
+              </Text>
             </View>
           </View>
-          <View style={[styles.channelItem, { borderColor: colors.border, backgroundColor: colors.background }]}>
+          <View
+            style={[
+              styles.channelItem,
+              {
+                borderColor: colors.border,
+                backgroundColor: colors.background,
+              },
+            ]}
+          >
             <View style={styles.channelMeta}>
-              <View style={[styles.channelIconWrap, { backgroundColor: colors.accent }]}>
+              <View
+                style={[
+                  styles.channelIconWrap,
+                  { backgroundColor: colors.accent },
+                ]}
+              >
                 <Icon name="whatsapp" size={18} color={colors.whatsapp} />
               </View>
               <View style={styles.channelInfo}>
-                <Text style={[styles.channelTitle, { color: colors.foreground }]}>
+                <Text
+                  style={[styles.channelTitle, { color: colors.foreground }]}
+                >
                   واتساب
                 </Text>
-                <Text style={[styles.channelSub, { color: colors.mutedForeground }]}>
+                <Text
+                  style={[styles.channelSub, { color: colors.mutedForeground }]}
+                >
                   محتوى مخصص للقناة
                 </Text>
               </View>
             </View>
-            <View style={[styles.channelCount, { backgroundColor: colors.accent }]}>
-              <Text style={[styles.channelCountText, { color: colors.accentForeground }]}>{displayCount(waPosts)}</Text>
+            <View
+              style={[styles.channelCount, { backgroundColor: colors.accent }]}
+            >
+              <Text
+                style={[
+                  styles.channelCountText,
+                  { color: colors.accentForeground },
+                ]}
+              >
+                {displayCount(waPosts)}
+              </Text>
             </View>
           </View>
         </View>
         {connectionsQuery.isError ? (
           <View style={styles.connectionNotice}>
-            <Text style={[styles.connectionNoticeText, { color: colors.mutedForeground }]}>
-              تعذّر التحقق من ربط حسابات النشر. أعداد المحتوى أعلاه مستقلة عن حالة الربط.
+            <Text
+              style={[
+                styles.connectionNoticeText,
+                { color: colors.mutedForeground },
+              ]}
+            >
+              تعذّر التحقق من ربط حسابات النشر. أعداد المحتوى أعلاه مستقلة عن
+              حالة الربط.
             </Text>
             <ActionButton
-              label={connectionsQuery.isFetching ? "جارٍ التحقق…" : "إعادة المحاولة"}
+              label={
+                connectionsQuery.isFetching ? "جارٍ التحقق…" : "إعادة المحاولة"
+              }
               icon={connectionsQuery.isFetching ? "clock" : "refresh-cw"}
               secondary
               disabled={connectionsQuery.isFetching}
@@ -333,9 +469,7 @@ function ReportsScreenContent({ userId }: { userId: string | null }) {
             <ActionButton
               label="إدارة حسابات النشر"
               icon="link"
-              onPress={() =>
-                router.push("/(tabs)/more/accounts")
-              }
+              onPress={() => router.push("/(tabs)/more/accounts")}
             />
           </View>
         ) : null}
@@ -345,13 +479,48 @@ function ReportsScreenContent({ userId }: { userId: string | null }) {
         <SectionTitle title="حالة سير العمل والمحتوى" />
         <View style={styles.workflowList}>
           {[
-            { label: 'المسودات', value: displayCount(draft), tint: colors.blue, status: 'draft' },
-            { label: 'قيد المراجعة', value: displayCount(review), tint: colors.warning, status: 'review' },
-            { label: 'معتمدة', value: displayCount(approved), tint: colors.blue, status: 'approved' },
-            { label: 'مجدولة', value: displayCount(scheduled), tint: colors.instagram, status: 'scheduled' },
-            { label: 'قيد النشر', value: displayCount(publishing), tint: colors.blue, status: 'publishing' },
-            { label: 'تعذّر نشرها', value: displayCount(failed), tint: colors.warning, status: 'failed' },
-            { label: 'منشورة', value: displayCount(published), tint: colors.primary, status: 'published' },
+            {
+              label: "المسودات",
+              value: displayCount(draft),
+              tint: colors.blue,
+              status: "draft",
+            },
+            {
+              label: "قيد المراجعة",
+              value: displayCount(review),
+              tint: colors.warning,
+              status: "review",
+            },
+            {
+              label: "معتمدة",
+              value: displayCount(approved),
+              tint: colors.blue,
+              status: "approved",
+            },
+            {
+              label: "مجدولة",
+              value: displayCount(scheduled),
+              tint: colors.instagram,
+              status: "scheduled",
+            },
+            {
+              label: "قيد النشر",
+              value: displayCount(publishing),
+              tint: colors.blue,
+              status: "publishing",
+            },
+            {
+              label: "تعذّر نشرها",
+              value: displayCount(failed),
+              tint: colors.warning,
+              status: "failed",
+            },
+            {
+              label: "منشورة",
+              value: displayCount(published),
+              tint: colors.primary,
+              status: "published",
+            },
           ].map((item) => (
             <Pressable
               key={item.label}
@@ -431,7 +600,12 @@ function ExtractionMetricsPanel({
   if (loading) {
     return (
       <Panel style={styles.connectionNotice}>
-        <Text style={[styles.connectionNoticeText, { color: colors.mutedForeground }]}>
+        <Text
+          style={[
+            styles.connectionNoticeText,
+            { color: colors.mutedForeground },
+          ]}
+        >
           جارٍ تحميل مؤشرات الاستخراج…
         </Text>
       </Panel>
@@ -443,7 +617,12 @@ function ExtractionMetricsPanel({
         <Text style={[styles.connectionNoticeText, { color: colors.warning }]}>
           تعذّر تحميل مؤشرات الاستخراج. أعد المحاولة بالتحديث.
         </Text>
-        <ActionButton label="إعادة المحاولة" icon="refresh-cw" secondary onPress={onRetry} />
+        <ActionButton
+          label="إعادة المحاولة"
+          icon="refresh-cw"
+          secondary
+          onPress={onRetry}
+        />
       </Panel>
     );
   }
@@ -456,7 +635,10 @@ function ExtractionMetricsPanel({
     .filter((row) => row.status === "draft_created")
     .reduce((sum, row) => sum + row.total, 0);
   const funnelSteps = [
-    { label: "رسائل عولجت", value: metrics.extractionSucceeded + metrics.extractionFailed },
+    {
+      label: "رسائل عولجت",
+      value: metrics.extractionSucceeded + metrics.extractionFailed,
+    },
     { label: "استخراج ناجح", value: metrics.extractionSucceeded },
     { label: "اقتراحات منتج", value: productSuggestions },
     { label: "مسودات أُنشئت", value: draftsCreated },
@@ -511,7 +693,13 @@ function ExtractionMetricsPanel({
             onPress={() =>
               router.push({
                 pathname: "/product-review",
-                params: { filter: card.filter, reviewRequestId: randomUUID(), ...(card.proposalStatus ? { proposalStatus: card.proposalStatus } : {}) },
+                params: {
+                  filter: card.filter,
+                  reviewRequestId: randomUUID(),
+                  ...(card.proposalStatus
+                    ? { proposalStatus: card.proposalStatus }
+                    : {}),
+                },
               })
             }
             style={({ pressed }) => [
@@ -519,10 +707,19 @@ function ExtractionMetricsPanel({
               { borderColor: colors.border, opacity: pressed ? 0.75 : 1 },
             ]}
           >
-            <Text style={[styles.extractionMetricValue, { color: colors.primary }]}>
-              {typeof card.value === "number" ? formatArabicNumber(card.value) : card.value}
+            <Text
+              style={[styles.extractionMetricValue, { color: colors.primary }]}
+            >
+              {typeof card.value === "number"
+                ? formatArabicNumber(card.value)
+                : card.value}
             </Text>
-            <Text style={[styles.extractionMetricLabel, { color: colors.mutedForeground }]}>
+            <Text
+              style={[
+                styles.extractionMetricLabel,
+                { color: colors.mutedForeground },
+              ]}
+            >
               {card.label}
             </Text>
           </Pressable>
@@ -537,8 +734,15 @@ function ExtractionMetricsPanel({
           { opacity: pressed ? 0.72 : 1, paddingVertical: 4 },
         ]}
       >
-        <Text style={[styles.connectionNoticeText, { color: colors.primary, fontWeight: "700" }]}>
-          {detailsExpanded ? "إخفاء تفاصيل مسار الاستخراج" : "عرض تفاصيل مسار الاستخراج والاتجاه اليومي"}
+        <Text
+          style={[
+            styles.connectionNoticeText,
+            { color: colors.primary, fontWeight: "700" },
+          ]}
+        >
+          {detailsExpanded
+            ? "إخفاء تفاصيل مسار الاستخراج"
+            : "عرض تفاصيل مسار الاستخراج والاتجاه اليومي"}
         </Text>
         <Icon
           name={detailsExpanded ? "chevron-up" : "chevron-down"}
@@ -547,73 +751,116 @@ function ExtractionMetricsPanel({
         />
       </Pressable>
       {detailsExpanded ? (
-      <>
-      <Panel style={styles.connectionNotice}>
-        <Text style={[styles.connectionNoticeText, { color: colors.foreground }]}>
-          مسار التحويل خلال آخر {formatArabicNumber(7)} أيام
-        </Text>
-        {funnelSteps.map((step, index) => (
-          <View key={step.label} style={styles.funnelStep}>
-            <View style={styles.progressLabelLine}>
-              <Text style={[styles.progressLabel, { color: colors.mutedForeground }]}>
-                {formatArabicNumber(index + 1)}. {step.label}
-              </Text>
-              <Text style={[styles.progressValue, { color: colors.foreground }]}>
-                {formatArabicNumber(step.value)}
-              </Text>
-            </View>
-            <View style={[styles.track, { backgroundColor: colors.secondary }]}>
-              <View
-                style={[
-                  styles.bar,
-                  {
-                    width: `${Math.round((step.value / maxFunnel) * 100)}%`,
-                    backgroundColor: colors.primary,
-                  },
-                ]}
-              />
-            </View>
-          </View>
-        ))}
-        <Text style={[styles.connectionNoticeText, { color: colors.mutedForeground }]}>
-          فاشل: {formatArabicNumber(metrics.extractionFailed)} · أُعيد تحليلها: {formatArabicNumber(metrics.reprocessed)}
-        </Text>
-      </Panel>
-      <Panel style={styles.connectionNotice}>
-        <Text style={[styles.connectionNoticeText, { color: colors.foreground }]}>
-          اتجاه الاستخراج خلال آخر {formatArabicNumber(7)} أيام
-        </Text>
-        {trend.length ? (
-          <View style={styles.trendRows}>
-            {trend.map(([day, value]) => (
-              <View key={day} style={styles.trendRow}>
-                <Text style={[styles.trendDay, { color: colors.mutedForeground }]}>
-                  {day.slice(5)}
-                </Text>
-                <View style={[styles.track, styles.trendTrack, { backgroundColor: colors.secondary }]}>
+        <>
+          <Panel style={styles.connectionNotice}>
+            <Text
+              style={[
+                styles.connectionNoticeText,
+                { color: colors.foreground },
+              ]}
+            >
+              مسار التحويل خلال آخر {formatArabicNumber(7)} أيام
+            </Text>
+            {funnelSteps.map((step, index) => (
+              <View key={step.label} style={styles.funnelStep}>
+                <View style={styles.progressLabelLine}>
+                  <Text
+                    style={[
+                      styles.progressLabel,
+                      { color: colors.mutedForeground },
+                    ]}
+                  >
+                    {formatArabicNumber(index + 1)}. {step.label}
+                  </Text>
+                  <Text
+                    style={[styles.progressValue, { color: colors.foreground }]}
+                  >
+                    {formatArabicNumber(step.value)}
+                  </Text>
+                </View>
+                <View
+                  style={[styles.track, { backgroundColor: colors.secondary }]}
+                >
                   <View
                     style={[
                       styles.bar,
                       {
-                        width: `${Math.round((value.succeeded / maxTrend) * 100)}%`,
-                        backgroundColor: colors.green,
+                        width: `${Math.round((step.value / maxFunnel) * 100)}%`,
+                        backgroundColor: colors.primary,
                       },
                     ]}
                   />
                 </View>
-                <Text style={[styles.trendValue, { color: colors.foreground }]}>
-                  {`${formatArabicNumber(value.succeeded)} ناجح${value.failed > 0 ? ` · ${formatArabicNumber(value.failed)} فاشل` : ""}`}
-                </Text>
               </View>
             ))}
-          </View>
-        ) : (
-          <Text style={[styles.connectionNoticeText, { color: colors.mutedForeground }]}>
-            لا توجد أحداث استخراج في آخر {formatArabicNumber(7)} أيام.
-          </Text>
-        )}
-      </Panel>
-      </>
+            <Text
+              style={[
+                styles.connectionNoticeText,
+                { color: colors.mutedForeground },
+              ]}
+            >
+              فاشل: {formatArabicNumber(metrics.extractionFailed)} · أُعيد
+              تحليلها: {formatArabicNumber(metrics.reprocessed)}
+            </Text>
+          </Panel>
+          <Panel style={styles.connectionNotice}>
+            <Text
+              style={[
+                styles.connectionNoticeText,
+                { color: colors.foreground },
+              ]}
+            >
+              اتجاه الاستخراج خلال آخر {formatArabicNumber(7)} أيام
+            </Text>
+            {trend.length ? (
+              <View style={styles.trendRows}>
+                {trend.map(([day, value]) => (
+                  <View key={day} style={styles.trendRow}>
+                    <Text
+                      style={[
+                        styles.trendDay,
+                        { color: colors.mutedForeground },
+                      ]}
+                    >
+                      {day.slice(5)}
+                    </Text>
+                    <View
+                      style={[
+                        styles.track,
+                        styles.trendTrack,
+                        { backgroundColor: colors.secondary },
+                      ]}
+                    >
+                      <View
+                        style={[
+                          styles.bar,
+                          {
+                            width: `${Math.round((value.succeeded / maxTrend) * 100)}%`,
+                            backgroundColor: colors.green,
+                          },
+                        ]}
+                      />
+                    </View>
+                    <Text
+                      style={[styles.trendValue, { color: colors.foreground }]}
+                    >
+                      {`${formatArabicNumber(value.succeeded)} ناجح${value.failed > 0 ? ` · ${formatArabicNumber(value.failed)} فاشل` : ""}`}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+            ) : (
+              <Text
+                style={[
+                  styles.connectionNoticeText,
+                  { color: colors.mutedForeground },
+                ]}
+              >
+                لا توجد أحداث استخراج في آخر {formatArabicNumber(7)} أيام.
+              </Text>
+            )}
+          </Panel>
+        </>
       ) : null}
     </View>
   );
@@ -622,43 +869,43 @@ function ExtractionMetricsPanel({
 const styles = StyleSheet.create({
   rangeSection: { gap: 12 },
   rangeHeading: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
     gap: 10,
   },
   rangeTitleGroup: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     gap: 9,
   },
   rangeIcon: {
     width: 36,
     height: 36,
     borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: "center",
+    justifyContent: "center",
   },
   rangeBadge: {
     minHeight: 28,
-    justifyContent: 'center',
+    justifyContent: "center",
     paddingHorizontal: 10,
     borderRadius: 10,
   },
-  rangeBadgeText: { fontSize: 12.5, fontWeight: '700' },
-  rangeTitle: { fontSize: 14, fontWeight: '800', textAlign: 'right' },
-  rangeOptions: { flexDirection: 'row', flexWrap: 'wrap', gap: 7 },
+  rangeBadgeText: { fontSize: 12, fontWeight: "700" },
+  rangeTitle: { fontSize: 14, fontWeight: "800", textAlign: "right" },
+  rangeOptions: { flexDirection: "row", flexWrap: "wrap", gap: 7 },
   rangeChip: {
     minHeight: 44,
-    justifyContent: 'center',
+    justifyContent: "center",
     paddingHorizontal: 13,
     borderRadius: 11,
     borderWidth: 1,
   },
-  rangeChipText: { fontSize: 13, fontWeight: '700' },
-  rangeHint: { fontSize: 13, lineHeight: 19, textAlign: 'right' },
+  rangeChipText: { fontSize: 13, fontWeight: "700" },
+  rangeHint: { fontSize: 13, lineHeight: 19, textAlign: "right" },
   extractionMetrics: { gap: 9 },
-  extractionMetricGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  extractionMetricGrid: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   extractionMetricCard: {
     flexGrow: 1,
     minWidth: 120,
@@ -668,55 +915,107 @@ const styles = StyleSheet.create({
     padding: 12,
     gap: 4,
   },
-  extractionMetricValue: { fontSize: 22, fontWeight: '800' },
-  extractionMetricLabel: { fontSize: 12.5, fontWeight: '700', textAlign: 'right' },
+  extractionMetricValue: { fontSize: 22, fontWeight: "800" },
+  extractionMetricLabel: {
+    fontSize: 12,
+    fontWeight: "700",
+    textAlign: "right",
+  },
   funnelStep: { gap: 4, paddingVertical: 4 },
   trendRows: { gap: 6 },
-  trendRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  trendDay: { width: 42, fontSize: 12, textAlign: 'right' },
+  trendRow: { flexDirection: "row", alignItems: "center", gap: 8 },
+  trendDay: { width: 42, fontSize: 12, textAlign: "right" },
   trendTrack: { flex: 1 },
-  trendValue: { minWidth: 74, fontSize: 12, fontWeight: '700', textAlign: 'right' },
+  trendValue: {
+    minWidth: 74,
+    fontSize: 12,
+    fontWeight: "700",
+    textAlign: "right",
+  },
   connectionNotice: { gap: 10, marginTop: 12, padding: 12, borderRadius: 14 },
-  connectionNoticeText: { fontSize: 13.5, lineHeight: 20, textAlign: 'right' },
-  statsGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 9 },
-  statCardPressable: { width: '48%', minWidth: 135 },
-  statCard: { gap: 12, padding: 14, minHeight: 104, justifyContent: 'space-between' },
-  statCardHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  statIcon: { width: 34, height: 34, borderRadius: 11, alignItems: 'center', justifyContent: 'center' },
-  statValue: { fontSize: 25, fontWeight: '800' },
-  statLabel: { fontSize: 13.5, fontWeight: '600' },
-  link: { fontSize: 13.5, fontWeight: '700' },
+  connectionNoticeText: { fontSize: 14, lineHeight: 20, textAlign: "right" },
+  statsGrid: { flexDirection: "row", flexWrap: "wrap", gap: 9 },
+  statCardPressable: { width: "48%", minWidth: 135 },
+  statCard: {
+    gap: 12,
+    padding: 14,
+    minHeight: 104,
+    justifyContent: "space-between",
+  },
+  statCardHeading: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  statIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: 11,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  statValue: { fontSize: 25, fontWeight: "800" },
+  statLabel: { fontSize: 14, fontWeight: "600" },
+  link: { fontSize: 14, fontWeight: "700" },
   channelsList: { gap: 9, marginTop: 12 },
   channelItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
     minHeight: 68,
     paddingVertical: 9,
     paddingHorizontal: 12,
     borderWidth: 1,
     borderRadius: 15,
   },
-  channelMeta: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 10 },
-  channelIconWrap: { width: 38, height: 38, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
-  channelInfo: { flex: 1, minWidth: 0, alignItems: 'flex-start', gap: 3 },
-  channelTitle: { maxWidth: '100%', fontSize: 14, fontWeight: '700', textAlign: 'right' },
-  channelSub: { fontSize: 13, textAlign: 'right' },
-  channelCount: { minWidth: 36, height: 32, alignItems: 'center', justifyContent: 'center', borderRadius: 11, paddingHorizontal: 8 },
-  channelCountText: { fontSize: 14, fontWeight: '800' },
+  channelMeta: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  channelIconWrap: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  channelInfo: { flex: 1, minWidth: 0, alignItems: "flex-start", gap: 3 },
+  channelTitle: {
+    maxWidth: "100%",
+    fontSize: 14,
+    fontWeight: "700",
+    textAlign: "right",
+  },
+  channelSub: { fontSize: 13, textAlign: "right" },
+  channelCount: {
+    minWidth: 36,
+    height: 32,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: 11,
+    paddingHorizontal: 8,
+  },
+  channelCountText: { fontSize: 14, fontWeight: "800" },
   workflowList: { gap: 4, marginTop: 8 },
   progressRow: { borderRadius: 12, paddingHorizontal: 10 },
   progressContent: { gap: 8, paddingVertical: 10 },
-  progressLabelLine: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  progressLabelGroup: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  progressLabelLine: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  progressLabelGroup: { flexDirection: "row", alignItems: "center", gap: 8 },
   progressDot: { width: 8, height: 8, borderRadius: 4 },
-  progressValue: { fontSize: 14, fontWeight: '800' },
-  progressLabel: { fontSize: 13.5, fontWeight: '700' },
+  progressValue: { fontSize: 14, fontWeight: "800" },
+  progressLabel: { fontSize: 14, fontWeight: "700" },
   track: {
     height: 7,
     borderRadius: 4,
-    overflow: 'hidden',
-    alignItems: 'flex-end',
+    overflow: "hidden",
+    alignItems: "flex-end",
   },
   bar: { height: 7, borderRadius: 4 },
 });

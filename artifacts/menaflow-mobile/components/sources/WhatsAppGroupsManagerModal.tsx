@@ -14,14 +14,14 @@ import type {
   WhatsAppGroupOption,
   WhatsAppGroupsResponse,
 } from "@workspace/api-client-react";
-import { CairoText as Text, CairoTextInput } from "@/components/CairoTypography";
+import {
+  CairoText as Text,
+  CairoTextInput,
+} from "@/components/CairoTypography";
 import { LucideIcon as Icon } from "@/components/LucideIcon";
 import { AppSwitch } from "@/components/Ui";
 import { useColors } from "@/hooks/useColors";
-import {
-  formatArabicGroupsCount,
-  formatArabicNumber,
-} from "@/lib/formatting";
+import { formatArabicGroupsCount, formatArabicNumber } from "@/lib/formatting";
 
 const MAX_SELECTED_GROUPS = 500;
 
@@ -72,7 +72,9 @@ export function WhatsAppGroupsManagerModal({
   const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
 
   // Draft map: groupJid -> productAutoExtract
-  const [draftMap, setDraftMap] = useState<Map<string, boolean>>(() => new Map());
+  const [draftMap, setDraftMap] = useState<Map<string, boolean>>(
+    () => new Map(),
+  );
   const [initialPinnedJids, setInitialPinnedJids] = useState<Set<string>>(
     () => new Set(),
   );
@@ -190,7 +192,10 @@ export function WhatsAppGroupsManagerModal({
         for (const group of filteredGroups) {
           if (!next.has(group.groupJid)) {
             if (next.size >= MAX_SELECTED_GROUPS) break;
-            next.set(group.groupJid, initialSnapshot.get(group.groupJid) ?? false);
+            next.set(
+              group.groupJid,
+              initialSnapshot.get(group.groupJid) ?? false,
+            );
           }
         }
       }
@@ -292,7 +297,8 @@ export function WhatsAppGroupsManagerModal({
               {
                 backgroundColor: colors.background,
                 borderColor: colors.controlBorder,
-                opacity: directoryFetching || saving ? 0.55 : pressed ? 0.82 : 1,
+                opacity:
+                  directoryFetching || saving ? 0.55 : pressed ? 0.82 : 1,
               },
             ]}
           >
@@ -549,7 +555,8 @@ export function WhatsAppGroupsManagerModal({
                       { color: colors.mutedForeground },
                     ]}
                   >
-                    يعرض مينا فلو مجموعات الإعلانات التي يقتصر النشر فيها على المشرفين فقط حفاظًا على خصوصية محادثاتك.
+                    يعرض مينا فلو مجموعات الإعلانات التي يقتصر النشر فيها على
+                    المشرفين فقط حفاظًا على خصوصية محادثاتك.
                   </Text>
                 ) : null}
                 {searchQuery.trim() || showSelectedOnly ? (
@@ -786,10 +793,7 @@ export function WhatsAppGroupsManagerModal({
           >
             <Icon name="info" size={14} color={colors.mutedForeground} />
             <Text
-              style={[
-                styles.aiFootnoteText,
-                { color: colors.mutedForeground },
-              ]}
+              style={[styles.aiFootnoteText, { color: colors.mutedForeground }]}
               numberOfLines={aiNoteExpanded ? undefined : 1}
             >
               {aiNoteExpanded
@@ -866,10 +870,7 @@ export function WhatsAppGroupsManagerModal({
         {/* In-modal discard guard (zero nested <Modal> conflict on iOS!) */}
         {confirmDiscardOpen ? (
           <View
-            style={[
-              styles.discardOverlay,
-              { backgroundColor: colors.overlay },
-            ]}
+            style={[styles.discardOverlay, { backgroundColor: colors.overlay }]}
           >
             <Pressable
               accessibilityRole="button"
@@ -885,9 +886,7 @@ export function WhatsAppGroupsManagerModal({
                 { backgroundColor: colors.card, borderColor: colors.border },
               ]}
             >
-              <Text
-                style={[styles.discardTitle, { color: colors.foreground }]}
-              >
+              <Text style={[styles.discardTitle, { color: colors.foreground }]}>
                 تجاهل التعديلات؟
               </Text>
               <Text
@@ -896,7 +895,8 @@ export function WhatsAppGroupsManagerModal({
                   { color: colors.mutedForeground },
                 ]}
               >
-                لديك تغييرات غير محفوظة في قائمة المجموعات أو خيار التحليل التلقائي.
+                لديك تغييرات غير محفوظة في قائمة المجموعات أو خيار التحليل
+                التلقائي.
               </Text>
               <View style={styles.discardActions}>
                 <Pressable
@@ -1008,7 +1008,7 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   refreshLabel: {
-    fontSize: 12.5,
+    fontSize: 12,
     fontWeight: "800",
   },
   controlsBar: {
@@ -1031,7 +1031,7 @@ const styles = StyleSheet.create({
   },
   searchInput: {
     flex: 1,
-    fontSize: 13.5,
+    fontSize: 14,
     textAlign: "right",
     minHeight: 40,
   },
@@ -1068,7 +1068,7 @@ const styles = StyleSheet.create({
     gap: 7,
   },
   filterPillLabel: {
-    fontSize: 12.5,
+    fontSize: 12,
     fontWeight: "700",
   },
   checkboxSmall: {
@@ -1217,7 +1217,7 @@ const styles = StyleSheet.create({
     alignItems: "flex-start",
   },
   errorText: {
-    fontSize: 12.5,
+    fontSize: 12,
     lineHeight: 19,
     fontWeight: "700",
     textAlign: "right",
@@ -1230,7 +1230,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   retryBtnLabel: {
-    fontSize: 12.5,
+    fontSize: 12,
     fontWeight: "800",
   },
   footer: {
@@ -1255,7 +1255,7 @@ const styles = StyleSheet.create({
     textAlign: "right",
   },
   saveErrorText: {
-    fontSize: 12.5,
+    fontSize: 12,
     fontWeight: "700",
     textAlign: "right",
     width: "100%",
@@ -1327,7 +1327,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
   },
   discardBtnText: {
-    fontSize: 13.5,
+    fontSize: 14,
     fontWeight: "800",
     textAlign: "center",
   },

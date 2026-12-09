@@ -58,7 +58,7 @@ const styles = StyleSheet.create({
   },
   text: {
     flex: 1,
-    fontSize: 12.5,
+    fontSize: 12,
     lineHeight: 19,
     fontWeight: "600",
     textAlign: "right",

@@ -3398,7 +3398,7 @@ const styles = StyleSheet.create({
   setupHero: { alignItems: "center", gap: 10 },
   setupHeroTitle: { fontSize: 26, fontWeight: "800", textAlign: "center" },
   setupHeroSubtitle: {
-    fontSize: 14.5,
+    fontSize: 15,
     lineHeight: 24,
     textAlign: "center",
     maxWidth: 400,
@@ -3414,7 +3414,7 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     marginTop: 2,
   },
-  setupBackText: { fontSize: 13.5, fontWeight: "800" },
+  setupBackText: { fontSize: 14, fontWeight: "800" },
   setupFooter: { gap: 12, marginTop: 4 },
   setupHint: {
     borderRadius: 16,
@@ -3426,7 +3426,7 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   setupHintText: {
-    fontSize: 13.5,
+    fontSize: 14,
     lineHeight: 20,
     fontWeight: "700",
     textAlign: "right",
@@ -3460,5 +3460,5 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
   },
   onboardingContinueText: { fontSize: 14, fontWeight: "800" },
-  error: { fontSize: 13.5, lineHeight: 20, textAlign: "right" },
+  error: { fontSize: 14, lineHeight: 20, textAlign: "right" },
 });

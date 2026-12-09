@@ -114,7 +114,9 @@ export function FilterSheet({
           </Pressable>
         ) : null
       }
-      footer={<ActionButton label={confirmLabel} icon="check" onPress={onClose} />}
+      footer={
+        <ActionButton label={confirmLabel} icon="check" onPress={onClose} />
+      }
     >
       {children}
     </AppSheet>
@@ -178,7 +180,7 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     paddingHorizontal: 12,
   },
-  filterButtonLabel: { fontSize: 13.5, fontWeight: "600" },
+  filterButtonLabel: { fontSize: 14, fontWeight: "600" },
   badge: {
     minWidth: 20,
     paddingHorizontal: 5,
@@ -187,8 +189,8 @@ const styles = StyleSheet.create({
     alignItems: "center",
   },
   badgeText: { fontSize: 12, fontWeight: "700" },
-  clearLabel: { fontSize: 13.5, fontWeight: "600" },
+  clearLabel: { fontSize: 14, fontWeight: "600" },
   group: { gap: 6 },
-  groupLabel: { fontSize: 13.5, fontWeight: "700", textAlign: "right" },
+  groupLabel: { fontSize: 14, fontWeight: "700", textAlign: "right" },
   groupRow: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
 });

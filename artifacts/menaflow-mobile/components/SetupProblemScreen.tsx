@@ -1,5 +1,11 @@
 import React from "react";
-import { Platform, Pressable, ScrollView, StyleSheet, View } from "react-native";
+import {
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  View,
+} from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { CairoText as Text } from "@/components/CairoTypography";
 import { LucideIcon as Icon } from "@/components/LucideIcon";
@@ -54,7 +60,10 @@ export function SetupProblemScreen({ problem }: { problem: SetupProblem }) {
           <View style={[styles.icon, { backgroundColor: colors.secondary }]}>
             <Icon name="settings" size={26} color={colors.primary} />
           </View>
-          <Text accessibilityRole="alert" style={[styles.title, { color: colors.foreground }]}>
+          <Text
+            accessibilityRole="alert"
+            style={[styles.title, { color: colors.foreground }]}
+          >
             {problem.title}
           </Text>
           <Text style={[styles.detail, { color: colors.mutedForeground }]}>
@@ -67,7 +76,9 @@ export function SetupProblemScreen({ problem }: { problem: SetupProblem }) {
             </Text>
             {problem.hints.map((hint) => (
               <View key={hint} style={styles.hintRow}>
-                <View style={[styles.bullet, { backgroundColor: colors.primary }]} />
+                <View
+                  style={[styles.bullet, { backgroundColor: colors.primary }]}
+                />
                 <Text
                   selectable
                   style={[styles.hintText, { color: colors.mutedForeground }]}
@@ -84,11 +95,20 @@ export function SetupProblemScreen({ problem }: { problem: SetupProblem }) {
               onPress={reload}
               style={({ pressed }) => [
                 styles.button,
-                { backgroundColor: colors.primary, opacity: pressed ? 0.88 : 1 },
+                {
+                  backgroundColor: colors.primary,
+                  opacity: pressed ? 0.88 : 1,
+                },
               ]}
             >
-              <Icon name="refresh-cw" size={17} color={colors.primaryForeground} />
-              <Text style={[styles.buttonText, { color: colors.primaryForeground }]}>
+              <Icon
+                name="refresh-cw"
+                size={17}
+                color={colors.primaryForeground}
+              />
+              <Text
+                style={[styles.buttonText, { color: colors.primaryForeground }]}
+              >
                 أعد المحاولة بعد التصحيح
               </Text>
             </Pressable>
@@ -129,7 +149,12 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  title: { fontSize: 20, lineHeight: 30, fontWeight: "800", textAlign: "center" },
+  title: {
+    fontSize: 20,
+    lineHeight: 30,
+    fontWeight: "800",
+    textAlign: "center",
+  },
   detail: { fontSize: 14, lineHeight: 23, textAlign: "center" },
   hints: {
     width: "100%",
@@ -141,7 +166,7 @@ const styles = StyleSheet.create({
   hintsTitle: { fontSize: 14, fontWeight: "800", textAlign: "right" },
   hintRow: { flexDirection: "row", alignItems: "center", gap: 8 },
   bullet: { width: 6, height: 6, borderRadius: 3 },
-  hintText: { flex: 1, fontSize: 13.5, lineHeight: 21, textAlign: "right" },
+  hintText: { flex: 1, fontSize: 14, lineHeight: 21, textAlign: "right" },
   button: {
     width: "100%",
     minHeight: 48,

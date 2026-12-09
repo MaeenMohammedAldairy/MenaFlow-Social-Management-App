@@ -80,9 +80,9 @@ function schemaBlock(name) {
 function listItems(fragment, key) {
   const flow = new RegExp(`${key}:\\s*\\[([^\\]]*)\\]`).exec(fragment);
   if (flow) {
-    return flow[1].split(",").map((value) =>
-      value.trim().replace(/^["']|["']$/g, ""),
-    );
+    return flow[1]
+      .split(",")
+      .map((value) => value.trim().replace(/^["']|["']$/g, ""));
   }
   // The last item of a sliced block has no trailing newline, so add one.
   const match = new RegExp(`${key}:\\s*\\n((?:\\s+-[^\\n]*\\n)+)`).exec(
@@ -106,9 +106,9 @@ function tableColumns(table) {
   const start = schema.indexOf(`export const ${table} = pgTable`);
   assert.ok(start !== -1, `the schema must define ${table}`);
   const block = schema.slice(start).split("\n);")[0];
-  const columns = [
-    ...block.matchAll(/^ {4}([a-zA-Z_][A-Za-z0-9_]*):/gm),
-  ].map(([, name]) => name);
+  const columns = [...block.matchAll(/^ {4}([a-zA-Z_][A-Za-z0-9_]*):/gm)].map(
+    ([, name]) => name,
+  );
   assert.ok(columns.length > 5, `parsed ${columns.length} columns of ${table}`);
   return columns;
 }
@@ -138,7 +138,9 @@ function contractProperties(name) {
  */
 function assertDocumentedFieldsExist(type, table, extras) {
   const sendable = new Set([...tableColumns(table), ...extras]);
-  const phantom = contractProperties(type).filter((name) => !sendable.has(name));
+  const phantom = contractProperties(type).filter(
+    (name) => !sendable.has(name),
+  );
   assert.deepEqual(
     phantom,
     [],
@@ -154,9 +156,9 @@ test("a media upload is sendable by the generated client", () => {
   // `typeis` filter treats a wildcard as a literal type, so the generated client
   // could never upload anything.
   const media = pathBlock("/social/products/media");
-  const contentTypes = [...media.matchAll(/^          ([a-z]+\/[a-z*+-]+):$/gm)].map(
-    ([, type]) => type,
-  );
+  const contentTypes = [
+    ...media.matchAll(/^          ([a-z]+\/[a-z*+-]+):$/gm),
+  ].map(([, type]) => type);
   assert.deepEqual(
     contentTypes,
     ["application/octet-stream"],
@@ -232,10 +234,16 @@ function captured(source, pattern, label) {
 
 test("the classification values the app sends are the ones the server accepts", () => {
   const server = literals(
-    captured(serverPolicy, /const CLASSIFICATIONS = \[([^\]]*)\]/, "server CLASSIFICATIONS"),
+    captured(
+      serverPolicy,
+      /const CLASSIFICATIONS = \[([^\]]*)\]/,
+      "server CLASSIFICATIONS",
+    ),
   );
   const client = listItems(
-    pathBlock("/social/products/whatsapp-extractions").split("- name: status")[0],
+    pathBlock("/social/products/whatsapp-extractions").split(
+      "- name: status",
+    )[0],
     "enum",
   );
   assert.deepEqual(server, ["product", "not_product"]);
@@ -292,8 +300,16 @@ test("each slice asks the server for exactly its own rows", () => {
     .split(/\n  \},\n/)
     .map((chunk) => chunk.trim())
     .filter((chunk) => chunk.includes("id: "));
-  assert.equal(slices.length, 5, "the review queue includes recoverable dismissed items");
-  assert.ok(slices.find((slice) => slice.includes('id: "dismissed"'))?.includes('statuses: ["dismissed"]'));
+  assert.equal(
+    slices.length,
+    5,
+    "the review queue includes recoverable dismissed items",
+  );
+  assert.ok(
+    slices
+      .find((slice) => slice.includes('id: "dismissed"'))
+      ?.includes('statuses: ["dismissed"]'),
+  );
 
   const pending = slices.find((slice) => slice.includes('"pending"'));
   assert.ok(pending, "a pending slice");
@@ -302,7 +318,10 @@ test("each slice asks the server for exactly its own rows", () => {
 
   const processed = slices.find((slice) => slice.includes('"processed"'));
   assert.ok(processed, "a processed slice");
-  assert.ok(!processed.includes('"possible_duplicate"'), "unresolved matches belong to review");
+  assert.ok(
+    !processed.includes('"possible_duplicate"'),
+    "unresolved matches belong to review",
+  );
   assert.ok(
     processed.includes('"update_proposed"') &&
       processed.includes('"accepted_update"') &&
@@ -325,25 +344,29 @@ test("each slice asks the server for exactly its own rows", () => {
 
 test("the badge counts review work, not every row the queue holds", () => {
   assert.ok(
-    mobileScreen.includes("badgeCounts.pendingProductReview") && mobileScreen.includes("badgeCounts.possibleDuplicate") && mobileScreen.includes("badgeCounts.updateProposed"),
+    mobileScreen.includes("badgeCounts.pendingProductReview") &&
+      mobileScreen.includes("badgeCounts.possibleDuplicate") &&
+      mobileScreen.includes("badgeCounts.updateProposed"),
     "the button badge must come from the server's actionable counts",
   );
   assert.ok(
-    !mobileScreen.includes("extractionSuggestions.length + (candidates.data?.length ?? 0)"),
+    !mobileScreen.includes(
+      "extractionSuggestions.length + (candidates.data?.length ?? 0)",
+    ),
     "scanned post candidates are a different list and must not inflate the badge",
   );
   // Counts are taken from the first page, so they describe the whole queue
   // rather than only the rows loaded so far.
-  assert.ok(
-    mobileScreen.includes("extractionPages[0]?.suggestionCounts"),
-  );
+  assert.ok(mobileScreen.includes("extractionPages[0]?.suggestionCounts"));
 });
 
 test("the queue is paged on the server, so it is not capped at one page", () => {
   assert.ok(mobileScreen.includes("useInfiniteQuery({"));
   assert.ok(mobileScreen.includes("initialPageParam: 0"));
   assert.ok(
-    mobileScreen.includes("getNextPageParam: (lastPage) => lastPage.pagination.nextOffset"),
+    mobileScreen.includes(
+      "getNextPageParam: (lastPage) => lastPage.pagination.nextOffset",
+    ),
   );
   assert.ok(mobileScreen.includes("limit: PRODUCT_EXTRACTION_PAGE_SIZE"));
   assert.ok(mobileScreen.includes("offset: pageParam"));
@@ -383,7 +406,9 @@ test("messages with nothing readable are counted and explained", () => {
   // Their jobs complete, so no other counter mentions them: six such messages sat
   // on the live workspace with nothing on screen to say where they went.
   assert.ok(
-    listItems(schemaBlock("ProductExtractionQueueCounts"), "required").includes("noText"),
+    listItems(schemaBlock("ProductExtractionQueueCounts"), "required").includes(
+      "noText",
+    ),
     "the contract's queue counters must include noText",
   );
   assert.ok(mobileClient.includes("noText: 0,"));
@@ -396,30 +421,50 @@ test("messages with nothing readable are counted and explained", () => {
     mobileQueueStrip.includes("اكتب وصف المنتج مع الصورة"),
     "and what the merchant can do about it",
   );
-  assert.ok(serverRoute.includes('eq(whatsappProductExtractionJobs.lastError, "PRODUCT_TEXT_REQUIRED")'));
+  assert.ok(
+    serverRoute.includes(
+      'eq(whatsappProductExtractionJobs.lastError, "PRODUCT_TEXT_REQUIRED")',
+    ),
+  );
 });
-
 
 test("source-linked results stay in a separate section with explicit review", () => {
   assert.ok(mobileScreen.includes("نتائج الرسالة المحددة"));
-  assert.match(mobileScreen, /expanded \? renderExtractionCard\(suggestion, false\) : null/);
-  assert.match(mobileScreen, /extractionSuggestions\.map\(\(suggestion\) => \{/);
+  assert.match(
+    mobileScreen,
+    /expanded\s*\?\s*renderExtractionCard\(suggestion,\s*false\)\s*:\s*null/,
+  );
+  assert.match(
+    mobileScreen,
+    /extractionSuggestions\.map\(\(suggestion\) => \{/,
+  );
   assert.ok(mobileScreen.includes("<ProductReviewSummaryCard"));
-  assert.doesNotMatch(mobileScreen, /autoOpenedTargetSuggestionRef|extractionsForDisplay/);
+  assert.doesNotMatch(
+    mobileScreen,
+    /autoOpenedTargetSuggestionRef|extractionsForDisplay/,
+  );
 });
 
 test("refresh errors preserve loaded catalog and review lists", () => {
   const screen = read("../components/products/ProductCatalogScreen.tsx");
   for (const query of ["catalog", "extractions"]) {
-    assert.match(screen, new RegExp(`${query}\\.isRefetchError && ${query}\\.data !== undefined`));
-    assert.match(screen, new RegExp(`${query}\\.isError && ${query}\\.data === undefined`));
+    assert.match(
+      screen,
+      new RegExp(`${query}\\.isRefetchError && ${query}\\.data !== undefined`),
+    );
+    assert.match(
+      screen,
+      new RegExp(`${query}\\.isError && ${query}\\.data === undefined`),
+    );
   }
 });
 
-
 test("catalog review entry uses a separate workspace-scoped badge and dedicated route", () => {
-  assert.match(mobileScreen, /queryKey: \["product-review-badge", userId \?\? "local", activeWorkspaceId\]/);
-  assert.match(mobileScreen, /!reviewScreen && scopeReady/);
+  assert.match(
+    mobileScreen,
+    /queryKey: \["product-review-badge", userId \?\? "local", activeWorkspaceId\]/,
+  );
+  assert.match(mobileScreen, /!reviewScreen\s*&&\s*scopeReady/);
   assert.match(mobileScreen, /router\.push\("\/product-review"\)/);
   assert.match(mobileScreen, /router\.replace\("\/\(tabs\)\/products"\)/);
   assert.doesNotMatch(mobileScreen, /<CatalogTabs\s+primary/);
@@ -434,15 +479,17 @@ test("message and report entry points pass context to the review screen", () => 
   assert.match(sources, /reviewRequestId: randomUUID\(\)/);
   assert.match(reports, /pathname: "\/product-review"/);
   assert.match(reports, /proposalStatus: "accepted"/);
-  assert.match(mobileScreen, /\[reviewScreen, filter, sourceMessageId, groupSourceMessageIds, reviewRequestId\]/);
+  assert.match(
+    mobileScreen,
+    /\[\s*reviewScreen,\s*filter,\s*sourceMessageId,\s*groupSourceMessageIds,\s*reviewRequestId,?\s*\]/,
+  );
 });
 
 test("bulk dismissal retains individual results and failed selections", () => {
-  assert.match(mobileScreen, /Promise\.allSettled\(suggestionIds\.map/);
+  assert.match(mobileScreen, /Promise\.allSettled\(\s*suggestionIds\.map/);
   assert.match(mobileScreen, /setSelectedSuggestionIds\(new Set\(failed\)\)/);
   assert.match(mobileScreen, /bulkDismissResults\.map/);
 });
-
 
 test("editing an extraction opens the product workspace with card answers and without creating a draft first", () => {
   assert.match(
@@ -452,7 +499,10 @@ test("editing an extraction opens the product workspace with card answers and wi
   assert.match(mobileScreen, /stageProductEditorSeed/);
   assert.match(mobileScreen, /extractionPossibleDuplicate: possibleDuplicate/);
   assert.doesNotMatch(mobileScreen, /createExtractionDraft\.mutate/);
-  assert.match(read("../components/products/ProductExtractionReviewParts.tsx"), /مراجعة وتعديل المسودة/);
+  assert.match(
+    read("../components/products/ProductExtractionReviewParts.tsx"),
+    /مراجعة وتعديل المسودة/,
+  );
 });
 
 test("the catalog routes add/edit to the single product workspace instead of hosting an editor modal", () => {
@@ -460,7 +510,10 @@ test("the catalog routes add/edit to the single product workspace instead of hos
   assert.doesNotMatch(mobileScreen, /visible=\{editor !== null\}/);
   assert.doesNotMatch(mobileScreen, /editProductId:\s*""/);
   assert.match(mobileScreen, /router\.push\("\/product\/new"\)/);
-  assert.match(mobileScreen, /pathname: "\/product\/new", params: \{ seed: token \}/);
+  assert.match(
+    mobileScreen,
+    /pathname: "\/product\/new", params: \{ seed: token \}/,
+  );
   assert.match(mobileScreen, /pathname: "\/product\/\[id\]"/);
   // Both screens share one publish dialog workflow.
   assert.match(mobileScreen, /useProductPublishWorkflow\(/);
@@ -506,6 +559,9 @@ test("publishing from product details opens the shared dialog in place without e
 
 test("review filter counts are hidden when the first load fails", () => {
   const tabs = read("../components/products/ProductCatalogTabs.tsx");
-  assert.match(mobileScreen, /unavailable=\{extractions\.data === undefined && extractions\.isError\}/);
-  assert.match(tabs, /!unavailable && filter\.id !== "dismissed"/);
+  assert.match(
+    mobileScreen,
+    /unavailable=\{\s*extractions\.data === undefined\s*&&\s*extractions\.isError\s*\}/,
+  );
+  assert.match(tabs, /!unavailable &&\s*filter\.id !== "dismissed"/);
 });

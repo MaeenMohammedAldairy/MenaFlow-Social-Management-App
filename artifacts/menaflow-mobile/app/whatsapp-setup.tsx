@@ -574,7 +574,7 @@ function ChoiceButton({
 
 const styles = StyleSheet.create({
   body: { fontSize: 14, lineHeight: 22, textAlign: "right" },
-  bodySmall: { fontSize: 13.5, lineHeight: 20, textAlign: "right" },
+  bodySmall: { fontSize: 14, lineHeight: 20, textAlign: "right" },
   switchRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -605,7 +605,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  choiceLabel: { fontSize: 13.5, fontWeight: "700" },
+  choiceLabel: { fontSize: 14, fontWeight: "700" },
   textInput: {
     minHeight: 96,
     borderWidth: 1,
@@ -618,7 +618,7 @@ const styles = StyleSheet.create({
   },
   testMessageInput: { minHeight: 70 },
   previewCard: { borderRadius: 14, padding: 13, gap: 7 },
-  notice: { fontSize: 13.5, lineHeight: 20, textAlign: "right" },
+  notice: { fontSize: 14, lineHeight: 20, textAlign: "right" },
   loadingRow: {
     flexDirection: "row",
     alignItems: "center",

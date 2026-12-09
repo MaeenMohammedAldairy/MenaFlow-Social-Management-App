@@ -1452,7 +1452,7 @@ const styles = StyleSheet.create({
   automationTitle: { fontSize: 14, fontWeight: "800", textAlign: "right" },
   automationDescription: {
     flex: 1,
-    fontSize: 12.5,
+    fontSize: 12,
     lineHeight: 19,
     textAlign: "right",
   },
@@ -1471,7 +1471,7 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   infoText: { flex: 1, fontSize: 14, lineHeight: 21, textAlign: "right" },
-  error: { fontSize: 13.5, lineHeight: 20, textAlign: "center" },
+  error: { fontSize: 14, lineHeight: 20, textAlign: "center" },
   primaryButton: {
     width: "100%",
     minHeight: 54,
@@ -1486,7 +1486,7 @@ const styles = StyleSheet.create({
     shadowRadius: 18,
     elevation: 5,
   },
-  primaryButtonText: { fontSize: 15.5, fontWeight: "800" },
+  primaryButtonText: { fontSize: 16, fontWeight: "800" },
   secondaryButton: {
     width: "100%",
     minHeight: 52,
@@ -1497,7 +1497,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     gap: 8,
   },
-  secondaryButtonText: { fontSize: 14.5, fontWeight: "800" },
+  secondaryButtonText: { fontSize: 15, fontWeight: "800" },
   backRow: {
     flexDirection: "row",
     alignItems: "center",

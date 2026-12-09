@@ -123,7 +123,10 @@ function SideNavigationBody({
             {activeWorkspace?.name ? (
               <Text
                 numberOfLines={1}
-                style={[styles.workspaceName, { color: colors.mutedForeground }]}
+                style={[
+                  styles.workspaceName,
+                  { color: colors.mutedForeground },
+                ]}
               >
                 {activeWorkspace.name}
               </Text>
@@ -209,7 +212,9 @@ function SideNavigationBody({
               <Icon
                 name={itemIcons[item.key]}
                 size={18}
-                color={active ? colors.accentForeground : colors.mutedForeground}
+                color={
+                  active ? colors.accentForeground : colors.mutedForeground
+                }
               />
               <Text
                 numberOfLines={1}
@@ -371,7 +376,7 @@ const styles = StyleSheet.create({
     textAlign: "right",
   },
   workspaceName: {
-    fontSize: 12.5,
+    fontSize: 12,
     textAlign: "right",
   },
   closeButton: {

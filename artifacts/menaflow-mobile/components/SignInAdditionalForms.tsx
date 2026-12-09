@@ -595,8 +595,8 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   resetCopy: { flex: 1, gap: 2 },
-  resetTitle: { fontSize: 14.5, fontWeight: "800", textAlign: "right" },
-  resetDescription: { fontSize: 13.5, lineHeight: 20, textAlign: "right" },
+  resetTitle: { fontSize: 15, fontWeight: "800", textAlign: "right" },
+  resetDescription: { fontSize: 14, lineHeight: 20, textAlign: "right" },
   resetCodeInput: {
     fontSize: 20,
     fontWeight: "700",

@@ -1126,8 +1126,8 @@ const styles = StyleSheet.create({
   },
   settingRowLast: { borderBottomWidth: 0 },
   settingCopy: { flex: 1, minWidth: 0, alignItems: "flex-start", gap: 4 },
-  settingTitle: { fontSize: 14.5, fontWeight: "700", textAlign: "right" },
-  settingSubtitle: { fontSize: 13.5, lineHeight: 20, textAlign: "right" },
+  settingTitle: { fontSize: 15, fontWeight: "700", textAlign: "right" },
+  settingSubtitle: { fontSize: 14, lineHeight: 20, textAlign: "right" },
   settingIcon: {
     width: 38,
     height: 38,
@@ -1135,7 +1135,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  version: { textAlign: "center", fontSize: 12.5 },
+  version: { textAlign: "center", fontSize: 12 },
   appearanceOptions: {
     gap: 2,
     borderTopWidth: StyleSheet.hairlineWidth,
@@ -1165,7 +1165,7 @@ const styles = StyleSheet.create({
   },
   subscriptionCopy: { flex: 1, gap: 4 },
   subscriptionPlan: { fontSize: 16, fontWeight: "800", textAlign: "right" },
-  subscriptionPrice: { fontSize: 13.5, fontWeight: "700" },
+  subscriptionPrice: { fontSize: 14, fontWeight: "700" },
   subscriptionUsage: { gap: 0, paddingVertical: 8 },
   subscriptionUsageRow: {
     minHeight: 40,
@@ -1176,7 +1176,7 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   plansHeading: {
-    fontSize: 13.5,
+    fontSize: 14,
     fontWeight: "700",
     textAlign: "right",
     paddingTop: 4,
@@ -1190,11 +1190,11 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     marginTop: 7,
   },
-  subscriptionNotice: { fontSize: 13.5, lineHeight: 20, paddingTop: 8 },
+  subscriptionNotice: { fontSize: 14, lineHeight: 20, paddingTop: 8 },
   subscriptionRetryButton: {
     minHeight: 44,
     justifyContent: "center",
     alignSelf: "flex-start",
   },
-  subscriptionLink: { fontSize: 13.5, fontWeight: "700" },
+  subscriptionLink: { fontSize: 14, fontWeight: "700" },
 });
