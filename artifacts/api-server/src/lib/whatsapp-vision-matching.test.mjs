@@ -1,0 +1,235 @@
+/**
+ * When may a photo be linked to an ad without asking?
+ *
+ * `auto` writes the edge; `review` shows a card; `orphan` leaves the photo
+ * alone. Getting this wrong in the permissive direction links a competitor's
+ * photo to a product, and in the cautious direction leaves a supplier's own
+ * photo unread. The scoring is pure, so every rule is checked here directly
+ * instead of being inferred from a pipeline run.
+ */
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import {
+  VISION_AUTO_LINK_MAX_AFTER_MS,
+  VISION_LEXICAL_AUTO_LINK_MAX_AFTER_MS,
+  VISION_MATCH_MIN_MARGIN,
+  VISION_MATCH_MIN_SCORE,
+  matchWhatsAppImagesToTexts,
+} from "./whatsapp-vision-matching.ts";
+
+const SENDER = "967777000001@s.whatsapp.net";
+const MINUTE = 60_000;
+const T0 = Date.parse("2026-12-09T10:00:00.000Z");
+
+function fingerprint(overrides = {}) {
+  return {
+    brand: null,
+    model: null,
+    visibleText: "",
+    category: "",
+    colors: [],
+    isLogoOnly: false,
+    isProduct: true,
+    ...overrides,
+  };
+}
+
+function text(id, body, overrides = {}) {
+  return { id, text: body, timestampMs: T0, senderId: SENDER, ...overrides };
+}
+
+function image(id, overrides = {}) {
+  return { id, timestampMs: T0, fingerprint: fingerprint(), senderId: SENDER, ...overrides };
+}
+
+function only(decisions) {
+  assert.equal(decisions.length, 1, "expected exactly one decision");
+  return decisions[0];
+}
+
+test("a screenshot that is not a product is an orphan, never a link", () => {
+  const decision = only(
+    matchWhatsAppImagesToTexts(
+      [text("ad", "مشط كهربائي للشعر 15000 ريال")],
+      [image("shot", { fingerprint: fingerprint({ isProduct: false }) })],
+    ),
+  );
+  assert.equal(decision.decision, "orphan");
+  assert.equal(decision.note, "not_product");
+  assert.equal(decision.textId, null);
+  // Nothing is even suggested for review: a price list is not a product photo.
+  assert.equal(decision.score, 0);
+});
+
+test("a photo of another sender is never matched to this sender's ad", () => {
+  const decision = only(
+    matchWhatsAppImagesToTexts(
+      [text("ad", "مشط كهربائي للشعر 15000 ريال")],
+      [image("photo", {
+        senderId: "967777000002@s.whatsapp.net",
+        fingerprint: fingerprint({ visibleText: "مشط", category: "مشط كهربائي" }),
+      })],
+    ),
+  );
+  assert.equal(decision.decision, "orphan");
+  assert.equal(decision.note, "different_sender");
+});
+
+test("an exact printed brand links automatically, even across the wide window", () => {
+  // A brand printed on the photo and written in the ad is the strongest signal
+  // there is: it survives two hours of separation.
+  const decision = only(
+    matchWhatsAppImagesToTexts(
+      [text("ad", "جهاز dSP للعناية بالشعر بسعر 250 ريال", { timestampMs: T0 })],
+      [image("photo", {
+        timestampMs: T0 + VISION_AUTO_LINK_MAX_AFTER_MS - MINUTE,
+        fingerprint: fingerprint({ brand: "dSP", visibleText: "dSP" }),
+      })],
+    ),
+  );
+  assert.equal(decision.decision, "auto");
+  assert.ok(decision.identity >= 3);
+});
+
+test("past the wide window the same brand becomes a review card", () => {
+  const decision = only(
+    matchWhatsAppImagesToTexts(
+      [text("ad", "جهاز dSP للعناية بالشعر بسعر 250 ريال", { timestampMs: T0 })],
+      [image("photo", {
+        timestampMs: T0 + VISION_AUTO_LINK_MAX_AFTER_MS + MINUTE,
+        fingerprint: fingerprint({ brand: "dSP", visibleText: "dSP" }),
+      })],
+    ),
+  );
+  // Still matched — the evidence is real — but a two-hour-old photo is a
+  // question for the merchant, not a silent link.
+  assert.equal(decision.decision, "review");
+  assert.equal(decision.textId, "ad");
+});
+
+test("lexical overlap alone only links quickly and only within one posting turn", () => {
+  const words = fingerprint({ visibleText: "مشط كهربائي", category: "مشط شعر" });
+  const ad = "مشط كهربائي للشعر 15000 ريال";
+  // Posted right after the ad: same turn, safe to link.
+  assert.equal(
+    only(matchWhatsAppImagesToTexts([text("ad", ad)], [image("p", { fingerprint: words })])).decision,
+    "auto",
+  );
+  // Same evidence, but ten minutes later: outside the lexical window. No brand
+  // was printed, so the wide two-hour window does not apply — the system asks
+  // rather than assuming this photo belongs to that ad.
+  const late = only(matchWhatsAppImagesToTexts(
+    [text("ad", ad)],
+    [image("p", {
+      timestampMs: T0 + VISION_LEXICAL_AUTO_LINK_MAX_AFTER_MS + MINUTE,
+      fingerprint: words,
+    })],
+  ));
+  assert.equal(late.decision, "review");
+  assert.equal(late.textId, "ad");
+  // The lexical window is deliberately much narrower than the identity window.
+  assert.ok(VISION_LEXICAL_AUTO_LINK_MAX_AFTER_MS < VISION_AUTO_LINK_MAX_AFTER_MS);
+});
+
+test("two equally good ads are a question, never a guess", () => {
+  // Two ads from the same supplier carry the same printed brand and score the
+  // same. Writing an edge to either would be a coin toss presented to the
+  // merchant as a fact, so the margin rule turns it into a question.
+  const decision = only(
+    matchWhatsAppImagesToTexts(
+      [
+        text("ad-a", "جهاز dSP للعناية بالشعر 250 ريال"),
+        text("ad-b", "جهاز dSP آخر للعناية بالشعر 300 ريال"),
+      ],
+      [image("photo", { fingerprint: fingerprint({ brand: "dSP", visibleText: "dSP" }) })],
+    ),
+  );
+  assert.equal(decision.decision, "review", "an unclear winner is never auto-linked");
+  // The near-tie is visible in the numbers, which is what the log and the card read.
+  assert.ok(decision.score - decision.runnerUpScore < VISION_MATCH_MIN_MARGIN);
+  assert.equal(decision.runnerUpTextId !== null, true);
+});
+
+test("a clearly better ad still auto-links when a weaker one exists", () => {
+  // Same shape as the tie above, but the winning ad also prints the model: the
+  // margin is now wide enough to write the edge without asking.
+  const decision = only(
+    matchWhatsAppImagesToTexts(
+      [
+        text("ad-a", "جهاز dSP موديل G-10028 للعناية بالشعر 250 ريال"),
+        text("ad-b", "جهاز dSP آخر للعناية بالشعر 300 ريال"),
+      ],
+      [image("photo", {
+        fingerprint: fingerprint({ brand: "dSP", model: "G-10028", visibleText: "dSP G-10028" }),
+      })],
+    ),
+  );
+  assert.equal(decision.decision, "auto");
+  assert.equal(decision.textId, "ad-a");
+  assert.ok(decision.score - decision.runnerUpScore >= VISION_MATCH_MIN_MARGIN);
+});
+
+test("a photo below the minimum score is left alone and named", () => {
+  const decision = only(
+    matchWhatsAppImagesToTexts(
+      [text("ad", "قهوة عربية فاخرة 50 ريال")],
+      [image("photo", {
+        timestampMs: T0 + 3 * 60 * MINUTE,
+        fingerprint: fingerprint({ visibleText: "مشط", category: "مشط" }),
+      })],
+    ),
+  );
+  assert.equal(decision.decision, "orphan");
+  assert.ok(decision.score < VISION_MATCH_MIN_SCORE);
+  // The closest ad is still reported, for the log — not as a link.
+  assert.equal(decision.closestTextId, "ad");
+  assert.equal(decision.textId, null);
+});
+
+test("a photo with no candidate text is an orphan with no note", () => {
+  const decision = only(
+    matchWhatsAppImagesToTexts([], [image("photo", { fingerprint: fingerprint({ visibleText: "x" }) })]),
+  );
+  assert.equal(decision.decision, "orphan");
+  assert.equal(decision.note, null);
+  assert.equal(decision.closestTextId, null);
+});
+
+test("words used across one supplier's batch stop counting as evidence", () => {
+  // «كهربائي» appears in three of the sender's ads, so it describes the batch,
+  // not the product: a photo carrying only that word must not match any of them.
+  const ads = [
+    text("a1", "مشط كهربائي للشعر 100"),
+    text("a2", "فرشاة كهربائية للشعر 200"),
+    text("a3", "مكواة كهربائية للشعر 300"),
+  ];
+  const decision = only(
+    matchWhatsAppImagesToTexts(
+      ads,
+      [image("photo", { fingerprint: fingerprint({ visibleText: "كهربائي", category: "كهربائي" }) })],
+    ),
+  );
+  assert.equal(decision.decision, "orphan", "a batch word is not a product identity");
+});
+
+test("every decision is shaped the same way, so a caller never reads undefined", () => {
+  const decisions = matchWhatsAppImagesToTexts(
+    [text("ad", "مشط كهربائي 15000 ريال")],
+    [
+      image("product", { fingerprint: fingerprint({ visibleText: "مشط كهربائي", category: "مشط" }) }),
+      image("shot", { fingerprint: fingerprint({ isProduct: false }) }),
+    ],
+  );
+  assert.equal(decisions.length, 2);
+  for (const decision of decisions) {
+    for (const key of [
+      "imageId", "textId", "closestTextId", "decision", "score",
+      "runnerUpTextId", "runnerUpScore", "identity", "lexical", "time", "matchedWords",
+    ]) {
+      assert.ok(key in decision, `${decision.imageId} is missing ${key}`);
+    }
+    assert.ok(["auto", "review", "orphan"].includes(decision.decision));
+    assert.ok(Array.isArray(decision.matchedWords));
+  }
+});
