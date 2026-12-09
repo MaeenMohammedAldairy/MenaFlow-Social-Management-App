@@ -1,8 +1,10 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { pipeline } from "node:stream/promises";
 
 import express, { Router } from "express";
 
+import { logger } from "../lib/logger";
 import { metaString } from "../lib/meta-inbox-utils";
 
 import { verifySignedMediaRequest } from "../lib/public-media-url";
@@ -72,21 +74,40 @@ router.get("/social/products/public-media/:mediaId", async (req, res) => {
         )?.[0] ?? "application/octet-stream");
 
   if (process.env.SUPABASE_URL || process.env.SUPABASE_SERVICE_ROLE_KEY) {
-    if (variant === "instagram-jpeg") {
-      const jpeg = await createMediaJpeg(await readMediaObject(storagePath));
+    try {
+      if (variant === "instagram-jpeg") {
+        const jpeg = await createMediaJpeg(await readMediaObject(storagePath));
+        res.setHeader("Content-Type", mimeType);
+        res.setHeader("Cache-Control", "private, max-age=300");
+        res.send(jpeg);
+        return;
+      }
+      const storedObject = await streamMediaObject(storagePath);
       res.setHeader("Content-Type", mimeType);
       res.setHeader("Cache-Control", "private, max-age=300");
-      res.send(jpeg);
+      if (storedObject.contentLength) {
+        res.setHeader("Content-Length", storedObject.contentLength);
+      }
+      await pipeline(storedObject.stream, res);
+      return;
+    } catch (error) {
+      if (
+        error instanceof Error &&
+        (error.message === "SUPABASE_STORAGE_READ_HTTP_404" ||
+          error.message === "SUPABASE_STORAGE_READ_HTTP_400")
+      ) {
+        if (!res.headersSent) {
+          res.status(404).json({ error: "ملف الوسائط غير متاح." });
+          return;
+        }
+      }
+      if (!res.headersSent) {
+        throw error;
+      }
+      logger.error({ error, mediaId }, "Error streaming public product media");
+      res.destroy(error instanceof Error ? error : undefined);
       return;
     }
-    const storedObject = await streamMediaObject(storagePath);
-    res.setHeader("Content-Type", mimeType);
-    res.setHeader("Cache-Control", "private, max-age=300");
-    if (storedObject.contentLength) {
-      res.setHeader("Content-Length", storedObject.contentLength);
-    }
-    storedObject.stream.pipe(res);
-    return;
   }
 
   const root = resolveWhatsAppMediaStorageRoot();

@@ -2,7 +2,12 @@ import {
   processWhatsAppWebhookInbox,
   purgeExpiredWhatsAppWebhookDeliveries,
 } from "./whatsapp-webhook-inbox.ts";
+import { pool } from "@workspace/db";
 import { logger } from "./logger";
+import {
+  purgeExpiredRateLimitCounters,
+  resolveRateLimitStoreMode,
+} from "./postgres-rate-limit-store.ts";
 import { processPushReceiptQueue } from "./push-receipts.ts";
 import {
   startBackgroundWorkerLoop,
@@ -69,7 +74,8 @@ type WorkerName =
   | "media-thumbnails"
   | "push-receipts"
   | "push-notifications"
-  | "push-notification-retention";
+  | "push-notification-retention"
+  | "rate-limit-retention";
 
 type WorkerDefinition = {
   name: WorkerName;
@@ -358,6 +364,14 @@ const workers: WorkerDefinition[] = [
     run: purgeSettledPushNotifications,
     disabledMessage: "",
     errorMessage: "Push notification retention purge failed",
+  },
+  {
+    name: "rate-limit-retention",
+    intervalMs: 60 * 60 * 1000,
+    enabled: () => resolveRateLimitStoreMode() === "postgres",
+    run: () => purgeExpiredRateLimitCounters(pool),
+    disabledMessage: "",
+    errorMessage: "Rate limit counter retention purge failed",
   },
 ];
 

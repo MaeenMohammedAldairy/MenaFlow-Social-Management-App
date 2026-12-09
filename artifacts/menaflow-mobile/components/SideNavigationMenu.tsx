@@ -45,12 +45,6 @@ const itemIcons: Record<SideNavItemKey, LucideIconName> = {
   settings: "settings",
 };
 
-function useOrdersAttentionCount(enabled: boolean): number {
-  const { userId } = useAuth();
-  const effectiveUserId = isLocalAuthDisabled ? null : (userId ?? null);
-  return useOrdersAttentionCountForUser(effectiveUserId, enabled);
-}
-
 function useOrdersAttentionCountForUser(
   userId: string | null,
   enabled: boolean,
@@ -67,15 +61,30 @@ function useOrdersAttentionCountForUser(
   return query.data.draft + query.data.confirmed + query.data.preparing;
 }
 
-function SideNavigationBody({
-  mode,
-  onNavigate,
-  onClose,
-}: {
+type SideNavigationBodyProps = {
   mode: "rail" | "drawer";
   onNavigate: (href: Href) => void;
   onClose?: () => void;
-}) {
+};
+
+function AuthenticatedSideNavigationBody(props: SideNavigationBodyProps) {
+  const { userId } = useAuth();
+  return <SideNavigationBodyContent {...props} userId={userId ?? null} />;
+}
+
+function SideNavigationBody(props: SideNavigationBodyProps) {
+  if (isLocalAuthDisabled) {
+    return <SideNavigationBodyContent {...props} userId={null} />;
+  }
+  return <AuthenticatedSideNavigationBody {...props} />;
+}
+
+function SideNavigationBodyContent({
+  mode,
+  onNavigate,
+  onClose,
+  userId,
+}: SideNavigationBodyProps & { userId: string | null }) {
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const pathname = usePathname();
@@ -83,7 +92,7 @@ function SideNavigationBody({
   const activeWorkspace = workspaces.find(
     (workspace) => workspace.id === activeWorkspaceId,
   );
-  const pendingOrdersCount = useOrdersAttentionCount(true);
+  const pendingOrdersCount = useOrdersAttentionCountForUser(userId, true);
 
   return (
     <View

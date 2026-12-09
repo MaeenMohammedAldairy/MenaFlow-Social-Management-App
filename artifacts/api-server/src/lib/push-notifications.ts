@@ -857,6 +857,14 @@ export async function purgeSettledPushNotifications(
     )
     .returning({ id: pushNotificationOutbox.id });
 
+  // Outbox deletion cascades to mena_push_receipts; also prune any settled or
+  // expired receipts whose parent outbox row was not yet deleted.
+  await pool.query(
+    `DELETE FROM public.mena_push_receipts
+     WHERE status IN ('ok', 'error', 'expired') AND updated_at < $1`,
+    [cutoff],
+  );
+
   return deleted.length;
 }
 

@@ -70,7 +70,19 @@ export function Workspaces({ token }: { token: string }) {
                       selected === row.id ? "bg-emerald-500/5" : ""
                     }`}
                   >
-                    <td className="py-2.5 text-slate-200">{row.name}</td>
+                    <td className="py-2.5 text-slate-200">
+                      <button
+                        type="button"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          setSelected(row.id);
+                        }}
+                        aria-current={selected === row.id ? "true" : undefined}
+                        className="w-full rounded text-right font-medium text-slate-200 outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/70"
+                      >
+                        {row.name}
+                      </button>
+                    </td>
                     <td className="py-2.5">
                       <div className="flex flex-col gap-1">
                         <span className="text-xs text-slate-300">

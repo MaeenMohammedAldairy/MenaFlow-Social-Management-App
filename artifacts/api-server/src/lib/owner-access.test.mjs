@@ -384,3 +384,85 @@ test("production refuses an ENCRYPTION_KEY copied from the template, without ech
     },
   );
 });
+
+test("production rejects weak or placeholder MENA_OWNER_CONSOLE_TOKEN and accepts valid 24+ char tokens", () => {
+  const baseEnv = {
+    NODE_ENV: "production",
+    MENA_AUTH_DISABLED: undefined,
+    MENA_ALLOW_LOCAL_DB: undefined,
+    CLERK_SECRET_KEY: "secret",
+    CLERK_PUBLISHABLE_KEY: "publishable",
+    ENCRYPTION_KEY: "a-production-encryption-key-with-at-least-32-chars",
+    SUPABASE_URL: "https://project.supabase.co",
+    SUPABASE_SERVICE_ROLE_KEY: "service-role-key",
+    SUPABASE_STORAGE_BUCKET: "whatsapp-media",
+    WHATSAPP_EVOLUTION_API_KEY: undefined,
+    WHATSAPP_EVOLUTION_WEBHOOK_SECRET: undefined,
+  };
+  withEnvironment(
+    { ...baseEnv, MENA_OWNER_CONSOLE_TOKEN: "short-token" },
+    () =>
+      assert.throws(
+        () => assertProductionConfiguration(),
+        /MENA_OWNER_CONSOLE_TOKEN/,
+      ),
+  );
+  withEnvironment(
+    {
+      ...baseEnv,
+      MENA_OWNER_CONSOLE_TOKEN: "your-owner-console-token-with-enough-length",
+    },
+    () =>
+      assert.throws(
+        () => assertProductionConfiguration(),
+        /MENA_OWNER_CONSOLE_TOKEN/,
+      ),
+  );
+  withEnvironment(
+    {
+      ...baseEnv,
+      MENA_OWNER_CONSOLE_TOKEN:
+        "alpha-owner-token-24plus-chars,beta-owner-token-24plus-chars",
+    },
+    () => assert.doesNotThrow(() => assertProductionConfiguration()),
+  );
+});
+
+test("production validates MENA_PUBLIC_MEDIA_BASE_URL when configured", () => {
+  const baseEnv = {
+    NODE_ENV: "production",
+    MENA_AUTH_DISABLED: undefined,
+    MENA_ALLOW_LOCAL_DB: undefined,
+    CLERK_SECRET_KEY: "secret",
+    CLERK_PUBLISHABLE_KEY: "publishable",
+    ENCRYPTION_KEY: "a-production-encryption-key-with-at-least-32-chars",
+    SUPABASE_URL: "https://project.supabase.co",
+    SUPABASE_SERVICE_ROLE_KEY: "service-role-key",
+    SUPABASE_STORAGE_BUCKET: "whatsapp-media",
+    WHATSAPP_EVOLUTION_API_KEY: undefined,
+    WHATSAPP_EVOLUTION_WEBHOOK_SECRET: undefined,
+  };
+  withEnvironment(
+    { ...baseEnv, MENA_PUBLIC_MEDIA_BASE_URL: "http://media.example.com" },
+    () =>
+      assert.throws(
+        () => assertProductionConfiguration(),
+        /MENA_PUBLIC_MEDIA_BASE_URL must be a valid HTTPS URL/,
+      ),
+  );
+  withEnvironment(
+    {
+      ...baseEnv,
+      MENA_PUBLIC_MEDIA_BASE_URL: "https://user:pass@media.example.com",
+    },
+    () =>
+      assert.throws(
+        () => assertProductionConfiguration(),
+        /MENA_PUBLIC_MEDIA_BASE_URL must be a valid HTTPS URL/,
+      ),
+  );
+  withEnvironment(
+    { ...baseEnv, MENA_PUBLIC_MEDIA_BASE_URL: "https://media.example.com" },
+    () => assert.doesNotThrow(() => assertProductionConfiguration()),
+  );
+});
