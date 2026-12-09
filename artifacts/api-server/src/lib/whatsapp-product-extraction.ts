@@ -61,6 +61,9 @@ import { runWhatsAppAutoQueueWorkspace } from "./whatsapp-autoqueue-workspace.ts
 import {
   decideWhatsAppExtractionMediaState,
   decideWhatsAppMediaGate,
+  describeWhatsAppAlbumCompletion,
+  whatsAppAlbumEvidenceFrom,
+  type ProductExtractionAlbumCompletion,
   shouldResetMediaForRequeue,
   WHATSAPP_ALBUM_SEAL_AFTER_MS,
   type ProductExtractionMediaState,
@@ -1586,10 +1589,18 @@ export async function processProductExtractionJob(
       )
       .map((item) => item.mediaGroupExpectedCount ?? 0),
   );
-  if (
-    expectedAlbumMedia > 0 &&
-    !sourceMessages.some((item) => item.mediaDownloadStatus === "failed")
-  ) {
+  // The album's arrival state, kept for the reason code at the end of the run:
+  // «complete» is evidence that every declared photo arrived; «sealed_partial»
+  // is a deadline that expired on the ones that never did. The merchant's card
+  // must never confuse the two.
+  let albumCompletion: ProductExtractionAlbumCompletion =
+    expectedAlbumMedia > 0 ? "unknown" : "not_an_album";
+  let albumExpected = 0;
+  let albumStored = 0;
+  const albumMemberFailed = sourceMessages.some(
+    (item) => item.mediaDownloadStatus === "failed",
+  );
+  if (expectedAlbumMedia > 0 && !albumMemberFailed) {
     const mediaTimestamps = await db
       .select({ updatedAt: menaWhatsAppMessageMedia.updatedAt })
       .from(menaWhatsAppMessageMedia)
@@ -1599,6 +1610,11 @@ export async function processProductExtractionJob(
           inArray(menaWhatsAppMessageMedia.messageId, sourceMessageIds),
         ),
       );
+    // Recorded before the branch: an album whose photos all arrived must be
+    // reported as `complete`, and a count of zero here would have made the
+    // finished album look like one that never moved.
+    albumExpected = expectedAlbumMedia;
+    albumStored = mediaTimestamps.length;
     if (mediaTimestamps.length < expectedAlbumMedia) {
       const anythingPending = sourceMessages.some(
         (item) =>
@@ -1614,9 +1630,16 @@ export async function processProductExtractionJob(
       // for the bundle has been touched in ten minutes, and nothing is still
       // being downloaded. The merchant gets the partial offer instead of an
       // offer that never arrives.
-      const stalled =
-        Date.now() - latestActivity.getTime() >= WHATSAPP_ALBUM_SEAL_AFTER_MS;
-      if (stalled && !anythingPending) {
+      const idleMs = Date.now() - latestActivity.getTime();
+      albumCompletion = describeWhatsAppAlbumCompletion(
+        whatsAppAlbumEvidenceFrom({
+          expectedAlbumMedia,
+          storedMediaRows: mediaTimestamps.length,
+          mediaPending: anythingPending,
+          idleMs,
+        }),
+      );
+      if (albumCompletion === "sealed_partial") {
         logger.warn(
           {
             workspaceId: job.workspaceId,
@@ -1638,6 +1661,14 @@ export async function processProductExtractionJob(
         });
         return;
       }
+    }
+    if (albumCompletion === "unknown") {
+      // Reached with every declared photo already in storage: the album is
+      // whole, which is evidence and not a deadline.
+      albumCompletion =
+        albumStored >= albumExpected && albumExpected > 0
+          ? "complete"
+          : "awaiting_media";
     }
   }
   const mediaGate = decideWhatsAppMediaGate(
@@ -1932,13 +1963,26 @@ export async function processProductExtractionJob(
   // happened. `not_applicable` means "this deployment does not read images";
   // `lost` means "there were images and WhatsApp would not give them back".
   const mediaIgnored = mediaState === "partial" || mediaState === "lost";
-  // Which of the three ways a group can end well this was: stored as new,
-  // re-read because the group grew, or stored while some of its media is gone.
-  const recordedReason: ExtractionReasonCode = mediaIgnored
-    ? "RECORDED_MEDIA_PARTIAL"
-    : groupGrew
-      ? "REEXTRACTED_GROUP_GROWN"
-      : "RECORDED";
+  // Which way a group ended: stored as new, re-read because the group grew,
+  // stored while some of its media is gone, or an album that either finished
+  // arriving or ran out of waiting time.
+  //
+  // The seal comes first because it is the more precise cause. Sealing only
+  // happens when no member is still downloading and none failed, so a sealed
+  // album's missing photos are missing *because* the deadline passed —
+  // «مع صور ناقصة» would blame the provider for a decision this system took.
+  // A failed download or a lost file still outranks everything else, and a
+  // re-read keeps its own name, so nothing that already had a meaning changes.
+  const recordedReason: ExtractionReasonCode =
+    albumCompletion === "sealed_partial"
+      ? "RECORDED_ALBUM_SEALED_PARTIAL"
+      : mediaIgnored
+        ? "RECORDED_MEDIA_PARTIAL"
+        : groupGrew
+          ? "REEXTRACTED_GROUP_GROWN"
+          : albumCompletion === "complete"
+            ? "RECORDED_ALBUM_COMPLETE"
+            : "RECORDED";
 
   const senderRole: SenderRole = sourceMessages.some(
     (message) => message.fromMe,
@@ -2319,6 +2363,11 @@ export async function processProductExtractionJob(
           // review card asks the merchant to confirm it before one-tap approval.
           currencyDerivedFromCountry: candidate.currencyDerivedFromCountry,
           group_key: groupKey,
+          // Did the album finish arriving, or did the reading start without it?
+          // Stored separately from `reason_code` so a card can explain the album
+          // after the job row is gone, and so «still arriving» never reads as
+          // «photos are missing».
+          album_completion: albumCompletion,
           // Candidate sources identify evidence for this one product, not every
           // message read in the AI request. Preserve the input snapshot separately
           // so a later UI can compare membership without misclassifying multi-item

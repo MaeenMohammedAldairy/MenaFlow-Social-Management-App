@@ -2,9 +2,13 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  WHATSAPP_ALBUM_SEAL_AFTER_MS,
   decideWhatsAppExtractionMediaState,
   decideWhatsAppMediaGate,
+  describeWhatsAppAlbumCompletion,
+  productExtractionAlbumCompletionMessage,
   shouldResetMediaForRequeue,
+  whatsAppAlbumEvidenceFrom,
 } from "./product-extraction-media-policy.ts";
 
 /** A photo message by default: the case the live workspace is full of. */
@@ -209,5 +213,109 @@ test("folded album siblings remain unread and require review", () => {
   assert.equal(
     decideWhatsAppExtractionMediaState({ sent: 10, stored: 10, used: 4, folded: 2 }),
     "partial",
+  );
+});
+
+/**
+ * An album that finished arriving and an album whose deadline passed both look
+ * `partial` from the media state alone, but they are different facts about the
+ * provider: one says the photos are whole, the other says nobody knows.
+ */
+test("album completion is decided by arrival first, deadline last", () => {
+  const base = {
+    expectedAlbumMedia: 5,
+    storedMediaRows: 5,
+    mediaPending: false,
+    idleMs: 0,
+    sealAfterMs: 600_000,
+  };
+  // Every declared photo is here — no deadline can make that partial.
+  assert.equal(
+    describeWhatsAppAlbumCompletion({ ...base, idleMs: 10 * 600_000 }),
+    "complete",
+  );
+  // Still downloading: waiting beats sealing even long past the idle window.
+  assert.equal(
+    describeWhatsAppAlbumCompletion({
+      ...base,
+      storedMediaRows: 3,
+      mediaPending: true,
+      idleMs: 10 * 600_000,
+    }),
+    "awaiting_media",
+  );
+  // Short album, nothing moving, but the window has not closed yet.
+  assert.equal(
+    describeWhatsAppAlbumCompletion({ ...base, storedMediaRows: 3, idleMs: 599_999 }),
+    "awaiting_media",
+  );
+  // Short album and the window closed: read what survived.
+  assert.equal(
+    describeWhatsAppAlbumCompletion({ ...base, storedMediaRows: 3, idleMs: 600_000 }),
+    "sealed_partial",
+  );
+  // No declared count is not a short album.
+  assert.equal(
+    describeWhatsAppAlbumCompletion({ ...base, expectedAlbumMedia: 0 }),
+    "not_an_album",
+  );
+});
+
+test("sealed and short albums never say the photos are complete", () => {
+  const complete = productExtractionAlbumCompletionMessage("complete");
+  assert.match(complete ?? "", /وصلت كل صور/);
+  assert.doesNotMatch(complete ?? "", /ناقص|انتظر/);
+
+  const sealed = productExtractionAlbumCompletionMessage("sealed_partial", {
+    expected: 5,
+    stored: 3,
+  });
+  // A deadline is named as a deadline, never as a lost photo.
+  assert.match(sealed ?? "", /مهلة الانتظار/);
+  // The counts are the proof: 3 of 5 is what the merchant is being told.
+  assert.match(sealed ?? "", /3/);
+  assert.match(sealed ?? "", /5/);
+  assert.doesNotMatch(sealed ?? "", /وصلت كل/);
+
+  // A sealed album with no counts still must not claim completeness.
+  const blind = productExtractionAlbumCompletionMessage("sealed_partial");
+  assert.match(blind ?? "", /مهلة الانتظار/);
+  assert.doesNotMatch(blind ?? "", /وصلت كل/);
+
+  // Waiting is not a verdict, and a non-album has nothing to say.
+  assert.match(
+    productExtractionAlbumCompletionMessage("awaiting_media") ?? "",
+    /ينتظر/,
+  );
+  assert.equal(productExtractionAlbumCompletionMessage("not_an_album"), null);
+  // A failed download names the repair. Silence would leave the merchant
+  // waiting for photos this system already gave up on.
+  assert.match(
+    productExtractionAlbumCompletionMessage("unknown") ?? "",
+    /تنزيل/,
+  );
+});
+
+test("album evidence defaults the seal to the shipped constant", () => {
+  const evidence = whatsAppAlbumEvidenceFrom({
+    expectedAlbumMedia: 4,
+    storedMediaRows: 2,
+    mediaPending: false,
+    idleMs: WHATSAPP_ALBUM_SEAL_AFTER_MS,
+  });
+  assert.equal(evidence.sealAfterMs, WHATSAPP_ALBUM_SEAL_AFTER_MS);
+  assert.equal(describeWhatsAppAlbumCompletion(evidence), "sealed_partial");
+  // An explicit window overrides the default, so a test can seal early.
+  assert.equal(
+    describeWhatsAppAlbumCompletion(
+      whatsAppAlbumEvidenceFrom({
+        expectedAlbumMedia: 4,
+        storedMediaRows: 2,
+        mediaPending: false,
+        idleMs: 1000,
+        sealAfterMs: 1000,
+      }),
+    ),
+    "sealed_partial",
   );
 });

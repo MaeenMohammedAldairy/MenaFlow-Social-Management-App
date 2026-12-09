@@ -3097,6 +3097,20 @@ export const ProductExtractionSuggestionMediaState = {
   lost: 'lost',
 } as const;
 
+/**
+ * Whether a confirmed album finished arriving (`complete`), stopped moving before the provider's declared count arrived and was read from what survived (`sealed_partial`), is still waiting (`awaiting_media`), or the group was never an album (`not_an_album`). A deadline is not evidence: `sealed_partial` means the photos may exist upstream, so the merchant is asked rather than told the album is whole.
+ * @nullable
+ */
+export type ProductExtractionSuggestionAlbumCompletion = typeof ProductExtractionSuggestionAlbumCompletion[keyof typeof ProductExtractionSuggestionAlbumCompletion] | null;
+
+
+export const ProductExtractionSuggestionAlbumCompletion = {
+  complete: 'complete',
+  sealed_partial: 'sealed_partial',
+  awaiting_media: 'awaiting_media',
+  not_an_album: 'not_an_album',
+} as const;
+
 export type ProductExtractionSuggestionClassification = typeof ProductExtractionSuggestionClassification[keyof typeof ProductExtractionSuggestionClassification];
 
 
@@ -3279,6 +3293,11 @@ export interface ProductExtractionSuggestion {
   itemIndex?: number;
   /** What happened to the group's photos. `included` means they were read with the text in one request; `partial` and `lost` mean the card's values came from text alone even though images existed, which is why a price-less card and an incomplete reading are different problems. */
   mediaState?: ProductExtractionSuggestionMediaState;
+  /**
+     * Whether a confirmed album finished arriving (`complete`), stopped moving before the provider's declared count arrived and was read from what survived (`sealed_partial`), is still waiting (`awaiting_media`), or the group was never an album (`not_an_album`). A deadline is not evidence: `sealed_partial` means the photos may exist upstream, so the merchant is asked rather than told the album is whole.
+     * @nullable
+     */
+  albumCompletion?: ProductExtractionSuggestionAlbumCompletion;
   /** Whether all available source media could be previewed for an exact editor selection. */
   sourceMediaPreviewsComplete?: boolean;
   /**

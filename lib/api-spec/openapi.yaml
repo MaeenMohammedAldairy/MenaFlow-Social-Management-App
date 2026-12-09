@@ -8368,6 +8368,16 @@ components:
             with the text in one request; `partial` and `lost` mean the card's
             values came from text alone even though images existed, which is why a
             price-less card and an incomplete reading are different problems.
+        albumCompletion:
+          type: [string, "null"]
+          enum: [complete, sealed_partial, awaiting_media, not_an_album, null]
+          description: >-
+            Whether a confirmed album finished arriving (`complete`), stopped moving
+            before the provider's declared count arrived and was read from what
+            survived (`sealed_partial`), is still waiting (`awaiting_media`), or the
+            group was never an album (`not_an_album`). A deadline is not evidence:
+            `sealed_partial` means the photos may exist upstream, so the merchant is
+            asked rather than told the album is whole.
         sourceMediaPreviewsComplete:
           type: boolean
           description: Whether all available source media could be previewed for an exact editor selection.

@@ -28,6 +28,7 @@ import { fileURLToPath } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const read = (relative) => readFileSync(path.join(HERE, relative), "utf8");
+import { effectiveCheckValues } from "./test-support/migration-checks.mjs";
 
 const {
   PRODUCT_EXTRACTION_STATUSES,
@@ -167,23 +168,20 @@ test("the only states a merchant can be stuck in are the ones we can count", () 
 });
 
 test("every reason code is one the database will accept", () => {
-  // `mena_whatsapp_product_extraction_job_reason_check` is the authority; the
-  // migration that created it is in the repo, so both are read here. A code in
-  // the module but not in the CHECK is a job that fails on write — which is how
-  // six re-extractions died for days.
-  const migration = read(
-    path.join(
-      "..", "..", "..", "..",
-      "supabase", "migrations",
-      "20261127000000_product_extraction_simplification.sql",
-    ),
+  // `mena_whatsapp_product_extraction_job_reason_check` is the authority, and it
+  // has been widened by a later migration: a code in the module but not in the
+  // newest CHECK is a job that fails on write, which is how six re-extractions
+  // died for days. So read the chain, not the first file that mentions it.
+  const { values: allowed, declaredIn } = effectiveCheckValues(
+    "mena_whatsapp_product_extraction_job_reason_check",
   );
-  const block = migration.match(/mena_whatsapp_product_extraction_job_reason_check[\s\S]*?\)\);/);
-  assert.ok(block, "the reason CHECK is gone from the migration");
-  const allowed = [...block[0].matchAll(/'([A-Z_]+)'/g)].map((m) => m[1]);
+  assert.ok(declaredIn, "no migration declares the reason CHECK");
   assert.ok(allowed.length > 10, "the reason CHECK parsed empty");
   for (const code of EXTRACTION_REASON_CODES) {
-    assert.ok(allowed.includes(code), `${code} is not in the database CHECK`);
+    assert.ok(
+      allowed.includes(code),
+      `${code} is not in the database CHECK as of ${declaredIn}`,
+    );
   }
 });
 

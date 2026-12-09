@@ -33,6 +33,17 @@ export const EXTRACTION_REASON_CODES = [
   "FAILED_MEDIA_UNRECOVERABLE",
   /** A readable offer exists but some of its photos are gone forever. */
   "RECORDED_MEDIA_PARTIAL",
+  /**
+   * The bundle was a confirmed album and every photo the provider declared
+   * arrived. Distinct from `RECORDED` so «album finished arriving» is evidence,
+   * not an assumption.
+   */
+  "RECORDED_ALBUM_COMPLETE",
+  /**
+   * The same album never finished arriving; after the idle seal the offer was
+   * read from the photos that did. This is a deadline, not a lost photo.
+   */
+  "RECORDED_ALBUM_SEALED_PARTIAL",
   /** The bundle needs a merchant decision about which messages belong together. */
   "WAITING_ASSOCIATION",
   /**
@@ -135,6 +146,9 @@ const REASON_MESSAGES: Record<ExtractionReasonCode, string> = {
   WAITING_MEDIA: "بانتظار تنزيل الصور المرفقة.",
   FAILED_MEDIA_UNRECOVERABLE: "الصور لم تعد متاحة في واتساب ولا يوجد نص يُقرأ.",
   RECORDED_MEDIA_PARTIAL: "سُجِّل المنتج مع صور ناقصة.",
+  RECORDED_ALBUM_COMPLETE: "اكتمل الألبوم ووصلت كل صوره قبل القراءة.",
+  RECORDED_ALBUM_SEALED_PARTIAL:
+    "لم يكتمل الألبوم بعد مهلة الانتظار؛ قُرئ العرض بالصور التي وصلت.",
   WAITING_ASSOCIATION: "يحتاج ربط الرسائل بمنتج واحد إلى قرار التاجر.",
   REEXTRACTED_GROUP_GROWN: "أُعيد الاستخراج بعد انضمام رسالة جديدة للمجموعة.",
   NEEDS_TEXT: "لا نص ولا صورة مقروءة في هذه الرسالة.",
@@ -155,6 +169,8 @@ export function extractionEventForReason(code: ExtractionReasonCode): string {
   switch (code) {
     case "RECORDED":
     case "RECORDED_MEDIA_PARTIAL":
+    case "RECORDED_ALBUM_COMPLETE":
+    case "RECORDED_ALBUM_SEALED_PARTIAL":
     case "REEXTRACTED_GROUP_GROWN":
       return "EXTRACTION_SUCCEEDED";
     case "WAITING_MEDIA":

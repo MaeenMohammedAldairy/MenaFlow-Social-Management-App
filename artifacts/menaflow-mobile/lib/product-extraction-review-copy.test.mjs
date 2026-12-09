@@ -197,6 +197,11 @@ test("the documented suggestion shape is what the route actually spreads", () =>
       // Derived beside the row, in the server's words: the mobile card reads it,
       // and `mediaState` alone is a column the merchant cannot interpret.
       "mediaStateMessage",
+      // The album's own ending and the sentence for it. Both are derived, not
+      // columns: the raw `album_completion` lives inside `extractedData`, which
+      // the contract deliberately treats as diagnostics.
+      "albumCompletion",
+      "albumCompletionMessage",
       // The review rule itself, computed once on the server: why the row is
       // waiting, and whether one tap may create the draft.
       "reviewReasons",

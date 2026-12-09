@@ -228,3 +228,113 @@ export function shouldResetMediaForRequeue(
 ): boolean {
   return message.mediaAvailable && message.mediaDownloadStatus === "failed";
 }
+
+/**
+ * Why a bundle's photos ended at the state they did.
+ *
+ * `complete` is evidence: every photo the provider declared arrived and reached
+ * storage on its own. `sealed_partial` is a deadline: the provider promised more
+ * than it delivered and the group stopped moving, so the offer was read from
+ * what survived. They used to collapse into the same `partial`/`lost` media
+ * states, which meant «an album finished arriving» and «we gave up waiting»
+ * looked identical on the review card. A merchant acting on the second is being
+ * told the photos are complete when the system only knows that it stopped
+ * waiting — a different fact with a different risk.
+ */
+export type ProductExtractionAlbumCompletion =
+  | "complete"
+  | "sealed_partial"
+  | "awaiting_media"
+  | "not_an_album"
+  /**
+   * The provider declared an album but one of its downloads gave up, so the
+   * arrival count proves nothing either way. Keeping this separate from
+   * `not_an_album` matters: «this was never an album» and «this album's photos
+   * failed to download» need different words, and the second one is a repair.
+   */
+  | "unknown";
+
+export type ProductExtractionAlbumEvidence = {
+  /** Largest expected count the provider declared across confirmed album members. */
+  expectedAlbumMedia: number;
+  /** Photo rows of the bundle that reached storage. */
+  storedMediaRows: number;
+  /** A member of the bundle is still downloading (or waiting to). */
+  mediaPending: boolean;
+  /**
+   * A declared album member's download gave up. Defaults to `false`; when set,
+   * the arrival count proves neither completeness nor lateness, so the album is
+   * reported `unknown` rather than being sealed as if the provider went quiet.
+   */
+  mediaFailed?: boolean;
+  /** Time since the bundle's media last moved. */
+  idleMs: number;
+  /** Merged album-idle window: the seal fires at or after it. */
+  sealAfterMs: number;
+};
+
+export function describeWhatsAppAlbumCompletion(
+  input: ProductExtractionAlbumEvidence,
+): ProductExtractionAlbumCompletion {
+  if (input.expectedAlbumMedia <= 0) return "not_an_album";
+  if (input.storedMediaRows >= input.expectedAlbumMedia) return "complete";
+  // A failed download is a cause, not a deadline: «لم تنزل الصورة» and «انتظرنا
+  // فلم تصل» lead the merchant to different actions.
+  if (input.mediaFailed) return "unknown";
+  // A live download is never sealed: the photos may still arrive.
+  if (input.mediaPending) return "awaiting_media";
+  return input.idleMs >= input.sealAfterMs ? "sealed_partial" : "awaiting_media";
+}
+
+/**
+ * The review card's answer to «did I get every photo?», in Arabic. Each state
+ * names a different next step, so the merchant is never told an album is whole
+ * when only the deadline passed.
+ */
+export function productExtractionAlbumCompletionMessage(
+  completion: ProductExtractionAlbumCompletion,
+  counts?: { expected?: number; stored?: number } | null,
+): string | null {
+  switch (completion) {
+    case "not_an_album":
+      return null;
+    case "complete":
+      return "وصلت كل صور الألبوم إلى التخزين.";
+    case "sealed_partial": {
+      const stored = counts?.stored;
+      const expected = counts?.expected;
+      return typeof stored === "number" && typeof expected === "number"
+        ? `لم يكتمل الألبوم خلال مهلة الانتظار: وصلت ${formatArabicCount(stored)} من ${formatArabicCount(expected)} صور، فرُوجع العرض بما وصل.`
+        : "لم يكتمل الألبوم خلال مهلة الانتظار، فرُوجع العرض بما وصل.";
+    }
+    case "awaiting_media":
+      return "لا يزال الألبوم ينتظر بقية صوره؛ ستُقرأ تلقائيًا عند وصولها.";
+    case "unknown":
+      // A download gave up: the count proves nothing, and the fix is a retry of
+      // the media, not waiting for WhatsApp to send more.
+      return "تعذّر تنزيل بعض صور الألبوم؛ أعد إرسالها من واتساب أو أعد المحاولة قبل اعتماد المنتج.";
+  }
+}
+
+function formatArabicCount(value: number): string {
+  return new Intl.NumberFormat("ar-EG-u-nu-latn").format(value);
+}
+
+/** The evidence tuple the extraction worker already has, in one shape. */
+export function whatsAppAlbumEvidenceFrom(input: {
+  expectedAlbumMedia: number;
+  storedMediaRows: number;
+  mediaPending: boolean;
+  mediaFailed?: boolean;
+  idleMs: number;
+  sealAfterMs?: number;
+}): ProductExtractionAlbumEvidence {
+  return {
+    expectedAlbumMedia: input.expectedAlbumMedia,
+    storedMediaRows: input.storedMediaRows,
+    mediaPending: input.mediaPending,
+    mediaFailed: input.mediaFailed ?? false,
+    idleMs: input.idleMs,
+    sealAfterMs: input.sealAfterMs ?? WHATSAPP_ALBUM_SEAL_AFTER_MS,
+  };
+}

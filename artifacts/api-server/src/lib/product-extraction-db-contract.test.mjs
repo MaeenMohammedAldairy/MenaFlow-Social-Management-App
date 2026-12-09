@@ -18,6 +18,7 @@ import {
 } from "./product-extraction-list-policy.ts";
 import { EXTRACTION_REASON_CODES } from "./product-extraction-reasons.ts";
 import { productExtractionMediaStateMessage } from "./product-extraction-media-policy.ts";
+import { effectiveCheckValues } from "./test-support/migration-checks.mjs";
 
 const MIGRATION = new URL(
   "../../../../supabase/migrations/20261127000000_product_extraction_simplification.sql",
@@ -36,6 +37,16 @@ function checkBlock(pattern) {
   return match[1];
 }
 
+/** The reason list as the database holds it after every migration has run. */
+function effectiveReasonCodes() {
+  const { values, declaredIn } = effectiveCheckValues(
+    "mena_whatsapp_product_extraction_job_reason_check",
+  );
+  assert.ok(values, "no migration declares the extraction reason constraint");
+  assert.ok(declaredIn);
+  return values;
+}
+
 test("the migration allows every suggestion status the app can write", () => {
   const writable = [...PRODUCT_EXTRACTION_LIST_STATUSES].sort();
   const allowed = [...quotedValues(
@@ -49,13 +60,12 @@ test("the migration allows every suggestion status the app can write", () => {
 });
 
 test("the migration allows every reason code the worker records", () => {
-  const allowed = quotedValues(
-    checkBlock(/reason_code IS NULL OR reason_code IN \(([\s\S]*?)\)\);/),
-  ).sort();
+  const allowed = effectiveReasonCodes().sort();
   const recorded = [...EXTRACTION_REASON_CODES].sort();
   assert.deepEqual(
     recorded.filter((code) => !allowed.includes(code)),
     [],
+    "a reason the code records but the database refuses is a failed job",
   );
   assert.deepEqual(
     allowed.filter((code) => !recorded.includes(code)),
