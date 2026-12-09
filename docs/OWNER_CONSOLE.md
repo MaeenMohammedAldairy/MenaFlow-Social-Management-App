@@ -85,7 +85,7 @@ pnpm --filter @workspace/owner-console run dev   # http://localhost:5180 مع ت
 تعطل التطبيق عند كل إقلاع، ويمكن لكل تقرير حمل الكود `MF-...` والإصدار ورقم
 البناء والمنصة وأول سطر من المكدس.
 
-- الالتزام بترحيل `supabase/migrations/20261209220000_client_error_reports.sql`
+- الالتزام بترحيل `supabase/migrations/20261209183347_client_error_reports.sql`
   مطلوب قبل أن تُسجَّل التقارير؛ قبل تطبيقه تصل التقارير إلى سجل الخادم كتحذير
   `Client crash report received` فقط (الاستجابة تبقى 202).
 - تظهر التقارير كتحذير في البانر عندما تبلغ ٥ أعطال خلال ٢٤ ساعة

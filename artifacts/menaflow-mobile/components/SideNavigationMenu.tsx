@@ -41,6 +41,7 @@ const itemIcons: Record<SideNavItemKey, LucideIconName> = {
   "publishing-settings": "send",
   channels: "check-circle",
   reports: "bar-chart-2",
+  analytics: "trending-up",
   activities: "clock",
   settings: "settings",
 };

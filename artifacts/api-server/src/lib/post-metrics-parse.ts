@@ -8,18 +8,23 @@
  */
 
 export type PostMetricFields = {
+  /** Legacy display value; Instagram falls back to `views` for old consumers. */
   impressions: number | null;
+  /** Platform-native impressions, kept distinct from video views. */
+  nativeImpressions: number | null;
+  videoViews: number | null;
   reach: number | null;
   likes: number | null;
   comments: number | null;
   shares: number | null;
   saves: number | null;
   clicks: number | null;
+  /** Meta Insights `end_time` when the source returned one. */
+  sourceTimestamps: Record<string, string | null>;
 };
 
 export type PostMetricFetch =
-  | { ok: true; fields: PostMetricFields }
-  | { ok: false; error: string };
+  { ok: true; fields: PostMetricFields } | { ok: false; error: string };
 
 /** The last of Graph's `values` points, which is the most recent one. */
 function lastValue(entry: Record<string, unknown>): number | null {
@@ -50,7 +55,14 @@ function insightNumber(
   payload: Record<string, unknown>,
   name: string,
 ): number | null {
-  const entry = payload[name];
+  const entry = Array.isArray(payload)
+    ? payload.find(
+        (item) =>
+          item &&
+          typeof item === "object" &&
+          (item as Record<string, unknown>).name === name,
+      )
+    : payload[name];
   if (typeof entry === "number") return entry;
   if (Array.isArray(entry)) {
     // The insights edge: `[{name, values:[…]}]` for this one metric.
@@ -68,6 +80,30 @@ function insightNumber(
     return lastValue(entry as Record<string, unknown>);
   }
   return null;
+}
+
+function insightSourceTimestamp(
+  payload: Record<string, unknown>,
+  name: string,
+): string | null {
+  const entry = Array.isArray(payload)
+    ? payload.find(
+        (item) =>
+          item &&
+          typeof item === "object" &&
+          (item as Record<string, unknown>).name === name,
+      )
+    : payload[name];
+  if (!entry || typeof entry !== "object") return null;
+  const record = entry as Record<string, unknown>;
+  const values = record.values;
+  const point = Array.isArray(values) ? values.at(-1) : record;
+  if (!point || typeof point !== "object") return null;
+  const timestamp = (point as Record<string, unknown>).end_time;
+  if (typeof timestamp !== "string" || Number.isNaN(Date.parse(timestamp))) {
+    return null;
+  }
+  return new Date(timestamp).toISOString();
 }
 
 function counterNumber(
@@ -107,14 +143,24 @@ export function parseInstagramInsights(
   insight: Record<string, unknown>,
   media: Record<string, unknown>,
 ): PostMetricFields {
+  const videoViews = insightNumber(insight, "views");
+  const nativeImpressions = insightNumber(insight, "impressions");
   return {
-    impressions: insightNumber(insight, "views") ?? insightNumber(insight, "impressions"),
+    impressions: videoViews ?? nativeImpressions,
+    nativeImpressions,
+    videoViews,
     reach: insightNumber(insight, "reach"),
     likes: counterNumber(media, "like_count", "like_count"),
     comments: counterNumber(media, "comments_count", "comments_count"),
     shares: insightNumber(insight, "shares"),
     saves: insightNumber(insight, "saved"),
     clicks: null,
+    sourceTimestamps: Object.fromEntries(
+      ["views", "impressions", "reach", "shares", "saved"].map((name) => [
+        name,
+        insightSourceTimestamp(insight, name),
+      ]),
+    ),
   };
 }
 
@@ -130,13 +176,21 @@ export function parseFacebookInsights(
   insight: Record<string, unknown>,
   post: Record<string, unknown>,
 ): PostMetricFields {
+  const impressions = insightNumber(insight, "post_impressions");
   return {
-    impressions: insightNumber(insight, "post_impressions"),
+    impressions,
+    nativeImpressions: impressions,
+    videoViews: null,
     reach: insightNumber(insight, "post_impressions_unique"),
     likes: counterNumber(post, "likes", "likes"),
     comments: counterNumber(post, "comments", "comments"),
     shares: counterNumber(post, "shares", "shares"),
     saves: null,
     clicks: insightNumber(insight, "post_clicks"),
+    sourceTimestamps: Object.fromEntries(
+      ["post_impressions", "post_impressions_unique", "post_clicks"].map(
+        (name) => [name, insightSourceTimestamp(insight, name)],
+      ),
+    ),
   };
 }

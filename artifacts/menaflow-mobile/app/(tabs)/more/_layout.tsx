@@ -8,6 +8,7 @@ export default function MoreStackLayout() {
       }}
     >
       <Stack.Screen name="index" options={{ headerShown: false }} />
+      <Stack.Screen name="analytics" options={{ headerShown: false }} />
     </Stack>
   );
 }

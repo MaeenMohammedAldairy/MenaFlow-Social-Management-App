@@ -10,6 +10,8 @@ import {
   menaOrderItems,
   menaOrders,
   menaPostActivityEvents,
+  menaPostMetricSnapshots,
+  menaPostPublications,
   menaWhatsAppConnections,
   menaWhatsAppDirectMessages,
   menaWhatsAppGroups,
@@ -62,6 +64,8 @@ export async function buildWorkspaceExport(workspaceId: string) {
     contentSettings,
     workspacePosts,
     postActivityEvents,
+    postPublications,
+    postMetricSnapshots,
     workspaceProducts,
     workspaceProductPosts,
     orders,
@@ -114,8 +118,14 @@ export async function buildWorkspaceExport(workspaceId: string) {
       .orderBy(asc(menaPostActivityEvents.occurredAt)),
     db
       .select()
-      .from(products)
-      .where(eq(products.workspaceId, workspaceId)),
+      .from(menaPostPublications)
+      .where(eq(menaPostPublications.workspaceId, workspaceId)),
+    db
+      .select()
+      .from(menaPostMetricSnapshots)
+      .where(eq(menaPostMetricSnapshots.workspaceId, workspaceId))
+      .orderBy(asc(menaPostMetricSnapshots.collectedAt)),
+    db.select().from(products).where(eq(products.workspaceId, workspaceId)),
     db
       .select()
       .from(productPosts)
@@ -226,6 +236,8 @@ export async function buildWorkspaceExport(workspaceId: string) {
       settings: contentSettings[0] ?? null,
       posts: workspacePosts,
       activityEvents: postActivityEvents,
+      publications: postPublications,
+      metricSnapshots: postMetricSnapshots,
     },
     catalog: {
       products: workspaceProducts,

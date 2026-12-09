@@ -101,7 +101,8 @@ test(
         "20261208230000_vision_grouping_quota_pause.sql",
         // Added by the crash-reporting branch on the same side of the cutoff;
         // same reason for listing it: the gate must name its table as missing.
-        "20261209220000_client_error_reports.sql",
+        "20261209183347_client_error_reports.sql",
+        "20261209201727_post_analytics_history.sql",
       ],
     );
     await applyFiles(admin, schemaName, pre56);

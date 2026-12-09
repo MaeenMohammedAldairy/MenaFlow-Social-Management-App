@@ -1,15 +1,13 @@
 import { router, useLocalSearchParams } from "expo-router";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import {
-  Pressable,
-  RefreshControl,
-  ScrollView,
-  View,
-} from "react-native";
+import { Pressable, RefreshControl, ScrollView, View } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useAuth } from "@clerk/expo";
 import { useQuery } from "@tanstack/react-query";
-import { CairoText as Text, CairoTextInput } from "@/components/CairoTypography";
+import {
+  CairoText as Text,
+  CairoTextInput,
+} from "@/components/CairoTypography";
 import { Skeleton } from "@/components/Skeleton";
 import { LucideIcon as Icon } from "@/components/LucideIcon";
 import {
@@ -24,14 +22,10 @@ import {
   type Post,
   type PostStatus,
 } from "@/context/StudioContext";
-import {
-  ActionButton,
-  BrandHeader,
-  EmptyState,
-  Page,
-} from "@/components/Ui";
+import { ActionButton, BrandHeader, EmptyState, Page } from "@/components/Ui";
 import {
   getGetSocialConnectionsQueryKey,
+  getPostReportSummary,
   getSocialConnections,
 } from "@workspace/api-client-react";
 import { isLocalAuthDisabled } from "@/constants/auth";
@@ -43,11 +37,16 @@ import {
   type MetaChannel,
 } from "@/hooks/use-content-publishing-workflow";
 import { useWhatsAppMediaPreviewRefresh } from "@/hooks/use-whatsapp-media-preview-refresh";
-import { arabicCountPhrase, normalizeArabicDigits } from "@/lib/formatting";
+import {
+  arabicCountPhrase,
+  formatArabicNumber,
+  normalizeArabicDigits,
+} from "@/lib/formatting";
 import {
   displayPostTitle,
   isPostReadyToApprove,
   platformLabel,
+  postMediaType,
   statusInfo,
 } from "@/lib/content-utils";
 
@@ -64,6 +63,9 @@ function isPostStatus(value: string | undefined): value is PostStatus {
     value === "failed"
   );
 }
+
+type StatusTab = "all" | "published" | "scheduled" | "drafts" | "failed";
+type ContentTypeFilter = "all" | "image" | "video" | "text";
 
 const postStatusPriority: Record<PostStatus, number> = {
   review: 0,
@@ -111,6 +113,9 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
     autoPublishSettings,
   } = useStudio();
   const [filter, setFilter] = useState<PostStatus | "all">("all");
+  const [statusTab, setStatusTab] = useState<StatusTab>("all");
+  const [contentTypeFilter, setContentTypeFilter] =
+    useState<ContentTypeFilter>("all");
   const [autoPublish, setAutoPublish] = useState(autoPublishSettings.enabled);
   const [autoPublishChannels, setAutoPublishChannels] = useState<Channel[]>(
     autoPublishSettings.channels,
@@ -169,6 +174,12 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
     onVerifyFacebookStatus,
     publishAndShowResult,
   } = publishingWorkflow;
+  const reportSummaryQuery = useQuery({
+    queryKey: ["posts", "report-summary", userId ?? "local", "all"],
+    queryFn: () => getPostReportSummary({ range: "all" }),
+    staleTime: 60_000,
+    retry: 2,
+  });
   const connectionsQuery = useQuery({
     queryKey: [
       ...getGetSocialConnectionsQueryKey(),
@@ -230,6 +241,28 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
       .filter((post) => {
         if (filter !== "all" && post.status !== filter) return false;
         if (
+          (statusTab === "published" && post.status !== "published") ||
+          (statusTab === "scheduled" &&
+            post.status !== "scheduled" &&
+            post.status !== "publishing") ||
+          (statusTab === "drafts" &&
+            post.status !== "draft" &&
+            post.status !== "approved") ||
+          (statusTab === "failed" && post.status !== "failed")
+        )
+          return false;
+        if (contentTypeFilter !== "all") {
+          const mediaTypes = (post.mediaUrls ?? []).map((url) =>
+            postMediaType(post, url),
+          );
+          if (contentTypeFilter === "text" && mediaTypes.length > 0)
+            return false;
+          if (contentTypeFilter === "image" && !mediaTypes.includes("image"))
+            return false;
+          if (contentTypeFilter === "video" && !mediaTypes.includes("video"))
+            return false;
+        }
+        if (
           platformFilter !== "all" &&
           !post.channels.includes(platformFilter)
         ) {
@@ -275,15 +308,28 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
           normalizedRightDate - normalizedLeftDate
         );
       });
-  }, [dateFilter, filter, platformFilter, posts, search, sortMode]);
+  }, [
+    contentTypeFilter,
+    dateFilter,
+    filter,
+    platformFilter,
+    posts,
+    search,
+    sortMode,
+    statusTab,
+  ]);
   const hasActiveFilters = Boolean(
     filter !== "all" ||
+    statusTab !== "all" ||
+    contentTypeFilter !== "all" ||
     platformFilter !== "all" ||
     dateFilter !== "all" ||
     search.trim(),
   );
   const clearContentFilters = () => {
     setFilter("all");
+    setStatusTab("all");
+    setContentTypeFilter("all");
     setPlatformFilter("all");
     setDateFilter("all");
     setSearch("");
@@ -291,6 +337,8 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
   };
   const activeFilterCount =
     (filter !== "all" ? 1 : 0) +
+    (statusTab !== "all" ? 1 : 0) +
+    (contentTypeFilter !== "all" ? 1 : 0) +
     (platformFilter !== "all" ? 1 : 0) +
     (dateFilter !== "all" ? 1 : 0) +
     (sortMode !== "priority" ? 1 : 0);
@@ -302,6 +350,20 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
       }, {}),
     [posts],
   );
+  const reportSummary = reportSummaryQuery.data;
+  const summaryCounts = {
+    all: reportSummary?.total ?? null,
+    published: reportSummary?.published ?? null,
+    scheduled:
+      reportSummary == null
+        ? null
+        : reportSummary.scheduled + reportSummary.publishing,
+    drafts:
+      reportSummary == null
+        ? null
+        : reportSummary.draft + reportSummary.approved,
+    failed: reportSummary?.failed ?? null,
+  };
   const resultsSummaryText =
     visiblePosts.length === 0
       ? hasActiveFilters
@@ -382,7 +444,7 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
   const onRefresh = async () => {
     setRefreshing(true);
     try {
-      await refreshPosts();
+      await Promise.all([refreshPosts(), reportSummaryQuery.refetch()]);
     } finally {
       setRefreshing(false);
     }
@@ -474,6 +536,7 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
   useEffect(() => {
     if (routeStatus === "all" || isPostStatus(routeStatus)) {
       setFilter(routeStatus);
+      setStatusTab("all");
     }
   }, [routeStatus]);
 
@@ -491,6 +554,8 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
         if (!stored) return;
         const parsed = JSON.parse(stored) as Partial<{
           filter: PostStatus | "all";
+          statusTab: StatusTab;
+          contentTypeFilter: ContentTypeFilter;
           platformFilter: "all" | "facebook" | "instagram";
           dateFilter: "all" | "7" | "30";
           sortMode: "priority" | "newest" | "oldest";
@@ -501,6 +566,24 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
             (parsed.filter != null && isPostStatus(parsed.filter)))
         ) {
           setFilter(parsed.filter);
+        }
+        if (
+          routeStatus === undefined &&
+          (parsed.statusTab === "all" ||
+            parsed.statusTab === "published" ||
+            parsed.statusTab === "scheduled" ||
+            parsed.statusTab === "drafts" ||
+            parsed.statusTab === "failed")
+        ) {
+          setStatusTab(parsed.statusTab);
+        }
+        if (
+          parsed.contentTypeFilter === "all" ||
+          parsed.contentTypeFilter === "image" ||
+          parsed.contentTypeFilter === "video" ||
+          parsed.contentTypeFilter === "text"
+        ) {
+          setContentTypeFilter(parsed.contentTypeFilter);
         }
         if (
           parsed.platformFilter === "all" ||
@@ -533,9 +616,23 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
   useEffect(() => {
     void AsyncStorage.setItem(
       CONTENT_FILTERS_STORAGE_KEY,
-      JSON.stringify({ filter, platformFilter, dateFilter, sortMode }),
+      JSON.stringify({
+        filter,
+        statusTab,
+        contentTypeFilter,
+        platformFilter,
+        dateFilter,
+        sortMode,
+      }),
     ).catch(() => {});
-  }, [filter, platformFilter, dateFilter, sortMode]);
+  }, [
+    contentTypeFilter,
+    filter,
+    platformFilter,
+    dateFilter,
+    sortMode,
+    statusTab,
+  ]);
 
   return (
     <Page scroll={false}>
@@ -544,407 +641,621 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
         header={
           <>
             <View style={styles.listHeaderStack}>
-      <BrandHeader
-        title="المنشورات"
-        action={
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="إنشاء منشور"
-            onPress={() => router.push("/compose")}
-            style={({ pressed }) => [
-              styles.addButton,
-              {
-                backgroundColor: colors.primary,
-                opacity: pressed ? 0.84 : 1,
-                transform: [{ scale: pressed ? 0.98 : 1 }],
-              },
-            ]}
-          >
-            <Icon name="plus" size={18} color={colors.primaryForeground} />
-            <Text
-              style={[
-                styles.createPostLabel,
-                { color: colors.primaryForeground },
-              ]}
-            >
-              منشور جديد
-            </Text>
-          </Pressable>
-        }
-      />
-
-        <FilterBar
-          activeCount={activeFilterCount}
-          onOpenFilters={() => setFiltersOpen(true)}
-        >
-          <CairoTextInput
-            accessibilityLabel="ابحث في المنشورات"
-            value={search}
-            onChangeText={setSearch}
-            placeholder="ابحث في المنشورات"
-            placeholderTextColor={colors.mutedForeground}
-            style={[styles.searchInput, { color: colors.foreground }]}
-            textAlign="right"
-            returnKeyType="search"
-          />
-          {search ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="مسح البحث"
-              onPress={() => setSearch("")}
-              style={styles.clearSearchButton}
-              hitSlop={8}
-            >
-              <Icon name="x" size={16} color={colors.mutedForeground} />
-            </Pressable>
-          ) : null}
-        </FilterBar>
-
-        {(() => {
-          const activeChips: Array<{
-            key: string;
-            label: string;
-            onClear: () => void;
-          }> = [];
-          if (filter !== "all") {
-            activeChips.push({
-              key: "status",
-              label: statusInfo(filter).label,
-              onClear: () => setFilter("all"),
-            });
-          }
-          if (platformFilter !== "all") {
-            activeChips.push({
-              key: "platform",
-              label: platformLabel(platformFilter),
-              onClear: () => setPlatformFilter("all"),
-            });
-          }
-          if (dateFilter !== "all") {
-            activeChips.push({
-              key: "date",
-              label: dateFilter === "7" ? "آخر 7 أيام" : "آخر 30 يومًا",
-              onClear: () => setDateFilter("all"),
-            });
-          }
-          const trimmedSearch = search.trim();
-          if (trimmedSearch) {
-            activeChips.push({
-              key: "search",
-              label:
-                trimmedSearch.length > 24
-                  ? `بحث: ${trimmedSearch.slice(0, 24)}…`
-                  : `بحث: ${trimmedSearch}`,
-              onClear: () => setSearch(""),
-            });
-          }
-          if (activeChips.length === 0) return null;
-          return (
-            <View style={styles.activeFilterRow}>
-              {activeChips.map((chip) => (
-                <Pressable
-                  key={chip.key}
-                  accessibilityRole="button"
-                  accessibilityLabel={`إزالة التصفية: ${chip.label}`}
-                  onPress={chip.onClear}
-                  style={({ pressed }) => [
-                    styles.activeFilterChip,
-                    {
-                      borderColor: colors.controlBorder,
-                      backgroundColor: colors.secondary,
-                      opacity: pressed ? 0.85 : 1,
-                    },
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.activeFilterChipText,
-                      { color: colors.foreground },
+              <BrandHeader
+                title="المنشورات"
+                action={
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="إنشاء منشور"
+                    onPress={() => router.push("/compose")}
+                    style={({ pressed }) => [
+                      styles.addButton,
+                      {
+                        backgroundColor: colors.primary,
+                        opacity: pressed ? 0.84 : 1,
+                        transform: [{ scale: pressed ? 0.98 : 1 }],
+                      },
                     ]}
                   >
-                    {chip.label}
-                  </Text>
-                  <Icon
-                    name="x"
-                    size={13}
-                    color={colors.mutedForeground}
-                  />
-                </Pressable>
-              ))}
-              {activeChips.length > 1 ? (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="مسح جميع التصفيات"
-                  onPress={clearContentFilters}
-                  style={[
-                    styles.activeFilterChip,
-                    {
-                      borderColor: colors.primary,
-                      backgroundColor: colors.accent,
-                    },
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.activeFilterChipText,
-                      { color: colors.accentForeground },
-                    ]}
-                  >
-                    مسح الكل
-                  </Text>
-                </Pressable>
-              ) : null}
-            </View>
-          );
-        })()}
-
-      {connectionLoadError ? (
-        <View
-          style={[
-            styles.connectionLoadError,
-            {
-              backgroundColor: colors.destructiveSoft,
-              borderColor: colors.destructive,
-              borderWidth: 1,
-            },
-          ]}
-        >
-          <View style={styles.dateChip}>
-            <Icon name="alert-circle" size={16} color={colors.destructive} />
-            <Text
-              accessibilityRole="alert"
-              style={[styles.intro, { color: colors.destructive, flexShrink: 1 }]}
-            >
-              {connectionLoadError}
-            </Text>
-          </View>
-          <ActionButton
-            label={
-              connectionsQuery.isFetching ? "جارٍ التحقق…" : "إعادة المحاولة"
-            }
-            icon={connectionsQuery.isFetching ? "clock" : "refresh-cw"}
-            secondary
-            disabled={connectionsQuery.isFetching}
-            onPress={() => void connectionsQuery.refetch()}
-          />
-        </View>
-      ) : null}
-
-      {visiblePosts.length === 0 && !hasActiveFilters ? (
-        <View
-          style={[
-            styles.noticeBox,
-            {
-              backgroundColor: colors.accent,
-              borderColor: colors.border,
-            },
-          ]}
-        >
-          <Icon name="info" size={16} color={colors.primary} />
-          <Text
-            style={[
-              styles.intro,
-              { color: colors.accentForeground, flexShrink: 1 },
-            ]}
-          >
-            الرسائل والوسائط المزامنة تُحوّل إلى منشورات متاحة للمراجعة والنشر
-            اليدوي أو التلقائي.
-          </Text>
-        </View>
-      ) : null}
-      {syncError ? (
-        <View
-          style={[
-            styles.connectionLoadError,
-            {
-              backgroundColor: colors.destructiveSoft,
-              borderColor: colors.destructive,
-              borderWidth: 1,
-            },
-          ]}
-        >
-          <View style={styles.dateChip}>
-            <Icon name="alert-circle" size={16} color={colors.destructive} />
-            <Text
-              accessibilityRole="alert"
-              style={[styles.intro, { color: colors.destructive, flexShrink: 1 }]}
-            >
-              {syncError}
-            </Text>
-          </View>
-          <ActionButton
-            label={syncing ? "جارٍ إعادة المزامنة…" : "إعادة المزامنة"}
-            icon={syncing ? "clock" : "refresh-cw"}
-            secondary
-            disabled={syncing}
-            onPress={() => void refreshPosts()}
-          />
-        </View>
-      ) : null}
-      {reviewQueue.length > 0 ? (
-        <View
-          style={[
-            styles.reviewRound,
-            {
-              backgroundColor: colors.accent,
-              borderColor: colors.border,
-              borderStartColor: colors.primary,
-              borderStartWidth: 4,
-            },
-          ]}
-        >
-          <View
-            style={[
-              styles.reviewRoundIcon,
-              { backgroundColor: colors.card },
-            ]}
-          >
-            <Icon name="check-circle" size={19} color={colors.primary} />
-          </View>
-          <View style={styles.reviewRoundBody}>
-            <Text
-              accessibilityLiveRegion="polite"
-              style={[styles.reviewRoundTitle, { color: colors.accentForeground }]}
-            >
-              {reviewTarget
-                ? `جاهز للاعتماد · تبقّى ${arabicCountPhrase(reviewRemaining, { one: "منشور واحد", two: "منشوران", few: "منشورات", many: "منشوراً" })}`
-                : "اعتمدت كل ما هو جاهز"}
-            </Text>
-            <Text
-              numberOfLines={1}
-              style={[styles.reviewRoundHint, { color: colors.mutedForeground }]}
-            >
-              {reviewTarget
-                ? [displayPostTitle(reviewTarget), reviewTarget.sourceGroupName]
-                    .filter(Boolean)
-                    .join(" · ")
-                : "لا يتبقى منشور مكتمل النص والوسائط في هذه القائمة"}
-            </Text>
-          </View>
-          {reviewTarget ? (
-            <View style={styles.reviewRoundActions}>
-              {bulkReady.length > 1 ? (
-                <ActionButton
-                  label={
-                    bulkApproving
-                      ? `${bulkProgress.done}/${bulkProgress.total}`
-                      : `اعتمد الجاهزة (${bulkReady.length})`
-                  }
-                  icon={bulkApproving ? "refresh-cw" : "check-circle"}
-                  compact
-                  secondary
-                  disabled={bulkApproving}
-                  onPress={() => void onApproveAll()}
-                />
-              ) : null}
-              <ActionButton
-                label="اعتمد وتابع"
-                icon="check"
-                compact
-                disabled={bulkApproving}
-                onPress={() => void onApproveFromRound()}
+                    <Icon
+                      name="plus"
+                      size={18}
+                      color={colors.primaryForeground}
+                    />
+                    <Text
+                      style={[
+                        styles.createPostLabel,
+                        { color: colors.primaryForeground },
+                      ]}
+                    >
+                      منشور جديد
+                    </Text>
+                  </Pressable>
+                }
               />
-            </View>
-          ) : null}
-        </View>
-      ) : null}
-      <View style={styles.resultsSummary}>
-        <Text
-          accessibilityLiveRegion="polite"
-          style={[styles.intro, { color: colors.mutedForeground }]}
-        >
-          {resultsSummaryText}
-        </Text>
-        <View style={styles.resultsSummaryActions}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`النشر التلقائي، ${autoPublish ? "مفعّل" : "متوقف"}. افتح الإعدادات`}
-            onPress={() => router.push("/publishing-settings")}
-            style={({ pressed }) => [
-              styles.autoPublishChip,
-              {
-                backgroundColor: autoPublish ? colors.accent : "transparent",
-                borderColor: autoPublish ? colors.primary : colors.border,
-                opacity: pressed ? 0.8 : 1,
-              },
-            ]}
-          >
-            <Icon
-              name="zap"
-              size={13}
-              color={
-                autoPublish ? colors.accentForeground : colors.mutedForeground
-              }
-            />
-            <Text
-              numberOfLines={1}
-              style={[
-                styles.autoPublishChipText,
-                {
-                  color: autoPublish
-                    ? colors.accentForeground
-                    : colors.mutedForeground,
-                },
-              ]}
-            >
-              {autoPublish ? "النشر التلقائي مفعّل" : "النشر التلقائي متوقف"}
-            </Text>
-          </Pressable>
-          {hasActiveFilters ? (
-            <Pressable
-              accessibilityRole="button"
-              onPress={clearContentFilters}
-              style={styles.expandContentButton}
-            >
-              <Text style={[styles.reviewAction, { color: colors.primary }]}>
-                مسح التصفية
-              </Text>
-            </Pressable>
-          ) : null}
-        </View>
-      </View>
-          {!ready ? (
-          storageError ? (
-            <EmptyState
-              icon="alert-circle"
-              title="تعذّر تحميل المنشورات"
-              body={storageError}
-            />
-          ) : (
-            <View
-              accessible
-              accessibilityLabel="جارٍ تحميل المنشورات"
-              style={styles.postGroup}
-            >
-              {[0, 1].map((index) => (
+
+              <FilterBar
+                activeCount={activeFilterCount}
+                onOpenFilters={() => setFiltersOpen(true)}
+              >
+                <CairoTextInput
+                  accessibilityLabel="ابحث في المنشورات"
+                  value={search}
+                  onChangeText={setSearch}
+                  placeholder="ابحث في المنشورات"
+                  placeholderTextColor={colors.mutedForeground}
+                  style={[styles.searchInput, { color: colors.foreground }]}
+                  textAlign="right"
+                  returnKeyType="search"
+                />
+                {search ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="مسح البحث"
+                    onPress={() => setSearch("")}
+                    style={styles.clearSearchButton}
+                    hitSlop={8}
+                  >
+                    <Icon name="x" size={16} color={colors.mutedForeground} />
+                  </Pressable>
+                ) : null}
+              </FilterBar>
+
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.statusTabsRow}
+                accessibilityLabel="تصفية المنشورات حسب الحالة"
+              >
+                {(
+                  [
+                    ["all", "الكل"],
+                    ["published", "منشورة"],
+                    ["scheduled", "مجدولة"],
+                    ["drafts", "مسودات"],
+                    ["failed", "فشلت"],
+                  ] as const
+                ).map(([key, label]) => {
+                  const selected = statusTab === key;
+                  return (
+                    <Pressable
+                      key={key}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected }}
+                      accessibilityLabel={`${label}: ${summaryCounts[key] === null ? "جارٍ التحميل" : formatArabicNumber(summaryCounts[key])}`}
+                      onPress={() => {
+                        setStatusTab(key);
+                        setFilter("all");
+                      }}
+                      style={({ pressed }) => [
+                        styles.statusTab,
+                        {
+                          backgroundColor: selected
+                            ? colors.accent
+                            : colors.card,
+                          borderColor: selected
+                            ? colors.primary
+                            : colors.border,
+                          opacity: pressed ? 0.82 : 1,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.statusTabText,
+                          {
+                            color: selected
+                              ? colors.primary
+                              : colors.foreground,
+                          },
+                        ]}
+                      >
+                        {label}
+                      </Text>
+                      <Text
+                        style={[
+                          styles.statusTabCount,
+                          {
+                            color: selected
+                              ? colors.primary
+                              : colors.mutedForeground,
+                          },
+                        ]}
+                      >
+                        {summaryCounts[key] === null
+                          ? "—"
+                          : formatArabicNumber(summaryCounts[key])}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+
+              <View style={styles.postStatsRow}>
+                {(
+                  [
+                    ["إجمالي المنشورات", summaryCounts.all, "file-text"],
+                    ["منشورة", summaryCounts.published, "check-circle"],
+                    ["مجدولة", summaryCounts.scheduled, "clock"],
+                    ["مسودات", summaryCounts.drafts, "file-text"],
+                  ] as const
+                ).map(([label, count, icon]) => (
+                  <View
+                    key={label}
+                    style={[
+                      styles.postStatCard,
+                      {
+                        backgroundColor: colors.card,
+                        borderColor: colors.border,
+                      },
+                    ]}
+                  >
+                    <Icon name={icon} size={15} color={colors.primary} />
+                    <Text
+                      style={[
+                        styles.postStatCount,
+                        { color: colors.foreground },
+                      ]}
+                    >
+                      {count === null ? "—" : formatArabicNumber(count)}
+                    </Text>
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        styles.postStatLabel,
+                        { color: colors.mutedForeground },
+                      ]}
+                    >
+                      {label}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+
+              {reportSummaryQuery.isError ? (
                 <View
-                  key={`post-skeleton-${index}`}
                   style={[
-                    styles.postCard,
+                    styles.connectionLoadError,
                     {
-                      borderColor: colors.border,
-                      backgroundColor: colors.card,
+                      backgroundColor: colors.destructiveSoft,
+                      borderColor: colors.destructive,
+                      borderWidth: 1,
                     },
                   ]}
                 >
-                  <View style={styles.skeletonHeader}>
-                    <Skeleton width={84} height={22} radius={11} />
-                    <Skeleton width={150} height={14} radius={6} />
-                  </View>
-                  <Skeleton style={styles.skeletonMediaBlock} />
-                  <Skeleton width="100%" height={10} radius={5} />
-                  <Skeleton width="92%" height={10} radius={5} />
-                  <Skeleton width="58%" height={10} radius={5} />
-                  <View style={styles.skeletonActions}>
-                    <Skeleton width={72} height={28} radius={14} />
-                    <Skeleton width={72} height={28} radius={14} />
-                  </View>
-                  <Skeleton width="100%" height={44} radius={14} />
+                  <Text
+                    accessibilityRole="alert"
+                    style={[styles.intro, { color: colors.destructive }]}
+                  >
+                    تعذّر تحميل إجمالي المنشورات في مساحة العمل.
+                  </Text>
+                  <ActionButton
+                    label={
+                      reportSummaryQuery.isFetching
+                        ? "جارٍ التحديث…"
+                        : "إعادة المحاولة"
+                    }
+                    icon={
+                      reportSummaryQuery.isFetching ? "clock" : "refresh-cw"
+                    }
+                    secondary
+                    disabled={reportSummaryQuery.isFetching}
+                    onPress={() => void reportSummaryQuery.refetch()}
+                  />
                 </View>
-              ))}
-            </View>
-          )
-          ) : null}
+              ) : null}
+
+              {(() => {
+                const activeChips: Array<{
+                  key: string;
+                  label: string;
+                  onClear: () => void;
+                }> = [];
+                if (statusTab !== "all") {
+                  const statusTabLabel: Record<StatusTab, string> = {
+                    all: "الكل",
+                    published: "منشورة",
+                    scheduled: "مجدولة",
+                    drafts: "مسودات",
+                    failed: "فشلت",
+                  };
+                  activeChips.push({
+                    key: "status-tab",
+                    label: statusTabLabel[statusTab],
+                    onClear: () => setStatusTab("all"),
+                  });
+                }
+                if (filter !== "all") {
+                  activeChips.push({
+                    key: "status",
+                    label: statusInfo(filter).label,
+                    onClear: () => setFilter("all"),
+                  });
+                }
+                if (platformFilter !== "all") {
+                  activeChips.push({
+                    key: "platform",
+                    label: platformLabel(platformFilter),
+                    onClear: () => setPlatformFilter("all"),
+                  });
+                }
+                if (contentTypeFilter !== "all") {
+                  const contentTypeLabels: Record<ContentTypeFilter, string> = {
+                    all: "كل الأنواع",
+                    image: "صور",
+                    video: "فيديو",
+                    text: "نص فقط",
+                  };
+                  activeChips.push({
+                    key: "content-type",
+                    label: contentTypeLabels[contentTypeFilter],
+                    onClear: () => setContentTypeFilter("all"),
+                  });
+                }
+                if (dateFilter !== "all") {
+                  activeChips.push({
+                    key: "date",
+                    label: dateFilter === "7" ? "آخر 7 أيام" : "آخر 30 يومًا",
+                    onClear: () => setDateFilter("all"),
+                  });
+                }
+                const trimmedSearch = search.trim();
+                if (trimmedSearch) {
+                  activeChips.push({
+                    key: "search",
+                    label:
+                      trimmedSearch.length > 24
+                        ? `بحث: ${trimmedSearch.slice(0, 24)}…`
+                        : `بحث: ${trimmedSearch}`,
+                    onClear: () => setSearch(""),
+                  });
+                }
+                if (activeChips.length === 0) return null;
+                return (
+                  <View style={styles.activeFilterRow}>
+                    {activeChips.map((chip) => (
+                      <Pressable
+                        key={chip.key}
+                        accessibilityRole="button"
+                        accessibilityLabel={`إزالة التصفية: ${chip.label}`}
+                        onPress={chip.onClear}
+                        style={({ pressed }) => [
+                          styles.activeFilterChip,
+                          {
+                            borderColor: colors.controlBorder,
+                            backgroundColor: colors.secondary,
+                            opacity: pressed ? 0.85 : 1,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.activeFilterChipText,
+                            { color: colors.foreground },
+                          ]}
+                        >
+                          {chip.label}
+                        </Text>
+                        <Icon
+                          name="x"
+                          size={13}
+                          color={colors.mutedForeground}
+                        />
+                      </Pressable>
+                    ))}
+                    {activeChips.length > 1 ? (
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="مسح جميع التصفيات"
+                        onPress={clearContentFilters}
+                        style={[
+                          styles.activeFilterChip,
+                          {
+                            borderColor: colors.primary,
+                            backgroundColor: colors.accent,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.activeFilterChipText,
+                            { color: colors.accentForeground },
+                          ]}
+                        >
+                          مسح الكل
+                        </Text>
+                      </Pressable>
+                    ) : null}
+                  </View>
+                );
+              })()}
+
+              {connectionLoadError ? (
+                <View
+                  style={[
+                    styles.connectionLoadError,
+                    {
+                      backgroundColor: colors.destructiveSoft,
+                      borderColor: colors.destructive,
+                      borderWidth: 1,
+                    },
+                  ]}
+                >
+                  <View style={styles.dateChip}>
+                    <Icon
+                      name="alert-circle"
+                      size={16}
+                      color={colors.destructive}
+                    />
+                    <Text
+                      accessibilityRole="alert"
+                      style={[
+                        styles.intro,
+                        { color: colors.destructive, flexShrink: 1 },
+                      ]}
+                    >
+                      {connectionLoadError}
+                    </Text>
+                  </View>
+                  <ActionButton
+                    label={
+                      connectionsQuery.isFetching
+                        ? "جارٍ التحقق…"
+                        : "إعادة المحاولة"
+                    }
+                    icon={connectionsQuery.isFetching ? "clock" : "refresh-cw"}
+                    secondary
+                    disabled={connectionsQuery.isFetching}
+                    onPress={() => void connectionsQuery.refetch()}
+                  />
+                </View>
+              ) : null}
+
+              {visiblePosts.length === 0 && !hasActiveFilters ? (
+                <View
+                  style={[
+                    styles.noticeBox,
+                    {
+                      backgroundColor: colors.accent,
+                      borderColor: colors.border,
+                    },
+                  ]}
+                >
+                  <Icon name="info" size={16} color={colors.primary} />
+                  <Text
+                    style={[
+                      styles.intro,
+                      { color: colors.accentForeground, flexShrink: 1 },
+                    ]}
+                  >
+                    الرسائل والوسائط المزامنة تُحوّل إلى منشورات متاحة للمراجعة
+                    والنشر اليدوي أو التلقائي.
+                  </Text>
+                </View>
+              ) : null}
+              {syncError ? (
+                <View
+                  style={[
+                    styles.connectionLoadError,
+                    {
+                      backgroundColor: colors.destructiveSoft,
+                      borderColor: colors.destructive,
+                      borderWidth: 1,
+                    },
+                  ]}
+                >
+                  <View style={styles.dateChip}>
+                    <Icon
+                      name="alert-circle"
+                      size={16}
+                      color={colors.destructive}
+                    />
+                    <Text
+                      accessibilityRole="alert"
+                      style={[
+                        styles.intro,
+                        { color: colors.destructive, flexShrink: 1 },
+                      ]}
+                    >
+                      {syncError}
+                    </Text>
+                  </View>
+                  <ActionButton
+                    label={syncing ? "جارٍ إعادة المزامنة…" : "إعادة المزامنة"}
+                    icon={syncing ? "clock" : "refresh-cw"}
+                    secondary
+                    disabled={syncing}
+                    onPress={() => void refreshPosts()}
+                  />
+                </View>
+              ) : null}
+              {reviewQueue.length > 0 ? (
+                <View
+                  style={[
+                    styles.reviewRound,
+                    {
+                      backgroundColor: colors.accent,
+                      borderColor: colors.border,
+                      borderStartColor: colors.primary,
+                      borderStartWidth: 4,
+                    },
+                  ]}
+                >
+                  <View
+                    style={[
+                      styles.reviewRoundIcon,
+                      { backgroundColor: colors.card },
+                    ]}
+                  >
+                    <Icon
+                      name="check-circle"
+                      size={19}
+                      color={colors.primary}
+                    />
+                  </View>
+                  <View style={styles.reviewRoundBody}>
+                    <Text
+                      accessibilityLiveRegion="polite"
+                      style={[
+                        styles.reviewRoundTitle,
+                        { color: colors.accentForeground },
+                      ]}
+                    >
+                      {reviewTarget
+                        ? `جاهز للاعتماد · تبقّى ${arabicCountPhrase(reviewRemaining, { one: "منشور واحد", two: "منشوران", few: "منشورات", many: "منشوراً" })}`
+                        : "اعتمدت كل ما هو جاهز"}
+                    </Text>
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        styles.reviewRoundHint,
+                        { color: colors.mutedForeground },
+                      ]}
+                    >
+                      {reviewTarget
+                        ? [
+                            displayPostTitle(reviewTarget),
+                            reviewTarget.sourceGroupName,
+                          ]
+                            .filter(Boolean)
+                            .join(" · ")
+                        : "لا يتبقى منشور مكتمل النص والوسائط في هذه القائمة"}
+                    </Text>
+                  </View>
+                  {reviewTarget ? (
+                    <View style={styles.reviewRoundActions}>
+                      {bulkReady.length > 1 ? (
+                        <ActionButton
+                          label={
+                            bulkApproving
+                              ? `${bulkProgress.done}/${bulkProgress.total}`
+                              : `اعتمد الجاهزة (${bulkReady.length})`
+                          }
+                          icon={bulkApproving ? "refresh-cw" : "check-circle"}
+                          compact
+                          secondary
+                          disabled={bulkApproving}
+                          onPress={() => void onApproveAll()}
+                        />
+                      ) : null}
+                      <ActionButton
+                        label="اعتمد وتابع"
+                        icon="check"
+                        compact
+                        disabled={bulkApproving}
+                        onPress={() => void onApproveFromRound()}
+                      />
+                    </View>
+                  ) : null}
+                </View>
+              ) : null}
+              <View style={styles.resultsSummary}>
+                <Text
+                  accessibilityLiveRegion="polite"
+                  style={[styles.intro, { color: colors.mutedForeground }]}
+                >
+                  {resultsSummaryText}
+                </Text>
+                <View style={styles.resultsSummaryActions}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`النشر التلقائي، ${autoPublish ? "مفعّل" : "متوقف"}. افتح الإعدادات`}
+                    onPress={() => router.push("/publishing-settings")}
+                    style={({ pressed }) => [
+                      styles.autoPublishChip,
+                      {
+                        backgroundColor: autoPublish
+                          ? colors.accent
+                          : "transparent",
+                        borderColor: autoPublish
+                          ? colors.primary
+                          : colors.border,
+                        opacity: pressed ? 0.8 : 1,
+                      },
+                    ]}
+                  >
+                    <Icon
+                      name="zap"
+                      size={13}
+                      color={
+                        autoPublish
+                          ? colors.accentForeground
+                          : colors.mutedForeground
+                      }
+                    />
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        styles.autoPublishChipText,
+                        {
+                          color: autoPublish
+                            ? colors.accentForeground
+                            : colors.mutedForeground,
+                        },
+                      ]}
+                    >
+                      {autoPublish
+                        ? "النشر التلقائي مفعّل"
+                        : "النشر التلقائي متوقف"}
+                    </Text>
+                  </Pressable>
+                  {hasActiveFilters ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={clearContentFilters}
+                      style={styles.expandContentButton}
+                    >
+                      <Text
+                        style={[styles.reviewAction, { color: colors.primary }]}
+                      >
+                        مسح التصفية
+                      </Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+              </View>
+              {!ready ? (
+                storageError ? (
+                  <EmptyState
+                    icon="alert-circle"
+                    title="تعذّر تحميل المنشورات"
+                    body={storageError}
+                  />
+                ) : (
+                  <View
+                    accessible
+                    accessibilityLabel="جارٍ تحميل المنشورات"
+                    style={styles.postGroup}
+                  >
+                    {[0, 1].map((index) => (
+                      <View
+                        key={`post-skeleton-${index}`}
+                        style={[
+                          styles.postCard,
+                          {
+                            borderColor: colors.border,
+                            backgroundColor: colors.card,
+                          },
+                        ]}
+                      >
+                        <View style={styles.skeletonHeader}>
+                          <Skeleton width={84} height={22} radius={11} />
+                          <Skeleton width={150} height={14} radius={6} />
+                        </View>
+                        <Skeleton style={styles.skeletonMediaBlock} />
+                        <Skeleton width="100%" height={10} radius={5} />
+                        <Skeleton width="92%" height={10} radius={5} />
+                        <Skeleton width="58%" height={10} radius={5} />
+                        <View style={styles.skeletonActions}>
+                          <Skeleton width={72} height={28} radius={14} />
+                          <Skeleton width={72} height={28} radius={14} />
+                        </View>
+                        <Skeleton width="100%" height={44} radius={14} />
+                      </View>
+                    ))}
+                  </View>
+                )
+              ) : null}
             </View>
           </>
         }
@@ -964,25 +1275,25 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
             void loadMoreContent();
           }
         }}
-            visiblePosts={visiblePosts}
-            groupedPosts={groupedPosts}
-            filter={filter}
-            hasActiveFilters={hasActiveFilters}
-            onClearFilters={clearContentFilters}
-            onCreatePost={() => router.push("/compose")}
-            loadingMorePosts={loadingMorePosts}
-            loadMoreError={loadMoreError}
-            onRetryLoadMore={() => void loadMoreContent(true)}
-            mediaPreviewUrls={mediaPreviewUrls}
-            onMediaError={() => void refreshPosts()}
-            verifyingPostId={verifyingPostId}
-            verificationFeedback={verificationFeedback}
-            onVerifyFacebookStatus={onVerifyFacebookStatus}
-            autoPublish={autoPublish}
-            onEdit={onEdit}
-            onPublish={onPublish}
-            onApprove={onApprove}
-            updatePostStatus={updatePostStatus}
+        visiblePosts={visiblePosts}
+        groupedPosts={groupedPosts}
+        filter={filter}
+        hasActiveFilters={hasActiveFilters}
+        onClearFilters={clearContentFilters}
+        onCreatePost={() => router.push("/compose")}
+        loadingMorePosts={loadingMorePosts}
+        loadMoreError={loadMoreError}
+        onRetryLoadMore={() => void loadMoreContent(true)}
+        mediaPreviewUrls={mediaPreviewUrls}
+        onMediaError={() => void refreshPosts()}
+        verifyingPostId={verifyingPostId}
+        verificationFeedback={verificationFeedback}
+        onVerifyFacebookStatus={onVerifyFacebookStatus}
+        autoPublish={autoPublish}
+        onEdit={onEdit}
+        onPublish={onPublish}
+        onApprove={onApprove}
+        updatePostStatus={updatePostStatus}
       />
       <ContentPostDialogs
         posts={posts}
@@ -1027,7 +1338,10 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
         <FilterChipGroup
           title="الحالة"
           selected={filter}
-          onSelect={(key) => setFilter(key as PostStatus | "all")}
+          onSelect={(key) => {
+            setFilter(key as PostStatus | "all");
+            setStatusTab("all");
+          }}
           options={[
             { key: "all", label: "الكل", count: posts.length },
             ...(
@@ -1057,6 +1371,17 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
             { key: "all", label: "كل المنصات" },
             { key: "facebook", label: "فيسبوك" },
             { key: "instagram", label: "إنستغرام" },
+          ]}
+        />
+        <FilterChipGroup
+          title="نوع المحتوى"
+          selected={contentTypeFilter}
+          onSelect={(key) => setContentTypeFilter(key as ContentTypeFilter)}
+          options={[
+            { key: "all", label: "جميع الأنواع" },
+            { key: "image", label: "صور" },
+            { key: "video", label: "فيديو" },
+            { key: "text", label: "نص فقط" },
           ]}
         />
         <FilterChipGroup

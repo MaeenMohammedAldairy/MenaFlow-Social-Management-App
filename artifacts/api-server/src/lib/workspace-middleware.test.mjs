@@ -68,8 +68,11 @@ async function withApi(operation) {
   }
 }
 
-test("workspace API middleware denies another user's workspace", async () => {
+test("workspace API middleware rejects missing auth and denies another user's workspace", async () => {
   await withApi(async (origin) => {
+    const unauthenticated = await fetch(`${origin}/workspaces/current`);
+    assert.equal(unauthenticated.status, 401);
+
     const ownWorkspace = await fetch(`${origin}/workspaces/current`, {
       headers: { "x-test-user": "user-a" },
     });

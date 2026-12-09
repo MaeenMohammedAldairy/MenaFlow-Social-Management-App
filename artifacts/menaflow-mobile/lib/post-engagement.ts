@@ -57,7 +57,8 @@ function formatCount(value: number): string {
   if (value < 1000) return String(value);
   // 12.4 ألف — precise enough to compare two posts, short enough for a chip.
   const thousands = value / 1000;
-  const rounded = thousands >= 100 ? Math.round(thousands) : Math.round(thousands * 10) / 10;
+  const rounded =
+    thousands >= 100 ? Math.round(thousands) : Math.round(thousands * 10) / 10;
   return `${String(rounded).replace(/\.0$/, "")} ألف`;
 }
 
@@ -154,7 +155,10 @@ export function primaryMetric(
   // The one with the most engagement leads: a post published to both platforms
   // usually does its numbers on one of them, and showing the quieter one first
   // hides the interesting half.
-  return [...metrics].sort((a, b) => engagementCount(b) - engagementCount(a))[0] ?? null;
+  return (
+    [...metrics].sort((a, b) => engagementCount(b) - engagementCount(a))[0] ??
+    null
+  );
 }
 
 export function engagementCount(metric: PostMetricSnapshot | null): number {
@@ -164,6 +168,33 @@ export function engagementCount(metric: PostMetricSnapshot | null): number {
     (metric.comments ?? 0) +
     (metric.shares ?? 0) +
     (metric.saves ?? 0)
+  );
+}
+
+/**
+ * Comparable engagement rate by reach. Do not guess missing components: a
+ * platform's rate is shown only when all four counters are actually reported.
+ */
+export function engagementRateByReach(
+  metric: PostMetricSnapshot,
+): number | null {
+  const interactions = [
+    metric.likes,
+    metric.comments,
+    metric.shares,
+    metric.saves,
+  ];
+  if (
+    metric.reach === null ||
+    metric.reach <= 0 ||
+    interactions.some((value) => value === null || value < 0)
+  ) {
+    return null;
+  }
+  return (
+    (interactions.reduce<number>((sum, value) => sum + (value ?? 0), 0) /
+      metric.reach) *
+    100
   );
 }
 

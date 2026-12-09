@@ -12,6 +12,7 @@ export type SideNavItemKey =
   | "publishing-settings"
   | "channels"
   | "reports"
+  | "analytics"
   | "activities"
   | "settings";
 
@@ -30,6 +31,7 @@ export type SideNavItem = {
     | "/publishing-settings"
     | "/(tabs)/more/channels"
     | "/(tabs)/more/reports"
+    | "/(tabs)/more/analytics"
     | "/activities"
     | "/(tabs)/more/settings";
   matchPrefixes: readonly string[];
@@ -112,6 +114,12 @@ export const SIDE_NAV_ITEMS: readonly SideNavItem[] = [
     label: "التقارير",
     href: "/(tabs)/more/reports",
     matchPrefixes: ["/more/reports"],
+  },
+  {
+    key: "analytics",
+    label: "التحليلات",
+    href: "/(tabs)/more/analytics",
+    matchPrefixes: ["/more/analytics"],
   },
   {
     key: "activities",

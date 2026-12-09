@@ -57,6 +57,7 @@ import { isLocalAuthDisabled } from "@/constants/auth";
 import { ContentPostDialogs } from "@/components/content/ContentPostDialogs";
 import { PostPreviewModal } from "@/components/content/PostPreviewModal";
 import { styles } from "@/components/content/content-styles";
+import { PostAnalyticsHistoryPanel } from "@/components/analytics/PostAnalyticsHistoryPanel";
 import {
   formatArabicDate,
   formatArabicDateTime,
@@ -75,6 +76,7 @@ import {
   whatsappMediaIdFromUrl,
 } from "@/lib/content-utils";
 import {
+  engagementRateByReach,
   metricsFreshness,
   type PostMetricSnapshot,
 } from "@/lib/post-engagement";
@@ -509,9 +511,27 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
     );
   }
 
-  const status = statusInfo(post.status, {
+  const results = channelResults(post);
+  const hasSuccessfulChannel = results.some(
+    (result) => result.status === "published",
+  );
+  const hasUnsuccessfulChannel = results.some((result) =>
+    ["failed", "unknown", "skipped"].includes(result.status),
+  );
+  const baseStatus = statusInfo(post.status, {
     autoPublish: autoPublishSettings.enabled,
   });
+  const status =
+    hasSuccessfulChannel && hasUnsuccessfulChannel
+      ? {
+          ...baseStatus,
+          label: "نشر جزئي",
+          tone: "amber" as const,
+          headline: "نجح النشر على بعض المنصات فقط",
+          nextStep: "أعد المحاولة للقناة المتعثرة من حالة النشر",
+          needsAttention: true,
+        }
+      : baseStatus;
   // The headline/next-step strip borrows the status tone so a failed or
   // waiting post is recognisable before its pill is even read.
   const statusStrip = {
@@ -548,7 +568,6 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
   }[status.tone];
   const readiness = postReadiness(post);
   const readinessMessage = readinessMessageFor(post);
-  const results = channelResults(post);
   const failures = results.filter((result) =>
     ["failed", "unknown", "skipped"].includes(result.status),
   );
@@ -1380,17 +1399,59 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
           </Panel>
         ) : null}
 
-        {post.metrics && post.metrics.length > 0 ? (
-          <Panel>
-            <DetailsSectionHeader icon="bar-chart-2" title="التفاعل" />
-            {post.metrics.map((metric) => (
+        <Panel>
+          <DetailsSectionHeader icon="bar-chart-2" title="أحدث قراءة أداء" />
+          <Text
+            style={[styles.detailsCaption, { color: colors.mutedForeground }]}
+          >
+            تُعرض الأرقام لكل منصة على حدة من آخر قراءة ناجحة. الوصول بين المنصات
+            ليس عدد أشخاص فريدين ولا يُجمع.
+          </Text>
+          {post.metrics && post.metrics.length > 0 ? (
+            post.metrics.map((metric, index) => (
               <EngagementCard
-                key={metric.channel}
+                key={`${metric.channel}-${index}`}
                 metric={metric}
                 colors={colors}
               />
-            ))}
-          </Panel>
+            ))
+          ) : (
+            <View
+              style={[
+                styles.analyticsEmpty,
+                {
+                  backgroundColor: colors.secondary,
+                  borderColor: colors.border,
+                },
+              ]}
+            >
+              <Icon
+                name="bar-chart-2"
+                size={18}
+                color={colors.mutedForeground}
+              />
+              <Text
+                style={[styles.detailsCaption, { color: colors.foreground }]}
+              >
+                {post.status === "published"
+                  ? "لم تُجلب بيانات أداء لهذا المنشور بعد، أو لا تدعم المنصة إتاحتها حالياً."
+                  : "ستظهر بيانات الأداء بعد نشر المنشور وتوفرها من المنصة."}
+              </Text>
+            </View>
+          )}
+          <Text
+            style={[
+              styles.analyticsFootnote,
+              { color: colors.mutedForeground },
+            ]}
+          >
+            معدل التفاعل المعروض = (الإعجابات + التعليقات + المشاركات + مرات
+            الحفظ) ÷ الوصول. لا يُعرض عند نقص أي مكوّن.
+          </Text>
+        </Panel>
+
+        {post ? (
+          <PostAnalyticsHistoryPanel postId={post.id} userId={userId} />
         ) : null}
 
         <Panel>
@@ -1738,6 +1799,7 @@ function EngagementCard({
   colors: ReturnType<typeof useColors>;
 }) {
   const freshness = metricsFreshness(metric);
+  const engagementRate = engagementRateByReach(metric);
   const rows = METRIC_ROWS.flatMap(({ key, label, icon }) => {
     const value = metric[key];
     return typeof value === "number" && value >= 0
@@ -1842,6 +1904,23 @@ function EngagementCard({
           ))}
         </View>
       )}
+      {engagementRate !== null ? (
+        <View
+          style={[styles.engagementRateRow, { borderTopColor: colors.border }]}
+        >
+          <Text
+            style={[
+              styles.detailsMetricLabel,
+              { color: colors.mutedForeground },
+            ]}
+          >
+            معدل التفاعل حسب الوصول
+          </Text>
+          <Text style={[styles.engagementRateValue, { color: colors.primary }]}>
+            {formatArabicNumber(Number(engagementRate.toFixed(1)))}٪
+          </Text>
+        </View>
+      ) : null}
     </View>
   );
 }

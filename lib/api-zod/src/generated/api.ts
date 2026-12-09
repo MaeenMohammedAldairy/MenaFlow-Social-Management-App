@@ -1446,6 +1446,238 @@ export const GetPostsPageResponse = zod.object({
 
 
 /**
+ * @summary Get historical metrics for each platform publication of a workspace post
+ */
+export const GetPostAnalyticsHistoryParams = zod.object({
+  "id": zod.coerce.string()
+})
+
+export const getPostAnalyticsHistoryQueryAccountIdMax = 150;
+
+
+
+export const GetPostAnalyticsHistoryQueryParams = zod.object({
+  "from": zod.string().datetime({"offset":true}).optional(),
+  "to": zod.string().datetime({"offset":true}).optional(),
+  "channel": zod.enum(['facebook', 'instagram']).optional(),
+  "accountId": zod.string().max(getPostAnalyticsHistoryQueryAccountIdMax).optional()
+})
+
+export const GetPostAnalyticsHistoryResponse = zod.object({
+  "postId": zod.string(),
+  "truncated": zod.boolean(),
+  "publications": zod.array(zod.object({
+  "id": zod.string(),
+  "channel": zod.enum(['facebook', 'instagram']),
+  "accountId": zod.string(),
+  "platformPostId": zod.string(),
+  "permalinkUrl": zod.string().nullable(),
+  "publishedAt": zod.string().datetime({"offset":true}).nullable(),
+  "lastSyncedAt": zod.string().datetime({"offset":true}).nullable(),
+  "syncStatus": zod.enum(['never', 'success', 'failed']),
+  "metrics": zod.array(zod.object({
+  "name": zod.enum(['impressions', 'video_views', 'reach', 'likes', 'comments', 'shares', 'saves', 'clicks']),
+  "value": zod.number().int().nullable(),
+  "availability": zod.enum(['available', 'unsupported', 'unavailable', 'failed', 'not_collected']),
+  "collectedAt": zod.string().datetime({"offset":true}),
+  "sourceAt": zod.string().datetime({"offset":true}).nullable(),
+  "sourceMetricName": zod.string().nullable(),
+  "sourceMetadata": zod.record(zod.string(), zod.unknown())
+}))
+}))
+})
+
+
+/**
+ * @summary Aggregate historical post analytics for the active workspace
+ */
+export const getAnalyticsDashboardQueryAccountIdMax = 150;
+
+export const getAnalyticsDashboardQueryTopPostsOffsetMin = 0;
+export const getAnalyticsDashboardQueryTopPostsOffsetMax = 10000;
+
+export const getAnalyticsDashboardQueryTopPostsLimitMin = 1;
+export const getAnalyticsDashboardQueryTopPostsLimitMax = 50;
+
+
+
+export const GetAnalyticsDashboardQueryParams = zod.object({
+  "from": zod.string().datetime({"offset":true}).optional(),
+  "to": zod.string().datetime({"offset":true}).optional(),
+  "channel": zod.enum(['facebook', 'instagram']).optional(),
+  "accountId": zod.string().max(getAnalyticsDashboardQueryAccountIdMax).optional(),
+  "contentType": zod.enum(['image', 'video', 'text']).optional(),
+  "status": zod.enum(['draft', 'review', 'scheduled', 'approved', 'publishing', 'published', 'failed']).optional(),
+  "granularity": zod.enum(['day', 'week']).optional(),
+  "topPostsOffset": zod.coerce.number().int().min(getAnalyticsDashboardQueryTopPostsOffsetMin).max(getAnalyticsDashboardQueryTopPostsOffsetMax).optional(),
+  "topPostsLimit": zod.coerce.number().int().min(getAnalyticsDashboardQueryTopPostsLimitMin).max(getAnalyticsDashboardQueryTopPostsLimitMax).optional()
+})
+
+export const getAnalyticsDashboardResponseSummaryPublicationCountMin = 0;
+
+export const getAnalyticsDashboardResponseSummaryUniquePublishedPostCountMin = 0;
+
+export const getAnalyticsDashboardResponseSummaryMetricsPublicationCountMin = 0;
+
+export const getAnalyticsDashboardResponseSummaryMetricsAvailablePublicationCountMin = 0;
+
+export const getAnalyticsDashboardResponseSummaryComparableRatePublicationCountMin = 0;
+
+export const getAnalyticsDashboardResponsePlatformsItemPublicationCountMin = 0;
+
+export const getAnalyticsDashboardResponsePlatformsItemMetricsPublicationCountMin = 0;
+
+export const getAnalyticsDashboardResponsePlatformsItemMetricsAvailablePublicationCountMin = 0;
+
+export const getAnalyticsDashboardResponsePlatformsItemComparableRateCountMin = 0;
+
+export const getAnalyticsDashboardResponseAccountsItemOnePublicationCountMin = 0;
+
+export const getAnalyticsDashboardResponseAccountsItemOneMetricsPublicationCountMin = 0;
+
+export const getAnalyticsDashboardResponseAccountsItemOneMetricsAvailablePublicationCountMin = 0;
+
+export const getAnalyticsDashboardResponseAccountsItemOneComparableRateCountMin = 0;
+
+export const getAnalyticsDashboardResponseContentTypesItemPublicationCountMin = 0;
+
+export const getAnalyticsDashboardResponseContentTypesItemMetricsPublicationCountMin = 0;
+
+export const getAnalyticsDashboardResponseContentTypesItemMetricsAvailablePublicationCountMin = 0;
+
+export const getAnalyticsDashboardResponseContentTypesItemComparableRateCountMin = 0;
+
+export const getAnalyticsDashboardResponseTimeseriesItemAvailablePublicationsMin = 0;
+
+export const getAnalyticsDashboardResponseTimeseriesItemExpectedPublicationsMin = 0;
+
+export const getAnalyticsDashboardResponseTimeseriesItemResetCountMin = 0;
+
+export const getAnalyticsDashboardResponseTopPostsItemRankedPublicationReachPublicationCountMin = 0;
+
+export const getAnalyticsDashboardResponseTopPostsItemRankedPublicationReachAvailablePublicationCountMin = 0;
+
+export const getAnalyticsDashboardResponseTopPostsItemPublicationCountMin = 0;
+
+export const getAnalyticsDashboardResponseCompletenessPublicationsWithHistoryMin = 0;
+
+export const getAnalyticsDashboardResponseCompletenessUnrankedPostsMin = 0;
+
+export const getAnalyticsDashboardResponseCompletenessTopPostsTotalMin = 0;
+
+
+
+export const GetAnalyticsDashboardResponse = zod.object({
+  "period": zod.object({
+  "publishedFrom": zod.string().datetime({"offset":true}),
+  "publishedTo": zod.string().datetime({"offset":true}),
+  "collectedFrom": zod.string().datetime({"offset":true}),
+  "collectedTo": zod.string().datetime({"offset":true}),
+  "granularity": zod.enum(['day', 'week']),
+  "publicationBasis": zod.string(),
+  "collectionBasis": zod.string()
+}),
+  "summary": zod.object({
+  "publicationCount": zod.number().int().min(getAnalyticsDashboardResponseSummaryPublicationCountMin),
+  "uniquePublishedPostCount": zod.number().int().min(getAnalyticsDashboardResponseSummaryUniquePublishedPostCountMin),
+  "scheduledPostCount": zod.number().int().nullable(),
+  "failedPostCount": zod.number().int().nullable(),
+  "statusCountsAvailability": zod.enum(['available', 'not_comparable_with_account_filter']),
+  "metrics": zod.record(zod.string(), zod.object({
+  "value": zod.number().nullable(),
+  "availability": zod.enum(['available', 'partial', 'unsupported', 'unavailable', 'failed', 'no_history']),
+  "publicationCount": zod.number().int().min(getAnalyticsDashboardResponseSummaryMetricsPublicationCountMin),
+  "availablePublicationCount": zod.number().int().min(getAnalyticsDashboardResponseSummaryMetricsAvailablePublicationCountMin)
+})),
+  "interactionSum": zod.number().nullable(),
+  "averageEngagementRate": zod.number().nullable(),
+  "comparableRatePublicationCount": zod.number().int().min(getAnalyticsDashboardResponseSummaryComparableRatePublicationCountMin),
+  "reachIsSummedAccountReadingsNotUniquePeople": zod.boolean()
+}),
+  "platforms": zod.array(zod.object({
+  "key": zod.string(),
+  "publicationCount": zod.number().int().min(getAnalyticsDashboardResponsePlatformsItemPublicationCountMin),
+  "metrics": zod.record(zod.string(), zod.object({
+  "value": zod.number().nullable(),
+  "availability": zod.enum(['available', 'partial', 'unsupported', 'unavailable', 'failed', 'no_history']),
+  "publicationCount": zod.number().int().min(getAnalyticsDashboardResponsePlatformsItemMetricsPublicationCountMin),
+  "availablePublicationCount": zod.number().int().min(getAnalyticsDashboardResponsePlatformsItemMetricsAvailablePublicationCountMin)
+})),
+  "averageEngagementRate": zod.number().nullable(),
+  "comparableRateCount": zod.number().int().min(getAnalyticsDashboardResponsePlatformsItemComparableRateCountMin)
+})),
+  "accounts": zod.array(zod.object({
+  "key": zod.string(),
+  "publicationCount": zod.number().int().min(getAnalyticsDashboardResponseAccountsItemOnePublicationCountMin),
+  "metrics": zod.record(zod.string(), zod.object({
+  "value": zod.number().nullable(),
+  "availability": zod.enum(['available', 'partial', 'unsupported', 'unavailable', 'failed', 'no_history']),
+  "publicationCount": zod.number().int().min(getAnalyticsDashboardResponseAccountsItemOneMetricsPublicationCountMin),
+  "availablePublicationCount": zod.number().int().min(getAnalyticsDashboardResponseAccountsItemOneMetricsAvailablePublicationCountMin)
+})),
+  "averageEngagementRate": zod.number().nullable(),
+  "comparableRateCount": zod.number().int().min(getAnalyticsDashboardResponseAccountsItemOneComparableRateCountMin)
+}).and(zod.object({
+  "platform": zod.enum(['facebook', 'instagram']),
+  "accountId": zod.string()
+}))),
+  "contentTypes": zod.array(zod.object({
+  "key": zod.string(),
+  "publicationCount": zod.number().int().min(getAnalyticsDashboardResponseContentTypesItemPublicationCountMin),
+  "metrics": zod.record(zod.string(), zod.object({
+  "value": zod.number().nullable(),
+  "availability": zod.enum(['available', 'partial', 'unsupported', 'unavailable', 'failed', 'no_history']),
+  "publicationCount": zod.number().int().min(getAnalyticsDashboardResponseContentTypesItemMetricsPublicationCountMin),
+  "availablePublicationCount": zod.number().int().min(getAnalyticsDashboardResponseContentTypesItemMetricsAvailablePublicationCountMin)
+})),
+  "averageEngagementRate": zod.number().nullable(),
+  "comparableRateCount": zod.number().int().min(getAnalyticsDashboardResponseContentTypesItemComparableRateCountMin)
+})),
+  "timeseries": zod.array(zod.object({
+  "bucket": zod.string().datetime({"offset":true}),
+  "metricName": zod.enum(['reach', 'impressions', 'video_views', 'likes', 'comments', 'shares', 'saves', 'clicks']),
+  "value": zod.number().nullable().describe('Sum of the latest readings per publication in the bucket; reach is not unique people.'),
+  "delta": zod.number().nullable().describe('Change only across adjacent available buckets for the same publication.'),
+  "availablePublications": zod.number().int().min(getAnalyticsDashboardResponseTimeseriesItemAvailablePublicationsMin),
+  "expectedPublications": zod.number().int().min(getAnalyticsDashboardResponseTimeseriesItemExpectedPublicationsMin),
+  "incomplete": zod.boolean(),
+  "resetCount": zod.number().int().min(getAnalyticsDashboardResponseTimeseriesItemResetCountMin)
+})),
+  "topPosts": zod.array(zod.object({
+  "postId": zod.string(),
+  "title": zod.string(),
+  "bodyExcerpt": zod.string(),
+  "contentType": zod.enum(['image', 'video', 'text']),
+  "publishedAt": zod.string().datetime({"offset":true}).nullable(),
+  "rankingBasis": zod.enum(['single_publication_reach']),
+  "rankedPublication": zod.object({
+  "channel": zod.enum(['facebook', 'instagram']),
+  "accountId": zod.string(),
+  "reach": zod.object({
+  "value": zod.number().nullable(),
+  "availability": zod.enum(['available', 'partial', 'unsupported', 'unavailable', 'failed', 'no_history']),
+  "publicationCount": zod.number().int().min(getAnalyticsDashboardResponseTopPostsItemRankedPublicationReachPublicationCountMin),
+  "availablePublicationCount": zod.number().int().min(getAnalyticsDashboardResponseTopPostsItemRankedPublicationReachAvailablePublicationCountMin)
+}),
+  "interactions": zod.number().nullable(),
+  "engagementRate": zod.number().nullable()
+}),
+  "publicationCount": zod.number().int().min(getAnalyticsDashboardResponseTopPostsItemPublicationCountMin)
+})),
+  "completeness": zod.object({
+  "publicationsWithHistory": zod.number().int().min(getAnalyticsDashboardResponseCompletenessPublicationsWithHistoryMin),
+  "historyTruncated": zod.boolean(),
+  "trendHasGaps": zod.boolean(),
+  "unrankedPosts": zod.number().int().min(getAnalyticsDashboardResponseCompletenessUnrankedPostsMin),
+  "topPostsTotal": zod.number().int().min(getAnalyticsDashboardResponseCompletenessTopPostsTotalMin),
+  "topPostsHasMore": zod.boolean()
+}),
+  "lastAttemptAt": zod.string().datetime({"offset":true}).nullable(),
+  "lastSuccessfulAt": zod.string().datetime({"offset":true}).nullable()
+})
+
+
+/**
  * @summary Get workspace post report totals
  */
 export const GetPostReportSummaryQueryParams = zod.object({

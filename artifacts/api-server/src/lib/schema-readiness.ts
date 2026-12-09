@@ -55,6 +55,16 @@ export const REQUIRED_SCHEMA_COLUMNS: Readonly<Record<string, readonly string[]>
     "shares", "saves", "clicks", "fetched_at", "error",
     "created_at", "updated_at",
   ],
+  "mena_post_publications": [
+    "id", "workspace_id", "post_id", "channel", "account_id",
+    "platform_post_id", "permalink_url", "published_at", "last_synced_at",
+    "sync_status", "sync_error", "created_at", "updated_at",
+  ],
+  "mena_post_metric_snapshots": [
+    "id", "workspace_id", "publication_id", "metric_name", "metric_value",
+    "availability", "collected_at", "source_at", "source_metric_name",
+    "source_metadata",
+  ],
   "mena_product_change_proposals": [
     "id", "workspace_id", "product_id", "suggestion_id",
     "diff", "status", "decided_by", "decided_at",
