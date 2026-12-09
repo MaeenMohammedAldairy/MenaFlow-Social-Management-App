@@ -269,3 +269,22 @@ node /tmp/uicheck/contrast.cjs && node /tmp/uicheck/accent.cjs
   بلا صلاحية تنزيل). الدليل: AST + حساب WCAG + `expo export` + اختبارات تقرأ
   الشجرة.
 - **بوابات PostgreSQL** (١٨ اختباراً متخطّى): تحتاج قاعدة ١٧ حقيقية.
+
+## 9. ما التقطه CI بعد الدمج: ReDoS في `accountErrorMessage`
+
+بعد دمج `main` في الفرع، أبلغ CodeQL عن تنبيه أمني واحد عالي الخطورة **داخل
+كود لمسه هذا العمل**:
+
+`app/account/[platform].tsx` كان يختبر رسالة خطأ قادمة من عميل Meta بالتعبير
+`/190|token.*(expired|invalid)|session.*invalid|OAuthException/i`. نمط `.*`
+المحتجز بين كلمة ومرادفتها يجعل المطابقة تربيعية على مدخل خبيث من نوع
+`"token"` مكررة — كلاسيكي `js/polynomial-redos`.
+
+أُبدل بأربعة اختبارات خطّية: `token|session`، و`expired|invalid`، و`190`،
+و`OAuthException`، ثم جمع النتيجتين بمنطق عادي. **المعنى نفسه**، ومدخل
+`"session expired"` صار يصل إلى نصيحة إعادة الربط (كان يمرّ للرسالة العامة) —
+تحسين لا انحراف. قياس: 500 ألف حرف في **2ms** بدل السلوك التربيعي.
+
+ويحرسه الآن `app/account/account-error-message.test.mjs` (٣ اختبارات): يمنع
+عودة `.*` المحتجز، ويثبّت أن المدخلات الموثّقة تصل إلى نفس النصيحة، ويقيس
+الزمن على مدخل خبيث.
