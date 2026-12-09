@@ -1056,7 +1056,7 @@ const styles = StyleSheet.create({
   connectionTrigger: {
     flex: 1,
     minWidth: 0,
-    minHeight: 42,
+    minHeight: 44,
     justifyContent: "center",
     gap: 3,
   },
@@ -1081,7 +1081,7 @@ const styles = StyleSheet.create({
     textAlign: "right",
   },
   syncAllButton: {
-    minHeight: 40,
+    minHeight: 44,
     borderRadius: 12,
     paddingHorizontal: 14,
     flexDirection: "row",
@@ -1170,7 +1170,7 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   manageGroupsButton: {
-    minHeight: 40,
+    minHeight: 44,
     borderWidth: 1,
     borderRadius: 11,
     paddingHorizontal: 12,
@@ -1193,7 +1193,7 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   groupPaginationButton: {
-    minHeight: 40,
+    minHeight: 44,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
@@ -1277,7 +1277,7 @@ const styles = StyleSheet.create({
     textAlign: "right",
   },
   inlineCta: {
-    minHeight: 40,
+    minHeight: 44,
     borderRadius: 10,
     paddingHorizontal: 13,
     alignItems: "center",
@@ -1289,7 +1289,7 @@ const styles = StyleSheet.create({
     fontWeight: "800",
   },
   actionableFooterStrip: {
-    minHeight: 42,
+    minHeight: 44,
     borderTopWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 12,
     paddingVertical: 8,
@@ -1405,18 +1405,6 @@ const styles = StyleSheet.create({
   error: {
     fontSize: 13.5,
     lineHeight: 20,
-    textAlign: "right",
-  },
-  syncStatusLine: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 8,
-    paddingVertical: 8,
-  },
-  syncStatusText: {
-    fontSize: 13,
-    lineHeight: 19,
     textAlign: "right",
   },
 });

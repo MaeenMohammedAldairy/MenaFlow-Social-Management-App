@@ -18,6 +18,7 @@ export function MediaPreviewModal({ url, onClose }: MediaPreviewModalProps) {
       onRequestClose={onClose}
     >
       <Pressable
+        accessibilityViewIsModal
         accessibilityRole="button"
         accessibilityLabel="إغلاق معاينة الصورة"
         onPress={onClose}
@@ -25,6 +26,8 @@ export function MediaPreviewModal({ url, onClose }: MediaPreviewModalProps) {
       >
         {url ? (
           <Image
+            accessibilityIgnoresInvertColors
+            alt=""
             source={{ uri: url ? mediaUrlForApp(url) : undefined }}
             style={styles.mediaPreviewFull}
             resizeMode="contain"

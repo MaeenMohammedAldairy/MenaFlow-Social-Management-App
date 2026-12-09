@@ -1,4 +1,15 @@
 /**
+ * Selection rule (2026-12-08).
+ *
+ * Two pairings are easy to get wrong because they look fine in dark mode:
+ * - `primary` on `accent` is 4.26:1 in light — so **selected/active labels that
+ *   sit on an `accent` fill use `accentForeground`** (6.13:1 light / 7.47:1
+ *   dark). `primary` stays for icons and for text on `card`/`background`.
+ * - `primary` on `secondary` is 4.38:1 in light, so ghost buttons on
+ *   `secondary` use `accentForeground` too.
+ * `constants/colors.test.mjs` fails the build if a token drifts back under AA.
+ */
+/**
  * Semantic design tokens for the mobile app.
  *
  * These tokens mirror the naming conventions used in web artifacts (index.css)
@@ -36,7 +47,12 @@ const colors = {
 
     // Muted / subdued elements (dividers, timestamps, placeholders)
     muted: "#E8EEEB",
-    mutedForeground: "#5F6F7F",
+    // 2026-12-08: #5F6F7F failed AA for small text on the tinted surfaces it is
+    // used on (accent 4.44:1, muted 4.39:1), and those pairings are the muted
+    // banners and helper lines throughout the app. #576776 is the same blue-grey
+    // one step deeper and clears AA on all of them (accent 5.01, muted 4.95,
+    // secondary 5.16, card 5.82) without shifting the palette's character.
+    mutedForeground: "#576776",
 
     // Accent highlights (badges, selected items, focus rings)
     accent: "#DDF3E9",
@@ -107,7 +123,10 @@ const colors = {
     greenSoft: "#173D32",
     blue: "#8DB8F2",
     blueSoft: "#1B3450",
-    instagram: "#E17AB9",
+    // #E17AB9 measured 4.39:1 on `accent` — the tint the reports channel
+    // counters sit on — under AA for that 14px bold number. #ED8CC3 is the same
+    // rose one step lighter: accent 5.22, secondary 5.81, card 6.94.
+    instagram: "#ED8CC3",
     facebook: "#80ACF0",
     whatsapp: "#47D6A4",
   },

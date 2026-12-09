@@ -88,7 +88,17 @@ export function SecondFactorForm({
             },
           ]}
         >
-          <Text style={[authStyles.secondaryText, { color: colors.primary }]}>
+          <Text
+            style={[
+              authStyles.secondaryText,
+              {
+                color:
+                  secondFactor === factor.strategy
+                    ? colors.accentForeground
+                    : colors.foreground,
+              },
+            ]}
+          >
             {secondFactorLabel(factor.strategy)}
             {factor.strategy === "email_code" ||
             factor.strategy === "phone_code"

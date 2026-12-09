@@ -480,10 +480,16 @@ const styles = StyleSheet.create({
   },
   count: { fontSize: 12, textAlign: "right", fontWeight: "700" },
   timeline: { gap: 0 },
-  timelineItem: { position: "relative", paddingLeft: 12, paddingBottom: 14 },
+  /*
+   * The timeline rail is interleaved RTL content, so its gutter must be
+   * logical: `paddingLeft`/`left` are physical, and under the app's forced RTL
+   * they put the coloured dot and connector on the *end* side of the card, where
+   * they overlapped nothing and read as a stray dot floating between cards.
+   */
+  timelineItem: { position: "relative", paddingStart: 12, paddingBottom: 14 },
   timelineMarker: {
     position: "absolute",
-    left: 0,
+    start: 0,
     top: 17,
     width: 7,
     height: 7,
@@ -492,7 +498,7 @@ const styles = StyleSheet.create({
   },
   timelineConnector: {
     position: "absolute",
-    left: 3,
+    start: 3,
     top: 27,
     bottom: 0,
     width: 1,

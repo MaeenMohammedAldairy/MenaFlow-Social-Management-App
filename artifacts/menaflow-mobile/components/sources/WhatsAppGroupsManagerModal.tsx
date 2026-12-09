@@ -237,6 +237,7 @@ export function WhatsAppGroupsManagerModal({
       onRequestClose={handleRequestClose}
     >
       <View
+        accessibilityViewIsModal
         style={[
           styles.page,
           { backgroundColor: colors.background, paddingTop: insets.top },
@@ -871,11 +872,13 @@ export function WhatsAppGroupsManagerModal({
             ]}
           >
             <Pressable
+              accessibilityRole="button"
               accessibilityLabel="إغلاق التأكيد"
               onPress={() => setConfirmDiscardOpen(false)}
               style={styles.discardBackdropHit}
             />
             <View
+              accessibilityViewIsModal
               accessibilityRole="alert"
               style={[
                 styles.discardDialog,
@@ -996,7 +999,7 @@ const styles = StyleSheet.create({
     textAlign: "right",
   },
   refreshButton: {
-    minHeight: 42,
+    minHeight: 44,
     borderRadius: 11,
     borderWidth: 1,
     paddingHorizontal: 12,
@@ -1048,7 +1051,7 @@ const styles = StyleSheet.create({
     alignSelf: "center",
   },
   filterPill: {
-    minHeight: 40,
+    minHeight: 44,
     borderRadius: 10,
     borderWidth: 1,
     paddingHorizontal: 12,
@@ -1056,7 +1059,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   selectAllPill: {
-    minHeight: 40,
+    minHeight: 44,
     borderRadius: 10,
     borderWidth: 1,
     paddingHorizontal: 12,
@@ -1198,7 +1201,7 @@ const styles = StyleSheet.create({
     textAlign: "center",
   },
   resetEmptyBtn: {
-    minHeight: 42,
+    minHeight: 44,
     borderWidth: 1,
     borderRadius: 11,
     paddingHorizontal: 14,
@@ -1220,7 +1223,7 @@ const styles = StyleSheet.create({
     textAlign: "right",
   },
   retryBtn: {
-    minHeight: 40,
+    minHeight: 44,
     borderRadius: 10,
     paddingHorizontal: 13,
     alignItems: "center",

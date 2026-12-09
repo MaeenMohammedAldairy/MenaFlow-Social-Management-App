@@ -1567,7 +1567,7 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
         animationType="fade"
         onRequestClose={() => setViewer(null)}
       >
-        <View style={styles.detailsViewerBackdrop}>
+        <View style={styles.detailsViewerBackdrop} accessibilityViewIsModal>
           {viewer ? (
             <>
               <Image

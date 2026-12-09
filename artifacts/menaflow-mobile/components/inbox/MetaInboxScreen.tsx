@@ -803,7 +803,6 @@ const styles = StyleSheet.create({
     writingDirection: "rtl",
     fontSize: 14,
   },
-  items: { gap: 12 },
   groups: { gap: 10 },
   conversationCard: {
     flexDirection: "row",
