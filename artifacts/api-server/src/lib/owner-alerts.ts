@@ -39,8 +39,25 @@ export type OwnerAlertInput = {
    * what turns that silence into a banner.
    */
   pushAlertsWithoutRecipients: number;
+  /**
+   * Crash occurrences reported by the mobile error boundary in the last 24h
+   * (deduplicated per crash signature per day, summed over the window).
+   *
+   * A crash is never silent in the log — the app always writes one — but
+   * production has no log access from the console, and an unauthenticated
+   * intake only helps if somebody reads the rows. A burst in one day on this
+   * small a deployment always means a real regression in a shipped build.
+   */
+  clientCrashOccurrences24h: number;
   env: Record<string, string | undefined>;
 };
+
+/**
+ * Crash occurrences per 24h that earn a banner warning. Five is deliberately
+ * low: this app has a small merchant base, and a signature hit five times in
+ * a day is a regression, not noise.
+ */
+export const CLIENT_CRASH_ALERT_THRESHOLD = 5;
 
 const REMOVED_FLAGS = [
   // The automatic WhatsApp message-to-post pipeline was deleted on 2026-11-30.
@@ -116,6 +133,15 @@ export function computeOwnerAlerts(input: OwnerAlertInput): OwnerAlert[] {
       "warning",
       `تنبيهات وصلت إلى صفر جهاز (${input.pushAlertsWithoutRecipients} في آخر 24 ساعة).`,
       "أُرسلت هذه التنبيهات إلى تجار لا يملكون جهازاً مسجّلاً. تحقّق من أن التطبيق يطلب إذن الإشعارات ويسجّل رمز الجهاز عند تسجيل الدخول، ومن أن الأجهزة لم تُعطَّل بعد DeviceNotRegistered.",
+    );
+  }
+
+  if (input.clientCrashOccurrences24h >= CLIENT_CRASH_ALERT_THRESHOLD) {
+    push(
+      "client-crash-reports",
+      "warning",
+      `التطبيق تعطّل ${input.clientCrashOccurrences24h} مرة لدى التجار في آخر 24 ساعة.`,
+      "افتح جدول mena_client_error_reports لرؤية الأكواد MF-… المتكررة والعدد والأصدار الأكثر تضررًا؛ أصلح السبب ثم ادفع تحديثًا للتطبيق.",
     );
   }
 

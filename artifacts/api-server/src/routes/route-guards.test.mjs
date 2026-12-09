@@ -279,6 +279,16 @@ const EXEMPT = new Map([
     "OAuth state from mena_oauth_states; workspace comes from the state record",
   ],
 
+  // Crash intake for the mobile error boundary: unauthenticated because a
+  // crash can happen before sign-in. Rate limited per IP (20/min), payload
+  // strictly validated and bounded, table writes deduplicated per
+  // (code, day), and no tenant row is ever read — so there is nothing to
+  // scope. See routes/diagnostics.ts and lib/client-error-sanitize.ts.
+  [
+    "routes/diagnostics.ts POST /diagnostics/client-errors",
+    "unauthenticated crash intake: per-IP rate limit, bounded payload, (code, day) dedupe, no tenant reads",
+  ],
+
   // Owner console: a separate credential (MENA_OWNER_CONSOLE_TOKEN) plus its own
   // rate limiter, and cross-workspace by design — that is the job of the console.
   ["routes/owner.ts GET /session", "owner console token"],

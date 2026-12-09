@@ -28,5 +28,6 @@ export * from "./products.ts";
 export * from "./subscriptions.ts";
 export * from "./orders.ts";
 export * from "./whatsapp-orders.ts";
+export * from "./client-error-reports.ts";
 export * from "./notifications.ts";
 export * from "./whatsapp-webhook-inbox.ts";

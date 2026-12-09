@@ -99,6 +99,16 @@ export const REQUIRED_SCHEMA_COLUMNS: Readonly<Record<string, readonly string[]>
   ],
   "mena_rate_limit_counters": ["key_hash", "hits", "reset_at"],
   "mena_push_receipts": ["ticket_id", "notification_id", "token", "status", "attempts", "next_run_at", "lease_expires_at", "last_error", "created_at", "updated_at"],
+  // New table: all columns are listed because the gate treats a table that is
+  // new since the baseline as an all-or-nothing addition. The intake route
+  // keeps working (202) before the migration is applied, but /readyz and the
+  // worker gate keep the deploy visibly behind until it is.
+  "mena_client_error_reports": [
+    "id", "code", "report_day", "name", "message",
+    "stack", "component_stack", "platform", "app_version",
+    "build_number", "occurrence_count", "first_seen_at",
+    "last_seen_at",
+  ],
   "mena_push_notification_tokens": [
     "id", "user_id", "token", "platform",
     "device_id", "enabled", "last_seen_at", "created_at",

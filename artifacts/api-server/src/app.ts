@@ -122,6 +122,23 @@ const apiRateLimit = rateLimit({
     });
   },
 });
+// Crash reports from the mobile error boundary are unauthenticated (a crash
+// can happen before sign-in), so they key off IP rather than user. The
+// payload is small and deduplicated server-side per (code, day).
+const clientDiagnosticsRateLimit = rateLimit({
+  store: rateStore("client-diagnostics"),
+  windowMs: 60_000,
+  limit: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: requestIpKey,
+  handler: (_req, res) => {
+    res.status(429).json({
+      error: "تقارير أعطال كثيرة خلال وقت قصير. حاول لاحقًا.",
+      code: "CLIENT_DIAGNOSTICS_RATE_LIMITED",
+    });
+  },
+});
 const aiContentRateLimit = rateLimit({
   store: rateStore("ai-content"),
   windowMs: 60_000,
@@ -214,6 +231,7 @@ if (!isLocalAuthDisabled()) {
 }
 app.use("/api/social/whatsapp/webhook", evolutionWebhookRateLimit);
 app.use("/api", apiRateLimit);
+app.use("/api/diagnostics/client-errors", clientDiagnosticsRateLimit);
 app.use("/api/ai/content", aiContentRateLimit);
 app.use(
   "/api/social/meta/webhook",

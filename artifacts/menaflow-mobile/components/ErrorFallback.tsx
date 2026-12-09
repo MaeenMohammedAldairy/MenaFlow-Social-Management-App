@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Modal,
   Platform,
@@ -13,6 +13,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useColors } from '@/hooks/useColors';
 import { reloadAppAsync } from 'expo';
 import { describeError } from '@/lib/error-diagnostics';
+import { reportCrash } from '@/lib/report-crash';
 
 export type ErrorFallbackProps = {
   error: Error;
@@ -33,6 +34,15 @@ export function ErrorFallback({
   const [isRestarting, setIsRestarting] = useState(false);
   const [showDetails, setShowDetails] = useState(false);
   const diagnostics = describeError(error);
+
+  // One report per crash, not one per render: the fallback re-renders for the
+  // restart/details UI, and each retry would otherwise re-send the same code.
+  const reportedRef = useRef(false);
+  useEffect(() => {
+    if (reportedRef.current) return;
+    reportedRef.current = true;
+    void reportCrash(error, componentStack);
+  }, [error, componentStack]);
 
   const handleRestart = async () => {
     if (isRestarting) return;
