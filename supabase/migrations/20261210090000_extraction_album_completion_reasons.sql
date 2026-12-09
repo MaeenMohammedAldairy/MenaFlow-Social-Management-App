@@ -10,6 +10,17 @@
 -- changes meaning: old `RECORDED_MEDIA_PARTIAL` rows keep their label, and new
 -- sealed runs are labelled explicitly so the review card can say «انتظرنا بقية
 -- الألبوم فلم تصل» instead of implying the photos were lost.
+--
+-- Applied to the MenaFlow project (qznbujvanjvkfxpehcbq) as version
+-- `20261209211208` on 2026-12-09: the live project stamps migrations with its
+-- own creation timestamp, so the recorded version differs from this filename's
+-- 20261210090000 while the statements are identical. Mapping the two, so a
+-- future reconciliation of `supabase_migrations.schema_migrations` against this
+-- directory does not read the difference as a missing or foreign migration:
+--   20261210090000_extraction_album_completion_reasons
+--     == 20261209211208_extraction_album_completion_reasons (applied)
+-- The name is what identifies the change; the numeric prefix is only an
+-- ordering hint, and this file must stay last in the chain either way.
 DO $$
 BEGIN
   ALTER TABLE public.mena_whatsapp_product_extraction_jobs

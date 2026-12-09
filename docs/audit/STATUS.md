@@ -24,6 +24,7 @@
 | `pnpm lint` | نظيف (يشمل السكربتات والجوال ولوحة المالك + `react-hooks/rules-of-hooks` + `exhaustive-deps`) |
 | `pnpm test` (بلا خادم PG) | **2228 ناجح / 0 فاشل / 20 متخطّى** (من 2248 اختباراً) — ومع `MENAFLOW_REQUIRE_PG=true` على PG حقيقي: **2259 ناجح / 0 فاشل / 1 متخطّى** (من 2260) |
 | بوابة اختبارات PG (`verify-pg-tap.mjs`) | **مُشغَّلة على PostgreSQL 19 حقيقي محلياً**: `Verified 19 PostgreSQL test files ran with 0 failures (2259 passed, 1 non-PG skips)`؛ و`verify-migrations.mjs` طابق **76 هجرة** على قاعدة صفرية (58 جدولاً) |
+| هجرات PostgreSQL — الحالة الحيّة | **مُطبَّقة** على مشروع MenaFlow (`qznbujvanjvkfxpehcbq`): `20261209211208_extraction_album_completion_reasons` (2026-12-09)، القيد `mena_whatsapp_product_extraction_job_reason_check` = **15 كوداً** و`convalidated = true`، و232 وظيفة قائمة سليمة (0 تسرّب من اختبارات التحقق) |
 | هجرات PostgreSQL (`supabase/migrations/`) | **76 ملف هجرة SQL** متتبّع (آخر تحقق فعلي على قاعدة صفرية بالترتيب كان لـ59 هجرة قبل الترحيلات اللاحقة؛ يُطبّقها CI عبر `verify-migrations.mjs`) |
 | انحراف المخطط (`drizzle generate`) | بلا تغيير («No schema changes, nothing to migrate» — 56 جدولاً) |
 | انحراف العقد (`orval codegen`) | مطابق ومتكرر بلا فرق (`indexFiles: false` يحمي ملفات `index.ts` اليدوية) |
