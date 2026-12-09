@@ -217,6 +217,7 @@ export function ContentPostDialogs({
           style={[styles.modalBackdrop, { backgroundColor: colors.overlay }]}
         >
           <View
+            accessibilityViewIsModal
             style={[
               styles.editModal,
               {
@@ -573,6 +574,7 @@ export function ContentPostDialogs({
           style={[styles.modalBackdrop, { backgroundColor: colors.overlay }]}
         >
           <View
+            accessibilityViewIsModal
             style={[
               styles.editModal,
               {
@@ -809,14 +811,22 @@ export function ContentPostDialogs({
                           style={[
                             styles.reviewAction,
                             {
-                              color: selected ? colors.primary : colors.foreground,
+                              // Selected option sits on `accent`; `primary` there
+                              // is 4.26:1 in light, under AA for this label.
+                              color: selected
+                                ? colors.accentForeground
+                                : colors.foreground,
                             },
                           ]}
                         >
                           {platformLabel(channel)}
                         </Text>
                         {selected ? (
-                          <Icon name="check-circle" size={17} color={colors.primary} />
+                          <Icon
+                            name="check-circle"
+                            size={17}
+                            color={colors.accentForeground}
+                          />
                         ) : null}
                       </Pressable>
                     );

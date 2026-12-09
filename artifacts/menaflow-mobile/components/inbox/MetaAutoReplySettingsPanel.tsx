@@ -895,6 +895,7 @@ export function MetaAutoReplySettingsPanel({
       >
         <View style={[styles.modalOverlay, { backgroundColor: colors.overlay }]}>
           <View
+            accessibilityViewIsModal
             style={[
               styles.dialog,
               { backgroundColor: colors.card, borderColor: colors.border },
@@ -1260,6 +1261,7 @@ export function MetaAutoReplySettingsPanel({
       >
         <View style={[styles.modalOverlay, { backgroundColor: colors.overlay }]}>
           <View
+            accessibilityViewIsModal
             accessibilityRole="alert"
             style={[
               styles.dialog,

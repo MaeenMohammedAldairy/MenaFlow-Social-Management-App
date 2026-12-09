@@ -871,6 +871,8 @@ function AuthenticatedSetup() {
             ) : step === "channel" ? (
               <View style={styles.formStep}>
                 <Image
+                  accessibilityIgnoresInvertColors
+                  alt=""
                   source={require("@/assets/images/setup-accounts.png")}
                   style={styles.hero}
                   resizeMode="contain"
@@ -984,6 +986,8 @@ function AuthenticatedSetup() {
             ) : step === "automation" ? (
               <View style={styles.formStep}>
                 <Image
+                  accessibilityIgnoresInvertColors
+                  alt=""
                   source={require("@/assets/images/setup-automation.png")}
                   style={styles.hero}
                   resizeMode="contain"
@@ -1211,6 +1215,8 @@ function AuthenticatedSetup() {
             ) : (
               <View style={styles.formStep}>
                 <Image
+                  accessibilityIgnoresInvertColors
+                  alt=""
                   source={require("@/assets/images/setup-launch.png")}
                   style={styles.hero}
                   resizeMode="contain"

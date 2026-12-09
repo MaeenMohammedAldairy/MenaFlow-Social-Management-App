@@ -156,6 +156,7 @@ export function PostPreviewModal({
       style={[styles.modalBackdrop, { backgroundColor: colors.overlay }]}
     >
       <View
+        accessibilityViewIsModal
         style={[
           styles.previewModal,
           {

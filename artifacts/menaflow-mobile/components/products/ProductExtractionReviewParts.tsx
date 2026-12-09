@@ -842,7 +842,10 @@ export function ProductExtractionCard({
                   onPress={() => setOriginalTextOpen((open) => !open)}
                 >
                   <Text
-                    style={[styles.sourceMessageToggle, { color: colors.primary }]}
+                    style={[
+                      styles.sourceMessageToggle,
+                      { color: colors.accentForeground },
+                    ]}
                   >
                     {originalTextOpen
                       ? "عرض الوصف المختصر"

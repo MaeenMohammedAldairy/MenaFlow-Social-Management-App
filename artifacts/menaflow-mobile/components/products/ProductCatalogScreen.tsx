@@ -1526,7 +1526,7 @@ function ProductCatalogContent({ userId, reviewScreen }: { userId: string | null
                     },
                   ]}
                 >
-                  <Text style={[styles.priceOptionBadgeText, { color: colors.primary }]}>
+                  <Text style={[styles.priceOptionBadgeText, { color: colors.accentForeground }]}>
                     {saveWorkspaceCountry.isPending ? "جارٍ الحفظ…" : "ضبط"}
                   </Text>
                 </Pressable>
@@ -2301,15 +2301,25 @@ function ProductCatalogContent({ userId, reviewScreen }: { userId: string | null
                       },
                     ]}
                   >
+                    {/* Selection mode fills this chip with `accent`, so the
+                        label uses the token that clears AA on it. */}
                     <Icon
                       name={productSelectionMode ? "x" : "check-circle"}
                       size={15}
-                      color={colors.primary}
+                      color={
+                        productSelectionMode
+                          ? colors.accentForeground
+                          : colors.primary
+                      }
                     />
                     <Text
                       style={[
                         styles.catalogSecondaryActionText,
-                        { color: colors.primary },
+                        {
+                          color: productSelectionMode
+                            ? colors.accentForeground
+                            : colors.primary,
+                        },
                       ]}
                     >
                       {productSelectionMode

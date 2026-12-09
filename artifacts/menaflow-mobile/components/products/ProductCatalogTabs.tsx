@@ -356,8 +356,4 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  productVideoPlaceholder: {
-    alignItems: "center",
-    justifyContent: "center",
-  },
 });

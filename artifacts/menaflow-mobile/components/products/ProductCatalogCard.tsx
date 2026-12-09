@@ -148,9 +148,10 @@ export const ProductCard = React.memo(function ProductCard({
               style={[
                 styles.badge,
                 {
+                  // Status badge on `accent`: `primary` is 4.26:1 in light.
                   color:
                     product.status === "active" && !awaitingVerification
-                      ? colors.primary
+                      ? colors.accentForeground
                       : colors.warning,
                   backgroundColor: colors.accent,
                 },
@@ -181,7 +182,7 @@ export const ProductCard = React.memo(function ProductCard({
                   color:
                     (product.marginPercent ?? 0) < 0
                       ? colors.destructive
-                      : colors.primary,
+                      : colors.accentForeground,
                   backgroundColor: colors.accent,
                 },
               ]}
@@ -236,6 +237,7 @@ export const ProductCard = React.memo(function ProductCard({
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`${actionLabel}: ${product.name.trim() || "بدون اسم"}`}
+          hitSlop={6}
           onPress={() => onEdit(completion.firstField)}
           style={({ pressed }) => [
             styles.productCardPrimaryAction,
@@ -252,6 +254,7 @@ export const ProductCard = React.memo(function ProductCard({
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`مشاركة المنتج: ${product.name.trim() || "بدون اسم"}`}
+          hitSlop={6}
           onPress={onShare}
           style={({ pressed }) => [
             styles.productCardShareButton,
@@ -261,8 +264,8 @@ export const ProductCard = React.memo(function ProductCard({
             },
           ]}
         >
-          <Icon name="share-2" size={14} color={colors.primary} />
-          <Text style={[styles.productCardShareText, { color: colors.primary }]}>
+          <Icon name="share-2" size={14} color={colors.accentForeground} />
+          <Text style={[styles.productCardShareText, { color: colors.accentForeground }]}>
             مشاركة
           </Text>
         </Pressable>
@@ -566,7 +569,7 @@ const styles = StyleSheet.create({
     paddingVertical: 7,
   },
   detailsDrawerToggle: {
-    minHeight: 40,
+    minHeight: 44,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
@@ -627,7 +630,7 @@ const styles = StyleSheet.create({
   },
   publicationPanel: { gap: 10 },
   publicationDisclosureAction: {
-    minHeight: 40,
+    minHeight: 44,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",

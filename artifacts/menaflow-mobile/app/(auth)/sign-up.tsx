@@ -1437,7 +1437,11 @@ export default function SignUpScreen() {
             لديك حساب بالفعل؟
           </Text>
           <Link href="/(auth)/sign-in" asChild>
-            <Pressable disabled={busy} style={styles.footerLinkButton}>
+            <Pressable
+              accessibilityRole="link"
+              disabled={busy}
+              style={styles.footerLinkButton}
+            >
               <Text style={[styles.footerLink, { color: theme.link }]}>
                 تسجيل الدخول
               </Text>
