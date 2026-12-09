@@ -446,7 +446,10 @@ export default function SignInScreen() {
                 ليس لديك حساب؟
               </Text>
               <Link href="/(auth)/sign-up" asChild>
-                <Pressable style={styles.inlineLinkButton}>
+                <Pressable
+                  accessibilityRole="link"
+                  style={styles.inlineLinkButton}
+                >
                   <Text style={[styles.footerLink, { color: theme.link }]}>
                     إنشاء حساب جديد
                   </Text>

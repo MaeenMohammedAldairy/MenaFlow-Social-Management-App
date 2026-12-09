@@ -49,6 +49,8 @@ export function MetaInboxMedia({ media }: { media: MetaInboxMediaItem[] }) {
                 style={styles.previewWrap}
               >
                 <Image
+                  accessibilityIgnoresInvertColors
+                  alt=""
                   source={{ uri: imageUrl }}
                   style={styles.preview}
                   contentFit="cover"

@@ -604,6 +604,7 @@ function OrderManagementContent({
         }}
       >
         <View
+          accessibilityViewIsModal
           style={[styles.modalBackdrop, { backgroundColor: colors.overlay }]}
         >
           <ScrollView
@@ -1905,7 +1906,7 @@ const styles = StyleSheet.create({
     textAlign: "right",
   },
   exportCsvButton: {
-    minHeight: 34,
+    minHeight: 44,
     flexDirection: "row",
     alignItems: "center",
     gap: 5,

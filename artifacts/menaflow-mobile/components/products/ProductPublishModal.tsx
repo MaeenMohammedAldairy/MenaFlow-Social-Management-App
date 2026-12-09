@@ -1743,8 +1743,8 @@ const styles = StyleSheet.create({
     alignSelf: "center",
     borderWidth: 1,
     borderBottomWidth: 0,
-    borderTopLeftRadius: radius.xl,
-    borderTopRightRadius: radius.xl,
+    borderTopStartRadius: radius.xl,
+    borderTopEndRadius: radius.xl,
     paddingHorizontal: spacing.lg,
     paddingTop: spacing.sm,
     gap: spacing.md,
@@ -1985,7 +1985,7 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
   },
   aiActionChip: {
-    minHeight: 38,
+    minHeight: 44,
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
@@ -1995,7 +1995,7 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
   },
   resetActionChip: {
-    minHeight: 38,
+    minHeight: 44,
     flexDirection: "row",
     alignItems: "center",
     gap: 6,

@@ -27,6 +27,7 @@ export const ProductCsvImportModal = React.memo(function ProductCsvImportModal({
     >
       <View style={[styles.overlay, { backgroundColor: colors.overlay }]}>
         <View
+          accessibilityViewIsModal
           style={[
             styles.dialog,
             { backgroundColor: colors.card, borderColor: colors.border },

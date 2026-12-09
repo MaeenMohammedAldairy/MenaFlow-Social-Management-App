@@ -211,6 +211,10 @@ export function ErrorFallback({
         >
           <View style={[styles.modalOverlay, { backgroundColor: colors.overlay }]}>
             <View
+              /* Keeps VoiceOver/TalkBack from walking into the screen behind the
+                 modal — invisible in the layout, but the difference between a
+                 dialog and an overlay that is merely painted on top. */
+              accessibilityViewIsModal
               style={[
                 styles.modalContainer,
                 { backgroundColor: colors.background },

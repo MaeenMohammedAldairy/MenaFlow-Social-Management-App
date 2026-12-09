@@ -3389,12 +3389,6 @@ const styles = StyleSheet.create({
     fontWeight: "700",
     textAlign: "right",
   },
-  requirementHint: {
-    width: "100%",
-    fontSize: 13,
-    lineHeight: 20,
-    textAlign: "right",
-  },
   syncEmptyPanel: { gap: 12, alignItems: "stretch" },
   disconnectedTop: {
     flexDirection: "row",
@@ -3458,14 +3452,6 @@ const styles = StyleSheet.create({
   },
   setupSecondaryText: { fontSize: 15, fontWeight: "800" },
   onboardingActions: { alignItems: "stretch", gap: 12, paddingTop: 2 },
-  onboardingSkip: {
-    alignSelf: "center",
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    minHeight: 44,
-    justifyContent: "center",
-  },
-  onboardingSkipText: { fontSize: 14, fontWeight: "600" },
   onboardingContinue: {
     minHeight: 48,
     borderRadius: 14,

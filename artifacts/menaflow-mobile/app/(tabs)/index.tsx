@@ -1839,13 +1839,6 @@ const styles = StyleSheet.create({
   activityDate: { fontSize: 12, lineHeight: 17, textAlign: "right" },
   activityError: { gap: 8, paddingVertical: 10 },
   activityErrorText: { fontSize: 14, lineHeight: 21, textAlign: "center" },
-  reviewButton: {
-    minHeight: 44,
-    justifyContent: "center",
-    borderRadius: 10,
-    paddingHorizontal: 14,
-  },
-  reviewButtonLabel: { fontSize: 13, fontWeight: "700" },
   quickShortcutsRow: {
     flexDirection: "row",
     gap: 8,
