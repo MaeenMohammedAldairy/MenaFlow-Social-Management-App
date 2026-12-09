@@ -82,6 +82,7 @@ export function WhatsAppConnectionSheet({
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="إغلاق"
+              hitSlop={8}
               onPress={onClose}
               style={({ pressed }) => [
                 styles.closeButton,
@@ -290,8 +291,8 @@ const styles = StyleSheet.create({
     width: "100%",
     maxWidth: 520,
     alignSelf: "center",
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
+    borderTopStartRadius: 24,
+    borderTopEndRadius: 24,
     borderTopWidth: 1,
     paddingHorizontal: 18,
     paddingTop: 10,

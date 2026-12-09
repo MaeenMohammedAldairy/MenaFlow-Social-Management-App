@@ -253,3 +253,25 @@ export async function processPushReceiptQueue(): Promise<number> {
 
   return claimed.rows.length;
 }
+
+export async function purgeSettledPushReceipts(
+  retentionDays?: number,
+): Promise<number> {
+  const parsedEnv = Number.parseInt(
+    process.env.PUSH_NOTIFICATION_RETENTION_DAYS ?? "",
+    10,
+  );
+  const effectiveDays =
+    typeof retentionDays === "number" && Number.isFinite(retentionDays) && retentionDays > 0
+      ? Math.trunc(retentionDays)
+      : Number.isFinite(parsedEnv) && parsedEnv > 0
+        ? parsedEnv
+        : 14;
+  const cutoff = new Date(Date.now() - effectiveDays * 24 * 60 * 60 * 1000);
+  const result = (await pool.query(
+    `DELETE FROM public.mena_push_receipts
+     WHERE status IN ('ok', 'error', 'expired') AND updated_at < $1`,
+    [cutoff],
+  )) as { rowCount?: number | null };
+  return typeof result.rowCount === "number" ? result.rowCount : 0;
+}

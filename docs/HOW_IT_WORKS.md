@@ -14,7 +14,7 @@ MenaFlow نظام من أربعة أجزاء تتحدث مع خادم واحد،
   تطبيق التاجر (Expo)  │                           │   Meta Graph API (فيسبوك/إنستغرام)
   ───────────────────► │                           │ ◄──────────────────────────────
   لوحة المالك (/owner) │   API Server (Express 5)  │   Evolution API v2.3.7 (واتساب غير الرسمي)
-  ───────────────────► │   + 28 عاملاً خلفياً       │ ◄──────────────────────────────
+  ───────────────────► │   + 29 عاملاً خلفياً       │ ◄──────────────────────────────
                        │                           │   Gemini / OpenAI (استخراج + ردود)
   Webhooks             │                           │ ◄──────────────────────────────
   ───────────────────► │                           │   Expo Push (إشعارات)
@@ -300,13 +300,13 @@ PostgreSQL على Supabase فقط (`lib/db` يرفض أي مضيف غير `*.sup
    → عامل push-notifications (3 ثوانٍ) → Expo Push API (expo-push-client.ts)
    → إلى كل mena_push_notification_tokens لأعضاء المساحة (لا يوجد recipientUserId في أي مرسل)
    → تسجيل التذاكر في mena_push_receipts ثم عامل push-receipts (دقيقة) يفحص الإيصالات ويعطّل الأجهزة غير المسجّلة (`DeviceNotRegistered`) مع احترام `429 Retry-After`
-   → التطبيق يسجّل التوكن (بما في ذلك `PROVISIONAL` على iOS) ويعيد مزامنته كل 24 ساعة ويفتح المسار إن كان في ALLOWED_ALERT_ROUTES (lib/alert-routes.ts)
+   → التطبيق يقبل إذن `PROVISIONAL` على iOS ويعيد تسجيل التوكن عند كل إطلاق (لتحديث `last_seen_at` وإعادة تفعيل الرموز المعطّلة) ويفتح المسار إن كان في ALLOWED_ALERT_ROUTES (lib/alert-routes.ts)
 ```
-بدون `EXPO_PUSH_ACCESS_TOKEN`: `isPushDeliveryConfigured()` = false → لا يعمل عاملا الإشعارات والإيصالات **ولا تُدرَج إشعارات أصلاً** (لا تراكم صامت). الاحتفاظ 14 يوماً، 5 محاولات.
+بدون `EXPO_PUSH_ACCESS_TOKEN`: `isPushDeliveryConfigured()` = false → لا يعمل عاملا الإشعارات والإيصالات **ولا تُدرَج إشعارات أصلاً** (لا تراكم صامت). الاحتفاظ 14 يوماً، 5 محاولات، و90 يوماً لتنبيهات الحصة لأن مفتاحها يدلّ على فترة الفوترة لا على وقت محدّد.
 
 ---
 
-## 13. العمال الخلفية: الثمانية والعشرون
+## 13. العمال الخلفية: التسعة والعشرون
 
 كلها تعمل داخل عملية الـAPI افتراضياً (`app-workers.ts`)، بنمط موحّد: حلقة `setInterval` → `runWorkerPass` → قفل/حجز → معالجة → تسجيل (لقطات تُقرأ في `/readyz`). `backgroundWorkerSnapshots()` يعرض `lastRunFinishedAt` و`consecutiveErrors` و`stale`.
 
@@ -338,7 +338,8 @@ PostgreSQL على Supabase فقط (`lib/db` يرفض أي مضيف غير `*.sup
 | `whatsapp-media-retention` | 6 س | `WHATSAPP_MEDIA_RETENTION_WORKER_ENABLED≠false` | تنظيف وسائط واتساب المنتهية |
 | `push-notifications` | 3 ث | مفعّل **و** يوجد توكن Expo | تسليم الإشعارات |
 | `push-receipts` | دقيقة | مفعّل **و** يوجد توكن Expo | فحص إيصالات Expo Push دفعة واحدة وتعطيل الأجهزة غير الصالحة |
-| `push-notification-retention` | ساعة | مفعّل **و** يوجد توكن Expo | تنظيف الصادر وإيصالات Expo المستقرة/المنتهية |
+| `push-token-retention` | 6 س | `PUSH_NOTIFICATION_WORKER_ENABLED≠false` | تنظيف رموز الأجهزة غير النشطة (`pruneStalePushTokens`) |
+| `push-notification-retention` | ساعة | مفعّل **و** يوجد توكن Expo | تنظيف الصادر (14 يوماً / 90 يوماً للحصة) وإيصالات Expo المستقرة/المنتهية |
 | `rate-limit-retention` | ساعة | `MENA_RATE_LIMIT_STORE=postgres` | حذف عدادات `mena_rate_limit_counters` المنتهية |
 
 **`/api/readyz`** يعيد حالة كل عامل + `staleWorkers`. **`POST /api/internal/worker-tick`** يمرّ مرة واحدة على نفس القائمة بميزانية `MENA_WORKER_TICK_BUDGET_MS` — الحل لبيئات serverless التي تتجمد بين الطلبات (حادثة 27 نوفمبر: 4 صفوف وسائط و13 وظيفة استخراج كانت تنتظر «دقّة» لم تأتِ).

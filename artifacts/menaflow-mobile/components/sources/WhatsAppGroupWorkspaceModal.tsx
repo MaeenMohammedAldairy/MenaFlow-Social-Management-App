@@ -1588,6 +1588,8 @@ export function WhatsAppGroupWorkspaceModal({
                   {item.sourceMessage.media.slice(0, 4).map((media) => (
                     <Pressable
                       key={`${media.messageId}:${media.id}`}
+                      accessibilityRole="button"
+                      accessibilityLabel="معاينة الصورة المرفقة"
                       onPress={() =>
                         openSinglePreview(absoluteLinkReviewMediaUrl(media.url))
                       }
@@ -1661,6 +1663,11 @@ export function WhatsAppGroupWorkspaceModal({
                         }
                         accessibilityState={
                           hasMultiPhotoSelect ? { checked } : undefined
+                        }
+                        accessibilityLabel={
+                          hasMultiPhotoSelect
+                            ? `تحديد الصورة المرفقة بالرسالة${checked ? " (محددة)" : ""}`
+                            : "معاينة الصورة المرفقة"
                         }
                         onPress={() =>
                           hasMultiPhotoSelect
@@ -2046,6 +2053,7 @@ export function WhatsAppGroupWorkspaceModal({
       }}
     >
       <View
+        accessibilityViewIsModal
         style={[
           styles.root,
           {
@@ -2434,7 +2442,11 @@ export function WhatsAppGroupWorkspaceModal({
                 {sendersLoading && senders.length === 0 ? (
                   <ActivityIndicator size="small" color={colors.primary} />
                 ) : sendersError ? (
-                  <Pressable onPress={() => void loadSenders()}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="إعادة محاولة تحميل المرسلين"
+                    onPress={() => void loadSenders()}
+                  >
                     <Text
                       style={[
                         styles.settingsHint,
@@ -2499,6 +2511,8 @@ export function WhatsAppGroupWorkspaceModal({
                             return (
                               <Pressable
                                 key={role}
+                                accessibilityRole="radio"
+                                accessibilityState={{ checked: active }}
                                 disabled={Boolean(savingSenderKey)}
                                 onPress={() =>
                                   void handleSenderPolicyUpdate(sender, {
@@ -2538,6 +2552,8 @@ export function WhatsAppGroupWorkspaceModal({
                             return (
                               <Pressable
                                 key={trust}
+                                accessibilityRole="radio"
+                                accessibilityState={{ checked: active }}
                                 disabled={Boolean(savingSenderKey)}
                                 onPress={() =>
                                   void handleSenderPolicyUpdate(sender, {
@@ -2610,6 +2626,7 @@ export function WhatsAppGroupWorkspaceModal({
               >
                 <Icon name="search" size={15} color={colors.mutedForeground} />
                 <TextInput
+                  accessibilityLabel="البحث في رسائل المجموعة"
                   value={search}
                   onChangeText={onSearchChange}
                   placeholder="ابحث في رسائل المجموعة…"
@@ -2622,6 +2639,7 @@ export function WhatsAppGroupWorkspaceModal({
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel="مسح البحث"
+                    hitSlop={12}
                     onPress={() => onSearchChange("")}
                   >
                     <Icon name="x" size={15} color={colors.mutedForeground} />
@@ -2685,6 +2703,8 @@ export function WhatsAppGroupWorkspaceModal({
                 return (
                   <Pressable
                     key={value}
+                    accessibilityRole="radio"
+                    accessibilityState={{ checked: active }}
                     onPress={() => {
                       onSenderFilterChange(value);
                       setSenderMenuOpen(false);
@@ -3119,7 +3139,11 @@ export function WhatsAppGroupWorkspaceModal({
               {activeNotice.message}
             </Text>
             {activeNotice.actionLabel && activeNotice.onAction ? (
-              <Pressable onPress={activeNotice.onAction}>
+              <Pressable
+                accessibilityRole="button"
+                hitSlop={8}
+                onPress={activeNotice.onAction}
+              >
                 <Text
                   style={[styles.toastAction, { color: colors.primary }]}
                 >
@@ -3130,6 +3154,7 @@ export function WhatsAppGroupWorkspaceModal({
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="إخفاء الإشعار"
+              hitSlop={8}
               onPress={() => {
                 setLocalNotice(null);
                 onDismissNotice?.();
@@ -3196,6 +3221,8 @@ export function WhatsAppGroupWorkspaceModal({
             {inLinkView ? (
               <>
                 <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="تحديد كل الاقتراحات أو إلغاء التحديد"
                   onPress={() => {
                     if (selectedLinkIdList.length === pendingItems.length) {
                       setSelectedLinkIds({});
@@ -3218,6 +3245,12 @@ export function WhatsAppGroupWorkspaceModal({
                 </Pressable>
                 <View style={styles.batchBtnsRow}>
                   <Pressable
+                    accessibilityRole="button"
+                    accessibilityState={{
+                      disabled:
+                        selectedLinkIdList.length === 0 ||
+                        Boolean(effectiveDecisionPending),
+                    }}
                     disabled={
                       selectedLinkIdList.length === 0 ||
                       Boolean(effectiveDecisionPending)
@@ -3245,6 +3278,12 @@ export function WhatsAppGroupWorkspaceModal({
                     </Text>
                   </Pressable>
                   <Pressable
+                    accessibilityRole="button"
+                    accessibilityState={{
+                      disabled:
+                        selectedLinkIdList.length === 0 ||
+                        Boolean(effectiveDecisionPending),
+                    }}
                     disabled={
                       selectedLinkIdList.length === 0 ||
                       Boolean(effectiveDecisionPending)
@@ -3276,6 +3315,8 @@ export function WhatsAppGroupWorkspaceModal({
             ) : (
               <>
                 <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="تحديد كل الرسائل القابلة للتحويل أو إلغاء التحديد"
                   onPress={() => {
                     if (
                       selectedMessageIdList.length ===
@@ -3301,6 +3342,11 @@ export function WhatsAppGroupWorkspaceModal({
                   </Text>
                 </Pressable>
                 <Pressable
+                  accessibilityRole="button"
+                  accessibilityState={{
+                    disabled:
+                      selectedMessageIdList.length === 0 || batchConverting,
+                  }}
                   disabled={
                     selectedMessageIdList.length === 0 || batchConverting
                   }
@@ -3399,6 +3445,9 @@ export function WhatsAppGroupWorkspaceModal({
                 ]}
               >
                 <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="الصورة السابقة"
+                  accessibilityState={{ disabled: lightbox.index <= 0 }}
                   disabled={lightbox.index <= 0}
                   onPress={() =>
                     setLightbox((curr) =>
@@ -3417,6 +3466,11 @@ export function WhatsAppGroupWorkspaceModal({
                   </Text>
                 </Pressable>
                 <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="الصورة التالية"
+                  accessibilityState={{
+                    disabled: lightbox.index >= lightbox.items.length - 1,
+                  }}
                   disabled={lightbox.index >= lightbox.items.length - 1}
                   onPress={() =>
                     setLightbox((curr) =>

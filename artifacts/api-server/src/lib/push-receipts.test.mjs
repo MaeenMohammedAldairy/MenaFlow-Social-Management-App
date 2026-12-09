@@ -221,3 +221,19 @@ test("processPushReceiptQueue honours 429 Retry-After via ExpoReceiptLookupError
     else process.env.EXPO_PUSH_ACCESS_TOKEN = prev;
   }
 });
+
+test("purgeSettledPushReceipts deletes aged settled and expired receipts", async () => {
+  const queries = [];
+  const { mod } = await loadPushReceipts({
+    queryImpl: async (sql, params) => {
+      queries.push({ sql, params });
+      return { rowCount: 4 };
+    },
+  });
+  const deleted = await mod.purgeSettledPushReceipts(14);
+  assert.equal(deleted, 4);
+  assert.equal(queries.length, 1);
+  assert.match(queries[0].sql, /DELETE FROM public\.mena_push_receipts/);
+  assert.match(queries[0].sql, /status IN \('ok', 'error', 'expired'\)/);
+  assert.ok(queries[0].params[0] instanceof Date);
+});

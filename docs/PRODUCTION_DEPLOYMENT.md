@@ -24,7 +24,7 @@ queues on a frozen runtime* below. The standalone command `pnpm --filter @worksp
 remains available for isolated use; do not run it alongside the API process,
 because both processes would consume the same queues. `MENA_WORKER_NAME` only
 selects a worker when using that standalone command; the API starts all enabled
-workers. Its supported values are `"all"` (default) or any of the 28 worker
+workers. Its supported values are `"all"` (default) or any of the 29 worker
 names registered in `artifacts/api-server/src/lib/app-workers.ts`:
 `whatsapp-webhook-inbox`, `whatsapp-webhook-inbox-retention`, `scheduled-posts`,
 `post-metrics`, `approved-posts`, `post-publish-recovery`, `product-publication`,
@@ -35,8 +35,9 @@ names registered in `artifacts/api-server/src/lib/app-workers.ts`:
 `meta-webhook-subscriptions`, `product-extraction`,
 `product-extraction-media-relink`, `product-extraction-queue`, `media-download`,
 `media-thumbnails`, `order-buyer-notifications`, `whatsapp-media-retention`,
-`push-notifications`, `push-receipts`, `push-notification-retention`, or
-`rate-limit-retention` to run a single worker loop. Keep `meta-webhook-subscriptions` on a single active driver
+`push-notifications`, `push-receipts`, `push-token-retention`,
+`push-notification-retention`, or `rate-limit-retention` to run a single worker
+loop. Keep `meta-webhook-subscriptions` on a single active driver
 via the shared PostgreSQL queue-driver advisory lock (one worker replica or
 API loops owning the lock) until its reconciliation work uses cross-process claims.
 `GET /api/readyz` returns a `workers` array describing every started loop

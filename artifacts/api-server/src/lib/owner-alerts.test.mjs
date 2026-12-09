@@ -20,6 +20,7 @@ const healthy = {
       lastError: null,
     },
   ],
+  pushAlertsWithoutRecipients: 0,
   env: { EXPO_PUSH_ACCESS_TOKEN: "token" },
 };
 
@@ -74,6 +75,15 @@ test("push notifications without a token warn, because failures then happen in s
   );
 });
 
+test("alerts that reached no device warn once they add up", () => {
+  // One empty alert is a merchant without a phone; a stream of them means the
+  // whole channel is delivering nothing while every other probe reads healthy.
+  assert.deepEqual(codes({ ...healthy, pushAlertsWithoutRecipients: 0 }), []);
+  assert.deepEqual(codes({ ...healthy, pushAlertsWithoutRecipients: 7 }), [
+    "push-no-recipients",
+  ]);
+});
+
 test("a leftover removed feature flag warns instead of pretending it still works", () => {
   assert.deepEqual(
     codes({ ...healthy, env: { ...healthy.env, WHATSAPP_MARKETING_WORKER_ENABLED: "false" } }),
@@ -86,6 +96,7 @@ test("every alert says what it is and what to do about it", () => {
     databaseOk: false,
     schemaPresent: false,
     workers: [{ ...healthy.workers[0], stale: true }, { ...healthy.workers[0], name: "b", consecutiveErrors: 5 }],
+    pushAlertsWithoutRecipients: 0,
     env: { WHATSAPP_MARKETING_WORKER_ENABLED: "true" },
   });
   // database + 2 workers (one stale, one failing) + push token + removed flag

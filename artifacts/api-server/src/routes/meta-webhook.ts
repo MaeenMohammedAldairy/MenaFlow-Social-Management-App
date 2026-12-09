@@ -297,13 +297,16 @@ router.post("/social/meta/webhook", async (req, res) => {
       // never been deployed, is stopped, or the reply queue failed.
       const notifications = metaInboundNotifications(inserted, scheduling.queuedItemIds);
       const notified = await Promise.allSettled(
-        notifications.map(({ item }) =>
+        notifications.map(({ item, awaitingReply }) =>
           notifyCustomerMessage({
             workspaceId: item.workspaceId,
             conversationId: item.conversationId,
             platform: item.platform,
             customerName: item.actorName,
             preview: item.text,
+            // Decides the title: a queued automatic reply means nobody has to
+            // answer, so the alert must not claim the customer is waiting.
+            awaitingReply,
           }),
         ),
       );

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   MAX_BODY_LENGTH,
+  MAX_PREVIEW_LENGTH,
   MAX_TITLE_LENGTH,
   buildNotificationContent,
   hourBucket,
@@ -232,7 +233,7 @@ test("Expo requires every data value to be a string", () => {
   assert.equal(content.data.orderId, "order-1");
 });
 
-test("an oversized preview is dropped rather than failing the whole message", () => {
+test("an oversized preview is bounded rather than failing the whole message", () => {
   const huge = "ا".repeat(4000);
   const content = buildNotificationContent({
     eventType: "customer_message",
@@ -245,8 +246,8 @@ test("an oversized preview is dropped rather than failing the whole message", ()
 
   // The body is truncated independently, so it stays readable...
   assert.ok([...content.body].length <= MAX_BODY_LENGTH);
-  // ...and the payload no longer carries the huge field.
-  assert.equal(content.data.preview, undefined);
+  // ...and the payload carries a bounded excerpt instead of the whole message.
+  assert.ok([...content.data.preview].length <= MAX_PREVIEW_LENGTH + 1);
   assert.equal(content.data.route, "/inbox/person-3?platform=facebook");
   assert.ok(JSON.stringify(content.data).length < 1024);
 });
@@ -275,6 +276,7 @@ test("hourBucket is UTC, zero-padded and one hour wide", () => {
 test("the notification limits are the ones the code enforces", () => {
   assert.equal(MAX_TITLE_LENGTH, 60);
   assert.equal(MAX_BODY_LENGTH, 140);
+  assert.equal(MAX_PREVIEW_LENGTH, 200);
   const content = buildNotificationContent({
     eventType: "publish_failure",
     productName: "اسم منتج طويل جدًا ".repeat(20),

@@ -208,21 +208,24 @@ function SideNavigationBodyContent({
                     : pressed
                       ? colors.secondary
                       : "transparent",
-                  borderColor: active ? colors.primary : "transparent",
+                  borderColor: active ? colors.accentForeground : "transparent",
                 },
               ]}
             >
+              {/* Active rows sit on `accent`, where `primary` is 4.26:1 — under
+                  AA for a 14px label. `accentForeground` is 6.13:1 light and
+                  7.47:1 dark, and is the token every other selected chip uses. */}
               <Icon
                 name={itemIcons[item.key]}
                 size={18}
-                color={active ? colors.primary : colors.mutedForeground}
+                color={active ? colors.accentForeground : colors.mutedForeground}
               />
               <Text
                 numberOfLines={1}
                 style={[
                   styles.navLabel,
                   {
-                    color: active ? colors.primary : colors.foreground,
+                    color: active ? colors.accentForeground : colors.foreground,
                     fontWeight: active ? "800" : "600",
                   },
                 ]}

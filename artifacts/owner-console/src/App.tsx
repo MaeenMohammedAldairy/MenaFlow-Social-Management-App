@@ -113,7 +113,7 @@ export function App() {
             placeholder="مفتاح اللوحة"
             autoComplete="off"
             dir="ltr"
-            className="mt-4 w-full rounded-xl border border-white/10 bg-black/30 px-3 py-2.5 text-sm text-slate-100 outline-none placeholder:text-slate-600 focus:border-emerald-500/60"
+            className="mt-4 w-full rounded-xl border border-white/10 bg-black/30 px-3 py-2.5 text-sm text-slate-100 outline-none placeholder:text-slate-400 focus:border-emerald-500/60"
           />
           {authError ? (
             <p className="mt-3 text-xs leading-5 text-rose-300">{authError}</p>
@@ -145,7 +145,7 @@ export function App() {
       <header className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-xl font-semibold text-slate-50">لوحة مالك MenaFlow</h1>
-          <p className="mt-1 text-xs text-slate-500">
+          <p className="mt-1 text-xs text-slate-400">
             قراءة فقط • تُخدَّم من نفس خادم الـAPI • آخر تحقق:{" "}
             {new Date(session.serverTime).toLocaleTimeString("ar-EG-u-nu-latn")}
           </p>
@@ -168,11 +168,15 @@ export function App() {
         </div>
       </header>
 
-      <nav className="flex flex-wrap gap-1 rounded-2xl border border-white/10 bg-white/[0.03] p-1">
+      <nav
+        aria-label="أقسام اللوحة"
+        className="flex flex-wrap gap-1 rounded-2xl border border-white/10 bg-white/[0.03] p-1"
+      >
         {tabs.map((entry) => (
           <button
             key={entry.key}
             type="button"
+            aria-current={tab === entry.key ? "page" : undefined}
             onClick={() => setTab(entry.key)}
             className={`rounded-xl px-4 py-2 text-sm transition ${
               tab === entry.key
@@ -194,7 +198,7 @@ export function App() {
         {tab === "workspaces" ? <Workspaces token={token} /> : null}
       </main>
 
-      <footer className="border-t border-white/5 pt-4 text-center text-[11px] text-slate-600">
+      <footer className="border-t border-white/5 pt-4 text-center text-[11px] text-slate-400">
         لا تُعرض في هذه اللوحة نصوص العملاء ولا أرقام هواتفهم ولا بيانات اعتماد.
       </footer>
     </div>

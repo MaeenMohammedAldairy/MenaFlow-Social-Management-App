@@ -132,10 +132,33 @@ router.get("/alerts", async (_req, res) => {
     // databaseOk stays false and the rules report it once.
   }
 
+  // A settled alert with no recipients is the one push failure every other
+  // probe calls healthy: the worker ran, Expo was never called, and the outbox
+  // says `sent`. Counted here so the banner can say it.
+  let pushAlertsWithoutRecipients = 0;
+  if (databaseOk && schemaPresent) {
+    try {
+      const empty = await db.execute(sql`
+        SELECT count(*)::int AS empty
+        FROM mena_push_notification_outbox
+        WHERE status IN ('sent', 'failed')
+          AND recipient_count = 0
+          AND created_at > now() - interval '24 hours'
+      `);
+      pushAlertsWithoutRecipients = intValue(
+        (empty.rows as { empty?: number }[])[0]?.empty,
+      );
+    } catch {
+      // A database without the outbox table reports nothing here; the schema
+      // rule already names the missing migrations.
+    }
+  }
+
   const alerts = computeOwnerAlerts({
     databaseOk,
     schemaPresent,
     workers: backgroundWorkerSnapshots(),
+    pushAlertsWithoutRecipients,
     env: process.env,
   });
 

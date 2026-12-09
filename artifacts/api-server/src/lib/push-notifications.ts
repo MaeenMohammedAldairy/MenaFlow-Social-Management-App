@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, desc, eq, inArray, lt, lte, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, lt, lte, ne, or, sql } from "drizzle-orm";
 import {
   db,
   pool,
@@ -841,7 +841,16 @@ export async function processPushNotificationQueue(): Promise<number> {
  * keys are time-bucketed, so keeping rows forever would eventually make a
  * reused bucket collide with an old one. Purging is what keeps the constraint
  * meaning "recently sent" rather than "ever sent".
+ *
+ * `quota_exhausted` is the exception: its key is `meter:periodKey`, not a time
+ * bucket, and the comment on the key promises exactly one alert per billing
+ * period. Purging it on the ordinary window let a merchant who stayed blocked
+ * receive a second alert two weeks into the same period, so those rows are kept
+ * past any monthly period instead. The key carries the period, so an old row can
+ * never suppress a new period's alert.
  */
+export const QUOTA_DEDUPE_RETENTION_DAYS = 90;
+
 export async function purgeSettledPushNotifications(
   retentionDays = envPositiveInt("PUSH_NOTIFICATION_RETENTION_DAYS", 14),
 ): Promise<number> {
@@ -853,19 +862,27 @@ export async function purgeSettledPushNotifications(
       and(
         inArray(pushNotificationOutbox.status, ["sent", "failed", "unknown"]),
         lt(pushNotificationOutbox.createdAt, cutoff),
+        ne(pushNotificationOutbox.eventType, "quota_exhausted"),
       ),
     )
     .returning({ id: pushNotificationOutbox.id });
 
-  // Outbox deletion cascades to mena_push_receipts; also prune any settled or
-  // expired receipts whose parent outbox row was not yet deleted.
-  await pool.query(
-    `DELETE FROM public.mena_push_receipts
-     WHERE status IN ('ok', 'error', 'expired') AND updated_at < $1`,
-    [cutoff],
+  const quotaCutoff = new Date(
+    Date.now() - QUOTA_DEDUPE_RETENTION_DAYS * 24 * 60 * 60 * 1000,
   );
 
-  return deleted.length;
+  const deletedQuota = await db
+    .delete(pushNotificationOutbox)
+    .where(
+      and(
+        eq(pushNotificationOutbox.eventType, "quota_exhausted"),
+        inArray(pushNotificationOutbox.status, ["sent", "failed", "unknown"]),
+        lt(pushNotificationOutbox.createdAt, quotaCutoff),
+      ),
+    )
+    .returning({ id: pushNotificationOutbox.id });
+
+  return deleted.length + deletedQuota.length;
 }
 
 export type { NotificationDraft, NotificationEventType };

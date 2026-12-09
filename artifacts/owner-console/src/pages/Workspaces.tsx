@@ -41,7 +41,7 @@ export function Workspaces({ token }: { token: string }) {
             value={search}
             onChange={(event) => setSearch(event.target.value)}
             placeholder="ابحث بالاسم"
-            className="w-40 rounded-lg border border-white/10 bg-white/[0.04] px-3 py-1.5 text-xs text-slate-200 outline-none placeholder:text-slate-500 focus:border-emerald-500/50"
+            className="w-40 rounded-lg border border-white/10 bg-white/[0.04] px-3 py-1.5 text-xs text-slate-200 outline-none placeholder:text-slate-400 focus:border-emerald-500/50"
           />
         }
       >
@@ -88,7 +88,7 @@ export function Workspaces({ token }: { token: string }) {
                         <span className="text-xs text-slate-300">
                           {formatPlan(row.planId)}
                         </span>
-                        <span className="text-[11px] text-slate-500">
+                        <span className="text-[11px] text-slate-400">
                           {formatSubscriptionStatus(row.subscriptionStatus)}
                         </span>
                       </div>
@@ -106,10 +106,10 @@ export function Workspaces({ token }: { token: string }) {
                             : "رد آلي متوقف"}
                         </Badge>
                       ) : (
-                        <span className="text-xs text-slate-500">غير مربوط</span>
+                        <span className="text-xs text-slate-400">غير مربوط</span>
                       )}
                     </td>
-                    <td className="py-2.5 text-xs text-slate-500">
+                    <td className="py-2.5 text-xs text-slate-400">
                       {formatDateTime(row.createdAt)}
                     </td>
                   </tr>
@@ -117,7 +117,7 @@ export function Workspaces({ token }: { token: string }) {
               </tbody>
             </table>
             {data.hasMore ? (
-              <p className="mt-3 text-xs text-slate-500">
+              <p className="mt-3 text-xs text-slate-400">
                 تظهر أول 25 مساحة فقط. استخدم البحث لتضييق النتيجة.
               </p>
             ) : null}
@@ -213,9 +213,9 @@ function WorkspaceDetail({
             {data.whatsapp ? (
               <p className="text-slate-200">
                 <span className="font-mono text-xs">{data.whatsapp.instanceName}</span>
-                <span className="mx-2 text-slate-500">•</span>
+                <span className="mx-2 text-slate-400">•</span>
                 {data.whatsapp.status}
-                <span className="mx-2 text-slate-500">•</span>
+                <span className="mx-2 text-slate-400">•</span>
                 {data.whatsapp.autoReplyEnabled ? "رد آلي مفعّل" : "رد آلي متوقف"}
                 {data.whatsapp.autoReplyTested ? null : (
                   <span className="text-amber-300"> • لم يُختبر</span>
@@ -242,7 +242,7 @@ function WorkspaceDetail({
                       {expired ? (
                         <Badge tone="bad">التوكن منتهٍ</Badge>
                       ) : (
-                        <span className="ml-2 text-xs text-slate-500">
+                        <span className="ml-2 text-xs text-slate-400">
                           ينتهي {formatDateTime(entry.accessTokenExpiresAt)}
                         </span>
                       )}

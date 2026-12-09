@@ -121,7 +121,7 @@ async function loadMobilePush({
   }
 }
 
-test("registerDeviceForPush accepts iOS PROVISIONAL permission and stores syncedAt timestamp", async () => {
+test("registerDeviceForPush accepts iOS PROVISIONAL permission, stores syncedAt, and refreshes registration on launch", async () => {
   const { mod, storage, calls } = await loadMobilePush({
     existingPermission: { granted: false, ios: { status: 3 } },
   });
@@ -135,40 +135,30 @@ test("registerDeviceForPush accepts iOS PROVISIONAL permission and stores synced
   assert.equal(parsed?.token, "ExponentPushToken[mobile-token-123456]");
   assert.ok(typeof parsed?.syncedAt === "number" && parsed.syncedAt > 0);
 
-  // Immediately calling again within 24h short-circuits cleanly
+  // Subsequent launch re-registers to refresh last_seen_at / recover disabled tokens
   const second = await mod.registerDeviceForPush();
-  assert.equal(second.status, "unchanged");
-  assert.equal(calls.register.length, 1);
+  assert.equal(second.status, "registered");
+  assert.equal(calls.register.length, 2);
 });
 
-test("shouldSyncPushToken re-syncs stale tokens after 24h and upgrades legacy bare string storage", async () => {
+test("unregisterDeviceForPush parses both legacy bare tokens and JSON state", async () => {
   const token = "ExponentPushToken[mobile-token-123456]";
-  const { mod, calls } = await loadMobilePush({
+  const legacy = await loadMobilePush({
     existingPermission: { granted: true },
     initialStorage: new Map([["menaflow.push-token", token]]),
   });
 
-  assert.equal(mod.shouldSyncPushToken(mod.parseStoredPushTokenState(token), token), true);
-  const now = Date.now();
-  assert.equal(
-    mod.shouldSyncPushToken({ token, syncedAt: now - 1_000 }, token, now),
-    false,
-  );
-  assert.equal(
-    mod.shouldSyncPushToken(
-      { token, syncedAt: now - mod.TOKEN_RESYNC_INTERVAL_MS - 1 },
-      token,
-      now,
-    ),
-    true,
-  );
+  await legacy.mod.unregisterDeviceForPush();
+  assert.deepEqual(legacy.calls.unregister, [{ token }]);
+  assert.equal(legacy.storage.has("menaflow.push-token"), false);
 
-  // Legacy bare string triggers a fresh registerPushToken call on startup and upgrades storage
-  const resync = await mod.registerDeviceForPush();
-  assert.equal(resync.status, "registered");
-  assert.equal(calls.register.length, 1);
-
-  // Sign-out parses the JSON token state and unregisters the raw token string
-  await mod.unregisterDeviceForPush();
-  assert.deepEqual(calls.unregister, [{ token }]);
+  const structured = await loadMobilePush({
+    existingPermission: { granted: true },
+    initialStorage: new Map([
+      ["menaflow.push-token", JSON.stringify({ token, syncedAt: 12345 })],
+    ]),
+  });
+  await structured.mod.unregisterDeviceForPush();
+  assert.deepEqual(structured.calls.unregister, [{ token }]);
+  assert.equal(structured.storage.has("menaflow.push-token"), false);
 });

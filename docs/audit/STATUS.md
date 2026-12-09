@@ -4,9 +4,17 @@
 في 2026-11-30 وسجل تاريخي فقط — تُقرأ عند الحاجة للتفاصيل، لكن هذه الصفحة هي
 المرجع المعتمد للحالة.
 
-**آخر تحقق:** 2026-12-08 (`pnpm verify`: `eslint .` + `typecheck` + **2065** اختباراً ناجحاً / **0** فاشل / **19** متخطّى بلا خادم PG؛ بناء كامل `pnpm build` للخادم ولوحة المالك وتصدير Expo ويب؛ فحص انحراف Drizzle — 56 جدولاً و73 ملف هجرة SQL — وOrval بلا فرق؛ وبوابة CI تفرض تشغيل ملفات PG الـ18 كلها بلا تخطّي PG على `postgres:16-alpine`).
+**آخر إصلاح واجهة (2026-12-08):** جولة إصلاح UI/UX شاملة (46 ملفاً مصدرياً) — إغلاق
+بقايا نمط `primary` على `accent` في الشرائح المختارة (13 موضعاً)، نص أبيض على
+`warningSoft` (1.08:1)، ثلاث توكنات دون AA (`mutedForeground` 4.39–4.44،
+`instagram` داكن 4.39)، خصائص RTL فيزيائية (خط الوارد الزمني، تاريخ الرد، شارات
+الصور، زوايا الأسطح)، رفع 28 هدف لمس إلى 44px، `useColors` بمرجع ثابت (67
+مستخدماً)، إزالة الحشو الميت أسفل صفحات الويب العريض، اختبار حارس للتباين.
+التفاصيل: `menaflow-ui-fixes-2026-12-08.md`.
 
-**آخر تنفيذ (فرع `arena/c8c8110f-menaflow-social-management-app`):** تدقيق وإصلاح شامل عبر الخادم والواجهة والسكربتات: عزل Clerk hooks خلف `isLocalAuthDisabled` في `menaflow-mobile` ودعم `PROVISIONAL` وإعادة مزامنة توكن الدفع كل 24 ساعة في `push-notifications.ts`، استعادة حالة `StudioContext` عند تلف التخزين، تطهير ترويسات ومسارات `server/serve.js` وfallback التطوير، بث وسائط المنتجات عبر `stream/promises` `pipeline`، حراسة إعدادات الإنتاج والتنبيهات في `owner-alerts`/`owner-access`، السماح لـEvolution بـ`http:` الداخلي في الإنتاج لمضيفات loopback ومضيف Compose `evolution` فقط، تمرير توكن إلغاء اشتراك Meta عبر `Authorization: Bearer` في `workspace-deletion.ts`، تحصين نبضة SSE في `posts-read.ts` بـ`.unref?.()`، تحسين `expo-push-client.ts`/`push-receipts.ts`/`push-notifications.ts` (دفع وإيصالات حتى 100/1000، احترام `429 Retry-After`، تسوية `unnest` دفعة واحدة، وتنظيف الإيصالات القديمة)، تحويل `PostgresRateLimitStore` للإغلاق الآمن (`503 SERVICE_UNAVAILABLE`) عند تعذر PostgreSQL، استثناء `/api/owner` من `apiRateLimit`، إضافة ترويسات `RateLimit` على `/api/ai/content`، وإضافة العامل رقم 28 `rate-limit-retention` إلى `app-workers.ts`؛ إضافة مقاييس الدفع والإيصالات إلى `GET /api/owner/overview` وبطاقتها في `owner-console`؛ توحيد `periodKey` في `/api/owner`، تمرير `PGPASSWORD` عبر البيئة وتثبيت `--schema=public` في `scripts/db-backup.mjs`، مواءمة `Dockerfile`/`compose.yml`/`ci.yml`/`package.json` (`engines`) والوثائق (73 هجرة، 18 ملف PG، 28 عاملاً في `app-workers.ts`)، وإضافة وتحديث 19 ملف اختبار انحدار.
+**آخر تحقق:** 2026-12-08 (`pnpm verify`: `eslint .` + `typecheck` + **2076** اختباراً ناجحاً / **0** فاشل / **20** متخطّى بلا خادم PG؛ بناء كامل `pnpm build` للخادم ولوحة المالك وتصدير Expo ويب؛ فحص انحراف Drizzle — 56 جدولاً و73 ملف هجرة SQL — وOrval بلا فرق؛ وبوابة CI تفرض تشغيل ملفات PG الـ19 كلها بلا تخطّي PG على `postgres:16-alpine`).
+
+**آخر تنفيذ (فرع `arena/c8c8110f-menaflow-social-management-app`):** تدقيق وإصلاح شامل عبر الخادم والواجهة والسكربتات (مع دمج `main` #185 و#186): عزل Clerk hooks خلف `isLocalAuthDisabled` في `menaflow-mobile` ودعم `PROVISIONAL` وإعادة تسجيل التوكن عند الإطلاق في `push-notifications.ts`، استعادة حالة `StudioContext` عند تلف التخزين، تطهير ترويسات ومسارات `server/serve.js` وfallback التطوير، بث وسائط المنتجات عبر `stream/promises` `pipeline`، حراسة إعدادات الإنتاج والتنبيهات في `owner-alerts`/`owner-access`، السماح لـEvolution بـ`http:` الداخلي في الإنتاج لمضيفات loopback ومضيف Compose `evolution` فقط، تمرير توكن إلغاء اشتراك Meta عبر `Authorization: Bearer` في `workspace-deletion.ts`، تحصين نبضة SSE في `posts-read.ts` بـ`.unref?.()`، تحسين `expo-push-client.ts`/`push-receipts.ts`/`push-notifications.ts` (دفع وإيصالات حتى 100/1000، احترام `429 Retry-After`، تسوية `unnest` دفعة واحدة، والاحتفاظ بتقارير الحصة 90 يوماً وتنظيف الإيصالات القديمة)، تحويل `PostgresRateLimitStore` للإغلاق الآمن (`503 SERVICE_UNAVAILABLE`) عند تعذر PostgreSQL، استثناء `/api/owner` من `apiRateLimit`، إضافة ترويسات `RateLimit` على `/api/ai/content`، وإضافة العامل رقم 29 `rate-limit-retention` إلى جانب `push-token-retention` في `app-workers.ts`؛ إضافة مقاييس الدفع والإيصالات إلى `GET /api/owner/overview` وبطاقتها في `owner-console`؛ توحيد `periodKey` في `/api/owner`، تمرير `PGPASSWORD` عبر البيئة وتثبيت `--schema=public` في `scripts/db-backup.mjs`، مواءمة `Dockerfile`/`compose.yml`/`ci.yml`/`package.json` (`engines`) والوثائق (73 هجرة، **19** ملف PG، **29** عاملاً في `app-workers.ts`)، وإضافة وتحديث اختبارات الانحدار.
 
 ## بوابات التحقق
 
@@ -14,8 +22,8 @@
 |---|---|
 | فحص الأنواع الكامل (`pnpm run typecheck`) | 0 أخطاء (`lib/*` + `api-server` + `menaflow-mobile` + `owner-console`) |
 | `pnpm lint` | نظيف (يشمل السكربتات والجوال ولوحة المالك + `react-hooks/rules-of-hooks` + `exhaustive-deps`) |
-| `pnpm test` (بلا خادم PG) | **2065 ناجح / 0 فاشل / 19 متخطّى** (18 اختبار PG + 1 تثبيتات مراجعة غير مُصدَّرة) |
-| بوابة اختبارات PG في CI (`verify-pg-tap.mjs`) | لم تُشغَّل محلياً لغياب خادم PG؛ تفرض في CI عدم تخطّي أي من **ملفات PG الـ18** على `postgres:16-alpine` |
+| `pnpm test` (بلا خادم PG) | **2076 ناجح / 0 فاشل / 20 متخطّى** (19 اختبار PG + 1 تثبيتات مراجعة غير مُصدَّرة) |
+| بوابة اختبارات PG في CI (`verify-pg-tap.mjs`) | لم تُشغَّل محلياً لغياب خادم PG؛ تفرض في CI عدم تخطّي أي من **ملفات PG الـ19** على `postgres:16-alpine` |
 | هجرات PostgreSQL (`supabase/migrations/`) | **73 ملف هجرة SQL** متتبّع (آخر تحقق فعلي على قاعدة صفرية بالترتيب كان لـ59 هجرة قبل الترحيلات اللاحقة؛ يُطبّقها CI عبر `verify-migrations.mjs`) |
 | انحراف المخطط (`drizzle generate`) | بلا تغيير («No schema changes, nothing to migrate» — 56 جدولاً) |
 | انحراف العقد (`orval codegen`) | مطابق ومتكرر بلا فرق (`indexFiles: false` يحمي ملفات `index.ts` اليدوية) |
@@ -68,6 +76,25 @@
 
 نقاط القوة (AppAlert، RTL، نحو الأعداد، الاستطلاع الموثّق، التراجع التفاؤلي)
 حُفظت كما هي؛ الترحيل إلى البدائيات لم يكسر أياً منها.
+
+## جولة إصلاح الواجهة (2026-12-08) — منفّذة
+
+| المحور | قبل | بعد |
+|---|---|---|
+| إخفاقات التباين (فحص ساكن للشجرة) | 36 فاتح / 12 داكن | **0 حقيقية** (4 إيجابيات كاذبة فوق خلفيات معتمة) |
+| نص `primary` على `accent` | 13 موضعاً (شرائح مختارة، قائمة جانبية نشطة، شارات) | **0** |
+| أهداف لمس < 44px | 39 | **0** |
+| خصائص RTL فيزيائية دلالياً | 4 (خط زمني، تاريخ، شارة صورة، زوايا سطح) | **0** |
+| مفاتيح أنماط ميتة | 13 | **0** |
+| `useColors` مرجع جديد كل رندر | نعم (67 مستخدماً) | **لا** |
+| حشو ميت أسفل صفحات الويب العريض | 112px | 32px عند إظهار الـrail |
+
+وأُضيف في دفعة ثانية: **عزل التركيز** في 12 نافذة كانت بلا
+`accessibilityViewIsModal` (22/22 الآن)، وأدوار وصفات لـ11 ضغطة كانت بلا دور
+(أزرار جماعية، أسهم معرض الصور، صور اقتراح الربط، روابط التذييل).
+
+**بوابات التحقق:** typecheck 0 أخطاء · lint نظيف · **2033 ناجح / 0 فاشل / 19
+متخطّى** (7 اختبارات تباين + اختبار عزل نوافذ) · `expo export` ناجح.
 
 ## قاعدة التحديث
 

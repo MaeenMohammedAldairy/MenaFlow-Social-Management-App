@@ -586,7 +586,7 @@ function ComposeContent({ userId }: { userId: string | null }) {
                 onPress={() => setTone(value)}
                 style={[styles.channelChip, { backgroundColor: active ? colors.accent : colors.background, borderColor: active ? colors.primary : colors.border }]}
               >
-                <Text style={[styles.chipLabel, { color: active ? colors.primary : colors.mutedForeground }]}>{label}</Text>
+                <Text style={[styles.chipLabel, { color: active ? colors.accentForeground : colors.mutedForeground }]}>{label}</Text>
               </Pressable>
             );
           })}
@@ -708,6 +708,7 @@ function ComposeContent({ userId }: { userId: string | null }) {
                       key={action}
                       accessibilityRole="button"
                       accessibilityLabel={`تحسين النص: ${label}`}
+                      hitSlop={6}
                       accessibilityState={{
                         disabled: aiGeneration.isPending,
                         busy,
@@ -743,6 +744,7 @@ function ComposeContent({ userId }: { userId: string | null }) {
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel="التراجع عن آخر تحسين"
+                    hitSlop={6}
                     disabled={aiGeneration.isPending}
                     onPress={() => {
                       setBody(previousBodyBeforeRefine);
@@ -826,8 +828,8 @@ function ComposeContent({ userId }: { userId: string | null }) {
                 onPress={() => toggleChannel(channel.key)}
                 style={[styles.channelChip, { backgroundColor: active ? colors.accent : colors.background, borderColor: active ? colors.primary : colors.border }]}
               >
-                <Icon name={channel.icon} size={15} color={active ? colors.primary : colors.mutedForeground} />
-                <Text style={[styles.chipLabel, { color: active ? colors.primary : colors.mutedForeground }]}>{channel.label}</Text>
+                <Icon name={channel.icon} size={15} color={active ? colors.accentForeground : colors.mutedForeground} />
+                <Text style={[styles.chipLabel, { color: active ? colors.accentForeground : colors.mutedForeground }]}>{channel.label}</Text>
               </Pressable>
             );
           })}
@@ -890,8 +892,8 @@ function ComposeContent({ userId }: { userId: string | null }) {
             }}
             style={[styles.scheduleToggle, { backgroundColor: scheduleOpen ? colors.accent : colors.background, borderColor: scheduleOpen ? colors.primary : colors.border }]}
           >
-            <Icon name="clock" size={16} color={scheduleOpen ? colors.primary : colors.mutedForeground} />
-            <Text style={[styles.chipLabel, { color: scheduleOpen ? colors.primary : colors.foreground }]}>
+            <Icon name="clock" size={16} color={scheduleOpen ? colors.accentForeground : colors.mutedForeground} />
+            <Text style={[styles.chipLabel, { color: scheduleOpen ? colors.accentForeground : colors.foreground }]}>
               جدولة النشر
             </Text>
             <Icon name={scheduleOpen ? 'chevron-up' : 'chevron-down'} size={15} color={colors.mutedForeground} />

@@ -941,7 +941,7 @@ export function ProductDetailScreen({
             style={[
               styles.banner,
               {
-                color: colors.primary,
+                color: colors.accentForeground,
                 backgroundColor: colors.accent,
                 borderColor: colors.controlBorder,
               },

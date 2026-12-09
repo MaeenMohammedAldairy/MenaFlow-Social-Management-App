@@ -606,7 +606,9 @@ export function ProductFactsPanel({
               style={[
                 styles.marginChip,
                 {
-                  color: savedMarginLoss ? colors.destructive : colors.primary,
+                  color: savedMarginLoss
+                    ? colors.destructive
+                    : colors.accentForeground,
                   backgroundColor: savedMarginLoss
                     ? colors.destructiveSoft
                     : colors.accent,

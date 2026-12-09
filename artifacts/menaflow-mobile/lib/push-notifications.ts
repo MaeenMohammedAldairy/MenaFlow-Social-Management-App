@@ -35,7 +35,6 @@ export const TOKEN_RESYNC_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
 export type PushSetupOutcome =
   | { status: "registered"; token: string }
-  | { status: "unchanged"; token: string }
   | { status: "unsupported"; reason: "not-a-device" | "no-project-id" }
   | { status: "denied" }
   | { status: "failed"; reason: string };
@@ -154,14 +153,12 @@ export async function registerDeviceForPush(): Promise<PushSetupOutcome> {
     });
     if (!token) return { status: "failed", reason: "EMPTY_PUSH_TOKEN" };
 
-    const now = Date.now();
-    const stored = parseStoredPushTokenState(
-      await AsyncStorage.getItem(TOKEN_STORAGE_KEY),
-    );
-    if (!shouldSyncPushToken(stored, token, now)) {
-      return { status: "unchanged", token };
-    }
-
+    // Always register on launch, even when the token is unchanged. The server
+    // upsert is idempotent, and skipping it is what stopped a device from ever
+    // coming back: `last_seen_at` stayed at the first registration, so a token
+    // the server had disabled after `DeviceNotRegistered` (or whose row had
+    // been evicted) could never be re-enabled, because the cached value
+    // matched and the request was never sent.
     const platform =
       Platform.OS === "ios" ? "ios" : Platform.OS === "android" ? "android" : "web";
 
@@ -172,7 +169,7 @@ export async function registerDeviceForPush(): Promise<PushSetupOutcome> {
     });
     await AsyncStorage.setItem(
       TOKEN_STORAGE_KEY,
-      JSON.stringify({ token, syncedAt: now }),
+      JSON.stringify({ token, syncedAt: Date.now() }),
     );
 
     return { status: "registered", token };

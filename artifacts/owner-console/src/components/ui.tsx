@@ -69,7 +69,7 @@ export function Stat({
       <p className={`tabular mt-2 text-2xl font-semibold ${tones[tone]}`}>
         {value}
       </p>
-      {hint ? <p className="mt-1 text-xs text-slate-500">{hint}</p> : null}
+      {hint ? <p className="mt-1 text-xs text-slate-400">{hint}</p> : null}
     </div>
   );
 }
@@ -108,7 +108,7 @@ export function BarList({
 }) {
   const max = items.reduce((peak, item) => Math.max(peak, item.value), 0);
   if (items.length === 0) {
-    return <p className="text-sm text-slate-500">{emptyLabel}</p>;
+    return <p className="text-sm text-slate-400">{emptyLabel}</p>;
   }
   return (
     <ul className="space-y-3">
@@ -133,7 +133,7 @@ export function BarList({
 }
 
 export function Empty({ children }: { children: ReactNode }) {
-  return <p className="text-sm text-slate-500">{children}</p>;
+  return <p className="text-sm text-slate-400">{children}</p>;
 }
 
 export function StatusBadgeList({

@@ -22,7 +22,11 @@ export function AuthAlert({
   const theme = useAuthTheme();
   const isError = tone === "error";
   const Icon = isError ? CircleAlert : CircleCheck;
-  const accent = isError ? theme.destructive : theme.primary;
+  // Success uses `accentForeground` for the same reason the app's chips do:
+  // `primary` on a tinted surface only clears AA on the dark palette (5.59:1)
+  // and fails on light (4.38:1 at 12.5px), while `accentForeground` clears both
+  // (6.13:1 / 7.47:1).
+  const accent = isError ? theme.destructive : theme.accentForeground;
 
   return (
     <View
