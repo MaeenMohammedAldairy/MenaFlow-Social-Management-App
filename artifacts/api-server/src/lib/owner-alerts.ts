@@ -74,7 +74,10 @@ export function computeOwnerAlerts(input: OwnerAlertInput): OwnerAlert[] {
     );
   }
 
-  if (input.workers.length === 0) {
+  if (
+    input.workers.length === 0 &&
+    input.env.MENA_API_WORKERS_ENABLED !== "false"
+  ) {
     push(
       "workers-not-running",
       "critical",
@@ -99,6 +102,18 @@ export function computeOwnerAlerts(input: OwnerAlertInput): OwnerAlert[] {
         worker.lastError?.slice(0, 300) ?? "افتح تبويب العمال لرؤية آخر خطأ.",
       );
     }
+  }
+
+  if (
+    input.env.NODE_ENV === "production" &&
+    !input.env.MENA_PUBLIC_MEDIA_BASE_URL?.trim()
+  ) {
+    push(
+      "public-media-base-url-missing",
+      "warning",
+      "الرابط العام للوسائط غير مضبوط: لا يوجد MENA_PUBLIC_MEDIA_BASE_URL.",
+      "بدون هذا العنوان قد تتعذر معاينة الصور الموقّعة أو نشرها إلى Meta في بيئة الإنتاج. عيّن أصل HTTPS العام للخدمة.",
+    );
   }
 
   if (!input.env.EXPO_PUSH_ACCESS_TOKEN?.trim()) {

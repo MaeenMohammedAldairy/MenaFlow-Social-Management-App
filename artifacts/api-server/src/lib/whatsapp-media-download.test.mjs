@@ -1,0 +1,217 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { build } from "esbuild";
+
+async function loadMediaDownloadWorker({ pendingDirectMedia, messageRow, connectionRow, evolutionImpl, filterResult }) {
+  const ops = { stored: [], updates: [] };
+  const table = (name) =>
+    new Proxy({ __table: name }, { get: (t, k) => t[k] ?? `${name}.${String(k)}` });
+  const tables = Object.fromEntries(
+    [
+      "menaWhatsAppConnections",
+      "menaWhatsAppDirectMessageMedia",
+      "menaWhatsAppMessageMedia",
+      "menaWhatsAppMessages",
+    ].map((n) => [n, table(n)]),
+  );
+
+  let directSelectCalls = 0;
+  const db = {
+    select: () => {
+      let tbl = "";
+      const chain = {
+        from: (t) => { tbl = t.__table; return chain; },
+        where: () => chain,
+        orderBy: () => chain,
+        limit: () => chain,
+        then: (resolve) => {
+          if (tbl === "menaWhatsAppDirectMessageMedia") {
+            directSelectCalls += 1;
+            return resolve(directSelectCalls === 1 ? (pendingDirectMedia ?? []) : []);
+          }
+          if (tbl === "menaWhatsAppMessages") return resolve(messageRow ? [messageRow] : []);
+          if (tbl === "menaWhatsAppMessageMedia") return resolve([]);
+          if (tbl === "menaWhatsAppConnections") return resolve(connectionRow ? [connectionRow] : []);
+          return resolve([]);
+        },
+      };
+      return chain;
+    },
+    update: (tbl) => ({
+      set: (values) => {
+        ops.updates.push({ table: tbl.__table, values });
+        return {
+          where: () => ({
+            returning: async () =>
+              tbl.__table === "menaWhatsAppDirectMessageMedia" &&
+              values.downloadAttempts !== undefined
+                ? [{ downloadAttempts: 1 }]
+                : [{ id: "row-1" }],
+            then: (resolve) => resolve(undefined),
+          }),
+        };
+      },
+    }),
+  };
+
+  globalThis.__waMediaTest = { db, tables, ops, evolutionImpl, filterResult };
+  const stubs = {
+    "drizzle-orm": `const op=(...a)=>a; export const and=op,eq=op,isNull=op,isNotNull=op,like=op,asc=op,gt=op,lte=op,ne=op,notExists=op,notLike=op,or=op,sql=op;`,
+    "@workspace/db": `
+      const __wm = globalThis.__waMediaTest;
+      export const db = __wm.db;
+      export const { menaWhatsAppConnections, menaWhatsAppDirectMessageMedia, menaWhatsAppMessageMedia, menaWhatsAppMessages } = __wm.tables;
+    `,
+    "whatsapp-message-scope": `export const extractMediaItemsFromMessage = () => [{
+      mediaIndex: 0,
+      mediaType: "image",
+      mimeType: "image/jpeg",
+      fileName: "photo.jpg",
+      sizeBytes: 10,
+      sha256: null,
+      rawPayload: { key: { id: "prov-1" }, message: { imageMessage: { mimetype: "image/jpeg" } } },
+    }];`,
+    "whatsapp-evolution": `const __wm = globalThis.__waMediaTest; export const evolutionRequest = (...a) => __wm.evolutionImpl(...a);`,
+    "whatsapp-sync-options": `const __wm = globalThis.__waMediaTest; export const filterWhatsAppMediaItems = (items) => __wm.filterResult ?? items;`,
+    "workspace-record-access": `export const assertWorkspaceContext = async () => true;`,
+    "whatsapp-media-expiry-policy.ts": `
+      export const mediaDownloadAttemptLimit = () => 5;
+      export const mediaDownloadFailureReason = ({ errorCode }) => errorCode;
+      export const messageAgeMs = () => 1000;
+    `,
+    "whatsapp-media-storage": `
+      const __wm = globalThis.__waMediaTest;
+      export const createMediaThumbnail = async (b) => b;
+      export const hasMediaObject = async () => false;
+      export const readMediaObject = async () => Buffer.alloc(0);
+      export const resolveWhatsAppMediaStorageRoot = () => "/tmp/wa-media-test";
+      export const storeMediaObject = async (p, b, ct) => { __wm.ops.stored.push({ p, size: b.length, ct }); return "supabase"; };
+      export const thumbnailObjectPath = (p) => p + ".thumb";
+    `,
+    "whatsapp-product-extraction": `export const requeueWhatsAppProductBundle = async () => {};`,
+    "value-utils.ts": `export const asRecord = (v) => (v && typeof v === "object" && !Array.isArray(v) ? v : null);`,
+    "logger.ts": `export const logger = { error: () => {}, warn: () => {}, info: () => {} };`,
+    "whatsapp-thumbnail-policy.ts": `
+      export const THUMBNAIL_LEASE_MS = 60_000;
+      export const THUMBNAIL_MAX_ATTEMPTS = 3;
+      export const thumbnailErrorCode = () => "THUMB_ERR";
+      export const thumbnailNextState = () => ({ status: "failed", nextAttemptAt: null });
+    `,
+  };
+
+  try {
+    const result = await build({
+      entryPoints: [new URL("./whatsapp-media-download.ts", import.meta.url).pathname],
+      bundle: true,
+      platform: "node",
+      format: "esm",
+      write: false,
+      plugins: [
+        {
+          name: "wa-media-fixture",
+          setup(builder) {
+            builder.onResolve({ filter: /.*/ }, (args) => {
+              const tail = args.path.split("/").at(-1);
+              const hit = stubs[args.path] ? args.path : stubs[tail] ? tail : null;
+              return hit ? { path: hit, namespace: "wm-stub" } : undefined;
+            });
+            builder.onLoad({ filter: /.*/, namespace: "wm-stub" }, (args) => ({
+              contents: stubs[args.path],
+              loader: "js",
+            }));
+          },
+        },
+      ],
+    });
+    const mod = await import(
+      `data:text/javascript;base64,${Buffer.from(result.outputFiles[0].text).toString("base64")}#${Math.random()}`
+    );
+    return { mod, ops };
+  } finally {
+    delete globalThis.__waMediaTest;
+  }
+}
+
+test("whatsapp-media-download stores valid direct media and schedules retry on transient Evolution errors", async () => {
+  const directMedia = {
+    id: "dm-media-1",
+    ownerId: "u1",
+    workspaceId: "ws-1",
+    instanceName: "inst-1",
+    providerMessageId: "prov-1",
+    remoteJid: "967770000001@s.whatsapp.net",
+    remoteJidHash: "hash-1",
+    directMessageId: "dm-msg-1",
+    mediaIndex: 0,
+    mediaType: "image",
+    mimeType: "image/jpeg",
+    sourceMetadata: {
+      sourceMessage: { imageMessage: { mimetype: "image/jpeg" } },
+      messageKey: { id: "prov-1", remoteJid: "967770000001@s.whatsapp.net" },
+    },
+    downloadAttempts: 0,
+    downloadStatus: "pending",
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  };
+
+  // 1. Successful direct media download stores payload & marks stored
+  const okWorker = await loadMediaDownloadWorker({
+    pendingDirectMedia: [directMedia],
+    evolutionImpl: async () => ({ base64: Buffer.from("jpeg-bytes").toString("base64"), mimetype: "image/jpeg" }),
+  });
+  const okCount = await okWorker.mod.processWhatsAppDirectMediaDownloadQueue();
+  assert.equal(okCount, 1);
+  assert.equal(okWorker.ops.stored.length, 1);
+  assert.ok(
+    okWorker.ops.updates.some(
+      (u) => u.table === "menaWhatsAppDirectMessageMedia" && u.values.downloadStatus === "stored",
+    ),
+  );
+
+  // 2. Transient timeout leaves status "pending" with a future nextAttemptAt
+  const retryWorker = await loadMediaDownloadWorker({
+    pendingDirectMedia: [directMedia],
+    evolutionImpl: async () => { throw new Error("EVOLUTION_API_TIMEOUT"); },
+  });
+  const retryCount = await retryWorker.mod.processWhatsAppDirectMediaDownloadQueue();
+  assert.equal(retryCount, 0);
+  const retryUpdate = retryWorker.ops.updates.find(
+    (u) =>
+      u.table === "menaWhatsAppDirectMessageMedia" &&
+      u.values.downloadStatus === "pending" &&
+      u.values.nextAttemptAt instanceof Date,
+  );
+  assert.ok(retryUpdate);
+  assert.ok(retryUpdate.values.nextAttemptAt.getTime() > Date.now());
+
+  // 3. Filtered-out group message media marks message "not_required"
+  const filteredWorker = await loadMediaDownloadWorker({
+    messageRow: {
+      id: "msg-1",
+      ownerId: "u1",
+      workspaceId: "ws-1",
+      instanceName: "inst-1",
+      groupId: "grp-1",
+      mediaAvailable: true,
+      mediaDownloadStatus: "pending",
+      sourceMediaPayload: [{ mediaType: "video" }],
+    },
+    connectionRow: { syncMessagesEnabled: true, syncImagesEnabled: true, syncVideosEnabled: false },
+    filterResult: [],
+    evolutionImpl: async () => ({}),
+  });
+  const resolved = await filteredWorker.mod.retryWhatsAppMediaDownload({
+    id: "msg-1",
+    ownerId: "u1",
+    workspaceId: "ws-1",
+    instanceName: "inst-1",
+    groupId: "grp-1",
+  });
+  assert.equal(resolved, true);
+  assert.ok(
+    filteredWorker.ops.updates.some(
+      (u) => u.table === "menaWhatsAppMessages" && u.values.mediaDownloadStatus === "not_required",
+    ),
+  );
+});

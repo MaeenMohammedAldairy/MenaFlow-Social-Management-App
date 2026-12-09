@@ -240,6 +240,78 @@ export function Overview({ token }: { token: string }) {
           </div>
         </Card>
       ) : null}
+
+      {data.push ? (
+        <Card
+          title="إشعارات الدفع وإيصالات Expo (24 ساعة)"
+          hint="حالة الأجهزة المسجّلة وطابور الإرسال والتحقق من التسليم"
+        >
+          <div className="grid gap-5 md:grid-cols-2">
+            <dl className="space-y-3 text-sm">
+              <div className="flex items-center justify-between">
+                <dt className="text-slate-400">أجهزة مفعّلة</dt>
+                <dd className="text-slate-200">
+                  {formatNumber(data.push.activeTokens)}
+                </dd>
+              </div>
+              <div className="flex items-center justify-between">
+                <dt className="text-slate-400">إشعارات بانتظار الإرسال</dt>
+                <dd className="text-slate-200">
+                  {formatNumber(data.push.outboxQueued)}
+                </dd>
+              </div>
+              <div className="flex items-center justify-between">
+                <dt className="text-slate-400">فشل الإرسال (24 ساعة)</dt>
+                <dd>
+                  <Badge
+                    tone={data.push.outboxFailed24h > 0 ? "bad" : "good"}
+                  >
+                    {formatNumber(data.push.outboxFailed24h)}
+                  </Badge>
+                </dd>
+              </div>
+              <div className="flex items-center justify-between">
+                <dt className="text-slate-400">إرسال بحالة غير مؤكدة (24 ساعة)</dt>
+                <dd>
+                  <Badge
+                    tone={data.push.outboxUnknown24h > 0 ? "warn" : "good"}
+                  >
+                    {formatNumber(data.push.outboxUnknown24h)}
+                  </Badge>
+                </dd>
+              </div>
+            </dl>
+            <dl className="space-y-3 text-sm">
+              <div className="flex items-center justify-between">
+                <dt className="text-slate-400">إيصالات Expo قيد الانتظار</dt>
+                <dd className="text-slate-200">
+                  {formatNumber(data.push.receiptsPending)}
+                </dd>
+              </div>
+              <div className="flex items-center justify-between">
+                <dt className="text-slate-400">أخطاء إيصالات Expo (24 ساعة)</dt>
+                <dd>
+                  <Badge
+                    tone={data.push.receiptsError24h > 0 ? "bad" : "good"}
+                  >
+                    {formatNumber(data.push.receiptsError24h)}
+                  </Badge>
+                </dd>
+              </div>
+              <div className="flex items-center justify-between">
+                <dt className="text-slate-400">إيصالات منتهية الصلاحية (24 ساعة)</dt>
+                <dd>
+                  <Badge
+                    tone={data.push.receiptsExpired24h > 0 ? "warn" : "good"}
+                  >
+                    {formatNumber(data.push.receiptsExpired24h)}
+                  </Badge>
+                </dd>
+              </div>
+            </dl>
+          </div>
+        </Card>
+      ) : null}
     </div>
   );
 }

@@ -152,3 +152,46 @@ test("a signed media URL verifies only for its own id, variant and unexpired win
     if (original.nodeEnv !== undefined) process.env.NODE_ENV = original.nodeEnv;
   }
 });
+
+test("signed media verification accepts signatures from ENCRYPTION_KEY_PREVIOUS during key rotation", () => {
+  const original = {
+    key: process.env.ENCRYPTION_KEY,
+    previous: process.env.ENCRYPTION_KEY_PREVIOUS,
+    base: process.env.MENA_PUBLIC_MEDIA_BASE_URL,
+    nodeEnv: process.env.NODE_ENV,
+  };
+  try {
+    process.env.MENA_PUBLIC_MEDIA_BASE_URL = "https://media.example.com";
+    delete process.env.NODE_ENV;
+    process.env.ENCRYPTION_KEY = "old-encryption-key-during-rotation";
+    delete process.env.ENCRYPTION_KEY_PREVIOUS;
+
+    const url = new URL(signedWhatsAppMediaUrl("media-rotate", false, "thumbnail"));
+    const expires = url.searchParams.get("expires");
+    const signature = url.searchParams.get("signature");
+    assert.ok(expires && signature);
+
+    // Rotate to a new key while keeping the previous key configured.
+    process.env.ENCRYPTION_KEY = "new-encryption-key-after-rotation";
+    process.env.ENCRYPTION_KEY_PREVIOUS = "old-encryption-key-during-rotation";
+    assert.equal(
+      verifySignedMediaRequest("media-rotate", expires, signature, "thumbnail"),
+      true,
+    );
+
+    // Removing the previous key invalidates signatures created under it.
+    delete process.env.ENCRYPTION_KEY_PREVIOUS;
+    assert.equal(
+      verifySignedMediaRequest("media-rotate", expires, signature, "thumbnail"),
+      false,
+    );
+  } finally {
+    if (original.key === undefined) delete process.env.ENCRYPTION_KEY;
+    else process.env.ENCRYPTION_KEY = original.key;
+    if (original.previous === undefined) delete process.env.ENCRYPTION_KEY_PREVIOUS;
+    else process.env.ENCRYPTION_KEY_PREVIOUS = original.previous;
+    if (original.base === undefined) delete process.env.MENA_PUBLIC_MEDIA_BASE_URL;
+    else process.env.MENA_PUBLIC_MEDIA_BASE_URL = original.base;
+    if (original.nodeEnv !== undefined) process.env.NODE_ENV = original.nodeEnv;
+  }
+});

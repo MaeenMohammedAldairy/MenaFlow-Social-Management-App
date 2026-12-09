@@ -2,7 +2,11 @@ import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import express, { type Express } from "express";
 import { pool } from "@workspace/db";
-import { PostgresRateLimitStore } from "./lib/postgres-rate-limit-store";
+import {
+  isTransientDatabaseUnavailableError,
+  PostgresRateLimitStore,
+  resolveRateLimitStoreMode,
+} from "./lib/postgres-rate-limit-store";
 import cors from "cors";
 import helmet from "helmet";
 import rateLimit, { ipKeyGenerator } from "express-rate-limit";
@@ -49,11 +53,7 @@ const rateLimitKey = (req: express.Request): string => {
 };
 // Production uses a shared store by default. Development and tests can use the
 // in-memory store; an explicit setting also permits testing PostgreSQL locally.
-const rateStoreMode =
-  process.env.MENA_RATE_LIMIT_STORE ??
-  (process.env.NODE_ENV === "production" ? "postgres" : "memory");
-if (!["postgres", "memory"].includes(rateStoreMode))
-  throw new Error("MENA_RATE_LIMIT_STORE must be postgres or memory");
+const rateStoreMode = resolveRateLimitStoreMode();
 const rateStore = (name: string) =>
   rateStoreMode === "postgres"
     ? new PostgresRateLimitStore(pool, name)
@@ -109,6 +109,8 @@ const apiRateLimit = rateLimit({
   legacyHeaders: false,
   keyGenerator: rateLimitKey,
   skip: (req) =>
+    req.path === "/owner" ||
+    req.path.startsWith("/owner/") ||
     [
       "/healthz",
       "/readyz",
@@ -126,13 +128,14 @@ const aiContentRateLimit = rateLimit({
   store: rateStore("ai-content"),
   windowMs: 60_000,
   limit: 8,
-  standardHeaders: false,
+  standardHeaders: true,
   legacyHeaders: false,
   keyGenerator: rateLimitKey,
   handler: (_req, res) => {
-    res
-      .status(429)
-      .json({ error: "وصلت إلى حد التوليد المؤقت. حاول بعد دقيقة." });
+    res.status(429).json({
+      error: "وصلت إلى حد التوليد المؤقت. حاول بعد دقيقة.",
+      code: "AI_RATE_LIMITED",
+    });
   },
 });
 const configuredCorsOrigins = new Set(
@@ -350,6 +353,19 @@ app.use(
       res.status(503).json({
         error: "يجري تحديث قاعدة البيانات حاليًا. حاول مرة أخرى بعد قليل.",
         code: "SCHEMA_BEHIND_MIGRATIONS",
+        ...(requestId !== undefined ? { requestId: String(requestId) } : {}),
+      });
+      return;
+    }
+
+    if (isTransientDatabaseUnavailableError(error)) {
+      logger.warn(
+        { err: error, requestId, method: req.method, path: req.path },
+        "Database unavailable during API request",
+      );
+      res.status(503).json({
+        error: "الخدمة غير متاحة مؤقتًا. حاول مرة أخرى بعد قليل.",
+        code: "SERVICE_UNAVAILABLE",
         ...(requestId !== undefined ? { requestId: String(requestId) } : {}),
       });
       return;

@@ -80,6 +80,8 @@ function startQueuesOnceLocked(): void {
   });
 }
 
+const SHUTDOWN_TIMEOUT_MS = 15_000;
+
 function shutdown(signal: NodeJS.Signals): Promise<void> {
   if (shutdownPromise) return shutdownPromise;
 
@@ -94,8 +96,25 @@ function shutdown(signal: NodeJS.Signals): Promise<void> {
         if (error) reject(error);
         else resolve();
       });
+      server.closeIdleConnections?.();
     });
-    await Promise.all([workersStopped, serverClosed]);
+    let timeoutId: NodeJS.Timeout | undefined;
+    const shutdownTimedOut = new Promise<void>((resolve) => {
+      timeoutId = setTimeout(() => {
+        logger.warn(
+          { signal, timeoutMs: SHUTDOWN_TIMEOUT_MS },
+          "Graceful shutdown timed out; forcing open HTTP connections closed",
+        );
+        server.closeAllConnections?.();
+        resolve();
+      }, SHUTDOWN_TIMEOUT_MS);
+      timeoutId.unref();
+    });
+    await Promise.race([
+      Promise.all([workersStopped, serverClosed]),
+      shutdownTimedOut,
+    ]);
+    if (timeoutId) clearTimeout(timeoutId);
     await pool.end();
     logger.info({ signal }, "API server graceful shutdown completed");
   })();

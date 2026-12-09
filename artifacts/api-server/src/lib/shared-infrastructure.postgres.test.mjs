@@ -4,7 +4,10 @@ import { readFile } from "node:fs/promises";
 import { mock, test } from "node:test";
 import pg from "pg";
 import { pgConnectionOptions, pgTestOptions } from "./test-support/pg-test-harness.mjs";
-import { PostgresRateLimitStore } from "./postgres-rate-limit-store.ts";
+import {
+  PostgresRateLimitStore,
+  purgeExpiredRateLimitCounters,
+} from "./postgres-rate-limit-store.ts";
 
 test("shared counters and Expo receipts persist across database sessions", pgTestOptions({ timeout: 20000 }), async (t) => {
   const database = `infra_${randomUUID().replaceAll("-", "")}`;
@@ -22,7 +25,11 @@ test("shared counters and Expo receipts persist across database sessions", pgTes
   const previous = process.env.EXPO_PUSH_ACCESS_TOKEN;
   const mocks = [];
   let lookupFails = false;
-  let receiptData = { a: { status: "error", details: { error: "DeviceNotRegistered" } }, b: { status: "error", details: { error: "DeviceNotRegistered" } } };
+  let receiptData = {
+    a: { status: "error", details: { error: "DeviceNotRegistered" } },
+    b: { status: "error", details: { error: "DeviceNotRegistered" } },
+    m: { status: "error", message: "Message exceeded provider limit" },
+  };
   try {
     await poolA.query(`DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='anon') THEN CREATE ROLE anon NOLOGIN; END IF; IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='authenticated') THEN CREATE ROLE authenticated NOLOGIN; END IF; END $$;
       CREATE TABLE public.mena_push_notification_outbox (id text PRIMARY KEY);
@@ -40,20 +47,25 @@ test("shared counters and Expo receipts persist across database sessions", pgTes
       const results = await Promise.all(Array.from({ length: 20 }, (_, i) => (i % 2 ? a : b).increment("sensitive-ip")));
       assert.deepEqual(results.map((x) => x.totalHits).sort((x, y) => x-y), Array.from({ length: 20 }, (_, i) => i+1));
       assert.equal((await c.increment("sensitive-ip")).totalHits, 1);
+      assert.equal((await a.get("sensitive-ip"))?.totalHits, 20);
       assert.equal((await poolA.query("SELECT count(*)::int AS n FROM mena_rate_limit_counters WHERE key_hash LIKE '%sensitive-ip%'")).rows[0].n, 0);
       await b.resetKey("sensitive-ip");
+      assert.equal(await a.get("sensitive-ip"), undefined);
       assert.equal((await a.increment("sensitive-ip")).totalHits, 1);
+      await poolA.query("INSERT INTO public.mena_rate_limit_counters (key_hash, hits, reset_at) VALUES ('stale-hash', 5, now() - interval '2 hours')");
+      assert.equal(await purgeExpiredRateLimitCounters(poolA), 1);
     });
     await t.test("receipt lookup disables stale tokens but not newly re-registered ones", async () => {
       await poolA.query(`INSERT INTO public.mena_push_receipts (ticket_id, notification_id, token, next_run_at)
-        VALUES ('a','job','old-token',now()-interval '1 minute'), ('b','job','new-token',now()-interval '1 minute'), ('c','job','old-token',now()-interval '1 minute')`);
+        VALUES ('a','job','old-token',now()-interval '1 minute'), ('b','job','new-token',now()-interval '1 minute'), ('c','job','old-token',now()-interval '1 minute'), ('m','job','new-token',now()-interval '1 minute')`);
       mocks.push(mock.module("@workspace/db", { namedExports: { pool: poolA } }));
-      mocks.push(mock.module("./expo-push-client.ts", { namedExports: { fetchPushReceipts: async () => { if (lookupFails) throw new Error("network"); return receiptData; } } }));
+      mocks.push(mock.module("./expo-push-client.ts", { namedExports: { MAX_RECEIPTS_PER_REQUEST: 1000, ExpoReceiptLookupError: class extends Error {}, fetchPushReceipts: async () => { if (lookupFails) throw new Error("network"); return receiptData; } } }));
       process.env.EXPO_PUSH_ACCESS_TOKEN = "test";
       const { processPushReceiptQueue } = await import("./push-receipts.ts");
-      assert.equal(await processPushReceiptQueue(), 3);
-      const rows = (await poolA.query("SELECT ticket_id, status, lease_expires_at FROM mena_push_receipts ORDER BY ticket_id")).rows;
-      assert.deepEqual(rows.map((r) => r.status), ["error", "error", "pending"]);
+      assert.equal(await processPushReceiptQueue(), 4);
+      const rows = (await poolA.query("SELECT ticket_id, status, last_error, lease_expires_at FROM mena_push_receipts ORDER BY ticket_id")).rows;
+      assert.deepEqual(rows.map((r) => r.status), ["error", "error", "pending", "error"]);
+      assert.equal(rows[3].last_error, "Message exceeded provider limit");
       assert.ok(rows.every((r) => r.lease_expires_at === null));
       const tokens = (await poolA.query("SELECT id, enabled FROM mena_push_notification_tokens ORDER BY id")).rows;
       assert.deepEqual(tokens, [{ id: "new", enabled: true }, { id: "old", enabled: false }]);

@@ -38,6 +38,15 @@ export type OverviewResponse = {
     pending: number;
     failed24h: number;
   };
+  push?: {
+    activeTokens: number;
+    outboxQueued: number;
+    outboxFailed24h: number;
+    outboxUnknown24h: number;
+    receiptsPending: number;
+    receiptsError24h: number;
+    receiptsExpired24h: number;
+  };
 };
 
 export type AutoReplyFailure = {

@@ -12,9 +12,9 @@
 مستخدماً)، إزالة الحشو الميت أسفل صفحات الويب العريض، اختبار حارس للتباين.
 التفاصيل: `menaflow-ui-fixes-2026-12-08.md`.
 
-**آخر تحقق:** 2026-12-04 (فحص ساكن + lint موسّع + 1751 اختباراً بلا PG **وعلى PostgreSQL 17 فعلي UTF-8** + بناء كامل + 56 هجرة على قاعدة صفرية + توليد Drizzle/Orval بلا انحراف؛ وبوابة CI تفرض تشغيل ملفات PG الـ11 كلها بلا تخطّي PG على `postgres:16-alpine`).
+**آخر تحقق:** 2026-12-08 (`pnpm verify`: `eslint .` + `typecheck` + **2076** اختباراً ناجحاً / **0** فاشل / **20** متخطّى بلا خادم PG؛ بناء كامل `pnpm build` للخادم ولوحة المالك وتصدير Expo ويب؛ فحص انحراف Drizzle — 56 جدولاً و73 ملف هجرة SQL — وOrval بلا فرق؛ وبوابة CI تفرض تشغيل ملفات PG الـ19 كلها بلا تخطّي PG على `postgres:16-alpine`).
 
-**آخر تنفيذ (فرع `arena/ca0eea5c-menaflow-social-management-app`):** دفعة إغلاق 16 بند مراجعة تشمل نشر المنشورات والمنتجات (P5/P6/P7/P9/P10/P12/P13/P15/P19 في §19 من تدقيق النشر)، توحيد فترة الحصة بين SQL وTypeScript و`/api/owner`، حزمة Docker مع `sharp` الأصلية، تقييد تسريب توكن API ووكيل Clerk (`MENA_CLERK_PROXY_HOSTS`)، حارس مضيف `@workspace/db` بـESM أصيل، طلبات Gemini/OpenAI الصحيحة، توسيع ESLint ليشمل الجوال ولوحة المالك (`react-hooks`) مع إصلاح Hooks شرطية ولافتة تنبيهات المالك، وإضافة `README.md` و`pnpm dev` وإزالة هيكل `@workspace/scripts` الوهمي.
+**آخر تنفيذ (فرع `arena/c8c8110f-menaflow-social-management-app`):** تدقيق وإصلاح شامل عبر الخادم والواجهة والسكربتات (مع دمج `main` #185 و#186): عزل Clerk hooks خلف `isLocalAuthDisabled` في `menaflow-mobile` ودعم `PROVISIONAL` وإعادة تسجيل التوكن عند الإطلاق في `push-notifications.ts`، استعادة حالة `StudioContext` عند تلف التخزين، تطهير ترويسات ومسارات `server/serve.js` وfallback التطوير، بث وسائط المنتجات عبر `stream/promises` `pipeline`، حراسة إعدادات الإنتاج والتنبيهات في `owner-alerts`/`owner-access`، السماح لـEvolution بـ`http:` الداخلي في الإنتاج لمضيفات loopback ومضيف Compose `evolution` فقط، تمرير توكن إلغاء اشتراك Meta عبر `Authorization: Bearer` في `workspace-deletion.ts`، تحصين نبضة SSE في `posts-read.ts` بـ`.unref?.()`، تحسين `expo-push-client.ts`/`push-receipts.ts`/`push-notifications.ts` (دفع وإيصالات حتى 100/1000، احترام `429 Retry-After`، تسوية `unnest` دفعة واحدة، والاحتفاظ بتقارير الحصة 90 يوماً وتنظيف الإيصالات القديمة)، تحويل `PostgresRateLimitStore` للإغلاق الآمن (`503 SERVICE_UNAVAILABLE`) عند تعذر PostgreSQL، استثناء `/api/owner` من `apiRateLimit`، إضافة ترويسات `RateLimit` على `/api/ai/content`، وإضافة العامل رقم 29 `rate-limit-retention` إلى جانب `push-token-retention` في `app-workers.ts`؛ إضافة مقاييس الدفع والإيصالات إلى `GET /api/owner/overview` وبطاقتها في `owner-console`؛ توحيد `periodKey` في `/api/owner`، تمرير `PGPASSWORD` عبر البيئة وتثبيت `--schema=public` في `scripts/db-backup.mjs`، مواءمة `Dockerfile`/`compose.yml`/`ci.yml`/`package.json` (`engines`) والوثائق (73 هجرة، **19** ملف PG، **29** عاملاً في `app-workers.ts`)، وإضافة وتحديث اختبارات الانحدار.
 
 ## بوابات التحقق
 
@@ -22,12 +22,12 @@
 |---|---|
 | فحص الأنواع الكامل (`pnpm run typecheck`) | 0 أخطاء (`lib/*` + `api-server` + `menaflow-mobile` + `owner-console`) |
 | `pnpm lint` | نظيف (يشمل السكربتات والجوال ولوحة المالك + `react-hooks/rules-of-hooks` + `exhaustive-deps`) |
-| `pnpm test` (بلا خادم PG) | **1739 ناجح / 0 فاشل / 12 متخطّى** (11 اختبار PG + 1 تثبيتات مراجعة غير مُصدَّرة) |
-| `pnpm test` بـ`MENAFLOW_REQUIRE_PG=true` (PostgreSQL 17.12 UTF-8 فعلي) | **1750 ناجح / 0 فاشل / 1 متخطّى** (المتخطّى الوحيد `reviewed extraction fixtures` غير المرتبط بـPG؛ `verify-pg-tap.mjs` يتحقق من تشغيل ملفات PG الـ11 ومنع تخطّي PG) |
-| `node scripts/verify-migrations.mjs` | **59 هجرة** طُبّقت حرفياً على قاعدة مؤقتة من `template0` (54 جدولاً في `public`) ثم حُذفت تلقائياً |
-| انحراف المخطط (`drizzle generate`) | بلا تغيير («No schema changes, nothing to migrate») |
+| `pnpm test` (بلا خادم PG) | **2076 ناجح / 0 فاشل / 20 متخطّى** (19 اختبار PG + 1 تثبيتات مراجعة غير مُصدَّرة) |
+| بوابة اختبارات PG في CI (`verify-pg-tap.mjs`) | لم تُشغَّل محلياً لغياب خادم PG؛ تفرض في CI عدم تخطّي أي من **ملفات PG الـ19** على `postgres:16-alpine` |
+| هجرات PostgreSQL (`supabase/migrations/`) | **73 ملف هجرة SQL** متتبّع (آخر تحقق فعلي على قاعدة صفرية بالترتيب كان لـ59 هجرة قبل الترحيلات اللاحقة؛ يُطبّقها CI عبر `verify-migrations.mjs`) |
+| انحراف المخطط (`drizzle generate`) | بلا تغيير («No schema changes, nothing to migrate» — 56 جدولاً) |
 | انحراف العقد (`orval codegen`) | مطابق ومتكرر بلا فرق (`indexFiles: false` يحمي ملفات `index.ts` اليدوية) |
-| البناء الكامل (`pnpm build`) | ناجح: خادم esbuild + لوحة مالك Vite + تصدير Expo ويب غير هدّام إلى `dist/` |
+| البناء الكامل (`pnpm build`) | ناجح: خادم esbuild (`api-server`) + لوحة مالك Vite (`owner-console`) + تصدير Expo ويب غير هدّام إلى `dist/` |
 | أسرار مسرّبة في Git | لا يوجد (حارس `.env2` وتقييد أصول التوكن) |
 
 ## المشكلات العشر (تدقيق أكتوبر 2026)
