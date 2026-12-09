@@ -73,10 +73,18 @@ function formatDate(value: string | null | undefined): string {
 
 function accountErrorMessage(error: unknown, fallback: string): string {
   const message = error instanceof Error ? error.message : "";
+  /*
+   * Four linear tests instead of `token.*(expired|invalid)|session.*invalid`:
+   * the message comes from the Meta client, and a backtracking pattern over it
+   * takes quadratic time on hostile input (CodeQL js/polynomial-redos). The
+   * meaning is unchanged, and "session expired" now maps here too — it is the
+   * same reconnect advice.
+   */
+  const mentionsCredentials = /token|session/i.test(message);
+  const mentionsFailure = /expired|invalid/i.test(message);
   if (
-    /190|token.*(expired|invalid)|session.*invalid|OAuthException/i.test(
-      message,
-    )
+    /190|OAuthException/i.test(message) ||
+    (mentionsCredentials && mentionsFailure)
   ) {
     return "انتهت صلاحية ربط الحساب أو تعذّر التحقق منه. أعد ربط الحساب ثم حاول مجددًا.";
   }
