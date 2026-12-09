@@ -2,8 +2,13 @@ import {
   processWhatsAppWebhookInbox,
   purgeExpiredWhatsAppWebhookDeliveries,
 } from "./whatsapp-webhook-inbox.ts";
+import { pool } from "@workspace/db";
 import { logger } from "./logger";
-import { processPushReceiptQueue } from "./push-receipts.ts";
+import {
+  purgeExpiredRateLimitCounters,
+  resolveRateLimitStoreMode,
+} from "./postgres-rate-limit-store.ts";
+import { processPushReceiptQueue, purgeSettledPushReceipts } from "./push-receipts.ts";
 import {
   startBackgroundWorkerLoop,
   type BackgroundWorkerLoopHandle,
@@ -71,7 +76,8 @@ type WorkerName =
   | "push-receipts"
   | "push-notifications"
   | "push-token-retention"
-  | "push-notification-retention";
+  | "push-notification-retention"
+  | "rate-limit-retention";
 
 type WorkerDefinition = {
   name: WorkerName;
@@ -369,9 +375,21 @@ const workers: WorkerDefinition[] = [
     enabled: () =>
       process.env.PUSH_NOTIFICATION_WORKER_ENABLED !== "false" &&
       isPushDeliveryConfigured(),
-    run: purgeSettledPushNotifications,
+    run: async () => {
+      const outbox = await purgeSettledPushNotifications();
+      const receipts = await purgeSettledPushReceipts();
+      return outbox + receipts;
+    },
     disabledMessage: "",
     errorMessage: "Push notification retention purge failed",
+  },
+  {
+    name: "rate-limit-retention",
+    intervalMs: 60 * 60 * 1000,
+    enabled: () => resolveRateLimitStoreMode() === "postgres",
+    run: () => purgeExpiredRateLimitCounters(pool),
+    disabledMessage: "",
+    errorMessage: "Rate limit counter retention purge failed",
   },
 ];
 

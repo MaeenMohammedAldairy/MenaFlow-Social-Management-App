@@ -113,3 +113,35 @@ test("media worker alerts use its current registered name", () => {
   assert.deepEqual(codes({ ...healthy, workers: [{ ...media, stale: true }] }), ["worker-stale:media-download"]);
   assert.deepEqual(codes({ ...healthy, workers: [{ ...media, consecutiveErrors: 3 }] }), ["worker-failing:media-download"]);
 });
+
+test("disabling in-process workers suppresses false workers-not-running critical alerts", () => {
+  assert.deepEqual(
+    codes({
+      ...healthy,
+      workers: [],
+      env: { ...healthy.env, MENA_API_WORKERS_ENABLED: "false" },
+    }),
+    [],
+  );
+});
+
+test("missing MENA_PUBLIC_MEDIA_BASE_URL emits a warning only in production", () => {
+  assert.deepEqual(
+    codes({
+      ...healthy,
+      env: { ...healthy.env, NODE_ENV: "production" },
+    }),
+    ["public-media-base-url-missing"],
+  );
+  assert.deepEqual(
+    codes({
+      ...healthy,
+      env: {
+        ...healthy.env,
+        NODE_ENV: "production",
+        MENA_PUBLIC_MEDIA_BASE_URL: "https://media.example.com",
+      },
+    }),
+    [],
+  );
+});

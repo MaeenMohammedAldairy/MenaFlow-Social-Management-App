@@ -314,7 +314,25 @@ test("requires HTTPS for Evolution in production but allows HTTP in development"
         error.message === "EVOLUTION_API_URL_INVALID",
     );
 
+    // Docker Compose internal service hostname and loopback are permitted over HTTP in production.
+    for (const internalBase of ["http://evolution:8080", "http://127.0.0.1:8082"]) {
+      process.env.WHATSAPP_EVOLUTION_BASE_URL = internalBase;
+      let requestedInternalUrl;
+      globalThis.fetch = async (url) => {
+        requestedInternalUrl = url;
+        return new Response(JSON.stringify({ connected: true }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      };
+      assert.deepEqual(await evolutionRequest("instance/state"), {
+        connected: true,
+      });
+      assert.equal(requestedInternalUrl.toString(), `${internalBase}/instance/state`);
+    }
+
     process.env.NODE_ENV = "development";
+    process.env.WHATSAPP_EVOLUTION_BASE_URL = "http://evolution.example";
     let requestedUrl;
     globalThis.fetch = async (url) => {
       requestedUrl = url;

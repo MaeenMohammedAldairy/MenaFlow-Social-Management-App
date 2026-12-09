@@ -150,6 +150,43 @@ export function assertProductionConfiguration(): void {
       );
     }
   }
+
+  const ownerConsoleTokenRaw = process.env.MENA_OWNER_CONSOLE_TOKEN?.trim();
+  if (ownerConsoleTokenRaw) {
+    const tokens = ownerConsoleTokenRaw
+      .split(",")
+      .map((token) => token.trim())
+      .filter(Boolean);
+    if (
+      tokens.some((token) => token.length < 24 || isPlaceholderSecret(token))
+    ) {
+      throw new Error(
+        "MENA_OWNER_CONSOLE_TOKEN must contain non-placeholder tokens of at least 24 characters in production.",
+      );
+    }
+  }
+
+  const publicMediaBaseUrl = process.env.MENA_PUBLIC_MEDIA_BASE_URL?.trim();
+  if (publicMediaBaseUrl) {
+    let parsedMediaBase: URL;
+    try {
+      parsedMediaBase = new URL(publicMediaBaseUrl);
+    } catch {
+      throw new Error(
+        "MENA_PUBLIC_MEDIA_BASE_URL must be a valid HTTPS URL in production.",
+      );
+    }
+    if (
+      parsedMediaBase.protocol !== "https:" ||
+      !parsedMediaBase.hostname ||
+      parsedMediaBase.username ||
+      parsedMediaBase.password
+    ) {
+      throw new Error(
+        "MENA_PUBLIC_MEDIA_BASE_URL must be a valid HTTPS URL in production.",
+      );
+    }
+  }
 }
 
 /** The one wording of "you are not signed in", for every route that has to say it. */

@@ -278,7 +278,12 @@ router.get("/posts/events", requireWorkspace, (req, res) => {
   });
   res.flushHeaders();
   res.write("retry: 5000\n\n");
-  const heartbeat = setInterval(() => res.write(": keep-alive\n\n"), 25_000);
+  const heartbeat = setInterval(() => {
+    if (!res.writableEnded && !res.destroyed) {
+      res.write(": keep-alive\n\n");
+    }
+  }, 25_000);
+  heartbeat.unref?.();
   const unsubscribeOwner = subscribeToPostChanges(ownerId, () => {
     res.write("event: posts_changed\ndata: {}\n\n");
   });

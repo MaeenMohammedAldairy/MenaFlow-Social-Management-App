@@ -305,6 +305,24 @@ export async function sendPushBatch(
 }
 
 export const EXPO_RECEIPTS_URL = "https://exp.host/--/api/v2/push/getReceipts";
+export const MAX_RECEIPTS_PER_REQUEST = 1000;
+
+export class ExpoReceiptLookupError extends Error {
+  readonly code: string;
+  readonly statusCode?: number;
+  readonly retryAfterSeconds?: number;
+
+  constructor(
+    code: string,
+    options: { statusCode?: number; retryAfterSeconds?: number } = {},
+  ) {
+    super(code);
+    this.name = "ExpoReceiptLookupError";
+    this.code = code;
+    this.statusCode = options.statusCode;
+    this.retryAfterSeconds = options.retryAfterSeconds;
+  }
+}
 
 /** Returns raw Expo receipt data; missing IDs are still pending. */
 export async function fetchPushReceipts(
@@ -312,40 +330,77 @@ export async function fetchPushReceipts(
   options: {
     accessToken?: string | null;
     fetchImpl?: typeof fetch;
+    url?: string;
     timeoutMs?: number;
   } = {},
 ): Promise<Record<string, unknown>> {
   if (ids.length === 0) return {};
-  if (ids.length > 1000)
-    throw new Error("Expo receipt requests accept at most 1000 IDs");
+  if (ids.length > MAX_RECEIPTS_PER_REQUEST) {
+    throw new Error(
+      `Expo receipt requests accept at most ${MAX_RECEIPTS_PER_REQUEST} IDs`,
+    );
+  }
   const headers: Record<string, string> = {
     "content-type": "application/json",
     accept: "application/json",
+    "accept-encoding": "gzip, deflate",
   };
-  if (options.accessToken?.trim())
+  if (options.accessToken?.trim()) {
     headers.authorization = `Bearer ${options.accessToken.trim()}`;
+  }
   const controller = new AbortController();
   const timer = setTimeout(
     () => controller.abort(),
     options.timeoutMs ?? 10_000,
   );
   try {
-    const response = await (options.fetchImpl ?? fetch)(EXPO_RECEIPTS_URL, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ ids }),
-      signal: controller.signal,
-    });
-    if (!response.ok) throw new Error(`EXPO_RECEIPTS_HTTP_${response.status}`);
-    const payload = (await response.json()) as { data?: unknown };
+    const response = await (options.fetchImpl ?? fetch)(
+      options.url ?? EXPO_RECEIPTS_URL,
+      {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ ids }),
+        signal: controller.signal,
+      },
+    );
+    const retryAfterSeconds = parseRetryAfter(
+      response.headers.get("retry-after"),
+    );
+    if (response.status === 429) {
+      throw new ExpoReceiptLookupError("EXPO_RECEIPTS_RATE_LIMITED", {
+        statusCode: 429,
+        retryAfterSeconds,
+      });
+    }
+    if (!response.ok) {
+      throw new ExpoReceiptLookupError(`EXPO_RECEIPTS_HTTP_${response.status}`, {
+        statusCode: response.status,
+        retryAfterSeconds,
+      });
+    }
+    let payload: { data?: unknown } | null = null;
+    try {
+      payload = (await response.json()) as { data?: unknown };
+    } catch {
+      throw new ExpoReceiptLookupError("EXPO_RECEIPTS_INVALID_RESPONSE", {
+        statusCode: response.status,
+      });
+    }
     if (
       !payload ||
       !payload.data ||
       typeof payload.data !== "object" ||
       Array.isArray(payload.data)
-    )
-      throw new Error("EXPO_RECEIPTS_INVALID_RESPONSE");
+    ) {
+      throw new ExpoReceiptLookupError("EXPO_RECEIPTS_INVALID_RESPONSE", {
+        statusCode: response.status,
+      });
+    }
     return payload.data as Record<string, unknown>;
+  } catch (error) {
+    if (error instanceof ExpoReceiptLookupError) throw error;
+    const reason = error instanceof Error ? error.name : "Error";
+    throw new ExpoReceiptLookupError(`EXPO_RECEIPTS_REQUEST_FAILED:${reason}`);
   } finally {
     clearTimeout(timer);
   }
