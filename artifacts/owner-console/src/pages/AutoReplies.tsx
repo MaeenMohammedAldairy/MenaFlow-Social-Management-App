@@ -118,7 +118,7 @@ function FailureTable({
               <td className="py-2 text-xs text-slate-400">
                 {row.errorCode ?? "—"}
               </td>
-              <td className="py-2 text-xs text-slate-500">
+              <td className="py-2 text-xs text-slate-400">
                 {formatDateTime(row.completedAt)}
               </td>
             </tr>

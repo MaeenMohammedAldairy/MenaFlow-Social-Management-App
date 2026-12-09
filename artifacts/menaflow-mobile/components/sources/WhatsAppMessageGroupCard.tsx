@@ -1082,6 +1082,11 @@ export function WhatsAppMessageGroupCard({
                               ? { checked: isChecked }
                               : undefined
                           }
+                          accessibilityLabel={
+                            hasMultiPhotoSelect
+                              ? `تحديد الصورة في اقتراح الربط${isChecked ? " (محددة)" : ""}`
+                              : "معاينة الصورة في اقتراح الربط"
+                          }
                           onPress={() => {
                             if (hasMultiPhotoSelect) {
                               toggleInlineSuggestionPhoto(
@@ -1159,7 +1164,7 @@ export function WhatsAppMessageGroupCard({
                   </View>
                 ) : fallbackPreviewMedia.length > 0 ? (
                   <View style={styles.inlinePhotoStrip}>
-                    {fallbackPreviewMedia.slice(0, 4).map(({ item }) => {
+                    {fallbackPreviewMedia.slice(0, 4).map(({ item }, index) => {
                       const uri = mediaUrlForApp(
                         item.thumbnailUrl || item.url || "",
                       );
@@ -1167,6 +1172,7 @@ export function WhatsAppMessageGroupCard({
                         <Pressable
                           key={item.id}
                           accessibilityRole="button"
+                          accessibilityLabel={`فتح معاينة الصورة ${index + 1}`}
                           onPress={() =>
                             item.url ? onPreview(mediaUrlForApp(item.url)) : undefined
                           }
@@ -1213,7 +1219,10 @@ export function WhatsAppMessageGroupCard({
                     style={({ pressed }) => [
                       styles.inlineAcceptBtn,
                       {
-                        backgroundColor: colors.primary,
+                        // Solid amber with warningForeground (5.47:1) — the
+                        // action is a cautionary "link these two photos", and
+                        // the white-on-amberSoft fill it used to draw was 1.08:1.
+                        backgroundColor: colors.warning,
                         opacity:
                           disableActions || !canAccept
                             ? 0.5
@@ -1226,19 +1235,19 @@ export function WhatsAppMessageGroupCard({
                     {pendingThis ? (
                       <ActivityIndicator
                         size="small"
-                        color={colors.primaryForeground}
+                        color={colors.warningForeground}
                       />
                     ) : (
                       <>
                         <Icon
                           name="check"
                           size={14}
-                          color={colors.primaryForeground}
+                          color={colors.warningForeground}
                         />
                         <Text
                           style={[
                             styles.inlineAcceptLabel,
-                            { color: colors.primaryForeground },
+                            { color: colors.warningForeground },
                           ]}
                         >
                           {hasMultiPhotoSelect &&
@@ -1447,7 +1456,7 @@ export function WhatsAppMessageGroupCard({
                     setSavedAssociationsExpanded((current) => !current)
                   }
                 >
-                  <Text style={[styles.associationHandoffLink, { color: colors.primary }]}>
+                  <Text style={[styles.associationHandoffLink, { color: colors.accentForeground }]}>
                     {showSavedAssociationItems ? "إخفاء" : "عرض"}
                   </Text>
                 </Pressable>
@@ -2053,7 +2062,7 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   attachmentRow: {
-    minHeight: 42,
+    minHeight: 44,
     borderRadius: 10,
     borderWidth: 1,
     paddingHorizontal: 10,
@@ -2142,7 +2151,7 @@ const styles = StyleSheet.create({
   },
   undoAssociationButton: {
     alignSelf: "flex-start",
-    minHeight: 34,
+    minHeight: 44,
     borderWidth: 1,
     borderRadius: 9,
     paddingHorizontal: 10,
@@ -2215,7 +2224,7 @@ const styles = StyleSheet.create({
   inlineThumbCheck: {
     position: "absolute",
     top: 3,
-    right: 3,
+    end: 3,
     width: 17,
     height: 17,
     borderRadius: 999,
@@ -2242,7 +2251,7 @@ const styles = StyleSheet.create({
   },
   inlineAcceptBtn: {
     flex: 1,
-    minHeight: 36,
+    minHeight: 44,
     borderRadius: 9,
     flexDirection: "row",
     alignItems: "center",
@@ -2255,7 +2264,7 @@ const styles = StyleSheet.create({
     fontWeight: "800",
   },
   inlineSecondaryBtn: {
-    minHeight: 36,
+    minHeight: 44,
     borderRadius: 9,
     borderWidth: 1,
     alignItems: "center",
@@ -2267,8 +2276,8 @@ const styles = StyleSheet.create({
     fontWeight: "700",
   },
   inlineRejectBtn: {
-    width: 36,
-    height: 36,
+    width: 44,
+    height: 44,
     borderRadius: 9,
     borderWidth: 1,
     alignItems: "center",
@@ -2285,7 +2294,7 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   reincludeBtn: {
-    minHeight: 32,
+    minHeight: 44,
     borderRadius: 8,
     borderWidth: 1,
     flexDirection: "row",
@@ -2305,7 +2314,7 @@ const styles = StyleSheet.create({
     flexShrink: 0,
   },
   editPhotosChip: {
-    minHeight: 26,
+    minHeight: 44,
     borderRadius: 999,
     borderWidth: 1,
     alignItems: "center",
@@ -2325,7 +2334,7 @@ const styles = StyleSheet.create({
   detachPhotoBadge: {
     position: "absolute",
     top: 3,
-    left: 3,
+    start: 3,
     width: 19,
     height: 19,
     borderRadius: 999,
@@ -2368,7 +2377,7 @@ const styles = StyleSheet.create({
   },
   linkedActionBtn: {
     flex: 1,
-    minHeight: 40,
+    minHeight: 44,
     borderRadius: 11,
     flexDirection: "row",
     alignItems: "center",
@@ -2381,7 +2390,7 @@ const styles = StyleSheet.create({
     fontWeight: "800",
   },
   reanalyzeBtn: {
-    minHeight: 40,
+    minHeight: 44,
     borderRadius: 11,
     borderWidth: 1,
     alignItems: "center",
@@ -2393,7 +2402,7 @@ const styles = StyleSheet.create({
     fontWeight: "700",
   },
   primaryCta: {
-    minHeight: 42,
+    minHeight: 44,
     borderRadius: 11,
     flexDirection: "row",
     alignItems: "center",

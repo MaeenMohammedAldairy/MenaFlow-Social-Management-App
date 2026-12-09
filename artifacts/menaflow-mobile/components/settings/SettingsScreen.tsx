@@ -432,7 +432,7 @@ function SettingsContent({
       <BrandHeader
         title="الإعدادات"
         subtitle="تحكم في تفضيلات مساحة عملك."
-        back={{ href: "/(tabs)", label: "العودة إلى الرئيسية" }}
+        back={{ href: "/(tabs)/more", label: "العودة إلى الطلبات" }}
       />
       {onSignOut ? (
         <Panel style={styles.settingsPanel}>
@@ -816,7 +816,7 @@ function SettingsContent({
                   <Text
                     style={[
                       styles.subscriptionPrice,
-                      { color: colors.primary },
+                      { color: colors.accentForeground },
                     ]}
                   >
                     {currentPlan.monthlyPriceUsd === 0
