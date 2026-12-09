@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   engagementChipText,
   engagementCount,
+  engagementRateByReach,
   engagementItems,
   engagementSummary,
   metricsFreshness,
@@ -36,7 +37,9 @@ test("engagement is shown before reach", () => {
 });
 
 test("a reported zero is shown; an unreported metric is omitted", () => {
-  const items = engagementItems(metric({ likes: 0, comments: null, shares: 0 }));
+  const items = engagementItems(
+    metric({ likes: 0, comments: null, shares: 0 }),
+  );
   assert.deepEqual(
     items.map((item) => [item.key, item.value]),
     [
@@ -52,7 +55,9 @@ test("reported zeroes are shown; reach is the fallback only when nothing was rep
   // strip can say: the post was seen and ignored. Swapping that for the reach
   // figure alone hides the part that needs acting on.
   assert.deepEqual(
-    engagementItems(metric({ likes: 0, comments: 0, reach: 750 })).map((i) => i.key),
+    engagementItems(metric({ likes: 0, comments: 0, reach: 750 })).map(
+      (i) => i.key,
+    ),
     ["likes", "comments"],
   );
   // Nothing reported at all: reach is all we have.
@@ -63,7 +68,9 @@ test("reported zeroes are shown; reach is the fallback only when nothing was rep
 });
 
 test("saves appear on Instagram and are absent on Facebook only because null", () => {
-  const items = engagementItems(metric({ channel: "instagram", likes: 3, saves: 9 }));
+  const items = engagementItems(
+    metric({ channel: "instagram", likes: 3, saves: 9 }),
+  );
   assert.deepEqual(
     items.map((item) => item.key),
     ["likes", "saves"],
@@ -92,8 +99,14 @@ test("large numbers shorten without losing the order of magnitude", () => {
 });
 
 test("a thousand and above compacts, below stays exact", () => {
-  assert.equal(engagementChipText(engagementItems(metric({ likes: 999 }))[0]), "999 إعجاب");
-  assert.equal(engagementChipText(engagementItems(metric({ likes: 1000 }))[0]), "1 ألف إعجاب");
+  assert.equal(
+    engagementChipText(engagementItems(metric({ likes: 999 }))[0]),
+    "999 إعجاب",
+  );
+  assert.equal(
+    engagementChipText(engagementItems(metric({ likes: 1000 }))[0]),
+    "1 ألف إعجاب",
+  );
 });
 
 test("the summary reads as one sentence for a screen reader", () => {
@@ -114,18 +127,24 @@ test("no engagement is stated, not left silent", () => {
 test("a fresh read says how fresh, without claiming a stale one is current", () => {
   const now = Date.parse("2026-12-06T11:30:00.000Z");
   // One hour, and two hours takes the Arabic dual — not «قبل 2 ساعة».
-  assert.deepEqual(metricsFreshness(metric(), Date.parse("2026-12-06T11:00:00.000Z")), {
-    stale: false,
-    label: "محدّث قبل ساعة",
-  });
+  assert.deepEqual(
+    metricsFreshness(metric(), Date.parse("2026-12-06T11:00:00.000Z")),
+    {
+      stale: false,
+      label: "محدّث قبل ساعة",
+    },
+  );
   assert.deepEqual(metricsFreshness(metric(), now), {
     stale: false,
     label: "محدّث قبل ساعتين",
   });
-  assert.deepEqual(metricsFreshness(metric(), Date.parse("2026-12-06T10:20:00.000Z")), {
-    stale: false,
-    label: "محدّث الآن",
-  });
+  assert.deepEqual(
+    metricsFreshness(metric(), Date.parse("2026-12-06T10:20:00.000Z")),
+    {
+      stale: false,
+      label: "محدّث الآن",
+    },
+  );
   assert.equal(
     metricsFreshness(metric(), Date.parse("2026-12-07T14:00:00.000Z")).label,
     "محدّث قبل يوم",
@@ -165,9 +184,26 @@ test("one channel is its own primary", () => {
   assert.equal(primaryMetric([]), null);
 });
 
+test("engagement rate uses the defined four interaction counters and reach", () => {
+  assert.equal(
+    engagementRateByReach(
+      metric({ reach: 1000, likes: 60, comments: 10, shares: 20, saves: 10 }),
+    ),
+    10,
+  );
+  assert.equal(
+    engagementRateByReach(metric({ reach: 1000, likes: 20, comments: null })),
+    null,
+    "a missing counter must not be treated as zero",
+  );
+  assert.equal(engagementRateByReach(metric({ reach: 0, likes: 1 })), null);
+});
+
 test("engagement count sums the counters and ignores reach", () => {
   assert.equal(
-    engagementCount(metric({ likes: 3, comments: 2, shares: 1, saves: 4, reach: 9000 })),
+    engagementCount(
+      metric({ likes: 3, comments: 2, shares: 1, saves: 4, reach: 9000 }),
+    ),
     10,
   );
   assert.equal(engagementCount(null), 0);

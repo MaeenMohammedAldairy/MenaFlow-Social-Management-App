@@ -1,19 +1,39 @@
-import { and, desc, eq, inArray, lt, or, sql } from "drizzle-orm";
-import { db, menaWhatsAppGroupSelections, posts } from "@workspace/db";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gte,
+  inArray,
+  lte,
+  lt,
+  or,
+  sql,
+} from "drizzle-orm";
+import {
+  db,
+  menaPostMetricSnapshots,
+  menaPostPublications,
+  menaWhatsAppGroupSelections,
+  posts,
+} from "@workspace/db";
 
 import { Router, type IRouter } from "express";
-import { requireOwnerId } from "../lib/owner-access";
-import { requireWorkspace, requestWorkspaceId } from "../lib/workspace-context";
+import { requireOwnerId } from "../lib/owner-access.ts";
+import {
+  requireWorkspace,
+  requestWorkspaceId,
+} from "../lib/workspace-context.ts";
 
-import { subscribeToPostChanges } from "../lib/post-events";
-import { retainPostChangePoller } from "../lib/post-change-poller";
+import { subscribeToPostChanges } from "../lib/post-events.ts";
+import { retainPostChangePoller } from "../lib/post-change-poller.ts";
 import { postMetricsForPostIds } from "../lib/post-metrics.ts";
-import { logger } from "../lib/logger";
+import { logger } from "../lib/logger.ts";
 import {
   normalizePostReportSummary,
   parsePostReportRange,
   postReportCutoff,
-} from "../lib/post-report-summary";
+} from "../lib/post-report-summary.ts";
 
 const router: IRouter = Router();
 import {
@@ -21,7 +41,7 @@ import {
   toIso,
   workspaceMediaIds,
   responseForRow,
-} from "./posts-domain";
+} from "./posts-domain.ts";
 
 router.get("/posts", requireWorkspace, async (req, res) => {
   const ownerId = requireOwnerId(req, res);
@@ -110,6 +130,134 @@ router.post("/posts/known-ids", requireWorkspace, async (req, res) => {
   } catch (error) {
     logger.error({ error }, "Error checking cached post IDs");
     res.status(500).json({ error: "تعذر التحقق من المنشورات المحفوظة." });
+  }
+});
+
+router.get("/posts/:id/analytics", requireWorkspace, async (req, res) => {
+  const ownerId = requireOwnerId(req, res);
+  const workspaceId = requestWorkspaceId(req);
+  if (!ownerId) return;
+  const postId = typeof req.params.id === "string" ? req.params.id.trim() : "";
+  if (!postId || postId.length > 150) {
+    res.status(400).json({ error: "معرّف المنشور غير صالح." });
+    return;
+  }
+  const parseDate = (value: unknown): Date | null | "invalid" => {
+    if (value === undefined) return null;
+    if (typeof value !== "string") return "invalid";
+    const parsed = new Date(value);
+    return Number.isNaN(parsed.getTime()) ? "invalid" : parsed;
+  };
+  const from = parseDate(req.query.from);
+  const to = parseDate(req.query.to);
+  const channel = req.query.channel;
+  const accountId = req.query.accountId;
+  if (
+    from === "invalid" ||
+    to === "invalid" ||
+    (from && to && from > to) ||
+    (channel !== undefined &&
+      channel !== "facebook" &&
+      channel !== "instagram") ||
+    (accountId !== undefined &&
+      (typeof accountId !== "string" ||
+        accountId.length === 0 ||
+        accountId.length > 150))
+  ) {
+    res.status(400).json({ error: "فترة أو نطاق التحليلات غير صالح." });
+    return;
+  }
+  try {
+    const [post] = await db
+      .select({ id: posts.id })
+      .from(posts)
+      .where(and(eq(posts.id, postId), eq(posts.workspaceId, workspaceId)))
+      .limit(1);
+    if (!post) {
+      res
+        .status(404)
+        .json({ error: "المنشور غير موجود في مساحة العمل الحالية." });
+      return;
+    }
+    const publicationFilters = [
+      eq(menaPostPublications.workspaceId, workspaceId),
+      eq(menaPostPublications.postId, postId),
+    ];
+    if (channel === "facebook" || channel === "instagram") {
+      publicationFilters.push(eq(menaPostPublications.channel, channel));
+    }
+    if (typeof accountId === "string") {
+      publicationFilters.push(eq(menaPostPublications.accountId, accountId));
+    }
+    const publications = await db
+      .select()
+      .from(menaPostPublications)
+      .where(and(...publicationFilters))
+      .orderBy(
+        asc(menaPostPublications.channel),
+        asc(menaPostPublications.accountId),
+      );
+    if (publications.length === 0) {
+      res.json({ postId, publications: [], truncated: false });
+      return;
+    }
+    const snapshotFilters = [
+      eq(menaPostMetricSnapshots.workspaceId, workspaceId),
+      inArray(
+        menaPostMetricSnapshots.publicationId,
+        publications.map((publication) => publication.id),
+      ),
+    ];
+    if (from)
+      snapshotFilters.push(gte(menaPostMetricSnapshots.collectedAt, from));
+    if (to) snapshotFilters.push(lte(menaPostMetricSnapshots.collectedAt, to));
+    const snapshots = await db
+      .select()
+      .from(menaPostMetricSnapshots)
+      .where(and(...snapshotFilters))
+      .orderBy(
+        asc(menaPostMetricSnapshots.collectedAt),
+        asc(menaPostMetricSnapshots.metricName),
+        asc(menaPostMetricSnapshots.publicationId),
+      )
+      .limit(5001);
+    const truncated = snapshots.length > 5000;
+    const snapshotPage = snapshots.slice(0, 5000);
+    const byPublication = new Map<string, typeof snapshotPage>();
+    for (const snapshot of snapshotPage) {
+      const rows = byPublication.get(snapshot.publicationId) ?? [];
+      rows.push(snapshot);
+      byPublication.set(snapshot.publicationId, rows);
+    }
+    res.json({
+      postId,
+      truncated,
+      publications: publications.map((publication) => ({
+        id: publication.id,
+        channel: publication.channel,
+        accountId: publication.accountId,
+        platformPostId: publication.platformPostId,
+        permalinkUrl: publication.permalinkUrl,
+        publishedAt: publication.publishedAt?.toISOString() ?? null,
+        lastSyncedAt: publication.lastSyncedAt?.toISOString() ?? null,
+        syncStatus: publication.syncStatus,
+        metrics: (byPublication.get(publication.id) ?? []).map((snapshot) => ({
+          name: snapshot.metricName,
+          value: snapshot.metricValue,
+          availability: snapshot.availability,
+          collectedAt: snapshot.collectedAt.toISOString(),
+          sourceAt: snapshot.sourceAt?.toISOString() ?? null,
+          sourceMetricName: snapshot.sourceMetricName,
+          sourceMetadata: snapshot.sourceMetadata,
+        })),
+      })),
+    });
+  } catch (error) {
+    logger.error(
+      { error, workspaceId, postId },
+      "Error fetching post analytics history",
+    );
+    res.status(500).json({ error: "تعذّر تحميل سجل تحليلات المنشور." });
   }
 });
 

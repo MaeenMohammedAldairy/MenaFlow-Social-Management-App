@@ -1647,6 +1647,288 @@ export interface CreatePostInput {
   scheduledAt?: string;
 }
 
+export type AnalyticsMetricAggregateAvailability = typeof AnalyticsMetricAggregateAvailability[keyof typeof AnalyticsMetricAggregateAvailability];
+
+
+export const AnalyticsMetricAggregateAvailability = {
+  available: 'available',
+  partial: 'partial',
+  unsupported: 'unsupported',
+  unavailable: 'unavailable',
+  failed: 'failed',
+  no_history: 'no_history',
+} as const;
+
+export interface AnalyticsMetricAggregate {
+  /** @nullable */
+  value: number | null;
+  availability: AnalyticsMetricAggregateAvailability;
+  /** @minimum 0 */
+  publicationCount: number;
+  /** @minimum 0 */
+  availablePublicationCount: number;
+}
+
+export interface AnalyticsMetricMap {[key: string]: AnalyticsMetricAggregate}
+
+export interface AnalyticsDashboardGroup {
+  key: string;
+  /** @minimum 0 */
+  publicationCount: number;
+  metrics: AnalyticsMetricMap;
+  /** @nullable */
+  averageEngagementRate: number | null;
+  /** @minimum 0 */
+  comparableRateCount: number;
+}
+
+export type AnalyticsDashboardAccountPlatform = typeof AnalyticsDashboardAccountPlatform[keyof typeof AnalyticsDashboardAccountPlatform];
+
+
+export const AnalyticsDashboardAccountPlatform = {
+  facebook: 'facebook',
+  instagram: 'instagram',
+} as const;
+
+export type AnalyticsDashboardAccount = AnalyticsDashboardGroup & {
+  platform: AnalyticsDashboardAccountPlatform;
+  accountId: string;
+};
+
+export type AnalyticsTimeSeriesPointMetricName = typeof AnalyticsTimeSeriesPointMetricName[keyof typeof AnalyticsTimeSeriesPointMetricName];
+
+
+export const AnalyticsTimeSeriesPointMetricName = {
+  reach: 'reach',
+  impressions: 'impressions',
+  video_views: 'video_views',
+  likes: 'likes',
+  comments: 'comments',
+  shares: 'shares',
+  saves: 'saves',
+  clicks: 'clicks',
+} as const;
+
+export interface AnalyticsTimeSeriesPoint {
+  bucket: string;
+  metricName: AnalyticsTimeSeriesPointMetricName;
+  /**
+     * Sum of the latest readings per publication in the bucket; reach is not unique people.
+     * @nullable
+     */
+  value: number | null;
+  /**
+     * Change only across adjacent available buckets for the same publication.
+     * @nullable
+     */
+  delta: number | null;
+  /** @minimum 0 */
+  availablePublications: number;
+  /** @minimum 0 */
+  expectedPublications: number;
+  incomplete: boolean;
+  /** @minimum 0 */
+  resetCount: number;
+}
+
+export type AnalyticsDashboardTopPostContentType = typeof AnalyticsDashboardTopPostContentType[keyof typeof AnalyticsDashboardTopPostContentType];
+
+
+export const AnalyticsDashboardTopPostContentType = {
+  image: 'image',
+  video: 'video',
+  text: 'text',
+} as const;
+
+export type AnalyticsDashboardTopPostRankingBasis = typeof AnalyticsDashboardTopPostRankingBasis[keyof typeof AnalyticsDashboardTopPostRankingBasis];
+
+
+export const AnalyticsDashboardTopPostRankingBasis = {
+  single_publication_reach: 'single_publication_reach',
+} as const;
+
+export type AnalyticsDashboardTopPostRankedPublicationChannel = typeof AnalyticsDashboardTopPostRankedPublicationChannel[keyof typeof AnalyticsDashboardTopPostRankedPublicationChannel];
+
+
+export const AnalyticsDashboardTopPostRankedPublicationChannel = {
+  facebook: 'facebook',
+  instagram: 'instagram',
+} as const;
+
+export type AnalyticsDashboardTopPostRankedPublication = {
+  channel: AnalyticsDashboardTopPostRankedPublicationChannel;
+  accountId: string;
+  reach: AnalyticsMetricAggregate;
+  /** @nullable */
+  interactions: number | null;
+  /** @nullable */
+  engagementRate: number | null;
+};
+
+export interface AnalyticsDashboardTopPost {
+  postId: string;
+  title: string;
+  bodyExcerpt: string;
+  contentType: AnalyticsDashboardTopPostContentType;
+  /** @nullable */
+  publishedAt: string | null;
+  rankingBasis: AnalyticsDashboardTopPostRankingBasis;
+  rankedPublication: AnalyticsDashboardTopPostRankedPublication;
+  /** @minimum 0 */
+  publicationCount: number;
+}
+
+export type AnalyticsDashboardResponsePeriodGranularity = typeof AnalyticsDashboardResponsePeriodGranularity[keyof typeof AnalyticsDashboardResponsePeriodGranularity];
+
+
+export const AnalyticsDashboardResponsePeriodGranularity = {
+  day: 'day',
+  week: 'week',
+} as const;
+
+export type AnalyticsDashboardResponsePeriod = {
+  publishedFrom: string;
+  publishedTo: string;
+  collectedFrom: string;
+  collectedTo: string;
+  granularity: AnalyticsDashboardResponsePeriodGranularity;
+  publicationBasis: string;
+  collectionBasis: string;
+};
+
+export type AnalyticsDashboardResponseSummaryStatusCountsAvailability = typeof AnalyticsDashboardResponseSummaryStatusCountsAvailability[keyof typeof AnalyticsDashboardResponseSummaryStatusCountsAvailability];
+
+
+export const AnalyticsDashboardResponseSummaryStatusCountsAvailability = {
+  available: 'available',
+  not_comparable_with_account_filter: 'not_comparable_with_account_filter',
+} as const;
+
+export type AnalyticsDashboardResponseSummary = {
+  /** @minimum 0 */
+  publicationCount: number;
+  /** @minimum 0 */
+  uniquePublishedPostCount: number;
+  /** @nullable */
+  scheduledPostCount: number | null;
+  /** @nullable */
+  failedPostCount: number | null;
+  statusCountsAvailability: AnalyticsDashboardResponseSummaryStatusCountsAvailability;
+  metrics: AnalyticsMetricMap;
+  /** @nullable */
+  interactionSum: number | null;
+  /** @nullable */
+  averageEngagementRate: number | null;
+  /** @minimum 0 */
+  comparableRatePublicationCount: number;
+  reachIsSummedAccountReadingsNotUniquePeople: boolean;
+};
+
+export type AnalyticsDashboardResponseCompleteness = {
+  /** @minimum 0 */
+  publicationsWithHistory: number;
+  historyTruncated: boolean;
+  trendHasGaps: boolean;
+  /** @minimum 0 */
+  unrankedPosts: number;
+  /** @minimum 0 */
+  topPostsTotal: number;
+  topPostsHasMore: boolean;
+};
+
+export interface AnalyticsDashboardResponse {
+  period: AnalyticsDashboardResponsePeriod;
+  summary: AnalyticsDashboardResponseSummary;
+  platforms: AnalyticsDashboardGroup[];
+  accounts: AnalyticsDashboardAccount[];
+  contentTypes: AnalyticsDashboardGroup[];
+  timeseries: AnalyticsTimeSeriesPoint[];
+  topPosts: AnalyticsDashboardTopPost[];
+  completeness: AnalyticsDashboardResponseCompleteness;
+  /** @nullable */
+  lastAttemptAt: string | null;
+  /** @nullable */
+  lastSuccessfulAt: string | null;
+}
+
+export type PostAnalyticsPublicationChannel = typeof PostAnalyticsPublicationChannel[keyof typeof PostAnalyticsPublicationChannel];
+
+
+export const PostAnalyticsPublicationChannel = {
+  facebook: 'facebook',
+  instagram: 'instagram',
+} as const;
+
+export type PostAnalyticsPublicationSyncStatus = typeof PostAnalyticsPublicationSyncStatus[keyof typeof PostAnalyticsPublicationSyncStatus];
+
+
+export const PostAnalyticsPublicationSyncStatus = {
+  never: 'never',
+  success: 'success',
+  failed: 'failed',
+} as const;
+
+export type PostMetricHistoryPointName = typeof PostMetricHistoryPointName[keyof typeof PostMetricHistoryPointName];
+
+
+export const PostMetricHistoryPointName = {
+  impressions: 'impressions',
+  video_views: 'video_views',
+  reach: 'reach',
+  likes: 'likes',
+  comments: 'comments',
+  shares: 'shares',
+  saves: 'saves',
+  clicks: 'clicks',
+} as const;
+
+export type PostMetricHistoryPointAvailability = typeof PostMetricHistoryPointAvailability[keyof typeof PostMetricHistoryPointAvailability];
+
+
+export const PostMetricHistoryPointAvailability = {
+  available: 'available',
+  unsupported: 'unsupported',
+  unavailable: 'unavailable',
+  failed: 'failed',
+  not_collected: 'not_collected',
+} as const;
+
+export type PostMetricHistoryPointSourceMetadata = { [key: string]: unknown };
+
+export interface PostMetricHistoryPoint {
+  name: PostMetricHistoryPointName;
+  /** @nullable */
+  value: number | null;
+  availability: PostMetricHistoryPointAvailability;
+  collectedAt: string;
+  /** @nullable */
+  sourceAt: string | null;
+  /** @nullable */
+  sourceMetricName: string | null;
+  sourceMetadata: PostMetricHistoryPointSourceMetadata;
+}
+
+export interface PostAnalyticsPublication {
+  id: string;
+  channel: PostAnalyticsPublicationChannel;
+  accountId: string;
+  platformPostId: string;
+  /** @nullable */
+  permalinkUrl: string | null;
+  /** @nullable */
+  publishedAt: string | null;
+  /** @nullable */
+  lastSyncedAt: string | null;
+  syncStatus: PostAnalyticsPublicationSyncStatus;
+  metrics: PostMetricHistoryPoint[];
+}
+
+export interface PostAnalyticsHistory {
+  postId: string;
+  truncated: boolean;
+  publications: PostAnalyticsPublication[];
+}
+
 export interface PostReportSummary {
   total: number;
   draft: number;
@@ -4189,6 +4471,81 @@ export type GetPostsPage200 = {
   /** @nullable */
   nextCursor: string | null;
 };
+
+export type GetPostAnalyticsHistoryParams = {
+  from?: string;
+  to?: string;
+  channel?: GetPostAnalyticsHistoryChannel;
+  /** @maxLength 150 */
+  accountId?: string;
+};
+
+export type GetPostAnalyticsHistoryChannel = typeof GetPostAnalyticsHistoryChannel[keyof typeof GetPostAnalyticsHistoryChannel];
+
+
+export const GetPostAnalyticsHistoryChannel = {
+  facebook: 'facebook',
+  instagram: 'instagram',
+} as const;
+
+export type GetAnalyticsDashboardParams = {
+  from?: string;
+  to?: string;
+  channel?: GetAnalyticsDashboardChannel;
+  /** @maxLength 150 */
+  accountId?: string;
+  contentType?: GetAnalyticsDashboardContentType;
+  status?: GetAnalyticsDashboardStatus;
+  granularity?: GetAnalyticsDashboardGranularity;
+  /**
+   * @minimum 0
+   * @maximum 10000
+   */
+  topPostsOffset?: number;
+  /**
+   * @minimum 1
+   * @maximum 50
+   */
+  topPostsLimit?: number;
+};
+
+export type GetAnalyticsDashboardChannel = typeof GetAnalyticsDashboardChannel[keyof typeof GetAnalyticsDashboardChannel];
+
+
+export const GetAnalyticsDashboardChannel = {
+  facebook: 'facebook',
+  instagram: 'instagram',
+} as const;
+
+export type GetAnalyticsDashboardContentType = typeof GetAnalyticsDashboardContentType[keyof typeof GetAnalyticsDashboardContentType];
+
+
+export const GetAnalyticsDashboardContentType = {
+  image: 'image',
+  video: 'video',
+  text: 'text',
+} as const;
+
+export type GetAnalyticsDashboardStatus = typeof GetAnalyticsDashboardStatus[keyof typeof GetAnalyticsDashboardStatus];
+
+
+export const GetAnalyticsDashboardStatus = {
+  draft: 'draft',
+  review: 'review',
+  scheduled: 'scheduled',
+  approved: 'approved',
+  publishing: 'publishing',
+  published: 'published',
+  failed: 'failed',
+} as const;
+
+export type GetAnalyticsDashboardGranularity = typeof GetAnalyticsDashboardGranularity[keyof typeof GetAnalyticsDashboardGranularity];
+
+
+export const GetAnalyticsDashboardGranularity = {
+  day: 'day',
+  week: 'week',
+} as const;
 
 export type GetPostReportSummaryParams = {
   range: GetPostReportSummaryRange;

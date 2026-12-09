@@ -20,6 +20,7 @@
 export * from "./social.ts";
 export * from "./whatsapp-content.ts";
 export * from "./posts.ts";
+export * from "./post-analytics.ts";
 export * from "./meta-inbox.ts";
 export * from "./inbound-webhook.ts";
 export * from "./meta-order-intake.ts";

@@ -10,9 +10,14 @@ import {
   useQuery
 } from '@tanstack/react-query';
 import type {
+  DataTag,
+  DefinedInitialDataOptions,
+  DefinedUseQueryResult,
   MutationFunction,
+  QueryClient,
   QueryFunction,
   QueryKey,
+  UndefinedInitialDataOptions,
   UseMutationOptions,
   UseMutationResult,
   UseQueryOptions,
@@ -22,6 +27,7 @@ import type {
 import type {
   AiContentInput,
   AiContentResponse,
+  AnalyticsDashboardResponse,
   ApiError,
   AuthAccessResponse,
   AutoPublishSettings,
@@ -39,7 +45,9 @@ import type {
   FacebookPostVerification,
   GenerateProductPostTextInput,
   GeneratedProductPostText,
+  GetAnalyticsDashboardParams,
   GetKnownPostIds200,
+  GetPostAnalyticsHistoryParams,
   GetPostReportSummaryParams,
   GetPostsPage200,
   GetPostsPageParams,
@@ -86,6 +94,7 @@ import type {
   OrderStatusUpdateRequest,
   OrderSummary,
   PlansResponse,
+  PostAnalyticsHistory,
   PostDeleteResult,
   PostItem,
   PostPublishFailure,
@@ -267,7 +276,7 @@ export const getHealthCheckQueryKey = () => {
     }
 
 
-export const getHealthCheckQueryOptions = <TData = Awaited<ReturnType<typeof healthCheck>>, TError = ErrorType<unknown>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof healthCheck>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+export const getHealthCheckQueryOptions = <TData = Awaited<ReturnType<typeof healthCheck>>, TError = ErrorType<unknown>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof healthCheck>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
@@ -282,7 +291,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof healthCheck>>, TError, TData> & { queryKey: QueryKey }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof healthCheck>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
 }
 
 export type HealthCheckQueryResult = NonNullable<Awaited<ReturnType<typeof healthCheck>>>
@@ -294,13 +303,49 @@ export type HealthCheckQueryError = ErrorType<unknown>
  * @summary Health check
  */
 export function useHealthCheck<TData = Awaited<ReturnType<typeof healthCheck>>, TError = ErrorType<unknown>>(
-  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof healthCheck>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
-
- ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof healthCheck>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof healthCheck>>,
+          TError,
+          Awaited<ReturnType<typeof healthCheck>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Returns server health status
+ * @summary Health check
+ */
+export function useHealthCheck<TData = Awaited<ReturnType<typeof healthCheck>>, TError = ErrorType<unknown>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof healthCheck>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof healthCheck>>,
+          TError,
+          Awaited<ReturnType<typeof healthCheck>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Returns server health status
+ * @summary Health check
+ */
+export function useHealthCheck<TData = Awaited<ReturnType<typeof healthCheck>>, TError = ErrorType<unknown>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof healthCheck>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Returns server health status
+ * @summary Health check
+ */
+export function useHealthCheck<TData = Awaited<ReturnType<typeof healthCheck>>, TError = ErrorType<unknown>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof healthCheck>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getHealthCheckQueryOptions(options)
 
-  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -378,13 +423,13 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
  */
 export const useGenerateAiContent = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof generateAiContent>>, TError,GenerateAiContentMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
- ): UseMutationResult<
+ , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof generateAiContent>>,
         TError,
         GenerateAiContentMutationVariables,
         TContext
       > => {
-      return useMutation(getGenerateAiContentMutationOptions(options));
+      return useMutation(getGenerateAiContentMutationOptions(options), queryClient);
     }
 
 export const getGetOwnerAccessUrl = () => {
@@ -420,7 +465,7 @@ export const getGetOwnerAccessQueryKey = () => {
     }
 
 
-export const getGetOwnerAccessQueryOptions = <TData = Awaited<ReturnType<typeof getOwnerAccess>>, TError = ErrorType<ApiError>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getOwnerAccess>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+export const getGetOwnerAccessQueryOptions = <TData = Awaited<ReturnType<typeof getOwnerAccess>>, TError = ErrorType<ApiError>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getOwnerAccess>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
@@ -435,7 +480,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getOwnerAccess>>, TError, TData> & { queryKey: QueryKey }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getOwnerAccess>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
 }
 
 export type GetOwnerAccessQueryResult = NonNullable<Awaited<ReturnType<typeof getOwnerAccess>>>
@@ -444,13 +489,40 @@ export type GetOwnerAccessQueryError = ErrorType<ApiError>
 
 /** @summary Get access and onboarding status for the signed-in user */
 export function useGetOwnerAccess<TData = Awaited<ReturnType<typeof getOwnerAccess>>, TError = ErrorType<ApiError>>(
-  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getOwnerAccess>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
-
- ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getOwnerAccess>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getOwnerAccess>>,
+          TError,
+          Awaited<ReturnType<typeof getOwnerAccess>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Get access and onboarding status for the signed-in user */
+export function useGetOwnerAccess<TData = Awaited<ReturnType<typeof getOwnerAccess>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getOwnerAccess>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getOwnerAccess>>,
+          TError,
+          Awaited<ReturnType<typeof getOwnerAccess>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Get access and onboarding status for the signed-in user */
+export function useGetOwnerAccess<TData = Awaited<ReturnType<typeof getOwnerAccess>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getOwnerAccess>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Get access and onboarding status for the signed-in user */
+export function useGetOwnerAccess<TData = Awaited<ReturnType<typeof getOwnerAccess>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getOwnerAccess>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getGetOwnerAccessQueryOptions(options)
 
-  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -494,7 +566,7 @@ export const getListWorkspacesQueryKey = () => {
     }
 
 
-export const getListWorkspacesQueryOptions = <TData = Awaited<ReturnType<typeof listWorkspaces>>, TError = ErrorType<ApiError>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listWorkspaces>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+export const getListWorkspacesQueryOptions = <TData = Awaited<ReturnType<typeof listWorkspaces>>, TError = ErrorType<ApiError>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listWorkspaces>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
@@ -509,7 +581,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listWorkspaces>>, TError, TData> & { queryKey: QueryKey }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listWorkspaces>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
 }
 
 export type ListWorkspacesQueryResult = NonNullable<Awaited<ReturnType<typeof listWorkspaces>>>
@@ -518,13 +590,40 @@ export type ListWorkspacesQueryError = ErrorType<ApiError>
 
 /** @summary List workspaces the signed-in user belongs to */
 export function useListWorkspaces<TData = Awaited<ReturnType<typeof listWorkspaces>>, TError = ErrorType<ApiError>>(
-  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listWorkspaces>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
-
- ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listWorkspaces>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listWorkspaces>>,
+          TError,
+          Awaited<ReturnType<typeof listWorkspaces>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary List workspaces the signed-in user belongs to */
+export function useListWorkspaces<TData = Awaited<ReturnType<typeof listWorkspaces>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listWorkspaces>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listWorkspaces>>,
+          TError,
+          Awaited<ReturnType<typeof listWorkspaces>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary List workspaces the signed-in user belongs to */
+export function useListWorkspaces<TData = Awaited<ReturnType<typeof listWorkspaces>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listWorkspaces>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary List workspaces the signed-in user belongs to */
+export function useListWorkspaces<TData = Awaited<ReturnType<typeof listWorkspaces>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listWorkspaces>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getListWorkspacesQueryOptions(options)
 
-  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -569,7 +668,7 @@ export const getGetWorkspaceCurrentQueryKey = () => {
     }
 
 
-export const getGetWorkspaceCurrentQueryOptions = <TData = Awaited<ReturnType<typeof getWorkspaceCurrent>>, TError = ErrorType<ApiError>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceCurrent>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+export const getGetWorkspaceCurrentQueryOptions = <TData = Awaited<ReturnType<typeof getWorkspaceCurrent>>, TError = ErrorType<ApiError>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceCurrent>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
@@ -584,7 +683,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceCurrent>>, TError, TData> & { queryKey: QueryKey }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceCurrent>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
 }
 
 export type GetWorkspaceCurrentQueryResult = NonNullable<Awaited<ReturnType<typeof getWorkspaceCurrent>>>
@@ -596,13 +695,49 @@ export type GetWorkspaceCurrentQueryError = ErrorType<ApiError>
  * @summary The workspace the request is scoped to
  */
 export function useGetWorkspaceCurrent<TData = Awaited<ReturnType<typeof getWorkspaceCurrent>>, TError = ErrorType<ApiError>>(
-  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceCurrent>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
-
- ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceCurrent>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getWorkspaceCurrent>>,
+          TError,
+          Awaited<ReturnType<typeof getWorkspaceCurrent>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Resolves the `x-workspace-id` header, or the caller's only workspace when the header is absent. The app uses it to label the switcher and to learn the caller's role, which decides what the settings screens allow.
+ * @summary The workspace the request is scoped to
+ */
+export function useGetWorkspaceCurrent<TData = Awaited<ReturnType<typeof getWorkspaceCurrent>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceCurrent>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getWorkspaceCurrent>>,
+          TError,
+          Awaited<ReturnType<typeof getWorkspaceCurrent>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Resolves the `x-workspace-id` header, or the caller's only workspace when the header is absent. The app uses it to label the switcher and to learn the caller's role, which decides what the settings screens allow.
+ * @summary The workspace the request is scoped to
+ */
+export function useGetWorkspaceCurrent<TData = Awaited<ReturnType<typeof getWorkspaceCurrent>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceCurrent>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Resolves the `x-workspace-id` header, or the caller's only workspace when the header is absent. The app uses it to label the switcher and to learn the caller's role, which decides what the settings screens allow.
+ * @summary The workspace the request is scoped to
+ */
+export function useGetWorkspaceCurrent<TData = Awaited<ReturnType<typeof getWorkspaceCurrent>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceCurrent>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getGetWorkspaceCurrentQueryOptions(options)
 
-  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -680,13 +815,13 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
  */
 export const useUpdateWorkspaceCurrent = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateWorkspaceCurrent>>, TError,UpdateWorkspaceCurrentMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
- ): UseMutationResult<
+ , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof updateWorkspaceCurrent>>,
         TError,
         UpdateWorkspaceCurrentMutationVariables,
         TContext
       > => {
-      return useMutation(getUpdateWorkspaceCurrentMutationOptions(options));
+      return useMutation(getUpdateWorkspaceCurrentMutationOptions(options), queryClient);
     }
 
 export const getGetWorkspaceDeletionRequestUrl = () => {
@@ -722,7 +857,7 @@ export const getGetWorkspaceDeletionRequestQueryKey = () => {
     }
 
 
-export const getGetWorkspaceDeletionRequestQueryOptions = <TData = Awaited<ReturnType<typeof getWorkspaceDeletionRequest>>, TError = ErrorType<ApiError>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceDeletionRequest>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+export const getGetWorkspaceDeletionRequestQueryOptions = <TData = Awaited<ReturnType<typeof getWorkspaceDeletionRequest>>, TError = ErrorType<ApiError>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceDeletionRequest>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
@@ -737,7 +872,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceDeletionRequest>>, TError, TData> & { queryKey: QueryKey }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceDeletionRequest>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
 }
 
 export type GetWorkspaceDeletionRequestQueryResult = NonNullable<Awaited<ReturnType<typeof getWorkspaceDeletionRequest>>>
@@ -746,13 +881,40 @@ export type GetWorkspaceDeletionRequestQueryError = ErrorType<ApiError>
 
 /** @summary Get the current workspace deletion request, if any */
 export function useGetWorkspaceDeletionRequest<TData = Awaited<ReturnType<typeof getWorkspaceDeletionRequest>>, TError = ErrorType<ApiError>>(
-  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceDeletionRequest>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
-
- ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceDeletionRequest>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getWorkspaceDeletionRequest>>,
+          TError,
+          Awaited<ReturnType<typeof getWorkspaceDeletionRequest>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Get the current workspace deletion request, if any */
+export function useGetWorkspaceDeletionRequest<TData = Awaited<ReturnType<typeof getWorkspaceDeletionRequest>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceDeletionRequest>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getWorkspaceDeletionRequest>>,
+          TError,
+          Awaited<ReturnType<typeof getWorkspaceDeletionRequest>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Get the current workspace deletion request, if any */
+export function useGetWorkspaceDeletionRequest<TData = Awaited<ReturnType<typeof getWorkspaceDeletionRequest>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceDeletionRequest>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Get the current workspace deletion request, if any */
+export function useGetWorkspaceDeletionRequest<TData = Awaited<ReturnType<typeof getWorkspaceDeletionRequest>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWorkspaceDeletionRequest>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getGetWorkspaceDeletionRequestQueryOptions(options)
 
-  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -826,13 +988,13 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     /** @summary Record an owner deletion request; the worker erases the workspace after a 30-day grace period */
 export const useCreateWorkspaceDeletionRequest = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createWorkspaceDeletionRequest>>, TError,void, TContext>, request?: SecondParameter<typeof customFetch>}
- ): UseMutationResult<
+ , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof createWorkspaceDeletionRequest>>,
         TError,
         void,
         TContext
       > => {
-      return useMutation(getCreateWorkspaceDeletionRequestMutationOptions(options));
+      return useMutation(getCreateWorkspaceDeletionRequestMutationOptions(options), queryClient);
     }
 
 export const getExportWorkspaceDataUrl = () => {
@@ -869,7 +1031,7 @@ export const getExportWorkspaceDataQueryKey = () => {
     }
 
 
-export const getExportWorkspaceDataQueryOptions = <TData = Awaited<ReturnType<typeof exportWorkspaceData>>, TError = ErrorType<ApiError>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof exportWorkspaceData>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+export const getExportWorkspaceDataQueryOptions = <TData = Awaited<ReturnType<typeof exportWorkspaceData>>, TError = ErrorType<ApiError>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof exportWorkspaceData>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
@@ -884,7 +1046,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof exportWorkspaceData>>, TError, TData> & { queryKey: QueryKey }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof exportWorkspaceData>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
 }
 
 export type ExportWorkspaceDataQueryResult = NonNullable<Awaited<ReturnType<typeof exportWorkspaceData>>>
@@ -896,13 +1058,49 @@ export type ExportWorkspaceDataQueryError = ErrorType<ApiError>
  * @summary Export the current workspace's merchant data as a JSON download
  */
 export function useExportWorkspaceData<TData = Awaited<ReturnType<typeof exportWorkspaceData>>, TError = ErrorType<ApiError>>(
-  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof exportWorkspaceData>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
-
- ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof exportWorkspaceData>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof exportWorkspaceData>>,
+          TError,
+          Awaited<ReturnType<typeof exportWorkspaceData>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Owner-only. Produces a single JSON document with the workspace profile, members, posts, products, orders, inbox conversations and subscription state. Secrets (Meta/WhatsApp tokens) are never included — connections appear as masked metadata only.
+ * @summary Export the current workspace's merchant data as a JSON download
+ */
+export function useExportWorkspaceData<TData = Awaited<ReturnType<typeof exportWorkspaceData>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof exportWorkspaceData>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof exportWorkspaceData>>,
+          TError,
+          Awaited<ReturnType<typeof exportWorkspaceData>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Owner-only. Produces a single JSON document with the workspace profile, members, posts, products, orders, inbox conversations and subscription state. Secrets (Meta/WhatsApp tokens) are never included — connections appear as masked metadata only.
+ * @summary Export the current workspace's merchant data as a JSON download
+ */
+export function useExportWorkspaceData<TData = Awaited<ReturnType<typeof exportWorkspaceData>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof exportWorkspaceData>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Owner-only. Produces a single JSON document with the workspace profile, members, posts, products, orders, inbox conversations and subscription state. Secrets (Meta/WhatsApp tokens) are never included — connections appear as masked metadata only.
+ * @summary Export the current workspace's merchant data as a JSON download
+ */
+export function useExportWorkspaceData<TData = Awaited<ReturnType<typeof exportWorkspaceData>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof exportWorkspaceData>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getExportWorkspaceDataQueryOptions(options)
 
-  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -946,7 +1144,7 @@ export const getGetSubscriptionQueryKey = () => {
     }
 
 
-export const getGetSubscriptionQueryOptions = <TData = Awaited<ReturnType<typeof getSubscription>>, TError = ErrorType<ApiError>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getSubscription>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+export const getGetSubscriptionQueryOptions = <TData = Awaited<ReturnType<typeof getSubscription>>, TError = ErrorType<ApiError>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSubscription>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
@@ -961,7 +1159,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getSubscription>>, TError, TData> & { queryKey: QueryKey }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getSubscription>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
 }
 
 export type GetSubscriptionQueryResult = NonNullable<Awaited<ReturnType<typeof getSubscription>>>
@@ -970,13 +1168,40 @@ export type GetSubscriptionQueryError = ErrorType<ApiError>
 
 /** @summary Get the current workspace plan and monthly usage */
 export function useGetSubscription<TData = Awaited<ReturnType<typeof getSubscription>>, TError = ErrorType<ApiError>>(
-  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getSubscription>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
-
- ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSubscription>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getSubscription>>,
+          TError,
+          Awaited<ReturnType<typeof getSubscription>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Get the current workspace plan and monthly usage */
+export function useGetSubscription<TData = Awaited<ReturnType<typeof getSubscription>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSubscription>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getSubscription>>,
+          TError,
+          Awaited<ReturnType<typeof getSubscription>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Get the current workspace plan and monthly usage */
+export function useGetSubscription<TData = Awaited<ReturnType<typeof getSubscription>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSubscription>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Get the current workspace plan and monthly usage */
+export function useGetSubscription<TData = Awaited<ReturnType<typeof getSubscription>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSubscription>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getGetSubscriptionQueryOptions(options)
 
-  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -1020,7 +1245,7 @@ export const getGetOnboardingStatusQueryKey = () => {
     }
 
 
-export const getGetOnboardingStatusQueryOptions = <TData = Awaited<ReturnType<typeof getOnboardingStatus>>, TError = ErrorType<ApiError>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getOnboardingStatus>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+export const getGetOnboardingStatusQueryOptions = <TData = Awaited<ReturnType<typeof getOnboardingStatus>>, TError = ErrorType<ApiError>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getOnboardingStatus>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
@@ -1035,7 +1260,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getOnboardingStatus>>, TError, TData> & { queryKey: QueryKey }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getOnboardingStatus>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
 }
 
 export type GetOnboardingStatusQueryResult = NonNullable<Awaited<ReturnType<typeof getOnboardingStatus>>>
@@ -1044,13 +1269,40 @@ export type GetOnboardingStatusQueryError = ErrorType<ApiError>
 
 /** @summary Get onboarding progress for the current workspace */
 export function useGetOnboardingStatus<TData = Awaited<ReturnType<typeof getOnboardingStatus>>, TError = ErrorType<ApiError>>(
-  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getOnboardingStatus>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
-
- ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getOnboardingStatus>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getOnboardingStatus>>,
+          TError,
+          Awaited<ReturnType<typeof getOnboardingStatus>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Get onboarding progress for the current workspace */
+export function useGetOnboardingStatus<TData = Awaited<ReturnType<typeof getOnboardingStatus>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getOnboardingStatus>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getOnboardingStatus>>,
+          TError,
+          Awaited<ReturnType<typeof getOnboardingStatus>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Get onboarding progress for the current workspace */
+export function useGetOnboardingStatus<TData = Awaited<ReturnType<typeof getOnboardingStatus>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getOnboardingStatus>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Get onboarding progress for the current workspace */
+export function useGetOnboardingStatus<TData = Awaited<ReturnType<typeof getOnboardingStatus>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getOnboardingStatus>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getGetOnboardingStatusQueryOptions(options)
 
-  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -1124,13 +1376,13 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     /** @summary Save onboarding progress for the current workspace */
 export const useUpdateOnboardingProgress = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateOnboardingProgress>>, TError,UpdateOnboardingProgressMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
- ): UseMutationResult<
+ , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof updateOnboardingProgress>>,
         TError,
         UpdateOnboardingProgressMutationVariables,
         TContext
       > => {
-      return useMutation(getUpdateOnboardingProgressMutationOptions(options));
+      return useMutation(getUpdateOnboardingProgressMutationOptions(options), queryClient);
     }
 
 export const getCompleteSocialAccountsSetupUrl = () => {
@@ -1196,13 +1448,13 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     /** @summary Mark social account setup complete for the current workspace */
 export const useCompleteSocialAccountsSetup = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof completeSocialAccountsSetup>>, TError,void, TContext>, request?: SecondParameter<typeof customFetch>}
- ): UseMutationResult<
+ , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof completeSocialAccountsSetup>>,
         TError,
         void,
         TContext
       > => {
-      return useMutation(getCompleteSocialAccountsSetupMutationOptions(options));
+      return useMutation(getCompleteSocialAccountsSetupMutationOptions(options), queryClient);
     }
 
 export const getGetSocialAccountDetailsUrl = (platform: 'facebook' | 'instagram' | 'whatsapp',) => {
@@ -1239,7 +1491,7 @@ export const getGetSocialAccountDetailsQueryKey = (platform: 'facebook' | 'insta
     }
 
 
-export const getGetSocialAccountDetailsQueryOptions = <TData = Awaited<ReturnType<typeof getSocialAccountDetails>>, TError = ErrorType<ApiError>>(platform: 'facebook' | 'instagram' | 'whatsapp', options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getSocialAccountDetails>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+export const getGetSocialAccountDetailsQueryOptions = <TData = Awaited<ReturnType<typeof getSocialAccountDetails>>, TError = ErrorType<ApiError>>(platform: 'facebook' | 'instagram' | 'whatsapp', options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSocialAccountDetails>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
@@ -1254,7 +1506,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, enabled: platform !== null && platform !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getSocialAccountDetails>>, TError, TData> & { queryKey: QueryKey }
+   return  { queryKey, queryFn, enabled: platform !== null && platform !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getSocialAccountDetails>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
 }
 
 export type GetSocialAccountDetailsQueryResult = NonNullable<Awaited<ReturnType<typeof getSocialAccountDetails>>>
@@ -1266,13 +1518,49 @@ export type GetSocialAccountDetailsQueryError = ErrorType<ApiError>
  * @summary One connected account as the platform sees it
  */
 export function useGetSocialAccountDetails<TData = Awaited<ReturnType<typeof getSocialAccountDetails>>, TError = ErrorType<ApiError>>(
- platform: 'facebook' | 'instagram' | 'whatsapp', options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getSocialAccountDetails>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
-
- ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+ platform: 'facebook' | 'instagram' | 'whatsapp', options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSocialAccountDetails>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getSocialAccountDetails>>,
+          TError,
+          Awaited<ReturnType<typeof getSocialAccountDetails>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Asks the platform for the profile, permissions, metrics and recent posts, so a permissions problem shows as a missing permission rather than an empty chart. Every platform answers the same core shape; the extras are marked below with the platform that sends them. Field values that the platform did not provide are null, not missing.
+ * @summary One connected account as the platform sees it
+ */
+export function useGetSocialAccountDetails<TData = Awaited<ReturnType<typeof getSocialAccountDetails>>, TError = ErrorType<ApiError>>(
+ platform: 'facebook' | 'instagram' | 'whatsapp', options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSocialAccountDetails>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getSocialAccountDetails>>,
+          TError,
+          Awaited<ReturnType<typeof getSocialAccountDetails>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Asks the platform for the profile, permissions, metrics and recent posts, so a permissions problem shows as a missing permission rather than an empty chart. Every platform answers the same core shape; the extras are marked below with the platform that sends them. Field values that the platform did not provide are null, not missing.
+ * @summary One connected account as the platform sees it
+ */
+export function useGetSocialAccountDetails<TData = Awaited<ReturnType<typeof getSocialAccountDetails>>, TError = ErrorType<ApiError>>(
+ platform: 'facebook' | 'instagram' | 'whatsapp', options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSocialAccountDetails>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Asks the platform for the profile, permissions, metrics and recent posts, so a permissions problem shows as a missing permission rather than an empty chart. Every platform answers the same core shape; the extras are marked below with the platform that sends them. Field values that the platform did not provide are null, not missing.
+ * @summary One connected account as the platform sees it
+ */
+export function useGetSocialAccountDetails<TData = Awaited<ReturnType<typeof getSocialAccountDetails>>, TError = ErrorType<ApiError>>(
+ platform: 'facebook' | 'instagram' | 'whatsapp', options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSocialAccountDetails>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getGetSocialAccountDetailsQueryOptions(platform,options)
 
-  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -1316,7 +1604,7 @@ export const getGetSocialConnectionsQueryKey = () => {
     }
 
 
-export const getGetSocialConnectionsQueryOptions = <TData = Awaited<ReturnType<typeof getSocialConnections>>, TError = ErrorType<ApiError>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getSocialConnections>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+export const getGetSocialConnectionsQueryOptions = <TData = Awaited<ReturnType<typeof getSocialConnections>>, TError = ErrorType<ApiError>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSocialConnections>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
@@ -1331,7 +1619,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getSocialConnections>>, TError, TData> & { queryKey: QueryKey }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getSocialConnections>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
 }
 
 export type GetSocialConnectionsQueryResult = NonNullable<Awaited<ReturnType<typeof getSocialConnections>>>
@@ -1340,13 +1628,40 @@ export type GetSocialConnectionsQueryError = ErrorType<ApiError>
 
 /** @summary Get the owner's connected social accounts */
 export function useGetSocialConnections<TData = Awaited<ReturnType<typeof getSocialConnections>>, TError = ErrorType<ApiError>>(
-  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getSocialConnections>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
-
- ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSocialConnections>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getSocialConnections>>,
+          TError,
+          Awaited<ReturnType<typeof getSocialConnections>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Get the owner's connected social accounts */
+export function useGetSocialConnections<TData = Awaited<ReturnType<typeof getSocialConnections>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSocialConnections>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getSocialConnections>>,
+          TError,
+          Awaited<ReturnType<typeof getSocialConnections>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Get the owner's connected social accounts */
+export function useGetSocialConnections<TData = Awaited<ReturnType<typeof getSocialConnections>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSocialConnections>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Get the owner's connected social accounts */
+export function useGetSocialConnections<TData = Awaited<ReturnType<typeof getSocialConnections>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSocialConnections>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getGetSocialConnectionsQueryOptions(options)
 
-  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -1420,13 +1735,13 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     /** @summary Start Facebook or Instagram account authorization */
 export const usePostMetaConnect = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postMetaConnect>>, TError,PostMetaConnectMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
- ): UseMutationResult<
+ , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof postMetaConnect>>,
         TError,
         PostMetaConnectMutationVariables,
         TContext
       > => {
-      return useMutation(getPostMetaConnectMutationOptions(options));
+      return useMutation(getPostMetaConnectMutationOptions(options), queryClient);
     }
 
 export const getDeleteMetaConnectionUrl = (params?: DeleteMetaConnectionParams,) => {
@@ -1499,13 +1814,13 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     /** @summary Disconnect a Meta platform account owned by the authenticated user */
 export const useDeleteMetaConnection = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteMetaConnection>>, TError,DeleteMetaConnectionMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
- ): UseMutationResult<
+ , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof deleteMetaConnection>>,
         TError,
         DeleteMetaConnectionMutationVariables,
         TContext
       > => {
-      return useMutation(getDeleteMetaConnectionMutationOptions(options));
+      return useMutation(getDeleteMetaConnectionMutationOptions(options), queryClient);
     }
 
 export const getMetaOAuthCallbackUrl = () => {
@@ -1541,7 +1856,7 @@ export const getMetaOAuthCallbackQueryKey = () => {
     }
 
 
-export const getMetaOAuthCallbackQueryOptions = <TData = Awaited<ReturnType<typeof metaOAuthCallback>>, TError = ErrorType<void>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof metaOAuthCallback>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+export const getMetaOAuthCallbackQueryOptions = <TData = Awaited<ReturnType<typeof metaOAuthCallback>>, TError = ErrorType<void>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof metaOAuthCallback>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
@@ -1556,7 +1871,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof metaOAuthCallback>>, TError, TData> & { queryKey: QueryKey }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof metaOAuthCallback>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
 }
 
 export type MetaOAuthCallbackQueryResult = NonNullable<Awaited<ReturnType<typeof metaOAuthCallback>>>
@@ -1565,13 +1880,40 @@ export type MetaOAuthCallbackQueryError = ErrorType<void>
 
 /** @summary Complete the Meta authorization callback */
 export function useMetaOAuthCallback<TData = Awaited<ReturnType<typeof metaOAuthCallback>>, TError = ErrorType<void>>(
-  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof metaOAuthCallback>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
-
- ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof metaOAuthCallback>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof metaOAuthCallback>>,
+          TError,
+          Awaited<ReturnType<typeof metaOAuthCallback>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Complete the Meta authorization callback */
+export function useMetaOAuthCallback<TData = Awaited<ReturnType<typeof metaOAuthCallback>>, TError = ErrorType<void>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof metaOAuthCallback>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof metaOAuthCallback>>,
+          TError,
+          Awaited<ReturnType<typeof metaOAuthCallback>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Complete the Meta authorization callback */
+export function useMetaOAuthCallback<TData = Awaited<ReturnType<typeof metaOAuthCallback>>, TError = ErrorType<void>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof metaOAuthCallback>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Complete the Meta authorization callback */
+export function useMetaOAuthCallback<TData = Awaited<ReturnType<typeof metaOAuthCallback>>, TError = ErrorType<void>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof metaOAuthCallback>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getMetaOAuthCallbackQueryOptions(options)
 
-  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -1645,13 +1987,13 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     /** @summary Reuse or create a workspace Evolution instance and request phone-code or QR pairing */
 export const usePostWhatsAppPairingCode = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postWhatsAppPairingCode>>, TError,PostWhatsAppPairingCodeMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
- ): UseMutationResult<
+ , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof postWhatsAppPairingCode>>,
         TError,
         PostWhatsAppPairingCodeMutationVariables,
         TContext
       > => {
-      return useMutation(getPostWhatsAppPairingCodeMutationOptions(options));
+      return useMutation(getPostWhatsAppPairingCodeMutationOptions(options), queryClient);
     }
 
 export const getGetWhatsAppConnectionStatusUrl = (params: GetWhatsAppConnectionStatusParams,) => {
@@ -1694,7 +2036,7 @@ export const getGetWhatsAppConnectionStatusQueryKey = (params?: GetWhatsAppConne
     }
 
 
-export const getGetWhatsAppConnectionStatusQueryOptions = <TData = Awaited<ReturnType<typeof getWhatsAppConnectionStatus>>, TError = ErrorType<ApiError>>(params: GetWhatsAppConnectionStatusParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppConnectionStatus>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+export const getGetWhatsAppConnectionStatusQueryOptions = <TData = Awaited<ReturnType<typeof getWhatsAppConnectionStatus>>, TError = ErrorType<ApiError>>(params: GetWhatsAppConnectionStatusParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppConnectionStatus>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
@@ -1709,7 +2051,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppConnectionStatus>>, TError, TData> & { queryKey: QueryKey }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppConnectionStatus>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
 }
 
 export type GetWhatsAppConnectionStatusQueryResult = NonNullable<Awaited<ReturnType<typeof getWhatsAppConnectionStatus>>>
@@ -1718,13 +2060,40 @@ export type GetWhatsAppConnectionStatusQueryError = ErrorType<ApiError>
 
 /** @summary Check the live Evolution API connection state for the owner's pending instance */
 export function useGetWhatsAppConnectionStatus<TData = Awaited<ReturnType<typeof getWhatsAppConnectionStatus>>, TError = ErrorType<ApiError>>(
- params: GetWhatsAppConnectionStatusParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppConnectionStatus>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
-
- ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+ params: GetWhatsAppConnectionStatusParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppConnectionStatus>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getWhatsAppConnectionStatus>>,
+          TError,
+          Awaited<ReturnType<typeof getWhatsAppConnectionStatus>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Check the live Evolution API connection state for the owner's pending instance */
+export function useGetWhatsAppConnectionStatus<TData = Awaited<ReturnType<typeof getWhatsAppConnectionStatus>>, TError = ErrorType<ApiError>>(
+ params: GetWhatsAppConnectionStatusParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppConnectionStatus>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getWhatsAppConnectionStatus>>,
+          TError,
+          Awaited<ReturnType<typeof getWhatsAppConnectionStatus>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Check the live Evolution API connection state for the owner's pending instance */
+export function useGetWhatsAppConnectionStatus<TData = Awaited<ReturnType<typeof getWhatsAppConnectionStatus>>, TError = ErrorType<ApiError>>(
+ params: GetWhatsAppConnectionStatusParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppConnectionStatus>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Check the live Evolution API connection state for the owner's pending instance */
+export function useGetWhatsAppConnectionStatus<TData = Awaited<ReturnType<typeof getWhatsAppConnectionStatus>>, TError = ErrorType<ApiError>>(
+ params: GetWhatsAppConnectionStatusParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppConnectionStatus>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getGetWhatsAppConnectionStatusQueryOptions(params,options)
 
-  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -1768,7 +2137,7 @@ export const getGetWhatsAppAutoReplySettingsQueryKey = () => {
     }
 
 
-export const getGetWhatsAppAutoReplySettingsQueryOptions = <TData = Awaited<ReturnType<typeof getWhatsAppAutoReplySettings>>, TError = ErrorType<ApiError>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppAutoReplySettings>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+export const getGetWhatsAppAutoReplySettingsQueryOptions = <TData = Awaited<ReturnType<typeof getWhatsAppAutoReplySettings>>, TError = ErrorType<ApiError>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppAutoReplySettings>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
@@ -1783,7 +2152,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppAutoReplySettings>>, TError, TData> & { queryKey: QueryKey }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppAutoReplySettings>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
 }
 
 export type GetWhatsAppAutoReplySettingsQueryResult = NonNullable<Awaited<ReturnType<typeof getWhatsAppAutoReplySettings>>>
@@ -1792,13 +2161,40 @@ export type GetWhatsAppAutoReplySettingsQueryError = ErrorType<ApiError>
 
 /** @summary Get the current workspace WhatsApp automatic-reply settings */
 export function useGetWhatsAppAutoReplySettings<TData = Awaited<ReturnType<typeof getWhatsAppAutoReplySettings>>, TError = ErrorType<ApiError>>(
-  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppAutoReplySettings>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
-
- ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppAutoReplySettings>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getWhatsAppAutoReplySettings>>,
+          TError,
+          Awaited<ReturnType<typeof getWhatsAppAutoReplySettings>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Get the current workspace WhatsApp automatic-reply settings */
+export function useGetWhatsAppAutoReplySettings<TData = Awaited<ReturnType<typeof getWhatsAppAutoReplySettings>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppAutoReplySettings>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getWhatsAppAutoReplySettings>>,
+          TError,
+          Awaited<ReturnType<typeof getWhatsAppAutoReplySettings>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Get the current workspace WhatsApp automatic-reply settings */
+export function useGetWhatsAppAutoReplySettings<TData = Awaited<ReturnType<typeof getWhatsAppAutoReplySettings>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppAutoReplySettings>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Get the current workspace WhatsApp automatic-reply settings */
+export function useGetWhatsAppAutoReplySettings<TData = Awaited<ReturnType<typeof getWhatsAppAutoReplySettings>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppAutoReplySettings>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getGetWhatsAppAutoReplySettingsQueryOptions(options)
 
-  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -1872,13 +2268,13 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     /** @summary Save and optionally enable tested WhatsApp automatic replies */
 export const useSaveWhatsAppAutoReplySettings = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof saveWhatsAppAutoReplySettings>>, TError,SaveWhatsAppAutoReplySettingsMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
- ): UseMutationResult<
+ , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof saveWhatsAppAutoReplySettings>>,
         TError,
         SaveWhatsAppAutoReplySettingsMutationVariables,
         TContext
       > => {
-      return useMutation(getSaveWhatsAppAutoReplySettingsMutationOptions(options));
+      return useMutation(getSaveWhatsAppAutoReplySettingsMutationOptions(options), queryClient);
     }
 
 export const getTestWhatsAppAutoReplyUrl = () => {
@@ -1944,13 +2340,13 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     /** @summary Generate a test preview without sending a WhatsApp message */
 export const useTestWhatsAppAutoReply = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof testWhatsAppAutoReply>>, TError,TestWhatsAppAutoReplyMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
- ): UseMutationResult<
+ , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof testWhatsAppAutoReply>>,
         TError,
         TestWhatsAppAutoReplyMutationVariables,
         TContext
       > => {
-      return useMutation(getTestWhatsAppAutoReplyMutationOptions(options));
+      return useMutation(getTestWhatsAppAutoReplyMutationOptions(options), queryClient);
     }
 
 export const getGetWhatsAppGroupsUrl = () => {
@@ -1986,7 +2382,7 @@ export const getGetWhatsAppGroupsQueryKey = () => {
     }
 
 
-export const getGetWhatsAppGroupsQueryOptions = <TData = Awaited<ReturnType<typeof getWhatsAppGroups>>, TError = ErrorType<ApiError>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppGroups>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+export const getGetWhatsAppGroupsQueryOptions = <TData = Awaited<ReturnType<typeof getWhatsAppGroups>>, TError = ErrorType<ApiError>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppGroups>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
@@ -2001,7 +2397,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppGroups>>, TError, TData> & { queryKey: QueryKey }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppGroups>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
 }
 
 export type GetWhatsAppGroupsQueryResult = NonNullable<Awaited<ReturnType<typeof getWhatsAppGroups>>>
@@ -2010,13 +2406,40 @@ export type GetWhatsAppGroupsQueryError = ErrorType<ApiError>
 
 /** @summary Fetch WhatsApp announcement groups for the owner's connected account */
 export function useGetWhatsAppGroups<TData = Awaited<ReturnType<typeof getWhatsAppGroups>>, TError = ErrorType<ApiError>>(
-  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppGroups>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
-
- ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppGroups>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getWhatsAppGroups>>,
+          TError,
+          Awaited<ReturnType<typeof getWhatsAppGroups>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Fetch WhatsApp announcement groups for the owner's connected account */
+export function useGetWhatsAppGroups<TData = Awaited<ReturnType<typeof getWhatsAppGroups>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppGroups>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getWhatsAppGroups>>,
+          TError,
+          Awaited<ReturnType<typeof getWhatsAppGroups>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Fetch WhatsApp announcement groups for the owner's connected account */
+export function useGetWhatsAppGroups<TData = Awaited<ReturnType<typeof getWhatsAppGroups>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppGroups>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Fetch WhatsApp announcement groups for the owner's connected account */
+export function useGetWhatsAppGroups<TData = Awaited<ReturnType<typeof getWhatsAppGroups>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppGroups>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getGetWhatsAppGroupsQueryOptions(options)
 
-  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -2060,7 +2483,7 @@ export const getGetWhatsAppGroupSelectionsQueryKey = () => {
     }
 
 
-export const getGetWhatsAppGroupSelectionsQueryOptions = <TData = Awaited<ReturnType<typeof getWhatsAppGroupSelections>>, TError = ErrorType<ApiError>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppGroupSelections>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+export const getGetWhatsAppGroupSelectionsQueryOptions = <TData = Awaited<ReturnType<typeof getWhatsAppGroupSelections>>, TError = ErrorType<ApiError>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppGroupSelections>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
@@ -2075,7 +2498,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppGroupSelections>>, TError, TData> & { queryKey: QueryKey }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppGroupSelections>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
 }
 
 export type GetWhatsAppGroupSelectionsQueryResult = NonNullable<Awaited<ReturnType<typeof getWhatsAppGroupSelections>>>
@@ -2084,13 +2507,40 @@ export type GetWhatsAppGroupSelectionsQueryError = ErrorType<ApiError>
 
 /** @summary Get the current owner's saved WhatsApp group selections */
 export function useGetWhatsAppGroupSelections<TData = Awaited<ReturnType<typeof getWhatsAppGroupSelections>>, TError = ErrorType<ApiError>>(
-  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppGroupSelections>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
-
- ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppGroupSelections>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getWhatsAppGroupSelections>>,
+          TError,
+          Awaited<ReturnType<typeof getWhatsAppGroupSelections>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Get the current owner's saved WhatsApp group selections */
+export function useGetWhatsAppGroupSelections<TData = Awaited<ReturnType<typeof getWhatsAppGroupSelections>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppGroupSelections>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getWhatsAppGroupSelections>>,
+          TError,
+          Awaited<ReturnType<typeof getWhatsAppGroupSelections>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Get the current owner's saved WhatsApp group selections */
+export function useGetWhatsAppGroupSelections<TData = Awaited<ReturnType<typeof getWhatsAppGroupSelections>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppGroupSelections>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Get the current owner's saved WhatsApp group selections */
+export function useGetWhatsAppGroupSelections<TData = Awaited<ReturnType<typeof getWhatsAppGroupSelections>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppGroupSelections>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getGetWhatsAppGroupSelectionsQueryOptions(options)
 
-  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -2164,13 +2614,13 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     /** @summary Save selected announcement group JIDs for the current WhatsApp instance */
 export const useSaveWhatsAppGroupSelections = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof saveWhatsAppGroupSelections>>, TError,SaveWhatsAppGroupSelectionsMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
- ): UseMutationResult<
+ , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof saveWhatsAppGroupSelections>>,
         TError,
         SaveWhatsAppGroupSelectionsMutationVariables,
         TContext
       > => {
-      return useMutation(getSaveWhatsAppGroupSelectionsMutationOptions(options));
+      return useMutation(getSaveWhatsAppGroupSelectionsMutationOptions(options), queryClient);
     }
 
 export const getDeleteWhatsAppConnectionUrl = (params?: DeleteWhatsAppConnectionParams,) => {
@@ -2243,13 +2693,13 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     /** @summary Disconnect WhatsApp or cancel a pending pairing */
 export const useDeleteWhatsAppConnection = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteWhatsAppConnection>>, TError,DeleteWhatsAppConnectionMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
- ): UseMutationResult<
+ , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof deleteWhatsAppConnection>>,
         TError,
         DeleteWhatsAppConnectionMutationVariables,
         TContext
       > => {
-      return useMutation(getDeleteWhatsAppConnectionMutationOptions(options));
+      return useMutation(getDeleteWhatsAppConnectionMutationOptions(options), queryClient);
     }
 
 export const getGetWhatsAppProductExtractionsUrl = (params?: GetWhatsAppProductExtractionsParams,) => {
@@ -2301,7 +2751,7 @@ export const getGetWhatsAppProductExtractionsQueryKey = (params?: GetWhatsAppPro
     }
 
 
-export const getGetWhatsAppProductExtractionsQueryOptions = <TData = Awaited<ReturnType<typeof getWhatsAppProductExtractions>>, TError = ErrorType<ApiError>>(params?: GetWhatsAppProductExtractionsParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppProductExtractions>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+export const getGetWhatsAppProductExtractionsQueryOptions = <TData = Awaited<ReturnType<typeof getWhatsAppProductExtractions>>, TError = ErrorType<ApiError>>(params?: GetWhatsAppProductExtractionsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppProductExtractions>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
@@ -2316,7 +2766,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppProductExtractions>>, TError, TData> & { queryKey: QueryKey }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppProductExtractions>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
 }
 
 export type GetWhatsAppProductExtractionsQueryResult = NonNullable<Awaited<ReturnType<typeof getWhatsAppProductExtractions>>>
@@ -2328,13 +2778,49 @@ export type GetWhatsAppProductExtractionsQueryError = ErrorType<ApiError>
  * @summary List product suggestions extracted from WhatsApp messages
  */
 export function useGetWhatsAppProductExtractions<TData = Awaited<ReturnType<typeof getWhatsAppProductExtractions>>, TError = ErrorType<ApiError>>(
- params?: GetWhatsAppProductExtractionsParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppProductExtractions>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
-
- ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+ params: undefined |  GetWhatsAppProductExtractionsParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppProductExtractions>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getWhatsAppProductExtractions>>,
+          TError,
+          Awaited<ReturnType<typeof getWhatsAppProductExtractions>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Returns one page of the review queue together with the extraction job counters and the queue's own totals, so a client can explain why nothing new appeared (a pending download, an association decision the merchant owes, or a failure) and can badge the number of suggestions that actually hold a product instead of counting every message the importer saw. Dismissed suggestions are hidden by default and can be explicitly requested for recovery.
+ * @summary List product suggestions extracted from WhatsApp messages
+ */
+export function useGetWhatsAppProductExtractions<TData = Awaited<ReturnType<typeof getWhatsAppProductExtractions>>, TError = ErrorType<ApiError>>(
+ params?: GetWhatsAppProductExtractionsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppProductExtractions>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getWhatsAppProductExtractions>>,
+          TError,
+          Awaited<ReturnType<typeof getWhatsAppProductExtractions>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Returns one page of the review queue together with the extraction job counters and the queue's own totals, so a client can explain why nothing new appeared (a pending download, an association decision the merchant owes, or a failure) and can badge the number of suggestions that actually hold a product instead of counting every message the importer saw. Dismissed suggestions are hidden by default and can be explicitly requested for recovery.
+ * @summary List product suggestions extracted from WhatsApp messages
+ */
+export function useGetWhatsAppProductExtractions<TData = Awaited<ReturnType<typeof getWhatsAppProductExtractions>>, TError = ErrorType<ApiError>>(
+ params?: GetWhatsAppProductExtractionsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppProductExtractions>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Returns one page of the review queue together with the extraction job counters and the queue's own totals, so a client can explain why nothing new appeared (a pending download, an association decision the merchant owes, or a failure) and can badge the number of suggestions that actually hold a product instead of counting every message the importer saw. Dismissed suggestions are hidden by default and can be explicitly requested for recovery.
+ * @summary List product suggestions extracted from WhatsApp messages
+ */
+export function useGetWhatsAppProductExtractions<TData = Awaited<ReturnType<typeof getWhatsAppProductExtractions>>, TError = ErrorType<ApiError>>(
+ params?: GetWhatsAppProductExtractionsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppProductExtractions>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getGetWhatsAppProductExtractionsQueryOptions(params,options)
 
-  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -2412,13 +2898,13 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
  */
 export const useExtractWhatsAppProductMessages = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof extractWhatsAppProductMessages>>, TError,ExtractWhatsAppProductMessagesMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
- ): UseMutationResult<
+ , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof extractWhatsAppProductMessages>>,
         TError,
         ExtractWhatsAppProductMessagesMutationVariables,
         TContext
       > => {
-      return useMutation(getExtractWhatsAppProductMessagesMutationOptions(options));
+      return useMutation(getExtractWhatsAppProductMessagesMutationOptions(options), queryClient);
     }
 
 export const getCreateProductExtractionDraftUrl = (suggestionId: string,) => {
@@ -2489,13 +2975,13 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
  */
 export const useCreateProductExtractionDraft = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createProductExtractionDraft>>, TError,CreateProductExtractionDraftMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
- ): UseMutationResult<
+ , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof createProductExtractionDraft>>,
         TError,
         CreateProductExtractionDraftMutationVariables,
         TContext
       > => {
-      return useMutation(getCreateProductExtractionDraftMutationOptions(options));
+      return useMutation(getCreateProductExtractionDraftMutationOptions(options), queryClient);
     }
 
 export const getDismissProductExtractionSuggestionUrl = (suggestionId: string,) => {
@@ -2561,13 +3047,13 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     /** @summary Dismiss a suggestion that is not a product */
 export const useDismissProductExtractionSuggestion = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof dismissProductExtractionSuggestion>>, TError,DismissProductExtractionSuggestionMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
- ): UseMutationResult<
+ , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof dismissProductExtractionSuggestion>>,
         TError,
         DismissProductExtractionSuggestionMutationVariables,
         TContext
       > => {
-      return useMutation(getDismissProductExtractionSuggestionMutationOptions(options));
+      return useMutation(getDismissProductExtractionSuggestionMutationOptions(options), queryClient);
     }
 
 export const getReviewProductExtractionSuggestionUrl = (suggestionId: string,) => {
@@ -2638,13 +3124,13 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
  */
 export const useReviewProductExtractionSuggestion = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof reviewProductExtractionSuggestion>>, TError,ReviewProductExtractionSuggestionMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
- ): UseMutationResult<
+ , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof reviewProductExtractionSuggestion>>,
         TError,
         ReviewProductExtractionSuggestionMutationVariables,
         TContext
       > => {
-      return useMutation(getReviewProductExtractionSuggestionMutationOptions(options));
+      return useMutation(getReviewProductExtractionSuggestionMutationOptions(options), queryClient);
     }
 
 export const getGenerateProductPostTextUrl = (id: string,) => {
@@ -2715,13 +3201,13 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
  */
 export const useGenerateProductPostText = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof generateProductPostText>>, TError,GenerateProductPostTextMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
- ): UseMutationResult<
+ , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof generateProductPostText>>,
         TError,
         GenerateProductPostTextMutationVariables,
         TContext
       > => {
-      return useMutation(getGenerateProductPostTextMutationOptions(options));
+      return useMutation(getGenerateProductPostTextMutationOptions(options), queryClient);
     }
 
 export const getSetProductPostTextUrl = (id: string,) => {
@@ -2792,13 +3278,13 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
  */
 export const useSetProductPostText = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setProductPostText>>, TError,SetProductPostTextMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
- ): UseMutationResult<
+ , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof setProductPostText>>,
         TError,
         SetProductPostTextMutationVariables,
         TContext
       > => {
-      return useMutation(getSetProductPostTextMutationOptions(options));
+      return useMutation(getSetProductPostTextMutationOptions(options), queryClient);
     }
 
 export const getPublishCatalogProductsUrl = () => {
@@ -2864,13 +3350,13 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     /** @summary Queue approved products for publication to Meta channels */
 export const usePublishCatalogProducts = <TError = ErrorType<ApiError | ProductPublicationConflict>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof publishCatalogProducts>>, TError,PublishCatalogProductsMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
- ): UseMutationResult<
+ , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof publishCatalogProducts>>,
         TError,
         PublishCatalogProductsMutationVariables,
         TContext
       > => {
-      return useMutation(getPublishCatalogProductsMutationOptions(options));
+      return useMutation(getPublishCatalogProductsMutationOptions(options), queryClient);
     }
 
 export const getReconfigureWhatsAppWebhookUrl = () => {
@@ -2940,13 +3426,13 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
  */
 export const useReconfigureWhatsAppWebhook = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof reconfigureWhatsAppWebhook>>, TError,void, TContext>, request?: SecondParameter<typeof customFetch>}
- ): UseMutationResult<
+ , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof reconfigureWhatsAppWebhook>>,
         TError,
         void,
         TContext
       > => {
-      return useMutation(getReconfigureWhatsAppWebhookMutationOptions(options));
+      return useMutation(getReconfigureWhatsAppWebhookMutationOptions(options), queryClient);
     }
 
 export const getGetMetaAutoReplySettingsUrl = () => {
@@ -2982,7 +3468,7 @@ export const getGetMetaAutoReplySettingsQueryKey = () => {
     }
 
 
-export const getGetMetaAutoReplySettingsQueryOptions = <TData = Awaited<ReturnType<typeof getMetaAutoReplySettings>>, TError = ErrorType<ApiError>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getMetaAutoReplySettings>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+export const getGetMetaAutoReplySettingsQueryOptions = <TData = Awaited<ReturnType<typeof getMetaAutoReplySettings>>, TError = ErrorType<ApiError>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getMetaAutoReplySettings>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
@@ -2997,7 +3483,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getMetaAutoReplySettings>>, TError, TData> & { queryKey: QueryKey }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getMetaAutoReplySettings>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
 }
 
 export type GetMetaAutoReplySettingsQueryResult = NonNullable<Awaited<ReturnType<typeof getMetaAutoReplySettings>>>
@@ -3006,13 +3492,40 @@ export type GetMetaAutoReplySettingsQueryError = ErrorType<ApiError>
 
 /** @summary Get Meta automatic-reply settings, readiness and inbound facts */
 export function useGetMetaAutoReplySettings<TData = Awaited<ReturnType<typeof getMetaAutoReplySettings>>, TError = ErrorType<ApiError>>(
-  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getMetaAutoReplySettings>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
-
- ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getMetaAutoReplySettings>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getMetaAutoReplySettings>>,
+          TError,
+          Awaited<ReturnType<typeof getMetaAutoReplySettings>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Get Meta automatic-reply settings, readiness and inbound facts */
+export function useGetMetaAutoReplySettings<TData = Awaited<ReturnType<typeof getMetaAutoReplySettings>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getMetaAutoReplySettings>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getMetaAutoReplySettings>>,
+          TError,
+          Awaited<ReturnType<typeof getMetaAutoReplySettings>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Get Meta automatic-reply settings, readiness and inbound facts */
+export function useGetMetaAutoReplySettings<TData = Awaited<ReturnType<typeof getMetaAutoReplySettings>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getMetaAutoReplySettings>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Get Meta automatic-reply settings, readiness and inbound facts */
+export function useGetMetaAutoReplySettings<TData = Awaited<ReturnType<typeof getMetaAutoReplySettings>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getMetaAutoReplySettings>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getGetMetaAutoReplySettingsQueryOptions(options)
 
-  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -3090,13 +3603,13 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
  */
 export const useSaveMetaAutoReplySettings = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof saveMetaAutoReplySettings>>, TError,SaveMetaAutoReplySettingsMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
- ): UseMutationResult<
+ , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof saveMetaAutoReplySettings>>,
         TError,
         SaveMetaAutoReplySettingsMutationVariables,
         TContext
       > => {
-      return useMutation(getSaveMetaAutoReplySettingsMutationOptions(options));
+      return useMutation(getSaveMetaAutoReplySettingsMutationOptions(options), queryClient);
     }
 
 export const getActivateMetaWebhookSubscriptionsUrl = () => {
@@ -3162,13 +3675,13 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     /** @summary Renew the Meta webhook subscriptions for the connected accounts */
 export const useActivateMetaWebhookSubscriptions = <TError = ErrorType<ApiError | MetaWebhookSubscriptionsResponse>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof activateMetaWebhookSubscriptions>>, TError,void, TContext>, request?: SecondParameter<typeof customFetch>}
- ): UseMutationResult<
+ , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof activateMetaWebhookSubscriptions>>,
         TError,
         void,
         TContext
       > => {
-      return useMutation(getActivateMetaWebhookSubscriptionsMutationOptions(options));
+      return useMutation(getActivateMetaWebhookSubscriptionsMutationOptions(options), queryClient);
     }
 
 export const getGetPostsUrl = () => {
@@ -3204,7 +3717,7 @@ export const getGetPostsQueryKey = () => {
     }
 
 
-export const getGetPostsQueryOptions = <TData = Awaited<ReturnType<typeof getPosts>>, TError = ErrorType<ApiError>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getPosts>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+export const getGetPostsQueryOptions = <TData = Awaited<ReturnType<typeof getPosts>>, TError = ErrorType<ApiError>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPosts>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
@@ -3219,7 +3732,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getPosts>>, TError, TData> & { queryKey: QueryKey }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getPosts>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
 }
 
 export type GetPostsQueryResult = NonNullable<Awaited<ReturnType<typeof getPosts>>>
@@ -3228,13 +3741,40 @@ export type GetPostsQueryError = ErrorType<ApiError>
 
 /** @summary Get all posts for the current owner */
 export function useGetPosts<TData = Awaited<ReturnType<typeof getPosts>>, TError = ErrorType<ApiError>>(
-  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getPosts>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
-
- ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPosts>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getPosts>>,
+          TError,
+          Awaited<ReturnType<typeof getPosts>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Get all posts for the current owner */
+export function useGetPosts<TData = Awaited<ReturnType<typeof getPosts>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPosts>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getPosts>>,
+          TError,
+          Awaited<ReturnType<typeof getPosts>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Get all posts for the current owner */
+export function useGetPosts<TData = Awaited<ReturnType<typeof getPosts>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPosts>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Get all posts for the current owner */
+export function useGetPosts<TData = Awaited<ReturnType<typeof getPosts>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPosts>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getGetPostsQueryOptions(options)
 
-  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -3308,13 +3848,13 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     /** @summary Create a new post */
 export const useCreatePost = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createPost>>, TError,CreatePostMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
- ): UseMutationResult<
+ , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof createPost>>,
         TError,
         CreatePostMutationVariables,
         TContext
       > => {
-      return useMutation(getCreatePostMutationOptions(options));
+      return useMutation(getCreatePostMutationOptions(options), queryClient);
     }
 
 export const getGetPostsPageUrl = (params?: GetPostsPageParams,) => {
@@ -3357,7 +3897,7 @@ export const getGetPostsPageQueryKey = (params?: GetPostsPageParams,) => {
     }
 
 
-export const getGetPostsPageQueryOptions = <TData = Awaited<ReturnType<typeof getPostsPage>>, TError = ErrorType<ApiError>>(params?: GetPostsPageParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getPostsPage>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+export const getGetPostsPageQueryOptions = <TData = Awaited<ReturnType<typeof getPostsPage>>, TError = ErrorType<ApiError>>(params?: GetPostsPageParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPostsPage>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
@@ -3372,7 +3912,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getPostsPage>>, TError, TData> & { queryKey: QueryKey }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getPostsPage>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
 }
 
 export type GetPostsPageQueryResult = NonNullable<Awaited<ReturnType<typeof getPostsPage>>>
@@ -3381,13 +3921,264 @@ export type GetPostsPageQueryError = ErrorType<ApiError>
 
 /** @summary Get a page of posts for the active workspace */
 export function useGetPostsPage<TData = Awaited<ReturnType<typeof getPostsPage>>, TError = ErrorType<ApiError>>(
- params?: GetPostsPageParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getPostsPage>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
-
- ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+ params: undefined |  GetPostsPageParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPostsPage>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getPostsPage>>,
+          TError,
+          Awaited<ReturnType<typeof getPostsPage>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Get a page of posts for the active workspace */
+export function useGetPostsPage<TData = Awaited<ReturnType<typeof getPostsPage>>, TError = ErrorType<ApiError>>(
+ params?: GetPostsPageParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPostsPage>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getPostsPage>>,
+          TError,
+          Awaited<ReturnType<typeof getPostsPage>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Get a page of posts for the active workspace */
+export function useGetPostsPage<TData = Awaited<ReturnType<typeof getPostsPage>>, TError = ErrorType<ApiError>>(
+ params?: GetPostsPageParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPostsPage>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Get a page of posts for the active workspace */
+export function useGetPostsPage<TData = Awaited<ReturnType<typeof getPostsPage>>, TError = ErrorType<ApiError>>(
+ params?: GetPostsPageParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPostsPage>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getGetPostsPageQueryOptions(params,options)
 
-  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getGetPostAnalyticsHistoryUrl = (id: string,
+    params?: GetPostAnalyticsHistoryParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/posts/${id}/analytics?${stringifiedParams}` : `/api/posts/${id}/analytics`
+}
+
+/**
+ * @summary Get historical metrics for each platform publication of a workspace post
+ */
+export const getPostAnalyticsHistory = async (id: string,
+    params?: GetPostAnalyticsHistoryParams, options?: Parameters<typeof customFetch>[1]): Promise<PostAnalyticsHistory> => {
+
+  return customFetch<PostAnalyticsHistory>(getGetPostAnalyticsHistoryUrl(id,params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetPostAnalyticsHistoryQueryKey = (id: string,
+    params?: GetPostAnalyticsHistoryParams,) => {
+    return [
+    `/api/posts/${id}/analytics`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getGetPostAnalyticsHistoryQueryOptions = <TData = Awaited<ReturnType<typeof getPostAnalyticsHistory>>, TError = ErrorType<ApiError>>(id: string,
+    params?: GetPostAnalyticsHistoryParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPostAnalyticsHistory>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetPostAnalyticsHistoryQueryKey(id,params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getPostAnalyticsHistory>>> = ({ signal }) => getPostAnalyticsHistory(id,params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getPostAnalyticsHistory>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetPostAnalyticsHistoryQueryResult = NonNullable<Awaited<ReturnType<typeof getPostAnalyticsHistory>>>
+export type GetPostAnalyticsHistoryQueryError = ErrorType<ApiError>
+
+
+/** @summary Get historical metrics for each platform publication of a workspace post */
+export function useGetPostAnalyticsHistory<TData = Awaited<ReturnType<typeof getPostAnalyticsHistory>>, TError = ErrorType<ApiError>>(
+ id: string,
+    params: undefined |  GetPostAnalyticsHistoryParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPostAnalyticsHistory>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getPostAnalyticsHistory>>,
+          TError,
+          Awaited<ReturnType<typeof getPostAnalyticsHistory>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Get historical metrics for each platform publication of a workspace post */
+export function useGetPostAnalyticsHistory<TData = Awaited<ReturnType<typeof getPostAnalyticsHistory>>, TError = ErrorType<ApiError>>(
+ id: string,
+    params?: GetPostAnalyticsHistoryParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPostAnalyticsHistory>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getPostAnalyticsHistory>>,
+          TError,
+          Awaited<ReturnType<typeof getPostAnalyticsHistory>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Get historical metrics for each platform publication of a workspace post */
+export function useGetPostAnalyticsHistory<TData = Awaited<ReturnType<typeof getPostAnalyticsHistory>>, TError = ErrorType<ApiError>>(
+ id: string,
+    params?: GetPostAnalyticsHistoryParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPostAnalyticsHistory>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Get historical metrics for each platform publication of a workspace post */
+export function useGetPostAnalyticsHistory<TData = Awaited<ReturnType<typeof getPostAnalyticsHistory>>, TError = ErrorType<ApiError>>(
+ id: string,
+    params?: GetPostAnalyticsHistoryParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPostAnalyticsHistory>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetPostAnalyticsHistoryQueryOptions(id,params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getGetAnalyticsDashboardUrl = (params?: GetAnalyticsDashboardParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/analytics/dashboard?${stringifiedParams}` : `/api/analytics/dashboard`
+}
+
+/**
+ * @summary Aggregate historical post analytics for the active workspace
+ */
+export const getAnalyticsDashboard = async (params?: GetAnalyticsDashboardParams, options?: Parameters<typeof customFetch>[1]): Promise<AnalyticsDashboardResponse> => {
+
+  return customFetch<AnalyticsDashboardResponse>(getGetAnalyticsDashboardUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetAnalyticsDashboardQueryKey = (params?: GetAnalyticsDashboardParams,) => {
+    return [
+    `/api/analytics/dashboard`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getGetAnalyticsDashboardQueryOptions = <TData = Awaited<ReturnType<typeof getAnalyticsDashboard>>, TError = ErrorType<ApiError>>(params?: GetAnalyticsDashboardParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAnalyticsDashboard>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetAnalyticsDashboardQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAnalyticsDashboard>>> = ({ signal }) => getAnalyticsDashboard(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAnalyticsDashboard>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetAnalyticsDashboardQueryResult = NonNullable<Awaited<ReturnType<typeof getAnalyticsDashboard>>>
+export type GetAnalyticsDashboardQueryError = ErrorType<ApiError>
+
+
+/** @summary Aggregate historical post analytics for the active workspace */
+export function useGetAnalyticsDashboard<TData = Awaited<ReturnType<typeof getAnalyticsDashboard>>, TError = ErrorType<ApiError>>(
+ params: undefined |  GetAnalyticsDashboardParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAnalyticsDashboard>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAnalyticsDashboard>>,
+          TError,
+          Awaited<ReturnType<typeof getAnalyticsDashboard>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Aggregate historical post analytics for the active workspace */
+export function useGetAnalyticsDashboard<TData = Awaited<ReturnType<typeof getAnalyticsDashboard>>, TError = ErrorType<ApiError>>(
+ params?: GetAnalyticsDashboardParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAnalyticsDashboard>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAnalyticsDashboard>>,
+          TError,
+          Awaited<ReturnType<typeof getAnalyticsDashboard>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Aggregate historical post analytics for the active workspace */
+export function useGetAnalyticsDashboard<TData = Awaited<ReturnType<typeof getAnalyticsDashboard>>, TError = ErrorType<ApiError>>(
+ params?: GetAnalyticsDashboardParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAnalyticsDashboard>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Aggregate historical post analytics for the active workspace */
+export function useGetAnalyticsDashboard<TData = Awaited<ReturnType<typeof getAnalyticsDashboard>>, TError = ErrorType<ApiError>>(
+ params?: GetAnalyticsDashboardParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAnalyticsDashboard>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetAnalyticsDashboardQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -3438,7 +4229,7 @@ export const getGetPostReportSummaryQueryKey = (params?: GetPostReportSummaryPar
     }
 
 
-export const getGetPostReportSummaryQueryOptions = <TData = Awaited<ReturnType<typeof getPostReportSummary>>, TError = ErrorType<ApiError>>(params: GetPostReportSummaryParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getPostReportSummary>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+export const getGetPostReportSummaryQueryOptions = <TData = Awaited<ReturnType<typeof getPostReportSummary>>, TError = ErrorType<ApiError>>(params: GetPostReportSummaryParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPostReportSummary>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
@@ -3453,7 +4244,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getPostReportSummary>>, TError, TData> & { queryKey: QueryKey }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getPostReportSummary>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
 }
 
 export type GetPostReportSummaryQueryResult = NonNullable<Awaited<ReturnType<typeof getPostReportSummary>>>
@@ -3462,13 +4253,40 @@ export type GetPostReportSummaryQueryError = ErrorType<ApiError>
 
 /** @summary Get workspace post report totals */
 export function useGetPostReportSummary<TData = Awaited<ReturnType<typeof getPostReportSummary>>, TError = ErrorType<ApiError>>(
- params: GetPostReportSummaryParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getPostReportSummary>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
-
- ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+ params: GetPostReportSummaryParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPostReportSummary>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getPostReportSummary>>,
+          TError,
+          Awaited<ReturnType<typeof getPostReportSummary>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Get workspace post report totals */
+export function useGetPostReportSummary<TData = Awaited<ReturnType<typeof getPostReportSummary>>, TError = ErrorType<ApiError>>(
+ params: GetPostReportSummaryParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPostReportSummary>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getPostReportSummary>>,
+          TError,
+          Awaited<ReturnType<typeof getPostReportSummary>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Get workspace post report totals */
+export function useGetPostReportSummary<TData = Awaited<ReturnType<typeof getPostReportSummary>>, TError = ErrorType<ApiError>>(
+ params: GetPostReportSummaryParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPostReportSummary>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Get workspace post report totals */
+export function useGetPostReportSummary<TData = Awaited<ReturnType<typeof getPostReportSummary>>, TError = ErrorType<ApiError>>(
+ params: GetPostReportSummaryParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPostReportSummary>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getGetPostReportSummaryQueryOptions(params,options)
 
-  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -3542,13 +4360,13 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     /** @summary Check cached post IDs in the active workspace */
 export const useGetKnownPostIds = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof getKnownPostIds>>, TError,GetKnownPostIdsMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
- ): UseMutationResult<
+ , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof getKnownPostIds>>,
         TError,
         GetKnownPostIdsMutationVariables,
         TContext
       > => {
-      return useMutation(getGetKnownPostIdsMutationOptions(options));
+      return useMutation(getGetKnownPostIdsMutationOptions(options), queryClient);
     }
 
 export const getUpdatePostUrl = (id: string,) => {
@@ -3619,13 +4437,13 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
  */
 export const useUpdatePost = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updatePost>>, TError,UpdatePostMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
- ): UseMutationResult<
+ , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof updatePost>>,
         TError,
         UpdatePostMutationVariables,
         TContext
       > => {
-      return useMutation(getUpdatePostMutationOptions(options));
+      return useMutation(getUpdatePostMutationOptions(options), queryClient);
     }
 
 export const getDeletePostUrl = (id: string,) => {
@@ -3695,13 +4513,13 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
  */
 export const useDeletePost = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deletePost>>, TError,DeletePostMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
- ): UseMutationResult<
+ , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof deletePost>>,
         TError,
         DeletePostMutationVariables,
         TContext
       > => {
-      return useMutation(getDeletePostMutationOptions(options));
+      return useMutation(getDeletePostMutationOptions(options), queryClient);
     }
 
 export const getRegisterPushTokenUrl = () => {
@@ -3771,13 +4589,13 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
  */
 export const useRegisterPushToken = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof registerPushToken>>, TError,RegisterPushTokenMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
- ): UseMutationResult<
+ , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof registerPushToken>>,
         TError,
         RegisterPushTokenMutationVariables,
         TContext
       > => {
-      return useMutation(getRegisterPushTokenMutationOptions(options));
+      return useMutation(getRegisterPushTokenMutationOptions(options), queryClient);
     }
 
 export const getUnregisterPushTokenUrl = (params: UnregisterPushTokenParams,) => {
@@ -3854,13 +4672,13 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
  */
 export const useUnregisterPushToken = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof unregisterPushToken>>, TError,UnregisterPushTokenMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
- ): UseMutationResult<
+ , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof unregisterPushToken>>,
         TError,
         UnregisterPushTokenMutationVariables,
         TContext
       > => {
-      return useMutation(getUnregisterPushTokenMutationOptions(options));
+      return useMutation(getUnregisterPushTokenMutationOptions(options), queryClient);
     }
 
 export const getListPushTokensUrl = () => {
@@ -3896,7 +4714,7 @@ export const getListPushTokensQueryKey = () => {
     }
 
 
-export const getListPushTokensQueryOptions = <TData = Awaited<ReturnType<typeof listPushTokens>>, TError = ErrorType<ApiError>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listPushTokens>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+export const getListPushTokensQueryOptions = <TData = Awaited<ReturnType<typeof listPushTokens>>, TError = ErrorType<ApiError>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPushTokens>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
@@ -3911,7 +4729,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listPushTokens>>, TError, TData> & { queryKey: QueryKey }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listPushTokens>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
 }
 
 export type ListPushTokensQueryResult = NonNullable<Awaited<ReturnType<typeof listPushTokens>>>
@@ -3920,13 +4738,40 @@ export type ListPushTokensQueryError = ErrorType<ApiError>
 
 /** @summary List the devices registered to the signed-in user */
 export function useListPushTokens<TData = Awaited<ReturnType<typeof listPushTokens>>, TError = ErrorType<ApiError>>(
-  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listPushTokens>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
-
- ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPushTokens>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listPushTokens>>,
+          TError,
+          Awaited<ReturnType<typeof listPushTokens>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary List the devices registered to the signed-in user */
+export function useListPushTokens<TData = Awaited<ReturnType<typeof listPushTokens>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPushTokens>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listPushTokens>>,
+          TError,
+          Awaited<ReturnType<typeof listPushTokens>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary List the devices registered to the signed-in user */
+export function useListPushTokens<TData = Awaited<ReturnType<typeof listPushTokens>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPushTokens>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary List the devices registered to the signed-in user */
+export function useListPushTokens<TData = Awaited<ReturnType<typeof listPushTokens>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPushTokens>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getListPushTokensQueryOptions(options)
 
-  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -4004,13 +4849,13 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
  */
 export const useReportClientError = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof reportClientError>>, TError,ReportClientErrorMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
- ): UseMutationResult<
+ , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof reportClientError>>,
         TError,
         ReportClientErrorMutationVariables,
         TContext
       > => {
-      return useMutation(getReportClientErrorMutationOptions(options));
+      return useMutation(getReportClientErrorMutationOptions(options), queryClient);
     }
 
 export const getGetOrderSummaryUrl = () => {
@@ -4046,7 +4891,7 @@ export const getGetOrderSummaryQueryKey = () => {
     }
 
 
-export const getGetOrderSummaryQueryOptions = <TData = Awaited<ReturnType<typeof getOrderSummary>>, TError = ErrorType<ApiError>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getOrderSummary>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+export const getGetOrderSummaryQueryOptions = <TData = Awaited<ReturnType<typeof getOrderSummary>>, TError = ErrorType<ApiError>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getOrderSummary>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
@@ -4061,7 +4906,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getOrderSummary>>, TError, TData> & { queryKey: QueryKey }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getOrderSummary>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
 }
 
 export type GetOrderSummaryQueryResult = NonNullable<Awaited<ReturnType<typeof getOrderSummary>>>
@@ -4070,13 +4915,40 @@ export type GetOrderSummaryQueryError = ErrorType<ApiError>
 
 /** @summary Counts of orders per status for the current workspace */
 export function useGetOrderSummary<TData = Awaited<ReturnType<typeof getOrderSummary>>, TError = ErrorType<ApiError>>(
-  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getOrderSummary>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
-
- ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getOrderSummary>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getOrderSummary>>,
+          TError,
+          Awaited<ReturnType<typeof getOrderSummary>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Counts of orders per status for the current workspace */
+export function useGetOrderSummary<TData = Awaited<ReturnType<typeof getOrderSummary>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getOrderSummary>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getOrderSummary>>,
+          TError,
+          Awaited<ReturnType<typeof getOrderSummary>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Counts of orders per status for the current workspace */
+export function useGetOrderSummary<TData = Awaited<ReturnType<typeof getOrderSummary>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getOrderSummary>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Counts of orders per status for the current workspace */
+export function useGetOrderSummary<TData = Awaited<ReturnType<typeof getOrderSummary>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getOrderSummary>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getGetOrderSummaryQueryOptions(options)
 
-  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -4127,7 +4999,7 @@ export const getListOrdersQueryKey = (params?: ListOrdersParams,) => {
     }
 
 
-export const getListOrdersQueryOptions = <TData = Awaited<ReturnType<typeof listOrders>>, TError = ErrorType<ApiError>>(params?: ListOrdersParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listOrders>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+export const getListOrdersQueryOptions = <TData = Awaited<ReturnType<typeof listOrders>>, TError = ErrorType<ApiError>>(params?: ListOrdersParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listOrders>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
@@ -4142,7 +5014,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listOrders>>, TError, TData> & { queryKey: QueryKey }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listOrders>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
 }
 
 export type ListOrdersQueryResult = NonNullable<Awaited<ReturnType<typeof listOrders>>>
@@ -4151,13 +5023,40 @@ export type ListOrdersQueryError = ErrorType<ApiError>
 
 /** @summary List the workspace orders, newest first */
 export function useListOrders<TData = Awaited<ReturnType<typeof listOrders>>, TError = ErrorType<ApiError>>(
- params?: ListOrdersParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listOrders>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
-
- ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+ params: undefined |  ListOrdersParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listOrders>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listOrders>>,
+          TError,
+          Awaited<ReturnType<typeof listOrders>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary List the workspace orders, newest first */
+export function useListOrders<TData = Awaited<ReturnType<typeof listOrders>>, TError = ErrorType<ApiError>>(
+ params?: ListOrdersParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listOrders>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listOrders>>,
+          TError,
+          Awaited<ReturnType<typeof listOrders>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary List the workspace orders, newest first */
+export function useListOrders<TData = Awaited<ReturnType<typeof listOrders>>, TError = ErrorType<ApiError>>(
+ params?: ListOrdersParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listOrders>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary List the workspace orders, newest first */
+export function useListOrders<TData = Awaited<ReturnType<typeof listOrders>>, TError = ErrorType<ApiError>>(
+ params?: ListOrdersParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listOrders>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getListOrdersQueryOptions(params,options)
 
-  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -4231,13 +5130,13 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     /** @summary Create a draft order for the workspace */
 export const useCreateOrder = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createOrder>>, TError,CreateOrderMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
- ): UseMutationResult<
+ , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof createOrder>>,
         TError,
         CreateOrderMutationVariables,
         TContext
       > => {
-      return useMutation(getCreateOrderMutationOptions(options));
+      return useMutation(getCreateOrderMutationOptions(options), queryClient);
     }
 
 export const getUpdateOrderStatusUrl = (id: string,) => {
@@ -4304,13 +5203,13 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     /** @summary Move an order to a new status */
 export const useUpdateOrderStatus = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateOrderStatus>>, TError,UpdateOrderStatusMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
- ): UseMutationResult<
+ , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof updateOrderStatus>>,
         TError,
         UpdateOrderStatusMutationVariables,
         TContext
       > => {
-      return useMutation(getUpdateOrderStatusMutationOptions(options));
+      return useMutation(getUpdateOrderStatusMutationOptions(options), queryClient);
     }
 
 export const getUpdateOrderDeliveryUrl = (id: string,) => {
@@ -4377,13 +5276,13 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     /** @summary Update delivery, tracking and collection details */
 export const useUpdateOrderDelivery = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateOrderDelivery>>, TError,UpdateOrderDeliveryMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
- ): UseMutationResult<
+ , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof updateOrderDelivery>>,
         TError,
         UpdateOrderDeliveryMutationVariables,
         TContext
       > => {
-      return useMutation(getUpdateOrderDeliveryMutationOptions(options));
+      return useMutation(getUpdateOrderDeliveryMutationOptions(options), queryClient);
     }
 
 export const getListCatalogProductsUrl = (params?: ListCatalogProductsParams,) => {
@@ -4427,7 +5326,7 @@ export const getListCatalogProductsQueryKey = (params?: ListCatalogProductsParam
     }
 
 
-export const getListCatalogProductsQueryOptions = <TData = Awaited<ReturnType<typeof listCatalogProducts>>, TError = ErrorType<ApiError>>(params?: ListCatalogProductsParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listCatalogProducts>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+export const getListCatalogProductsQueryOptions = <TData = Awaited<ReturnType<typeof listCatalogProducts>>, TError = ErrorType<ApiError>>(params?: ListCatalogProductsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listCatalogProducts>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
@@ -4442,7 +5341,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listCatalogProducts>>, TError, TData> & { queryKey: QueryKey }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listCatalogProducts>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
 }
 
 export type ListCatalogProductsQueryResult = NonNullable<Awaited<ReturnType<typeof listCatalogProducts>>>
@@ -4454,13 +5353,49 @@ export type ListCatalogProductsQueryError = ErrorType<ApiError>
  * @summary List the workspace's product catalog
  */
 export function useListCatalogProducts<TData = Awaited<ReturnType<typeof listCatalogProducts>>, TError = ErrorType<ApiError>>(
- params?: ListCatalogProductsParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listCatalogProducts>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
-
- ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+ params: undefined |  ListCatalogProductsParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listCatalogProducts>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listCatalogProducts>>,
+          TError,
+          Awaited<ReturnType<typeof listCatalogProducts>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Returns every matching product, newest-updated first, each with the fields it is still missing and the publication history that actually went live. The list is not paginated: it is the merchant's whole catalog, which the product editor needs in memory to match against.
+ * @summary List the workspace's product catalog
+ */
+export function useListCatalogProducts<TData = Awaited<ReturnType<typeof listCatalogProducts>>, TError = ErrorType<ApiError>>(
+ params?: ListCatalogProductsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listCatalogProducts>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listCatalogProducts>>,
+          TError,
+          Awaited<ReturnType<typeof listCatalogProducts>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Returns every matching product, newest-updated first, each with the fields it is still missing and the publication history that actually went live. The list is not paginated: it is the merchant's whole catalog, which the product editor needs in memory to match against.
+ * @summary List the workspace's product catalog
+ */
+export function useListCatalogProducts<TData = Awaited<ReturnType<typeof listCatalogProducts>>, TError = ErrorType<ApiError>>(
+ params?: ListCatalogProductsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listCatalogProducts>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Returns every matching product, newest-updated first, each with the fields it is still missing and the publication history that actually went live. The list is not paginated: it is the merchant's whole catalog, which the product editor needs in memory to match against.
+ * @summary List the workspace's product catalog
+ */
+export function useListCatalogProducts<TData = Awaited<ReturnType<typeof listCatalogProducts>>, TError = ErrorType<ApiError>>(
+ params?: ListCatalogProductsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listCatalogProducts>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getListCatalogProductsQueryOptions(params,options)
 
-  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -4538,13 +5473,13 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
  */
 export const useCreateCatalogProduct = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createCatalogProduct>>, TError,CreateCatalogProductMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
- ): UseMutationResult<
+ , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof createCatalogProduct>>,
         TError,
         CreateCatalogProductMutationVariables,
         TContext
       > => {
-      return useMutation(getCreateCatalogProductMutationOptions(options));
+      return useMutation(getCreateCatalogProductMutationOptions(options), queryClient);
     }
 
 export const getListProductCandidatesUrl = (params?: ListProductCandidatesParams,) => {
@@ -4588,7 +5523,7 @@ export const getListProductCandidatesQueryKey = (params?: ListProductCandidatesP
     }
 
 
-export const getListProductCandidatesQueryOptions = <TData = Awaited<ReturnType<typeof listProductCandidates>>, TError = ErrorType<ApiError>>(params?: ListProductCandidatesParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listProductCandidates>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+export const getListProductCandidatesQueryOptions = <TData = Awaited<ReturnType<typeof listProductCandidates>>, TError = ErrorType<ApiError>>(params?: ListProductCandidatesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listProductCandidates>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
@@ -4603,7 +5538,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listProductCandidates>>, TError, TData> & { queryKey: QueryKey }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listProductCandidates>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
 }
 
 export type ListProductCandidatesQueryResult = NonNullable<Awaited<ReturnType<typeof listProductCandidates>>>
@@ -4615,13 +5550,49 @@ export type ListProductCandidatesQueryError = ErrorType<ApiError>
  * @summary Published posts that are not products yet
  */
 export function useListProductCandidates<TData = Awaited<ReturnType<typeof listProductCandidates>>, TError = ErrorType<ApiError>>(
- params?: ListProductCandidatesParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listProductCandidates>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
-
- ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+ params: undefined |  ListProductCandidatesParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listProductCandidates>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listProductCandidates>>,
+          TError,
+          Awaited<ReturnType<typeof listProductCandidates>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * The picker behind "import a post". A candidate is a post that actually went live on Facebook or Instagram and is not linked to any product, so the merchant can turn an existing listing into a catalog entry instead of retyping it. Newest first; posts with neither a title nor a body are excluded.
+ * @summary Published posts that are not products yet
+ */
+export function useListProductCandidates<TData = Awaited<ReturnType<typeof listProductCandidates>>, TError = ErrorType<ApiError>>(
+ params?: ListProductCandidatesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listProductCandidates>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listProductCandidates>>,
+          TError,
+          Awaited<ReturnType<typeof listProductCandidates>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * The picker behind "import a post". A candidate is a post that actually went live on Facebook or Instagram and is not linked to any product, so the merchant can turn an existing listing into a catalog entry instead of retyping it. Newest first; posts with neither a title nor a body are excluded.
+ * @summary Published posts that are not products yet
+ */
+export function useListProductCandidates<TData = Awaited<ReturnType<typeof listProductCandidates>>, TError = ErrorType<ApiError>>(
+ params?: ListProductCandidatesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listProductCandidates>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * The picker behind "import a post". A candidate is a post that actually went live on Facebook or Instagram and is not linked to any product, so the merchant can turn an existing listing into a catalog entry instead of retyping it. Newest first; posts with neither a title nor a body are excluded.
+ * @summary Published posts that are not products yet
+ */
+export function useListProductCandidates<TData = Awaited<ReturnType<typeof listProductCandidates>>, TError = ErrorType<ApiError>>(
+ params?: ListProductCandidatesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listProductCandidates>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getListProductCandidatesQueryOptions(params,options)
 
-  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -4699,13 +5670,13 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
  */
 export const useExtractScannedPostProduct = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof extractScannedPostProduct>>, TError,ExtractScannedPostProductMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
- ): UseMutationResult<
+ , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof extractScannedPostProduct>>,
         TError,
         ExtractScannedPostProductMutationVariables,
         TContext
       > => {
-      return useMutation(getExtractScannedPostProductMutationOptions(options));
+      return useMutation(getExtractScannedPostProductMutationOptions(options), queryClient);
     }
 
 export const getVerifyCatalogProductUrl = (id: string,) => {
@@ -4775,13 +5746,13 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
  */
 export const useVerifyCatalogProduct = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof verifyCatalogProduct>>, TError,VerifyCatalogProductMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
- ): UseMutationResult<
+ , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof verifyCatalogProduct>>,
         TError,
         VerifyCatalogProductMutationVariables,
         TContext
       > => {
-      return useMutation(getVerifyCatalogProductMutationOptions(options));
+      return useMutation(getVerifyCatalogProductMutationOptions(options), queryClient);
     }
 
 export const getImportPostAsProductUrl = (postId: string,) => {
@@ -4851,13 +5822,13 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
  */
 export const useImportPostAsProduct = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof importPostAsProduct>>, TError,ImportPostAsProductMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
- ): UseMutationResult<
+ , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof importPostAsProduct>>,
         TError,
         ImportPostAsProductMutationVariables,
         TContext
       > => {
-      return useMutation(getImportPostAsProductMutationOptions(options));
+      return useMutation(getImportPostAsProductMutationOptions(options), queryClient);
     }
 
 export const getUploadProductMediaUrl = (params?: UploadProductMediaParams,) => {
@@ -4935,13 +5906,13 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
  */
 export const useUploadProductMedia = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof uploadProductMedia>>, TError,UploadProductMediaMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
- ): UseMutationResult<
+ , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof uploadProductMedia>>,
         TError,
         UploadProductMediaMutationVariables,
         TContext
       > => {
-      return useMutation(getUploadProductMediaMutationOptions(options));
+      return useMutation(getUploadProductMediaMutationOptions(options), queryClient);
     }
 
 export const getGetProductPublicMediaUrl = (mediaId: string,
@@ -4989,7 +5960,7 @@ export const getGetProductPublicMediaQueryKey = (mediaId: string,
 
 
 export const getGetProductPublicMediaQueryOptions = <TData = Awaited<ReturnType<typeof getProductPublicMedia>>, TError = ErrorType<ApiError>>(mediaId: string,
-    params: GetProductPublicMediaParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getProductPublicMedia>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+    params: GetProductPublicMediaParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getProductPublicMedia>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
@@ -5004,7 +5975,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, enabled: mediaId !== null && mediaId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getProductPublicMedia>>, TError, TData> & { queryKey: QueryKey }
+   return  { queryKey, queryFn, enabled: mediaId !== null && mediaId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getProductPublicMedia>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
 }
 
 export type GetProductPublicMediaQueryResult = NonNullable<Awaited<ReturnType<typeof getProductPublicMedia>>>
@@ -5017,13 +5988,52 @@ export type GetProductPublicMediaQueryError = ErrorType<ApiError>
  */
 export function useGetProductPublicMedia<TData = Awaited<ReturnType<typeof getProductPublicMedia>>, TError = ErrorType<ApiError>>(
  mediaId: string,
-    params: GetProductPublicMediaParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getProductPublicMedia>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
-
- ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+    params: GetProductPublicMediaParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getProductPublicMedia>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getProductPublicMedia>>,
+          TError,
+          Awaited<ReturnType<typeof getProductPublicMedia>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * No bearer token: `mediaPreviews[].url` points here and is rendered directly by an image tag, so access is granted by the signature instead. The signature covers the media id, the expiry and the variant, which is why a thumbnail link cannot be swapped for the original. The content type follows the stored file — `image/webp` for thumbnails, `image/jpeg` for the Instagram variant, otherwise the original's.
+ * @summary Serve a product's media over a signed link
+ */
+export function useGetProductPublicMedia<TData = Awaited<ReturnType<typeof getProductPublicMedia>>, TError = ErrorType<ApiError>>(
+ mediaId: string,
+    params: GetProductPublicMediaParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getProductPublicMedia>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getProductPublicMedia>>,
+          TError,
+          Awaited<ReturnType<typeof getProductPublicMedia>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * No bearer token: `mediaPreviews[].url` points here and is rendered directly by an image tag, so access is granted by the signature instead. The signature covers the media id, the expiry and the variant, which is why a thumbnail link cannot be swapped for the original. The content type follows the stored file — `image/webp` for thumbnails, `image/jpeg` for the Instagram variant, otherwise the original's.
+ * @summary Serve a product's media over a signed link
+ */
+export function useGetProductPublicMedia<TData = Awaited<ReturnType<typeof getProductPublicMedia>>, TError = ErrorType<ApiError>>(
+ mediaId: string,
+    params: GetProductPublicMediaParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getProductPublicMedia>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * No bearer token: `mediaPreviews[].url` points here and is rendered directly by an image tag, so access is granted by the signature instead. The signature covers the media id, the expiry and the variant, which is why a thumbnail link cannot be swapped for the original. The content type follows the stored file — `image/webp` for thumbnails, `image/jpeg` for the Instagram variant, otherwise the original's.
+ * @summary Serve a product's media over a signed link
+ */
+export function useGetProductPublicMedia<TData = Awaited<ReturnType<typeof getProductPublicMedia>>, TError = ErrorType<ApiError>>(
+ mediaId: string,
+    params: GetProductPublicMediaParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getProductPublicMedia>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getGetProductPublicMediaQueryOptions(mediaId,params,options)
 
-  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -5069,7 +6079,7 @@ export const getGetCatalogProductQueryKey = (id: string,) => {
     }
 
 
-export const getGetCatalogProductQueryOptions = <TData = Awaited<ReturnType<typeof getCatalogProduct>>, TError = ErrorType<ApiError>>(id: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getCatalogProduct>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+export const getGetCatalogProductQueryOptions = <TData = Awaited<ReturnType<typeof getCatalogProduct>>, TError = ErrorType<ApiError>>(id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getCatalogProduct>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
@@ -5084,7 +6094,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, enabled: id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getCatalogProduct>>, TError, TData> & { queryKey: QueryKey }
+   return  { queryKey, queryFn, enabled: id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getCatalogProduct>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
 }
 
 export type GetCatalogProductQueryResult = NonNullable<Awaited<ReturnType<typeof getCatalogProduct>>>
@@ -5097,13 +6107,52 @@ export type GetCatalogProductQueryError = ErrorType<ApiError>
  * @summary One product, with everything a detail screen needs
  */
 export function useGetCatalogProduct<TData = Awaited<ReturnType<typeof getCatalogProduct>>, TError = ErrorType<ApiError>>(
- id: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getCatalogProduct>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
-
- ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+ id: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getCatalogProduct>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getCatalogProduct>>,
+          TError,
+          Awaited<ReturnType<typeof getCatalogProduct>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * The catalog list omits publication history from single-product reads because it only loads it for a page. A detail screen is exactly the place that needs it, so this returns the same product shape as the list item, publication history included, rather than making the screen re-derive it or read a list it may not have loaded.
+ * Readable by any workspace member: the list is, and a member who can see a product in the catalog must be able to open it. Writes are a separate gate (`PUT` requires an owner or admin).
+ * @summary One product, with everything a detail screen needs
+ */
+export function useGetCatalogProduct<TData = Awaited<ReturnType<typeof getCatalogProduct>>, TError = ErrorType<ApiError>>(
+ id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getCatalogProduct>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getCatalogProduct>>,
+          TError,
+          Awaited<ReturnType<typeof getCatalogProduct>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * The catalog list omits publication history from single-product reads because it only loads it for a page. A detail screen is exactly the place that needs it, so this returns the same product shape as the list item, publication history included, rather than making the screen re-derive it or read a list it may not have loaded.
+ * Readable by any workspace member: the list is, and a member who can see a product in the catalog must be able to open it. Writes are a separate gate (`PUT` requires an owner or admin).
+ * @summary One product, with everything a detail screen needs
+ */
+export function useGetCatalogProduct<TData = Awaited<ReturnType<typeof getCatalogProduct>>, TError = ErrorType<ApiError>>(
+ id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getCatalogProduct>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * The catalog list omits publication history from single-product reads because it only loads it for a page. A detail screen is exactly the place that needs it, so this returns the same product shape as the list item, publication history included, rather than making the screen re-derive it or read a list it may not have loaded.
+ * Readable by any workspace member: the list is, and a member who can see a product in the catalog must be able to open it. Writes are a separate gate (`PUT` requires an owner or admin).
+ * @summary One product, with everything a detail screen needs
+ */
+export function useGetCatalogProduct<TData = Awaited<ReturnType<typeof getCatalogProduct>>, TError = ErrorType<ApiError>>(
+ id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getCatalogProduct>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getGetCatalogProductQueryOptions(id,options)
 
-  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -5182,13 +6231,13 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
  */
 export const useUpdateCatalogProduct = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateCatalogProduct>>, TError,UpdateCatalogProductMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
- ): UseMutationResult<
+ , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof updateCatalogProduct>>,
         TError,
         UpdateCatalogProductMutationVariables,
         TContext
       > => {
-      return useMutation(getUpdateCatalogProductMutationOptions(options));
+      return useMutation(getUpdateCatalogProductMutationOptions(options), queryClient);
     }
 
 export const getListInventoryMovementsUrl = (id: string,) => {
@@ -5225,7 +6274,7 @@ export const getListInventoryMovementsQueryKey = (id: string,) => {
     }
 
 
-export const getListInventoryMovementsQueryOptions = <TData = Awaited<ReturnType<typeof listInventoryMovements>>, TError = ErrorType<ApiError>>(id: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listInventoryMovements>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+export const getListInventoryMovementsQueryOptions = <TData = Awaited<ReturnType<typeof listInventoryMovements>>, TError = ErrorType<ApiError>>(id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listInventoryMovements>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
@@ -5240,7 +6289,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, enabled: id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listInventoryMovements>>, TError, TData> & { queryKey: QueryKey }
+   return  { queryKey, queryFn, enabled: id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listInventoryMovements>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
 }
 
 export type ListInventoryMovementsQueryResult = NonNullable<Awaited<ReturnType<typeof listInventoryMovements>>>
@@ -5252,13 +6301,49 @@ export type ListInventoryMovementsQueryError = ErrorType<ApiError>
  * @summary The newest stock movements of one product
  */
 export function useListInventoryMovements<TData = Awaited<ReturnType<typeof listInventoryMovements>>, TError = ErrorType<ApiError>>(
- id: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listInventoryMovements>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
-
- ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+ id: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listInventoryMovements>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listInventoryMovements>>,
+          TError,
+          Awaited<ReturnType<typeof listInventoryMovements>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Opening balances, manual adjustments, and the reservations orders place and release. Newest first, at most 20 — a receipt to explain the current stock, not a ledger export.
+ * @summary The newest stock movements of one product
+ */
+export function useListInventoryMovements<TData = Awaited<ReturnType<typeof listInventoryMovements>>, TError = ErrorType<ApiError>>(
+ id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listInventoryMovements>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listInventoryMovements>>,
+          TError,
+          Awaited<ReturnType<typeof listInventoryMovements>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Opening balances, manual adjustments, and the reservations orders place and release. Newest first, at most 20 — a receipt to explain the current stock, not a ledger export.
+ * @summary The newest stock movements of one product
+ */
+export function useListInventoryMovements<TData = Awaited<ReturnType<typeof listInventoryMovements>>, TError = ErrorType<ApiError>>(
+ id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listInventoryMovements>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Opening balances, manual adjustments, and the reservations orders place and release. Newest first, at most 20 — a receipt to explain the current stock, not a ledger export.
+ * @summary The newest stock movements of one product
+ */
+export function useListInventoryMovements<TData = Awaited<ReturnType<typeof listInventoryMovements>>, TError = ErrorType<ApiError>>(
+ id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listInventoryMovements>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getListInventoryMovementsQueryOptions(id,options)
 
-  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -5303,7 +6388,7 @@ export const getListProductChangesQueryKey = (id: string,) => {
     }
 
 
-export const getListProductChangesQueryOptions = <TData = Awaited<ReturnType<typeof listProductChanges>>, TError = ErrorType<ApiError>>(id: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listProductChanges>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+export const getListProductChangesQueryOptions = <TData = Awaited<ReturnType<typeof listProductChanges>>, TError = ErrorType<ApiError>>(id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listProductChanges>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
@@ -5318,7 +6403,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, enabled: id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listProductChanges>>, TError, TData> & { queryKey: QueryKey }
+   return  { queryKey, queryFn, enabled: id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listProductChanges>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
 }
 
 export type ListProductChangesQueryResult = NonNullable<Awaited<ReturnType<typeof listProductChanges>>>
@@ -5330,13 +6415,49 @@ export type ListProductChangesQueryError = ErrorType<ApiError>
  * @summary Who changed what on a product, and from where
  */
 export function useListProductChanges<TData = Awaited<ReturnType<typeof listProductChanges>>, TError = ErrorType<ApiError>>(
- id: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listProductChanges>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
-
- ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+ id: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listProductChanges>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listProductChanges>>,
+          TError,
+          Awaited<ReturnType<typeof listProductChanges>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * The audit trail. Each record carries the source — a manual edit, an accepted extraction proposal, an order, or publication — which is what lets the merchant tell "I changed this price" from "the customer's message did". Newest first, at most 200.
+ * @summary Who changed what on a product, and from where
+ */
+export function useListProductChanges<TData = Awaited<ReturnType<typeof listProductChanges>>, TError = ErrorType<ApiError>>(
+ id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listProductChanges>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listProductChanges>>,
+          TError,
+          Awaited<ReturnType<typeof listProductChanges>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * The audit trail. Each record carries the source — a manual edit, an accepted extraction proposal, an order, or publication — which is what lets the merchant tell "I changed this price" from "the customer's message did". Newest first, at most 200.
+ * @summary Who changed what on a product, and from where
+ */
+export function useListProductChanges<TData = Awaited<ReturnType<typeof listProductChanges>>, TError = ErrorType<ApiError>>(
+ id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listProductChanges>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * The audit trail. Each record carries the source — a manual edit, an accepted extraction proposal, an order, or publication — which is what lets the merchant tell "I changed this price" from "the customer's message did". Newest first, at most 200.
+ * @summary Who changed what on a product, and from where
+ */
+export function useListProductChanges<TData = Awaited<ReturnType<typeof listProductChanges>>, TError = ErrorType<ApiError>>(
+ id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listProductChanges>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getListProductChangesQueryOptions(id,options)
 
-  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -5388,7 +6509,7 @@ export const getListProductChangeProposalsQueryKey = (params?: ListProductChange
     }
 
 
-export const getListProductChangeProposalsQueryOptions = <TData = Awaited<ReturnType<typeof listProductChangeProposals>>, TError = ErrorType<ApiError>>(params?: ListProductChangeProposalsParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listProductChangeProposals>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+export const getListProductChangeProposalsQueryOptions = <TData = Awaited<ReturnType<typeof listProductChangeProposals>>, TError = ErrorType<ApiError>>(params?: ListProductChangeProposalsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listProductChangeProposals>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
@@ -5403,7 +6524,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listProductChangeProposals>>, TError, TData> & { queryKey: QueryKey }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listProductChangeProposals>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
 }
 
 export type ListProductChangeProposalsQueryResult = NonNullable<Awaited<ReturnType<typeof listProductChangeProposals>>>
@@ -5415,13 +6536,49 @@ export type ListProductChangeProposalsQueryError = ErrorType<ApiError>
  * @summary Updates the extraction queue proposed for existing products
  */
 export function useListProductChangeProposals<TData = Awaited<ReturnType<typeof listProductChangeProposals>>, TError = ErrorType<ApiError>>(
- params?: ListProductChangeProposalsParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listProductChangeProposals>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
-
- ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+ params: undefined |  ListProductChangeProposalsParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listProductChangeProposals>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listProductChangeProposals>>,
+          TError,
+          Awaited<ReturnType<typeof listProductChangeProposals>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Each proposal is a diff against a product that already exists, with the message evidence behind it, so the merchant can accept or reject a price change without retyping it. Newest first, paginated.
+ * @summary Updates the extraction queue proposed for existing products
+ */
+export function useListProductChangeProposals<TData = Awaited<ReturnType<typeof listProductChangeProposals>>, TError = ErrorType<ApiError>>(
+ params?: ListProductChangeProposalsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listProductChangeProposals>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listProductChangeProposals>>,
+          TError,
+          Awaited<ReturnType<typeof listProductChangeProposals>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Each proposal is a diff against a product that already exists, with the message evidence behind it, so the merchant can accept or reject a price change without retyping it. Newest first, paginated.
+ * @summary Updates the extraction queue proposed for existing products
+ */
+export function useListProductChangeProposals<TData = Awaited<ReturnType<typeof listProductChangeProposals>>, TError = ErrorType<ApiError>>(
+ params?: ListProductChangeProposalsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listProductChangeProposals>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Each proposal is a diff against a product that already exists, with the message evidence behind it, so the merchant can accept or reject a price change without retyping it. Newest first, paginated.
+ * @summary Updates the extraction queue proposed for existing products
+ */
+export function useListProductChangeProposals<TData = Awaited<ReturnType<typeof listProductChangeProposals>>, TError = ErrorType<ApiError>>(
+ params?: ListProductChangeProposalsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listProductChangeProposals>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getListProductChangeProposalsQueryOptions(params,options)
 
-  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -5500,13 +6657,13 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
  */
 export const useDecideProductChangeProposal = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof decideProductChangeProposal>>, TError,DecideProductChangeProposalMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
- ): UseMutationResult<
+ , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof decideProductChangeProposal>>,
         TError,
         DecideProductChangeProposalMutationVariables,
         TContext
       > => {
-      return useMutation(getDecideProductChangeProposalMutationOptions(options));
+      return useMutation(getDecideProductChangeProposalMutationOptions(options), queryClient);
     }
 
 export const getRestoreProductExtractionSuggestionUrl = (suggestionId: string,) => {
@@ -5576,13 +6733,13 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
  */
 export const useRestoreProductExtractionSuggestion = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof restoreProductExtractionSuggestion>>, TError,RestoreProductExtractionSuggestionMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
- ): UseMutationResult<
+ , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof restoreProductExtractionSuggestion>>,
         TError,
         RestoreProductExtractionSuggestionMutationVariables,
         TContext
       > => {
-      return useMutation(getRestoreProductExtractionSuggestionMutationOptions(options));
+      return useMutation(getRestoreProductExtractionSuggestionMutationOptions(options), queryClient);
     }
 
 export const getReprocessProductExtractionUrl = (suggestionId: string,) => {
@@ -5652,13 +6809,13 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
  */
 export const useReprocessProductExtraction = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof reprocessProductExtraction>>, TError,ReprocessProductExtractionMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
- ): UseMutationResult<
+ , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof reprocessProductExtraction>>,
         TError,
         ReprocessProductExtractionMutationVariables,
         TContext
       > => {
-      return useMutation(getReprocessProductExtractionMutationOptions(options));
+      return useMutation(getReprocessProductExtractionMutationOptions(options), queryClient);
     }
 
 export const getProposeProductUpdateUrl = (suggestionId: string,) => {
@@ -5729,13 +6886,13 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
  */
 export const useProposeProductUpdate = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof proposeProductUpdate>>, TError,ProposeProductUpdateMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
- ): UseMutationResult<
+ , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof proposeProductUpdate>>,
         TError,
         ProposeProductUpdateMutationVariables,
         TContext
       > => {
-      return useMutation(getProposeProductUpdateMutationOptions(options));
+      return useMutation(getProposeProductUpdateMutationOptions(options), queryClient);
     }
 
 export const getGetProductExtractionMetricsUrl = () => {
@@ -5772,7 +6929,7 @@ export const getGetProductExtractionMetricsQueryKey = () => {
     }
 
 
-export const getGetProductExtractionMetricsQueryOptions = <TData = Awaited<ReturnType<typeof getProductExtractionMetrics>>, TError = ErrorType<ApiError>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getProductExtractionMetrics>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+export const getGetProductExtractionMetricsQueryOptions = <TData = Awaited<ReturnType<typeof getProductExtractionMetrics>>, TError = ErrorType<ApiError>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getProductExtractionMetrics>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
@@ -5787,7 +6944,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getProductExtractionMetrics>>, TError, TData> & { queryKey: QueryKey }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getProductExtractionMetrics>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
 }
 
 export type GetProductExtractionMetricsQueryResult = NonNullable<Awaited<ReturnType<typeof getProductExtractionMetrics>>>
@@ -5799,13 +6956,49 @@ export type GetProductExtractionMetricsQueryError = ErrorType<ApiError>
  * @summary Extraction counters for the last seven days
  */
 export function useGetProductExtractionMetrics<TData = Awaited<ReturnType<typeof getProductExtractionMetrics>>, TError = ErrorType<ApiError>>(
-  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getProductExtractionMetrics>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
-
- ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getProductExtractionMetrics>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getProductExtractionMetrics>>,
+          TError,
+          Awaited<ReturnType<typeof getProductExtractionMetrics>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * How many messages were read, how many became products, and how many proposed updates were accepted. The window is fixed at seven days: this is a health glance for the review screen, not reporting.
+ * @summary Extraction counters for the last seven days
+ */
+export function useGetProductExtractionMetrics<TData = Awaited<ReturnType<typeof getProductExtractionMetrics>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getProductExtractionMetrics>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getProductExtractionMetrics>>,
+          TError,
+          Awaited<ReturnType<typeof getProductExtractionMetrics>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * How many messages were read, how many became products, and how many proposed updates were accepted. The window is fixed at seven days: this is a health glance for the review screen, not reporting.
+ * @summary Extraction counters for the last seven days
+ */
+export function useGetProductExtractionMetrics<TData = Awaited<ReturnType<typeof getProductExtractionMetrics>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getProductExtractionMetrics>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * How many messages were read, how many became products, and how many proposed updates were accepted. The window is fixed at seven days: this is a health glance for the review screen, not reporting.
+ * @summary Extraction counters for the last seven days
+ */
+export function useGetProductExtractionMetrics<TData = Awaited<ReturnType<typeof getProductExtractionMetrics>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getProductExtractionMetrics>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getGetProductExtractionMetricsQueryOptions(options)
 
-  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -5857,7 +7050,7 @@ export const getGetProductPublicationJobsQueryKey = (params?: GetProductPublicat
     }
 
 
-export const getGetProductPublicationJobsQueryOptions = <TData = Awaited<ReturnType<typeof getProductPublicationJobs>>, TError = ErrorType<ApiError>>(params: GetProductPublicationJobsParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getProductPublicationJobs>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+export const getGetProductPublicationJobsQueryOptions = <TData = Awaited<ReturnType<typeof getProductPublicationJobs>>, TError = ErrorType<ApiError>>(params: GetProductPublicationJobsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getProductPublicationJobs>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
@@ -5872,7 +7065,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getProductPublicationJobs>>, TError, TData> & { queryKey: QueryKey }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getProductPublicationJobs>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
 }
 
 export type GetProductPublicationJobsQueryResult = NonNullable<Awaited<ReturnType<typeof getProductPublicationJobs>>>
@@ -5884,13 +7077,49 @@ export type GetProductPublicationJobsQueryError = ErrorType<ApiError>
  * @summary Poll the jobs a publish request created
  */
 export function useGetProductPublicationJobs<TData = Awaited<ReturnType<typeof getProductPublicationJobs>>, TError = ErrorType<ApiError>>(
- params: GetProductPublicationJobsParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getProductPublicationJobs>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
-
- ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+ params: GetProductPublicationJobsParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getProductPublicationJobs>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getProductPublicationJobs>>,
+          TError,
+          Awaited<ReturnType<typeof getProductPublicationJobs>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Same shape as the publish response, so a screen can poll without branching. The request key is what ties the jobs to the click that started them.
+ * @summary Poll the jobs a publish request created
+ */
+export function useGetProductPublicationJobs<TData = Awaited<ReturnType<typeof getProductPublicationJobs>>, TError = ErrorType<ApiError>>(
+ params: GetProductPublicationJobsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getProductPublicationJobs>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getProductPublicationJobs>>,
+          TError,
+          Awaited<ReturnType<typeof getProductPublicationJobs>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Same shape as the publish response, so a screen can poll without branching. The request key is what ties the jobs to the click that started them.
+ * @summary Poll the jobs a publish request created
+ */
+export function useGetProductPublicationJobs<TData = Awaited<ReturnType<typeof getProductPublicationJobs>>, TError = ErrorType<ApiError>>(
+ params: GetProductPublicationJobsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getProductPublicationJobs>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Same shape as the publish response, so a screen can poll without branching. The request key is what ties the jobs to the click that started them.
+ * @summary Poll the jobs a publish request created
+ */
+export function useGetProductPublicationJobs<TData = Awaited<ReturnType<typeof getProductPublicationJobs>>, TError = ErrorType<ApiError>>(
+ params: GetProductPublicationJobsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getProductPublicationJobs>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getGetProductPublicationJobsQueryOptions(params,options)
 
-  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -5968,13 +7197,13 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
  */
 export const useRetryProductPublicationJobs = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof retryProductPublicationJobs>>, TError,RetryProductPublicationJobsMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
- ): UseMutationResult<
+ , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof retryProductPublicationJobs>>,
         TError,
         RetryProductPublicationJobsMutationVariables,
         TContext
       > => {
-      return useMutation(getRetryProductPublicationJobsMutationOptions(options));
+      return useMutation(getRetryProductPublicationJobsMutationOptions(options), queryClient);
     }
 
 export const getGetWhatsAppSyncStatusUrl = () => {
@@ -6011,7 +7240,7 @@ export const getGetWhatsAppSyncStatusQueryKey = () => {
     }
 
 
-export const getGetWhatsAppSyncStatusQueryOptions = <TData = Awaited<ReturnType<typeof getWhatsAppSyncStatus>>, TError = ErrorType<ApiError>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppSyncStatus>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+export const getGetWhatsAppSyncStatusQueryOptions = <TData = Awaited<ReturnType<typeof getWhatsAppSyncStatus>>, TError = ErrorType<ApiError>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppSyncStatus>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
@@ -6026,7 +7255,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppSyncStatus>>, TError, TData> & { queryKey: QueryKey }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppSyncStatus>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
 }
 
 export type GetWhatsAppSyncStatusQueryResult = NonNullable<Awaited<ReturnType<typeof getWhatsAppSyncStatus>>>
@@ -6038,13 +7267,49 @@ export type GetWhatsAppSyncStatusQueryError = ErrorType<ApiError>
  * @summary Per-group sync state and the workspace's sync switches
  */
 export function useGetWhatsAppSyncStatus<TData = Awaited<ReturnType<typeof getWhatsAppSyncStatus>>, TError = ErrorType<ApiError>>(
-  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppSyncStatus>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
-
- ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppSyncStatus>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getWhatsAppSyncStatus>>,
+          TError,
+          Awaited<ReturnType<typeof getWhatsAppSyncStatus>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Selected groups are listed even before their first sync run, with status "idle" and zero counters, so the client can offer "sync now" on a fresh workspace instead of disabling it forever.
+ * @summary Per-group sync state and the workspace's sync switches
+ */
+export function useGetWhatsAppSyncStatus<TData = Awaited<ReturnType<typeof getWhatsAppSyncStatus>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppSyncStatus>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getWhatsAppSyncStatus>>,
+          TError,
+          Awaited<ReturnType<typeof getWhatsAppSyncStatus>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Selected groups are listed even before their first sync run, with status "idle" and zero counters, so the client can offer "sync now" on a fresh workspace instead of disabling it forever.
+ * @summary Per-group sync state and the workspace's sync switches
+ */
+export function useGetWhatsAppSyncStatus<TData = Awaited<ReturnType<typeof getWhatsAppSyncStatus>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppSyncStatus>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Selected groups are listed even before their first sync run, with status "idle" and zero counters, so the client can offer "sync now" on a fresh workspace instead of disabling it forever.
+ * @summary Per-group sync state and the workspace's sync switches
+ */
+export function useGetWhatsAppSyncStatus<TData = Awaited<ReturnType<typeof getWhatsAppSyncStatus>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppSyncStatus>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getGetWhatsAppSyncStatusQueryOptions(options)
 
-  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -6122,13 +7387,13 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
  */
 export const useUpdateWhatsAppSyncSettings = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateWhatsAppSyncSettings>>, TError,UpdateWhatsAppSyncSettingsMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
- ): UseMutationResult<
+ , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof updateWhatsAppSyncSettings>>,
         TError,
         UpdateWhatsAppSyncSettingsMutationVariables,
         TContext
       > => {
-      return useMutation(getUpdateWhatsAppSyncSettingsMutationOptions(options));
+      return useMutation(getUpdateWhatsAppSyncSettingsMutationOptions(options), queryClient);
     }
 
 export const getTriggerWhatsAppSyncUrl = () => {
@@ -6198,13 +7463,13 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
  */
 export const useTriggerWhatsAppSync = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof triggerWhatsAppSync>>, TError,TriggerWhatsAppSyncMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
- ): UseMutationResult<
+ , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof triggerWhatsAppSync>>,
         TError,
         TriggerWhatsAppSyncMutationVariables,
         TContext
       > => {
-      return useMutation(getTriggerWhatsAppSyncMutationOptions(options));
+      return useMutation(getTriggerWhatsAppSyncMutationOptions(options), queryClient);
     }
 
 export const getListWhatsAppGroupMessagesUrl = (groupJid: string,
@@ -6251,7 +7516,7 @@ export const getListWhatsAppGroupMessagesQueryKey = (groupJid: string,
 
 
 export const getListWhatsAppGroupMessagesQueryOptions = <TData = Awaited<ReturnType<typeof listWhatsAppGroupMessages>>, TError = ErrorType<ApiError>>(groupJid: string,
-    params?: ListWhatsAppGroupMessagesParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listWhatsAppGroupMessages>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+    params?: ListWhatsAppGroupMessagesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listWhatsAppGroupMessages>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
@@ -6266,7 +7531,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, enabled: groupJid !== null && groupJid !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listWhatsAppGroupMessages>>, TError, TData> & { queryKey: QueryKey }
+   return  { queryKey, queryFn, enabled: groupJid !== null && groupJid !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listWhatsAppGroupMessages>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
 }
 
 export type ListWhatsAppGroupMessagesQueryResult = NonNullable<Awaited<ReturnType<typeof listWhatsAppGroupMessages>>>
@@ -6276,13 +7541,43 @@ export type ListWhatsAppGroupMessagesQueryError = ErrorType<ApiError>
 /** @summary Page through a WhatsApp group's stored messages */
 export function useListWhatsAppGroupMessages<TData = Awaited<ReturnType<typeof listWhatsAppGroupMessages>>, TError = ErrorType<ApiError>>(
  groupJid: string,
-    params?: ListWhatsAppGroupMessagesParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listWhatsAppGroupMessages>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
-
- ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+    params: undefined |  ListWhatsAppGroupMessagesParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listWhatsAppGroupMessages>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listWhatsAppGroupMessages>>,
+          TError,
+          Awaited<ReturnType<typeof listWhatsAppGroupMessages>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Page through a WhatsApp group's stored messages */
+export function useListWhatsAppGroupMessages<TData = Awaited<ReturnType<typeof listWhatsAppGroupMessages>>, TError = ErrorType<ApiError>>(
+ groupJid: string,
+    params?: ListWhatsAppGroupMessagesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listWhatsAppGroupMessages>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listWhatsAppGroupMessages>>,
+          TError,
+          Awaited<ReturnType<typeof listWhatsAppGroupMessages>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Page through a WhatsApp group's stored messages */
+export function useListWhatsAppGroupMessages<TData = Awaited<ReturnType<typeof listWhatsAppGroupMessages>>, TError = ErrorType<ApiError>>(
+ groupJid: string,
+    params?: ListWhatsAppGroupMessagesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listWhatsAppGroupMessages>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Page through a WhatsApp group's stored messages */
+export function useListWhatsAppGroupMessages<TData = Awaited<ReturnType<typeof listWhatsAppGroupMessages>>, TError = ErrorType<ApiError>>(
+ groupJid: string,
+    params?: ListWhatsAppGroupMessagesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listWhatsAppGroupMessages>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getListWhatsAppGroupMessagesQueryOptions(groupJid,params,options)
 
-  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -6334,7 +7629,7 @@ export const getListMetaInboxQueryKey = (params?: ListMetaInboxParams,) => {
     }
 
 
-export const getListMetaInboxQueryOptions = <TData = Awaited<ReturnType<typeof listMetaInbox>>, TError = ErrorType<ApiError>>(params?: ListMetaInboxParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listMetaInbox>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+export const getListMetaInboxQueryOptions = <TData = Awaited<ReturnType<typeof listMetaInbox>>, TError = ErrorType<ApiError>>(params?: ListMetaInboxParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listMetaInbox>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
@@ -6349,7 +7644,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listMetaInbox>>, TError, TData> & { queryKey: QueryKey }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listMetaInbox>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
 }
 
 export type ListMetaInboxQueryResult = NonNullable<Awaited<ReturnType<typeof listMetaInbox>>>
@@ -6361,13 +7656,49 @@ export type ListMetaInboxQueryError = ErrorType<ApiError>
  * @summary The Facebook and Instagram inbox
  */
 export function useListMetaInbox<TData = Awaited<ReturnType<typeof listMetaInbox>>, TError = ErrorType<ApiError>>(
- params?: ListMetaInboxParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listMetaInbox>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
-
- ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+ params: undefined |  ListMetaInboxParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listMetaInbox>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listMetaInbox>>,
+          TError,
+          Awaited<ReturnType<typeof listMetaInbox>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Messages and comments from both platforms in one feed, newest first, at most 100 per page. The response opens with the webhook's own state, so a screen can say "Meta has not called us since Tuesday" instead of showing an empty inbox with no explanation.
+ * @summary The Facebook and Instagram inbox
+ */
+export function useListMetaInbox<TData = Awaited<ReturnType<typeof listMetaInbox>>, TError = ErrorType<ApiError>>(
+ params?: ListMetaInboxParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listMetaInbox>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listMetaInbox>>,
+          TError,
+          Awaited<ReturnType<typeof listMetaInbox>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Messages and comments from both platforms in one feed, newest first, at most 100 per page. The response opens with the webhook's own state, so a screen can say "Meta has not called us since Tuesday" instead of showing an empty inbox with no explanation.
+ * @summary The Facebook and Instagram inbox
+ */
+export function useListMetaInbox<TData = Awaited<ReturnType<typeof listMetaInbox>>, TError = ErrorType<ApiError>>(
+ params?: ListMetaInboxParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listMetaInbox>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Messages and comments from both platforms in one feed, newest first, at most 100 per page. The response opens with the webhook's own state, so a screen can say "Meta has not called us since Tuesday" instead of showing an empty inbox with no explanation.
+ * @summary The Facebook and Instagram inbox
+ */
+export function useListMetaInbox<TData = Awaited<ReturnType<typeof listMetaInbox>>, TError = ErrorType<ApiError>>(
+ params?: ListMetaInboxParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listMetaInbox>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getListMetaInboxQueryOptions(params,options)
 
-  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -6446,13 +7777,13 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
  */
 export const useSendMetaInboxReply = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof sendMetaInboxReply>>, TError,SendMetaInboxReplyMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
- ): UseMutationResult<
+ , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof sendMetaInboxReply>>,
         TError,
         SendMetaInboxReplyMutationVariables,
         TContext
       > => {
-      return useMutation(getSendMetaInboxReplyMutationOptions(options));
+      return useMutation(getSendMetaInboxReplyMutationOptions(options), queryClient);
     }
 
 export const getRetryMetaInboxAutoReplyUrl = (id: string,) => {
@@ -6522,13 +7853,13 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
  */
 export const useRetryMetaInboxAutoReply = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof retryMetaInboxAutoReply>>, TError,RetryMetaInboxAutoReplyMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
- ): UseMutationResult<
+ , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof retryMetaInboxAutoReply>>,
         TError,
         RetryMetaInboxAutoReplyMutationVariables,
         TContext
       > => {
-      return useMutation(getRetryMetaInboxAutoReplyMutationOptions(options));
+      return useMutation(getRetryMetaInboxAutoReplyMutationOptions(options), queryClient);
     }
 
 export const getConfirmMetaInboxReplyNotSentUrl = (id: string,) => {
@@ -6598,13 +7929,13 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
  */
 export const useConfirmMetaInboxReplyNotSent = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof confirmMetaInboxReplyNotSent>>, TError,ConfirmMetaInboxReplyNotSentMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
- ): UseMutationResult<
+ , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof confirmMetaInboxReplyNotSent>>,
         TError,
         ConfirmMetaInboxReplyNotSentMutationVariables,
         TContext
       > => {
-      return useMutation(getConfirmMetaInboxReplyNotSentMutationOptions(options));
+      return useMutation(getConfirmMetaInboxReplyNotSentMutationOptions(options), queryClient);
     }
 
 export const getGetMetaAutoReplyHistoricalPostsUrl = () => {
@@ -6641,7 +7972,7 @@ export const getGetMetaAutoReplyHistoricalPostsQueryKey = () => {
     }
 
 
-export const getGetMetaAutoReplyHistoricalPostsQueryOptions = <TData = Awaited<ReturnType<typeof getMetaAutoReplyHistoricalPosts>>, TError = ErrorType<ApiError>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getMetaAutoReplyHistoricalPosts>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+export const getGetMetaAutoReplyHistoricalPostsQueryOptions = <TData = Awaited<ReturnType<typeof getMetaAutoReplyHistoricalPosts>>, TError = ErrorType<ApiError>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getMetaAutoReplyHistoricalPosts>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
@@ -6656,7 +7987,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getMetaAutoReplyHistoricalPosts>>, TError, TData> & { queryKey: QueryKey }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getMetaAutoReplyHistoricalPosts>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
 }
 
 export type GetMetaAutoReplyHistoricalPostsQueryResult = NonNullable<Awaited<ReturnType<typeof getMetaAutoReplyHistoricalPosts>>>
@@ -6668,13 +7999,49 @@ export type GetMetaAutoReplyHistoricalPostsQueryError = ErrorType<ApiError>
  * @summary Published posts that could receive automatic comment replies
  */
 export function useGetMetaAutoReplyHistoricalPosts<TData = Awaited<ReturnType<typeof getMetaAutoReplyHistoricalPosts>>, TError = ErrorType<ApiError>>(
-  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getMetaAutoReplyHistoricalPosts>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
-
- ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getMetaAutoReplyHistoricalPosts>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getMetaAutoReplyHistoricalPosts>>,
+          TError,
+          Awaited<ReturnType<typeof getMetaAutoReplyHistoricalPosts>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Per platform, whether the feature is ready and why not if it is not, plus the posts with comments old enough to answer. `posts` is empty when `ready` is false, so the picker can show the reason instead of a dead list.
+ * @summary Published posts that could receive automatic comment replies
+ */
+export function useGetMetaAutoReplyHistoricalPosts<TData = Awaited<ReturnType<typeof getMetaAutoReplyHistoricalPosts>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getMetaAutoReplyHistoricalPosts>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getMetaAutoReplyHistoricalPosts>>,
+          TError,
+          Awaited<ReturnType<typeof getMetaAutoReplyHistoricalPosts>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Per platform, whether the feature is ready and why not if it is not, plus the posts with comments old enough to answer. `posts` is empty when `ready` is false, so the picker can show the reason instead of a dead list.
+ * @summary Published posts that could receive automatic comment replies
+ */
+export function useGetMetaAutoReplyHistoricalPosts<TData = Awaited<ReturnType<typeof getMetaAutoReplyHistoricalPosts>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getMetaAutoReplyHistoricalPosts>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Per platform, whether the feature is ready and why not if it is not, plus the posts with comments old enough to answer. `posts` is empty when `ready` is false, so the picker can show the reason instead of a dead list.
+ * @summary Published posts that could receive automatic comment replies
+ */
+export function useGetMetaAutoReplyHistoricalPosts<TData = Awaited<ReturnType<typeof getMetaAutoReplyHistoricalPosts>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getMetaAutoReplyHistoricalPosts>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getGetMetaAutoReplyHistoricalPostsQueryOptions(options)
 
-  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -6752,13 +8119,13 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
  */
 export const useQueueMetaAutoReplyHistoricalComments = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof queueMetaAutoReplyHistoricalComments>>, TError,QueueMetaAutoReplyHistoricalCommentsMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
- ): UseMutationResult<
+ , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof queueMetaAutoReplyHistoricalComments>>,
         TError,
         QueueMetaAutoReplyHistoricalCommentsMutationVariables,
         TContext
       > => {
-      return useMutation(getQueueMetaAutoReplyHistoricalCommentsMutationOptions(options));
+      return useMutation(getQueueMetaAutoReplyHistoricalCommentsMutationOptions(options), queryClient);
     }
 
 export const getTestMetaAutoReplyUrl = () => {
@@ -6828,13 +8195,13 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
  */
 export const useTestMetaAutoReply = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof testMetaAutoReply>>, TError,TestMetaAutoReplyMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
- ): UseMutationResult<
+ , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof testMetaAutoReply>>,
         TError,
         TestMetaAutoReplyMutationVariables,
         TContext
       > => {
-      return useMutation(getTestMetaAutoReplyMutationOptions(options));
+      return useMutation(getTestMetaAutoReplyMutationOptions(options), queryClient);
     }
 
 export const getGetWhatsAppMediaUrlUrl = (mediaId: string,
@@ -6882,7 +8249,7 @@ export const getGetWhatsAppMediaUrlQueryKey = (mediaId: string,
 
 
 export const getGetWhatsAppMediaUrlQueryOptions = <TData = Awaited<ReturnType<typeof getWhatsAppMediaUrl>>, TError = ErrorType<ApiError>>(mediaId: string,
-    params?: GetWhatsAppMediaUrlParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppMediaUrl>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+    params?: GetWhatsAppMediaUrlParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppMediaUrl>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
@@ -6897,7 +8264,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, enabled: mediaId !== null && mediaId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppMediaUrl>>, TError, TData> & { queryKey: QueryKey }
+   return  { queryKey, queryFn, enabled: mediaId !== null && mediaId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppMediaUrl>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
 }
 
 export type GetWhatsAppMediaUrlQueryResult = NonNullable<Awaited<ReturnType<typeof getWhatsAppMediaUrl>>>
@@ -6910,13 +8277,52 @@ export type GetWhatsAppMediaUrlQueryError = ErrorType<ApiError>
  */
 export function useGetWhatsAppMediaUrl<TData = Awaited<ReturnType<typeof getWhatsAppMediaUrl>>, TError = ErrorType<ApiError>>(
  mediaId: string,
-    params?: GetWhatsAppMediaUrlParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppMediaUrl>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
-
- ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+    params: undefined |  GetWhatsAppMediaUrlParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppMediaUrl>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getWhatsAppMediaUrl>>,
+          TError,
+          Awaited<ReturnType<typeof getWhatsAppMediaUrl>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Signed URLs expire; this re-issues one without re-downloading. The file itself is served by the public signed endpoint.
+ * @summary Mint a fresh signed URL for a stored WhatsApp media file
+ */
+export function useGetWhatsAppMediaUrl<TData = Awaited<ReturnType<typeof getWhatsAppMediaUrl>>, TError = ErrorType<ApiError>>(
+ mediaId: string,
+    params?: GetWhatsAppMediaUrlParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppMediaUrl>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getWhatsAppMediaUrl>>,
+          TError,
+          Awaited<ReturnType<typeof getWhatsAppMediaUrl>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Signed URLs expire; this re-issues one without re-downloading. The file itself is served by the public signed endpoint.
+ * @summary Mint a fresh signed URL for a stored WhatsApp media file
+ */
+export function useGetWhatsAppMediaUrl<TData = Awaited<ReturnType<typeof getWhatsAppMediaUrl>>, TError = ErrorType<ApiError>>(
+ mediaId: string,
+    params?: GetWhatsAppMediaUrlParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppMediaUrl>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Signed URLs expire; this re-issues one without re-downloading. The file itself is served by the public signed endpoint.
+ * @summary Mint a fresh signed URL for a stored WhatsApp media file
+ */
+export function useGetWhatsAppMediaUrl<TData = Awaited<ReturnType<typeof getWhatsAppMediaUrl>>, TError = ErrorType<ApiError>>(
+ mediaId: string,
+    params?: GetWhatsAppMediaUrlParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppMediaUrl>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getGetWhatsAppMediaUrlQueryOptions(mediaId,params,options)
 
-  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -6961,7 +8367,7 @@ export const getGetWhatsAppMediaQueryKey = (mediaId: string,) => {
     }
 
 
-export const getGetWhatsAppMediaQueryOptions = <TData = Awaited<ReturnType<typeof getWhatsAppMedia>>, TError = ErrorType<ApiError>>(mediaId: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppMedia>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+export const getGetWhatsAppMediaQueryOptions = <TData = Awaited<ReturnType<typeof getWhatsAppMedia>>, TError = ErrorType<ApiError>>(mediaId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppMedia>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
@@ -6976,7 +8382,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, enabled: mediaId !== null && mediaId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppMedia>>, TError, TData> & { queryKey: QueryKey }
+   return  { queryKey, queryFn, enabled: mediaId !== null && mediaId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppMedia>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
 }
 
 export type GetWhatsAppMediaQueryResult = NonNullable<Awaited<ReturnType<typeof getWhatsAppMedia>>>
@@ -6988,13 +8394,49 @@ export type GetWhatsAppMediaQueryError = ErrorType<ApiError>
  * @summary Serve a stored WhatsApp attachment to a signed-in member
  */
 export function useGetWhatsAppMedia<TData = Awaited<ReturnType<typeof getWhatsAppMedia>>, TError = ErrorType<ApiError>>(
- mediaId: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppMedia>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
-
- ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+ mediaId: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppMedia>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getWhatsAppMedia>>,
+          TError,
+          Awaited<ReturnType<typeof getWhatsAppMedia>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * The authenticated counterpart of the public signed link, for callers that already hold a session — the app uses it where it has a token and no signature to hand. Returns the original file; thumbnails come from the public endpoint with `variant=thumbnail`.
+ * @summary Serve a stored WhatsApp attachment to a signed-in member
+ */
+export function useGetWhatsAppMedia<TData = Awaited<ReturnType<typeof getWhatsAppMedia>>, TError = ErrorType<ApiError>>(
+ mediaId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppMedia>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getWhatsAppMedia>>,
+          TError,
+          Awaited<ReturnType<typeof getWhatsAppMedia>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * The authenticated counterpart of the public signed link, for callers that already hold a session — the app uses it where it has a token and no signature to hand. Returns the original file; thumbnails come from the public endpoint with `variant=thumbnail`.
+ * @summary Serve a stored WhatsApp attachment to a signed-in member
+ */
+export function useGetWhatsAppMedia<TData = Awaited<ReturnType<typeof getWhatsAppMedia>>, TError = ErrorType<ApiError>>(
+ mediaId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppMedia>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * The authenticated counterpart of the public signed link, for callers that already hold a session — the app uses it where it has a token and no signature to hand. Returns the original file; thumbnails come from the public endpoint with `variant=thumbnail`.
+ * @summary Serve a stored WhatsApp attachment to a signed-in member
+ */
+export function useGetWhatsAppMedia<TData = Awaited<ReturnType<typeof getWhatsAppMedia>>, TError = ErrorType<ApiError>>(
+ mediaId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppMedia>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getGetWhatsAppMediaQueryOptions(mediaId,options)
 
-  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -7050,7 +8492,7 @@ export const getGetWhatsAppPublicMediaQueryKey = (mediaId: string,
 
 
 export const getGetWhatsAppPublicMediaQueryOptions = <TData = Awaited<ReturnType<typeof getWhatsAppPublicMedia>>, TError = ErrorType<ApiError>>(mediaId: string,
-    params: GetWhatsAppPublicMediaParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppPublicMedia>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+    params: GetWhatsAppPublicMediaParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppPublicMedia>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
@@ -7065,7 +8507,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, enabled: mediaId !== null && mediaId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppPublicMedia>>, TError, TData> & { queryKey: QueryKey }
+   return  { queryKey, queryFn, enabled: mediaId !== null && mediaId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppPublicMedia>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
 }
 
 export type GetWhatsAppPublicMediaQueryResult = NonNullable<Awaited<ReturnType<typeof getWhatsAppPublicMedia>>>
@@ -7078,13 +8520,52 @@ export type GetWhatsAppPublicMediaQueryError = ErrorType<ApiError>
  */
 export function useGetWhatsAppPublicMedia<TData = Awaited<ReturnType<typeof getWhatsAppPublicMedia>>, TError = ErrorType<ApiError>>(
  mediaId: string,
-    params: GetWhatsAppPublicMediaParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppPublicMedia>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
-
- ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+    params: GetWhatsAppPublicMediaParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppPublicMedia>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getWhatsAppPublicMedia>>,
+          TError,
+          Awaited<ReturnType<typeof getWhatsAppPublicMedia>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * No bearer token: message media previews point here and are rendered directly by an image tag, so access is granted by the signature instead. The signature covers the media id, the expiry and the variant, which is why a thumbnail link cannot be swapped for the original.
+ * @summary Serve a WhatsApp attachment over a signed link
+ */
+export function useGetWhatsAppPublicMedia<TData = Awaited<ReturnType<typeof getWhatsAppPublicMedia>>, TError = ErrorType<ApiError>>(
+ mediaId: string,
+    params: GetWhatsAppPublicMediaParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppPublicMedia>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getWhatsAppPublicMedia>>,
+          TError,
+          Awaited<ReturnType<typeof getWhatsAppPublicMedia>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * No bearer token: message media previews point here and are rendered directly by an image tag, so access is granted by the signature instead. The signature covers the media id, the expiry and the variant, which is why a thumbnail link cannot be swapped for the original.
+ * @summary Serve a WhatsApp attachment over a signed link
+ */
+export function useGetWhatsAppPublicMedia<TData = Awaited<ReturnType<typeof getWhatsAppPublicMedia>>, TError = ErrorType<ApiError>>(
+ mediaId: string,
+    params: GetWhatsAppPublicMediaParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppPublicMedia>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * No bearer token: message media previews point here and are rendered directly by an image tag, so access is granted by the signature instead. The signature covers the media id, the expiry and the variant, which is why a thumbnail link cannot be swapped for the original.
+ * @summary Serve a WhatsApp attachment over a signed link
+ */
+export function useGetWhatsAppPublicMedia<TData = Awaited<ReturnType<typeof getWhatsAppPublicMedia>>, TError = ErrorType<ApiError>>(
+ mediaId: string,
+    params: GetWhatsAppPublicMediaParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWhatsAppPublicMedia>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getGetWhatsAppPublicMediaQueryOptions(mediaId,params,options)
 
-  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -7129,7 +8610,7 @@ export const getListWhatsAppDirectConversationsQueryKey = () => {
     }
 
 
-export const getListWhatsAppDirectConversationsQueryOptions = <TData = Awaited<ReturnType<typeof listWhatsAppDirectConversations>>, TError = ErrorType<ApiError>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listWhatsAppDirectConversations>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+export const getListWhatsAppDirectConversationsQueryOptions = <TData = Awaited<ReturnType<typeof listWhatsAppDirectConversations>>, TError = ErrorType<ApiError>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listWhatsAppDirectConversations>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
@@ -7144,7 +8625,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listWhatsAppDirectConversations>>, TError, TData> & { queryKey: QueryKey }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listWhatsAppDirectConversations>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
 }
 
 export type ListWhatsAppDirectConversationsQueryResult = NonNullable<Awaited<ReturnType<typeof listWhatsAppDirectConversations>>>
@@ -7156,13 +8637,49 @@ export type ListWhatsAppDirectConversationsQueryError = ErrorType<ApiError>
  * @summary The workspace's one-to-one WhatsApp conversations
  */
 export function useListWhatsAppDirectConversations<TData = Awaited<ReturnType<typeof listWhatsAppDirectConversations>>, TError = ErrorType<ApiError>>(
-  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listWhatsAppDirectConversations>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
-
- ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listWhatsAppDirectConversations>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listWhatsAppDirectConversations>>,
+          TError,
+          Awaited<ReturnType<typeof listWhatsAppDirectConversations>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * One row per customer number, newest message first, at most 100. Only conversations with a message still inside the retention window appear, and every row carries the preview and the last delivery status so the list can be rendered without a second request per conversation.
+ * @summary The workspace's one-to-one WhatsApp conversations
+ */
+export function useListWhatsAppDirectConversations<TData = Awaited<ReturnType<typeof listWhatsAppDirectConversations>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listWhatsAppDirectConversations>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listWhatsAppDirectConversations>>,
+          TError,
+          Awaited<ReturnType<typeof listWhatsAppDirectConversations>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * One row per customer number, newest message first, at most 100. Only conversations with a message still inside the retention window appear, and every row carries the preview and the last delivery status so the list can be rendered without a second request per conversation.
+ * @summary The workspace's one-to-one WhatsApp conversations
+ */
+export function useListWhatsAppDirectConversations<TData = Awaited<ReturnType<typeof listWhatsAppDirectConversations>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listWhatsAppDirectConversations>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * One row per customer number, newest message first, at most 100. Only conversations with a message still inside the retention window appear, and every row carries the preview and the last delivery status so the list can be rendered without a second request per conversation.
+ * @summary The workspace's one-to-one WhatsApp conversations
+ */
+export function useListWhatsAppDirectConversations<TData = Awaited<ReturnType<typeof listWhatsAppDirectConversations>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listWhatsAppDirectConversations>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getListWhatsAppDirectConversationsQueryOptions(options)
 
-  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -7214,7 +8731,7 @@ export const getListWhatsAppDirectMessagesQueryKey = (params?: ListWhatsAppDirec
     }
 
 
-export const getListWhatsAppDirectMessagesQueryOptions = <TData = Awaited<ReturnType<typeof listWhatsAppDirectMessages>>, TError = ErrorType<ApiError>>(params: ListWhatsAppDirectMessagesParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listWhatsAppDirectMessages>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+export const getListWhatsAppDirectMessagesQueryOptions = <TData = Awaited<ReturnType<typeof listWhatsAppDirectMessages>>, TError = ErrorType<ApiError>>(params: ListWhatsAppDirectMessagesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listWhatsAppDirectMessages>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
@@ -7229,7 +8746,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listWhatsAppDirectMessages>>, TError, TData> & { queryKey: QueryKey }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listWhatsAppDirectMessages>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
 }
 
 export type ListWhatsAppDirectMessagesQueryResult = NonNullable<Awaited<ReturnType<typeof listWhatsAppDirectMessages>>>
@@ -7241,13 +8758,49 @@ export type ListWhatsAppDirectMessagesQueryError = ErrorType<ApiError>
  * @summary One conversation's messages, newest first
  */
 export function useListWhatsAppDirectMessages<TData = Awaited<ReturnType<typeof listWhatsAppDirectMessages>>, TError = ErrorType<ApiError>>(
- params: ListWhatsAppDirectMessagesParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listWhatsAppDirectMessages>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
-
- ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+ params: ListWhatsAppDirectMessagesParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listWhatsAppDirectMessages>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listWhatsAppDirectMessages>>,
+          TError,
+          Awaited<ReturnType<typeof listWhatsAppDirectMessages>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * At most 100 per page. `nextCursor` is `null` once the conversation is exhausted. Duplicates of the same provider message are collapsed, and messages whose encrypted content can no longer be read are skipped rather than failing the page.
+ * @summary One conversation's messages, newest first
+ */
+export function useListWhatsAppDirectMessages<TData = Awaited<ReturnType<typeof listWhatsAppDirectMessages>>, TError = ErrorType<ApiError>>(
+ params: ListWhatsAppDirectMessagesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listWhatsAppDirectMessages>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listWhatsAppDirectMessages>>,
+          TError,
+          Awaited<ReturnType<typeof listWhatsAppDirectMessages>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * At most 100 per page. `nextCursor` is `null` once the conversation is exhausted. Duplicates of the same provider message are collapsed, and messages whose encrypted content can no longer be read are skipped rather than failing the page.
+ * @summary One conversation's messages, newest first
+ */
+export function useListWhatsAppDirectMessages<TData = Awaited<ReturnType<typeof listWhatsAppDirectMessages>>, TError = ErrorType<ApiError>>(
+ params: ListWhatsAppDirectMessagesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listWhatsAppDirectMessages>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * At most 100 per page. `nextCursor` is `null` once the conversation is exhausted. Duplicates of the same provider message are collapsed, and messages whose encrypted content can no longer be read are skipped rather than failing the page.
+ * @summary One conversation's messages, newest first
+ */
+export function useListWhatsAppDirectMessages<TData = Awaited<ReturnType<typeof listWhatsAppDirectMessages>>, TError = ErrorType<ApiError>>(
+ params: ListWhatsAppDirectMessagesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listWhatsAppDirectMessages>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getListWhatsAppDirectMessagesQueryOptions(params,options)
 
-  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -7325,13 +8878,13 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
  */
 export const useSendWhatsAppDirectReply = <TError = ErrorType<ApiError | WhatsAppDirectReplyUncertain>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof sendWhatsAppDirectReply>>, TError,SendWhatsAppDirectReplyMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
- ): UseMutationResult<
+ , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof sendWhatsAppDirectReply>>,
         TError,
         SendWhatsAppDirectReplyMutationVariables,
         TContext
       > => {
-      return useMutation(getSendWhatsAppDirectReplyMutationOptions(options));
+      return useMutation(getSendWhatsAppDirectReplyMutationOptions(options), queryClient);
     }
 
 export const getConfirmWhatsAppDirectReplyNotSentUrl = (id: string,) => {
@@ -7401,13 +8954,13 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
  */
 export const useConfirmWhatsAppDirectReplyNotSent = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof confirmWhatsAppDirectReplyNotSent>>, TError,ConfirmWhatsAppDirectReplyNotSentMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
- ): UseMutationResult<
+ , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof confirmWhatsAppDirectReplyNotSent>>,
         TError,
         ConfirmWhatsAppDirectReplyNotSentMutationVariables,
         TContext
       > => {
-      return useMutation(getConfirmWhatsAppDirectReplyNotSentMutationOptions(options));
+      return useMutation(getConfirmWhatsAppDirectReplyNotSentMutationOptions(options), queryClient);
     }
 
 export const getDecideWhatsAppContentAssociationUrl = () => {
@@ -7477,13 +9030,13 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
  */
 export const useDecideWhatsAppContentAssociation = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof decideWhatsAppContentAssociation>>, TError,DecideWhatsAppContentAssociationMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
- ): UseMutationResult<
+ , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof decideWhatsAppContentAssociation>>,
         TError,
         DecideWhatsAppContentAssociationMutationVariables,
         TContext
       > => {
-      return useMutation(getDecideWhatsAppContentAssociationMutationOptions(options));
+      return useMutation(getDecideWhatsAppContentAssociationMutationOptions(options), queryClient);
     }
 
 export const getUndoWhatsAppContentAssociationUrl = () => {
@@ -7553,13 +9106,13 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
  */
 export const useUndoWhatsAppContentAssociation = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof undoWhatsAppContentAssociation>>, TError,UndoWhatsAppContentAssociationMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
- ): UseMutationResult<
+ , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof undoWhatsAppContentAssociation>>,
         TError,
         UndoWhatsAppContentAssociationMutationVariables,
         TContext
       > => {
-      return useMutation(getUndoWhatsAppContentAssociationMutationOptions(options));
+      return useMutation(getUndoWhatsAppContentAssociationMutationOptions(options), queryClient);
     }
 
 export const getDecideWhatsAppContentAssociationsBatchUrl = () => {
@@ -7629,13 +9182,13 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
  */
 export const useDecideWhatsAppContentAssociationsBatch = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof decideWhatsAppContentAssociationsBatch>>, TError,DecideWhatsAppContentAssociationsBatchMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
- ): UseMutationResult<
+ , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof decideWhatsAppContentAssociationsBatch>>,
         TError,
         DecideWhatsAppContentAssociationsBatchMutationVariables,
         TContext
       > => {
-      return useMutation(getDecideWhatsAppContentAssociationsBatchMutationOptions(options));
+      return useMutation(getDecideWhatsAppContentAssociationsBatchMutationOptions(options), queryClient);
     }
 
 export const getListWhatsAppLinkReviewsUrl = (params?: ListWhatsAppLinkReviewsParams,) => {
@@ -7679,7 +9232,7 @@ export const getListWhatsAppLinkReviewsQueryKey = (params?: ListWhatsAppLinkRevi
     }
 
 
-export const getListWhatsAppLinkReviewsQueryOptions = <TData = Awaited<ReturnType<typeof listWhatsAppLinkReviews>>, TError = ErrorType<ApiError>>(params?: ListWhatsAppLinkReviewsParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listWhatsAppLinkReviews>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+export const getListWhatsAppLinkReviewsQueryOptions = <TData = Awaited<ReturnType<typeof listWhatsAppLinkReviews>>, TError = ErrorType<ApiError>>(params?: ListWhatsAppLinkReviewsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listWhatsAppLinkReviews>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
@@ -7694,7 +9247,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listWhatsAppLinkReviews>>, TError, TData> & { queryKey: QueryKey }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listWhatsAppLinkReviews>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
 }
 
 export type ListWhatsAppLinkReviewsQueryResult = NonNullable<Awaited<ReturnType<typeof listWhatsAppLinkReviews>>>
@@ -7706,13 +9259,49 @@ export type ListWhatsAppLinkReviewsQueryError = ErrorType<ApiError>
  * @summary Cursor-paginated queue of persisted WhatsApp link candidates
  */
 export function useListWhatsAppLinkReviews<TData = Awaited<ReturnType<typeof listWhatsAppLinkReviews>>, TError = ErrorType<ApiError>>(
- params?: ListWhatsAppLinkReviewsParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listWhatsAppLinkReviews>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
-
- ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+ params: undefined |  ListWhatsAppLinkReviewsParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listWhatsAppLinkReviews>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listWhatsAppLinkReviews>>,
+          TError,
+          Awaited<ReturnType<typeof listWhatsAppLinkReviews>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Read-only inbox over candidates persisted by the association pass. Never runs pairing rules or vision on page load. The summary includes the 24-hour auto-link undo KPI.
+ * @summary Cursor-paginated queue of persisted WhatsApp link candidates
+ */
+export function useListWhatsAppLinkReviews<TData = Awaited<ReturnType<typeof listWhatsAppLinkReviews>>, TError = ErrorType<ApiError>>(
+ params?: ListWhatsAppLinkReviewsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listWhatsAppLinkReviews>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listWhatsAppLinkReviews>>,
+          TError,
+          Awaited<ReturnType<typeof listWhatsAppLinkReviews>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Read-only inbox over candidates persisted by the association pass. Never runs pairing rules or vision on page load. The summary includes the 24-hour auto-link undo KPI.
+ * @summary Cursor-paginated queue of persisted WhatsApp link candidates
+ */
+export function useListWhatsAppLinkReviews<TData = Awaited<ReturnType<typeof listWhatsAppLinkReviews>>, TError = ErrorType<ApiError>>(
+ params?: ListWhatsAppLinkReviewsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listWhatsAppLinkReviews>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Read-only inbox over candidates persisted by the association pass. Never runs pairing rules or vision on page load. The summary includes the 24-hour auto-link undo KPI.
+ * @summary Cursor-paginated queue of persisted WhatsApp link candidates
+ */
+export function useListWhatsAppLinkReviews<TData = Awaited<ReturnType<typeof listWhatsAppLinkReviews>>, TError = ErrorType<ApiError>>(
+ params?: ListWhatsAppLinkReviewsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listWhatsAppLinkReviews>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getListWhatsAppLinkReviewsQueryOptions(params,options)
 
-  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -7787,13 +9376,13 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     /** @summary Split individual photos out of (or back into) an accepted bundle */
 export const useUpdateWhatsAppBundleMembers = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateWhatsAppBundleMembers>>, TError,UpdateWhatsAppBundleMembersMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
- ): UseMutationResult<
+ , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof updateWhatsAppBundleMembers>>,
         TError,
         UpdateWhatsAppBundleMembersMutationVariables,
         TContext
       > => {
-      return useMutation(getUpdateWhatsAppBundleMembersMutationOptions(options));
+      return useMutation(getUpdateWhatsAppBundleMembersMutationOptions(options), queryClient);
     }
 
 export const getUpdateWhatsAppGroupLinkAutomationUrl = (groupId: string,) => {
@@ -7860,13 +9449,13 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     /** @summary Set per-group link automation mode (auto, suggest, or manual) */
 export const useUpdateWhatsAppGroupLinkAutomation = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateWhatsAppGroupLinkAutomation>>, TError,UpdateWhatsAppGroupLinkAutomationMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
- ): UseMutationResult<
+ , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof updateWhatsAppGroupLinkAutomation>>,
         TError,
         UpdateWhatsAppGroupLinkAutomationMutationVariables,
         TContext
       > => {
-      return useMutation(getUpdateWhatsAppGroupLinkAutomationMutationOptions(options));
+      return useMutation(getUpdateWhatsAppGroupLinkAutomationMutationOptions(options), queryClient);
     }
 
 export const getListWhatsAppGroupSendersUrl = (params: ListWhatsAppGroupSendersParams,) => {
@@ -7909,7 +9498,7 @@ export const getListWhatsAppGroupSendersQueryKey = (params?: ListWhatsAppGroupSe
     }
 
 
-export const getListWhatsAppGroupSendersQueryOptions = <TData = Awaited<ReturnType<typeof listWhatsAppGroupSenders>>, TError = ErrorType<ApiError>>(params: ListWhatsAppGroupSendersParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listWhatsAppGroupSenders>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+export const getListWhatsAppGroupSendersQueryOptions = <TData = Awaited<ReturnType<typeof listWhatsAppGroupSenders>>, TError = ErrorType<ApiError>>(params: ListWhatsAppGroupSendersParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listWhatsAppGroupSenders>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
@@ -7924,7 +9513,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listWhatsAppGroupSenders>>, TError, TData> & { queryKey: QueryKey }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listWhatsAppGroupSenders>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
 }
 
 export type ListWhatsAppGroupSendersQueryResult = NonNullable<Awaited<ReturnType<typeof listWhatsAppGroupSenders>>>
@@ -7933,13 +9522,40 @@ export type ListWhatsAppGroupSendersQueryError = ErrorType<ApiError>
 
 /** @summary List known senders and their supplier/buyer/trust policy in a group */
 export function useListWhatsAppGroupSenders<TData = Awaited<ReturnType<typeof listWhatsAppGroupSenders>>, TError = ErrorType<ApiError>>(
- params: ListWhatsAppGroupSendersParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listWhatsAppGroupSenders>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
-
- ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+ params: ListWhatsAppGroupSendersParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listWhatsAppGroupSenders>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listWhatsAppGroupSenders>>,
+          TError,
+          Awaited<ReturnType<typeof listWhatsAppGroupSenders>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary List known senders and their supplier/buyer/trust policy in a group */
+export function useListWhatsAppGroupSenders<TData = Awaited<ReturnType<typeof listWhatsAppGroupSenders>>, TError = ErrorType<ApiError>>(
+ params: ListWhatsAppGroupSendersParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listWhatsAppGroupSenders>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listWhatsAppGroupSenders>>,
+          TError,
+          Awaited<ReturnType<typeof listWhatsAppGroupSenders>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary List known senders and their supplier/buyer/trust policy in a group */
+export function useListWhatsAppGroupSenders<TData = Awaited<ReturnType<typeof listWhatsAppGroupSenders>>, TError = ErrorType<ApiError>>(
+ params: ListWhatsAppGroupSendersParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listWhatsAppGroupSenders>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary List known senders and their supplier/buyer/trust policy in a group */
+export function useListWhatsAppGroupSenders<TData = Awaited<ReturnType<typeof listWhatsAppGroupSenders>>, TError = ErrorType<ApiError>>(
+ params: ListWhatsAppGroupSendersParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listWhatsAppGroupSenders>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getListWhatsAppGroupSendersQueryOptions(params,options)
 
-  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -8017,13 +9633,13 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
  */
 export const useUpdateWhatsAppSenderPolicy = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateWhatsAppSenderPolicy>>, TError,UpdateWhatsAppSenderPolicyMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
- ): UseMutationResult<
+ , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof updateWhatsAppSenderPolicy>>,
         TError,
         UpdateWhatsAppSenderPolicyMutationVariables,
         TContext
       > => {
-      return useMutation(getUpdateWhatsAppSenderPolicyMutationOptions(options));
+      return useMutation(getUpdateWhatsAppSenderPolicyMutationOptions(options), queryClient);
     }
 
 export const getListWhatsAppWebhookDeadLettersUrl = (params?: ListWhatsAppWebhookDeadLettersParams,) => {
@@ -8067,7 +9683,7 @@ export const getListWhatsAppWebhookDeadLettersQueryKey = (params?: ListWhatsAppW
     }
 
 
-export const getListWhatsAppWebhookDeadLettersQueryOptions = <TData = Awaited<ReturnType<typeof listWhatsAppWebhookDeadLetters>>, TError = ErrorType<ApiError>>(params?: ListWhatsAppWebhookDeadLettersParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listWhatsAppWebhookDeadLetters>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+export const getListWhatsAppWebhookDeadLettersQueryOptions = <TData = Awaited<ReturnType<typeof listWhatsAppWebhookDeadLetters>>, TError = ErrorType<ApiError>>(params?: ListWhatsAppWebhookDeadLettersParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listWhatsAppWebhookDeadLetters>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
@@ -8082,7 +9698,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listWhatsAppWebhookDeadLetters>>, TError, TData> & { queryKey: QueryKey }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listWhatsAppWebhookDeadLetters>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
 }
 
 export type ListWhatsAppWebhookDeadLettersQueryResult = NonNullable<Awaited<ReturnType<typeof listWhatsAppWebhookDeadLetters>>>
@@ -8094,13 +9710,49 @@ export type ListWhatsAppWebhookDeadLettersQueryError = ErrorType<ApiError>
  * @summary Metadata-only list of dead-lettered WhatsApp webhook deliveries
  */
 export function useListWhatsAppWebhookDeadLetters<TData = Awaited<ReturnType<typeof listWhatsAppWebhookDeadLetters>>, TError = ErrorType<ApiError>>(
- params?: ListWhatsAppWebhookDeadLettersParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listWhatsAppWebhookDeadLetters>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
-
- ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+ params: undefined |  ListWhatsAppWebhookDeadLettersParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listWhatsAppWebhookDeadLetters>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listWhatsAppWebhookDeadLetters>>,
+          TError,
+          Awaited<ReturnType<typeof listWhatsAppWebhookDeadLetters>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Never returns decrypted payloads. Ciphertext is retained for WHATSAPP_WEBHOOK_DLQ_RETENTION_DAYS (default 14, max 30) then stripped.
+ * @summary Metadata-only list of dead-lettered WhatsApp webhook deliveries
+ */
+export function useListWhatsAppWebhookDeadLetters<TData = Awaited<ReturnType<typeof listWhatsAppWebhookDeadLetters>>, TError = ErrorType<ApiError>>(
+ params?: ListWhatsAppWebhookDeadLettersParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listWhatsAppWebhookDeadLetters>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listWhatsAppWebhookDeadLetters>>,
+          TError,
+          Awaited<ReturnType<typeof listWhatsAppWebhookDeadLetters>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Never returns decrypted payloads. Ciphertext is retained for WHATSAPP_WEBHOOK_DLQ_RETENTION_DAYS (default 14, max 30) then stripped.
+ * @summary Metadata-only list of dead-lettered WhatsApp webhook deliveries
+ */
+export function useListWhatsAppWebhookDeadLetters<TData = Awaited<ReturnType<typeof listWhatsAppWebhookDeadLetters>>, TError = ErrorType<ApiError>>(
+ params?: ListWhatsAppWebhookDeadLettersParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listWhatsAppWebhookDeadLetters>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Never returns decrypted payloads. Ciphertext is retained for WHATSAPP_WEBHOOK_DLQ_RETENTION_DAYS (default 14, max 30) then stripped.
+ * @summary Metadata-only list of dead-lettered WhatsApp webhook deliveries
+ */
+export function useListWhatsAppWebhookDeadLetters<TData = Awaited<ReturnType<typeof listWhatsAppWebhookDeadLetters>>, TError = ErrorType<ApiError>>(
+ params?: ListWhatsAppWebhookDeadLettersParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listWhatsAppWebhookDeadLetters>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getListWhatsAppWebhookDeadLettersQueryOptions(params,options)
 
-  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -8174,13 +9826,13 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     /** @summary Requeue dead-lettered WhatsApp webhook deliveries for processing */
 export const useReplayWhatsAppWebhookDeadLetters = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof replayWhatsAppWebhookDeadLetters>>, TError,ReplayWhatsAppWebhookDeadLettersMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
- ): UseMutationResult<
+ , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof replayWhatsAppWebhookDeadLetters>>,
         TError,
         ReplayWhatsAppWebhookDeadLettersMutationVariables,
         TContext
       > => {
-      return useMutation(getReplayWhatsAppWebhookDeadLettersMutationOptions(options));
+      return useMutation(getReplayWhatsAppWebhookDeadLettersMutationOptions(options), queryClient);
     }
 
 export const getListPlansUrl = () => {
@@ -8217,7 +9869,7 @@ export const getListPlansQueryKey = () => {
     }
 
 
-export const getListPlansQueryOptions = <TData = Awaited<ReturnType<typeof listPlans>>, TError = ErrorType<unknown>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listPlans>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+export const getListPlansQueryOptions = <TData = Awaited<ReturnType<typeof listPlans>>, TError = ErrorType<unknown>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPlans>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
@@ -8232,7 +9884,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listPlans>>, TError, TData> & { queryKey: QueryKey }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listPlans>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
 }
 
 export type ListPlansQueryResult = NonNullable<Awaited<ReturnType<typeof listPlans>>>
@@ -8244,13 +9896,49 @@ export type ListPlansQueryError = ErrorType<unknown>
  * @summary The subscription plans and the trial on offer
  */
 export function useListPlans<TData = Awaited<ReturnType<typeof listPlans>>, TError = ErrorType<unknown>>(
-  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listPlans>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
-
- ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPlans>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listPlans>>,
+          TError,
+          Awaited<ReturnType<typeof listPlans>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Public and cacheable for five minutes — it is the same for everyone and changes only when the pricing does. `paymentAvailable` says whether this deployment can take a payment at all, so the app can hide an upgrade button it could not complete.
+ * @summary The subscription plans and the trial on offer
+ */
+export function useListPlans<TData = Awaited<ReturnType<typeof listPlans>>, TError = ErrorType<unknown>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPlans>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listPlans>>,
+          TError,
+          Awaited<ReturnType<typeof listPlans>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Public and cacheable for five minutes — it is the same for everyone and changes only when the pricing does. `paymentAvailable` says whether this deployment can take a payment at all, so the app can hide an upgrade button it could not complete.
+ * @summary The subscription plans and the trial on offer
+ */
+export function useListPlans<TData = Awaited<ReturnType<typeof listPlans>>, TError = ErrorType<unknown>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPlans>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Public and cacheable for five minutes — it is the same for everyone and changes only when the pricing does. `paymentAvailable` says whether this deployment can take a payment at all, so the app can hide an upgrade button it could not complete.
+ * @summary The subscription plans and the trial on offer
+ */
+export function useListPlans<TData = Awaited<ReturnType<typeof listPlans>>, TError = ErrorType<unknown>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPlans>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getListPlansQueryOptions(options)
 
-  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -8295,7 +9983,7 @@ export const getGetReadinessQueryKey = () => {
     }
 
 
-export const getGetReadinessQueryOptions = <TData = Awaited<ReturnType<typeof getReadiness>>, TError = ErrorType<ReadinessResponse>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getReadiness>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+export const getGetReadinessQueryOptions = <TData = Awaited<ReturnType<typeof getReadiness>>, TError = ErrorType<ReadinessResponse>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getReadiness>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
@@ -8310,7 +9998,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getReadiness>>, TError, TData> & { queryKey: QueryKey }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getReadiness>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
 }
 
 export type GetReadinessQueryResult = NonNullable<Awaited<ReturnType<typeof getReadiness>>>
@@ -8322,13 +10010,49 @@ export type GetReadinessQueryError = ErrorType<ReadinessResponse>
  * @summary Whether the server can serve, and which migrations are missing
  */
 export function useGetReadiness<TData = Awaited<ReturnType<typeof getReadiness>>, TError = ErrorType<ReadinessResponse>>(
-  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getReadiness>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
-
- ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getReadiness>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getReadiness>>,
+          TError,
+          Awaited<ReturnType<typeof getReadiness>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Distinct from `/healthz`: this one answers 503 when the database is unreachable or when a column the code needs is absent, which is the state a half-applied migration leaves behind. `missingSchema` names the exact columns so the operator knows what to run.
+ * @summary Whether the server can serve, and which migrations are missing
+ */
+export function useGetReadiness<TData = Awaited<ReturnType<typeof getReadiness>>, TError = ErrorType<ReadinessResponse>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getReadiness>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getReadiness>>,
+          TError,
+          Awaited<ReturnType<typeof getReadiness>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Distinct from `/healthz`: this one answers 503 when the database is unreachable or when a column the code needs is absent, which is the state a half-applied migration leaves behind. `missingSchema` names the exact columns so the operator knows what to run.
+ * @summary Whether the server can serve, and which migrations are missing
+ */
+export function useGetReadiness<TData = Awaited<ReturnType<typeof getReadiness>>, TError = ErrorType<ReadinessResponse>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getReadiness>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Distinct from `/healthz`: this one answers 503 when the database is unreachable or when a column the code needs is absent, which is the state a half-applied migration leaves behind. `missingSchema` names the exact columns so the operator knows what to run.
+ * @summary Whether the server can serve, and which migrations are missing
+ */
+export function useGetReadiness<TData = Awaited<ReturnType<typeof getReadiness>>, TError = ErrorType<ReadinessResponse>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getReadiness>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getGetReadinessQueryOptions(options)
 
-  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -8417,13 +10141,13 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
  */
 export const useRunWorkerTick = <TError = ErrorType<WorkerTickError | WorkerTickResponse>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof runWorkerTick>>, TError,RunWorkerTickMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
- ): UseMutationResult<
+ , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof runWorkerTick>>,
         TError,
         RunWorkerTickMutationVariables,
         TContext
       > => {
-      return useMutation(getRunWorkerTickMutationOptions(options));
+      return useMutation(getRunWorkerTickMutationOptions(options), queryClient);
     }
 
 export const getRunWorkerTickGetUrl = (params?: RunWorkerTickGetParams,) => {
@@ -8469,7 +10193,7 @@ export const getRunWorkerTickGetQueryKey = (params?: RunWorkerTickGetParams,) =>
     }
 
 
-export const getRunWorkerTickGetQueryOptions = <TData = Awaited<ReturnType<typeof runWorkerTickGet>>, TError = ErrorType<WorkerTickError | WorkerTickResponse>>(params?: RunWorkerTickGetParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof runWorkerTickGet>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+export const getRunWorkerTickGetQueryOptions = <TData = Awaited<ReturnType<typeof runWorkerTickGet>>, TError = ErrorType<WorkerTickError | WorkerTickResponse>>(params?: RunWorkerTickGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof runWorkerTickGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
@@ -8484,7 +10208,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof runWorkerTickGet>>, TError, TData> & { queryKey: QueryKey }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof runWorkerTickGet>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
 }
 
 export type RunWorkerTickGetQueryResult = NonNullable<Awaited<ReturnType<typeof runWorkerTickGet>>>
@@ -8498,13 +10222,55 @@ export type RunWorkerTickGetQueryError = ErrorType<WorkerTickError | WorkerTickR
  * @summary Run one pass over the background queues, now
  */
 export function useRunWorkerTickGet<TData = Awaited<ReturnType<typeof runWorkerTickGet>>, TError = ErrorType<WorkerTickError | WorkerTickResponse>>(
- params?: RunWorkerTickGetParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof runWorkerTickGet>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
-
- ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+ params: undefined |  RunWorkerTickGetParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof runWorkerTickGet>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof runWorkerTickGet>>,
+          TError,
+          Awaited<ReturnType<typeof runWorkerTickGet>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Every queue in this product (WhatsApp media downloads, product extraction, publication, auto-replies, push) is normally driven by a timer inside the API process. On a serverless deployment that timer only advances while an instance stays warm, so work that is *due* waits for a customer: measured on 2026-11-27, four media rows sat past `next_attempt_at` and thirteen extraction jobs past `next_run_at`.
+ * GET twin of `POST /internal/worker-tick`: Vercel Cron always sends GET with `Authorization: Bearer <CRON_SECRET>`. Identical auth, parameters, budget, and `Cache-Control: no-store` semantics. It runs each enabled worker once and reports what happened; it reads no workspace's records and returns none, so the secret can be handed to a scheduler without handing over the data.
+ * Authenticated by `Authorization: Bearer <MENA_WORKER_TICK_SECRET>` (or `CRON_SECRET` when no dedicated name is configured), which is why it carries no `bearerAuth` security: a cron sends no session. With no secret configured the route answers 503 `TICK_DISABLED` rather than running — a deployment that has not decided is a deployment that is closed. `busy` lists workers still running from an earlier pass (never doubled), and `deferred` lists the ones the time budget did not reach.
+ * @summary Run one pass over the background queues, now
+ */
+export function useRunWorkerTickGet<TData = Awaited<ReturnType<typeof runWorkerTickGet>>, TError = ErrorType<WorkerTickError | WorkerTickResponse>>(
+ params?: RunWorkerTickGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof runWorkerTickGet>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof runWorkerTickGet>>,
+          TError,
+          Awaited<ReturnType<typeof runWorkerTickGet>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Every queue in this product (WhatsApp media downloads, product extraction, publication, auto-replies, push) is normally driven by a timer inside the API process. On a serverless deployment that timer only advances while an instance stays warm, so work that is *due* waits for a customer: measured on 2026-11-27, four media rows sat past `next_attempt_at` and thirteen extraction jobs past `next_run_at`.
+ * GET twin of `POST /internal/worker-tick`: Vercel Cron always sends GET with `Authorization: Bearer <CRON_SECRET>`. Identical auth, parameters, budget, and `Cache-Control: no-store` semantics. It runs each enabled worker once and reports what happened; it reads no workspace's records and returns none, so the secret can be handed to a scheduler without handing over the data.
+ * Authenticated by `Authorization: Bearer <MENA_WORKER_TICK_SECRET>` (or `CRON_SECRET` when no dedicated name is configured), which is why it carries no `bearerAuth` security: a cron sends no session. With no secret configured the route answers 503 `TICK_DISABLED` rather than running — a deployment that has not decided is a deployment that is closed. `busy` lists workers still running from an earlier pass (never doubled), and `deferred` lists the ones the time budget did not reach.
+ * @summary Run one pass over the background queues, now
+ */
+export function useRunWorkerTickGet<TData = Awaited<ReturnType<typeof runWorkerTickGet>>, TError = ErrorType<WorkerTickError | WorkerTickResponse>>(
+ params?: RunWorkerTickGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof runWorkerTickGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Every queue in this product (WhatsApp media downloads, product extraction, publication, auto-replies, push) is normally driven by a timer inside the API process. On a serverless deployment that timer only advances while an instance stays warm, so work that is *due* waits for a customer: measured on 2026-11-27, four media rows sat past `next_attempt_at` and thirteen extraction jobs past `next_run_at`.
+ * GET twin of `POST /internal/worker-tick`: Vercel Cron always sends GET with `Authorization: Bearer <CRON_SECRET>`. Identical auth, parameters, budget, and `Cache-Control: no-store` semantics. It runs each enabled worker once and reports what happened; it reads no workspace's records and returns none, so the secret can be handed to a scheduler without handing over the data.
+ * Authenticated by `Authorization: Bearer <MENA_WORKER_TICK_SECRET>` (or `CRON_SECRET` when no dedicated name is configured), which is why it carries no `bearerAuth` security: a cron sends no session. With no secret configured the route answers 503 `TICK_DISABLED` rather than running — a deployment that has not decided is a deployment that is closed. `busy` lists workers still running from an earlier pass (never doubled), and `deferred` lists the ones the time budget did not reach.
+ * @summary Run one pass over the background queues, now
+ */
+export function useRunWorkerTickGet<TData = Awaited<ReturnType<typeof runWorkerTickGet>>, TError = ErrorType<WorkerTickError | WorkerTickResponse>>(
+ params?: RunWorkerTickGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof runWorkerTickGet>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getRunWorkerTickGetQueryOptions(params,options)
 
-  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -8549,7 +10315,7 @@ export const getSubscribeToPostEventsQueryKey = () => {
     }
 
 
-export const getSubscribeToPostEventsQueryOptions = <TData = Awaited<ReturnType<typeof subscribeToPostEvents>>, TError = ErrorType<ApiError>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof subscribeToPostEvents>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+export const getSubscribeToPostEventsQueryOptions = <TData = Awaited<ReturnType<typeof subscribeToPostEvents>>, TError = ErrorType<ApiError>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof subscribeToPostEvents>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
@@ -8564,7 +10330,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof subscribeToPostEvents>>, TError, TData> & { queryKey: QueryKey }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof subscribeToPostEvents>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
 }
 
 export type SubscribeToPostEventsQueryResult = NonNullable<Awaited<ReturnType<typeof subscribeToPostEvents>>>
@@ -8576,13 +10342,49 @@ export type SubscribeToPostEventsQueryError = ErrorType<ApiError>
  * @summary A server-sent-events stream that says when posts change
  */
 export function useSubscribeToPostEvents<TData = Awaited<ReturnType<typeof subscribeToPostEvents>>, TError = ErrorType<ApiError>>(
-  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof subscribeToPostEvents>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
-
- ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof subscribeToPostEvents>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof subscribeToPostEvents>>,
+          TError,
+          Awaited<ReturnType<typeof subscribeToPostEvents>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Emits `posts_changed` whenever a post in this workspace is created, edited or published, so the app can refetch instead of polling. Heartbeat comments every 25 seconds keep proxies from closing an idle connection.
+ * @summary A server-sent-events stream that says when posts change
+ */
+export function useSubscribeToPostEvents<TData = Awaited<ReturnType<typeof subscribeToPostEvents>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof subscribeToPostEvents>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof subscribeToPostEvents>>,
+          TError,
+          Awaited<ReturnType<typeof subscribeToPostEvents>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Emits `posts_changed` whenever a post in this workspace is created, edited or published, so the app can refetch instead of polling. Heartbeat comments every 25 seconds keep proxies from closing an idle connection.
+ * @summary A server-sent-events stream that says when posts change
+ */
+export function useSubscribeToPostEvents<TData = Awaited<ReturnType<typeof subscribeToPostEvents>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof subscribeToPostEvents>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Emits `posts_changed` whenever a post in this workspace is created, edited or published, so the app can refetch instead of polling. Heartbeat comments every 25 seconds keep proxies from closing an idle connection.
+ * @summary A server-sent-events stream that says when posts change
+ */
+export function useSubscribeToPostEvents<TData = Awaited<ReturnType<typeof subscribeToPostEvents>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof subscribeToPostEvents>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getSubscribeToPostEventsQueryOptions(options)
 
-  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -8626,7 +10428,7 @@ export const getGetAutoPublishSettingsQueryKey = () => {
     }
 
 
-export const getGetAutoPublishSettingsQueryOptions = <TData = Awaited<ReturnType<typeof getAutoPublishSettings>>, TError = ErrorType<ApiError>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getAutoPublishSettings>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+export const getGetAutoPublishSettingsQueryOptions = <TData = Awaited<ReturnType<typeof getAutoPublishSettings>>, TError = ErrorType<ApiError>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAutoPublishSettings>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
@@ -8641,7 +10443,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAutoPublishSettings>>, TError, TData> & { queryKey: QueryKey }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAutoPublishSettings>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
 }
 
 export type GetAutoPublishSettingsQueryResult = NonNullable<Awaited<ReturnType<typeof getAutoPublishSettings>>>
@@ -8650,13 +10452,40 @@ export type GetAutoPublishSettingsQueryError = ErrorType<ApiError>
 
 /** @summary Whether approved posts are published without a click, and where */
 export function useGetAutoPublishSettings<TData = Awaited<ReturnType<typeof getAutoPublishSettings>>, TError = ErrorType<ApiError>>(
-  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getAutoPublishSettings>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
-
- ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAutoPublishSettings>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAutoPublishSettings>>,
+          TError,
+          Awaited<ReturnType<typeof getAutoPublishSettings>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Whether approved posts are published without a click, and where */
+export function useGetAutoPublishSettings<TData = Awaited<ReturnType<typeof getAutoPublishSettings>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAutoPublishSettings>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAutoPublishSettings>>,
+          TError,
+          Awaited<ReturnType<typeof getAutoPublishSettings>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Whether approved posts are published without a click, and where */
+export function useGetAutoPublishSettings<TData = Awaited<ReturnType<typeof getAutoPublishSettings>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAutoPublishSettings>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Whether approved posts are published without a click, and where */
+export function useGetAutoPublishSettings<TData = Awaited<ReturnType<typeof getAutoPublishSettings>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAutoPublishSettings>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getGetAutoPublishSettingsQueryOptions(options)
 
-  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -8734,13 +10563,13 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
  */
 export const useUpdateAutoPublishSettings = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateAutoPublishSettings>>, TError,UpdateAutoPublishSettingsMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
- ): UseMutationResult<
+ , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof updateAutoPublishSettings>>,
         TError,
         UpdateAutoPublishSettingsMutationVariables,
         TContext
       > => {
-      return useMutation(getUpdateAutoPublishSettingsMutationOptions(options));
+      return useMutation(getUpdateAutoPublishSettingsMutationOptions(options), queryClient);
     }
 
 export const getPublishPostUrl = (id: string,) => {
@@ -8811,13 +10640,13 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
  */
 export const usePublishPost = <TError = ErrorType<PostPublishFailure | ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof publishPost>>, TError,PublishPostMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
- ): UseMutationResult<
+ , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof publishPost>>,
         TError,
         PublishPostMutationVariables,
         TContext
       > => {
-      return useMutation(getPublishPostMutationOptions(options));
+      return useMutation(getPublishPostMutationOptions(options), queryClient);
     }
 
 export const getVerifyFacebookPostUrl = (id: string,) => {
@@ -8887,12 +10716,12 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
  */
 export const useVerifyFacebookPost = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof verifyFacebookPost>>, TError,VerifyFacebookPostMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
- ): UseMutationResult<
+ , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof verifyFacebookPost>>,
         TError,
         VerifyFacebookPostMutationVariables,
         TContext
       > => {
-      return useMutation(getVerifyFacebookPostMutationOptions(options));
+      return useMutation(getVerifyFacebookPostMutationOptions(options), queryClient);
     }
 

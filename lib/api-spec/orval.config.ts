@@ -34,6 +34,9 @@ export default defineConfig({
       indexFiles: false,
       prettier: true,
       override: {
+        query: {
+          version: 5,
+        },
         fetch: {
           includeHttpResponseReturnType: false,
         },

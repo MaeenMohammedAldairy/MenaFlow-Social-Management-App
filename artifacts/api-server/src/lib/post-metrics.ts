@@ -29,6 +29,7 @@ import { randomUUID } from "node:crypto";
 import { and, eq, inArray, lte, or, sql } from "drizzle-orm";
 
 import { db, menaMetaConnections, menaPostMetrics, posts } from "@workspace/db";
+import { persistPublicationMetricSnapshot } from "./post-analytics-snapshots.ts";
 
 import { logger } from "./logger";
 import { metaConnectionAccessToken } from "./meta-connection-token.ts";
@@ -37,6 +38,7 @@ import {
   parseFacebookInsights,
   parseInstagramInsights,
   type PostMetricFetch,
+  type PostMetricFields,
 } from "./post-metrics-parse.ts";
 
 /** Stored numbers are refreshed after this long, not before. */
@@ -58,19 +60,25 @@ async function graphGet(
   accessToken: string,
   params: Record<string, string>,
 ): Promise<Record<string, unknown>> {
-  const url = new URL(`https://graph.facebook.com/${GRAPH_VERSION}/${endpoint}`);
-  for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
+  const url = new URL(
+    `https://graph.facebook.com/${GRAPH_VERSION}/${endpoint}`,
+  );
+  for (const [key, value] of Object.entries(params))
+    url.searchParams.set(key, value);
   const response = await fetch(url, {
     headers: { Authorization: `Bearer ${accessToken}` },
     signal: AbortSignal.timeout(15_000),
   });
-  const body = (await response.json().catch(() => null)) as
-    | Record<string, unknown>
-    | null;
+  const body = (await response.json().catch(() => null)) as Record<
+    string,
+    unknown
+  > | null;
   if (!response.ok) {
     const error = body?.error as Record<string, unknown> | undefined;
     const message =
-      typeof error?.message === "string" ? error.message : `HTTP ${response.status}`;
+      typeof error?.message === "string"
+        ? error.message
+        : `HTTP ${response.status}`;
     const code = typeof error?.code === "number" ? error.code : null;
     throw new Error(code === null ? message : `${message} (${code})`);
   }
@@ -138,7 +146,21 @@ function publishedPostId(
   if (!result || typeof result !== "object") return null;
   const record = result as Record<string, unknown>;
   if (record.status !== "published") return null;
-  return typeof record.postId === "string" && record.postId ? record.postId : null;
+  return typeof record.postId === "string" && record.postId
+    ? record.postId
+    : null;
+}
+
+function legacyMetricFields(fields: PostMetricFields) {
+  return {
+    impressions: fields.impressions,
+    reach: fields.reach,
+    likes: fields.likes,
+    comments: fields.comments,
+    shares: fields.shares,
+    saves: fields.saves,
+    clicks: fields.clicks,
+  };
 }
 
 /**
@@ -188,7 +210,10 @@ export async function refreshPostMetricsPass(
     .leftJoin(lastRefreshed, eq(lastRefreshed.postId, posts.id))
     .where(
       and(
-        eq(posts.status, "published"),
+        or(
+          eq(posts.status, "published"),
+          sql`(${posts.publishResults}->'facebook'->>'status' = 'published' OR ${posts.publishResults}->'instagram'->>'status' = 'published')`,
+        ),
         lte(posts.updatedAt, now),
         sql`${posts.updatedAt} >= ${horizon.toISOString()}`,
         // Never measured, or measured before the refresh window. The per-channel
@@ -210,6 +235,7 @@ export async function refreshPostMetricsPass(
     .select({
       postId: menaPostMetrics.postId,
       channel: menaPostMetrics.channel,
+      accountId: menaPostMetrics.accountId,
       fetchedAt: menaPostMetrics.fetchedAt,
       error: menaPostMetrics.error,
     })
@@ -221,7 +247,9 @@ export async function refreshPostMetricsPass(
       ),
     );
   const byKey = new Map(
-    existing.map((row) => [`${row.postId}:${row.channel}`, row] as const),
+    existing.map(
+      (row) => [`${row.postId}:${row.channel}:${row.accountId}`, row] as const,
+    ),
   );
 
   // One token per connection, not per post: a page publishes many posts and
@@ -231,13 +259,14 @@ export async function refreshPostMetricsPass(
     .select()
     .from(menaMetaConnections)
     .where(
-      inArray(
-        menaMetaConnections.workspaceId,
-        [...new Set(due.map((row) => row.workspaceId))],
-      ),
+      inArray(menaMetaConnections.workspaceId, [
+        ...new Set(due.map((row) => row.workspaceId)),
+      ]),
     );
   const connectionByWorkspace = new Map(
-    connections.map((connection) => [connection.workspaceId, connection] as const),
+    connections.map(
+      (connection) => [connection.workspaceId, connection] as const,
+    ),
   );
   const tokenByWorkspace = new Map<string, string>();
   for (const connection of connections) {
@@ -258,14 +287,16 @@ export async function refreshPostMetricsPass(
   for (const row of due) {
     const connection = connectionByWorkspace.get(row.workspaceId);
     const accessToken = tokenByWorkspace.get(row.workspaceId);
-    if (!connection || !accessToken) continue;
+    if (!connection) continue;
 
     for (const channel of ["facebook", "instagram"] as const) {
       const platformPostId = publishedPostId(row.publishResults, channel);
       if (!platformPostId) continue;
-      if (channel === "instagram" && !connection.instagramUserId) continue;
+      const accountId =
+        channel === "facebook" ? connection.pageId : connection.instagramUserId;
+      if (!accountId) continue;
 
-      const previous = byKey.get(`${row.postId}:${channel}`);
+      const previous = byKey.get(`${row.postId}:${channel}:${accountId}`);
       const fetchedAt = previous?.fetchedAt ?? null;
       const isDue =
         previous === undefined ||
@@ -274,7 +305,13 @@ export async function refreshPostMetricsPass(
         (previous.error !== null && fetchedAt <= retryBefore);
       if (!isDue) continue;
 
-      const outcome = await fetchPostMetrics({ channel, platformPostId, accessToken });
+      const outcome: PostMetricFetch = accessToken
+        ? await fetchPostMetrics({
+            channel,
+            platformPostId,
+            accessToken,
+          })
+        : { ok: false, error: "Meta access token unavailable" };
       if (outcome.ok) {
         await db
           .insert(menaPostMetrics)
@@ -283,9 +320,9 @@ export async function refreshPostMetricsPass(
             workspaceId: row.workspaceId,
             postId: row.postId,
             channel,
-            accountId: connection.pageId,
+            accountId,
             platformPostId,
-            ...outcome.fields,
+            ...legacyMetricFields(outcome.fields),
             fetchedAt: now,
             error: null,
           })
@@ -297,7 +334,7 @@ export async function refreshPostMetricsPass(
             ],
             set: {
               platformPostId,
-              ...outcome.fields,
+              ...legacyMetricFields(outcome.fields),
               fetchedAt: now,
               error: null,
               updatedAt: now,
@@ -313,7 +350,7 @@ export async function refreshPostMetricsPass(
             workspaceId: row.workspaceId,
             postId: row.postId,
             channel,
-            accountId: connection.pageId,
+            accountId,
             platformPostId,
             fetchedAt: now,
             error: outcome.error.slice(0, 500),
@@ -332,6 +369,16 @@ export async function refreshPostMetricsPass(
             },
           });
       }
+      await persistPublicationMetricSnapshot({
+        workspaceId: row.workspaceId,
+        postId: row.postId,
+        channel,
+        accountId,
+        platformPostId,
+        publishResults: row.publishResults,
+        outcome,
+        collectedAt: now,
+      });
       written += 1;
     }
   }
@@ -392,7 +439,9 @@ export async function postMetricsForPostIds(
   // Facebook first, then Instagram: the order the publish results use, so the
   // chips on a card sit in the same order as the channels on the post.
   for (const list of byPost.values()) {
-    list.sort((a, b) => (a.channel === b.channel ? 0 : a.channel === "facebook" ? -1 : 1));
+    list.sort((a, b) =>
+      a.channel === b.channel ? 0 : a.channel === "facebook" ? -1 : 1,
+    );
   }
   return byPost;
 }

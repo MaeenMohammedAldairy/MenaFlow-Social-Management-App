@@ -44,7 +44,10 @@ test("a post metric shaped value reads directly", () => {
 });
 
 test("instagram counts likes and comments off the media object", () => {
-  const fields = parseInstagramInsights({}, { like_count: 88, comments_count: 9 });
+  const fields = parseInstagramInsights(
+    {},
+    { like_count: 88, comments_count: 9 },
+  );
   assert.equal(fields.likes, 88);
   assert.equal(fields.comments, 9);
 });
@@ -59,6 +62,7 @@ test("a metric Graph did not return is null, never zero", () => {
   const fields = parseInstagramInsights({}, {});
   // Zero would claim "nobody saw this"; null says "we did not learn that".
   for (const [name, value] of Object.entries(fields)) {
+    if (name === "sourceTimestamps") continue;
     assert.equal(value, null, `${name} must not become 0`);
   }
 });
@@ -105,6 +109,31 @@ test("a shares summary reads its total_count", () => {
     { shares: { summary: { total_count: 21 } } },
   );
   assert.equal(fields.shares, 21);
+});
+
+test("insights array points preserve source end times and distinct video views", () => {
+  const fields = parseInstagramInsights(
+    [
+      {
+        name: "views",
+        values: [{ value: 140, end_time: "2026-12-09T11:00:00+0000" }],
+      },
+      {
+        name: "reach",
+        values: [{ value: 90, end_time: "2026-12-09T11:00:00+0000" }],
+      },
+    ],
+    {},
+  );
+  assert.equal(
+    fields.impressions,
+    140,
+    "legacy clients keep the views fallback",
+  );
+  assert.equal(fields.videoViews, 140);
+  assert.equal(fields.nativeImpressions, null);
+  assert.equal(fields.sourceTimestamps.views, "2026-12-09T11:00:00.000Z");
+  assert.equal(fields.sourceTimestamps.reach, "2026-12-09T11:00:00.000Z");
 });
 
 test("an insights payload with no data object still parses", () => {

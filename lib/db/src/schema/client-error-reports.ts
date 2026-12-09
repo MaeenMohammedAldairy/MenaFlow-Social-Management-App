@@ -14,7 +14,7 @@ import {
 // One row per (code, report_day): the intake endpoint is unauthenticated and
 // deduplicates so the table stays small. `occurrence_count` is the real volume;
 // `first_seen_at`/`last_seen_at` bound the window the owner alert reads.
-// See supabase/migrations/20261209220000_client_error_reports.sql.
+// See supabase/migrations/20261209183347_client_error_reports.sql.
 // ---------------------------------------------------------------------------
 
 export const clientErrorReports = pgTable(

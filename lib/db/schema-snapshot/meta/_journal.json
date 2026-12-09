@@ -218,6 +218,13 @@
       "when": 1796840735961,
       "tag": "0030_legal_star_brand",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1796845417233,
+      "tag": "0031_gray_angel",
+      "breakpoints": true
     }
   ]
 }

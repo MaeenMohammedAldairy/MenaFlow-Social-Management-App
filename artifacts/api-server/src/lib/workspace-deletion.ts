@@ -15,7 +15,9 @@ import {
   menaOrderItems,
   menaOrders,
   menaPostActivityEvents,
+  menaPostMetricSnapshots,
   menaPostMetrics,
+  menaPostPublications,
   menaWhatsAppAutoReplyEvents,
   menaWhatsAppBundleMemberOverrides,
   menaWhatsAppConnections,
@@ -219,8 +221,9 @@ async function deleteWorkspaceRows(
     for (const table of [
       menaWhatsAppContentAssociations,
       menaPostActivityEvents,
-      // Before posts: it references post_id, and deleting the post first would
-      // orphan these rows instead of removing them.
+      // Remove metric points and platform publications before their post rows.
+      menaPostMetricSnapshots,
+      menaPostPublications,
       menaPostMetrics,
       posts,
       menaContentSettings,
