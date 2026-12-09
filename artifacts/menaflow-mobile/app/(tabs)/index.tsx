@@ -67,6 +67,8 @@ import {
   getActivityPostTitle,
 } from "@/lib/activity-formatting";
 import { getMetaInbox, metaInboxPersonId } from "@/lib/meta-inbox-api";
+import { countLoadedConversations } from "@/lib/inbox-count";
+import { getWhatsAppDirectConversations } from "@/lib/whatsapp-direct-inbox-api";
 import { getOrderSummary } from "@/lib/orders-api";
 import { getProductCatalog } from "@/lib/product-catalog-api";
 import { mediaUrlForApp, postMediaType } from "@/lib/content-utils";
@@ -195,6 +197,14 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
     refetchInterval: POLL_LIST_MS,
     refetchOnWindowFocus: true,
   });
+  const whatsappInboxQuery = useQuery({
+    queryKey: ["whatsapp-direct-inbox", userId ?? "local"],
+    queryFn: getWhatsAppDirectConversations,
+    enabled: scopeReady && Boolean(connections?.whatsapp),
+    retry: false,
+    refetchInterval: POLL_LIST_MS,
+    refetchOnWindowFocus: true,
+  });
   const catalogQuery = useQuery({
     queryKey: ["product-catalog", userId ?? "local"],
     queryFn: () => getProductCatalog(false),
@@ -211,18 +221,24 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
     refetchInterval: POLL_AGGREGATE_MS,
     refetchOnWindowFocus: true,
   });
-  // Distinct people in the *first* page only. The inbox endpoint caps a page at
-  // 50 (100 max), so this figure is a floor, never a total: a merchant with 120
-  // conversations used to read "50". `hasMore` is what lets the card say "50+"
-  // instead of quietly claiming there are exactly 50.
-  const conversationCount = inboxQuery.data
-    ? new Set(
-        inboxQuery.data.items.map(
-          (item) => `${item.platform}:person:${metaInboxPersonId(item)}`,
-        ),
-      ).size
-    : null;
-  const conversationCountIsFloor = inboxQuery.data?.hasMore ?? false;
+  // Match the unfiltered inbox: Meta groups people per platform, while each
+  // WhatsApp direct conversation is a separate row. Meta may have older pages.
+  const conversationsError =
+    connectionsQuery.isError ||
+    inboxQuery.isError ||
+    (Boolean(connections?.whatsapp) && whatsappInboxQuery.isError);
+  const conversationCount =
+    !conversationsError && connections && inboxQuery.data &&
+    (!connections.whatsapp || whatsappInboxQuery.data)
+      ? countLoadedConversations(
+          inboxQuery.data.items,
+          connections.whatsapp ? whatsappInboxQuery.data!.conversations.length : 0,
+        )
+      : null;
+  const conversationCountIsFloor =
+    (inboxQuery.data?.hasMore ?? false) ||
+    (Boolean(connections?.whatsapp) &&
+      (whatsappInboxQuery.data?.conversations.length ?? 0) >= 100);
   const activeProductCount = catalogQuery.data
     ? catalogQuery.data.filter((product) => product.status === "active").length
     : null;
@@ -234,6 +250,7 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
         refreshPosts(),
         connectionsQuery.refetch(),
         inboxQuery.refetch(),
+        ...(connections?.whatsapp ? [whatsappInboxQuery.refetch()] : []),
         catalogQuery.refetch(),
         orderSummaryQuery.refetch(),
       ]);
@@ -704,19 +721,19 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
         {[
           {
             label: "المحادثات",
-            description: inboxQuery.isError
+            description: conversationsError
               ? "تعذر تحميل البيانات"
               : "من الوارد المتاح",
             icon: "message-circle" as const,
             value:
               conversationCount === null
-                ? inboxQuery.isError
+                ? conversationsError
                   ? "—"
                   : "…"
                 : conversationCountIsFloor
                   ? `${formatArabicNumber(conversationCount)}+`
                   : formatArabicNumber(conversationCount),
-            loading: conversationCount === null && !inboxQuery.isError,
+            loading: conversationCount === null && !conversationsError,
             href: "/(tabs)/inbox" as const,
             disabled: false,
           },

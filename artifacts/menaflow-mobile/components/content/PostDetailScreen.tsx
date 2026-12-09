@@ -22,6 +22,7 @@ import {
   View,
 } from "react-native";
 import { Image } from "expo-image";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useLocalSearchParams } from "expo-router";
 import { useQuery } from "@tanstack/react-query";
 import { AppAlert as Alert, showAppNotice } from "@/components/AppFeedback";
@@ -237,6 +238,7 @@ function hexColorForChannel(
 
 export function PostDetailScreen({ userId }: { userId: string | null }) {
   const colors = useColors();
+  const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{ id?: string }>();
   const routeId = (params.id ?? "").trim();
   const {
@@ -393,7 +395,9 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
       const approved = await onApprove(target);
       if (approved) {
         AccessibilityInfo.announceForAccessibility(
-          "تم اعتماد المنشور للنشر التلقائي",
+          autoPublishSettings.enabled
+            ? "تم اعتماد المنشور للنشر التلقائي"
+            : "تم اعتماد المنشور، والنشر التلقائي متوقف",
         );
       }
       return approved;
@@ -431,7 +435,7 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
 
   if (!ready) {
     return (
-      <Page>
+      <Page contentMaxWidth={880}>
         {header}
         {storageError ? (
           <EmptyState
@@ -462,7 +466,7 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
 
   if (!post) {
     return (
-      <Page>
+      <Page contentMaxWidth={880}>
         {header}
         {deleting ? (
           <Panel>
@@ -545,7 +549,9 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
   const readiness = postReadiness(post);
   const readinessMessage = readinessMessageFor(post);
   const results = channelResults(post);
-  const failures = results.filter((result) => result.status !== "published");
+  const failures = results.filter((result) =>
+    ["failed", "unknown", "skipped"].includes(result.status),
+  );
   const hasOwnTitle = hasPostTitle(post);
   const mediaUrls = post.mediaUrls ?? [];
   const reviewReason =
@@ -582,6 +588,7 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
 
   return (
     <Page
+      contentMaxWidth={880}
       refreshControl={
         <RefreshControl
           refreshing={refreshing}
@@ -816,7 +823,13 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
                 />
               ) : canApprove ? (
                 <ActionButton
-                  label={approving ? "جارٍ الاعتماد…" : "اعتماد للنشر التلقائي"}
+                  label={
+                    approving
+                      ? "جارٍ الاعتماد…"
+                      : autoPublishSettings.enabled
+                        ? "اعتماد للنشر التلقائي"
+                        : "اعتماد المنشور"
+                  }
                   icon={approving ? "clock" : "check"}
                   disabled={Boolean(readinessMessage) || approving}
                   style={{ width: "100%" }}
@@ -848,9 +861,7 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
                   {canPublish && (canApprove || canSendToReview) ? (
                     <ActionButton
                       label={
-                        post.status === "failed"
-                          ? "إعادة المحاولة"
-                          : "نشر الآن"
+                        post.status === "failed" ? "إعادة المحاولة" : "نشر الآن"
                       }
                       icon={post.status === "failed" ? "refresh-cw" : "send"}
                       secondary
@@ -1030,14 +1041,18 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
                     <Pressable
                       key={`${mediaUrl}-${index}`}
                       accessibilityRole="button"
-                      accessibilityLabel={`${label}، عرض بحجم كامل`}
+                      accessibilityLabel={
+                        mediaType === "video"
+                          ? `${label}، عرض الصورة المصغرة للفيديو`
+                          : `${label}، عرض بحجم كامل`
+                      }
                       onPress={() =>
                         setViewer({
                           uri:
                             mediaType === "image"
                               ? fullMediaUrl(mediaUrl, mediaPreviewUrls)
                               : thumbnail,
-                          label: `${mediaType === "video" ? "فيديو" : "صورة"} ${formatArabicNumber(index + 1)} من ${formatArabicNumber(mediaUrls.length)}`,
+                          label: `${mediaType === "video" ? "صورة مصغرة للفيديو" : "صورة"} ${formatArabicNumber(index + 1)} من ${formatArabicNumber(mediaUrls.length)}`,
                         })
                       }
                       style={({ pressed }) => [
@@ -1066,7 +1081,7 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
                           ]}
                         >
                           <Icon
-                            name="play"
+                            name="image"
                             size={12}
                             color={colors.primaryForeground}
                           />
@@ -1076,7 +1091,7 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
                               { color: colors.primaryForeground },
                             ]}
                           >
-                            فيديو
+                            صورة الفيديو
                           </Text>
                         </View>
                       ) : null}
@@ -1103,7 +1118,7 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
                         failed
                           ? "alert-circle"
                           : mediaType === "video"
-                            ? "play"
+                            ? "image"
                             : mediaType === "image"
                               ? "image"
                               : "file-text"
@@ -1126,7 +1141,7 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
                       {failed
                         ? "تعذر التحميل"
                         : mediaType === "video"
-                          ? "فيديو"
+                          ? "لا تتوفر معاينة للفيديو"
                           : mediaType === "image"
                             ? "صورة"
                             : "مستند"}
@@ -1155,11 +1170,16 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
             ) : (
               results.map((result) => {
                 const published = result.status === "published";
+                const pending =
+                  result.status === "publishing" ||
+                  result.status === "scheduled";
                 const tone = published
                   ? colors.green
-                  : result.status === "unknown"
-                    ? colors.warning
-                    : colors.destructive;
+                  : pending
+                    ? colors.blue
+                    : result.status === "unknown" || result.status === "skipped"
+                      ? colors.warning
+                      : colors.destructive;
                 return (
                   <View
                     key={result.channel}
@@ -1188,9 +1208,12 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
                             borderColor: tone,
                             backgroundColor: published
                               ? colors.greenSoft
-                              : result.status === "unknown"
-                                ? colors.warningSoft
-                                : colors.destructiveSoft,
+                              : pending
+                                ? colors.blueSoft
+                                : result.status === "unknown" ||
+                                    result.status === "skipped"
+                                  ? colors.warningSoft
+                                  : colors.destructiveSoft,
                           },
                         ]}
                       >
@@ -1198,9 +1221,12 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
                           name={
                             published
                               ? "check"
-                              : result.status === "unknown"
-                                ? "help-circle"
-                                : "alert-circle"
+                              : pending
+                                ? "clock"
+                                : result.status === "unknown" ||
+                                    result.status === "skipped"
+                                  ? "help-circle"
+                                  : "alert-circle"
                           }
                           size={13}
                           color={tone}
@@ -1381,8 +1407,7 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
                     {
                       label: "آخر تحديث",
                       icon: "refresh-cw" as const,
-                      value:
-                        formatArabicDateTime(post.updatedAt) ?? "غير محدد",
+                      value: formatArabicDateTime(post.updatedAt) ?? "غير محدد",
                     },
                   ]
                 : []),
@@ -1464,9 +1489,7 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
               title="حذف المنشور"
               destructive
             />
-            <Text
-              style={[styles.detailsCaption, { color: colors.foreground }]}
-            >
+            <Text style={[styles.detailsCaption, { color: colors.foreground }]}>
               {post.status === "published"
                 ? "حذف السجل يزيل المنشور من مساحة العمل ولوحة التقارير فقط؛ ويبقى ظاهراً على المنصة."
                 : "سيُحذف هذا المنشور نهائياً مع وسائطه من مساحة العمل والخادم."}
@@ -1582,9 +1605,7 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
                   { backgroundColor: colors.mediaOverlay },
                 ]}
               >
-                <Text
-                  style={[styles.detailsViewerCaption, { marginTop: 0 }]}
-                >
+                <Text style={[styles.detailsViewerCaption, { marginTop: 0 }]}>
                   {viewer.label}
                 </Text>
               </View>
@@ -1596,6 +1617,8 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
                   styles.detailsViewerClose,
                   {
                     backgroundColor: colors.mediaOverlay,
+                    top: insets.top + 16,
+                    right: insets.right + 16,
                     borderColor: "rgba(255, 255, 255, 0.35)",
                     opacity: pressed ? 0.8 : 1,
                   },
