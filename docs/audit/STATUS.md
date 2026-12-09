@@ -22,17 +22,10 @@
 |---|---|
 | فحص الأنواع الكامل (`pnpm run typecheck`) | 0 أخطاء (`lib/*` + `api-server` + `menaflow-mobile` + `owner-console`) |
 | `pnpm lint` | نظيف (يشمل السكربتات والجوال ولوحة المالك + `react-hooks/rules-of-hooks` + `exhaustive-deps`) |
-<<<<<<< HEAD
-| `pnpm test` (بلا خادم PG) | **2231 ناجح / 0 فاشل / 21 متخطّى** (من 2252 اختباراً) — ومع `MENAFLOW_REQUIRE_PG=true` على PG حقيقي: **2264 ناجح / 0 فاشل / 1 متخطّى** (من 2265) |
-| بوابة اختبارات PG (`verify-pg-tap.mjs`) | **مُشغَّلة على PostgreSQL 19 حقيقي محلياً**: `Verified 20 PostgreSQL test files ran with 0 failures (2264 passed, 1 non-PG skips)`؛ و`verify-migrations.mjs` طابق **78 هجرة** على قاعدة صفرية (58 جدولاً) |
-| هجرات PostgreSQL — الحالة الحيّة | **مُطبَّقة** على مشروع MenaFlow (`qznbujvanjvkfxpehcbq`): `20261209211208_extraction_album_completion_reasons` ثم `20261209213944_extraction_album_member_deleted_reason` ثم `20261209214235_extraction_album_media_unknown_reason` (2026-12-09). القيد `mena_whatsapp_product_extraction_job_reason_check` = **17 كوداً** و`convalidated = true` على 576 وظيفة، وكل كود جديد مُختبر بالقبول ثم التراجع (0 تسرّب) |
-| هجرات PostgreSQL (`supabase/migrations/`) | **78 ملف هجرة SQL** متتبّع؛ `verify-migrations.mjs` طبّقها كلها بالترتيب على قاعدة صفرية (58 جدولاً)، وCI يعيد الفحص |
-=======
 | `pnpm test` (بلا خادم PG) | **2238 ناجح / 0 فاشل / 21 متخطّى** (من 2259 اختباراً) — ومع `MENAFLOW_REQUIRE_PG=true` على PG حقيقي: **2270 ناجح / 0 فاشل / 1 متخطّى** (من 2271) |
 | بوابة اختبارات PG (`verify-pg-tap.mjs`) | **مُشغَّلة على PostgreSQL 19 حقيقي محلياً**: `Verified 20 PostgreSQL test files ran with 0 failures (2270 passed, 1 non-PG skips)`؛ و`verify-migrations.mjs` طابق **79 هجرة** على قاعدة صفرية (58 جدولاً) |
 | هجرات PostgreSQL — الحالة الحيّة | **مُطبَّقة** على مشروع MenaFlow (`qznbujvanjvkfxpehcbq`): `20261209211208_extraction_album_completion_reasons` ثم `20261209213944_extraction_album_member_deleted_reason` ثم `20261209214235_extraction_album_media_unknown_reason` ثم `20261209221926_extraction_album_orphan_reason` (2026-12-09). القيد `mena_whatsapp_product_extraction_job_reason_check` = **18 كوداً** و`convalidated = true` على 576 وظيفة، وكل كود جديد مُختبر بالقبول ثم التراجع (0 تسرّب) |
 | هجرات PostgreSQL (`supabase/migrations/`) | **79 ملف هجرة SQL** متتبّع؛ `verify-migrations.mjs` طبّقها كلها بالترتيب على قاعدة صفرية (58 جدولاً)، وCI يعيد الفحص |
->>>>>>> 08593c3 (fix(whatsapp): close the six deferred aggregation defects)
 | انحراف المخطط (`drizzle generate`) | بلا تغيير («No schema changes, nothing to migrate» — 56 جدولاً) |
 | انحراف العقد (`orval codegen`) | مطابق ومتكرر بلا فرق (`indexFiles: false` يحمي ملفات `index.ts` اليدوية) |
 | البناء الكامل (`pnpm build`) | ناجح: خادم esbuild (`api-server`) + لوحة مالك Vite (`owner-console`) + تصدير Expo ويب غير هدّام إلى `dist/` |

@@ -45,11 +45,7 @@ MenaFlow نظام من أربعة أجزاء تتحدث مع خادم واحد،
 | `lib/db` | `@workspace/db` | مخطط Drizzle (`src/schema/*.ts`، ESM أصيل بامتدادات `.ts`) + اتصال `pg` + حارس مضيف القاعدة (`connection-url.ts`) + `schema-snapshot/` (مولّدة لبوابة CI فقط). |
 | `lib/legal` | `@workspace/legal` | نصوص الخصوصية والشروط وحذف البيانات المشتركة لصفحات `/legal*`. |
 | `scripts/` (الجذر) | — (ليست حزمة؛ أُزيل هيكل `@workspace/scripts/hello` الفارغ) | سكربتات تشغيل Node (`dev.mjs`، نسخ احتياطي، ترحيلات بيانات، تقارير، نفق إنستغرام) + حراسات النشر والحصص والترحيلات. |
-<<<<<<< HEAD
-| `supabase/migrations/` | — | **78 ملف SQL — المصدر الوحيد لتعريف قاعدة البيانات.** |
-=======
 | `supabase/migrations/` | — | **79 ملف SQL — المصدر الوحيد لتعريف قاعدة البيانات.** |
->>>>>>> 08593c3 (fix(whatsapp): close the six deferred aggregation defects)
 | `docs/`, `.agents/memory/` | — | وثائق وقواعد للوكلاء. |
 
 **اتجاه التبعيات:** `mobile → api-client-react → api-zod`، `api-server → api-zod + db`، `api-spec → (يولّد) api-zod + api-client-react`. التطبيق لا يستورد `lib/db` إطلاقاً.

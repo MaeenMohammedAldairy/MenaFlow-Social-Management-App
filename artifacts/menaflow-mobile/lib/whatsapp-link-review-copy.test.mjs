@@ -5,10 +5,7 @@ import {
   buildCheckedPhotoDecisions,
   chunkLinkReviewDecisions,
   describeLinkReviewBatchOutcome,
-<<<<<<< HEAD
-=======
   describeLinkReviewMergeNotice,
->>>>>>> 08593c3 (fix(whatsapp): close the six deferred aggregation defects)
   runLinkReviewDecisionBatches,
   describeLinkRuleAr,
   formatGapAr,
@@ -199,8 +196,6 @@ test("batch chunking never exceeds the server's 25-decision cap", () => {
   assert.deepEqual(chunkLinkReviewDecisions([]), []);
 });
 
-<<<<<<< HEAD
-=======
 test("a merge between cards is named while the undo window is open", () => {
   // A plain extension of one bundle absorbs nothing and must stay quiet, or the
   // notice would fire on every accept and mean nothing.
@@ -220,7 +215,6 @@ test("a merge between cards is named while the undo window is open", () => {
   assert.notEqual(one, many);
 });
 
->>>>>>> 08593c3 (fix(whatsapp): close the six deferred aggregation defects)
 test("a chunk that fails is reported alone and stops the run without replaying saved pairs", async () => {
   const decisions = Array.from({ length: 100 }, (_, index) => ({
     firstMessageId: `first-${index}`,

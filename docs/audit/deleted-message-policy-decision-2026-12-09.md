@@ -202,17 +202,10 @@ if (!sourceSelected && mediaItems.length > 0) {
 ### البوابات بعد التنفيذ
 
 ```
-<<<<<<< HEAD
-pnpm test (بلا PG)      : 2252 اختباراً · 2231 ناجح · 0 فاشل · 21 متخطّى
-MENAFLOW_REQUIRE_PG=true: 2265 اختباراً · 2264 ناجح · 0 فاشل · 1 متخطّى
-verify-pg-tap.mjs       : 20 ملف PG · 0 فشل
-verify-migrations.mjs   : 78 هجرة مطبَّقة (58 جدولاً)
-=======
 pnpm test (بلا PG)      : 2259 اختباراً · 2238 ناجح · 0 فاشل · 21 متخطّى
 MENAFLOW_REQUIRE_PG=true: 2271 اختباراً · 2270 ناجح · 0 فاشل · 1 متخطّى
 verify-pg-tap.mjs       : 20 ملف PG · 0 فشل
 verify-migrations.mjs   : 79 هجرة مطبَّقة (58 جدولاً)
->>>>>>> 08593c3 (fix(whatsapp): close the six deferred aggregation defects)
 typecheck / lint        : 0 أخطاء / نظيف
 ```
 
@@ -220,8 +213,6 @@ typecheck / lint        : 0 أخطاء / نظيف
 
 - **الجوال**: لا واجهة تعرض حالة اكتمال الألبوم أصلاً، فالحالة الجديدة تصل عبر API ولا تظهر بعد. تحتاج شاشة مراجعة الألبوم.
 - ~~**`mediaFailed` في العامل**~~: **أُصلح في هذه الجولة**. كان الحارس `!albumMemberFailed` يتخطى قرار الاكتمال كله فلا تصل `unknown` أبداً؛ صار الفشل يُمرَّر كدليل، و`unknown` تُختم بكودها `RECORDED_ALBUM_MEDIA_UNKNOWN` بدل تحويلها إلى `awaiting_media`.
-<<<<<<< HEAD
-=======
 
 ---
 
@@ -254,4 +245,3 @@ typecheck / lint        : 0 أخطاء / نظيف
   ```
 
   **صفر صفّ ملوّث** في الإنتاج: كل صفّ يحمل `media_group_id` يحمل معه مصدراً مؤكَّداً. فلا حاجة لتنظيف، ولا خطر من الإصلاح على بيانات قائمة. العيب كان كامناً — ولو شُغِّل لاحقاً لكان أثره صامتاً كما وصفه التدقيق.
->>>>>>> 08593c3 (fix(whatsapp): close the six deferred aggregation defects)

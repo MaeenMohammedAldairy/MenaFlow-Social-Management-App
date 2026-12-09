@@ -25,15 +25,12 @@ export function chunkLinkReviewDecisions<T>(
 export type LinkReviewBatchResultEntry = {
   ok: boolean;
   contentBundleId?: string | null;
-<<<<<<< HEAD
-=======
   /**
    * How many other bundles this decision absorbed into the surviving one. The
    * server reports it only for an accept that joined two already-accepted
    * components, so an ordinary extension leaves it absent.
    */
   mergedBundleCount?: number;
->>>>>>> 08593c3 (fix(whatsapp): close the six deferred aggregation defects)
   code?: string;
 };
 
@@ -111,8 +108,6 @@ export async function runLinkReviewDecisionBatches<T>(
 }
 
 /** Arabic summary for a partially-applied batch; `null` when nothing failed. */
-<<<<<<< HEAD
-=======
 /**
  * Says that accepting this link folded another product card into this one.
  *
@@ -130,7 +125,6 @@ export function describeLinkReviewMergeNotice(mergedBundleCount: number): string
     : `دُمجت ${formatArabicNumber(mergedBundleCount)} حزم أخرى في هذه الحزمة. يمكنك التراجع الآن.`;
 }
 
->>>>>>> 08593c3 (fix(whatsapp): close the six deferred aggregation defects)
 export function describeLinkReviewBatchOutcome(
   outcome: { succeeded: unknown[]; failed: unknown[] },
 ): string | null {
