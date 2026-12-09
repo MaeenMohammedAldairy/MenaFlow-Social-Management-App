@@ -1893,6 +1893,73 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiError"
+  /diagnostics/client-errors:
+    post:
+      operationId: reportClientError
+      tags: [diagnostics]
+      security: []
+      summary: Report a mobile app crash
+      description: >-
+        Best-effort crash intake for the mobile error boundary. Called before
+        sign-in completes, so it is unauthenticated; writes are deduplicated
+        per (code, UTC day) and rate limited per IP. The mobile app calls this
+        endpoint with a plain fetch rather than the generated client, so this
+        entry documents the contract for the server and for future clients.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code, message]
+              properties:
+                code:
+                  type: string
+                  pattern: '^MF-[0-9A-Z]{1,20}$'
+                  description: Stable diagnostic code shown on the crash screen.
+                name:
+                  type: string
+                  maxLength: 80
+                message:
+                  type: string
+                  maxLength: 400
+                stack:
+                  type: string
+                  maxLength: 4000
+                componentStack:
+                  type: string
+                  maxLength: 4000
+                platform:
+                  type: string
+                  maxLength: 16
+                appVersion:
+                  type: string
+                  maxLength: 64
+                buildNumber:
+                  type: string
+                  maxLength: 32
+      responses:
+        "202":
+          description: Report accepted (or intentionally dropped as a duplicate)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  accepted:
+                    type: boolean
+        "400":
+          description: Payload failed validation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "429":
+          description: Too many reports from this address
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
   /social/orders/summary:
     get:
       operationId: getOrderSummary

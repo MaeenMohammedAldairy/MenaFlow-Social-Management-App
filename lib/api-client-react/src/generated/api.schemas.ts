@@ -4216,6 +4216,32 @@ export type UnregisterPushTokenParams = {
   token: string;
 };
 
+export type ReportClientErrorBody = {
+  /**
+     * Stable diagnostic code shown on the crash screen.
+     * @pattern ^MF-[0-9A-Z]{1,20}$
+     */
+  code: string;
+  /** @maxLength 80 */
+  name?: string;
+  /** @maxLength 400 */
+  message: string;
+  /** @maxLength 4000 */
+  stack?: string;
+  /** @maxLength 4000 */
+  componentStack?: string;
+  /** @maxLength 16 */
+  platform?: string;
+  /** @maxLength 64 */
+  appVersion?: string;
+  /** @maxLength 32 */
+  buildNumber?: string;
+};
+
+export type ReportClientError202 = {
+  accepted?: boolean;
+};
+
 export type ListOrdersParams = {
   /** Filter by order status. "all", or omitting the parameter, returns every status. */
   status?: ListOrdersStatus;

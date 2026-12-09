@@ -98,6 +98,9 @@ test(
         "20261208210000_push_notification_retry_tokens.sql",
         "20261208220000_shared_rate_limit_counters.sql",
         "20261208221000_expo_push_receipts.sql",
+        // Added by the crash-reporting branch on the same side of the cutoff;
+        // same reason for listing it: the gate must name its table as missing.
+        "20261209220000_client_error_reports.sql",
       ],
     );
     await applyFiles(admin, schemaName, pre56);

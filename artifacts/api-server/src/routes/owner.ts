@@ -36,6 +36,8 @@ import {
 import { getAuth } from "@clerk/express";
 import { backgroundWorkerSnapshots } from "../lib/background-worker-loop";
 import { computeOwnerAlerts } from "../lib/owner-alerts";
+import { clientCrashSummary } from "../lib/client-error-reports.ts";
+import { createOwnerAlertNotifier } from "../lib/owner-alert-webhook.ts";
 import { metaAutoReplyPausedCodes } from "../lib/meta-auto-reply";
 import {
   clampOwnerLimit,
@@ -58,6 +60,14 @@ import { logger } from "../lib/logger";
  * leaked console session cannot change a workspace.
  */
 const router: IRouter = Router();
+
+// Wired here rather than inside lib/owner-alert-webhook.ts so the lib stays
+// HTTP-free and testable; the singleton lives for the process lifetime so the
+// 10-minute throttle survives the console's 30-second polls.
+const notifyCriticalAlerts = createOwnerAlertNotifier({
+  fetchImpl: (url, init) => fetch(url, init),
+  log: { warn: (obj, msg) => logger.warn(obj, msg) },
+});
 
 const failedStatuses = ["failed", "unknown"] as const;
 
@@ -154,11 +164,24 @@ router.get("/alerts", async (_req, res) => {
     }
   }
 
+  // Client crash reports from the mobile error boundary. A table that has not
+  // been migrated yet reports nothing — the SCHEMA_BEHIND_MIGRATIONS path
+  // already names that as its own problem.
+  let clientCrashOccurrences24h = 0;
+  if (databaseOk && schemaPresent) {
+    try {
+      clientCrashOccurrences24h = (await clientCrashSummary(24)).occurrences;
+    } catch {
+      // Best effort: crash reporting diagnostics must not break the banner.
+    }
+  }
+
   const alerts = computeOwnerAlerts({
     databaseOk,
     schemaPresent,
     workers: backgroundWorkerSnapshots(),
     pushAlertsWithoutRecipients,
+    clientCrashOccurrences24h,
     env: process.env,
   });
 
@@ -167,6 +190,11 @@ router.get("/alerts", async (_req, res) => {
     alerts,
     critical: alerts.filter((entry) => entry.severity === "critical").length,
     warnings: alerts.filter((entry) => entry.severity === "warning").length,
+  });
+  // Fire-and-forget: a webhook that hangs or fails must not delay or break
+  // the console response. The notifier throttles to one send per 10 minutes.
+  void notifyCriticalAlerts(alerts, process.env).catch((error: unknown) => {
+    logger.warn({ err: error }, "Critical owner alert webhook dispatch failed");
   });
 });
 
