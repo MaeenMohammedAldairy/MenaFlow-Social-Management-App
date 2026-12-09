@@ -358,12 +358,12 @@ const styles = StyleSheet.create({
     textAlign: "right",
   },
   identitySubtitle: {
-    fontSize: 12.5,
+    fontSize: 12,
     fontWeight: "600",
     textAlign: "right",
   },
   helperText: {
-    fontSize: 12.5,
+    fontSize: 12,
     lineHeight: 20,
     textAlign: "right",
   },
@@ -378,7 +378,7 @@ const styles = StyleSheet.create({
   },
   checkBannerText: {
     flex: 1,
-    fontSize: 12.5,
+    fontSize: 12,
     lineHeight: 19,
     fontWeight: "700",
     textAlign: "right",
@@ -403,7 +403,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   actionLabel: {
-    fontSize: 13.5,
+    fontSize: 14,
     fontWeight: "800",
     textAlign: "right",
   },

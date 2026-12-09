@@ -3,13 +3,7 @@ import {
   getGetSocialConnectionsQueryKey,
   getSocialConnections,
 } from "@workspace/api-client-react";
-import {
-  Modal,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  View,
-} from "react-native";
+import { Modal, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { Image } from "expo-image";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -60,19 +54,19 @@ const platforms: Array<{
   messagesKey: "facebookMessagesEnabled" | "instagramMessagesEnabled";
   commentsKey: "facebookCommentsEnabled" | "instagramCommentsEnabled";
 }> = [
-    {
-      key: "facebook",
-      label: "فيسبوك",
-      messagesKey: "facebookMessagesEnabled",
-      commentsKey: "facebookCommentsEnabled",
-    },
-    {
-      key: "instagram",
-      label: "إنستغرام",
-      messagesKey: "instagramMessagesEnabled",
-      commentsKey: "instagramCommentsEnabled",
-    },
-  ];
+  {
+    key: "facebook",
+    label: "فيسبوك",
+    messagesKey: "facebookMessagesEnabled",
+    commentsKey: "facebookCommentsEnabled",
+  },
+  {
+    key: "instagram",
+    label: "إنستغرام",
+    messagesKey: "instagramMessagesEnabled",
+    commentsKey: "instagramCommentsEnabled",
+  },
+];
 
 function readinessMessage(
   readiness: {
@@ -102,13 +96,13 @@ function readinessMessage(
   const required =
     kind === "message"
       ? readiness.missingPermissions.find((permission) =>
-        ["pages_messaging", "instagram_manage_messages"].includes(permission),
-      )
+          ["pages_messaging", "instagram_manage_messages"].includes(permission),
+        )
       : readiness.missingPermissions.find((permission) =>
-        ["pages_manage_engagement", "instagram_manage_comments"].includes(
-          permission,
-        ),
-      );
+          ["pages_manage_engagement", "instagram_manage_comments"].includes(
+            permission,
+          ),
+        );
   if (required) return `الصلاحية ${required} غير ممنوحة للحساب.`;
   return null;
 }
@@ -146,7 +140,9 @@ export function MetaAutoReplySettingsPanel({
   const testPlatform = platform;
   const [testKind, setTestKind] = useState<MetaInboxKind>("message");
   const [testReply, setTestReply] = useState("");
-  const [testMatchedProduct, setTestMatchedProduct] = useState<string | null>(null);
+  const [testMatchedProduct, setTestMatchedProduct] = useState<string | null>(
+    null,
+  );
   const [testing, setTesting] = useState(false);
   const [testError, setTestError] = useState("");
   const [historicalQueueMessage, setHistoricalQueueMessage] = useState("");
@@ -182,7 +178,6 @@ export function MetaAutoReplySettingsPanel({
     if (query.data) setSettings(query.data.settings);
   }, [query.data]);
 
-
   const save = useMutation({
     mutationFn: saveMetaAutoReplySettings,
     onSuccess: async (saved) => {
@@ -192,9 +187,7 @@ export function MetaAutoReplySettingsPanel({
     },
     onError: (cause) => {
       if (query.data) setSettings(query.data.settings);
-      setError(
-        formatUserErrorMessage(cause, "تعذر حفظ إعدادات الرد الآلي."),
-      );
+      setError(formatUserErrorMessage(cause, "تعذر حفظ إعدادات الرد الآلي."));
     },
   });
   const queueHistoricalComments = useMutation({
@@ -284,7 +277,9 @@ export function MetaAutoReplySettingsPanel({
           ? [
               {
                 label: "منها مؤجَّلة بسبب حدّ",
-                value: formatArabicNumber(inbound.autoReplyJobs.postponedByLimit),
+                value: formatArabicNumber(
+                  inbound.autoReplyJobs.postponedByLimit,
+                ),
               },
             ]
           : []),
@@ -357,8 +352,8 @@ export function MetaAutoReplySettingsPanel({
     historicalSelectionMode === "all"
       ? allEligibleHistoricalPosts
       : (historicalPlatformData?.posts.filter((post) =>
-        selectedHistoricalPostIds.has(post.id),
-      ) ?? []);
+          selectedHistoricalPostIds.has(post.id),
+        ) ?? []);
   const selectedHistoricalCommentCount = selectedHistoricalPosts.reduce(
     (total, post) => total + post.eligibleCommentCount,
     0,
@@ -420,8 +415,8 @@ export function MetaAutoReplySettingsPanel({
       <Panel style={styles.panel}>
         <View style={styles.editorBody}>
           <Text style={[styles.body, { color: colors.mutedForeground }]}>
-            اختر أنواع الردود التي تريد تفعيلها على هذه القناة. تُحفظ
-            الاختيارات عند الضغط على «حفظ»، وإيقاف جميعها يوقف الرد الآلي.
+            اختر أنواع الردود التي تريد تفعيلها على هذه القناة. تُحفظ الاختيارات
+            عند الضغط على «حفظ»، وإيقاف جميعها يوقف الرد الآلي.
           </Text>
 
           {query.isError ? (
@@ -546,14 +541,11 @@ export function MetaAutoReplySettingsPanel({
                   معلومات النشاط والمنتجات
                 </Text>
                 <Text
-                  style={[
-                    styles.bodySmall,
-                    { color: colors.mutedForeground },
-                  ]}
+                  style={[styles.bodySmall, { color: colors.mutedForeground }]}
                 >
                   أضف معلومات مؤكدة فقط، مثل أسماء المنتجات وأسعارها وتوفرها
-                  وسياسة التوصيل وبيانات التواصل. لن يخمّن الرد الآلي
-                  المعلومات غير المذكورة.
+                  وسياسة التوصيل وبيانات التواصل. لن يخمّن الرد الآلي المعلومات
+                  غير المذكورة.
                 </Text>
                 <CairoTextInput
                   accessibilityLabel="معلومات النشاط والمنتجات"
@@ -576,10 +568,7 @@ export function MetaAutoReplySettingsPanel({
                   ]}
                 />
                 <Text
-                  style={[
-                    styles.bodySmall,
-                    { color: colors.mutedForeground },
-                  ]}
+                  style={[styles.bodySmall, { color: colors.mutedForeground }]}
                 >
                   {formatArabicNumber(settings.instructions.length)} /{" "}
                   {formatArabicNumber(2000)} حرف
@@ -612,7 +601,9 @@ export function MetaAutoReplySettingsPanel({
                             backgroundColor: selected
                               ? colors.primary
                               : colors.background,
-                            borderColor: selected ? colors.primary : colors.border,
+                            borderColor: selected
+                              ? colors.primary
+                              : colors.border,
                           },
                         ]}
                       >
@@ -656,10 +647,7 @@ export function MetaAutoReplySettingsPanel({
                   </Text>
                 </View>
                 <Text
-                  style={[
-                    styles.bodySmall,
-                    { color: colors.mutedForeground },
-                  ]}
+                  style={[styles.bodySmall, { color: colors.mutedForeground }]}
                 >
                   أدخل رسالة أو استفسار عميل لاختبار أسلوب الرد والتعليمات
                   المعينة قبل الحفظ.
@@ -707,7 +695,7 @@ export function MetaAutoReplySettingsPanel({
                               color: selected
                                 ? colors.primaryForeground
                                 : colors.foreground,
-                              fontSize: 13.5,
+                              fontSize: 14,
                               fontWeight: "700",
                             }}
                           >
@@ -721,10 +709,22 @@ export function MetaAutoReplySettingsPanel({
 
                 <View style={styles.presetChipsRow}>
                   {[
-                    { label: "سعر وتوفر", text: "كم سعر هذا المنتج وهل متوفر الآن؟" },
-                    { label: "مواصفات وألوان", text: "هل يتوفر منه ألوان أو مقاسات ثانية؟" },
-                    { label: "طلب وشراء", text: "أريد طلب حبة، كيف طريقة الدفع والتوصيل؟" },
-                    { label: "أوقات وعنوان", text: "أين موقعكم ومتى أوقات دوامكم؟" },
+                    {
+                      label: "سعر وتوفر",
+                      text: "كم سعر هذا المنتج وهل متوفر الآن؟",
+                    },
+                    {
+                      label: "مواصفات وألوان",
+                      text: "هل يتوفر منه ألوان أو مقاسات ثانية؟",
+                    },
+                    {
+                      label: "طلب وشراء",
+                      text: "أريد طلب حبة، كيف طريقة الدفع والتوصيل؟",
+                    },
+                    {
+                      label: "أوقات وعنوان",
+                      text: "أين موقعكم ومتى أوقات دوامكم؟",
+                    },
                   ].map((preset) => (
                     <Text
                       key={preset.label}
@@ -838,9 +838,7 @@ export function MetaAutoReplySettingsPanel({
           ) : null}
           <View style={styles.editorFooter}>
             <ActionButton
-              label={
-                save.isPending ? "جارٍ الحفظ..." : "حفظ إعدادات الرد الآلي"
-              }
+              label={save.isPending ? "جارٍ الحفظ..." : "حفظ إعدادات الرد الآلي"}
               icon={save.isPending ? "refresh-cw" : "save"}
               disabled={
                 save.isPending || query.isPending || query.isError || !canSave
@@ -893,7 +891,9 @@ export function MetaAutoReplySettingsPanel({
           }
         }}
       >
-        <View style={[styles.modalOverlay, { backgroundColor: colors.overlay }]}>
+        <View
+          style={[styles.modalOverlay, { backgroundColor: colors.overlay }]}
+        >
           <View
             accessibilityViewIsModal
             style={[
@@ -938,9 +938,9 @@ export function MetaAutoReplySettingsPanel({
               showsVerticalScrollIndicator
             >
               <Text style={[styles.bodySmall, { color: colors.destructive }]}>
-                ستظهر التعليقات المحفوظة مسبقًا في صندوق الوارد فقط، والواقعة
-                ضمن نافذة الرد الحالية (24 ساعة). لا يجلب هذا الإجراء تعليقات
-                قديمة غير محفوظة.
+                ستظهر التعليقات المحفوظة مسبقًا في صندوق الوارد فقط، والواقعة ضمن
+                نافذة الرد الحالية (24 ساعة). لا يجلب هذا الإجراء تعليقات قديمة
+                غير محفوظة.
               </Text>
               <View style={styles.choiceRow}>
                 {(
@@ -1017,7 +1017,7 @@ export function MetaAutoReplySettingsPanel({
                 </Text>
               ) : null}
               {historicalSelectionMode === "selected" &&
-                selectedHistoricalCommentCount > 20 ? (
+              selectedHistoricalCommentCount > 20 ? (
                 <Text style={[styles.bodySmall, { color: colors.warning }]}>
                   الحد الأقصى للدفعة 20 تعليقًا. أزل بعض المنشورات للمتابعة أو
                   اختر جميع التعليقات المؤهلة.
@@ -1050,7 +1050,7 @@ export function MetaAutoReplySettingsPanel({
                       </Pressable>
                     ) : null}
                     {historicalSelectionMode === "selected" &&
-                      selectedHistoricalPostIds.size ? (
+                    selectedHistoricalPostIds.size ? (
                       <Pressable
                         accessibilityRole="button"
                         disabled={queueHistoricalComments.isPending}
@@ -1075,7 +1075,7 @@ export function MetaAutoReplySettingsPanel({
                   historicalSelectionMode === "all" ||
                   (!checked &&
                     selectedHistoricalCommentCount + post.eligibleCommentCount >
-                    20) ||
+                      20) ||
                   queueHistoricalComments.isPending;
                 return (
                   <Pressable
@@ -1201,7 +1201,7 @@ export function MetaAutoReplySettingsPanel({
                 );
               })}
               {historicalPlatformData?.ready &&
-                historicalPlatformData.posts.length === 0 ? (
+              historicalPlatformData.posts.length === 0 ? (
                 <Text style={[styles.body, { color: colors.mutedForeground }]}>
                   لا توجد منشورات مؤهلة مرتبطة بمنتجات فعالة وموثقة.
                 </Text>
@@ -1259,7 +1259,9 @@ export function MetaAutoReplySettingsPanel({
           }
         }}
       >
-        <View style={[styles.modalOverlay, { backgroundColor: colors.overlay }]}>
+        <View
+          style={[styles.modalOverlay, { backgroundColor: colors.overlay }]}
+        >
           <View
             accessibilityViewIsModal
             accessibilityRole="alert"
@@ -1378,10 +1380,10 @@ export function MetaAutoReplySettingsPanel({
                     ...(historicalSelectionMode === "all"
                       ? { allEligible: true }
                       : {
-                        postIds: selectedHistoricalPosts.map(
-                          (post) => post.id,
-                        ),
-                      }),
+                          postIds: selectedHistoricalPosts.map(
+                            (post) => post.id,
+                          ),
+                        }),
                   })
                 }
               />
@@ -1389,7 +1391,6 @@ export function MetaAutoReplySettingsPanel({
           </View>
         </View>
       </Modal>
-
     </>
   );
 }
@@ -1488,7 +1489,7 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
   },
   body: { fontSize: 14, lineHeight: 22, textAlign: "right" },
-  bodySmall: { fontSize: 13.5, lineHeight: 20, textAlign: "right" },
+  bodySmall: { fontSize: 14, lineHeight: 20, textAlign: "right" },
   platform: {
     gap: 10,
     borderWidth: 1,
@@ -1589,7 +1590,7 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     paddingHorizontal: 13,
     paddingVertical: 10,
-    fontSize: 13.5,
+    fontSize: 14,
   },
   testSimulatorBlock: {
     borderWidth: 1,
@@ -1604,7 +1605,7 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   testSimulatorTitle: {
-    fontSize: 14.5,
+    fontSize: 15,
     fontWeight: "700",
     textAlign: "right",
   },

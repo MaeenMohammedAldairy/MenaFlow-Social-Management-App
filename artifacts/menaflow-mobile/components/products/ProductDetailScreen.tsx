@@ -1128,7 +1128,7 @@ const styles = StyleSheet.create({
   helper: { fontSize: 12, lineHeight: 18, textAlign: "right" },
   pillRow: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
   banner: {
-    fontSize: 12.5,
+    fontSize: 12,
     lineHeight: 19,
     fontWeight: "700",
     textAlign: "right",
@@ -1156,13 +1156,13 @@ const styles = StyleSheet.create({
   },
   saveBarError: {
     flex: 1,
-    fontSize: 12.5,
+    fontSize: 12,
     lineHeight: 18,
     fontWeight: "700",
     textAlign: "right",
   },
-  saveBarLink: { fontSize: 12.5, fontWeight: "800", paddingVertical: 2 },
-  saveBarHint: { fontSize: 11.5, lineHeight: 17, textAlign: "right" },
+  saveBarLink: { fontSize: 12, fontWeight: "800", paddingVertical: 2 },
+  saveBarHint: { fontSize: 12, lineHeight: 17, textAlign: "right" },
   saveBarActions: { flexDirection: "row", gap: 8, alignItems: "center" },
   saveBarPrimary: { flex: 1 },
 });

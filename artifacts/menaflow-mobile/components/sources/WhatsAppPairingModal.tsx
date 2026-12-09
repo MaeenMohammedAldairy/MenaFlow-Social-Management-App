@@ -12,7 +12,10 @@ import {
   View,
 } from "react-native";
 import * as Haptics from "expo-haptics";
-import { CairoText as Text, CairoTextInput } from "@/components/CairoTypography";
+import {
+  CairoText as Text,
+  CairoTextInput,
+} from "@/components/CairoTypography";
 import { LucideIcon as Icon } from "@/components/LucideIcon";
 import { useColors } from "@/hooks/useColors";
 import { StepBadge } from "@/components/Ui";
@@ -34,7 +37,9 @@ interface WhatsAppPairingModalProps {
   pairingTimedOut: boolean;
   formattedInternationalPhone?: string;
   parsedCallingCode?: string;
-  onChangeInput: (updater: (prev: WhatsAppInputState | null) => WhatsAppInputState | null) => void;
+  onChangeInput: (
+    updater: (prev: WhatsAppInputState | null) => WhatsAppInputState | null,
+  ) => void;
   onOpenCountryPicker: () => void;
   onSubmit: (requestNewCode?: boolean) => void;
   onCheckAgain: () => void;
@@ -76,7 +81,10 @@ export function WhatsAppPairingModal({
     if (!code) return;
     if (Platform.OS === "web") {
       try {
-        if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+        if (
+          typeof navigator !== "undefined" &&
+          navigator.clipboard?.writeText
+        ) {
           await navigator.clipboard.writeText(code);
           setCopiedCode(true);
           return;
@@ -147,177 +155,155 @@ export function WhatsAppPairingModal({
                   ? "إعادة ربط واتساب"
                   : "ربط واتساب"}
             </Text>
-          {input.pairingCode || input.qrCodeBase64 ? (
-            <>
-              <Text
-                style={[
-                  styles.dialogDescription,
-                  { color: colors.mutedForeground },
-                ]}
-              >
-                {input.pairingCode
-                  ? "من واتساب: الإعدادات ← الأجهزة المرتبطة ← ربط جهاز ← الربط برقم الهاتف."
-                  : "من واتساب: الأجهزة المرتبطة ← ربط جهاز، ثم امسح الرمز."}
-              </Text>
-              {input.pairingCode ? (
-                <View style={styles.pairingCodeBox}>
-                  <Text
-                    selectable
-                    style={[
-                      styles.pairingCode,
-                      {
-                        color: colors.accentForeground,
-                        backgroundColor: colors.accent,
-                      },
-                    ]}
-                  >
-                    {input.pairingCode}
-                  </Text>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={
-                      copiedCode ? "تم نسخ رمز الربط" : "نسخ رمز الربط"
-                    }
-                    onPress={() => void handleCopyPairingCode()}
-                    style={({ pressed }) => [
-                      styles.copyCodeBtn,
-                      {
-                        backgroundColor: copiedCode
-                          ? colors.primary
-                          : colors.background,
-                        borderColor: copiedCode
-                          ? colors.primary
-                          : colors.controlBorder,
-                        opacity: pressed ? 0.84 : 1,
-                      },
-                    ]}
-                  >
-                    <Icon
-                      name={copiedCode ? "check" : "copy"}
-                      size={15}
-                      color={
-                        copiedCode ? colors.primaryForeground : colors.primary
-                      }
-                    />
+            {input.pairingCode || input.qrCodeBase64 ? (
+              <>
+                <Text
+                  style={[
+                    styles.dialogDescription,
+                    { color: colors.mutedForeground },
+                  ]}
+                >
+                  {input.pairingCode
+                    ? "من واتساب: الإعدادات ← الأجهزة المرتبطة ← ربط جهاز ← الربط برقم الهاتف."
+                    : "من واتساب: الأجهزة المرتبطة ← ربط جهاز، ثم امسح الرمز."}
+                </Text>
+                {input.pairingCode ? (
+                  <View style={styles.pairingCodeBox}>
                     <Text
+                      selectable
                       style={[
-                        styles.copyCodeLabel,
+                        styles.pairingCode,
                         {
-                          color: copiedCode
-                            ? colors.primaryForeground
-                            : colors.primary,
+                          color: colors.accentForeground,
+                          backgroundColor: colors.accent,
                         },
                       ]}
                     >
-                      {copiedCode
-                        ? "تم النسخ"
-                        : Platform.OS === "web"
-                          ? "نسخ الرمز"
-                          : "نسخ / مشاركة الرمز"}
+                      {input.pairingCode}
                     </Text>
-                  </Pressable>
-                </View>
-              ) : null}
-              <Text
-                style={[
-                  styles.pairingPhoneNumber,
-                  { color: colors.mutedForeground },
-                ]}
-              >
-                {`رقم واتساب: ${formattedInternationalPhone || input.phoneNumber}`}
-              </Text>
-              <Text
-                style={[
-                  styles.connectionProgress,
-                  {
-                    color: pairingTimedOut
-                      ? colors.warning
-                      : colors.primary,
-                  },
-                ]}
-              >
-                {pairingTimedOut
-                  ? "لم يصل تأكيد الربط بعد."
-                  : "بانتظار التأكيد…"}
-              </Text>
-              {input.qrCodeBase64 ? (
-                <>
-                  {input.pairingCode ? (
                     <Pressable
                       accessibilityRole="button"
-                      onPress={() =>
-                        onChangeInput((current) =>
-                          current
-                            ? { ...current, showQrCode: !current.showQrCode }
-                            : current,
-                        )
+                      accessibilityLabel={
+                        copiedCode ? "تم نسخ رمز الربط" : "نسخ رمز الربط"
                       }
-                      style={styles.pairingRefresh}
+                      onPress={() => void handleCopyPairingCode()}
+                      style={({ pressed }) => [
+                        styles.copyCodeBtn,
+                        {
+                          backgroundColor: copiedCode
+                            ? colors.primary
+                            : colors.background,
+                          borderColor: copiedCode
+                            ? colors.primary
+                            : colors.controlBorder,
+                          opacity: pressed ? 0.84 : 1,
+                        },
+                      ]}
                     >
+                      <Icon
+                        name={copiedCode ? "check" : "copy"}
+                        size={15}
+                        color={
+                          copiedCode ? colors.primaryForeground : colors.primary
+                        }
+                      />
                       <Text
                         style={[
-                          styles.secondaryActionLabel,
-                          { color: colors.primary },
+                          styles.copyCodeLabel,
+                          {
+                            color: copiedCode
+                              ? colors.primaryForeground
+                              : colors.primary,
+                          },
                         ]}
                       >
-                        {input.showQrCode
-                          ? "إخفاء رمز QR"
-                          : "تعذّر إدخال الرمز؟ استخدم رمز QR"}
+                        {copiedCode
+                          ? "تم النسخ"
+                          : Platform.OS === "web"
+                            ? "نسخ الرمز"
+                            : "نسخ / مشاركة الرمز"}
                       </Text>
                     </Pressable>
-                  ) : null}
-                  {input.showQrCode ? (
-                    <>
-                      <Image
-                        accessibilityLabel="رمز QR لربط واتساب"
-                        source={{
-                          uri: input.qrCodeBase64.startsWith("data:")
-                            ? input.qrCodeBase64
-                            : `data:image/png;base64,${input.qrCodeBase64}`,
-                        }}
-                        resizeMode="contain"
-                        style={[
-                          styles.pairingQr,
-                          { backgroundColor: colors.qrSurface },
-                        ]}
-                      />
-                    </>
-                  ) : null}
-                </>
-              ) : null}
-              <Pressable
-                accessibilityRole="button"
-                disabled={busy}
-                onPress={() => {
-                  onChangeInput((current) =>
-                    current
-                      ? {
-                          phoneNumber: current.phoneNumber,
-                        }
-                      : current,
-                  );
-                }}
-                style={[styles.pairingRefresh, { opacity: busy ? 0.6 : 1 }]}
-              >
+                  </View>
+                ) : null}
                 <Text
                   style={[
-                    styles.secondaryActionLabel,
-                    { color: colors.primary },
+                    styles.pairingPhoneNumber,
+                    { color: colors.mutedForeground },
                   ]}
                 >
-                  تعديل الرقم
+                  {`رقم واتساب: ${formattedInternationalPhone || input.phoneNumber}`}
                 </Text>
-              </Pressable>
-              {pairingTimedOut ? (
+                <Text
+                  style={[
+                    styles.connectionProgress,
+                    {
+                      color: pairingTimedOut ? colors.warning : colors.primary,
+                    },
+                  ]}
+                >
+                  {pairingTimedOut
+                    ? "لم يصل تأكيد الربط بعد."
+                    : "بانتظار التأكيد…"}
+                </Text>
+                {input.qrCodeBase64 ? (
+                  <>
+                    {input.pairingCode ? (
+                      <Pressable
+                        accessibilityRole="button"
+                        onPress={() =>
+                          onChangeInput((current) =>
+                            current
+                              ? { ...current, showQrCode: !current.showQrCode }
+                              : current,
+                          )
+                        }
+                        style={styles.pairingRefresh}
+                      >
+                        <Text
+                          style={[
+                            styles.secondaryActionLabel,
+                            { color: colors.primary },
+                          ]}
+                        >
+                          {input.showQrCode
+                            ? "إخفاء رمز QR"
+                            : "تعذّر إدخال الرمز؟ استخدم رمز QR"}
+                        </Text>
+                      </Pressable>
+                    ) : null}
+                    {input.showQrCode ? (
+                      <>
+                        <Image
+                          accessibilityLabel="رمز QR لربط واتساب"
+                          source={{
+                            uri: input.qrCodeBase64.startsWith("data:")
+                              ? input.qrCodeBase64
+                              : `data:image/png;base64,${input.qrCodeBase64}`,
+                          }}
+                          resizeMode="contain"
+                          style={[
+                            styles.pairingQr,
+                            { backgroundColor: colors.qrSurface },
+                          ]}
+                        />
+                      </>
+                    ) : null}
+                  </>
+                ) : null}
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityState={{ disabled: busy }}
                   disabled={busy}
-                  onPress={onCheckAgain}
-                  style={[
-                    styles.pairingRefresh,
-                    { opacity: busy ? 0.6 : 1 },
-                  ]}
+                  onPress={() => {
+                    onChangeInput((current) =>
+                      current
+                        ? {
+                            phoneNumber: current.phoneNumber,
+                          }
+                        : current,
+                    );
+                  }}
+                  style={[styles.pairingRefresh, { opacity: busy ? 0.6 : 1 }]}
                 >
                   <Text
                     style={[
@@ -325,186 +311,213 @@ export function WhatsAppPairingModal({
                       { color: colors.primary },
                     ]}
                   >
-                    {busy ? "جارٍ التحقق…" : "التحقق من حالة الربط مجددًا"}
+                    تعديل الرقم
                   </Text>
                 </Pressable>
-              ) : null}
-              <Pressable
-                accessibilityRole="button"
-                disabled={busy}
-                onPress={() => onSubmit(true)}
-                testID="whatsapp-pairing-code-submit"
-                style={[
-                  styles.pairingRefresh,
-                  { opacity: busy ? 0.6 : 1 },
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.secondaryActionLabel,
-                    { color: colors.primary },
-                  ]}
-                >
-                  {busy
-                    ? "جارٍ إصدار رمز جديد…"
-                    : pairingTimedOut
-                      ? "إصدار رمز جديد"
-                      : input.pairingCode
-                        ? "لم يعمل الرمز؟ اطلب رمزًا جديدًا"
-                        : "تعذّر المسح؟ اطلب رمزًا جديدًا"}
-                </Text>
-              </Pressable>
-            </>
-          ) : (
-            <>
-              <Text style={[styles.dialogDescription, { color: colors.mutedForeground }]}>
-                {isExistingConnection
-                  ? "أعد ربط الرقم الحالي أو أدخل رقمًا آخر."
-                  : "اختر البلد وأدخل رقم واتساب."}
-              </Text>
-              <Text style={[styles.fieldLabel, { color: colors.foreground }]}>
-                رقم واتساب
-              </Text>
-              <View style={styles.phoneFieldRow}>
+                {pairingTimedOut ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityState={{ disabled: busy }}
+                    disabled={busy}
+                    onPress={onCheckAgain}
+                    style={[styles.pairingRefresh, { opacity: busy ? 0.6 : 1 }]}
+                  >
+                    <Text
+                      style={[
+                        styles.secondaryActionLabel,
+                        { color: colors.primary },
+                      ]}
+                    >
+                      {busy ? "جارٍ التحقق…" : "التحقق من حالة الربط مجددًا"}
+                    </Text>
+                  </Pressable>
+                ) : null}
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel={`اختيار البلد، مفتاح الدولة +${getCountryCallingCode(phoneCountry)}`}
-                  accessibilityState={{ disabled: busy }}
                   disabled={busy}
-                  onPress={onOpenCountryPicker}
-                  style={[
-                    styles.countryCodeButton,
-                    {
-                      backgroundColor: colors.background,
-                      borderColor: colors.controlBorder,
-                    },
-                  ]}
+                  onPress={() => onSubmit(true)}
+                  testID="whatsapp-pairing-code-submit"
+                  style={[styles.pairingRefresh, { opacity: busy ? 0.6 : 1 }]}
                 >
-                  <Icon
-                    name="globe"
-                    size={15}
-                    color={colors.mutedForeground}
-                  />
                   <Text
                     style={[
-                      styles.countryCodeLabel,
-                      { color: colors.foreground },
+                      styles.secondaryActionLabel,
+                      { color: colors.primary },
                     ]}
                   >
-                    +{getCountryCallingCode(phoneCountry)}
+                    {busy
+                      ? "جارٍ إصدار رمز جديد…"
+                      : pairingTimedOut
+                        ? "إصدار رمز جديد"
+                        : input.pairingCode
+                          ? "لم يعمل الرمز؟ اطلب رمزًا جديدًا"
+                          : "تعذّر المسح؟ اطلب رمزًا جديدًا"}
                   </Text>
                 </Pressable>
-                <CairoTextInput
-                  accessibilityLabel="رقم هاتف واتساب"
-                  testID="whatsapp-phone-input"
-                  placeholder="اكتب رقم الهاتف"
-                  placeholderTextColor={colors.mutedForeground}
-                  value={input.phoneNumber ?? ""}
-                  onChangeText={(phoneNumber) =>
-                    onChangeInput((current) =>
-                      current ? { ...current, phoneNumber } : current,
-                    )
-                  }
-                  keyboardType="phone-pad"
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  editable={!busy}
-                  style={[
-                    styles.dialogInput,
-                    styles.phoneInput,
-                    {
-                      backgroundColor: colors.background,
-                      borderColor: colors.controlBorder,
-                      color: colors.foreground,
-                    },
-                  ]}
-                />
-              </View>
-              <Text
-                style={[
-                  styles.phoneNumberHint,
-                  { color: colors.mutedForeground },
-                ]}
-              >
-                {`الرقم المحلي فقط · ${parsedCallingCode || `+${getCountryCallingCode(phoneCountry)}`}`}
-              </Text>
-              <View
-                style={[
-                  styles.existingNumberNote,
-                  { backgroundColor: colors.accent },
-                ]}
-              >
+              </>
+            ) : (
+              <>
                 <Text
                   style={[
-                    styles.existingNumberNoteText,
-                    { color: colors.accentForeground },
+                    styles.dialogDescription,
+                    { color: colors.mutedForeground },
                   ]}
                 >
-                  الرقم المرتبط بحساب آخر لا يُنقل تلقائيًا؛ افصله من الحساب
-                  السابق أولًا.
+                  {isExistingConnection
+                    ? "أعد ربط الرقم الحالي أو أدخل رقمًا آخر."
+                    : "اختر البلد وأدخل رقم واتساب."}
                 </Text>
-              </View>
-            </>
-          )}
-          {error ? (
-            <Text
-              accessibilityRole="alert"
-              style={[styles.dialogError, { color: colors.destructive }]}
-            >
-              {error}
-            </Text>
-          ) : null}
-          <View style={styles.dialogActions}>
-            <Pressable
-              accessibilityRole="button"
-              disabled={busy}
-              onPress={onClose}
-              style={[
-                styles.dialogButton,
-                {
-                  borderColor: colors.controlBorder,
-                  backgroundColor: busy ? colors.disabled : "transparent",
-                },
-              ]}
-            >
+                <Text style={[styles.fieldLabel, { color: colors.foreground }]}>
+                  رقم واتساب
+                </Text>
+                <View style={styles.phoneFieldRow}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`اختيار البلد، مفتاح الدولة +${getCountryCallingCode(phoneCountry)}`}
+                    accessibilityState={{ disabled: busy }}
+                    disabled={busy}
+                    onPress={onOpenCountryPicker}
+                    style={[
+                      styles.countryCodeButton,
+                      {
+                        backgroundColor: colors.background,
+                        borderColor: colors.controlBorder,
+                      },
+                    ]}
+                  >
+                    <Icon
+                      name="globe"
+                      size={15}
+                      color={colors.mutedForeground}
+                    />
+                    <Text
+                      style={[
+                        styles.countryCodeLabel,
+                        { color: colors.foreground },
+                      ]}
+                    >
+                      +{getCountryCallingCode(phoneCountry)}
+                    </Text>
+                  </Pressable>
+                  <CairoTextInput
+                    accessibilityLabel="رقم هاتف واتساب"
+                    testID="whatsapp-phone-input"
+                    placeholder="اكتب رقم الهاتف"
+                    placeholderTextColor={colors.mutedForeground}
+                    value={input.phoneNumber ?? ""}
+                    onChangeText={(phoneNumber) =>
+                      onChangeInput((current) =>
+                        current ? { ...current, phoneNumber } : current,
+                      )
+                    }
+                    keyboardType="phone-pad"
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    editable={!busy}
+                    style={[
+                      styles.dialogInput,
+                      styles.phoneInput,
+                      {
+                        backgroundColor: colors.background,
+                        borderColor: colors.controlBorder,
+                        color: colors.foreground,
+                      },
+                    ]}
+                  />
+                </View>
+                <Text
+                  style={[
+                    styles.phoneNumberHint,
+                    { color: colors.mutedForeground },
+                  ]}
+                >
+                  {`الرقم المحلي فقط · ${parsedCallingCode || `+${getCountryCallingCode(phoneCountry)}`}`}
+                </Text>
+                <View
+                  style={[
+                    styles.existingNumberNote,
+                    { backgroundColor: colors.accent },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.existingNumberNoteText,
+                      { color: colors.accentForeground },
+                    ]}
+                  >
+                    الرقم المرتبط بحساب آخر لا يُنقل تلقائيًا؛ افصله من الحساب
+                    السابق أولًا.
+                  </Text>
+                </View>
+              </>
+            )}
+            {error ? (
               <Text
-                style={[
-                  styles.dialogButtonLabel,
-                  { color: busy ? colors.disabledForeground : colors.foreground },
-                ]}
+                accessibilityRole="alert"
+                style={[styles.dialogError, { color: colors.destructive }]}
               >
-                {busy
-                  ? "جارٍ التنفيذ…"
-                  : input.pairingCode
-                    ? "إلغاء المحاولة"
-                    : "إلغاء"}
+                {error}
               </Text>
-            </Pressable>
-            {!input.pairingCode && !input.qrCodeBase64 ? (
+            ) : null}
+            <View style={styles.dialogActions}>
               <Pressable
                 accessibilityRole="button"
                 disabled={busy}
-                onPress={() => onSubmit(false)}
-                testID="whatsapp-pairing-submit"
+                onPress={onClose}
                 style={[
                   styles.dialogButton,
                   {
-                    backgroundColor: busy ? colors.disabled : colors.primary,
-                    borderColor: busy ? colors.border : colors.primary,
+                    borderColor: colors.controlBorder,
+                    backgroundColor: busy ? colors.disabled : "transparent",
                   },
                 ]}
               >
                 <Text
                   style={[
                     styles.dialogButtonLabel,
-                    { color: busy ? colors.disabledForeground : colors.primaryForeground },
+                    {
+                      color: busy
+                        ? colors.disabledForeground
+                        : colors.foreground,
+                    },
                   ]}
                 >
-                  {busy ? "جارٍ الإرسال…" : "إرسال الرمز"}
+                  {busy
+                    ? "جارٍ التنفيذ…"
+                    : input.pairingCode
+                      ? "إلغاء المحاولة"
+                      : "إلغاء"}
                 </Text>
               </Pressable>
-            ) : null}
-          </View>
+              {!input.pairingCode && !input.qrCodeBase64 ? (
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={busy}
+                  onPress={() => onSubmit(false)}
+                  testID="whatsapp-pairing-submit"
+                  style={[
+                    styles.dialogButton,
+                    {
+                      backgroundColor: busy ? colors.disabled : colors.primary,
+                      borderColor: busy ? colors.border : colors.primary,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.dialogButtonLabel,
+                      {
+                        color: busy
+                          ? colors.disabledForeground
+                          : colors.primaryForeground,
+                      },
+                    ]}
+                  >
+                    {busy ? "جارٍ الإرسال…" : "إرسال الرمز"}
+                  </Text>
+                </Pressable>
+              ) : null}
+            </View>
           </ScrollView>
         </View>
       </KeyboardAvoidingView>
@@ -557,7 +570,7 @@ const styles = StyleSheet.create({
     gap: 7,
   },
   copyCodeLabel: {
-    fontSize: 13.5,
+    fontSize: 14,
     fontWeight: "800",
   },
   pairingPhoneNumber: { fontSize: 13, lineHeight: 20, textAlign: "center" },
@@ -581,7 +594,11 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     gap: 7,
   },
-  countryCodeLabel: { fontSize: 14, fontWeight: "800", writingDirection: "ltr" },
+  countryCodeLabel: {
+    fontSize: 14,
+    fontWeight: "800",
+    writingDirection: "ltr",
+  },
   dialogInput: {
     minHeight: 48,
     borderWidth: 1,
@@ -592,9 +609,13 @@ const styles = StyleSheet.create({
   },
   phoneInput: { flex: 1, textAlign: "right", writingDirection: "ltr" },
   phoneNumberHint: { fontSize: 13, lineHeight: 19, textAlign: "right" },
-  existingNumberNote: { borderRadius: 10, paddingHorizontal: 10, paddingVertical: 8 },
+  existingNumberNote: {
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
   existingNumberNoteText: { fontSize: 13, lineHeight: 19, textAlign: "right" },
-  dialogError: { fontSize: 13.5, lineHeight: 20, textAlign: "right" },
+  dialogError: { fontSize: 14, lineHeight: 20, textAlign: "right" },
   dialogActions: { flexDirection: "row", gap: 10, marginTop: 4 },
   dialogButton: {
     flex: 1,

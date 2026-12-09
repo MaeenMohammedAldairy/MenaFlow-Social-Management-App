@@ -111,7 +111,9 @@ export function AppFeedbackProvider({
       {notice ? (
         <View
           accessibilityRole={notice.tone === "error" ? "alert" : "none"}
-          accessibilityLiveRegion={notice.tone === "error" ? "assertive" : "polite"}
+          accessibilityLiveRegion={
+            notice.tone === "error" ? "assertive" : "polite"
+          }
           style={[
             styles.notice,
             {
@@ -137,7 +139,9 @@ export function AppFeedbackProvider({
             <Text style={[styles.noticeTitle, { color: colors.foreground }]}>
               {notice.title}
             </Text>
-            <Text style={[styles.noticeMessage, { color: colors.mutedForeground }]}>
+            <Text
+              style={[styles.noticeMessage, { color: colors.mutedForeground }]}
+            >
               {notice.message}
             </Text>
           </View>
@@ -193,7 +197,10 @@ export function AppFeedbackProvider({
               </Text>
               {activeAlert.message ? (
                 <Text
-                  style={[styles.dialogMessage, { color: colors.mutedForeground }]}
+                  style={[
+                    styles.dialogMessage,
+                    { color: colors.mutedForeground },
+                  ]}
                 >
                   {activeAlert.message}
                 </Text>
@@ -265,7 +272,7 @@ const styles = StyleSheet.create({
   },
   noticeCopy: { flex: 1, minWidth: 0, gap: 2 },
   noticeTitle: { fontSize: 14, fontWeight: "800", textAlign: "right" },
-  noticeMessage: { fontSize: 13.5, lineHeight: 20, textAlign: "right" },
+  noticeMessage: { fontSize: 14, lineHeight: 20, textAlign: "right" },
   noticeAction: { fontSize: 13, fontWeight: "800", textAlign: "right" },
   overlay: {
     flex: 1,

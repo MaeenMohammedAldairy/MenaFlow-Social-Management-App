@@ -11,7 +11,10 @@ import {
 } from "react-native";
 import { showAppNotice } from "@/components/AppFeedback";
 import { Image } from "expo-image";
-import { CairoText as Text, CairoTextInput } from "@/components/CairoTypography";
+import {
+  CairoText as Text,
+  CairoTextInput,
+} from "@/components/CairoTypography";
 import { LucideIcon as Icon } from "@/components/LucideIcon";
 import { SocialPlatformIcon } from "@/components/SocialPlatformIcon";
 import { confirmDiscardChanges } from "@/components/Ui";
@@ -108,7 +111,9 @@ export function ContentPostDialogs({
   setRetryConfirmationVisible,
 }: ContentPostDialogsProps) {
   const colors = useColors();
-  const publishDialogPost = posts.find((post) => post.id === publishDialogPostId);
+  const publishDialogPost = posts.find(
+    (post) => post.id === publishDialogPostId,
+  );
   const alreadyPublishedChannels = new Set(
     publishDialogPost?.channels.filter((channel) => {
       const result = publishDialogPost.publishResults?.[channel];
@@ -151,7 +156,8 @@ export function ContentPostDialogs({
     const hasChanges =
       baseline?.postId === editingPostId &&
       (baseline.body !== editingBody ||
-        JSON.stringify(baseline.mediaUrls) !== JSON.stringify(editingMediaUrls));
+        JSON.stringify(baseline.mediaUrls) !==
+          JSON.stringify(editingMediaUrls));
     if (!hasChanges) {
       setEditingPostId(null);
       return;
@@ -319,7 +325,9 @@ export function ContentPostDialogs({
                               ]}
                             >
                               <Icon
-                                name={mediaType === "video" ? "play" : "file-text"}
+                                name={
+                                  mediaType === "video" ? "play" : "file-text"
+                                }
                                 size={18}
                                 color={colors.accentForeground}
                               />
@@ -481,6 +489,9 @@ export function ContentPostDialogs({
               </Pressable>
               <Pressable
                 accessibilityRole="button"
+                accessibilityLabel="حفظ التعديل"
+                testID="post-edit-save"
+                accessibilityState={{ disabled: saving, busy: saving }}
                 disabled={saving}
                 style={({ pressed }) => [
                   styles.modalPrimaryButton,
@@ -500,7 +511,11 @@ export function ContentPostDialogs({
                     !editingPost?.title.trim() &&
                     editingMediaUrls.length === 0
                   ) {
-                    showAppNotice({ title: "المنشور فارغ", message: "أضف نصاً أو وسيطاً قبل حفظ التعديل.", tone: "error" });
+                    showAppNotice({
+                      title: "المنشور فارغ",
+                      message: "أضف نصاً أو وسيطاً قبل حفظ التعديل.",
+                      tone: "error",
+                    });
                     return;
                   }
                   setSaving(true);
@@ -512,7 +527,7 @@ export function ContentPostDialogs({
                         editingPost?.status === "approved" ||
                         editingPost?.status === "failed"
                           ? "review"
-                          : editingPost?.status ?? "review",
+                          : (editingPost?.status ?? "review"),
                     });
                     setEditingPostId(null);
                   } catch (error) {
@@ -535,7 +550,11 @@ export function ContentPostDialogs({
                     color={colors.disabledForeground}
                   />
                 ) : (
-                  <Icon name="check" size={16} color={colors.primaryForeground} />
+                  <Icon
+                    name="check"
+                    size={16}
+                    color={colors.primaryForeground}
+                  />
                 )}
                 <Text
                   style={[
@@ -657,7 +676,10 @@ export function ContentPostDialogs({
                   <Text
                     accessibilityRole="alert"
                     selectable
-                    style={[styles.publishMessage, { color: colors.foreground }]}
+                    style={[
+                      styles.publishMessage,
+                      { color: colors.foreground },
+                    ]}
                   >
                     {publishMessage}
                   </Text>
@@ -674,7 +696,10 @@ export function ContentPostDialogs({
                           },
                         ]}
                       >
-                        <SocialPlatformIcon platform={result.channel} size={22} />
+                        <SocialPlatformIcon
+                          platform={result.channel}
+                          size={22}
+                        />
                         <View style={styles.publishChannelResultContent}>
                           <View style={styles.publishChannelResultHeader}>
                             <Text
@@ -740,8 +765,13 @@ export function ContentPostDialogs({
                                 accessibilityRole="button"
                                 accessibilityLabel={`إعادة محاولة النشر على ${platformLabel(result.channel)}`}
                                 disabled={publishing}
-                                accessibilityState={{ busy: publishing, disabled: publishing }}
-                                onPress={() => onRetryFailedChannel(result.channel)}
+                                accessibilityState={{
+                                  busy: publishing,
+                                  disabled: publishing,
+                                }}
+                                onPress={() =>
+                                  onRetryFailedChannel(result.channel)
+                                }
                                 style={({ pressed }) => [
                                   styles.publishLinkButton,
                                   styles.metaChip,
@@ -753,7 +783,11 @@ export function ContentPostDialogs({
                                   },
                                 ]}
                               >
-                                <Icon name="refresh-cw" size={15} color={colors.primary} />
+                                <Icon
+                                  name="refresh-cw"
+                                  size={15}
+                                  color={colors.primary}
+                                />
                                 <Text
                                   style={[
                                     styles.reviewAction,
@@ -793,14 +827,21 @@ export function ContentPostDialogs({
                         key={channel}
                         accessibilityRole="button"
                         accessibilityLabel={platformLabel(channel)}
-                        accessibilityState={{ selected, disabled: publishing || !connectionsLoaded }}
+                        accessibilityState={{
+                          selected,
+                          disabled: publishing || !connectionsLoaded,
+                        }}
                         disabled={publishing || !connectionsLoaded}
                         onPress={() => onTogglePublishChannel(channel)}
                         style={({ pressed }) => [
                           styles.publishOption,
                           {
-                            backgroundColor: selected ? colors.accent : colors.card,
-                            borderColor: selected ? colors.primary : colors.border,
+                            backgroundColor: selected
+                              ? colors.accent
+                              : colors.card,
+                            borderColor: selected
+                              ? colors.primary
+                              : colors.border,
                             borderWidth: selected ? 2 : 1,
                             opacity: pressed ? 0.88 : 1,
                           },
@@ -831,7 +872,8 @@ export function ContentPostDialogs({
                       </Pressable>
                     );
                   })}
-                  {connectionsLoaded && selectablePublishChannels.length === 0 ? (
+                  {connectionsLoaded &&
+                  selectablePublishChannels.length === 0 ? (
                     <Text
                       style={[
                         styles.publishMessage,
@@ -884,18 +926,9 @@ export function ContentPostDialogs({
                       {publishing ? (
                         <ActivityIndicator size="small" color={buttonFg} />
                       ) : (
-                        <Icon
-                          name="send"
-                          size={16}
-                          color={buttonFg}
-                        />
+                        <Icon name="send" size={16} color={buttonFg} />
                       )}
-                      <Text
-                        style={[
-                          styles.reviewAction,
-                          { color: buttonFg },
-                        ]}
-                      >
+                      <Text style={[styles.reviewAction, { color: buttonFg }]}>
                         {publishing
                           ? "جارٍ النشر والتحقق…"
                           : selectedPublishChannels.length > 0
@@ -919,15 +952,19 @@ export function ContentPostDialogs({
                   ]}
                 >
                   <View style={styles.dateChip}>
-                    <Icon name="alert-circle" size={16} color={colors.warning} />
+                    <Icon
+                      name="alert-circle"
+                      size={16}
+                      color={colors.warning}
+                    />
                     <Text
                       style={[
                         styles.publishMessage,
                         { color: colors.foreground, flexShrink: 1 },
                       ]}
                     >
-                      تحقّق أولاً من أن المنشور غير موجود على الصفحة. قد تظهر
-                      نسخة مكررة إذا كانت المحاولة السابقة قد نجحت.
+                      تحقّق أولاً من أن المنشور غير موجود على الصفحة. قد تظهر نسخة
+                      مكررة إذا كانت المحاولة السابقة قد نجحت.
                     </Text>
                   </View>
                   <View style={styles.modalActionsRow}>

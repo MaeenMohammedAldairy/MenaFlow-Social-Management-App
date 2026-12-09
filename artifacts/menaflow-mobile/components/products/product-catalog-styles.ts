@@ -19,7 +19,7 @@ export const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  senderFilterLabel: { fontSize: 12.5, fontWeight: "700" },
+  senderFilterLabel: { fontSize: 12, fontWeight: "700" },
   bulkBar: {
     flexDirection: "row",
     flexWrap: "wrap",
@@ -49,7 +49,13 @@ export const styles = StyleSheet.create({
   bulkApproveCopy: { flex: 1, minWidth: 190, gap: 2 },
   bulkApproveTitle: { fontSize: 14, fontWeight: "800", textAlign: "right" },
   reviewSkeleton: { gap: 9, padding: 14 },
-  cardSelect: { position: "absolute", left: 10, top: 10, zIndex: 2, padding: 4 },
+  cardSelect: {
+    position: "absolute",
+    left: 10,
+    top: 10,
+    zIndex: 2,
+    padding: 4,
+  },
   confidenceReasons: { gap: 2, marginTop: 2 },
   proposalDiffRow: { gap: 2, paddingVertical: 5 },
   proposalActions: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
@@ -76,7 +82,7 @@ export const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  editorStepLabel: { fontSize: 12.5, fontWeight: "700" },
+  editorStepLabel: { fontSize: 12, fontWeight: "700" },
   screen: { flex: 1 },
   reviewGuidance: {
     flexDirection: "row-reverse",
@@ -87,7 +93,7 @@ export const styles = StyleSheet.create({
   },
   reviewGuidanceBody: {
     flex: 1,
-    fontSize: 13.5,
+    fontSize: 14,
     lineHeight: 20,
     textAlign: "right",
   },
@@ -131,12 +137,23 @@ export const styles = StyleSheet.create({
     borderRadius: 12,
     paddingHorizontal: 10,
   },
-  catalogSecondaryActionText: { fontSize: 12.5, fontWeight: "700" },
+  catalogSecondaryActionText: { fontSize: 12, fontWeight: "700" },
   section: { gap: 10 },
-  reviewToolsRow: { flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", gap: 8 },
+  reviewToolsRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "space-between",
+    gap: 8,
+  },
   scanPanel: { gap: 10 },
   candidateSectionCopy: { flex: 1, minWidth: 0, gap: 2 },
-  disclosureAction: { minHeight: 44, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
+  disclosureAction: {
+    minHeight: 44,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+  },
   scanOptions: { gap: 8 },
   scanAccountOption: {
     minHeight: 58,
@@ -253,7 +270,7 @@ export const styles = StyleSheet.create({
     lineHeight: 21,
     textAlign: "center",
   },
-  link: { fontSize: 13.5, fontWeight: "600" },
+  link: { fontSize: 14, fontWeight: "600" },
   sectionTitle: { fontSize: 16, fontWeight: "700", textAlign: "right" },
   selectionActions: {
     flexDirection: "row",
@@ -268,7 +285,7 @@ export const styles = StyleSheet.create({
   },
   selectionCopy: { flex: 1, minWidth: 140, gap: 2 },
   selectionTitle: { fontSize: 13, fontWeight: "800", textAlign: "right" },
-  selectionHint: { fontSize: 11.5, lineHeight: 16, textAlign: "right" },
+  selectionHint: { fontSize: 12, lineHeight: 16, textAlign: "right" },
   selectAll: {
     minHeight: 44,
     flexDirection: "row",
@@ -338,7 +355,7 @@ export const styles = StyleSheet.create({
     paddingVertical: 6,
   },
   productCardShareText: {
-    fontSize: 12.5,
+    fontSize: 12,
     fontWeight: "700",
   },
   productCardAction: {
@@ -352,7 +369,7 @@ export const styles = StyleSheet.create({
   },
   productCardActionText: {
     flex: 1,
-    fontSize: 13.5,
+    fontSize: 14,
     fontWeight: "700",
     textAlign: "right",
   },
@@ -431,7 +448,12 @@ export const styles = StyleSheet.create({
     alignItems: "center",
     gap: 10,
   },
-  productHeadingCopy: { flex: 1, minWidth: 0, gap: 6, alignItems: "flex-start" },
+  productHeadingCopy: {
+    flex: 1,
+    minWidth: 0,
+    gap: 6,
+    alignItems: "flex-start",
+  },
   productMetaRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -445,7 +467,7 @@ export const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  productSku: { flexShrink: 1, fontSize: 12.5 },
+  productSku: { flexShrink: 1, fontSize: 12 },
   productName: { fontSize: 15, fontWeight: "700", textAlign: "right" },
   badge: {
     overflow: "hidden",
@@ -462,7 +484,12 @@ export const styles = StyleSheet.create({
     padding: 12,
   },
   extractionCard: { gap: 9 },
-  reviewSummarySelect: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
+  reviewSummarySelect: {
+    width: 44,
+    height: 44,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   sourceMetaRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -486,7 +513,7 @@ export const styles = StyleSheet.create({
   },
   extractionField: { gap: 2 },
   evidenceSourceAction: { minHeight: 44, justifyContent: "center" },
-  evidence: { fontSize: 13.5, lineHeight: 20, textAlign: "right" },
+  evidence: { fontSize: 14, lineHeight: 20, textAlign: "right" },
   sourceMessage: {
     gap: 6,
     borderTopWidth: StyleSheet.hairlineWidth,
@@ -697,7 +724,7 @@ export const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 8,
   },
-  helper: { fontSize: 13.5, lineHeight: 21, textAlign: "right" },
+  helper: { fontSize: 14, lineHeight: 21, textAlign: "right" },
   footer: {
     flexDirection: "row",
     flexWrap: "wrap",

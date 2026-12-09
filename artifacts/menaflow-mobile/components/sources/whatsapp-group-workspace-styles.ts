@@ -33,12 +33,12 @@ export const workspaceStyles = StyleSheet.create({
     maxWidth: "100%",
   },
   headerTitle: {
-    fontSize: 15.5,
+    fontSize: 16,
     fontWeight: "800",
     flexShrink: 1,
   },
   headerSubtitle: {
-    fontSize: 11.5,
+    fontSize: 12,
     lineHeight: 16,
   },
   headerActions: {
@@ -80,12 +80,12 @@ export const workspaceStyles = StyleSheet.create({
     gap: 2,
   },
   dropdownItemTitle: {
-    fontSize: 13.5,
+    fontSize: 14,
     fontWeight: "700",
     textAlign: "right",
   },
   dropdownItemSub: {
-    fontSize: 11.5,
+    fontSize: 12,
     textAlign: "right",
   },
   settingsDrawer: {
@@ -114,7 +114,7 @@ export const workspaceStyles = StyleSheet.create({
     fontWeight: "800",
   },
   settingsHint: {
-    fontSize: 11.5,
+    fontSize: 12,
     lineHeight: 17,
     textAlign: "right",
   },
@@ -148,7 +148,7 @@ export const workspaceStyles = StyleSheet.create({
     gap: 8,
   },
   senderName: {
-    fontSize: 12.5,
+    fontSize: 12,
     fontWeight: "700",
     flex: 1,
     textAlign: "right",
@@ -211,7 +211,7 @@ export const workspaceStyles = StyleSheet.create({
     maxWidth: 132,
   },
   senderFilterText: {
-    fontSize: 11.5,
+    fontSize: 12,
     fontWeight: "700",
   },
   senderMenuRow: {
@@ -247,7 +247,7 @@ export const workspaceStyles = StyleSheet.create({
     justifyContent: "center",
   },
   chipBadgeText: {
-    fontSize: 10.5,
+    fontSize: 10,
     fontWeight: "800",
   },
   syncStrip: {
@@ -330,12 +330,12 @@ export const workspaceStyles = StyleSheet.create({
     justifyContent: "center",
   },
   reviewSenderText: {
-    fontSize: 13.5,
+    fontSize: 14,
     fontWeight: "800",
     flexShrink: 1,
   },
   reviewTimeText: {
-    fontSize: 11.5,
+    fontSize: 12,
   },
   reviewGroupLinkRow: {
     flexDirection: "row",
@@ -343,7 +343,7 @@ export const workspaceStyles = StyleSheet.create({
     gap: 3,
   },
   reviewGroupLink: {
-    fontSize: 11.5,
+    fontSize: 12,
     fontWeight: "700",
   },
   evidenceRow: {
@@ -429,7 +429,7 @@ export const workspaceStyles = StyleSheet.create({
     paddingHorizontal: 12,
   },
   reviewPrimaryLabel: {
-    fontSize: 12.5,
+    fontSize: 12,
     fontWeight: "800",
   },
   reviewSecondaryBtn: {
@@ -441,7 +441,7 @@ export const workspaceStyles = StyleSheet.create({
     paddingHorizontal: 14,
   },
   reviewSecondaryLabel: {
-    fontSize: 12.5,
+    fontSize: 12,
     fontWeight: "700",
   },
   reviewIconBtn: {
@@ -466,7 +466,7 @@ export const workspaceStyles = StyleSheet.create({
   },
   toastText: {
     flex: 1,
-    fontSize: 12.5,
+    fontSize: 12,
     fontWeight: "700",
     textAlign: "right",
   },
@@ -498,11 +498,11 @@ export const workspaceStyles = StyleSheet.create({
     justifyContent: "center",
   },
   undoBtnLabel: {
-    fontSize: 12.5,
+    fontSize: 12,
     fontWeight: "800",
   },
   selectAllLink: {
-    fontSize: 12.5,
+    fontSize: 12,
     fontWeight: "800",
   },
   batchBtnsRow: {

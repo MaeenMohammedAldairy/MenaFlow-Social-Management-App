@@ -491,8 +491,8 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  rememberLabel: { fontSize: 13.5, fontWeight: "600" },
-  forgotLink: { fontSize: 13.5, fontWeight: "800" },
+  rememberLabel: { fontSize: 14, fontWeight: "600" },
+  forgotLink: { fontSize: 14, fontWeight: "800" },
   divider: {
     flexDirection: "row",
     alignItems: "center",
@@ -500,11 +500,11 @@ const styles = StyleSheet.create({
     marginVertical: 3,
   },
   dividerLine: { flex: 1, height: 1 },
-  dividerText: { fontSize: 12.5 },
+  dividerText: { fontSize: 12 },
   socialRow: { flexDirection: "row", gap: 10 },
   // The brand names are Latin, so the mark sits to the left of the label even
   // inside the RTL row — exactly like the reference artwork.
   socialButton: { flex: 1, flexDirection: "row-reverse" },
-  footerHint: { fontSize: 13.5 },
-  footerLink: { fontSize: 13.5, fontWeight: "800" },
+  footerHint: { fontSize: 14 },
+  footerLink: { fontSize: 14, fontWeight: "800" },
 });

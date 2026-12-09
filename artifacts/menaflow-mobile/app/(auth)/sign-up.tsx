@@ -1473,7 +1473,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   emailCopy: { flex: 1, gap: 2 },
-  emailCaption: { fontSize: 13.5, lineHeight: 20 },
+  emailCaption: { fontSize: 14, lineHeight: 20 },
   emailAddress: {
     fontSize: 14,
     fontWeight: "700",
@@ -1506,7 +1506,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  termsText: { flex: 1, fontSize: 13.5, lineHeight: 21, textAlign: "right" },
+  termsText: { flex: 1, fontSize: 14, lineHeight: 21, textAlign: "right" },
   legalLink: { fontWeight: "800" },
   divider: {
     flexDirection: "row",
@@ -1515,9 +1515,9 @@ const styles = StyleSheet.create({
     marginVertical: 3,
   },
   dividerLine: { flex: 1, height: 1 },
-  dividerText: { fontSize: 12.5 },
+  dividerText: { fontSize: 12 },
   socialRow: { flexDirection: "row", gap: 10 },
   socialButton: { flex: 1, flexDirection: "row-reverse" },
-  footerHint: { fontSize: 13.5 },
-  footerLink: { fontSize: 13.5, fontWeight: "800" },
+  footerHint: { fontSize: 14 },
+  footerLink: { fontSize: 14, fontWeight: "800" },
 });

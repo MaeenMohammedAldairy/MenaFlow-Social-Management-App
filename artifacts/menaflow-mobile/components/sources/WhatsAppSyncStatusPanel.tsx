@@ -1,15 +1,13 @@
 import React, { useEffect, useMemo, useState } from "react";
-import {
-  ActivityIndicator,
-  Pressable,
-  StyleSheet,
-  View,
-} from "react-native";
+import { ActivityIndicator, Pressable, StyleSheet, View } from "react-native";
 import {
   type WhatsAppSyncStatusEntry,
   type WhatsAppSyncStatusResponse,
 } from "@workspace/api-client-react";
-import { CairoText as Text, CairoTextInput } from "@/components/CairoTypography";
+import {
+  CairoText as Text,
+  CairoTextInput,
+} from "@/components/CairoTypography";
 import { LucideIcon as Icon } from "@/components/LucideIcon";
 import {
   ActionButton,
@@ -116,14 +114,18 @@ export function WhatsAppSyncStatusPanel({
     (group) => group.productAutoExtract === true,
   ).length;
   const latestSyncAt = groups.reduce<string | null>((latest, group) => {
-    if (!group.lastSyncedAt || !Number.isFinite(Date.parse(group.lastSyncedAt))) {
+    if (
+      !group.lastSyncedAt ||
+      !Number.isFinite(Date.parse(group.lastSyncedAt))
+    ) {
       return latest;
     }
     return !latest || Date.parse(group.lastSyncedAt) > Date.parse(latest)
       ? group.lastSyncedAt
       : latest;
   }, null);
-  const latestSyncLabel = formatArabicRelativeTime(latestSyncAt) ?? "لم تبدأ بعد";
+  const latestSyncLabel =
+    formatArabicRelativeTime(latestSyncAt) ?? "لم تبدأ بعد";
 
   const settingsSummary = useMemo(() => {
     if (loading) return "جارٍ تحميل الإعدادات…";
@@ -172,7 +174,9 @@ export function WhatsAppSyncStatusPanel({
           {label}
         </Text>
         {stateLabel ? (
-          <Text style={[styles.settingState, { color: colors.mutedForeground }]}>
+          <Text
+            style={[styles.settingState, { color: colors.mutedForeground }]}
+          >
             {stateLabel}
           </Text>
         ) : null}
@@ -235,7 +239,8 @@ export function WhatsAppSyncStatusPanel({
                   syncing || loading || !hasGroups
                     ? colors.disabled
                     : colors.primary,
-                opacity: !(syncing || loading || !hasGroups) && pressed ? 0.86 : 1,
+                opacity:
+                  !(syncing || loading || !hasGroups) && pressed ? 0.86 : 1,
               },
             ]}
           >
@@ -304,7 +309,10 @@ export function WhatsAppSyncStatusPanel({
             />
           </View>
         ) : loading ? (
-          <View style={styles.metricsGrid} accessibilityLabel="جارٍ تحميل إحصائيات المزامنة">
+          <View
+            style={styles.metricsGrid}
+            accessibilityLabel="جارٍ تحميل إحصائيات المزامنة"
+          >
             {[0, 1, 2].map((idx) => (
               <View
                 key={idx}
@@ -383,9 +391,7 @@ export function WhatsAppSyncStatusPanel({
                   styles.metricValue,
                   {
                     color:
-                      autoExtractCount > 0
-                        ? colors.primary
-                        : colors.foreground,
+                      autoExtractCount > 0 ? colors.primary : colors.foreground,
                   },
                 ]}
               >
@@ -410,57 +416,76 @@ export function WhatsAppSyncStatusPanel({
               : `المجموعات المتزامنة (${formatArabicNumber(groups.length)})`}
           </Text>
           <View style={styles.groupsHeaderActions}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`مراجعة الربط${pendingLinkReviewCount > 0 ? `، ${pendingLinkReviewCount} بانتظار المراجعة` : ""}`}
-            onPress={() => onOpenLinkReviews()}
-            style={({ pressed }) => [
-              styles.manageGroupsButton,
-              {
-                backgroundColor: pendingLinkReviewCount > 0 ? colors.warningSoft : colors.background,
-                borderColor: pendingLinkReviewCount > 0 ? colors.warning : colors.controlBorder,
-                opacity: pressed ? 0.82 : 1,
-              },
-            ]}
-          >
-            <Icon
-              name="link-2"
-              size={14}
-              color={pendingLinkReviewCount > 0 ? colors.warning : colors.primary}
-            />
-            <Text
-              style={[
-                styles.secondaryActionLabel,
-                { color: pendingLinkReviewCount > 0 ? colors.warning : colors.primary },
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`مراجعة الربط${pendingLinkReviewCount > 0 ? `، ${pendingLinkReviewCount} بانتظار المراجعة` : ""}`}
+              onPress={() => onOpenLinkReviews()}
+              style={({ pressed }) => [
+                styles.manageGroupsButton,
+                {
+                  backgroundColor:
+                    pendingLinkReviewCount > 0
+                      ? colors.warningSoft
+                      : colors.background,
+                  borderColor:
+                    pendingLinkReviewCount > 0
+                      ? colors.warning
+                      : colors.controlBorder,
+                  opacity: pressed ? 0.82 : 1,
+                },
               ]}
             >
-              مراجعة الربط{pendingLinkReviewCount > 0 ? ` (${formatArabicNumber(pendingLinkReviewCount)})` : ""}
-            </Text>
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            onPress={onManageGroups}
-            style={({ pressed }) => [
-              styles.manageGroupsButton,
-              {
-                backgroundColor: colors.background,
-                borderColor: colors.controlBorder,
-                opacity: pressed ? 0.82 : 1,
-              },
-            ]}
-          >
-            <Icon name="settings" size={14} color={colors.primary} />
-            <Text
-              style={[styles.secondaryActionLabel, { color: colors.primary }]}
+              <Icon
+                name="link-2"
+                size={14}
+                color={
+                  pendingLinkReviewCount > 0 ? colors.warning : colors.primary
+                }
+              />
+              <Text
+                style={[
+                  styles.secondaryActionLabel,
+                  {
+                    color:
+                      pendingLinkReviewCount > 0
+                        ? colors.warning
+                        : colors.primary,
+                  },
+                ]}
+              >
+                مراجعة الربط
+                {pendingLinkReviewCount > 0
+                  ? ` (${formatArabicNumber(pendingLinkReviewCount)})`
+                  : ""}
+              </Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              onPress={onManageGroups}
+              style={({ pressed }) => [
+                styles.manageGroupsButton,
+                {
+                  backgroundColor: colors.background,
+                  borderColor: colors.controlBorder,
+                  opacity: pressed ? 0.82 : 1,
+                },
+              ]}
             >
-              إدارة المجموعات
-            </Text>
-          </Pressable>
+              <Icon name="settings" size={14} color={colors.primary} />
+              <Text
+                style={[styles.secondaryActionLabel, { color: colors.primary }]}
+              >
+                إدارة المجموعات
+              </Text>
+            </Pressable>
           </View>
         </View>
 
         {loading ? (
-          <View style={styles.groupList} accessibilityLabel="جارٍ تحميل المجموعات المتزامنة">
+          <View
+            style={styles.groupList}
+            accessibilityLabel="جارٍ تحميل المجموعات المتزامنة"
+          >
             {[0, 1].map((idx) => (
               <View
                 key={idx}
@@ -539,7 +564,9 @@ export function WhatsAppSyncStatusPanel({
                     accessibilityRole="button"
                     accessibilityLabel={`عرض رسائل ${groupName}`}
                     accessibilityHint="يفتح الرسائل المحفوظة لهذه المجموعة"
-                    onPress={() => onOpenGroupMessages(group.groupJid, groupName)}
+                    onPress={() =>
+                      onOpenGroupMessages(group.groupJid, groupName)
+                    }
                     style={({ pressed }) => [
                       styles.groupCardMain,
                       { opacity: pressed ? 0.82 : 1 },
@@ -584,7 +611,8 @@ export function WhatsAppSyncStatusPanel({
                           formatArabicMessagesCount(group.savedMessageCount),
                           syncedTimeLabel,
                           group.productAutoExtract ? "تحليل تلقائي" : "يدوي",
-                          group.linkAutomation && group.linkAutomation !== "auto"
+                          group.linkAutomation &&
+                          group.linkAutomation !== "auto"
                             ? linkAutomationLabelAr(group.linkAutomation)
                             : null,
                         ]
@@ -831,13 +859,21 @@ export function WhatsAppSyncStatusPanel({
               ]}
             >
               <Icon name="chevron-right" size={15} color={colors.primary} />
-              <Text style={[styles.groupPaginationButtonText, { color: colors.primary }]}>
+              <Text
+                style={[
+                  styles.groupPaginationButtonText,
+                  { color: colors.primary },
+                ]}
+              >
                 السابق
               </Text>
             </Pressable>
             <Text
               accessibilityRole="text"
-              style={[styles.groupPaginationLabel, { color: colors.mutedForeground }]}
+              style={[
+                styles.groupPaginationLabel,
+                { color: colors.mutedForeground },
+              ]}
             >
               {`${formatArabicNumber(groupPage.startIndex + 1)}–${formatArabicNumber(groupPage.endIndex)} من ${formatArabicNumber(groups.length)}`}
             </Text>
@@ -864,7 +900,12 @@ export function WhatsAppSyncStatusPanel({
                 },
               ]}
             >
-              <Text style={[styles.groupPaginationButtonText, { color: colors.primary }]}>
+              <Text
+                style={[
+                  styles.groupPaginationButtonText,
+                  { color: colors.primary },
+                ]}
+              >
                 التالي
               </Text>
               <Icon name="chevron-left" size={15} color={colors.primary} />
@@ -889,7 +930,10 @@ export function WhatsAppSyncStatusPanel({
               إعدادات المزامنة والاستيراد
             </Text>
             <Text
-              style={[styles.settingsSummary, { color: colors.mutedForeground }]}
+              style={[
+                styles.settingsSummary,
+                { color: colors.mutedForeground },
+              ]}
               numberOfLines={2}
             >
               {settingsSummary}
@@ -904,10 +948,7 @@ export function WhatsAppSyncStatusPanel({
 
         {settingsExpanded ? (
           <View
-            style={[
-              styles.settingsBody,
-              { borderTopColor: colors.border },
-            ]}
+            style={[styles.settingsBody, { borderTopColor: colors.border }]}
           >
             {renderSettingRow(
               "autoSyncEnabled",
@@ -1013,7 +1054,8 @@ export function WhatsAppSyncStatusPanel({
                       { color: colors.mutedForeground },
                     ]}
                   >
-                    يعيد ربط قناة الاستقبال وينظّف الجلسات القديمة العالقة إذا توقّف وصول الرسائل الجديدة.
+                    يعيد ربط قناة الاستقبال وينظّف الجلسات القديمة العالقة إذا
+                    توقّف وصول الرسائل الجديدة.
                   </Text>
                 </View>
                 <ActionButton
@@ -1071,7 +1113,7 @@ const styles = StyleSheet.create({
     borderRadius: 999,
   },
   connectionTitle: {
-    fontSize: 14.5,
+    fontSize: 15,
     fontWeight: "800",
     textAlign: "right",
   },
@@ -1179,7 +1221,7 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   secondaryActionLabel: {
-    fontSize: 12.5,
+    fontSize: 12,
     fontWeight: "800",
   },
   groupList: {
@@ -1208,7 +1250,7 @@ const styles = StyleSheet.create({
   },
   groupPaginationLabel: {
     flex: 1,
-    fontSize: 11.5,
+    fontSize: 12,
     fontWeight: "600",
     textAlign: "center",
   },
@@ -1312,7 +1354,7 @@ const styles = StyleSheet.create({
     flexShrink: 0,
   },
   actionableLinkText: {
-    fontSize: 12.5,
+    fontSize: 12,
     fontWeight: "800",
   },
   collapsibleTrigger: {
@@ -1328,12 +1370,12 @@ const styles = StyleSheet.create({
     gap: 3,
   },
   settingsTitle: {
-    fontSize: 14.5,
+    fontSize: 15,
     fontWeight: "800",
     textAlign: "right",
   },
   settingsSummary: {
-    fontSize: 12.5,
+    fontSize: 12,
     lineHeight: 18,
     textAlign: "right",
   },
@@ -1352,7 +1394,7 @@ const styles = StyleSheet.create({
   },
   settingLabel: {
     flex: 1,
-    fontSize: 13.5,
+    fontSize: 14,
     fontWeight: "700",
     textAlign: "right",
   },
@@ -1403,7 +1445,7 @@ const styles = StyleSheet.create({
     textAlign: "right",
   },
   error: {
-    fontSize: 13.5,
+    fontSize: 14,
     lineHeight: 20,
     textAlign: "right",
   },

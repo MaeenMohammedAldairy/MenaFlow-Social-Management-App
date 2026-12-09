@@ -1,6 +1,9 @@
 import React from "react";
 import { Pressable, StyleSheet, View } from "react-native";
-import { CairoText as Text, CairoTextInput } from "@/components/CairoTypography";
+import {
+  CairoText as Text,
+  CairoTextInput,
+} from "@/components/CairoTypography";
 import { LucideIcon as Icon } from "@/components/LucideIcon";
 import { Panel } from "@/components/Ui";
 import { useColors } from "@/hooks/useColors";
@@ -84,10 +87,7 @@ export function MetaInboxItemCard({
         </View>
       </View>
       <View
-        style={[
-          styles.incomingBubble,
-          { backgroundColor: colors.secondary },
-        ]}
+        style={[styles.incomingBubble, { backgroundColor: colors.secondary }]}
       >
         {messageText &&
         !(media.length > 0 && messageText === "رسالة تحتوي على مرفق") ? (
@@ -102,9 +102,14 @@ export function MetaInboxItemCard({
       </View>
       {!item.replyText &&
       !item.replyStatus &&
-      ["queued", "processing", "sending", "failed", "unknown", "skipped"].includes(
-        item.autoReplyStatus ?? "",
-      ) ? (
+      [
+        "queued",
+        "processing",
+        "sending",
+        "failed",
+        "unknown",
+        "skipped",
+      ].includes(item.autoReplyStatus ?? "") ? (
         <View
           style={[
             styles.autoReplyStatus,
@@ -192,16 +197,23 @@ export function MetaInboxItemCard({
         >
           <View style={styles.replyHeading}>
             <Icon name="send" size={13} color={colors.accentForeground} />
-            <Text style={[styles.sentLabel, { color: colors.accentForeground }]}>
+            <Text
+              style={[styles.sentLabel, { color: colors.accentForeground }]}
+            >
               الرد المرسل
             </Text>
             {item.repliedAt ? (
-              <Text style={[styles.replyDate, { color: colors.mutedForeground }]}>
+              <Text
+                style={[styles.replyDate, { color: colors.mutedForeground }]}
+              >
                 {formatArabicDateTime(item.repliedAt)}
               </Text>
             ) : null}
           </View>
-          <Text selectable style={[styles.message, { color: colors.foreground }]}>
+          <Text
+            selectable
+            style={[styles.message, { color: colors.foreground }]}
+          >
             {item.replyText}
           </Text>
         </View>
@@ -320,8 +332,8 @@ const styles = StyleSheet.create({
   card: { gap: 10, padding: 12, borderRadius: 16 },
   header: { flexDirection: "row", alignItems: "center", gap: 12 },
   labels: { flex: 1, gap: 3 },
-  actor: { fontSize: 14.5, fontWeight: "700", textAlign: "right" },
-  meta: { fontSize: 12.5, textAlign: "right" },
+  actor: { fontSize: 15, fontWeight: "700", textAlign: "right" },
+  meta: { fontSize: 12, textAlign: "right" },
   incomingBubble: {
     alignSelf: "flex-end",
     width: "100%",
@@ -330,7 +342,7 @@ const styles = StyleSheet.create({
     borderTopRightRadius: 4,
     padding: 11,
   },
-  message: { fontSize: 14.5, lineHeight: 23, textAlign: "right" },
+  message: { fontSize: 15, lineHeight: 23, textAlign: "right" },
   replyRow: { flexDirection: "row", alignItems: "flex-end", gap: 8 },
   input: {
     flex: 1,
