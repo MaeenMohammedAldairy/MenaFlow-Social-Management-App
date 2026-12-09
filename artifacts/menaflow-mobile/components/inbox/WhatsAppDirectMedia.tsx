@@ -111,6 +111,8 @@ export function WhatsAppDirectMedia({
                 style={styles.previewWrap}
               >
                 <Image
+                  accessibilityIgnoresInvertColors
+                  alt=""
                   source={{ uri: preview }}
                   style={styles.preview}
                   contentFit="cover"

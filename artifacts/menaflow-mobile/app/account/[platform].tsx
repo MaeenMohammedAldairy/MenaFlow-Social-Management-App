@@ -1025,7 +1025,6 @@ const styles = StyleSheet.create({
   },
   issue: { fontSize: 13.5, lineHeight: 20, textAlign: "right" },
   issueList: { gap: 8, marginTop: 10 },
-  permissionText: { fontSize: 13.5, textAlign: "right" },
   link: { fontSize: 13.5, fontWeight: "700", textAlign: "right" },
   facebookQuickActions: {
     flexDirection: "row",
@@ -1034,14 +1033,4 @@ const styles = StyleSheet.create({
   },
   error: { fontSize: 13.5, lineHeight: 20, textAlign: "right" },
   actionRow: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  disconnectAction: {
-    minHeight: 44,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 7,
-    borderWidth: 1,
-    borderRadius: 13,
-  },
-  disconnectLabel: { fontSize: 14, fontWeight: "700" },
 });

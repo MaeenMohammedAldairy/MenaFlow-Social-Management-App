@@ -39,6 +39,7 @@ import { runWhatsAppWebhookSelfHeal } from "./whatsapp-webhook-self-heal";
 import {
   isPushDeliveryConfigured,
   processPushNotificationQueue,
+  pruneStalePushTokens,
   purgeSettledPushNotifications,
 } from "./push-notifications";
 
@@ -69,6 +70,7 @@ type WorkerName =
   | "media-thumbnails"
   | "push-receipts"
   | "push-notifications"
+  | "push-token-retention"
   | "push-notification-retention";
 
 type WorkerDefinition = {
@@ -346,6 +348,18 @@ const workers: WorkerDefinition[] = [
     run: processPushReceiptQueue,
     disabledMessage: "Push receipt worker disabled",
     errorMessage: "Push receipt poll failed",
+  },
+  {
+    // Tokens outlive the app that created them only until the device is gone.
+    // The client re-registers on every cold start, which refreshes
+    // `last_seen_at`, so a token unseen for this long belongs to a device that
+    // no longer exists — and without this pass the table only ever grows.
+    name: "push-token-retention",
+    intervalMs: 6 * 60 * 60_000,
+    enabled: () => process.env.PUSH_NOTIFICATION_WORKER_ENABLED !== "false",
+    run: pruneStalePushTokens,
+    disabledMessage: "Push token retention worker disabled",
+    errorMessage: "Push token retention purge failed",
   },
   {
     // Settled rows are kept only so a repeated dedupe bucket still collides;

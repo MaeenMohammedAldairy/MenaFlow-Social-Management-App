@@ -153,11 +153,14 @@ export function MetaInboxItemCard({
                 },
               ]}
             >
+              {/* Sits on `secondary`, where `primary` is 4.38:1 in light. */}
               <Icon
                 name="refresh-cw"
                 size={13}
                 color={
-                  retryingAutoReply ? colors.disabledForeground : colors.primary
+                  retryingAutoReply
+                    ? colors.disabledForeground
+                    : colors.accentForeground
                 }
               />
               <Text
@@ -166,7 +169,7 @@ export function MetaInboxItemCard({
                   {
                     color: retryingAutoReply
                       ? colors.disabledForeground
-                      : colors.primary,
+                      : colors.accentForeground,
                   },
                 ]}
               >
@@ -362,7 +365,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 5,
   },
-  replyDate: { marginLeft: "auto", fontSize: 12 },
+  replyDate: { marginStart: "auto", fontSize: 12 },
   publicReplyHint: { fontSize: 13, textAlign: "right" },
   confirmRetryButton: {
     minHeight: 44,

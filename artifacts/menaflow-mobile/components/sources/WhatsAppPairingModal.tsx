@@ -126,6 +126,7 @@ export function WhatsAppPairingModal({
         style={[styles.modalOverlay, { backgroundColor: colors.overlay }]}
       >
         <View
+          accessibilityViewIsModal
           style={[
             styles.whatsappDialog,
             { backgroundColor: colors.card, borderColor: colors.border },
@@ -546,7 +547,7 @@ const styles = StyleSheet.create({
     letterSpacing: 3,
   },
   copyCodeBtn: {
-    minHeight: 42,
+    minHeight: 44,
     borderRadius: 12,
     borderWidth: 1,
     paddingHorizontal: 14,

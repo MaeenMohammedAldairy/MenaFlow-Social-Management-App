@@ -30,6 +30,16 @@ export const MAX_BODY_LENGTH = 140;
 /** Expo rejects a message whose payload exceeds 4 KB. */
 export const MAX_DATA_JSON_LENGTH = 1024;
 
+/**
+ * Longest message excerpt carried inside the payload.
+ *
+ * The visible body is already capped at `MAX_BODY_LENGTH`; this bounds the copy
+ * in `data`, which is diagnostic and is not rendered by the app. Without it a
+ * long customer message travels to Expo in full, and one just over the payload
+ * limit loses the excerpt altogether through `fitData`.
+ */
+export const MAX_PREVIEW_LENGTH = 200;
+
 export type NotificationDraft =
   | {
       eventType: "customer_message";
@@ -245,7 +255,8 @@ export function buildNotificationContent(
       };
       if (draft.conversationId) data.conversationId = draft.conversationId;
       if (draft.platform) data.platform = draft.platform;
-      if (draft.preview?.trim()) data.preview = draft.preview.trim();
+      if (draft.preview?.trim())
+        data.preview = truncateText(draft.preview, MAX_PREVIEW_LENGTH);
 
       return {
         eventType: draft.eventType,

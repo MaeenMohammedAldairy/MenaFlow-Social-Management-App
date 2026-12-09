@@ -21,7 +21,8 @@ export function OfflineBanner() {
     >
       <Icon name="wifi-off" size={16} color={colors.destructive} />
       <Text style={[styles.message, { color: colors.foreground }]}>
-        لا يوجد اتصال بالإنترنت. تُعرض آخر بيانات محفوظة.
+        لا يوجد اتصال بالإنترنت. تُعرض البيانات المحفوظة، وتبقى الأقسام التي لم
+        تُحمّل بعد بانتظار عودة الاتصال.
       </Text>
       <Pressable
         accessibilityRole="button"
@@ -30,7 +31,7 @@ export function OfflineBanner() {
         style={styles.retry}
         hitSlop={8}
       >
-        <Text style={[styles.retryLabel, { color: colors.primary }]}>
+        <Text style={[styles.retryLabel, { color: colors.accentForeground }]}>
           إعادة المحاولة
         </Text>
       </Pressable>

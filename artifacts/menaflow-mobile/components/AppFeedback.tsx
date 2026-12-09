@@ -174,6 +174,7 @@ export function AppFeedbackProvider({
       >
         <View style={[styles.overlay, { backgroundColor: colors.overlay }]}>
           <Pressable
+            accessibilityRole="button"
             accessibilityLabel="إغلاق مربع الحوار"
             onPress={() => dismissAlert()}
             style={StyleSheet.absoluteFill}

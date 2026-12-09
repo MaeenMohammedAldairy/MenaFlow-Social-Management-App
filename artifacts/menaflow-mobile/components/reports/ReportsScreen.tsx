@@ -306,7 +306,7 @@ function ReportsScreenContent({ userId }: { userId: string | null }) {
               </View>
             </View>
             <View style={[styles.channelCount, { backgroundColor: colors.accent }]}>
-              <Text style={[styles.channelCountText, { color: colors.whatsapp }]}>{displayCount(waPosts)}</Text>
+              <Text style={[styles.channelCountText, { color: colors.accentForeground }]}>{displayCount(waPosts)}</Text>
             </View>
           </View>
         </View>

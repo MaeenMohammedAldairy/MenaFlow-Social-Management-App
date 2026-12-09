@@ -62,7 +62,15 @@ export function Page({
 }) {
   const colors = useColors();
   const insets = useSafeAreaInsets();
+  const { width } = useWindowDimensions();
   const { storageError } = useStudio();
+  /*
+   * From `SIDE_NAV_DESKTOP_BREAKPOINT` up, the tab bar is replaced by the side
+   * rail (see `(tabs)/_layout.tsx`), so the 112px the bar occupies at the bottom
+   * of every page was dead space on desktop — the last card of each screen
+   * floated ~100px above the fold. Keep a normal page gutter there instead.
+   */
+  const railOwnsNavigation = Platform.OS === 'web' && width >= SIDE_NAV_DESKTOP_BREAKPOINT;
   const content = (
     <View
       ref={contentRef}
@@ -77,7 +85,9 @@ export function Page({
             bottomPadding === undefined
               ? scroll
                 ? Platform.OS === 'web'
-                  ? 112
+                  ? railOwnsNavigation
+                    ? 32
+                    : 112
                   : 112 + insets.bottom
                 : 0
               : bottomPadding + insets.bottom,
@@ -374,6 +384,7 @@ function BrandHeaderContent({
       >
         <View style={[styles.notificationOverlay, { backgroundColor: colors.overlay }]}>
           <Pressable
+            accessibilityRole="button"
             accessibilityLabel="إغلاق مركز الإشعارات"
             onPress={() => setNotificationsVisible(false)}
             style={StyleSheet.absoluteFill}

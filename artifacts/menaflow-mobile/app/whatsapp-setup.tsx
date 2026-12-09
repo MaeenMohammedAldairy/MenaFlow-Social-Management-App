@@ -563,7 +563,7 @@ function ChoiceButton({
       <Text
         style={[
           styles.choiceLabel,
-          { color: selected ? colors.primary : colors.foreground },
+          { color: selected ? colors.accentForeground : colors.foreground },
         ]}
       >
         {label}
@@ -573,13 +573,6 @@ function ChoiceButton({
 }
 
 const styles = StyleSheet.create({
-  backButton: {
-    width: 44,
-    height: 44,
-    alignItems: "center",
-    justifyContent: "center",
-    borderRadius: 14,
-  },
   body: { fontSize: 14, lineHeight: 22, textAlign: "right" },
   bodySmall: { fontSize: 13.5, lineHeight: 20, textAlign: "right" },
   switchRow: {
@@ -632,14 +625,6 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     gap: 10,
     paddingVertical: 14,
-  },
-  checkbox: {
-    width: 22,
-    height: 22,
-    borderWidth: 1,
-    borderRadius: 7,
-    alignItems: "center",
-    justifyContent: "center",
   },
   presetChip: {
     paddingHorizontal: 12,

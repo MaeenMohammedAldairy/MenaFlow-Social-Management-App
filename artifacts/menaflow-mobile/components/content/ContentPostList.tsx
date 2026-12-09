@@ -686,7 +686,7 @@ const PostCard = memo(function PostCard({
             ]}
           >
             <Text
-              style={[styles.reviewAction, { color: colors.primary }]}
+              style={[styles.reviewAction, { color: colors.accentForeground }]}
             >
               {expanded ? "عرض أقل" : "عرض النص كاملاً"}
             </Text>
@@ -809,9 +809,9 @@ const PostCard = memo(function PostCard({
                 },
               ]}
             >
-              <Icon name="edit-3" size={14} color={colors.primary} />
+              <Icon name="edit-3" size={14} color={colors.accentForeground} />
               <Text
-                style={[styles.reviewAction, { color: colors.primary }]}
+                style={[styles.reviewAction, { color: colors.accentForeground }]}
               >
                 إكمال عبر التعديل
               </Text>
@@ -1115,16 +1115,18 @@ const PostCard = memo(function PostCard({
                   color={
                     readinessMessage
                       ? colors.disabledForeground
-                      : colors.primary
+                      : colors.accentForeground
                   }
                 />
                 <Text
                   style={[
                     styles.reviewAction,
                     {
+                      // Filled `accent` action: `primary` here is 4.26:1 in
+                      // light, `accentForeground` is 6.13:1.
                       color: readinessMessage
                         ? colors.disabledForeground
-                        : colors.primary,
+                        : colors.accentForeground,
                     },
                   ]}
                 >
