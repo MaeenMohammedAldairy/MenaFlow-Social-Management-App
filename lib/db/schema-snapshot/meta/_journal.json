@@ -211,6 +211,13 @@
       "when": 1796837819246,
       "tag": "0029_curvy_spitfire",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1796840735961,
+      "tag": "0030_legal_star_brand",
+      "breakpoints": true
     }
   ]
 }

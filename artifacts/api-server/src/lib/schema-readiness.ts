@@ -189,6 +189,9 @@ export const REQUIRED_SCHEMA_COLUMNS: Readonly<Record<string, readonly string[]>
   "mena_workspace_deletion_requests": [
     "attempts", "last_error", "completed_at",
   ],
+  // Read by the unprojected `select()` in `consumeSubscriptionUsage`, so a
+  // database without it refuses every metered call, not only vision grouping.
+  "mena_workspace_subscriptions": ["vision_quota_paused_until"],
   "mena_workspaces": [
     "business_type", "country", "timezone",
   ],

@@ -4,6 +4,7 @@ import {
   calendarPeriodBounds,
   calendarPeriodKey,
   resolveEntitlements,
+  resolveMeteredShareLimit,
   trialHasExpired,
 } from "./entitlements.ts";
 import {
@@ -115,7 +116,10 @@ test("a paid plan with a billing period uses a billing period key", () => {
   );
 
   assert.equal(entitlements.periodKey, "billing:2026-11-20");
-  assert.equal(entitlements.periodStart?.toISOString(), periodStart.toISOString());
+  assert.equal(
+    entitlements.periodStart?.toISOString(),
+    periodStart.toISOString(),
+  );
   assert.equal(entitlements.periodEnd?.toISOString(), periodEnd.toISOString());
 });
 
@@ -144,7 +148,10 @@ test("the free month window is the UTC calendar month", () => {
 
   const lastMoment = new Date("2026-11-30T23:59:59.999Z");
   assert.equal(calendarPeriodKey(lastMoment), "2026-11");
-  assert.equal(calendarPeriodKey(new Date("2026-12-01T00:00:00.000Z")), "2026-12");
+  assert.equal(
+    calendarPeriodKey(new Date("2026-12-01T00:00:00.000Z")),
+    "2026-12",
+  );
 
   const bounds = calendarPeriodBounds(now);
   assert.equal(bounds.start.toISOString(), "2026-11-01T00:00:00.000Z");
@@ -158,10 +165,7 @@ test("the catalog is the single definition the rest of the system consumes", () 
   );
   assert.equal(planOrFree("nope").id, FREE_PLAN_ID);
   assert.equal(TRIAL_DAYS, 7);
-  assert.equal(
-    trialEndsAt(now).getTime() - now.getTime(),
-    TRIAL_DAYS * dayMs,
-  );
+  assert.equal(trialEndsAt(now).getTime() - now.getTime(), TRIAL_DAYS * dayMs);
   for (const plan of subscriptionPlans) {
     assert.ok(plan.limits.channels >= 1, plan.id);
     assert.ok(plan.limits.postsCreated > 0, plan.id);
@@ -186,11 +190,36 @@ test("an active subscription whose billing period has ended falls back to free o
 
 test("an active subscription with only one period bound uses the current calendar month", () => {
   for (const bounds of [
-    { currentPeriodStart: new Date("2026-11-20T00:00:00.000Z"), currentPeriodEnd: null },
-    { currentPeriodStart: null, currentPeriodEnd: new Date("2026-12-20T00:00:00.000Z") },
+    {
+      currentPeriodStart: new Date("2026-11-20T00:00:00.000Z"),
+      currentPeriodEnd: null,
+    },
+    {
+      currentPeriodStart: null,
+      currentPeriodEnd: new Date("2026-12-20T00:00:00.000Z"),
+    },
   ]) {
     const entitlements = resolveEntitlements(state(bounds), now);
     assert.equal(entitlements.source, "plan");
     assert.equal(entitlements.periodKey, "2026-11");
   }
+});
+
+test("an optional feature's ceiling is its share of the plan, floored, never below zero", () => {
+  // Growth's 500 at the default 20% is the 100 that refused the live workspace.
+  assert.equal(resolveMeteredShareLimit(500, 0.2), 100);
+  // The free plan's 10 leaves vision 2.
+  assert.equal(resolveMeteredShareLimit(10, 0.2), 2);
+  // Floored, not rounded.
+  assert.equal(resolveMeteredShareLimit(500, 0.333), 166);
+  // A share of zero disables the feature; one of the whole plan leaves it all.
+  assert.equal(resolveMeteredShareLimit(500, 0), 0);
+  assert.equal(resolveMeteredShareLimit(500, 1), 500);
+  // Out-of-range shares are clamped, as the meter always clamped them.
+  assert.equal(resolveMeteredShareLimit(500, 1.5), 500);
+  assert.equal(resolveMeteredShareLimit(500, -1), 0);
+  // Without a share the ceiling is the plan's own limit.
+  assert.equal(resolveMeteredShareLimit(500, undefined), 500);
+  // A share that is not a number enforces nothing extra.
+  assert.equal(resolveMeteredShareLimit(500, Number.NaN), 500);
 });

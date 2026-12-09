@@ -25,9 +25,14 @@
  * read once and cached by its content hash (in memory in shadow mode, in
  * `mena_whatsapp_image_fingerprints` in live mode), a group reads at most eight
  * new photos per pass, a workspace pass makes at most four model calls, and a
- * workspace whose model call just failed waits fifteen minutes before another.
- * A quota error or a missing table stops the pass for that group with a
- * warning; it never fails the queue pass around it.
+ * workspace whose model call just failed waits before another — fifteen minutes
+ * for a provider fault, until the next period for a spent quota, which no
+ * retrying brings back. Before the first call of a pass the counters are read,
+ * so a share that is already spent pauses the pass without asking the meter at
+ * all. A spent quota is logged without a stack trace, because
+ * the meter refused before anything was called: it is a billing state, not a
+ * fault in this pass. A missing table stops the pass for that group with a
+ * warning; neither ever fails the queue pass around it.
  */
 
 import { randomUUID } from "node:crypto";
@@ -44,8 +49,13 @@ import {
 import type { AiProviderOptions } from "./ai-provider.ts";
 import { MAX_AI_IMAGES_PER_CALL, type AiImage } from "./ai-image-validation.ts";
 import { resolvePurposeModelOverrides } from "./ai-provider-fallback.ts";
-import { callMeteredAiProvider, textAiProviderOptions } from "./metered-ai-provider.ts";
+import {
+  callMeteredAiProvider,
+  resolveVisionGroupingMaxQuotaShare,
+  textAiProviderOptions,
+} from "./metered-ai-provider.ts";
 import { logger } from "./logger.ts";
+import { createLogThrottle } from "./log-throttle.ts";
 import {
   MAX_VISION_SOURCE_BYTES,
   prepareVisionImage,
@@ -69,6 +79,17 @@ import {
   WhatsAppContentAssociationError,
 } from "./whatsapp-content-associations.ts";
 import { persistWhatsAppLinkCandidates } from "./whatsapp-link-candidates.ts";
+import {
+  readVisionGroupingQuotaHeadroom,
+  readVisionGroupingQuotaState,
+  writeVisionGroupingQuotaPause,
+} from "./whatsapp-vision-quota-pause.ts";
+import {
+  isVisionGroupingShareSpent,
+  planVisionGroupingCallFailure,
+  resolveVisionGroupingQuotaPauseMs,
+  type VisionGroupingQuotaHeadroom,
+} from "./whatsapp-vision-grouping-policy.ts";
 import {
   imageFingerprintKey,
   normalizeWhatsAppImageFingerprints,
@@ -112,8 +133,6 @@ export const WHATSAPP_VISION_GROUPING_MAX_CALLS_PER_PASS = 4;
 
 /** The same decision set is not logged again for this long. */
 const LOG_REPEAT_INTERVAL_MS = 30 * 60_000;
-/** How long a workspace waits after a failed model call before another. */
-const FINGERPRINT_CALL_BACKOFF_MS = 15 * 60_000;
 const STATE_LIMIT = 1000;
 
 /** One reading of one photo, with the model that produced it. */
@@ -126,12 +145,18 @@ type Reading = {
 const readingCache = new Map<string, Reading>();
 const lastLoggedByGroup = new Map<string, { signature: string; at: number }>();
 const fingerprintCallBlockedUntil = new Map<string, number>();
+/** Workspaces whose stored pause this process has already read. */
+const visionPauseHydratedAt = new Map<string, number>();
+/** Unreadable photos: reported once per media per interval, not once per pass. */
+const imageReadFailureThrottle = createLogThrottle(LOG_REPEAT_INTERVAL_MS);
 
 /** Test seam: forget every cached reading, backoff and log throttle. */
 export function resetWhatsAppVisionGroupingState(): void {
   readingCache.clear();
   lastLoggedByGroup.clear();
   fingerprintCallBlockedUntil.clear();
+  visionPauseHydratedAt.clear();
+  imageReadFailureThrottle.clear();
 }
 
 function remember<T>(map: Map<string, T>, key: string, value: T): void {
@@ -180,11 +205,13 @@ type MediaRow = {
 function isComparableImage(row: MediaRow): boolean {
   const type = row.mediaType?.toLowerCase() ?? "";
   const mime = row.mimeType?.toLowerCase() ?? "";
-  return (type === "image" || mime.startsWith("image/")) &&
+  return (
+    (type === "image" || mime.startsWith("image/")) &&
     row.downloadStatus === "stored" &&
     visionMediaStorageLocator(row) !== null &&
     (row.sizeBytes === null ||
-      (row.sizeBytes > 0 && row.sizeBytes <= MAX_VISION_SOURCE_BYTES));
+      (row.sizeBytes > 0 && row.sizeBytes <= MAX_VISION_SOURCE_BYTES))
+  );
 }
 
 async function readStoredObject(locator: {
@@ -274,33 +301,49 @@ export async function runWhatsAppVisionGroupingForGroup(input: {
     groupId: input.groupId,
   };
   try {
-    const messageOrder = new Map(input.messages.map((message, index) => [message.id, index]));
-    const rows: MediaRow[] = (await db
-      .select({
-        id: menaWhatsAppMessageMedia.id,
-        ownerId: menaWhatsAppMessageMedia.ownerId,
-        messageId: menaWhatsAppMessageMedia.messageId,
-        mediaType: menaWhatsAppMessageMedia.mediaType,
-        mimeType: menaWhatsAppMessageMedia.mimeType,
-        sizeBytes: menaWhatsAppMessageMedia.sizeBytes,
-        downloadStatus: menaWhatsAppMessageMedia.downloadStatus,
-        storageProvider: menaWhatsAppMessageMedia.storageProvider,
-        storageKey: menaWhatsAppMessageMedia.storageKey,
-        storagePath: menaWhatsAppMessageMedia.storagePath,
-        mediaIndex: menaWhatsAppMessageMedia.mediaIndex,
-        sha256: menaWhatsAppMessageMedia.sha256,
-      })
-      .from(menaWhatsAppMessageMedia)
-      .where(and(
-        eq(menaWhatsAppMessageMedia.workspaceId, input.workspaceId),
-        inArray(menaWhatsAppMessageMedia.messageId, [...messageOrder.keys()]),
-      ))
-      .orderBy(asc(menaWhatsAppMessageMedia.messageId), asc(menaWhatsAppMessageMedia.mediaIndex)))
-      .filter((row) => messageOrder.has(row.messageId) && isComparableImage(row))
-      .sort((left, right) =>
-        (messageOrder.get(left.messageId) ?? 0) - (messageOrder.get(right.messageId) ?? 0) ||
-        left.mediaIndex - right.mediaIndex ||
-        left.id.localeCompare(right.id));
+    const messageOrder = new Map(
+      input.messages.map((message, index) => [message.id, index]),
+    );
+    const rows: MediaRow[] = (
+      await db
+        .select({
+          id: menaWhatsAppMessageMedia.id,
+          ownerId: menaWhatsAppMessageMedia.ownerId,
+          messageId: menaWhatsAppMessageMedia.messageId,
+          mediaType: menaWhatsAppMessageMedia.mediaType,
+          mimeType: menaWhatsAppMessageMedia.mimeType,
+          sizeBytes: menaWhatsAppMessageMedia.sizeBytes,
+          downloadStatus: menaWhatsAppMessageMedia.downloadStatus,
+          storageProvider: menaWhatsAppMessageMedia.storageProvider,
+          storageKey: menaWhatsAppMessageMedia.storageKey,
+          storagePath: menaWhatsAppMessageMedia.storagePath,
+          mediaIndex: menaWhatsAppMessageMedia.mediaIndex,
+          sha256: menaWhatsAppMessageMedia.sha256,
+        })
+        .from(menaWhatsAppMessageMedia)
+        .where(
+          and(
+            eq(menaWhatsAppMessageMedia.workspaceId, input.workspaceId),
+            inArray(menaWhatsAppMessageMedia.messageId, [
+              ...messageOrder.keys(),
+            ]),
+          ),
+        )
+        .orderBy(
+          asc(menaWhatsAppMessageMedia.messageId),
+          asc(menaWhatsAppMessageMedia.mediaIndex),
+        )
+    )
+      .filter(
+        (row) => messageOrder.has(row.messageId) && isComparableImage(row),
+      )
+      .sort(
+        (left, right) =>
+          (messageOrder.get(left.messageId) ?? 0) -
+            (messageOrder.get(right.messageId) ?? 0) ||
+          left.mediaIndex - right.mediaIndex ||
+          left.id.localeCompare(right.id),
+      );
     result.images = rows.length;
     if (rows.length === 0) return result;
 
@@ -317,12 +360,19 @@ export async function runWhatsAppVisionGroupingForGroup(input: {
           model: menaWhatsAppImageFingerprints.model,
         })
         .from(menaWhatsAppImageFingerprints)
-        .where(and(
-          eq(menaWhatsAppImageFingerprints.workspaceId, input.workspaceId),
-          inArray(menaWhatsAppImageFingerprints.mediaId, rows.map((row) => row.id)),
-        ));
+        .where(
+          and(
+            eq(menaWhatsAppImageFingerprints.workspaceId, input.workspaceId),
+            inArray(
+              menaWhatsAppImageFingerprints.mediaId,
+              rows.map((row) => row.id),
+            ),
+          ),
+        );
       for (const row of stored) {
-        const fingerprint = parseStoredWhatsAppImageFingerprint(row.fingerprint);
+        const fingerprint = parseStoredWhatsAppImageFingerprint(
+          row.fingerprint,
+        );
         if (fingerprint) {
           readingByMediaId.set(row.mediaId, {
             fingerprint,
@@ -387,14 +437,24 @@ export async function runWhatsAppVisionGroupingForGroup(input: {
             model: menaWhatsAppImageFingerprints.model,
           })
           .from(menaWhatsAppImageFingerprints)
-          .where(and(
-            eq(menaWhatsAppImageFingerprints.workspaceId, input.workspaceId),
-            inArray(menaWhatsAppImageFingerprints.imageSha256, [...wantedByKey.keys()]),
-          ));
+          .where(
+            and(
+              eq(menaWhatsAppImageFingerprints.workspaceId, input.workspaceId),
+              inArray(menaWhatsAppImageFingerprints.imageSha256, [
+                ...wantedByKey.keys(),
+              ]),
+            ),
+          );
         for (const stored of reused) {
-          const fingerprint = parseStoredWhatsAppImageFingerprint(stored.fingerprint);
+          const fingerprint = parseStoredWhatsAppImageFingerprint(
+            stored.fingerprint,
+          );
           if (!fingerprint) continue;
-          const reading = { fingerprint, provider: stored.provider, model: stored.model };
+          const reading = {
+            fingerprint,
+            provider: stored.provider,
+            model: stored.model,
+          };
           for (const row of wantedByKey.get(stored.imageSha256) ?? []) {
             result.reused += 1;
             await rememberReading(row, stored.imageSha256, reading);
@@ -414,11 +474,108 @@ export async function runWhatsAppVisionGroupingForGroup(input: {
     // alone for a while — a missing key, a spent quota or an outage is not
     // fixed by trying again sixty seconds later.
     const pending: { row: MediaRow; key: string; image: AiImage }[] = [];
-    const mayCallModel = Date.now() >= (fingerprintCallBlockedUntil.get(input.workspaceId) ?? 0);
+    const unreadCount = () =>
+      rows.filter((row) => !readingByMediaId.has(row.id)).length;
+    /**
+     * One quota pause, whether the meter refused a call or the counters said
+     * it would: remembered for this process, recorded for the next one, and
+     * logged without an error — a spent quota has none.
+     */
+    const pauseForQuota = async (
+      pausedUntil: Date,
+      quota: VisionGroupingQuotaHeadroom | null,
+      images: number,
+      quotaSource: "meter" | "counters",
+    ): Promise<void> => {
+      remember(
+        fingerprintCallBlockedUntil,
+        input.workspaceId,
+        pausedUntil.getTime(),
+      );
+      // Kept next to the subscription so the next process inherits the pause
+      // instead of discovering it by being refused once more.
+      try {
+        await writeVisionGroupingQuotaPause(input.workspaceId, pausedUntil);
+      } catch (error) {
+        // The in-memory pause already protects this process.
+        logger.debug(
+          { error, ...scope },
+          "WHATSAPP_VISION_GROUPING_PAUSE_WRITE_FAILED",
+        );
+      }
+      // No `error` here on purpose: the logger serializes it into a stack
+      // trace, and a spent quota has none — the meter refused before the
+      // provider was called. The photos are still grouped from the readings
+      // already stored until the quota comes back.
+      logger.warn(
+        {
+          ...scope,
+          // Every photo still waiting to be read, not just the chunk that
+          // was refused: this is what the pause is holding back.
+          images,
+          // `used` counts every purpose; `visionShareLimit` is the ceiling
+          // that refused, a fraction of the plan. Named separately because
+          // a share refusal is not a spent plan.
+          aiGenerationsUsed: quota?.used,
+          visionShareLimit: quota?.shareLimit,
+          visionShare: resolveVisionGroupingMaxQuotaShare(),
+          resumeAt: pausedUntil.toISOString(),
+          // Whether the meter refused a call, or the counters were read before
+          // one was made.
+          quotaSource,
+        },
+        "WHATSAPP_VISION_GROUPING_FINGERPRINT_QUOTA_PAUSED",
+      );
+    };
+    // A pause recorded by an earlier process is honoured before this one asks
+    // the meter: the refusal would be identical, and every deploy used to pay
+    // for it with one refused call per workspace. Read once per process. The
+    // same read looks at the counters, so a share that was spent without a
+    // refusal ever being recorded — spent by the buyer-facing features since,
+    // or before the column existed — pauses the pass here, before the photos
+    // it cannot send are read.
+    if (!visionPauseHydratedAt.has(input.workspaceId)) {
+      remember(visionPauseHydratedAt, input.workspaceId, Date.now());
+      try {
+        const state = await readVisionGroupingQuotaState(
+          input.workspaceId,
+          resolveVisionGroupingMaxQuotaShare(),
+        );
+        if (state.pausedUntil) {
+          remember(
+            fingerprintCallBlockedUntil,
+            input.workspaceId,
+            state.pausedUntil.getTime(),
+          );
+        } else {
+          const unread = unreadCount();
+          if (unread > 0 && isVisionGroupingShareSpent(state.headroom)) {
+            await pauseForQuota(
+              new Date(Date.now() + resolveVisionGroupingQuotaPauseMs()),
+              state.headroom,
+              unread,
+              "counters",
+            );
+          }
+        }
+      } catch (error) {
+        // The in-memory pause still protects this process, and a column a
+        // migration has not added yet must not stop photos from being grouped
+        // from the readings already stored. The schema gate reports a database
+        // behind its migrations centrally, so this is not logged again here.
+        logger.debug(
+          { error, ...scope },
+          "WHATSAPP_VISION_GROUPING_PAUSE_READ_FAILED",
+        );
+      }
+    }
+    let mayCallModel =
+      Date.now() >= (fingerprintCallBlockedUntil.get(input.workspaceId) ?? 0);
     if (mayCallModel) {
       for (const row of rows) {
         if (readingByMediaId.has(row.id)) continue;
-        if (pending.length >= WHATSAPP_VISION_GROUPING_MAX_NEW_IMAGES_PER_GROUP) break;
+        if (pending.length >= WHATSAPP_VISION_GROUPING_MAX_NEW_IMAGES_PER_GROUP)
+          break;
         if (budget.remainingCalls <= 0) break;
         try {
           const buffer = await readStoredVisionMedia(row, readStoredObject);
@@ -430,19 +587,61 @@ export async function runWhatsAppVisionGroupingForGroup(input: {
             await rememberReading(row, key, cached);
             continue;
           }
-          pending.push({ row, key, image: await prepareVisionImage(buffer, row.mimeType) });
+          pending.push({
+            row,
+            key,
+            image: await prepareVisionImage(buffer, row.mimeType),
+          });
         } catch (error) {
-          logger.warn(
-            { error, ...scope, mediaId: row.id },
-            "WHATSAPP_VISION_GROUPING_IMAGE_READ_FAILED",
-          );
+          // A photo that cannot be read stays unread for as long as its row says
+          // "stored", so this would otherwise warn on every pass, for every
+          // group, forever — and a storage outage would multiply that by every
+          // pending photo. The first warning is the diagnosis; the repeats are
+          // the noise.
+          if (imageReadFailureThrottle.shouldLog(row.id)) {
+            logger.warn(
+              { error, ...scope, mediaId: row.id },
+              "WHATSAPP_VISION_GROUPING_IMAGE_READ_FAILED",
+            );
+          }
         }
       }
     }
 
-    for (let start = 0;
-      start < pending.length && budget.remainingCalls > 0;
-      start += MAX_AI_IMAGES_PER_CALL) {
+    // Before the first call of the pass the counters are read. A pause expires
+    // long before the quota it waits for comes back, so the next call would be
+    // refused again — and a refusal costs a row lock, two writes and an
+    // exception, where this costs two reads. When they cannot be read the
+    // meter decides, as it always does when they say there is room.
+    if (mayCallModel && pending.length > 0 && budget.remainingCalls > 0) {
+      let headroom: VisionGroupingQuotaHeadroom | null = null;
+      try {
+        headroom = await readVisionGroupingQuotaHeadroom(
+          input.workspaceId,
+          resolveVisionGroupingMaxQuotaShare(),
+        );
+      } catch (error) {
+        logger.debug(
+          { error, ...scope },
+          "WHATSAPP_VISION_GROUPING_QUOTA_READ_FAILED",
+        );
+      }
+      if (isVisionGroupingShareSpent(headroom)) {
+        mayCallModel = false;
+        await pauseForQuota(
+          new Date(Date.now() + resolveVisionGroupingQuotaPauseMs()),
+          headroom,
+          pending.length,
+          "counters",
+        );
+      }
+    }
+
+    for (
+      let start = 0;
+      start < pending.length && budget.remainingCalls > 0 && mayCallModel;
+      start += MAX_AI_IMAGES_PER_CALL
+    ) {
       const chunk = pending.slice(start, start + MAX_AI_IMAGES_PER_CALL);
       budget.remainingCalls -= 1;
       try {
@@ -473,7 +672,10 @@ export async function runWhatsAppVisionGroupingForGroup(input: {
           undefined,
           { purpose: "vision_grouping" },
         );
-        const parsed = normalizeWhatsAppImageFingerprints(response.content, chunk.length);
+        const parsed = normalizeWhatsAppImageFingerprints(
+          response.content,
+          chunk.length,
+        );
         for (let index = 0; index < chunk.length; index++) {
           const fingerprint = parsed[index];
           if (!fingerprint) continue;
@@ -485,28 +687,55 @@ export async function runWhatsAppVisionGroupingForGroup(input: {
           });
         }
       } catch (error) {
-        remember(
-          fingerprintCallBlockedUntil,
-          input.workspaceId,
-          Date.now() + FINGERPRINT_CALL_BACKOFF_MS,
-        );
-        logger.warn(
-          { error, ...scope, images: chunk.length },
-          "WHATSAPP_VISION_GROUPING_FINGERPRINT_CALL_FAILED",
-        );
+        const plan = planVisionGroupingCallFailure({ error });
+        if (plan.kind === "quota_pause") {
+          // The unit was never taken — the meter refused before the provider was
+          // called — so the pass's budget does not pretend it was.
+          budget.remainingCalls += 1;
+          await pauseForQuota(
+            plan.retryAt,
+            plan.quota,
+            pending.length,
+            "meter",
+          );
+        } else {
+          remember(
+            fingerprintCallBlockedUntil,
+            input.workspaceId,
+            plan.retryAt.getTime(),
+          );
+          logger.warn(
+            {
+              error,
+              ...scope,
+              images: chunk.length,
+              resumeAt: plan.retryAt.toISOString(),
+            },
+            "WHATSAPP_VISION_GROUPING_FINGERPRINT_CALL_FAILED",
+          );
+        }
         break;
       }
     }
 
-    const senderAliases = input.senderAliases !== undefined
-      ? input.senderAliases
-      : input.groupId
-        ? await getWhatsAppSenderAliasMap(input.workspaceId, input.instanceName, input.groupId)
-        : undefined;
-    const messageById = new Map(input.messages.map((message) => [message.id, message]));
+    const senderAliases =
+      input.senderAliases !== undefined
+        ? input.senderAliases
+        : input.groupId
+          ? await getWhatsAppSenderAliasMap(
+              input.workspaceId,
+              input.instanceName,
+              input.groupId,
+            )
+          : undefined;
+    const messageById = new Map(
+      input.messages.map((message) => [message.id, message]),
+    );
     const fingerprintRows = rows.flatMap((row) => {
       const reading = readingByMediaId.get(row.id);
-      return reading ? [{ messageId: row.messageId, fingerprint: reading.fingerprint }] : [];
+      return reading
+        ? [{ messageId: row.messageId, fingerprint: reading.fingerprint }]
+        : [];
     });
     const { texts, images } = buildVisionMatchInputs(
       input.messages,
@@ -527,29 +756,39 @@ export async function runWhatsAppVisionGroupingForGroup(input: {
       // in which an ad could possibly match those orphan images, and filtered
       // to the orphan images' OWN senders so another seller's older ad can
       // never claim the photo.
-      const orphanImages = images.filter((image) => orphanImageIds.has(image.id));
-      const orphanSenderIds = [...new Set(
-        orphanImages
-          .map((image) => resolveWhatsAppSenderWithAliases(image.senderId, senderAliases))
-          .filter((id): id is string => Boolean(id)),
-      )];
+      const orphanImages = images.filter((image) =>
+        orphanImageIds.has(image.id),
+      );
+      const orphanSenderIds = [
+        ...new Set(
+          orphanImages
+            .map((image) =>
+              resolveWhatsAppSenderWithAliases(image.senderId, senderAliases),
+            )
+            .filter((id): id is string => Boolean(id)),
+        ),
+      ];
       if (orphanSenderIds.length === 0) return result;
       const orphanTimes = orphanImages.map((image) => image.timestampMs);
-      const earliestAdMs = Math.min(...orphanTimes) - VISION_AUTO_LINK_MAX_AFTER_MS;
-      const latestAdMs = Math.max(...orphanTimes) + VISION_AUTO_LINK_MAX_BEFORE_MS;
+      const earliestAdMs =
+        Math.min(...orphanTimes) - VISION_AUTO_LINK_MAX_AFTER_MS;
+      const latestAdMs =
+        Math.max(...orphanTimes) + VISION_AUTO_LINK_MAX_BEFORE_MS;
       const effectiveTs = sql<Date>`coalesce(${menaWhatsAppMessages.messageTimestamp}, ${menaWhatsAppMessages.createdAt})`;
       const olderRows = await db
         .select()
         .from(menaWhatsAppMessages)
-        .where(and(
-          eq(menaWhatsAppMessages.workspaceId, input.workspaceId),
-          eq(menaWhatsAppMessages.instanceName, input.instanceName),
-          eq(menaWhatsAppMessages.groupId, input.groupId),
-          eq(menaWhatsAppMessages.messageStatus, "received"),
-          eq(menaWhatsAppMessages.mediaAvailable, false),
-          gte(effectiveTs, new Date(earliestAdMs)),
-          lte(effectiveTs, new Date(latestAdMs)),
-        ))
+        .where(
+          and(
+            eq(menaWhatsAppMessages.workspaceId, input.workspaceId),
+            eq(menaWhatsAppMessages.instanceName, input.instanceName),
+            eq(menaWhatsAppMessages.groupId, input.groupId),
+            eq(menaWhatsAppMessages.messageStatus, "received"),
+            eq(menaWhatsAppMessages.mediaAvailable, false),
+            gte(effectiveTs, new Date(earliestAdMs)),
+            lte(effectiveTs, new Date(latestAdMs)),
+          ),
+        )
         .orderBy(
           desc(effectiveTs),
           desc(menaWhatsAppMessages.createdAt),
@@ -559,7 +798,12 @@ export async function runWhatsAppVisionGroupingForGroup(input: {
       const olderTextMessages: WhatsAppSuggestionMessage[] = [];
       for (const row of olderRows) {
         if (messageById.has(row.id)) continue;
-        if (!orphanSenderIds.some((senderId) => sameWhatsAppSender(senderId, row.senderId, senderAliases))) continue;
+        if (
+          !orphanSenderIds.some((senderId) =>
+            sameWhatsAppSender(senderId, row.senderId, senderAliases),
+          )
+        )
+          continue;
         const text = row.textBody?.trim() || row.caption?.trim() || "";
         if (!text) continue;
         const msg = toWhatsAppSuggestionMessage(
@@ -576,20 +820,20 @@ export async function runWhatsAppVisionGroupingForGroup(input: {
           ...buildVisionMatchInputs(olderTextMessages, [], senderAliases).texts,
         ];
         const retried = new Map(
-          matchWhatsAppImagesToTexts(extendedTexts, orphanImages).map((decision) => [
-            decision.imageId,
-            decision,
-          ]),
+          matchWhatsAppImagesToTexts(extendedTexts, orphanImages).map(
+            (decision) => [decision.imageId, decision],
+          ),
         );
-        allDecisions = allDecisions.map((decision) => retried.get(decision.imageId) ?? decision);
+        allDecisions = allDecisions.map(
+          (decision) => retried.get(decision.imageId) ?? decision,
+        );
         texts.splice(0, texts.length, ...extendedTexts);
       }
     }
 
-    const groups = groupVisionMatchDecisions(
-      allDecisions,
-      [...messageById.values()],
-    );
+    const groups = groupVisionMatchDecisions(allDecisions, [
+      ...messageById.values(),
+    ]);
     for (const group of groups) {
       result[group.decision.decision] += 1;
     }
@@ -602,20 +846,24 @@ export async function runWhatsAppVisionGroupingForGroup(input: {
           "WHATSAPP_VISION_GROUPING_LINKS_SKIPPED_FINGERPRINT_STORAGE_UNAVAILABLE",
         );
       } else {
-        const decisions = input.decisions ?? await getWhatsAppContentAssociationDecisions(scope);
+        const decisions =
+          input.decisions ??
+          (await getWhatsAppContentAssociationDecisions(scope));
         result.decisions = decisions;
         const edges = [...decisions].map(([pair, decision]) => {
           const [leftMessageId, rightMessageId] = pair.split("\u0000");
           return { leftMessageId, rightMessageId, decision };
         });
         const textIds = new Set(texts.map((text) => text.id));
-        const unknownAcceptedEdgeIds = [...new Set(
-          edges.flatMap((edge) =>
-            edge.decision === "accepted"
-              ? [edge.leftMessageId, edge.rightMessageId]
-              : [],
+        const unknownAcceptedEdgeIds = [
+          ...new Set(
+            edges.flatMap((edge) =>
+              edge.decision === "accepted"
+                ? [edge.leftMessageId, edge.rightMessageId]
+                : [],
+            ),
           ),
-        )].filter((id) => !messageById.has(id) && !textIds.has(id));
+        ].filter((id) => !messageById.has(id) && !textIds.has(id));
         if (unknownAcceptedEdgeIds.length > 0) {
           const edgePeerRows = await db
             .select({
@@ -625,14 +873,19 @@ export async function runWhatsAppVisionGroupingForGroup(input: {
               mediaAvailable: menaWhatsAppMessages.mediaAvailable,
             })
             .from(menaWhatsAppMessages)
-            .where(and(
-              eq(menaWhatsAppMessages.workspaceId, input.workspaceId),
-              eq(menaWhatsAppMessages.instanceName, input.instanceName),
-              eq(menaWhatsAppMessages.groupId, input.groupId),
-              inArray(menaWhatsAppMessages.id, unknownAcceptedEdgeIds),
-            ));
+            .where(
+              and(
+                eq(menaWhatsAppMessages.workspaceId, input.workspaceId),
+                eq(menaWhatsAppMessages.instanceName, input.instanceName),
+                eq(menaWhatsAppMessages.groupId, input.groupId),
+                inArray(menaWhatsAppMessages.id, unknownAcceptedEdgeIds),
+              ),
+            );
           for (const peer of edgePeerRows) {
-            if (!peer.mediaAvailable || Boolean(peer.textBody?.trim() || peer.caption?.trim())) {
+            if (
+              !peer.mediaAvailable ||
+              Boolean(peer.textBody?.trim() || peer.caption?.trim())
+            ) {
               textIds.add(peer.id);
             }
           }
@@ -647,14 +900,24 @@ export async function runWhatsAppVisionGroupingForGroup(input: {
             // Defense in depth at the write boundary: never persist a vision edge
             // across two different authors (or onto a mixed-sender album).
             if (
-              !sameWhatsAppSender(textMessage.senderId, imageMessage.senderId) ||
+              !sameWhatsAppSender(
+                textMessage.senderId,
+                imageMessage.senderId,
+              ) ||
               group.memberIds.some((memberId) => {
                 const member = messageById.get(memberId);
-                return member ? !sameWhatsAppSender(member.senderId, textMessage.senderId) : false;
+                return member
+                  ? !sameWhatsAppSender(member.senderId, textMessage.senderId)
+                  : false;
               })
             ) {
               logger.info(
-                { ...scope, reason: "different_sender", textId, imageId: group.imageId },
+                {
+                  ...scope,
+                  reason: "different_sender",
+                  textId,
+                  imageId: group.imageId,
+                },
                 "WHATSAPP_VISION_GROUPING_LINK_SKIPPED",
               );
               continue;
@@ -685,18 +948,28 @@ export async function runWhatsAppVisionGroupingForGroup(input: {
                 senderAliases,
                 senderPolicies: input.senderPolicies,
               });
-              const [leftMessageId, rightMessageId] = normalizeWhatsAppAssociationPair(
-                textId,
-                group.imageId,
+              const [leftMessageId, rightMessageId] =
+                normalizeWhatsAppAssociationPair(textId, group.imageId);
+              edges.push({
+                leftMessageId,
+                rightMessageId,
+                decision: "accepted",
+              });
+              decisions.set(
+                whatsappAssociationPairKey(textId, group.imageId),
+                "accepted",
               );
-              edges.push({ leftMessageId, rightMessageId, decision: "accepted" });
-              decisions.set(whatsappAssociationPairKey(textId, group.imageId), "accepted");
               written.add(group.key);
               result.linked.push(textId, group.imageId);
             } catch (error) {
               if (error instanceof WhatsAppContentAssociationError) {
                 logger.info(
-                  { ...scope, code: error.code, textId, imageId: group.imageId },
+                  {
+                    ...scope,
+                    code: error.code,
+                    textId,
+                    imageId: group.imageId,
+                  },
                   "WHATSAPP_VISION_GROUPING_LINK_REFUSED",
                 );
                 continue;
@@ -717,7 +990,10 @@ export async function runWhatsAppVisionGroupingForGroup(input: {
           includeAutoAsReview: linkAutomation === "suggest",
         });
         if (reviewItems.length > 0) {
-          const suggestionsByMessage = new Map<string, WhatsAppAssociationSuggestion[]>();
+          const suggestionsByMessage = new Map<
+            string,
+            WhatsAppAssociationSuggestion[]
+          >();
           for (const item of reviewItems) {
             const list = suggestionsByMessage.get(item.sourceMessageId) ?? [];
             list.push(item);
@@ -736,17 +1012,22 @@ export async function runWhatsAppVisionGroupingForGroup(input: {
 
     // A pass that changed nothing and has nothing to say is not logged again.
     if (result.read > 0 || result.auto > 0 || result.review > 0) {
-      const signature = JSON.stringify(groups.map((group) => [
-        group.key,
-        group.decision.textId,
-        group.decision.decision,
-        group.decision.score,
-        written.has(group.key),
-      ]));
+      const signature = JSON.stringify(
+        groups.map((group) => [
+          group.key,
+          group.decision.textId,
+          group.decision.decision,
+          group.decision.score,
+          written.has(group.key),
+        ]),
+      );
       const logKey = `${input.workspaceId}\u0000${input.instanceName}\u0000${input.groupId}`;
       const previous = lastLoggedByGroup.get(logKey);
-      if (!previous || previous.signature !== signature ||
-        Date.now() - previous.at >= LOG_REPEAT_INTERVAL_MS) {
+      if (
+        !previous ||
+        previous.signature !== signature ||
+        Date.now() - previous.at >= LOG_REPEAT_INTERVAL_MS
+      ) {
         remember(lastLoggedByGroup, logKey, { signature, at: Date.now() });
         logger.info(
           {
@@ -781,7 +1062,10 @@ export async function runWhatsAppVisionGroupingForGroup(input: {
     }
     return result;
   } catch (error) {
-    logger.warn({ error, ...scope, mode }, "WHATSAPP_VISION_GROUPING_GROUP_FAILED");
+    logger.warn(
+      { error, ...scope, mode },
+      "WHATSAPP_VISION_GROUPING_GROUP_FAILED",
+    );
     return result;
   }
 }

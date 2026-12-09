@@ -11,6 +11,24 @@ const isProduction = process.env.NODE_ENV === "production";
  */
 export const serializeError = (value: unknown) => {
   if (!(value instanceof Error)) return value;
+  // A spent quota is a billing state, not a fault: the meter refused before
+  // the provider was called, so the stack has no line of this code to point at
+  // — only twenty frames of async plumbing that read like a crash. Keep the
+  // name, the code and the numbers an operator needs to tell it from a real
+  // failure, and drop the rest. The name is matched rather than the class so
+  // the logger does not import the metering and provider modules.
+  if (value.name === "SubscriptionAiQuotaError") {
+    const { used, limit } = value as Error & {
+      used?: unknown;
+      limit?: unknown;
+    };
+    return {
+      type: value.name,
+      message: value.message,
+      ...(typeof used === "number" ? { used } : {}),
+      ...(typeof limit === "number" ? { limit } : {}),
+    };
+  }
   return {
     type: value.name,
     message: value.message,

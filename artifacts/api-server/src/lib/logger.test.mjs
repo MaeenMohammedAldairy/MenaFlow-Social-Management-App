@@ -17,6 +17,36 @@ test("serializeError reports the subclass name, not just Error", () => {
   assert.equal(serialized.message, "id is not a string");
 });
 
+test("serializeError keeps a quota refusal to one line", () => {
+  // The meter throws before the provider is called, so a stack here is twenty
+  // frames of async plumbing and no fault. A quota refusal logged anywhere in
+  // the server must read as a billing state, not as a crash.
+  const error = new Error("SUBSCRIPTION_LIMIT_REACHED:aiGenerations");
+  error.name = "SubscriptionAiQuotaError";
+  error.used = 24;
+  error.limit = 24;
+
+  const serialized = serializeError(error);
+
+  assert.equal(serialized.type, "SubscriptionAiQuotaError");
+  assert.equal(serialized.message, "SUBSCRIPTION_LIMIT_REACHED:aiGenerations");
+  assert.equal(serialized.used, 24);
+  assert.equal(serialized.limit, 24);
+  assert.equal("stack" in serialized, false);
+});
+
+test("a quota refusal without numbers serializes without them", () => {
+  const error = new Error("SUBSCRIPTION_LIMIT_REACHED:aiGenerations");
+  error.name = "SubscriptionAiQuotaError";
+
+  const serialized = serializeError(error);
+
+  assert.equal(serialized.type, "SubscriptionAiQuotaError");
+  assert.equal("stack" in serialized, false);
+  assert.equal("used" in serialized, false);
+  assert.equal("limit" in serialized, false);
+});
+
 test("serializeError passes non-Error values through untouched", () => {
   // Catch blocks in this codebase log strings and plain objects under the same
   // keys, so the serializer must not reshape them.

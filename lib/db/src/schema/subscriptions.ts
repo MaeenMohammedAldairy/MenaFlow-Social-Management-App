@@ -1,13 +1,18 @@
-import { check, index, integer, pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
+import {
+  check,
+  index,
+  integer,
+  pgTable,
+  text,
+  timestamp,
+  uniqueIndex,
+} from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import { workspaces } from "./workspaces.ts";
 
 export type SubscriptionPlanId = "free" | "starter" | "growth";
 export type WorkspaceSubscriptionStatus =
-  | "trialing"
-  | "active"
-  | "canceled"
-  | "past_due";
+  "trialing" | "active" | "canceled" | "past_due";
 
 export const workspaceSubscriptions = pgTable(
   "mena_workspace_subscriptions",
@@ -25,6 +30,14 @@ export const workspaceSubscriptions = pgTable(
     currentPeriodEnd: timestamp("current_period_end", { withTimezone: true }),
     paymentProvider: text("payment_provider"),
     providerSubscriptionId: text("provider_subscription_id"),
+    /**
+     * When optional vision grouping may ask the AI meter again, after a refusal
+     * from its share of the plan. NULL when nothing is paused; a past timestamp
+     * means the same as NULL.
+     */
+    visionQuotaPausedUntil: timestamp("vision_quota_paused_until", {
+      withTimezone: true,
+    }),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -73,7 +86,6 @@ export const workspaceSubscriptionUsage = pgTable(
   ],
 );
 
-export type WorkspaceSubscription =
-  typeof workspaceSubscriptions.$inferSelect;
+export type WorkspaceSubscription = typeof workspaceSubscriptions.$inferSelect;
 export type WorkspaceSubscriptionUsage =
   typeof workspaceSubscriptionUsage.$inferSelect;
