@@ -22,8 +22,8 @@
 |---|---|
 | فحص الأنواع الكامل (`pnpm run typecheck`) | 0 أخطاء (`lib/*` + `api-server` + `menaflow-mobile` + `owner-console`) |
 | `pnpm lint` | نظيف (يشمل السكربتات والجوال ولوحة المالك + `react-hooks/rules-of-hooks` + `exhaustive-deps`) |
-| `pnpm test` (بلا خادم PG) | **2228 ناجح / 0 فاشل / 20 متخطّى** (من 2248 اختباراً؛ 19 اختبار PG + 1 تثبيتات مراجعة غير مُصدَّرة) |
-| بوابة اختبارات PG في CI (`verify-pg-tap.mjs`) | لم تُشغَّل محلياً لغياب خادم PG؛ تفرض في CI عدم تخطّي أي من **ملفات PG الـ17** على `postgres:16-alpine` |
+| `pnpm test` (بلا خادم PG) | **2228 ناجح / 0 فاشل / 20 متخطّى** (من 2248 اختباراً) — ومع `MENAFLOW_REQUIRE_PG=true` على PG حقيقي: **2259 ناجح / 0 فاشل / 1 متخطّى** (من 2260) |
+| بوابة اختبارات PG (`verify-pg-tap.mjs`) | **مُشغَّلة على PostgreSQL 19 حقيقي محلياً**: `Verified 19 PostgreSQL test files ran with 0 failures (2259 passed, 1 non-PG skips)`؛ و`verify-migrations.mjs` طابق **76 هجرة** على قاعدة صفرية (58 جدولاً) |
 | هجرات PostgreSQL (`supabase/migrations/`) | **76 ملف هجرة SQL** متتبّع (آخر تحقق فعلي على قاعدة صفرية بالترتيب كان لـ59 هجرة قبل الترحيلات اللاحقة؛ يُطبّقها CI عبر `verify-migrations.mjs`) |
 | انحراف المخطط (`drizzle generate`) | بلا تغيير («No schema changes, nothing to migrate» — 56 جدولاً) |
 | انحراف العقد (`orval codegen`) | مطابق ومتكرر بلا فرق (`indexFiles: false` يحمي ملفات `index.ts` اليدوية) |

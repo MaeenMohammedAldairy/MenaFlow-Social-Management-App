@@ -102,6 +102,10 @@ test(
         // Added by the crash-reporting branch on the same side of the cutoff;
         // same reason for listing it: the gate must name its table as missing.
         "20261209220000_client_error_reports.sql",
+        // Widens the extraction reason CHECK. Listed for the same reason as the
+        // rest: a migration added past the cutoff without a sentinel would
+        // otherwise slip past the gate unnoticed.
+        "20261210090000_extraction_album_completion_reasons.sql",
       ],
     );
     await applyFiles(admin, schemaName, pre56);
