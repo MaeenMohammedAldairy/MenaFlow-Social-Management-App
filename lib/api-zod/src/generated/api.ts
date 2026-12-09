@@ -3624,11 +3624,16 @@ export const DecideWhatsAppContentAssociationsBatchBody = zod.object({
 })).min(decideWhatsAppContentAssociationsBatchBodyDecisionsMin).max(decideWhatsAppContentAssociationsBatchBodyDecisionsMax)
 })
 
+export const decideWhatsAppContentAssociationsBatchResponseResultsItemOneMergedBundleCountMin = 1;
+
+
+
 export const DecideWhatsAppContentAssociationsBatchResponse = zod.object({
   "results": zod.array(zod.union([zod.object({
   "ok": zod.literal(true),
   "decision": zod.enum(['accepted', 'rejected', 'dismissed', 'undecided']),
-  "contentBundleId": zod.string().nullable()
+  "contentBundleId": zod.string().nullable(),
+  "mergedBundleCount": zod.number().int().min(decideWhatsAppContentAssociationsBatchResponseResultsItemOneMergedBundleCountMin).optional().describe('How many other bundles this decision absorbed into the surviving one, because the accepted edge joined two already-accepted components. An ACCEPT is meant to merge, but the merge used to be silent: two product cards became one and the caller was told only the surviving id. The count lets the surface say «دُمجت حزمتان» so an accidental pairing is visible and undoable instead of quietly replacing a card. It counts the bundles absorbed, not the bundles involved, so a plain extension of one bundle is not reported as a merge.')
 }),zod.object({
   "ok": zod.literal(false),
   "code": zod.enum(['GROUP_NOT_SELECTED', 'MESSAGE_NOT_AVAILABLE', 'ASSOCIATION_DECISION_CONFLICT', 'ASSOCIATION_DECISION_NOT_FOUND', 'ASSOCIATION_BUNDLE_TOO_LARGE', 'CROSS_SENDER_AUTO_LINK_FORBIDDEN', 'MESSAGE_SCOPE_MISMATCH', 'INVALID_REQUEST'])

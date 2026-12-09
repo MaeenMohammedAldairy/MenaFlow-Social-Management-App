@@ -7359,6 +7359,18 @@ components:
               enum: [accepted, rejected, dismissed, undecided]
             contentBundleId:
               type: [string, "null"]
+            mergedBundleCount:
+              type: integer
+              minimum: 1
+              description: >-
+                How many other bundles this decision absorbed into the surviving one,
+                because the accepted edge joined two already-accepted components. An
+                ACCEPT is meant to merge, but the merge used to be silent: two product
+                cards became one and the caller was told only the surviving id. The
+                count lets the surface say «دُمجت حزمتان» so an accidental pairing is
+                visible and undoable instead of quietly replacing a card. It counts
+                the bundles absorbed, not the bundles involved, so a plain extension
+                of one bundle is not reported as a merge.
         - type: object
           required: [ok, code]
           properties:

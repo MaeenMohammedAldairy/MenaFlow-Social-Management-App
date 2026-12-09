@@ -27,6 +27,15 @@ export const EXTRACTION_REASON_CODES = [
   "SKIPPED_ALREADY_COVERED",
   /** A source message of the bundle could not be loaded. */
   "FAILED_ASSOCIATED_MESSAGE_UNAVAILABLE",
+  /**
+   * The photo arrived inside a protocol album association whose parent key was
+   * missing or unreadable, so it belongs to no album this system can name. It used
+   * to be stored with `messageType = albumMediaUnresolved` and nothing else — a
+   * value written in one place and read in none, so the merchant was told nothing
+   * and the photo could never be grouped by any later pass. Naming it as a reason
+   * is what puts it in front of a person instead of leaving it to rot quietly.
+   */
+  "SKIPPED_ALBUM_MEDIA_ORPHANED",
   /** Nothing readable yet: a photo whose download is still running. */
   "WAITING_MEDIA",
   /** A download gave up for good, and nothing else in the bundle is readable. */
@@ -158,6 +167,8 @@ const REASON_MESSAGES: Record<ExtractionReasonCode, string> = {
   SKIPPED_MESSAGE_UNRECEIVABLE: "الرسالة محذوفة أو لم تعد قابلة للاستخراج.",
   SKIPPED_ALREADY_COVERED: "كل رسائل هذه المجموعة استُخرجت سابقًا.",
   FAILED_ASSOCIATED_MESSAGE_UNAVAILABLE: "إحدى رسائل المجموعة المرتبطة غير متوفرة.",
+  SKIPPED_ALBUM_MEDIA_ORPHANED:
+    "وصلت صورة ضمن ألبوم تعذّر تحديد صاحبه، فلم تُربط بأي منتج.",
   WAITING_MEDIA: "بانتظار تنزيل الصور المرفقة.",
   FAILED_MEDIA_UNRECOVERABLE: "الصور لم تعد متاحة في واتساب ولا يوجد نص يُقرأ.",
   RECORDED_MEDIA_PARTIAL: "سُجِّل المنتج مع صور ناقصة.",
@@ -201,6 +212,8 @@ export function extractionEventForReason(code: ExtractionReasonCode): string {
     case "NEEDS_TEXT":
       return "EXTRACTION_NEEDS_TEXT";
     case "SKIPPED_ALREADY_COVERED":
+    case "SKIPPED_ALBUM_MEDIA_ORPHANED":
+      return "EXTRACTION_SKIPPED";
     case "SKIPPED_MESSAGE_UNRECEIVABLE":
       return "EXTRACTION_SKIPPED";
     case "FAILED_MEDIA_UNRECOVERABLE":

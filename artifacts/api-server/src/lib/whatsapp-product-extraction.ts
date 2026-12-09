@@ -490,6 +490,10 @@ export async function queueUnprocessedWhatsAppProductMessages(
       mediaDownloadStatus: menaWhatsAppMessages.mediaDownloadStatus,
       mediaGroupId: menaWhatsAppMessages.mediaGroupId,
       mediaGroupSource: menaWhatsAppMessages.mediaGroupSource,
+      // Selected because this is a DISTINCT query and PostgreSQL requires every
+      // ORDER BY expression to appear in the select list. The column is part of
+      // the order, not of what the caller reads from the row.
+      mediaGroupIndex: menaWhatsAppMessages.mediaGroupIndex,
     })
     .from(menaWhatsAppMessages)
     .innerJoin(
@@ -630,7 +634,18 @@ export async function queueUnprocessedWhatsAppProductMessages(
             : []),
       ),
     )
-    .orderBy(asc(menaWhatsAppMessages.messageTimestamp))
+    // A timestamp alone is not an order: several messages of one album share the
+    // same second, and PostgreSQL is free to return them in any order it finds
+    // convenient — so the same bundle could be numbered differently on every
+    // re-read. The album index is the provider's own statement about which photo
+    // came first; the primary key is the fallback when it is absent (a plain
+    // photo, or a provider that sent no index). Together they make the reading
+    // reproducible, which is what a version number is supposed to mean.
+    .orderBy(
+      asc(menaWhatsAppMessages.messageTimestamp),
+      asc(menaWhatsAppMessages.mediaGroupIndex),
+      asc(menaWhatsAppMessages.id),
+    )
     .limit(200);
   if (batch && messages.length !== new Set(targetIds).size) {
     throw new Error("WHATSAPP_ASSOCIATED_MESSAGE_UNAVAILABLE");
@@ -1314,6 +1329,24 @@ export async function processProductExtractionJob(
     return;
   }
 
+  // An orphaned album photo: the message arrived inside a protocol album
+  // association whose parent key was missing, so it belongs to no album this
+  // system can name. The sync path already refuses to invent one (it stores the
+  // type `albumMediaUnresolved` and leaves `mediaGroupId` null); this is the other
+  // half — a merchant-visible reason instead of a value no screen ever read. Once
+  // here, no grouping can reach it: every album path filters on a confirmed
+  // source, so the job would otherwise end as an unremarkable `RECORDED` (or an
+  // offer built from a photo that has no product around it).
+  if (message.messageType === "albumMediaUnresolved") {
+    await updateJob(job, {
+      status: "complete",
+      stage: "association",
+      reasonCode: "SKIPPED_ALBUM_MEDIA_ORPHANED",
+      lastError: null,
+    });
+    return;
+  }
+
   const group = await resolveProductGroup(job.workspaceId, message.id);
   if (group?.conflict) {
     await updateJob(job, {
@@ -1340,7 +1373,13 @@ export async function processProductExtractionJob(
         inArray(menaWhatsAppMessages.id, sourceMessageIds),
       ),
     )
-    .orderBy(asc(menaWhatsAppMessages.messageTimestamp));
+    // Same reasoning as the batch query above: ties are the normal case inside
+    // one album, so the order must not depend on the planner.
+    .orderBy(
+      asc(menaWhatsAppMessages.messageTimestamp),
+      asc(menaWhatsAppMessages.mediaGroupIndex),
+      asc(menaWhatsAppMessages.id),
+    );
   // What this reading will actually consume, fingerprinted per message. A
   // member whose words changed since the last reading is a new input even if
   // the message id is the same — the offer must be read again, not skipped

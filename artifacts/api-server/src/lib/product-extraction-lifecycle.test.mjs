@@ -321,6 +321,84 @@ test("a failed album download is named instead of parking the job on it", () => 
   assert.match(source, /"RECORDED_ALBUM_MEDIA_UNKNOWN"/);
 });
 
+test("an orphaned album photo ends with a reason a person can see", () => {
+  const source = read("./whatsapp-product-extraction.ts");
+  // The sync path stores `albumMediaUnresolved` and nothing else ever looked at
+  // it: the value was written in one place and read in none, so the photo could
+  // never be grouped and the merchant was never told why.
+  assert.match(source, /message\.messageType === "albumMediaUnresolved"/);
+  assert.match(source, /reasonCode: "SKIPPED_ALBUM_MEDIA_ORPHANED"/);
+  // It must be decided before any grouping work: every album path filters on a
+  // confirmed source, so reaching them would only produce a misleading offer.
+  const orphanAt = source.indexOf('messageType === "albumMediaUnresolved"');
+  const groupAt = source.indexOf("const group = await resolveProductGroup");
+  assert.ok(orphanAt >= 0 && groupAt > orphanAt, "the orphan check must precede grouping");
+});
+
+test("a merge between two bundles is reported instead of replaced silently", () => {
+  const source = read("./whatsapp-content-associations.ts");
+  // An accepted edge is supposed to merge — blocking it would be wrong. What was
+  // wrong is that the caller was told only the surviving bundle id, so two cards
+  // became one and nothing said so.
+  assert.match(source, /mergedBundleCount = bundleIdsToMerge\.length > 1/);
+  assert.match(source, /WHATSAPP_CONTENT_ASSOCIATION_BUNDLES_MERGED/);
+  assert.match(source, /mergedBundleCount: decided\.mergedBundleCount/);
+  // The count must describe absorbed bundles, not bundles involved: an ordinary
+  // extension of one bundle is not a merge and must not be reported as one.
+  assert.match(source, /bundleIdsToMerge\.length - 1/);
+});
+
+test("a bundle read walks only its own component, not the whole group", () => {
+  const source = read("./whatsapp-content-associations.ts");
+  // M12: reading one bundle used to pull every accepted edge in the group and
+  // then search for the component, which made each interaction O(group history).
+  assert.match(source, /const WHATSAPP_BUNDLE_WALK_EDGE_LIMIT = \d+/);
+  assert.match(source, /async function walkAcceptedComponent/);
+  const bundleFn = source.slice(
+    source.indexOf("export async function getWhatsAppContentBundle"),
+    source.indexOf("export const WHATSAPP_AUTO_ASSOCIATION_DECIDED_BY"),
+  );
+  assert.match(bundleFn, /walkAcceptedComponent\(db, scope, \[messageId\]\)/);
+  // The old shape — one query for the whole group — must not come back.
+  assert.doesNotMatch(
+    bundleFn,
+    /from\(menaWhatsAppContentAssociations\)\s*\.where\(and\([\s\S]{0,400}?eq\(menaWhatsAppContentAssociations\.decision, "accepted"\)\s*\)\)/,
+  );
+  // The other whole-group read in the same file is scoped too.
+  const affected = source.slice(
+    source.indexOf("async function affectedAssociationMessageIds"),
+    source.indexOf("export async function getWhatsAppContentBundle"),
+  );
+  assert.match(affected, /walkAcceptedComponent\(transaction, scope, endpoints\)/);
+});
+
+test("a source read has a tiebreaker, so the same bundle is numbered the same way twice", () => {
+  const source = read("./whatsapp-product-extraction.ts");
+  // C11: messages of one album share a timestamp, and PostgreSQL may return ties
+  // in any order. The reading is what a version number is supposed to describe,
+  // so an order that can change between reads makes «the same bundle» a lie.
+  // Match each `.orderBy(` up to the statement's semicolon: the argument list
+  // contains nested parentheses (`asc(...)`, `sql\`...\``), so stopping at the
+  // first `)` would cut the clause short and lose the tiebreakers.
+  const orderings = [...source.matchAll(/\.orderBy\(([\s\S]{0,500}?);/g)].map((m) => m[1]);
+  const sourceOrders = orderings.filter((clause) =>
+    clause.includes("menaWhatsAppMessages.messageTimestamp"),
+  );
+  assert.ok(sourceOrders.length >= 2, "expected the source reads to be found");
+  for (const clause of sourceOrders) {
+    assert.match(
+      clause,
+      /mediaGroupIndex/,
+      "an album index tiebreaker keeps siblings in the provider's own order",
+    );
+    assert.match(
+      clause,
+      /menaWhatsAppMessages\.id/,
+      "a primary-key tiebreaker makes the order total, not just better",
+    );
+  }
+});
+
 test("the manual reprocess route requests a manual rerun rather than group growth", () => {
   const route = read("../routes/product-extractions.ts");
   const start = route.indexOf('"/social/products/whatsapp-extractions/:id/reprocess"');

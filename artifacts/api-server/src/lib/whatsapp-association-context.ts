@@ -269,7 +269,14 @@ export async function loadAssociationContextRows(
         eq(menaWhatsAppMessages.replyToRemoteId, anchor.remoteMessageId),
       ),
     ))
-    .orderBy(asc(menaWhatsAppMessages.messageTimestamp));
+    // A stable order for the same reason the extraction uses one: the context
+    // window is assembled from neighbours, and a neighbour list that reshuffles
+    // between reads produces different suggestions from identical data.
+    .orderBy(
+      asc(menaWhatsAppMessages.messageTimestamp),
+      asc(menaWhatsAppMessages.mediaGroupIndex),
+      asc(menaWhatsAppMessages.id),
+    );
   return hydrateSuggestionContextRows(
     { workspaceId: anchor.workspaceId, instanceName: anchor.instanceName, groupId: anchor.groupId },
     rows,

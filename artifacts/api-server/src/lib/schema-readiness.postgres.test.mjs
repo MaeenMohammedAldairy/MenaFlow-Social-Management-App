@@ -113,6 +113,10 @@ test(
         // album read from a partial fetch says «retry the media», not «the album
         // is whole». Pinned for the same reason as the two above it.
         "20261210140000_extraction_album_media_unknown_reason.sql",
+        // Names the orphaned-photo ending, which used to be stored as a message
+        // type that nothing ever read. Pinned for the same reason: the gate must
+        // name a table this migration adds or widens.
+        "20261210160000_extraction_album_orphan_reason.sql",
       ],
     );
     await applyFiles(admin, schemaName, pre56);

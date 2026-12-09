@@ -51,6 +51,10 @@ import {
   absoluteLinkReviewMediaUrl,
   buildAcceptLinkDecisions,
   describeLinkReviewBatchOutcome,
+<<<<<<< HEAD
+=======
+  describeLinkReviewMergeNotice,
+>>>>>>> 08593c3 (fix(whatsapp): close the six deferred aggregation defects)
   formatSenderIdentity,
   isUndoWindowOpen,
   linkAutomationDescriptionAr,
@@ -676,6 +680,11 @@ export function WhatsAppGroupWorkspaceModal({
       );
       let failedDecisionCount = 0;
       let appliedDecisionCount = 0;
+<<<<<<< HEAD
+=======
+      // How many other product cards this action folded into the surviving ones.
+      let mergedCardsByThisAction = 0;
+>>>>>>> 08593c3 (fix(whatsapp): close the six deferred aggregation defects)
 
       try {
         const isTargetConfirmedAlbum = (
@@ -822,6 +831,13 @@ export function WhatsAppGroupWorkspaceModal({
             (chunk) => decideWhatsAppContentAssociationsBatch({ decisions: chunk }),
           );
           for (const entry of batchOutcome.succeeded) {
+<<<<<<< HEAD
+=======
+            // An accept that folded another card into this one: counted here so
+            // the merchant is told while the undo window is still open, instead
+            // of just noticing fewer rows in the list.
+            mergedCardsByThisAction += entry.result?.mergedBundleCount ?? 0;
+>>>>>>> 08593c3 (fix(whatsapp): close the six deferred aggregation defects)
             const pair = entry.decision;
             if (decision !== "accepted") continue;
             acceptedPairs.push({
@@ -906,11 +922,13 @@ export function WhatsAppGroupWorkspaceModal({
             pairs: acceptedPairs,
             acceptedAtMs: Date.now(),
           });
+          const mergeNotice = describeLinkReviewMergeNotice(mergedCardsByThisAction);
           showToast(
             "success",
-            acceptedPairs.length === 1
-              ? "تم ربط الرسالتين في حزمة واحدة."
-              : `تم ربط ${formatArabicNumber(acceptedPairs.length)} أزواج بنجاح.`,
+            mergeNotice ??
+              (acceptedPairs.length === 1
+                ? "تم ربط الرسالتين في حزمة واحدة."
+                : `تم ربط ${formatArabicNumber(acceptedPairs.length)} أزواج بنجاح.`),
           );
         } else if (decision === "dismissed") {
           haptic("light");

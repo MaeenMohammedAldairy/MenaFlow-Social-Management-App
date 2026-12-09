@@ -348,7 +348,14 @@ router.get(
               inArray(productExtractionSources.suggestionId, suggestionIds),
             ),
           )
-          .orderBy(asc(menaWhatsAppMessages.messageTimestamp))
+          // Stable order: the preview list is assembled from album members that
+          // often share a timestamp, and a reshuffled list reads as a different
+          // bundle to anyone comparing two reviews.
+          .orderBy(
+            asc(menaWhatsAppMessages.messageTimestamp),
+            asc(menaWhatsAppMessages.mediaGroupIndex),
+            asc(menaWhatsAppMessages.id),
+          )
       : [];
     const sourceMediaRows = sourceRows.length
       ? await db
