@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { apiGet, ApiError, readToken, writeToken } from "./lib/api";
+import { apiGet, ApiError, onUnauthorized, readToken, writeToken } from "./lib/api";
 import type { SessionResponse } from "./lib/types";
 import { Overview } from "./pages/Overview";
 import { AutoReplies } from "./pages/AutoReplies";
@@ -27,12 +27,18 @@ export function App() {
 
   const checkSession = useCallback(async (candidate: string) => {
     try {
-      const result = await apiGet<SessionResponse>("/session", candidate);
+      const result = await apiGet<SessionResponse>("/session", candidate, {
+        notifyOnUnauthorized: false,
+      });
       setSession(result);
       setAuthError(null);
       return true;
     } catch (caught) {
       setSession(null);
+      if (caught instanceof ApiError && caught.status === 401 && candidate) {
+        writeToken("");
+        setToken((current) => (current === candidate ? "" : current));
+      }
       setAuthError(
         caught instanceof ApiError && caught.status === 401
           ? "مفتاح اللوحة غير صحيح."
@@ -46,6 +52,15 @@ export function App() {
     } finally {
       setSessionChecked(true);
     }
+  }, []);
+
+  useEffect(() => {
+    return onUnauthorized(() => {
+      writeToken("");
+      setToken("");
+      setSession(null);
+      setAuthError("انتهت صلاحية الجلسة أو تغيّر مفتاح اللوحة.");
+    });
   }, []);
 
   useEffect(() => {

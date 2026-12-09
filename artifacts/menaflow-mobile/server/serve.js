@@ -63,8 +63,66 @@ function toScriptString(value) {
     .replaceAll('&', '\\u0026');
 }
 
-function serveManifest(platform, res) {
-  const manifestPath = path.join(STATIC_ROOT, platform, 'manifest.json');
+function firstHeaderValue(value) {
+  const raw = Array.isArray(value) ? value[0] : value;
+  if (typeof raw !== 'string') return '';
+  return raw.split(',', 1)[0].trim();
+}
+
+function sanitizeHost(candidate) {
+  if (!candidate || candidate.length > 255) return 'localhost';
+  if (/^[a-zA-Z0-9.-]+(?::\d{1,5})?$/.test(candidate)) return candidate;
+  if (/^\[[0-9a-fA-F:]+\](?::\d{1,5})?$/.test(candidate)) return candidate;
+  return 'localhost';
+}
+
+function resolveLandingUrls(headers, activeBasePath = basePath) {
+  const protoCandidate = firstHeaderValue(headers?.['x-forwarded-proto']).toLowerCase();
+  const protocol = protoCandidate === 'http' || protoCandidate === 'https'
+    ? protoCandidate
+    : 'https';
+  const hostCandidate =
+    firstHeaderValue(headers?.['x-forwarded-host']) ||
+    firstHeaderValue(headers?.host);
+  const host = sanitizeHost(hostCandidate);
+  return {
+    baseUrl: `${protocol}://${host}`,
+    expsUrl: `exps://${host}${activeBasePath}`,
+  };
+}
+
+function parseRequestUrl(reqUrl, hostHeader) {
+  const host = sanitizeHost(firstHeaderValue(hostHeader));
+  try {
+    const parsed = new URL(reqUrl || '/', `http://${host}`);
+    const pathname = decodeURIComponent(parsed.pathname);
+    return { pathname };
+  } catch {
+    return null;
+  }
+}
+
+function resolveStaticFilePath(urlPath, staticRoot = STATIC_ROOT) {
+  const normalizedRoot = path.resolve(staticRoot);
+  const safePath = path
+    .normalize(urlPath)
+    .replace(/^[/\\]+/, '')
+    .replace(/^(\.\.(\/|\\|$))+/, '');
+  const filePath = path.resolve(normalizedRoot, safePath);
+  const relative = path.relative(normalizedRoot, filePath);
+  if (
+    !relative ||
+    relative === '..' ||
+    relative.startsWith(`..${path.sep}`) ||
+    path.isAbsolute(relative)
+  ) {
+    return null;
+  }
+  return filePath;
+}
+
+function serveManifest(platform, res, staticRoot = STATIC_ROOT) {
+  const manifestPath = path.join(staticRoot, platform, 'manifest.json');
 
   if (!fs.existsSync(manifestPath)) {
     res.writeHead(404, { 'content-type': 'application/json' });
@@ -83,15 +141,11 @@ function serveManifest(platform, res) {
   res.end(manifest);
 }
 
-function serveLandingPage(req, res, landingPageTemplate, appName) {
-  const forwardedProto = req.headers['x-forwarded-proto'];
-  const protocol = forwardedProto || 'https';
-  const host = req.headers['x-forwarded-host'] || req.headers['host'];
-  const baseUrl = `${protocol}://${host}`;
-  const expsUrl = `exps://${host}${basePath}`;
+function serveLandingPage(req, res, landingPageTemplate, appName, activeBasePath = basePath) {
+  const { baseUrl, expsUrl } = resolveLandingUrls(req.headers, activeBasePath);
 
   const html = landingPageTemplate
-    .replace(/BASE_URL_PLACEHOLDER/g, baseUrl)
+    .replace(/BASE_URL_PLACEHOLDER/g, escapeHtml(baseUrl))
     .replace(/EXPS_URL_ATTRIBUTE_PLACEHOLDER/g, escapeHtml(expsUrl))
     .replace(/EXPS_URL_JSON_PLACEHOLDER/g, toScriptString(expsUrl))
     .replace(/APP_NAME_PLACEHOLDER/g, escapeHtml(appName));
@@ -100,11 +154,9 @@ function serveLandingPage(req, res, landingPageTemplate, appName) {
   res.end(html);
 }
 
-function serveStaticFile(urlPath, res) {
-  const safePath = path.normalize(urlPath).replace(/^(\.\.(\/|\\|$))+/, '');
-  const filePath = path.join(STATIC_ROOT, safePath);
-
-  if (!filePath.startsWith(STATIC_ROOT)) {
+function serveStaticFile(urlPath, res, staticRoot = STATIC_ROOT) {
+  const filePath = resolveStaticFilePath(urlPath, staticRoot);
+  if (!filePath) {
     res.writeHead(403);
     res.end('Forbidden');
     return;
@@ -123,32 +175,73 @@ function serveStaticFile(urlPath, res) {
   res.end(content);
 }
 
-const landingPageTemplate = fs.readFileSync(TEMPLATE_PATH, 'utf-8');
-const appName = getAppName();
+function handleRequest(
+  req,
+  res,
+  {
+    landingPageTemplate,
+    appName,
+    staticRoot = STATIC_ROOT,
+    activeBasePath = basePath,
+  },
+) {
+  const parsed = parseRequestUrl(req.url, req.headers?.host);
+  if (!parsed) {
+    res.writeHead(400, { 'content-type': 'text/plain; charset=utf-8' });
+    res.end('Bad Request');
+    return;
+  }
 
-const server = http.createServer((req, res) => {
-  const url = new URL(req.url || '/', `http://${req.headers.host}`);
-  let pathname = url.pathname;
-
-  if (basePath && pathname.startsWith(basePath)) {
-    pathname = pathname.slice(basePath.length) || '/';
+  let pathname = parsed.pathname;
+  if (activeBasePath && pathname.startsWith(activeBasePath)) {
+    pathname = pathname.slice(activeBasePath.length) || '/';
   }
 
   if (pathname === '/' || pathname === '/manifest') {
-    const platform = req.headers['expo-platform'];
+    const platform = req.headers?.['expo-platform'];
     if (platform === 'ios' || platform === 'android') {
-      return serveManifest(platform, res);
+      return serveManifest(platform, res, staticRoot);
     }
 
     if (pathname === '/') {
-      return serveLandingPage(req, res, landingPageTemplate, appName);
+      return serveLandingPage(req, res, landingPageTemplate, appName, activeBasePath);
     }
   }
 
-  serveStaticFile(pathname, res);
-});
+  serveStaticFile(pathname, res, staticRoot);
+}
 
-const port = parseInt(process.env.PORT || '3000', 10);
-server.listen(port, '0.0.0.0', () => {
-  console.log(`Serving static Expo build on port ${port}`);
-});
+function createStaticServer(options = {}) {
+  const landingPageTemplate =
+    options.landingPageTemplate ?? fs.readFileSync(TEMPLATE_PATH, 'utf-8');
+  const appName = options.appName ?? getAppName();
+  const staticRoot = options.staticRoot ?? STATIC_ROOT;
+  const activeBasePath = options.basePath ?? basePath;
+  return http.createServer((req, res) =>
+    handleRequest(req, res, {
+      landingPageTemplate,
+      appName,
+      staticRoot,
+      activeBasePath,
+    }),
+  );
+}
+
+if (require.main === module) {
+  const server = createStaticServer();
+  const port = parseInt(process.env.PORT || '3000', 10);
+  server.listen(port, '0.0.0.0', () => {
+    console.log(`Serving static Expo build on port ${port}`);
+  });
+}
+
+module.exports = {
+  createStaticServer,
+  escapeHtml,
+  handleRequest,
+  parseRequestUrl,
+  resolveLandingUrls,
+  resolveStaticFilePath,
+  serveLandingPage,
+  serveStaticFile,
+};

@@ -60,6 +60,16 @@ export function metaTokenEncryptionKey(): Buffer {
   return legacyKey(requireEncryptionSecret());
 }
 
+export function metaTokenVerificationKeys(): Buffer[] {
+  const currentSecret = requireEncryptionSecret();
+  const keys = [legacyKey(currentSecret)];
+  const previousSecret = process.env.ENCRYPTION_KEY_PREVIOUS;
+  if (previousSecret && previousSecret !== currentSecret) {
+    keys.push(legacyKey(previousSecret));
+  }
+  return keys;
+}
+
 export function encryptSensitiveValue(value: string): string {
   const key = v2Key(requireEncryptionSecret());
   const iv = randomBytes(12);

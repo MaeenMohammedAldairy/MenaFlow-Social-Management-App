@@ -86,7 +86,10 @@ jobs:
           tail -n 15 /tmp/menaflow-tests.tap
           node scripts/verify-pg-tap.mjs /tmp/menaflow-tests.tap
       - run: pnpm run typecheck
-      - run: pnpm --filter @workspace/api-server run build
+      - name: Build the API bundle
+        env:
+          MENA_SKIP_OWNER_CONSOLE_BUILD: "1"
+        run: pnpm --filter @workspace/api-server run build
       - run: pnpm --filter @workspace/owner-console run build
       # CI built only the API server, so a mobile bundle that fails to compile was
       # first discovered during a store build. `expo export` is used instead of the

@@ -14,7 +14,7 @@ MenaFlow نظام من أربعة أجزاء تتحدث مع خادم واحد،
   تطبيق التاجر (Expo)  │                           │   Meta Graph API (فيسبوك/إنستغرام)
   ───────────────────► │                           │ ◄──────────────────────────────
   لوحة المالك (/owner) │   API Server (Express 5)  │   Evolution API v2.3.7 (واتساب غير الرسمي)
-  ───────────────────► │   + 20 عاملاً خلفياً       │ ◄──────────────────────────────
+  ───────────────────► │   + 29 عاملاً خلفياً       │ ◄──────────────────────────────
                        │                           │   Gemini / OpenAI (استخراج + ردود)
   Webhooks             │                           │ ◄──────────────────────────────
   ───────────────────► │                           │   Expo Push (إشعارات)
@@ -45,7 +45,7 @@ MenaFlow نظام من أربعة أجزاء تتحدث مع خادم واحد،
 | `lib/db` | `@workspace/db` | مخطط Drizzle (`src/schema/*.ts`، ESM أصيل بامتدادات `.ts`) + اتصال `pg` + حارس مضيف القاعدة (`connection-url.ts`) + `schema-snapshot/` (مولّدة لبوابة CI فقط). |
 | `lib/legal` | `@workspace/legal` | نصوص الخصوصية والشروط وحذف البيانات المشتركة لصفحات `/legal*`. |
 | `scripts/` (الجذر) | — (ليست حزمة؛ أُزيل هيكل `@workspace/scripts/hello` الفارغ) | سكربتات تشغيل Node (`dev.mjs`، نسخ احتياطي، ترحيلات بيانات، تقارير، نفق إنستغرام) + حراسات النشر والحصص والترحيلات. |
-| `supabase/migrations/` | — | **56 ملف SQL — المصدر الوحيد لتعريف قاعدة البيانات.** |
+| `supabase/migrations/` | — | **73 ملف SQL — المصدر الوحيد لتعريف قاعدة البيانات.** |
 | `docs/`, `.agents/memory/` | — | وثائق وقواعد للوكلاء. |
 
 **اتجاه التبعيات:** `mobile → api-client-react → api-zod`، `api-server → api-zod + db`، `api-spec → (يولّد) api-zod + api-client-react`. التطبيق لا يستورد `lib/db` إطلاقاً.
@@ -74,12 +74,12 @@ MenaFlow نظام من أربعة أجزاء تتحدث مع خادم واحد،
 | 5 | `/api/healthz` `/api/readyz` | **قبل المصادقة** (انظر §13). |
 | 6 | `POST /api/internal/worker-tick` | **قبل المصادقة**؛ السر `MENA_WORKER_TICK_SECRET` هو الاعتماد — باب المجدول الخارجي (§13). |
 | 7 | `clerkMiddleware` | يحقن جلسة Clerk في الطلب (إلا في الوضع المحلي `MENA_AUTH_DISABLED=true` وهو مرفوض في الإنتاج). |
-| 8 | حد المعدل لويبهوك Evolution | 1200/دقيقة لكل IP. |
-| 9 | حد المعدل العام `/api` | 300/دقيقة لكل **مستخدم** (أو IP إن لم يكن مسجلاً)، يتخطى healthz/readyz/الويبهوكين. |
-| 10 | `/api/ai/content` | 8/دقيقة. |
+| 8 | حد المعدل لويبهوك Evolution | 1200/دقيقة لكل IP (مخزن `MENA_RATE_LIMIT_STORE`: PostgreSQL في الإنتاج، ذاكرة محلياً؛ فشل الاتصال يرجع `503 SERVICE_UNAVAILABLE` المغلق). |
+| 9 | حد المعدل العام `/api` | 300/دقيقة لكل **مستخدم** (أو IP إن لم يكن مسجلاً)، يتخطى healthz/readyz والويبهوكين و`/owner`. |
+| 10 | `/api/ai/content` | 8/دقيقة مع ترويسات `RateLimit` القياسية ورمز `429 AI_RATE_LIMITED`. |
 | 11 | محللات الجسم | Meta webhook كـraw (لتوقيع `X-Hub-Signature-256`)، WhatsApp webhook كـJSON ≤1MB، ثم `express.json` عام. |
 | 12 | لوحة المالك `/owner` | ملفات ثابتة من `owner-console/dist` (أو `MENA_OWNER_CONSOLE_DIST`) مع `X-Robots-Tag: noindex`؛ إن لم تُبنَ ترجع 503 برسالة تشرح الأمر. |
-| 13 | حد المعدل `/api/owner` | 120/دقيقة. |
+| 13 | حد المعدل `/api/owner` | 120/دقيقة (`ownerConsoleRateLimit` المشترك عبر PostgreSQL في الإنتاج). |
 | 14 | `app.use("/api", router)` | كل مسارات الميزات (§4). |
 | 15 | `apiNotFoundHandler` | 404 بصيغة JSON `{error, code}` بدل HTML Express. |
 | 16 | معالج الأخطاء | 500 JSON بالعربية + `requestId`؛ حالة خاصة 413 لويبهوك واتساب. |
@@ -144,7 +144,7 @@ PostgreSQL على Supabase فقط (`lib/db` يرفض أي مضيف غير `*.sup
 | **المحتوى** | `posts` (العنوان، النص، القنوات، الحالة، المصدر، الوسائط، autoPublish، **publishResults لكل قناة**، scheduledAt، الخطأ) · `mena_content_settings` · `mena_content_jobs` (تحليل الرسائل القديمة) · `mena_post_activity_events` · `mena_product_posts` (ربط منتج↔منشور) | المنشورات |
 | **المنتجات** | `mena_products` (sku، الاسم، الاسم المطبع، السعر، العملة، priceStatus، المواصفات، المخزون، status، verifiedAt، الوسائط) · `mena_inventory_movements` · `mena_product_extraction_suggestions` (البيانات المستخرجة، الدليل، الثقة، الحالة، productId المطابق) · `mena_product_extraction_sources` · `mena_whatsapp_product_extraction_jobs` (الحالة، المرحلة، المحاولات، الجيل، claimToken، nextRunAt) · `mena_product_publication_jobs` · `mena_product_changes` · `mena_product_change_proposals` · `mena_product_match_candidates` · `mena_product_extraction_events` | الكتالوج والاستخراج |
 | **الطلبات** | `mena_orders` (الزبون، العنوان، المصدر، حقول تأكيد Meta وواتساب، الحالة، حالة التوصيل، حجز المخزون) · `mena_order_items` · `mena_order_events` · `mena_order_delivery_events` | الطلبات |
-| **الإشعارات** | `mena_push_notification_tokens` · `mena_push_notification_outbox` (dedupeKey، المحاولات، lease) | الإشعارات |
+| **الإشعارات وحد المعدل** | `mena_push_notification_tokens` · `mena_push_notification_outbox` (dedupeKey، المحاولات، lease) · `mena_push_receipts` (تذاكر وإيصالات Expo) · `mena_rate_limit_counters` (مفاتيح SHA-256 لنوافذ حد المعدل) | الإشعارات وحد المعدل |
 
 **قاعدة ذهبية:** `supabase/migrations/*.sql` هي ما يُطبَّق فعلاً. Drizzle هو «عرض» TypeScript لنفس المخطط؛ `lib/db/schema-snapshot/` مولَّغ ولا يُطبَّق على أي قاعدة، ووظيفته أن تفشل CI إذا تغيّر Drizzle دون ترحيل مطابق. **لا `drizzle-kit push` على قاعدة مشتركة.**
 
@@ -299,37 +299,48 @@ PostgreSQL على Supabase فقط (`lib/db` يرفض أي مضيف غير `*.sup
    → mena_push_notification_outbox (dedupeKey = workspace+eventType+نوع الموضوع+معرّف+الساعة)
    → عامل push-notifications (3 ثوانٍ) → Expo Push API (expo-push-client.ts)
    → إلى كل mena_push_notification_tokens لأعضاء المساحة (لا يوجد recipientUserId في أي مرسل)
-   → التطبيق يستقبل الإشعار ويفتح المسار إن كان في ALLOWED_ALERT_ROUTES (lib/alert-routes.ts)
+   → تسجيل التذاكر في mena_push_receipts ثم عامل push-receipts (دقيقة) يفحص الإيصالات ويعطّل الأجهزة غير المسجّلة (`DeviceNotRegistered`) مع احترام `429 Retry-After`
+   → التطبيق يقبل إذن `PROVISIONAL` على iOS ويعيد تسجيل التوكن عند كل إطلاق (لتحديث `last_seen_at` وإعادة تفعيل الرموز المعطّلة) ويفتح المسار إن كان في ALLOWED_ALERT_ROUTES (lib/alert-routes.ts)
 ```
-بدون `EXPO_PUSH_ACCESS_TOKEN`: `isPushDeliveryConfigured()` = false → العامل لا يعمل **ولا تُدرَج إشعارات أصلاً** (لا تراكم صامت). الاحتفاظ 14 يوماً، 5 محاولات، و90 يوماً لتنبيهات الحصة لأن مفتاحها يدلّ على فترة الفوترة لا على وقت محدّد.
+بدون `EXPO_PUSH_ACCESS_TOKEN`: `isPushDeliveryConfigured()` = false → لا يعمل عاملا الإشعارات والإيصالات **ولا تُدرَج إشعارات أصلاً** (لا تراكم صامت). الاحتفاظ 14 يوماً، 5 محاولات، و90 يوماً لتنبيهات الحصة لأن مفتاحها يدلّ على فترة الفوترة لا على وقت محدّد.
 
 ---
 
-## 13. العمال الخلفية: التسعة عشر
+## 13. العمال الخلفية: التسعة والعشرون
 
 كلها تعمل داخل عملية الـAPI افتراضياً (`app-workers.ts`)، بنمط موحّد: حلقة `setInterval` → `runWorkerPass` → قفل/حجز → معالجة → تسجيل (لقطات تُقرأ في `/readyz`). `backgroundWorkerSnapshots()` يعرض `lastRunFinishedAt` و`consecutiveErrors` و`stale`.
 
 | العامل | كل | يعمل عندما | الوظيفة |
 |---|---|---|---|
+| `whatsapp-webhook-inbox` | 2 ث | دائماً | تصريف ويبهوك واتساب المستلم بمتانة من `mena_whatsapp_webhook_inbox` |
+| `whatsapp-webhook-inbox-retention` | 15 د | دائماً | تنظيف صفوف صندوق ويبهوك واتساب المنتهية |
 | `scheduled-posts` | 15 ث | `SCHEDULED_POSTS_WORKER_ENABLED≠false` | نشر المنشورات المستحقة |
-| `workspace-deletion` | ساعة | ≠false | مسح المساحات التي انقضت مهلتها (30 يوماً) |
+| `post-metrics` | 5 د | `POST_METRICS_WORKER_ENABLED≠false` | تحديث مقاييس تفاعل المنشورات من Meta |
+| `approved-posts` | 5 ث | `APPROVED_POSTS_WORKER_ENABLED≠false` | النشر التلقائي للمنشورات المعتمدة |
+| `post-publish-recovery` | دقيقة | `POST_PUBLISH_RECOVERY_WORKER_ENABLED≠false` | استعادة المنشورات العالقة في `publishing` |
+| `product-publication` | 3 ث | `PRODUCT_PUBLICATION_WORKER_ENABLED≠false` | نشر المنتجات |
+| `workspace-deletion` | ساعة | `WORKSPACE_DELETION_WORKER_ENABLED≠false` | مسح المساحات التي انقضت مهلتها (30 يوماً) وإلغاء اشتراكات Meta عبر `Authorization: Bearer` |
 | `auto-reply-recovery` | دقيقة | دائماً | تعليم الردود المعلّقة «غير معروفة» بعد انتهاء العقد |
 | `whatsapp-direct-message-retention` | دقيقة | دائماً | حذف رسائل DM المنتهية |
 | `inbound-webhook-retention` | ساعة | دائماً | حذف سجل التسليم الأقدم من 7 أيام |
 | `meta-auto-replies` | 3 ث | `META_AUTO_REPLY_WORKER_ENABLED≠false` | توليد وإرسال ردود Meta |
 | `meta-order-confirmations` | 3 ث | دائماً | رسائل تأكيد الطلبات على Meta |
-| `whatsapp-auto-replies` | ثانية | ≠false | ردود واتساب الآلية |
-| `whatsapp-webhook-self-heal` | 5 دقائق | ≠false | إعادة تسجيل ويبهوك Evolution |
+| `whatsapp-auto-replies` | ثانية | `WHATSAPP_AUTO_REPLY_WORKER_ENABLED≠false` | ردود واتساب الآلية |
+| `whatsapp-webhook-self-heal` | 5 دقائق | `WHATSAPP_WEBHOOK_SELF_HEAL_ENABLED≠false` | إعادة تسجيل ويبهوك Evolution |
 | `whatsapp-order-confirmations` | ثانية | دائماً | تأكيدات الطلبات على واتساب |
 | `meta-webhook-subscriptions` | دقيقة | يوجد verify token | اشتراكات ويبهوك Meta |
-| `product-extraction` | 3 ث | ≠false | معالجة وظائف الاستخراج |
-| `product-extraction-media-relink` | دقيقة | ≠false | إعادة ربط وسائط الوظائف المكتملة |
+| `product-extraction` | 3 ث | `WHATSAPP_PRODUCT_EXTRACTION_WORKER_ENABLED≠false` | معالجة وظائف الاستخراج |
+| `product-extraction-media-relink` | دقيقة | `WHATSAPP_PRODUCT_EXTRACTION_WORKER_ENABLED≠false` | إعادة ربط وسائط الوظائف المكتملة |
 | `product-extraction-queue` | دقيقة | `WHATSAPP_PRODUCT_AUTOQUEUE_WORKER_ENABLED≠false` | الإنشاء التلقائي لوظائف الاستخراج للمجموعات المفعّلة |
-| `product-publication` | 3 ث | ≠false | نشر المنتجات |
-| `media-download` | 3 ث | ≠false | تنزيل وسائط واتساب |
-| `media-thumbnails` | 5 ث | ≠false | المصغّرات |
+| `media-download` | 3 ث | `WHATSAPP_MEDIA_DOWNLOAD_WORKER_ENABLED≠false` | تنزيل وسائط واتساب |
+| `media-thumbnails` | 5 ث | `WHATSAPP_MEDIA_THUMBNAIL_WORKER_ENABLED≠false` | المصغّرات |
+| `order-buyer-notifications` | 10 ث | `ORDER_BUYER_NOTIFICATIONS_WORKER_ENABLED≠false` | إشعارات المشتري بالطلبات |
+| `whatsapp-media-retention` | 6 س | `WHATSAPP_MEDIA_RETENTION_WORKER_ENABLED≠false` | تنظيف وسائط واتساب المنتهية |
 | `push-notifications` | 3 ث | مفعّل **و** يوجد توكن Expo | تسليم الإشعارات |
-| `push-notification-retention` | ساعة | مثل أعلاه | تنظيف الصادر |
+| `push-receipts` | دقيقة | مفعّل **و** يوجد توكن Expo | فحص إيصالات Expo Push دفعة واحدة وتعطيل الأجهزة غير الصالحة |
+| `push-token-retention` | 6 س | `PUSH_NOTIFICATION_WORKER_ENABLED≠false` | تنظيف رموز الأجهزة غير النشطة (`pruneStalePushTokens`) |
+| `push-notification-retention` | ساعة | مفعّل **و** يوجد توكن Expo | تنظيف الصادر (14 يوماً / 90 يوماً للحصة) وإيصالات Expo المستقرة/المنتهية |
+| `rate-limit-retention` | ساعة | `MENA_RATE_LIMIT_STORE=postgres` | حذف عدادات `mena_rate_limit_counters` المنتهية |
 
 **`/api/readyz`** يعيد حالة كل عامل + `staleWorkers`. **`POST /api/internal/worker-tick`** يمرّ مرة واحدة على نفس القائمة بميزانية `MENA_WORKER_TICK_BUDGET_MS` — الحل لبيئات serverless التي تتجمد بين الطلبات (حادثة 27 نوفمبر: 4 صفوف وسائط و13 وظيفة استخراج كانت تنتظر «دقّة» لم تأتِ).
 
@@ -362,7 +373,7 @@ Expo Router (`app/`)، React Native، React Query، خط Cairo، `expo-image`، 
 ---
 
 ## 16. لوحة المالك (`/owner`)
-Vite SPA من أربع صفحات: **Overview** (توزيع الخطط، حالة الاشتراكات، القنوات المتصلة، الوارد 24 ساعة، الطلبات، الردود الآلية 24 ساعة) · **Workers** (صحة العمال من اللقطات) · **AutoReplies** · **Workspaces** (قائمة + تفاصيل: الاشتراك، الاستخدام، الأعضاء، واتساب، Meta). الصفحة HTML عامة بلا فهرسة، وكل رقم خلفها يتطلب إما `MENA_OWNER_CONSOLE_TOKEN` (مفتاح ثابت ≥24 حرفاً، مع مهرّب `LIKE` في البحث ومتعقّب محاولات دخول محدود السعة TTL/LRU في `owner-console.ts`) أو جلسة Clerk لمستخدم في `MENA_OWNER_USER_IDS`. لافتة التنبيهات (`AlertBanner`) تُمرَّر لها توكن الجلسة نفسه. **للقراءة فقط** — لا تفعيل اشتراكات ولا إجراءات.
+Vite SPA من أربع صفحات: **Overview** (توزيع الخطط، حالة الاشتراكات، القنوات المتصلة، الوارد 24 ساعة، الطلبات، الردود الآلية 24 ساعة، وصحة الإشعارات/إيصالات Expo Push) · **Workers** (صحة العمال من اللقطات) · **AutoReplies** · **Workspaces** (قائمة + تفاصيل: الاشتراك، الاستخدام، الأعضاء، واتساب، Meta). الصفحة HTML عامة بلا فهرسة، وكل رقم خلفها يتطلب إما `MENA_OWNER_CONSOLE_TOKEN` (مفتاح ثابت ≥24 حرفاً، مع مهرّب `LIKE` في البحث ومتعقّب محاولات دخول محدود السعة TTL/LRU في `owner-console.ts`) أو جلسة Clerk لمستخدم في `MENA_OWNER_USER_IDS`. لافتة التنبيهات (`AlertBanner`) تُمرَّر لها توكن الجلسة نفسه. **للقراءة فقط** — لا تفعيل اشتراكات ولا إجراءات.
 
 ---
 
@@ -375,15 +386,15 @@ Vite SPA من أربع صفحات: **Overview** (توزيع الخطط، حال�
 
 **سكربتات جذرية:** `migrate-whatsapp-albums.js` · `migrate-workspaces.mjs` · `whatsapp-group-identity-migration.mjs` · `report-whatsapp-album-post-candidates.js` · `preview-whatsapp-media-recovery.js` · `export-product-review-fixtures.mjs` · `dev-instagram-tunnel.mjs` — **ترحيلات بيانات** لا مخطط. وفي `api-server/scripts/`: نقل الوسائط إلى Supabase.
 
-**CI (`.github/workflows/ci.yml`):** خدمة `postgres:16-alpine` → تثبيت مقفل → `lint` (يشمل الخادم والسكربتات والجوال ولوحة المالك مع `react-hooks`) → **بوابة انحراف المخطط** (إعادة توليد لقطة Drizzle وأي فرق = فشل) → **بوابة انحراف العقد** (إعادة توليد Orval وأي فرق = فشل) → تطبيق كل الترحيلات على قاعدة صفرية (`scripts/verify-migrations.mjs`) → `pnpm test` مع `MENAFLOW_REQUIRE_PG=true` وبوابة `verify-pg-tap.mjs` تمنع تخطّي اختبارات PostgreSQL وتثبت تشغيل ملفاتها الـ11 → `typecheck` → بناء الخادم → `expo export` للويب. إضافة إلى CodeQL وDependabot.
+**CI (`.github/workflows/ci.yml`):** خدمة `postgres:16-alpine` → تثبيت مقفل → `lint` (يشمل الخادم والسكربتات والجوال ولوحة المالك مع `react-hooks`) → **بوابة انحراف المخطط** (إعادة توليد لقطة Drizzle وأي فرق = فشل) → **بوابة انحراف العقد** (إعادة توليد Orval وأي فرق = فشل) → تطبيق كل الترحيلات على قاعدة صفرية (`scripts/verify-migrations.mjs`) → `pnpm test` مع `MENAFLOW_REQUIRE_PG=true` وبوابة `verify-pg-tap.mjs` تمنع تخطّي اختبارات PostgreSQL وتثبت تشغيل ملفاتها الـ18 → `typecheck` → بناء الخادم → `expo export` للويب. إضافة إلى CodeQL وDependabot.
 
 **أهم متغيرات `.env`** (القالب `.env.example`):
 - قاعدة: `DATABASE_URL` (Supabase فقط)، `SUPABASE_URL/SERVICE_ROLE_KEY/STORAGE_BUCKET`.
-- خادم: `PORT`, `NODE_ENV`, `MENA_TRUST_PROXY`, `MENA_CORS_ORIGINS`, `MENA_CLERK_PROXY_HOSTS` (نطاقات إضافية مسموحة لوكيل Clerk، مغلق افتراضياً 503/403)، `MENA_WORKER_TICK_SECRET` / `CRON_SECRET` (مسار `GET`/`POST /api/internal/worker-tick`).
+- خادم: `PORT`, `NODE_ENV`, `MENA_TRUST_PROXY`, `MENA_CORS_ORIGINS`, `MENA_CLERK_PROXY_HOSTS` (نطاقات إضافية مسموحة لوكيل Clerk، مغلق افتراضياً 503/403)، `MENA_RATE_LIMIT_STORE` (`postgres` افتراضياً في الإنتاج، `memory` محلياً)، `MENA_WORKER_TICK_SECRET` / `CRON_SECRET` (مسار `GET`/`POST /api/internal/worker-tick`).
 - مصادقة: `MENA_AUTH_DISABLED` (تطوير فقط)، `MENA_OWNER_EMAIL`، `CLERK_*`.
 - تشفير: `ENCRYPTION_KEY` (≥32)، `ENCRYPTION_KEY_PREVIOUS` (دوران).
 - Meta: `FACEBOOK_APP_ID/SECRET`, `META_GRAPH_VERSION=v26.0`, `MENA_FACEBOOK_REDIRECT_URI`, `MENA_FACEBOOK_WEB_ORIGINS`, `MENA_META_WEBHOOK_VERIFY_TOKEN`.
-- Evolution: `WHATSAPP_EVOLUTION_BASE_URL/API_KEY`, `WHATSAPP_EVOLUTION_WEBHOOK_SECRET` (مختلف عن مفتاح الإدارة)، `WHATSAPP_EVOLUTION_WEBHOOK_URL`، إعدادات الشفاء الذاتي، مهل الألبوم.
+- Evolution: `WHATSAPP_EVOLUTION_BASE_URL/API_KEY` (يشترط `https:` خارجياً في الإنتاج ويسمح بـ`http:` محلياً أو لمضيف Compose الداخلي `evolution`)، `WHATSAPP_EVOLUTION_WEBHOOK_SECRET` (مختلف عن مفتاح الإدارة)، `WHATSAPP_EVOLUTION_WEBHOOK_URL`، إعدادات الشفاء الذاتي، مهل الألبوم.
 - الوسائط العلنية: `MENA_PUBLIC_MEDIA_BASE_URL`.
 - AI: `GEMINI_API_KEY/GEMINI_MODEL`, `OPENAI_API_KEY/OPENAI_MODEL`, `PRODUCT_VISION_EXTRACTION_ENABLED`, نماذج الاستخراج.
 - الإشعارات: `EXPO_PUSH_ACCESS_TOKEN`.
@@ -406,7 +417,7 @@ Vite SPA من أربع صفحات: **Overview** (توزيع الخطط، حال�
 | الصفحات القانونية | قوالب (`LegalDocumentScreen.tsx`). |
 | تحليلات المنصات (insights) | لا يوجد endpoint؛ لا أرقام أداء تُعرض. |
 | النشر إلى TikTok/Snapchat | غير موجود. |
-| بيئة الإنتاج | لا Dockerfile/IaC؛ `eas.json` فيه بناء `preview` (APK) فقط. |
+| بيئة الإنتاج | توجد `Dockerfile` و`compose.yml` للتشغيل الذاتي؛ لا IaC سحابي مُدار داخل المستودع، و`eas.json` فيه بناء `preview` (APK) فقط. |
 | مراقبة الأخطاء | لا Sentry؛ `/readyz` فقط. |
 | تخزين الوسائط | Supabase Storage في الإنتاج (الإقلاع يرفض التشغيل بدونه)، وقرص محلي في التطوير فقط (BUG-009 مغلقة). |
 |بوابة انحراف المخطط | باتجاه واحد (Drizzle→ترحيل)؛ لا تقارن بقاعدة حيّة. |

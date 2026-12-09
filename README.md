@@ -16,7 +16,7 @@ MenaFlow هو مساحة عمل عربية للتجّار تجمع **كتالو�
 | `lib/api-client-react` | `@workspace/api-client-react` | عميل HTTP مولّد + React Query + تقييد إرسال التوكن حسب الأصل (`custom-fetch.ts`) |
 | `lib/db` | `@workspace/db` | مخطط Drizzle (ESM أصيل) + اتصال `pg` + حارس مضيف قاعدة البيانات |
 | `lib/legal` | `@workspace/legal` | نصوص الخصوصية والشروط وحذف البيانات لصفحات `/legal*` |
-| `supabase/migrations/` | — | **59 ترحيل SQL** — المصدر الوحيد لتعريف قاعدة البيانات |
+| `supabase/migrations/` | — | **73 ترحيل SQL** — المصدر الوحيد لتعريف قاعدة البيانات |
 | `scripts/` | — | تشغيل محلي (`dev.mjs`)، نسخ احتياطي واستعادة، ترحيلات بيانات، وحراسات النشر والحصص والعقود |
 
 اتجاه التبعيات: `mobile → api-client-react → api-zod`، و`api-server → api-zod + db + legal`. التطبيق لا يستورد `lib/db` إطلاقاً.
@@ -39,6 +39,7 @@ pnpm install --frozen-lockfile
 
 cp .env.example .env
 # املأ على الأقل: DATABASE_URL, PORT=5000, ENCRYPTION_KEY (≥32 حرفاً)،
+# وإذا كانت DATABASE_URL تشير إلى PostgreSQL محلي غير *.supabase.co فأضف MENA_ALLOW_LOCAL_DB=true محلياً فقط،
 # ومفاتيح Clerk أو فعّل MENA_AUTH_DISABLED=true و EXPO_PUBLIC_AUTH_DISABLED=true محلياً فقط.
 
 pnpm dev            # خادم API + خادم Expo معاً (إيقاف واحد بـCtrl+C يوقف الاثنين)
@@ -69,7 +70,7 @@ pnpm test:pg   # الاختبارات مع MENAFLOW_REQUIRE_PG=true (تتطلب 
   ```sh
   MENAFLOW_TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/menaflow_test node scripts/verify-migrations.mjs
   ```
-- في CI (`postgres:16-alpine`) يُفرض `MENAFLOW_REQUIRE_PG=true`، ويفحص `scripts/verify-pg-tap.mjs` مخرجات TAP وسجل الملفات المنفّذة: يفشل الـworkflow إن فشل أي اختبار، أو تُخطّي أي اختبار PG، أو لم يعمل أيٌّ من ملفات PG الـ11 (مع السماح بتخطّي تثبيتات المراجعة غير المرتبطة بـPG).
+- في CI (`postgres:16-alpine`) يُفرض `MENAFLOW_REQUIRE_PG=true`، ويفحص `scripts/verify-pg-tap.mjs` مخرجات TAP وسجل الملفات المنفّذة: يفشل الـworkflow إن فشل أي اختبار، أو تُخطّي أي اختبار PG، أو لم يعمل أيٌّ من ملفات PG الـ18 (مع السماح بتخطّي تثبيتات المراجعة غير المرتبطة بـPG).
 
 ### توليد العقود والمخططات (لا تُعدَّل المخرجات يدوياً)
 
@@ -103,5 +104,5 @@ pnpm --filter @workspace/db run generate         # فحص انحراف لقطة 
 ## ملاحظات صريحة
 
 - **الدفع غير موصول بعد:** خطط Starter/Growth معروضة بلا مزوّد دفع أو تفعيل يدوي من لوحة المالك؛ لا تُقدَّم كخطط قابلة للشراء قبل ربط الدفع وwebhooks التجديد والإلغاء.
-- **حذف مساحة العمل:** المسار الحالي يسجّل طلب حذف قابل للتدقيق فقط؛ التنفيذ اليدوي يتطلب تصديراً كاملاً وخطة تحقق.
+- **حذف مساحة العمل:** يسجّل `POST /api/workspaces/current/deletion-request` طلب حذف قابل للتدقيق، وبعد انقضاء مهلة السماح (30 يوماً) ينفّذ العامل `workspace-deletion` التدمير تلقائياً (فك ويبهوك Meta، حذف مثيلات Evolution، مسح وسائط التخزين، وحذف صفوف المساحة وحسابات Clerk غير المنتمية لمساحة أخرى)؛ يُوصى بالتصدير المسبق قبل انقضاء المهلة.
 - `.agents/` تعليمات عمل لوكلاء التطوير وليست كود تشغيل.

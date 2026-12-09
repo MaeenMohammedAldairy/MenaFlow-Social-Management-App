@@ -26,6 +26,7 @@ import {
   STUDIO_STORAGE_KEY as STORAGE_KEY,
   legacyStudioStorageKey,
 } from '@/lib/studio-storage-key';
+import { parseStoredStudioState } from '@/lib/studio-storage-state';
 
 export type Channel = 'instagram' | 'facebook' | 'whatsapp';
 export type PostStatus = 'draft' | 'review' | 'approved' | 'scheduled' | 'publishing' | 'published' | 'failed';
@@ -345,12 +346,28 @@ export function StudioProvider({
     AsyncStorage.getItem(storageKey)
       .then(async (stored) => {
         if (!active) return;
-        const parsed: StudioState = stored
-          ? JSON.parse(stored)
-          : await carryOverPreferences(storageNamespace);
+        let parsed: StudioState;
+        let shouldPersist = false;
+        if (stored) {
+          const parsedResult = parseStoredStudioState(stored, defaults);
+          if (parsedResult.recovered) {
+            console.warn(
+              'Corrupt workspace cache detected; recovering defaults before server sync.',
+            );
+            parsed = await carryOverPreferences(storageNamespace);
+            shouldPersist = true;
+          } else {
+            parsed = parsedResult.state;
+          }
+        } else {
+          parsed = await carryOverPreferences(storageNamespace);
+          shouldPersist = true;
+        }
+        if (!active) return;
         stateRef.current = parsed;
         setState(parsed);
-        if (!stored) {
+        setStorageError(null);
+        if (shouldPersist) {
           AsyncStorage.setItem(storageKey, JSON.stringify(parsed)).catch(() => {
             setStorageError('تعذر حفظ البيانات على هذا الجهاز.');
           });

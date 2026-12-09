@@ -1,5 +1,9 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import { calendarPeriodKey } from "./entitlements.ts";
+import {
+  calendarPeriodKey,
+  entitlementsForRow,
+  type SubscriptionRow,
+} from "./entitlements.ts";
 
 /**
  * Access rules for the owner console.
@@ -146,6 +150,19 @@ export function clampOwnerLimit(
 /** Current billing period key, matching `mena_workspace_subscription_usage`. */
 export function ownerUsagePeriodKey(now: Date = new Date()): string {
   return calendarPeriodKey(now);
+}
+
+/**
+ * Period key for a single workspace's active usage bucket — `billing:YYYY-MM-DD`
+ * during an open paid billing period, UTC `YYYY-MM` otherwise — matching
+ * `/owner/overview`, `consumeSubscriptionUsage`, and database quota enforcement.
+ */
+export function workspaceUsagePeriodKeyForSubscription(
+  subscription: SubscriptionRow | null | undefined,
+  now: Date = new Date(),
+): string {
+  if (!subscription) return ownerUsagePeriodKey(now);
+  return entitlementsForRow(subscription, now).periodKey;
 }
 
 /**

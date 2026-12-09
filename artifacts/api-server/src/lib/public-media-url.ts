@@ -19,7 +19,10 @@
  */
 
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { metaTokenEncryptionKey } from "./meta-token-crypto.ts";
+import {
+  metaTokenEncryptionKey,
+  metaTokenVerificationKeys,
+} from "./meta-token-crypto.ts";
 
 export type PublicMediaUrlReason =
   | "PUBLIC_MEDIA_BASE_URL_REQUIRED"
@@ -203,10 +206,14 @@ export function verifySignedMediaRequest(
   const signedPayloads = variant === "original"
     ? [`${mediaId}:${expires}:original`, `${mediaId}:${expires}`]
     : [`${mediaId}:${expires}:${variant}`];
-  return signedPayloads.some((payload) => {
-    const expected = createHmac("sha256", metaTokenEncryptionKey())
-      .update(payload)
-      .digest();
-    return supplied.length === expected.length && timingSafeEqual(expected, supplied);
-  });
+  const verificationKeys = metaTokenVerificationKeys();
+  return verificationKeys.some((key) =>
+    signedPayloads.some((payload) => {
+      const expected = createHmac("sha256", key).update(payload).digest();
+      return (
+        supplied.length === expected.length &&
+        timingSafeEqual(expected, supplied)
+      );
+    }),
+  );
 }
