@@ -1,13 +1,18 @@
-import { check, index, integer, pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
+import {
+  check,
+  index,
+  integer,
+  pgTable,
+  text,
+  timestamp,
+  uniqueIndex,
+} from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import { workspaces } from "./workspaces.ts";
 
 export type SubscriptionPlanId = "free" | "starter" | "growth";
 export type WorkspaceSubscriptionStatus =
-  | "trialing"
-  | "active"
-  | "canceled"
-  | "past_due";
+  "trialing" | "active" | "canceled" | "past_due";
 
 export const workspaceSubscriptions = pgTable(
   "mena_workspace_subscriptions",
@@ -81,7 +86,6 @@ export const workspaceSubscriptionUsage = pgTable(
   ],
 );
 
-export type WorkspaceSubscription =
-  typeof workspaceSubscriptions.$inferSelect;
+export type WorkspaceSubscription = typeof workspaceSubscriptions.$inferSelect;
 export type WorkspaceSubscriptionUsage =
   typeof workspaceSubscriptionUsage.$inferSelect;

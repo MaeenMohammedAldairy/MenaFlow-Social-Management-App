@@ -114,7 +114,9 @@ export function backgroundWorkerSnapshots(
 export function staleBackgroundWorkers(
   snapshots: readonly BackgroundWorkerSnapshot[] = backgroundWorkerSnapshots(),
 ): string[] {
-  return snapshots.filter((snapshot) => snapshot.stale).map((snapshot) => snapshot.name);
+  return snapshots
+    .filter((snapshot) => snapshot.stale)
+    .map((snapshot) => snapshot.name);
 }
 
 export function startBackgroundWorkerLoop(
@@ -168,7 +170,10 @@ export function startBackgroundWorkerLoop(
     activeRun = Promise.resolve()
       .then(async () => {
         if (options.beforeRun && !(await options.beforeRun())) {
-          schedule(options.holdRetryMs ?? Math.min(Math.max(idleIntervalMs, 1_000), 5_000));
+          schedule(
+            options.holdRetryMs ??
+              Math.min(Math.max(idleIntervalMs, 1_000), 5_000),
+          );
           return;
         }
         if (stopping) return;

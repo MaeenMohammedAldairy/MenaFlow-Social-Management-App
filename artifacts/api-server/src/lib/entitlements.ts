@@ -5,7 +5,8 @@ import {
   type SubscriptionPlan,
 } from "./plan-catalog.ts";
 
-export type SubscriptionStatus = "trialing" | "active" | "canceled" | "past_due";
+export type SubscriptionStatus =
+  "trialing" | "active" | "canceled" | "past_due";
 
 /** Only the fields the rules need, so this module stays free of database imports. */
 export type SubscriptionRow = {
@@ -104,8 +105,7 @@ export function resolveEntitlements(
   }
 
   if (state.status === "active") {
-    const periodOpen =
-      !state.currentPeriodEnd || state.currentPeriodEnd > now;
+    const periodOpen = !state.currentPeriodEnd || state.currentPeriodEnd > now;
     // A billing-period bucket exists only when both bounds are set and the
     // period has not ended. Without the end-date check, an `active` row whose
     // renewal never arrived kept paid limits forever against a frozen
