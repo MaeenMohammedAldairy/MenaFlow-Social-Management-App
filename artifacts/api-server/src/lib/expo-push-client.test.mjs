@@ -218,17 +218,60 @@ test("accepted tickets retain their IDs and associated tokens for receipt tracki
   assert.deepEqual(result.acceptedTickets, [{ id: "ticket-a", token: "a" }, { id: "ticket-b", token: "b" }]);
 });
 
-test("receipt fetch sends the IDs and rejects invalid responses", async () => {
-  const { fetchPushReceipts, EXPO_RECEIPTS_URL } = await import("./expo-push-client.ts");
+test("receipt fetch sends the IDs, honours 429 Retry-After, and rejects invalid responses", async () => {
+  const {
+    fetchPushReceipts,
+    ExpoReceiptLookupError,
+    EXPO_RECEIPTS_URL,
+    MAX_RECEIPTS_PER_REQUEST,
+  } = await import("./expo-push-client.ts");
+  assert.equal(MAX_RECEIPTS_PER_REQUEST, 1000);
   let request;
-  const data = await fetchPushReceipts(["ticket-a"], { accessToken: "access", fetchImpl: async (url, init) => {
-    request = { url, init };
-    return fakeResponse({ body: { data: { "ticket-a": { status: "ok" } } } });
-  } });
+  const data = await fetchPushReceipts(["ticket-a"], {
+    accessToken: "access",
+    fetchImpl: async (url, init) => {
+      request = { url, init };
+      return fakeResponse({ body: { data: { "ticket-a": { status: "ok" } } } });
+    },
+  });
   assert.equal(request.url, EXPO_RECEIPTS_URL);
   assert.deepEqual(JSON.parse(request.init.body), { ids: ["ticket-a"] });
   assert.equal(request.init.headers.authorization, "Bearer access");
   assert.equal(data["ticket-a"].status, "ok");
-  await assert.rejects(fetchPushReceipts(["a"], { fetchImpl: async () => fakeResponse({ body: { data: [] } }) }), /INVALID_RESPONSE/);
-  await assert.rejects(fetchPushReceipts(["a"], { fetchImpl: async () => fakeResponse({ status: 503 }) }), /HTTP_503/);
+
+  assert.deepEqual(await fetchPushReceipts([]), {});
+  await assert.rejects(
+    fetchPushReceipts(Array.from({ length: 1001 }, (_, i) => `t-${i}`)),
+    /at most 1000/,
+  );
+
+  await assert.rejects(
+    fetchPushReceipts(["a"], {
+      fetchImpl: async () =>
+        fakeResponse({ status: 429, headers: { "retry-after": "90" } }),
+    }),
+    (error) =>
+      error instanceof ExpoReceiptLookupError &&
+      error.code === "EXPO_RECEIPTS_RATE_LIMITED" &&
+      error.statusCode === 429 &&
+      error.retryAfterSeconds === 90,
+  );
+  await assert.rejects(
+    fetchPushReceipts(["a"], { fetchImpl: async () => fakeResponse({ body: { data: [] } }) }),
+    (error) => error instanceof ExpoReceiptLookupError && error.code === "EXPO_RECEIPTS_INVALID_RESPONSE",
+  );
+  await assert.rejects(
+    fetchPushReceipts(["a"], { fetchImpl: async () => fakeResponse({ status: 503 }) }),
+    (error) => error instanceof ExpoReceiptLookupError && error.code === "EXPO_RECEIPTS_HTTP_503",
+  );
+  await assert.rejects(
+    fetchPushReceipts(["a"], {
+      fetchImpl: async () => {
+        throw new TypeError("socket closed");
+      },
+    }),
+    (error) =>
+      error instanceof ExpoReceiptLookupError &&
+      error.code === "EXPO_RECEIPTS_REQUEST_FAILED:TypeError",
+  );
 });

@@ -117,9 +117,9 @@ async function unsubscribeMetaWebhooks(workspaceId: string): Promise<void> {
       const url = new URL(
         `https://graph.facebook.com/${getMetaGraphVersion()}/${encodeURIComponent(connection.pageId)}/subscribed_apps`,
       );
-      url.searchParams.set("access_token", accessToken);
       const response = await fetch(url, {
         method: "DELETE",
+        headers: { Authorization: `Bearer ${accessToken}` },
         signal: AbortSignal.timeout(15_000),
       });
       if (!response.ok) {
@@ -257,8 +257,6 @@ async function deleteWorkspaceRows(
       menaWhatsAppBundleMemberOverrides,
       menaWhatsAppOptOuts,
       menaWhatsAppSyncStates,
-      menaWhatsAppLinkCandidates,
-      menaWhatsAppBundleMemberOverrides,
       menaWhatsAppSenders,
       menaWhatsAppGroupSelections,
       menaWhatsAppGroupJids,

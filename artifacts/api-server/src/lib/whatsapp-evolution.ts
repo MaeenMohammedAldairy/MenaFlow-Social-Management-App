@@ -73,9 +73,18 @@ function evolutionApiConfig(): { baseUrl: URL; apiKey: string } {
   if (baseUrl.protocol !== "http:" && baseUrl.protocol !== "https:") {
     throw new EvolutionApiError(503, "EVOLUTION_API_URL_INVALID");
   }
+  const internalHttpAllowed = new Set([
+    "localhost",
+    "127.0.0.1",
+    "::1",
+    "[::1]",
+    "host.docker.internal",
+    "evolution",
+  ]);
   if (
     process.env.NODE_ENV === "production" &&
-    baseUrl.protocol !== "https:"
+    baseUrl.protocol !== "https:" &&
+    !internalHttpAllowed.has(baseUrl.hostname.toLowerCase())
   ) {
     throw new EvolutionApiError(503, "EVOLUTION_API_URL_INVALID");
   }

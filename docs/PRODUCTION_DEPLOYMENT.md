@@ -24,14 +24,22 @@ queues on a frozen runtime* below. The standalone command `pnpm --filter @worksp
 remains available for isolated use; do not run it alongside the API process,
 because both processes would consume the same queues. `MENA_WORKER_NAME` only
 selects a worker when using that standalone command; the API starts all enabled
-workers. Its supported values are
-`auto-reply-recovery`, `whatsapp-auto-replies`,
-`whatsapp-order-confirmations`,
-`whatsapp-direct-message-retention`, `meta-webhook-subscriptions`,
-`product-extraction`, `product-publication`, `media-download`,
-or `media-thumbnails` to run a single worker family.
-Keep one replica for `meta-webhook-subscriptions` until its reconciliation
-work is protected by a cross-process claim.
+workers. Its supported values are `"all"` (default) or any of the 29 worker
+names registered in `artifacts/api-server/src/lib/app-workers.ts`:
+`whatsapp-webhook-inbox`, `whatsapp-webhook-inbox-retention`, `scheduled-posts`,
+`post-metrics`, `approved-posts`, `post-publish-recovery`, `product-publication`,
+`workspace-deletion`, `auto-reply-recovery`,
+`whatsapp-direct-message-retention`, `inbound-webhook-retention`,
+`meta-auto-replies`, `meta-order-confirmations`, `whatsapp-auto-replies`,
+`whatsapp-webhook-self-heal`, `whatsapp-order-confirmations`,
+`meta-webhook-subscriptions`, `product-extraction`,
+`product-extraction-media-relink`, `product-extraction-queue`, `media-download`,
+`media-thumbnails`, `order-buyer-notifications`, `whatsapp-media-retention`,
+`push-notifications`, `push-receipts`, `push-token-retention`,
+`push-notification-retention`, or `rate-limit-retention` to run a single worker
+loop. Keep `meta-webhook-subscriptions` on a single active driver
+via the shared PostgreSQL queue-driver advisory lock (one worker replica or
+API loops owning the lock) until its reconciliation work uses cross-process claims.
 `GET /api/readyz` returns a `workers` array describing every started loop
 (`lastRunFinishedAt`, `lastRunDurationMs`, `consecutiveErrors`, `lastError`,
 `stale`) plus `staleWorkers`, the names that have missed several cycles. A worker
@@ -89,13 +97,16 @@ the Meta worker applies the same ceiling per conversation through
 answered automatically, so a delayed queue cannot reply to yesterday's question.
 Turning auto replies off drops the replies already queued for that workspace
 instead of failing them one by one while the worker drains the queue.
-A Meta automatic reply that cannot be generated is now **paused**, not failed:
+A Meta automatic reply that cannot be generated because of a missing budget or
+provider configuration is **paused**, not failed:
 `SUBSCRIPTION_LIMIT_REACHED:aiGenerations` (the workspace used its monthly AI
 quota), `WORKSPACE_SUBSCRIPTION_MISSING`, `WORKSPACE_SUBSCRIPTION_PLAN_INVALID`,
 `MISSING_OPENAI_KEY`, `MISSING_GEMINI_KEY`, `MISSING_AI_PROVIDER_KEY` and
-`AI_MODEL_NAME_INVALID` are recorded as `skipped` with the code, so the mobile
-inbox can explain the cause and offer a retry instead of claiming the send
-failed. Nothing was sent to Meta in those cases, so `POST
+`AI_MODEL_NAME_INVALID` keep the job in `queued` with a delayed `nextRunAt`,
+record the `errorCode`, and return the unspent attempt (`status` only transitions
+to `skipped` if the 24-hour reply window expires before the limit lifts), so the
+mobile inbox can explain the cause and offer a retry instead of claiming the
+send failed. Nothing was sent to Meta in those cases, so `POST
 /api/social/meta-inbox/items/:id/auto-reply` may requeue the reply; entries whose
 outcome is `unknown` are deliberately refused to prevent a second delivery.
 Raise the plan (or wait for the monthly reset, UTC) to clear the quota pause;
@@ -158,7 +169,7 @@ Configure these API variables in the hosting provider's secret/configuration man
 - `WHATSAPP_MEDIA_DOWNLOAD_WORKER_ENABLED=false` only if deliberately disabling Evolution media-download processing (enabled by default)
 - `MENA_FACEBOOK_WEB_ORIGINS` for explicitly allowed browser return origins where applicable
 - `MENA_PUBLIC_MEDIA_BASE_URL` (public HTTPS API origin) when publishing media that Meta must fetch
-- `WHATSAPP_EVOLUTION_BASE_URL`, `WHATSAPP_EVOLUTION_API_KEY`, `WHATSAPP_EVOLUTION_WEBHOOK_SECRET`, and `WHATSAPP_EVOLUTION_WEBHOOK_URL` (public HTTPS callback) when enabling Evolution. The webhook secret is **required** in production and must be a dedicated random value **different from** `WHATSAPP_EVOLUTION_API_KEY`: this API stores it in the provider's webhook configuration, so reusing the admin key would widen a webhook leak into full control over every WhatsApp instance. Development may still fall back to the API key.
+- `WHATSAPP_EVOLUTION_BASE_URL`, `WHATSAPP_EVOLUTION_API_KEY`, `WHATSAPP_EVOLUTION_WEBHOOK_SECRET`, and `WHATSAPP_EVOLUTION_WEBHOOK_URL` (public HTTPS callback) when enabling Evolution. In production (`NODE_ENV=production`), `WHATSAPP_EVOLUTION_BASE_URL` must use `https://` for external endpoints; `http://` is permitted only for loopback hosts (`localhost`, `127.0.0.1`, `::1`, `host.docker.internal`) or the Docker Compose internal service hostname `evolution` (`http://evolution:8080`). The webhook secret is **required** in production and must be a dedicated random value **different from** `WHATSAPP_EVOLUTION_API_KEY`: this API stores it in the provider's webhook configuration, so reusing the admin key would widen a webhook leak into full control over every WhatsApp instance. Development may still fall back to the API key.
 - `GEMINI_API_KEY` and/or `OPENAI_API_KEY` when enabling AI generation
 
 Production startup rejects disabled Clerk auth, missing Clerk keys, short encryption keys, short supplied previous keys, malformed/non-HTTPS CORS origins, and — when `WHATSAPP_EVOLUTION_API_KEY` is set — a missing `WHATSAPP_EVOLUTION_WEBHOOK_SECRET` or one equal to the admin key. Meta media and Evolution callbacks do not use app-domain, localhost, or Docker-host fallbacks in production. Keep database and provider credentials server-side; only `EXPO_PUBLIC_*` values are embedded into the app.
@@ -398,12 +409,18 @@ The repository changes and local checks do not prove a deployment. Confirm the A
 counters across API replicas. `memory` remains available for local development;
 it is per-process and is not a global quota. Apply
 `20261208220000_shared_rate_limit_counters.sql` before deploying this version.
-The database store fails closed if PostgreSQL is unavailable: protected endpoints
-return an error rather than silently bypassing their limits. Health probes are
-mounted before the rate limiter. Counters store SHA-256 hashes rather than raw
-IP addresses or user IDs, and expired rows are removed opportunistically.
+The database store fails closed (`503 SERVICE_UNAVAILABLE`) if PostgreSQL is
+unavailable: protected endpoints return an error rather than silently bypassing
+their limits. Health probes (`/api/healthz`, `/api/readyz`) are mounted before
+the rate limiter, `/api/owner/*` uses its own `owner-console` limiter and skips
+the general `/api` limiter, and `/api/ai/content` emits standard `RateLimit`
+headers with code `AI_RATE_LIMITED` (`429`). Counters store SHA-256 hashes
+rather than raw IP addresses or user IDs, and expired rows are purged both
+opportunistically and hourly by the `rate-limit-retention` worker.
 
 Apply `20261208221000_expo_push_receipts.sql` before deploying receipt tracking.
-The worker requires `EXPO_PUSH_ACCESS_TOKEN` and the push worker to be enabled.
+The worker requires `EXPO_PUSH_ACCESS_TOKEN` and the push worker to be enabled;
+`push-receipts` batches Expo receipt lookups with `429 Retry-After` backoff and
+`push-notification-retention` prunes settled/expired rows after retention.
 Both schema changes are additive; no production migration is applied by a local
 build or by these instructions.

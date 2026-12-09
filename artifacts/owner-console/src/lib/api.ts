@@ -2,6 +2,14 @@ import { useCallback, useEffect, useState } from "react";
 
 const tokenKey = "menaflow.owner.token";
 const apiBase = "/api/owner";
+const unauthorizedListeners = new Set<() => void>();
+
+export function onUnauthorized(listener: () => void): () => void {
+  unauthorizedListeners.add(listener);
+  return () => {
+    unauthorizedListeners.delete(listener);
+  };
+}
 
 export function readToken(): string {
   try {
@@ -30,7 +38,11 @@ export class ApiError extends Error {
   }
 }
 
-export async function apiGet<T>(path: string, token: string): Promise<T> {
+export async function apiGet<T>(
+  path: string,
+  token: string,
+  options?: { notifyOnUnauthorized?: boolean },
+): Promise<T> {
   if (!path.startsWith("/") || path.startsWith("//")) {
     throw new Error(`Invalid owner-console API path: ${path}`);
   }
@@ -45,6 +57,11 @@ export async function apiGet<T>(path: string, token: string): Promise<T> {
       if (body?.error) message = body.error;
     } catch {
       /* non-JSON error body */
+    }
+    if (response.status === 401 && options?.notifyOnUnauthorized !== false) {
+      for (const listener of unauthorizedListeners) {
+        listener();
+      }
     }
     throw new ApiError(response.status, message);
   }

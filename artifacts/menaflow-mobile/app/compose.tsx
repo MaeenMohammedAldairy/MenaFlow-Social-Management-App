@@ -11,6 +11,7 @@ import { LucideIcon as Icon, type LucideIconName } from '@/components/LucideIcon
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { KeyboardAwareScrollViewCompat } from '@/components/KeyboardAwareScrollViewCompat';
 import { ActionButton, BrandHeader, confirmDiscardChanges, navigateBack, Panel, SectionTitle } from '@/components/Ui';
+import { isLocalAuthDisabled } from '@/constants/auth';
 import { useStudioActions, type Channel } from '@/context/StudioContext';
 import { useWorkspace } from '@/context/WorkspaceContext';
 import { useAuth } from '@clerk/expo';
@@ -43,13 +44,22 @@ const channelOptions: { key: Channel; label: string; icon: LucideIconName }[] = 
 ];
 
 export default function ComposeScreen() {
+  if (isLocalAuthDisabled) {
+    return <ComposeContent userId={null} />;
+  }
+  return <AuthenticatedComposeScreen />;
+}
+
+function AuthenticatedComposeScreen() {
+  const { userId } = useAuth();
+  return <ComposeContent userId={userId ?? null} />;
+}
+
+function ComposeContent({ userId }: { userId: string | null }) {
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const { addPost } = useStudioActions();
   const { activeWorkspaceId, scopeReady } = useWorkspace();
-  // Local-auth development has no Clerk session; the key then falls back to the
-  // same `local` namespace the other readers use, so the entry is still shared.
-  const { userId } = useAuth();
   const draftKey = composeDraftStorageKey(activeWorkspaceId);
   const { channel: initialChannel } = useLocalSearchParams<{ channel?: string }>();
   const initialSelected: Channel[] =
