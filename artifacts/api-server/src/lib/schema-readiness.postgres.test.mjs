@@ -106,6 +106,13 @@ test(
         // rest: a migration added past the cutoff without a sentinel would
         // otherwise slip past the gate unnoticed.
         "20261210090000_extraction_album_completion_reasons.sql",
+        // Names the deleted-album-member ending so the card stops calling a
+        // deletion a deadline. Same rule: pinned here or it slips past the gate.
+        "20261210120000_extraction_album_member_deleted_reason.sql",
+        // Names the third incomplete ending — a failed download of ours — so an
+        // album read from a partial fetch says «retry the media», not «the album
+        // is whole». Pinned for the same reason as the two above it.
+        "20261210140000_extraction_album_media_unknown_reason.sql",
       ],
     );
     await applyFiles(admin, schemaName, pre56);

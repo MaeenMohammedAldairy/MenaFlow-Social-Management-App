@@ -557,8 +557,10 @@ router.get(
         const albumCompletion: ProductExtractionAlbumCompletion | null =
           storedAlbumCompletion === "complete" ||
           storedAlbumCompletion === "sealed_partial" ||
+          storedAlbumCompletion === "sealed_member_deleted" ||
           storedAlbumCompletion === "awaiting_media" ||
-          storedAlbumCompletion === "not_an_album"
+          storedAlbumCompletion === "not_an_album" ||
+          storedAlbumCompletion === "unknown"
             ? storedAlbumCompletion
             : null;
         const reviewInput = {

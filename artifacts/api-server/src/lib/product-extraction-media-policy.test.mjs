@@ -296,6 +296,95 @@ test("sealed and short albums never say the photos are complete", () => {
   );
 });
 
+test("a deleted album member seals at once, and never claims the album is whole", () => {
+  const base = {
+    expectedAlbumMedia: 7,
+    storedMediaRows: 1,
+    mediaPending: false,
+    idleMs: 0,
+    sealAfterMs: 600_000,
+  };
+  // A deletion is final the moment it is seen: the photo cannot arrive later, so
+  // waiting out the idle window would only postpone the merchant's decision.
+  // Note `idleMs: 0` — no deadline has passed, and the state still seals.
+  assert.equal(
+    describeWhatsAppAlbumCompletion({ ...base, albumMemberDeleted: true }),
+    "sealed_member_deleted",
+  );
+  // The same evidence without the deletion is still waiting: the deletion, not
+  // the passage of time, is what closes the album.
+  assert.equal(describeWhatsAppAlbumCompletion(base), "awaiting_media");
+  // A deletion outranks a member that is still downloading: whatever that member
+  // brings, the count can no longer be met, so waiting is pointless.
+  assert.equal(
+    describeWhatsAppAlbumCompletion({
+      ...base,
+      albumMemberDeleted: true,
+      mediaPending: true,
+    }),
+    "sealed_member_deleted",
+  );
+  // A failed download still outranks a deletion: a retry might recover the photo
+  // we could not fetch, and that is a different repair to offer.
+  assert.equal(
+    describeWhatsAppAlbumCompletion({
+      ...base,
+      albumMemberDeleted: true,
+      mediaFailed: true,
+    }),
+    "unknown",
+  );
+  // Arrival still beats everything: if every declared photo is stored, a stale
+  // deleted member elsewhere in the album does not make the offer partial.
+  assert.equal(
+    describeWhatsAppAlbumCompletion({
+      ...base,
+      storedMediaRows: 7,
+      albumMemberDeleted: true,
+    }),
+    "complete",
+  );
+  // No declared count is still not an album, deletion or not.
+  assert.equal(
+    describeWhatsAppAlbumCompletion({
+      ...base,
+      expectedAlbumMedia: 0,
+      albumMemberDeleted: true,
+    }),
+    "not_an_album",
+  );
+});
+
+test("a deletion is described as a deletion and never blamed on the deadline", () => {
+  const withCounts = productExtractionAlbumCompletionMessage(
+    "sealed_member_deleted",
+    { expected: 7, stored: 1 },
+  );
+  // The sender withdrew a photo: that is what happened.
+  assert.match(withCounts ?? "", /حُذفت صورة/);
+  // The exact counts that were kept are the proof the merchant acts on.
+  assert.match(withCounts ?? "", /7/);
+  assert.match(withCounts ?? "", /1/);
+  // Nobody waited in vain, so the deadline must not be blamed for it.
+  assert.doesNotMatch(withCounts ?? "", /مهلة الانتظار/);
+  assert.doesNotMatch(withCounts ?? "", /وصلت كل/);
+
+  // Without counts the message still names the deletion and says what was kept.
+  const blind = productExtractionAlbumCompletionMessage("sealed_member_deleted");
+  assert.match(blind ?? "", /حُذفت صورة/);
+  assert.match(blind ?? "", /الباقية/);
+  assert.doesNotMatch(blind ?? "", /مهلة الانتظار/);
+
+  // And the deadline copy must not drift into describing a deletion either:
+  // the two states stay distinguishable in both directions.
+  const deadline = productExtractionAlbumCompletionMessage("sealed_partial", {
+    expected: 7,
+    stored: 1,
+  });
+  assert.match(deadline ?? "", /مهلة الانتظار/);
+  assert.doesNotMatch(deadline ?? "", /حُذفت صورة/);
+});
+
 test("album evidence defaults the seal to the shipped constant", () => {
   const evidence = whatsAppAlbumEvidenceFrom({
     expectedAlbumMedia: 4,

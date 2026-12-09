@@ -44,6 +44,21 @@ export const EXTRACTION_REASON_CODES = [
    * read from the photos that did. This is a deadline, not a lost photo.
    */
   "RECORDED_ALBUM_SEALED_PARTIAL",
+  /**
+   * A member of the album was deleted upstream before its photo arrived. Unlike
+   * the deadline above, nothing was waited for in vain: the photo is gone by the
+   * sender's own action, and no retry of ours brings it back. Named separately so
+   * the review card stops saying «مهلة الانتظار» about a deletion.
+   */
+  "RECORDED_ALBUM_MEMBER_DELETED",
+  /**
+   * The album was read from what arrived *after* a member's download gave up, so
+   * the count proves nothing: photos may be missing because we could not fetch
+   * them. Kept apart from the two seals above because the repair is a retry of
+   * the media, not a decision about the offer — and apart from
+   * `FAILED_MEDIA_UNRECOVERABLE`, which means nothing arrived at all.
+   */
+  "RECORDED_ALBUM_MEDIA_UNKNOWN",
   /** The bundle needs a merchant decision about which messages belong together. */
   "WAITING_ASSOCIATION",
   /**
@@ -149,6 +164,10 @@ const REASON_MESSAGES: Record<ExtractionReasonCode, string> = {
   RECORDED_ALBUM_COMPLETE: "اكتمل الألبوم ووصلت كل صوره قبل القراءة.",
   RECORDED_ALBUM_SEALED_PARTIAL:
     "لم يكتمل الألبوم بعد مهلة الانتظار؛ قُرئ العرض بالصور التي وصلت.",
+  RECORDED_ALBUM_MEMBER_DELETED:
+    "حُذفت صورة من الألبوم من المصدر قبل وصولها؛ قُرئ العرض بالصور الباقية.",
+  RECORDED_ALBUM_MEDIA_UNKNOWN:
+    "تعذّر تنزيل بعض صور الألبوم؛ قُرئ العرض بما وصل، ويُستحسن إعادة المحاولة.",
   WAITING_ASSOCIATION: "يحتاج ربط الرسائل بمنتج واحد إلى قرار التاجر.",
   REEXTRACTED_GROUP_GROWN: "أُعيد الاستخراج بعد انضمام رسالة جديدة للمجموعة.",
   NEEDS_TEXT: "لا نص ولا صورة مقروءة في هذه الرسالة.",
@@ -171,6 +190,8 @@ export function extractionEventForReason(code: ExtractionReasonCode): string {
     case "RECORDED_MEDIA_PARTIAL":
     case "RECORDED_ALBUM_COMPLETE":
     case "RECORDED_ALBUM_SEALED_PARTIAL":
+    case "RECORDED_ALBUM_MEMBER_DELETED":
+    case "RECORDED_ALBUM_MEDIA_UNKNOWN":
     case "REEXTRACTED_GROUP_GROWN":
       return "EXTRACTION_SUCCEEDED";
     case "WAITING_MEDIA":

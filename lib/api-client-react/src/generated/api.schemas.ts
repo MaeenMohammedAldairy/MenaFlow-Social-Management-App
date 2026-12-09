@@ -3098,7 +3098,7 @@ export const ProductExtractionSuggestionMediaState = {
 } as const;
 
 /**
- * Whether a confirmed album finished arriving (`complete`), stopped moving before the provider's declared count arrived and was read from what survived (`sealed_partial`), is still waiting (`awaiting_media`), or the group was never an album (`not_an_album`). A deadline is not evidence: `sealed_partial` means the photos may exist upstream, so the merchant is asked rather than told the album is whole.
+ * Whether a confirmed album finished arriving (`complete`), stopped moving before the provider's declared count arrived and was read from what survived (`sealed_partial`), lost a member to an upstream deletion so its count can never clear (`sealed_member_deleted`), is still waiting (`awaiting_media`), the group was never an album (`not_an_album`), or a download gave up so the count proves nothing (`unknown`). A deadline is not evidence: `sealed_partial` means the photos may exist upstream, so the merchant is asked rather than told the album is whole. A deletion is not a deadline either, and saying so stops the card blaming the wait for a photo the sender withdrew and nothing can recover.
  * @nullable
  */
 export type ProductExtractionSuggestionAlbumCompletion = typeof ProductExtractionSuggestionAlbumCompletion[keyof typeof ProductExtractionSuggestionAlbumCompletion] | null;
@@ -3107,8 +3107,10 @@ export type ProductExtractionSuggestionAlbumCompletion = typeof ProductExtractio
 export const ProductExtractionSuggestionAlbumCompletion = {
   complete: 'complete',
   sealed_partial: 'sealed_partial',
+  sealed_member_deleted: 'sealed_member_deleted',
   awaiting_media: 'awaiting_media',
   not_an_album: 'not_an_album',
+  unknown: 'unknown',
 } as const;
 
 export type ProductExtractionSuggestionClassification = typeof ProductExtractionSuggestionClassification[keyof typeof ProductExtractionSuggestionClassification];
@@ -3294,7 +3296,7 @@ export interface ProductExtractionSuggestion {
   /** What happened to the group's photos. `included` means they were read with the text in one request; `partial` and `lost` mean the card's values came from text alone even though images existed, which is why a price-less card and an incomplete reading are different problems. */
   mediaState?: ProductExtractionSuggestionMediaState;
   /**
-     * Whether a confirmed album finished arriving (`complete`), stopped moving before the provider's declared count arrived and was read from what survived (`sealed_partial`), is still waiting (`awaiting_media`), or the group was never an album (`not_an_album`). A deadline is not evidence: `sealed_partial` means the photos may exist upstream, so the merchant is asked rather than told the album is whole.
+     * Whether a confirmed album finished arriving (`complete`), stopped moving before the provider's declared count arrived and was read from what survived (`sealed_partial`), lost a member to an upstream deletion so its count can never clear (`sealed_member_deleted`), is still waiting (`awaiting_media`), the group was never an album (`not_an_album`), or a download gave up so the count proves nothing (`unknown`). A deadline is not evidence: `sealed_partial` means the photos may exist upstream, so the merchant is asked rather than told the album is whole. A deletion is not a deadline either, and saying so stops the card blaming the wait for a photo the sender withdrew and nothing can recover.
      * @nullable
      */
   albumCompletion?: ProductExtractionSuggestionAlbumCompletion;

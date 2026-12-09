@@ -1600,7 +1600,14 @@ export async function processProductExtractionJob(
   const albumMemberFailed = sourceMessages.some(
     (item) => item.mediaDownloadStatus === "failed",
   );
-  if (expectedAlbumMedia > 0 && !albumMemberFailed) {
+  // A member deleted upstream can never deliver its photo, so the declared count
+  // is unreachable by construction. Without this the album would wait on a count
+  // that cannot clear and be sealed by the deadline as if the sender had simply
+  // gone quiet — blaming time for a deletion.
+  const albumMemberDeleted = sourceMessages.some(
+    (item) => item.messageStatus === "deleted",
+  );
+  if (expectedAlbumMedia > 0) {
     const mediaTimestamps = await db
       .select({ updatedAt: menaWhatsAppMessageMedia.updatedAt })
       .from(menaWhatsAppMessageMedia)
@@ -1615,7 +1622,14 @@ export async function processProductExtractionJob(
     // finished album look like one that never moved.
     albumExpected = expectedAlbumMedia;
     albumStored = mediaTimestamps.length;
-    if (mediaTimestamps.length < expectedAlbumMedia) {
+    if (mediaTimestamps.length >= expectedAlbumMedia) {
+      // Every declared photo is in storage. That is evidence, not a deadline, so
+      // it outranks a deletion or a failed sibling: the album the merchant will
+      // see is whole. (A deleted member that still counted toward `expected`
+      // cannot reach here — its count can never be met — which is the point of
+      // sealing it below instead of waiting.)
+      albumCompletion = "complete";
+    } else {
       const anythingPending = sourceMessages.some(
         (item) =>
           item.mediaAvailable &&
@@ -1636,10 +1650,25 @@ export async function processProductExtractionJob(
           expectedAlbumMedia,
           storedMediaRows: mediaTimestamps.length,
           mediaPending: anythingPending,
+          mediaFailed: albumMemberFailed,
+          albumMemberDeleted,
           idleMs,
         }),
       );
-      if (albumCompletion === "sealed_partial") {
+      // Every state but `awaiting_media` ends the wait and lets the offer be read
+      // from what arrived. The three are not interchangeable — a deadline means
+      // the photos may still exist upstream, a deletion means the sender withdrew
+      // one, and `unknown` means a download of ours failed — so each names its own
+      // reason code and log. All three are worth a warning: each one produces a
+      // merchant-visible offer that is known to be short of the declared count.
+      // The opposite mistake is the expensive one: parking a job in
+      // `waiting_media` for a photo that can never arrive leaves it there forever,
+      // which is the failure these states exist to end.
+      if (
+        albumCompletion === "sealed_partial" ||
+        albumCompletion === "sealed_member_deleted" ||
+        albumCompletion === "unknown"
+      ) {
         logger.warn(
           {
             workspaceId: job.workspaceId,
@@ -1647,8 +1676,13 @@ export async function processProductExtractionJob(
             messageIds: sourceMessageIds,
             expectedAlbumMedia,
             storedMediaRows: mediaTimestamps.length,
+            albumMemberDeleted,
           },
-          "PRODUCT_EXTRACTION_ALBUM_SEALED_MEDIA_PARTIAL",
+          albumCompletion === "sealed_member_deleted"
+            ? "PRODUCT_EXTRACTION_ALBUM_SEALED_MEMBER_DELETED"
+            : albumCompletion === "unknown"
+              ? "PRODUCT_EXTRACTION_ALBUM_SEALED_MEDIA_UNKNOWN"
+              : "PRODUCT_EXTRACTION_ALBUM_SEALED_MEDIA_PARTIAL",
         );
       } else {
         await updateJob(job, {
@@ -1661,14 +1695,6 @@ export async function processProductExtractionJob(
         });
         return;
       }
-    }
-    if (albumCompletion === "unknown") {
-      // Reached with every declared photo already in storage: the album is
-      // whole, which is evidence and not a deadline.
-      albumCompletion =
-        albumStored >= albumExpected && albumExpected > 0
-          ? "complete"
-          : "awaiting_media";
     }
   }
   const mediaGate = decideWhatsAppMediaGate(
@@ -1974,15 +2000,19 @@ export async function processProductExtractionJob(
   // A failed download or a lost file still outranks everything else, and a
   // re-read keeps its own name, so nothing that already had a meaning changes.
   const recordedReason: ExtractionReasonCode =
-    albumCompletion === "sealed_partial"
-      ? "RECORDED_ALBUM_SEALED_PARTIAL"
-      : mediaIgnored
-        ? "RECORDED_MEDIA_PARTIAL"
-        : groupGrew
-          ? "REEXTRACTED_GROUP_GROWN"
-          : albumCompletion === "complete"
-            ? "RECORDED_ALBUM_COMPLETE"
-            : "RECORDED";
+    albumCompletion === "sealed_member_deleted"
+      ? "RECORDED_ALBUM_MEMBER_DELETED"
+      : albumCompletion === "sealed_partial"
+        ? "RECORDED_ALBUM_SEALED_PARTIAL"
+        : albumCompletion === "unknown"
+          ? "RECORDED_ALBUM_MEDIA_UNKNOWN"
+          : mediaIgnored
+            ? "RECORDED_MEDIA_PARTIAL"
+            : groupGrew
+              ? "REEXTRACTED_GROUP_GROWN"
+              : albumCompletion === "complete"
+                ? "RECORDED_ALBUM_COMPLETE"
+                : "RECORDED";
 
   const senderRole: SenderRole = sourceMessages.some(
     (message) => message.fromMe,

@@ -258,11 +258,67 @@ test("settled media wakes the bundle, not only the message that finished", () =>
 
 test("manual requests are queued and the worker waits for incomplete provider albums", () => {
   const source = read("./whatsapp-product-extraction.ts");
-  assert.match(source, /mediaTimestamps\.length < expectedAlbumMedia/);
+  // The worker still refuses to read a short album as if it were whole: the
+  // wait lives in the `else` of this comparison.
+  assert.match(source, /mediaTimestamps\.length >= expectedAlbumMedia/);
   assert.match(source, /WHATSAPP_ALBUM_MEDIA_INCOMPLETE/);
   const request = read("./whatsapp-product-group-request.ts");
   assert.match(request, /reason: "manual_reprocess",\s*skipActive: true/);
   assert.match(source, /requestWhatsAppProductGroupsReview\(/);
+});
+
+test("a deleted album member seals the job instead of parking it on a photo that cannot arrive", () => {
+  const source = read("./whatsapp-product-extraction.ts");
+  // The worker must look for deleted members at all — without this the album is
+  // judged only on counts, and a deleted photo's slot never clears.
+  assert.match(source, /albumMemberDeleted = sourceMessages\.some/);
+  assert.match(source, /item\.messageStatus === "deleted"/);
+  // ...and it must pass that fact into the completion decision.
+  assert.match(source, /albumMemberDeleted,[\s\S]{0,40}idleMs/);
+  // The seal branch has to accept the new state. Parking it would leave the job
+  // in `waiting_media` forever, which is precisely what the state was added to
+  // prevent, so this guard is about the failure coming back, not about style.
+  const sealStart = source.indexOf('albumCompletion === "sealed_partial" \u007c\u007c');
+  const sealEnd = source.indexOf("const mediaGate = decideWhatsAppMediaGate");
+  assert.ok(
+    sealStart >= 0 && sealEnd > sealStart,
+    "the seal branch must exist for this guard to mean anything",
+  );
+  const seal = source.slice(sealStart, sealEnd);
+  assert.match(seal, /albumCompletion === "sealed_member_deleted"/);
+  assert.ok(
+    seal.indexOf("sealed_member_deleted") < seal.indexOf("} else {"),
+    "the deleted state must be inside the sealing branch, not the waiting one",
+  );
+  // And the recorded reason names it, so the card stops calling it a deadline.
+  assert.match(source, /albumCompletion === "sealed_member_deleted"\s*\n\s*\? "RECORDED_ALBUM_MEMBER_DELETED"/);
+});
+
+test("a failed album download is named instead of parking the job on it", () => {
+  const source = read("./whatsapp-product-extraction.ts");
+  // The evidence passed to the decision must carry the failure. It used to be
+  // dropped, and the guard `!albumMemberFailed` skipped the whole block — so the
+  // one state that exists to describe a failed download could never be produced.
+  assert.match(source, /mediaFailed: albumMemberFailed/);
+  assert.doesNotMatch(
+    source,
+    /expectedAlbumMedia > 0 && !albumMemberFailed/,
+    "a failed download must reach the decision, not skip it",
+  );
+  // `unknown` is a verdict, not a limbo: it seals like the other incomplete
+  // endings instead of being rewritten into `awaiting_media`.
+  const sealStart = source.indexOf('albumCompletion === "sealed_partial" \u007c\u007c');
+  const sealEnd = source.indexOf("const mediaGate = decideWhatsAppMediaGate");
+  const seal = source.slice(sealStart, sealEnd);
+  assert.match(seal, /albumCompletion === "unknown"/);
+  assert.match(seal, /RECORDED_ALBUM_MEDIA_UNKNOWN|PRODUCT_EXTRACTION_ALBUM_SEALED_MEDIA_UNKNOWN/);
+  assert.doesNotMatch(
+    source,
+    /albumCompletion === "unknown"\) \{\s*\/\/[\s\S]{0,200}?"awaiting_media"/,
+    "unknown must not be resolved into another wait",
+  );
+  // And the reason code is one the constraint accepts.
+  assert.match(source, /"RECORDED_ALBUM_MEDIA_UNKNOWN"/);
 });
 
 test("the manual reprocess route requests a manual rerun rather than group growth", () => {

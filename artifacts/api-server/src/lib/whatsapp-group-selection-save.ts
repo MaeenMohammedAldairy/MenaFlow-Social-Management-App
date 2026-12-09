@@ -104,6 +104,12 @@ export async function saveWhatsAppGroupSelections(input: {
           )
         )`;
         // Wake dormant media within WhatsApp's ~21-day upstream window.
+        //
+        // Only `received` messages: the download worker filters deleted ones out,
+        // so waking a deleted photo would park it in `pending` with nobody to
+        // clear it. Extraction reads `pending` as «may still arrive» and would
+        // wait on an album that can never complete — the exact confusion the
+        // delete-seal state exists to end.
         await transaction.execute(sql`
           UPDATE mena_whatsapp_messages m
           SET media_download_status = 'pending', updated_at = ${input.verifiedAt}
@@ -111,6 +117,7 @@ export async function saveWhatsAppGroupSelections(input: {
             AND m.instance_name = ${input.instanceName}
             AND m.media_available = true
             AND m.media_download_status = 'not_required'
+            AND m.message_status = 'received'
             AND m.message_timestamp >= ${input.verifiedAt}::timestamptz - interval '21 days'
             AND ${groupScope}
         `);

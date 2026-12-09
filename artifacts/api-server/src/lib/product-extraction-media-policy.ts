@@ -244,6 +244,14 @@ export function shouldResetMediaForRequeue(
 export type ProductExtractionAlbumCompletion =
   | "complete"
   | "sealed_partial"
+  /**
+   * A member of the album was deleted upstream before its photos arrived, so the
+   * declared count can never be met. Kept apart from `sealed_partial` because the
+   * merchant's next step differs: a deadline says «we stopped waiting», a deletion
+   * says «the sender took one back». Telling them apart is the difference between
+   * «re-send it» and «the album is as whole as it will ever be».
+   */
+  | "sealed_member_deleted"
   | "awaiting_media"
   | "not_an_album"
   /**
@@ -267,6 +275,14 @@ export type ProductExtractionAlbumEvidence = {
    * reported `unknown` rather than being sealed as if the provider went quiet.
    */
   mediaFailed?: boolean;
+  /**
+   * A member of the album was deleted upstream. Defaults to `false`. A deletion is
+   * final the way a deadline is final, and it is *known* rather than inferred: the
+   * photos cannot arrive later, so waiting is pointless. It is still not
+   * `complete` — the album is missing a photo the sender chose to withdraw — so
+   * the album is sealed with what arrived and said to be partial.
+   */
+  albumMemberDeleted?: boolean;
   /** Time since the bundle's media last moved. */
   idleMs: number;
   /** Merged album-idle window: the seal fires at or after it. */
@@ -281,6 +297,11 @@ export function describeWhatsAppAlbumCompletion(
   // A failed download is a cause, not a deadline: «لم تنزل الصورة» and «انتظرنا
   // فلم تصل» lead the merchant to different actions.
   if (input.mediaFailed) return "unknown";
+  // A deletion already proves the album is short, so waiting for the count to
+  // clear would wait forever. It is checked before `mediaPending` for the same
+  // reason: a remaining member still downloading can belong to the *next* album,
+  // and the deleted one will never arrive whatever happens to it.
+  if (input.albumMemberDeleted) return "sealed_member_deleted";
   // A live download is never sealed: the photos may still arrive.
   if (input.mediaPending) return "awaiting_media";
   return input.idleMs >= input.sealAfterMs ? "sealed_partial" : "awaiting_media";
@@ -307,6 +328,16 @@ export function productExtractionAlbumCompletionMessage(
         ? `لم يكتمل الألبوم خلال مهلة الانتظار: وصلت ${formatArabicCount(stored)} من ${formatArabicCount(expected)} صور، فرُوجع العرض بما وصل.`
         : "لم يكتمل الألبوم خلال مهلة الانتظار، فرُوجع العرض بما وصل.";
     }
+    case "sealed_member_deleted": {
+      // A deletion is not a deadline and must not be blamed on one: the merchant
+      // did nothing wrong and there is nothing to wait for, so the copy says what
+      // happened and what was kept.
+      const stored = counts?.stored;
+      const expected = counts?.expected;
+      return typeof stored === "number" && typeof expected === "number"
+        ? `حُذفت صورة من الألبوم من المصدر، فرُوجع العرض بـ${formatArabicCount(stored)} من ${formatArabicCount(expected)} صور.`
+        : "حُذفت صورة من الألبوم من المصدر، فرُوجع العرض بالصور الباقية.";
+    }
     case "awaiting_media":
       return "لا يزال الألبوم ينتظر بقية صوره؛ ستُقرأ تلقائيًا عند وصولها.";
     case "unknown":
@@ -326,6 +357,7 @@ export function whatsAppAlbumEvidenceFrom(input: {
   storedMediaRows: number;
   mediaPending: boolean;
   mediaFailed?: boolean;
+  albumMemberDeleted?: boolean;
   idleMs: number;
   sealAfterMs?: number;
 }): ProductExtractionAlbumEvidence {
@@ -334,6 +366,7 @@ export function whatsAppAlbumEvidenceFrom(input: {
     storedMediaRows: input.storedMediaRows,
     mediaPending: input.mediaPending,
     mediaFailed: input.mediaFailed ?? false,
+    albumMemberDeleted: input.albumMemberDeleted ?? false,
     idleMs: input.idleMs,
     sealAfterMs: input.sealAfterMs ?? WHATSAPP_ALBUM_SEAL_AFTER_MS,
   };
