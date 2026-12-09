@@ -446,9 +446,16 @@ export function startAppWorkerLoops(selectedName = "all"): AppWorkerLoops {
           await worker.run();
           return 0;
         },
-        (error) => {
+        (error, context) => {
           logger.error(
-            { err: error, worker: worker.name },
+            {
+              err: error,
+              worker: worker.name,
+              // How many passes in a row have failed. The loop reports a
+              // repeating fault in full once in a while, so this is what tells
+              // a reader whether the line above is the whole story.
+              consecutiveErrors: context?.consecutiveErrors ?? 1,
+            },
             worker.errorMessage,
           );
         },

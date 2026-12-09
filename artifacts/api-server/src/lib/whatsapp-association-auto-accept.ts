@@ -37,6 +37,7 @@ import {
 import { EMPTY_WHATSAPP_ASSOCIATION_MEDIA_SUMMARY } from "./whatsapp-association-media-summary.ts";
 import { visionGroupingMode } from "./whatsapp-image-fingerprint.ts";
 import { logger } from "./logger.ts";
+import { createLogThrottle } from "./log-throttle.ts";
 import {
   getWhatsAppSenderAliasMap,
   getWhatsAppSenderPolicies,
@@ -56,6 +57,8 @@ export const WHATSAPP_ASSOCIATION_AUTO_ACCEPT_GROUP_LIMIT = 20;
 // It is deliberately bounded; after eviction or restart the rotation starts over.
 const groupCursors = new Map<string, string>();
 const GROUP_CURSOR_WORKSPACE_LIMIT = 10_000;
+/** A group that fails on every pass is reported, not re-reported per pass. */
+const groupFailureThrottle = createLogThrottle(5 * 60_000);
 
 export type WhatsAppAssociationAutoAcceptResult = {
   groups: number;
@@ -262,10 +265,14 @@ export async function autoAcceptWhatsAppAssociationsForWorkspace(
         "WHATSAPP_ASSOCIATION_AUTO_ACCEPT_PASS",
       );
     } catch (error) {
-      logger.warn(
-        { error, workspaceId, groupId },
-        "WHATSAPP_ASSOCIATION_AUTO_ACCEPT_GROUP_FAILED",
-      );
+      // The group is still there on the next pass and fails the same way; its
+      // stack trace is reported once in a while instead of once per pass.
+      if (groupFailureThrottle.shouldLog(`${workspaceId}\u0000${groupId}`)) {
+        logger.warn(
+          { error, workspaceId, groupId },
+          "WHATSAPP_ASSOCIATION_AUTO_ACCEPT_GROUP_FAILED",
+        );
+      }
     }
   }
   return result;

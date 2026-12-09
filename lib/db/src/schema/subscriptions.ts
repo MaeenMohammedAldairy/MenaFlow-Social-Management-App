@@ -25,6 +25,14 @@ export const workspaceSubscriptions = pgTable(
     currentPeriodEnd: timestamp("current_period_end", { withTimezone: true }),
     paymentProvider: text("payment_provider"),
     providerSubscriptionId: text("provider_subscription_id"),
+    /**
+     * When optional vision grouping may ask the AI meter again, after a refusal
+     * from its share of the plan. NULL when nothing is paused; a past timestamp
+     * means the same as NULL.
+     */
+    visionQuotaPausedUntil: timestamp("vision_quota_paused_until", {
+      withTimezone: true,
+    }),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),

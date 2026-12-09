@@ -44,6 +44,7 @@ import {
   type ProductQueueIntent,
 } from "./whatsapp-product-autoqueue-policy.ts";
 import { queueEligibilityPolicy } from "./product-extraction-queue-eligibility.ts";
+import { createLogThrottle } from "./log-throttle.ts";
 import {
   isEmptyWhatsAppAlbumContainer,
   resolveAlbumArrivalQuietGate,
@@ -2152,6 +2153,8 @@ async function pauseWorkspaceExtractionQueue(
 
 let autoQueueRunning = false;
 let autoQueueCursor: string | null = null;
+/** A workspace that fails on every pass is reported, not re-reported per pass. */
+const workspaceFailureThrottle = createLogThrottle(5 * 60_000);
 
 /**
  * Workspaces that have selected at least one group, strictly after a cursor,
@@ -2240,9 +2243,9 @@ export async function autoQueueWhatsAppProductExtractions(): Promise<number> {
     for (const workspaceId of plan.visit) {
       try {
         const result = await runWhatsAppAutoQueueWorkspace(workspaceId, {
-          link: async (id) =>
+          link: async (id, quotaPaused) =>
             autoAcceptWhatsAppAssociationsForWorkspace(id, {
-              skipVisionModelCalls: await hasActiveExtractionQuotaPause(id),
+              skipVisionModelCalls: await quotaPaused(),
             }),
           isQuotaPaused: hasActiveExtractionQuotaPause,
           queue: (id) => queueUnprocessedWhatsAppProductMessages(id, undefined, "automatic"),
@@ -2255,10 +2258,14 @@ export async function autoQueueWhatsAppProductExtractions(): Promise<number> {
         // instead of emitting one stack trace per workspace every tick.
         if (isMissingSchemaError(error)) throw error;
         errored += 1;
-        logger.warn(
-          { workspaceId, error },
-          "WHATSAPP_PRODUCT_AUTOQUEUE_WORKSPACE_FAILED",
-        );
+        // A workspace that fails on every pass is still counted in the pass
+        // summary; only its stack trace is held back between reports.
+        if (workspaceFailureThrottle.shouldLog(workspaceId)) {
+          logger.warn(
+            { workspaceId, error },
+            "WHATSAPP_PRODUCT_AUTOQUEUE_WORKSPACE_FAILED",
+          );
+        }
       }
     }
 

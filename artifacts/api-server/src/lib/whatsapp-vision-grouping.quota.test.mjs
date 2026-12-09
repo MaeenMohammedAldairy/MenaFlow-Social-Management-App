@@ -1,0 +1,556 @@
+/**
+ * The grouping pass's own model call, at the point where the meter refuses it.
+ *
+ * A spent AI quota used to be logged exactly like a broken provider: a warning
+ * carrying the error, which the logger serializes into a twenty-line stack trace
+ * on every deploy, and a fifteen-minute backoff that cannot outlast a billing
+ * period. These tests pin the two outcomes the pass must keep apart.
+ */
+
+import assert from "node:assert/strict";
+import { mock, test } from "node:test";
+
+const state = { media: [], fingerprints: [], messages: [] };
+const warnings = [];
+let meteredCalls = 0;
+let meteredFailure = null;
+let mediaReads = 0;
+
+const table = (name) =>
+  new Proxy(
+    { __table: name },
+    {
+      get: (target, field) =>
+        field === "__table" ? target.__table : (row) => row[field],
+    },
+  );
+const menaWhatsAppMessageMedia = table("media");
+const menaWhatsAppImageFingerprints = table("fingerprints");
+const menaWhatsAppMessages = table("messages");
+
+class Query {
+  constructor(projection) {
+    this.projection = projection;
+  }
+  from(source) {
+    this.table = source.__table;
+    return this;
+  }
+  where(predicate) {
+    this.predicate = predicate;
+    return this;
+  }
+  orderBy() {
+    return this;
+  }
+  limit(max) {
+    this.max = max;
+    return this;
+  }
+  then(resolve, reject) {
+    let rows = (state[this.table] ?? []).filter((row) =>
+      this.predicate ? this.predicate(row) : true,
+    );
+    if (this.projection) {
+      rows = rows.map((row) =>
+        Object.fromEntries(
+          Object.entries(this.projection).map(([key, field]) => [
+            key,
+            field(row),
+          ]),
+        ),
+      );
+    }
+    return Promise.resolve(rows.slice(0, this.max ?? rows.length)).then(
+      resolve,
+      reject,
+    );
+  }
+}
+
+const drizzle = await import("drizzle-orm");
+const value = (field, row) =>
+  typeof field === "function" ? field(row) : field;
+mock.module("drizzle-orm", {
+  namedExports: {
+    ...drizzle,
+    and:
+      (...items) =>
+      (row) =>
+        items.filter(Boolean).every((predicate) => predicate(row)),
+    eq: (left, right) => (row) => value(left, row) === value(right, row),
+    gte: (left, right) => (row) =>
+      new Date(value(left, row)).getTime() >=
+      new Date(value(right, row)).getTime(),
+    lte: (left, right) => (row) =>
+      new Date(value(left, row)).getTime() <=
+      new Date(value(right, row)).getTime(),
+    inArray: (field, values) => (row) => values.includes(value(field, row)),
+    asc: () => ({}),
+    desc: () => ({}),
+    sql:
+      (parts, ...values) =>
+      (row) =>
+        values[0](row) ?? values[1](row),
+  },
+});
+mock.module("@workspace/db", {
+  namedExports: {
+    db: {
+      select: (projection) => new Query(projection),
+      insert: () => ({
+        values: () => ({ onConflictDoUpdate: async () => {} }),
+      }),
+    },
+    menaWhatsAppMessageMedia,
+    menaWhatsAppImageFingerprints,
+    menaWhatsAppMessages,
+  },
+});
+mock.module("./metered-ai-provider.ts", {
+  namedExports: {
+    textAiProviderOptions: (input) => ({
+      system: input.system,
+      user: input.user,
+    }),
+    resolveVisionGroupingMaxQuotaShare: () => 0.2,
+    callMeteredAiProvider: async () => {
+      meteredCalls += 1;
+      throw meteredFailure;
+    },
+  },
+});
+mock.module("./logger.ts", {
+  namedExports: {
+    logger: {
+      info() {},
+      debug() {},
+      warn: (fields, event) => warnings.push({ fields, event }),
+    },
+  },
+});
+let mediaReadError = null;
+mock.module("./product-vision-extraction.ts", {
+  namedExports: {
+    MAX_VISION_SOURCE_BYTES: 10 * 1024 * 1024,
+    prepareVisionImage: async () => ({}),
+    readStoredVisionMedia: async () => {
+      mediaReads += 1;
+      if (mediaReadError) throw mediaReadError;
+      return Buffer.from("not-really-a-jpeg");
+    },
+    visionMediaStorageLocator: (row) =>
+      row.storageKey ? { provider: "supabase", locator: row.storageKey } : null,
+  },
+});
+mock.module("./whatsapp-content-associations.ts", {
+  namedExports: {
+    decideWhatsAppContentAssociation: async () => {},
+    getWhatsAppContentAssociationDecisions: async () => new Map(),
+    WhatsAppContentAssociationError: class extends Error {},
+  },
+});
+mock.module("./whatsapp-link-candidates.ts", {
+  namedExports: {
+    persistWhatsAppLinkCandidates: async () => {},
+  },
+});
+mock.module("./whatsapp-media-storage.ts", {
+  namedExports: { readMediaObject: async () => Buffer.alloc(0) },
+});
+mock.module("./whatsapp-sender-registry.ts", {
+  namedExports: {
+    getWhatsAppSenderAliasMap: async () => new Map(),
+    getWhatsAppSenderPolicies: async () => new Map(),
+  },
+});
+// What an earlier process recorded, what the counters say, and what this pass
+// writes. `preCallHeadroom` is what the read before the first call returns,
+// when it must differ from what the once-per-process read saw.
+let storedPause = null;
+let storedHeadroom = null;
+let preCallHeadroom = null;
+let stateReadError = null;
+let headroomReadError = null;
+const persistedPauses = [];
+const headroomReads = [];
+mock.module("./whatsapp-vision-quota-pause.ts", {
+  namedExports: {
+    readVisionGroupingQuotaState: async () => {
+      if (stateReadError) throw stateReadError;
+      return {
+        pausedUntil:
+          storedPause && storedPause.getTime() > Date.now()
+            ? storedPause
+            : null,
+        headroom: storedHeadroom,
+      };
+    },
+    readVisionGroupingQuotaHeadroom: async () => {
+      headroomReads.push(1);
+      if (headroomReadError) throw headroomReadError;
+      return preCallHeadroom ?? storedHeadroom;
+    },
+    writeVisionGroupingQuotaPause: async (workspaceId, until) => {
+      persistedPauses.push({ workspaceId, until });
+    },
+  },
+});
+
+const { runWhatsAppVisionGroupingForGroup } =
+  await import("./whatsapp-vision-grouping.ts");
+
+const scope = {
+  workspaceId: "workspace-1",
+  instanceName: "instance-1",
+  groupId: "group-1",
+};
+const messages = [
+  {
+    id: "text-1",
+    senderId: "seller",
+    textBody: "مشط كهربائي dSP بـ 6300 ريال",
+    messageTimestamp: new Date(),
+  },
+  {
+    id: "image-1",
+    senderId: "seller",
+    textBody: null,
+    caption: null,
+    messageTimestamp: new Date(),
+  },
+];
+const mediaRow = {
+  id: "media-1",
+  ownerId: "owner-1",
+  workspaceId: "workspace-1",
+  messageId: "image-1",
+  mediaType: "image",
+  mimeType: "image/jpeg",
+  sizeBytes: 2048,
+  downloadStatus: "stored",
+  storageProvider: "supabase",
+  storageKey: "whatsapp-media/media-1.jpg",
+  storagePath: null,
+  mediaIndex: 0,
+  sha256: "a".repeat(64),
+};
+
+function quotaRefusal() {
+  const error = new Error("SUBSCRIPTION_LIMIT_REACHED:aiGenerations");
+  error.name = "SubscriptionAiQuotaError";
+  return Object.assign(error, { used: 24, limit: 24 });
+}
+
+test("a spent quota is reported without a stack trace and pauses the pass for hours", async () => {
+  state.media = [mediaRow];
+  meteredFailure = quotaRefusal();
+  const before = Date.now();
+  const budget = { remainingCalls: 4 };
+
+  const result = await runWhatsAppVisionGroupingForGroup({
+    ...scope,
+    messages,
+    mode: "live",
+    senderAliases: new Map(),
+    budget,
+  });
+
+  assert.equal(result.read, 0);
+  assert.equal(meteredCalls, 1);
+  // The meter refused before anything was called, so the call was not spent.
+  assert.equal(budget.remainingCalls, 4);
+  const paused = warnings.filter(
+    (entry) =>
+      entry.event === "WHATSAPP_VISION_GROUPING_FINGERPRINT_QUOTA_PAUSED",
+  );
+  assert.equal(paused.length, 1);
+  // What the pause is holding back: every photo waiting, not the refused chunk.
+  assert.equal(paused[0].fields.images, 1);
+  assert.equal(paused[0].fields.aiGenerationsUsed, 24);
+  // The ceiling that refused is a share of the plan, so it is named as one.
+  assert.equal(paused[0].fields.visionShareLimit, 24);
+  assert.equal(paused[0].fields.visionShare, 0.2);
+  // The meter refused this one; the counters were not consulted first.
+  assert.equal(paused[0].fields.quotaSource, "meter");
+  // The whole point: a refusal is not a fault, so it carries no error to serialize.
+  assert.equal("error" in paused[0].fields, false);
+  assert.equal(
+    warnings.some(
+      (entry) =>
+        entry.event === "WHATSAPP_VISION_GROUPING_FINGERPRINT_CALL_FAILED",
+    ),
+    false,
+  );
+  const resumeInMs = new Date(paused[0].fields.resumeAt).getTime() - before;
+  assert.ok(resumeInMs >= 6 * 60 * 60_000 - 5_000, `resumeInMs=${resumeInMs}`);
+  // The pause outlives this process: the next one reads it instead of being
+  // refused once more.
+  assert.equal(persistedPauses.length, 1);
+  assert.equal(persistedPauses[0].workspaceId, "workspace-1");
+  assert.equal(
+    persistedPauses[0].until.toISOString(),
+    paused[0].fields.resumeAt,
+  );
+
+  // The same pass, seconds later, must not ask the meter again: the quota has
+  // not come back, and asking is what filled the log.
+  await runWhatsAppVisionGroupingForGroup({
+    ...scope,
+    messages,
+    mode: "live",
+    senderAliases: new Map(),
+  });
+  assert.equal(meteredCalls, 1);
+});
+
+test("an ordinary failed call is still reported as a fault, with its error", async () => {
+  const { resetWhatsAppVisionGroupingState } =
+    await import("./whatsapp-vision-grouping.ts");
+  resetWhatsAppVisionGroupingState();
+  warnings.length = 0;
+  meteredCalls = 0;
+  meteredFailure = new Error("OPENAI_HTTP_429");
+  const before = Date.now();
+
+  await runWhatsAppVisionGroupingForGroup({
+    ...scope,
+    messages,
+    mode: "live",
+    senderAliases: new Map(),
+  });
+
+  const failed = warnings.filter(
+    (entry) =>
+      entry.event === "WHATSAPP_VISION_GROUPING_FINGERPRINT_CALL_FAILED",
+  );
+  assert.equal(failed.length, 1);
+  assert.equal(failed[0].fields.error, meteredFailure);
+  const resumeInMs = new Date(failed[0].fields.resumeAt).getTime() - before;
+  assert.ok(resumeInMs >= 15 * 60_000 - 5_000, `resumeInMs=${resumeInMs}`);
+  assert.equal(
+    warnings.some(
+      (entry) =>
+        entry.event === "WHATSAPP_VISION_GROUPING_FINGERPRINT_QUOTA_PAUSED",
+    ),
+    false,
+  );
+});
+
+test("a pause recorded by an earlier process is honoured before the meter is asked", async () => {
+  const { resetWhatsAppVisionGroupingState } =
+    await import("./whatsapp-vision-grouping.ts");
+  resetWhatsAppVisionGroupingState();
+  state.media = [mediaRow];
+  warnings.length = 0;
+  persistedPauses.length = 0;
+  meteredCalls = 0;
+  meteredFailure = quotaRefusal();
+  // What the previous process wrote before it was replaced by a deploy.
+  storedPause = new Date(Date.now() + 60 * 60_000);
+
+  const result = await runWhatsAppVisionGroupingForGroup({
+    ...scope,
+    messages,
+    mode: "live",
+    senderAliases: new Map(),
+  });
+
+  assert.equal(result.read, 0);
+  // The whole point of the stored pause: no refused call, so no quota line.
+  assert.equal(meteredCalls, 0);
+  assert.equal(warnings.length, 0);
+  assert.equal(persistedPauses.length, 0);
+
+  // An expired pause is not a pause: the meter is asked again.
+  resetWhatsAppVisionGroupingState();
+  storedPause = new Date(Date.now() - 1_000);
+  await runWhatsAppVisionGroupingForGroup({
+    ...scope,
+    messages,
+    mode: "live",
+    senderAliases: new Map(),
+  });
+  assert.equal(meteredCalls, 1);
+});
+
+test("an unreadable photo is reported once, not once per pass", async () => {
+  const { resetWhatsAppVisionGroupingState } =
+    await import("./whatsapp-vision-grouping.ts");
+  resetWhatsAppVisionGroupingState();
+  state.media = [mediaRow];
+  warnings.length = 0;
+  meteredCalls = 0;
+  storedPause = null;
+  // The row still says "stored", so the pass keeps trying it.
+  mediaReadError = new Error("ENOENT: no such file");
+
+  for (let pass = 0; pass < 3; pass += 1) {
+    await runWhatsAppVisionGroupingForGroup({
+      ...scope,
+      messages,
+      mode: "live",
+      senderAliases: new Map(),
+    });
+  }
+
+  const readFailures = warnings.filter(
+    (entry) => entry.event === "WHATSAPP_VISION_GROUPING_IMAGE_READ_FAILED",
+  );
+  assert.equal(readFailures.length, 1);
+  assert.equal(readFailures[0].fields.mediaId, "media-1");
+  // A photo that cannot be read is never sent to the meter.
+  assert.equal(meteredCalls, 0);
+  mediaReadError = null;
+});
+
+test("a share the counters say is spent is paused before the meter is asked", async () => {
+  const { resetWhatsAppVisionGroupingState } =
+    await import("./whatsapp-vision-grouping.ts");
+  resetWhatsAppVisionGroupingState();
+  state.media = [mediaRow];
+  warnings.length = 0;
+  meteredCalls = 0;
+  mediaReads = 0;
+  headroomReads.length = 0;
+  persistedPauses.length = 0;
+  storedPause = null;
+  // The buyer-facing features spent the share after the last pause expired:
+  // no vision call was refused, so nothing was recorded — only the counters
+  // know. 210 of a growth plan is past vision's 100, with 290 still left for
+  // everything buyer-facing.
+  storedHeadroom = { used: 210, shareLimit: 100 };
+  const budget = { remainingCalls: 4 };
+
+  const result = await runWhatsAppVisionGroupingForGroup({
+    ...scope,
+    messages,
+    mode: "live",
+    senderAliases: new Map(),
+    budget,
+  });
+
+  assert.equal(result.read, 0);
+  assert.equal(meteredCalls, 0);
+  assert.equal(budget.remainingCalls, 4);
+  const paused = warnings.filter(
+    (entry) =>
+      entry.event === "WHATSAPP_VISION_GROUPING_FINGERPRINT_QUOTA_PAUSED",
+  );
+  assert.equal(paused.length, 1);
+  assert.equal(paused[0].fields.quotaSource, "counters");
+  assert.equal(paused[0].fields.aiGenerationsUsed, 210);
+  assert.equal(paused[0].fields.visionShareLimit, 100);
+  assert.equal(paused[0].fields.images, 1);
+  assert.equal("error" in paused[0].fields, false);
+  // Recorded for the next process exactly as a refusal would be.
+  assert.equal(persistedPauses.length, 1);
+  // Decided at the once-per-process read: the photo was not even read for the
+  // model, and the read before the first call never ran.
+  assert.equal(mediaReads, 0);
+  assert.equal(headroomReads.length, 0);
+
+  await runWhatsAppVisionGroupingForGroup({
+    ...scope,
+    messages,
+    mode: "live",
+    senderAliases: new Map(),
+  });
+  assert.equal(meteredCalls, 0);
+  assert.equal(
+    warnings.filter(
+      (entry) =>
+        entry.event === "WHATSAPP_VISION_GROUPING_FINGERPRINT_QUOTA_PAUSED",
+    ).length,
+    1,
+  );
+});
+
+test("when a pause has expired and the counters still say spent, the meter is not asked", async () => {
+  const { resetWhatsAppVisionGroupingState } =
+    await import("./whatsapp-vision-grouping.ts");
+  resetWhatsAppVisionGroupingState();
+  state.media = [mediaRow];
+  warnings.length = 0;
+  meteredCalls = 0;
+  meteredFailure = quotaRefusal();
+  mediaReads = 0;
+  headroomReads.length = 0;
+  persistedPauses.length = 0;
+  storedPause = null;
+  // Room when this process first looked; spent by the time a photo was ready.
+  storedHeadroom = { used: 5, shareLimit: 100 };
+  preCallHeadroom = { used: 100, shareLimit: 100 };
+  const budget = { remainingCalls: 4 };
+
+  await runWhatsAppVisionGroupingForGroup({
+    ...scope,
+    messages,
+    mode: "live",
+    senderAliases: new Map(),
+    budget,
+  });
+
+  assert.equal(headroomReads.length, 1);
+  // The photo was read for the model, but the meter was never asked.
+  assert.equal(mediaReads, 1);
+  assert.equal(meteredCalls, 0);
+  assert.equal(budget.remainingCalls, 4);
+  const paused = warnings.filter(
+    (entry) =>
+      entry.event === "WHATSAPP_VISION_GROUPING_FINGERPRINT_QUOTA_PAUSED",
+  );
+  assert.equal(paused.length, 1);
+  assert.equal(paused[0].fields.quotaSource, "counters");
+  assert.equal(paused[0].fields.aiGenerationsUsed, 100);
+  assert.equal(paused[0].fields.visionShareLimit, 100);
+  assert.equal(persistedPauses.length, 1);
+  assert.equal(
+    warnings.some(
+      (entry) =>
+        entry.event === "WHATSAPP_VISION_GROUPING_FINGERPRINT_CALL_FAILED",
+    ),
+    false,
+  );
+  preCallHeadroom = null;
+});
+
+test("counters that cannot be read leave the decision to the meter", async () => {
+  const { resetWhatsAppVisionGroupingState } =
+    await import("./whatsapp-vision-grouping.ts");
+  resetWhatsAppVisionGroupingState();
+  state.media = [mediaRow];
+  warnings.length = 0;
+  meteredCalls = 0;
+  meteredFailure = quotaRefusal();
+  storedHeadroom = { used: 210, shareLimit: 100 };
+  // Both reads fail: a failed read must never be read as «spent».
+  stateReadError = new Error("ECONNRESET");
+  headroomReadError = new Error("ECONNRESET");
+
+  await runWhatsAppVisionGroupingForGroup({
+    ...scope,
+    messages,
+    mode: "live",
+    senderAliases: new Map(),
+  });
+
+  // The meter is the authority when the counters cannot say.
+  assert.equal(meteredCalls, 1);
+  const paused = warnings.filter(
+    (entry) =>
+      entry.event === "WHATSAPP_VISION_GROUPING_FINGERPRINT_QUOTA_PAUSED",
+  );
+  assert.equal(paused.length, 1);
+  assert.equal(paused[0].fields.quotaSource, "meter");
+  // The failure to read is a debug line, not a warning about the group.
+  assert.equal(
+    warnings.some(
+      (entry) => entry.event === "WHATSAPP_VISION_GROUPING_GROUP_FAILED",
+    ),
+    false,
+  );
+  stateReadError = null;
+  headroomReadError = null;
+  storedHeadroom = null;
+});

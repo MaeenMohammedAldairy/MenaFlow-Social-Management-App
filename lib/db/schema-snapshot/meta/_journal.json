@@ -204,6 +204,13 @@
       "when": 1796763649963,
       "tag": "0028_bright_prima",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1796767926630,
+      "tag": "0029_narrow_ultron",
+      "breakpoints": true
     }
   ]
 }

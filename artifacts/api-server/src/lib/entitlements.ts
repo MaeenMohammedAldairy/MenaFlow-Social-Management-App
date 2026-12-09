@@ -166,3 +166,22 @@ export function entitlementsForRow(
     now,
   );
 }
+
+/**
+ * The ceiling `consumeSubscriptionUsage` enforces for an optional feature's
+ * sub-budget: its share of the plan's limit for the meter, floored and never
+ * below zero — or the plan's own limit when no share is given. Pure, like the
+ * rest of this module, so the meter and a read of the counters that precedes it
+ * (`readVisionGroupingQuotaHeadroom`) derive the same ceiling from the same plan.
+ */
+export function resolveMeteredShareLimit(
+  planLimit: number,
+  maxShare: number | undefined,
+): number {
+  return maxShare !== undefined &&
+    Number.isFinite(maxShare) &&
+    Number.isFinite(planLimit) &&
+    planLimit > 0
+    ? Math.max(0, Math.floor(planLimit * Math.max(0, Math.min(1, maxShare))))
+    : planLimit;
+}
