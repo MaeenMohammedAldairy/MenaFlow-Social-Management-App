@@ -1,0 +1,1 @@
+ALTER TABLE "mena_workspace_subscriptions" ADD COLUMN "vision_quota_paused_until" timestamp with time zone;

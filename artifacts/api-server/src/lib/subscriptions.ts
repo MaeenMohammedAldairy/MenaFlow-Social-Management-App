@@ -16,10 +16,12 @@ import {
 import {
   entitlementsForRow,
   resolveEntitlements,
+  resolveMeteredShareLimit,
   type SubscriptionStatus,
 } from "./entitlements.ts";
 import { ensureSubscription } from "./entitlement-store.ts";
 import { notifyQuotaExhausted } from "./push-notifications";
+import { planQuotaExhaustedAlert } from "./quota-alert-policy.ts";
 
 export {
   subscriptionPlans,
@@ -101,7 +103,15 @@ export async function consumeSubscriptionUsage(
      */
     maxShare?: number;
   },
-): Promise<{ allowed: boolean; used: number; limit: number; periodKey: string }> {
+): Promise<{
+  allowed: boolean;
+  used: number;
+  /** The ceiling that was enforced — the plan's, or a sub-budget's share of it. */
+  limit: number;
+  /** The plan's own limit for the meter, whatever ceiling was enforced. */
+  planLimit: number;
+  periodKey: string;
+}> {
   const now = new Date();
   // A missing row is a self-healing condition, not a 500 for the merchant.
   await ensureSubscription(workspaceId);
@@ -127,13 +137,7 @@ export async function consumeSubscriptionUsage(
     );
     const periodKey = entitlements.periodKey;
     const planLimit = entitlements.plan.limits[meter];
-    const limit =
-      options?.maxShare !== undefined &&
-      Number.isFinite(options.maxShare) &&
-      Number.isFinite(planLimit) &&
-      planLimit > 0
-        ? Math.max(0, Math.floor(planLimit * Math.max(0, Math.min(1, options.maxShare))))
-        : planLimit;
+    const limit = resolveMeteredShareLimit(planLimit, options?.maxShare);
 
     await transaction
       .insert(workspaceSubscriptionUsage)
@@ -189,11 +193,12 @@ export async function consumeSubscriptionUsage(
         allowed: false,
         used: current?.[meter] ?? 0,
         limit,
+        planLimit,
         periodKey,
       };
     }
 
-    return { allowed: true, used: usage.used, limit, periodKey };
+    return { allowed: true, used: usage.used, limit, planLimit, periodKey };
   });
 
   if (!outcome.allowed) {
@@ -201,15 +206,28 @@ export async function consumeSubscriptionUsage(
     // through the shared pool, so running it here would write on a different
     // connection while this one still holds the subscription row lock.
     //
+    // Only a spent plan is worth an alert. A refusal from an optional
+    // sub-budget (vision grouping's share) leaves the workspace with budget
+    // for everything buyer-facing, and the alert is deduplicated per period —
+    // spending it here would silence the real exhaustion later in the month.
+    // `planQuotaExhaustedAlert` decides, on the plan limit rather than on the
+    // ceiling that refused.
+    //
     // `notifyQuotaExhausted` never throws, so a failed alert cannot turn a
     // quota denial into a 500 for the merchant.
-    await notifyQuotaExhausted({
-      workspaceId,
-      meter,
+    const alert = planQuotaExhaustedAlert({
       used: outcome.used,
-      limit: outcome.limit,
-      periodKey: outcome.periodKey,
+      planLimit: outcome.planLimit,
     });
+    if (alert.notify) {
+      await notifyQuotaExhausted({
+        workspaceId,
+        meter,
+        used: alert.used,
+        limit: alert.limit,
+        periodKey: outcome.periodKey,
+      });
+    }
   }
 
   return outcome;

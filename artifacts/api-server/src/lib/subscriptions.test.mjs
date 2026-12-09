@@ -105,6 +105,12 @@ async function loadSubscriptions({ subscriptionRow, updateReturning, selectUsage
         plan: { id: row.planId, limits: { postsCreated: 5, aiGenerations: 10, channels: 1 } },
         periodKey: "2026-12",
       });
+      // The pure arithmetic the meter shares with the vision pre-check; the real
+      // one, so the bundled meter computes the same ceiling it does in production.
+      export const resolveMeteredShareLimit = (planLimit, maxShare) =>
+        maxShare !== undefined && Number.isFinite(maxShare) && Number.isFinite(planLimit) && planLimit > 0
+          ? Math.max(0, Math.floor(planLimit * Math.max(0, Math.min(1, maxShare))))
+          : planLimit;
     `,
   };
   globalThis.__subsTest.subRow = subscriptionRow;
@@ -171,9 +177,34 @@ test("consumeSubscriptionUsage grants under limit, notifies when exhausted, and 
     allowed: true,
     used: 4,
     limit: 5,
+    planLimit: 10,
     periodKey: "2026-12",
   });
   assert.equal(allowedNotify.length, 0);
+
+  // A share refusal is not a spent plan: 6 of vision's 5 is refused, but the
+  // plan still has 4 left, so the merchant is not told his quota is exhausted —
+  // and the period's one `aiGenerations` alert is kept for the real exhaustion.
+  const shareNotify = [];
+  const shareDenied = await loadSubscriptions({
+    subscriptionRow: freeSub,
+    updateReturning: [],
+    selectUsage: { aiGenerations: 6, postsCreated: 0 },
+    notifyCalls: shareNotify,
+  });
+  const shareOutcome = await shareDenied.mod.consumeSubscriptionUsage(
+    "ws1",
+    "aiGenerations",
+    { maxShare: 0.5 },
+  );
+  assert.deepEqual(shareOutcome, {
+    allowed: false,
+    used: 6,
+    limit: 5,
+    planLimit: 10,
+    periodKey: "2026-12",
+  });
+  assert.equal(shareNotify.length, 0);
 
   // Exhausted path notifies post-transaction
   const deniedNotify = [];
@@ -188,6 +219,7 @@ test("consumeSubscriptionUsage grants under limit, notifies when exhausted, and 
     allowed: false,
     used: 10,
     limit: 10,
+    planLimit: 10,
     periodKey: "2026-12",
   });
   assert.equal(deniedNotify.length, 1);

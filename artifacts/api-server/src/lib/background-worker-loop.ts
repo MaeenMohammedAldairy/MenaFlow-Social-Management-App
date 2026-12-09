@@ -16,6 +16,13 @@ export type BackgroundWorkerLoopOptions = {
   suppressErrorLog?: (error: unknown) => boolean;
   /** Retry delay while `beforeRun` holds the loop (default min(interval, 5s)). */
   holdRetryMs?: number;
+  /**
+   * How often the same repeating fault is reported in full (default 5 minutes).
+   * A worker whose pass throws every tick used to print a stack trace per tick
+   * — 28,800 a day at the default interval — which buries the first occurrence
+   * an operator actually needs. The counters in `/readyz` keep counting.
+   */
+  errorLogIntervalMs?: number;
 };
 
 /**
@@ -107,13 +114,15 @@ export function backgroundWorkerSnapshots(
 export function staleBackgroundWorkers(
   snapshots: readonly BackgroundWorkerSnapshot[] = backgroundWorkerSnapshots(),
 ): string[] {
-  return snapshots.filter((snapshot) => snapshot.stale).map((snapshot) => snapshot.name);
+  return snapshots
+    .filter((snapshot) => snapshot.stale)
+    .map((snapshot) => snapshot.name);
 }
 
 export function startBackgroundWorkerLoop(
   name: string,
   runOnce: () => Promise<number>,
-  onError: (error: unknown) => void,
+  onError: (error: unknown, context?: { consecutiveErrors: number }) => void,
   idleIntervalMs = 3_000,
   drainImmediately = true,
   options: BackgroundWorkerLoopOptions = {},
@@ -124,6 +133,12 @@ export function startBackgroundWorkerLoop(
   let stopping = false;
   let timer: NodeJS.Timeout | null = null;
   let activeRun: Promise<void> | null = null;
+  // The fault reported last, and when. A repeating fault is reported in full
+  // once per `errorLogIntervalMs`; a different one is reported at once, because
+  // a new message means the previous diagnosis no longer applies.
+  let lastErrorSignature: string | null = null;
+  let lastErrorLoggedAt = 0;
+  const errorLogIntervalMs = options.errorLogIntervalMs ?? 5 * 60_000;
 
   const state: BackgroundWorkerState = {
     intervalMs: idleIntervalMs,
@@ -155,19 +170,34 @@ export function startBackgroundWorkerLoop(
     activeRun = Promise.resolve()
       .then(async () => {
         if (options.beforeRun && !(await options.beforeRun())) {
-          schedule(options.holdRetryMs ?? Math.min(Math.max(idleIntervalMs, 1_000), 5_000));
+          schedule(
+            options.holdRetryMs ??
+              Math.min(Math.max(idleIntervalMs, 1_000), 5_000),
+          );
           return;
         }
         if (stopping) return;
         const processed = await runOnce();
         state.consecutiveErrors = 0;
+        // A streak that ended is a streak that ended: the next failure is a new
+        // fault to an operator reading the log, and is reported in full.
+        lastErrorSignature = null;
         schedule(drainImmediately && processed > 0 ? 0 : idleIntervalMs);
       })
       .catch((error: unknown) => {
         state.consecutiveErrors += 1;
         state.lastError = describeError(error);
         state.lastErrorAt = Date.now();
-        if (!options.suppressErrorLog?.(error)) onError(error);
+        if (!options.suppressErrorLog?.(error)) {
+          const signature = state.lastError;
+          const changed = signature !== lastErrorSignature;
+          const due = Date.now() - lastErrorLoggedAt >= errorLogIntervalMs;
+          if (changed || due) {
+            lastErrorSignature = signature;
+            lastErrorLoggedAt = Date.now();
+            onError(error, { consecutiveErrors: state.consecutiveErrors });
+          }
+        }
         schedule(idleIntervalMs);
       })
       .finally(() => {

@@ -5,7 +5,8 @@ import {
   type SubscriptionPlan,
 } from "./plan-catalog.ts";
 
-export type SubscriptionStatus = "trialing" | "active" | "canceled" | "past_due";
+export type SubscriptionStatus =
+  "trialing" | "active" | "canceled" | "past_due";
 
 /** Only the fields the rules need, so this module stays free of database imports. */
 export type SubscriptionRow = {
@@ -104,8 +105,7 @@ export function resolveEntitlements(
   }
 
   if (state.status === "active") {
-    const periodOpen =
-      !state.currentPeriodEnd || state.currentPeriodEnd > now;
+    const periodOpen = !state.currentPeriodEnd || state.currentPeriodEnd > now;
     // A billing-period bucket exists only when both bounds are set and the
     // period has not ended. Without the end-date check, an `active` row whose
     // renewal never arrived kept paid limits forever against a frozen
@@ -165,4 +165,23 @@ export function entitlementsForRow(
     },
     now,
   );
+}
+
+/**
+ * The ceiling `consumeSubscriptionUsage` enforces for an optional feature's
+ * sub-budget: its share of the plan's limit for the meter, floored and never
+ * below zero — or the plan's own limit when no share is given. Pure, like the
+ * rest of this module, so the meter and a read of the counters that precedes it
+ * (`readVisionGroupingQuotaHeadroom`) derive the same ceiling from the same plan.
+ */
+export function resolveMeteredShareLimit(
+  planLimit: number,
+  maxShare: number | undefined,
+): number {
+  return maxShare !== undefined &&
+    Number.isFinite(maxShare) &&
+    Number.isFinite(planLimit) &&
+    planLimit > 0
+    ? Math.max(0, Math.floor(planLimit * Math.max(0, Math.min(1, maxShare))))
+    : planLimit;
 }
