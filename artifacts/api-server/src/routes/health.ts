@@ -19,7 +19,7 @@ router.get("/healthz", (_req, res) => {
   res.json(data);
 });
 
-router.get("/readyz", async (_req, res) => {
+router.get("/readyz", async (req, res) => {
   try {
     await db.execute(sql`SELECT 1`);
     if (!(await processSchemaGate.shouldRun())) {
@@ -36,10 +36,27 @@ router.get("/readyz", async (_req, res) => {
     // every resumed instance reads stale until its first pass lands, and a probe
     // that flaps on cold starts trains nobody to read it.
     const workers = backgroundWorkerSnapshots();
+    const staleWorkers = staleBackgroundWorkers(workers);
+    // `?strict=1` turns stale workers into a 503. The default stays a 200
+    // because a cold-starting instance is stale until its first pass lands
+    // and a flapping probe teaches nobody to read it — but an external uptime
+    // monitor that keys off the status code alone needs this opt-in or it
+    // will never see a silently dead worker loop.
+    const strict = ["1", "true", "yes"].includes(
+      typeof req.query?.strict === "string" ? req.query.strict.toLowerCase() : "",
+    );
+    if (strict && staleWorkers.length > 0) {
+      logger.warn(
+        { staleWorkers },
+        "Strict readiness probe failed: stale workers",
+      );
+      res.status(503).json({ status: "error", reason: "stale-workers", staleWorkers });
+      return;
+    }
     res.json({
       status: "ok",
       workers,
-      staleWorkers: staleBackgroundWorkers(workers),
+      staleWorkers,
     });
   } catch (err) {
     logger.error({ err }, "Readiness check failed");

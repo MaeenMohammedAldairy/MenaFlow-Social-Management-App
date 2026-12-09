@@ -143,7 +143,7 @@ export function ProductExtractionQueueStrip({
 const styles = StyleSheet.create({
   stripPanel: { gap: 9 },
   heading: { fontSize: 14, fontWeight: "700", textAlign: "right" },
-  helper: { fontSize: 13.5, lineHeight: 21, textAlign: "right" },
+  helper: { fontSize: 14, lineHeight: 21, textAlign: "right" },
   disclosureAction: {
     minHeight: 44,
     flexDirection: "row",
@@ -151,5 +151,5 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     gap: 8,
   },
-  link: { fontSize: 13.5, fontWeight: "700" },
+  link: { fontSize: 14, fontWeight: "700" },
 });

@@ -22,7 +22,7 @@ export const styles = StyleSheet.create({
     borderRadius: radius.pill,
     paddingHorizontal: spacing.lg,
   },
-  createPostLabel: { fontSize: 13.5, fontWeight: "700" },
+  createPostLabel: { fontSize: 14, fontWeight: "700" },
   emptyStatePrimaryAction: {
     minHeight: 48,
     flexDirection: "row",
@@ -59,7 +59,7 @@ export const styles = StyleSheet.create({
   },
   autoPublishTitleCopy: { flex: 1, gap: 2 },
   autoPublishDescription: {
-    fontSize: 13.5,
+    fontSize: 14,
     lineHeight: 19,
     textAlign: "right",
   },
@@ -140,7 +140,7 @@ export const styles = StyleSheet.create({
     borderRadius: radius.pill,
     paddingHorizontal: spacing.sm + 2,
   },
-  autoPublishChipText: { flexShrink: 1, fontSize: 12.5, fontWeight: "700" },
+  autoPublishChipText: { flexShrink: 1, fontSize: 12, fontWeight: "700" },
   // One decision strip above the list: what to approve next, not another card
   // to scroll past. Kept to two lines so it never pushes the list down.
   reviewRound: {
@@ -179,7 +179,7 @@ export const styles = StyleSheet.create({
     textAlign: "right",
   },
   reviewRoundHint: {
-    fontSize: 11.5,
+    fontSize: 12,
     textAlign: "right",
   },
   resultsSummary: {
@@ -248,7 +248,7 @@ export const styles = StyleSheet.create({
     paddingHorizontal: spacing.sm,
     paddingVertical: 2,
   },
-  groupCountText: { fontSize: 11.5, fontWeight: "700" },
+  groupCountText: { fontSize: 12, fontWeight: "700" },
   postHeader: {
     flexDirection: "row",
     alignItems: "center",
@@ -292,8 +292,8 @@ export const styles = StyleSheet.create({
     padding: spacing.sm + 2,
   },
   noticeTextWrap: { flex: 1, gap: 2 },
-  noticeTitle: { fontSize: 12.5, fontWeight: "800", textAlign: "right" },
-  noticeBody: { fontSize: 12.5, lineHeight: 19, textAlign: "right" },
+  noticeTitle: { fontSize: 12, fontWeight: "800", textAlign: "right" },
+  noticeBody: { fontSize: 12, lineHeight: 19, textAlign: "right" },
   reviewPreviewButton: {
     minHeight: 44,
     borderRadius: spacing.sm,
@@ -333,7 +333,7 @@ export const styles = StyleSheet.create({
     justifyContent: "center",
     gap: 6,
   },
-  mediaVideoLabel: { fontSize: 12.5, fontWeight: "700" },
+  mediaVideoLabel: { fontSize: 12, fontWeight: "700" },
   mediaLabel: { fontSize: 13, fontWeight: "700" },
   postBody: { textAlign: "right", fontSize: 14, lineHeight: 22 },
   sourceText: { textAlign: "right", fontSize: 13, lineHeight: 19 },
@@ -343,7 +343,7 @@ export const styles = StyleSheet.create({
     padding: spacing.sm + 2,
     gap: 4,
   },
-  sourceBoxLabel: { fontSize: 11.5, fontWeight: "700", textAlign: "right" },
+  sourceBoxLabel: { fontSize: 12, fontWeight: "700", textAlign: "right" },
   engagementStrip: {
     borderWidth: 1,
     borderRadius: 14,
@@ -373,7 +373,7 @@ export const styles = StyleSheet.create({
     justifyContent: "space-between",
     gap: spacing.sm,
   },
-  engagementMetaText: { fontSize: 11.5 },
+  engagementMetaText: { fontSize: 12 },
   postFooter: {
     flexDirection: "row",
     alignItems: "center",
@@ -502,7 +502,7 @@ export const styles = StyleSheet.create({
     paddingVertical: 6,
     borderRadius: radius.pill,
   },
-  reviewAction: { fontSize: 13.5, fontWeight: "800" },
+  reviewAction: { fontSize: 14, fontWeight: "800" },
   channelChips: {
     flexDirection: "row",
     flexWrap: "wrap",
@@ -624,7 +624,7 @@ export const styles = StyleSheet.create({
     justifyContent: "center",
     paddingHorizontal: 6,
   },
-  editMediaIndexText: { fontSize: 11.5, fontWeight: "800" },
+  editMediaIndexText: { fontSize: 12, fontWeight: "800" },
   editMediaOrder: { fontSize: 12, fontWeight: "700" },
   editMediaActions: {
     flexDirection: "row",
@@ -647,7 +647,7 @@ export const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  editMediaAction: { fontSize: 12.5, fontWeight: "800", paddingHorizontal: 2 },
+  editMediaAction: { fontSize: 12, fontWeight: "800", paddingHorizontal: 2 },
   modalActions: {
     flexDirection: "row",
     justifyContent: "space-between",
@@ -786,7 +786,7 @@ export const styles = StyleSheet.create({
     borderRadius: radius.pill,
     paddingHorizontal: spacing.sm + 2,
   },
-  activeFilterChipText: { fontSize: 12.5, fontWeight: "700" },
+  activeFilterChipText: { fontSize: 12, fontWeight: "700" },
   // --- Post details screen (/post/[id]) ---
   detailsStack: { gap: spacing.md },
   detailsSummary: { gap: spacing.sm + 2 },
@@ -814,7 +814,7 @@ export const styles = StyleSheet.create({
     textAlign: "right",
   },
   detailsSectionHeading: {
-    fontSize: 13.5,
+    fontSize: 14,
     fontWeight: "800",
     textAlign: "right",
   },
@@ -832,7 +832,7 @@ export const styles = StyleSheet.create({
   },
   detailsSectionTitleText: {
     flex: 1,
-    fontSize: 15.5,
+    fontSize: 16,
     fontWeight: "800",
     textAlign: "right",
   },
@@ -902,7 +902,7 @@ export const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  detailsMetaLabel: { fontSize: 12.5 },
+  detailsMetaLabel: { fontSize: 12 },
   detailsMetaValue: {
     flexShrink: 1,
     fontSize: 13,
@@ -922,7 +922,7 @@ export const styles = StyleSheet.create({
     flexWrap: "wrap",
     gap: 6,
   },
-  detailsChannelName: { fontSize: 13.5, fontWeight: "800" },
+  detailsChannelName: { fontSize: 14, fontWeight: "800" },
   detailsEngagementCard: {
     gap: spacing.sm + 2,
     borderWidth: 1,
@@ -952,7 +952,7 @@ export const styles = StyleSheet.create({
     justifyContent: "center",
     marginBottom: 2,
   },
-  detailsMetricLabel: { fontSize: 11.5, textAlign: "right" },
+  detailsMetricLabel: { fontSize: 12, textAlign: "right" },
   detailsMetricValue: { fontSize: 17, fontWeight: "800", textAlign: "right" },
   detailsActions: {
     gap: spacing.sm,

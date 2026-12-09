@@ -814,7 +814,7 @@ function ActivityFilterRow<T extends string>({
 
 const styles = StyleSheet.create({
   errorPanel: { gap: 10 },
-  errorText: { fontSize: 13.5, lineHeight: 20, textAlign: "right" },
+  errorText: { fontSize: 14, lineHeight: 20, textAlign: "right" },
   retryButtons: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   filtersPanel: { gap: 16 },
   filtersHeading: {
@@ -835,7 +835,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  filtersTitle: { fontSize: 14.5, fontWeight: "800", textAlign: "right" },
+  filtersTitle: { fontSize: 15, fontWeight: "800", textAlign: "right" },
   clearFiltersButton: {
     minHeight: 44,
     flexDirection: "row",
@@ -846,7 +846,7 @@ const styles = StyleSheet.create({
   },
   clearFiltersText: { fontSize: 13, fontWeight: "700" },
   filterGroup: { gap: 8 },
-  filterHeading: { fontSize: 13.5, fontWeight: "700", textAlign: "right" },
+  filterHeading: { fontSize: 14, fontWeight: "700", textAlign: "right" },
   filterOptions: { flexDirection: "row", gap: 8, paddingVertical: 2 },
   filterOption: {
     minHeight: 44,
@@ -906,7 +906,7 @@ const styles = StyleSheet.create({
   },
   activityDescription: {
     width: "100%",
-    fontSize: 13.5,
+    fontSize: 14,
     lineHeight: 20,
     textAlign: "right",
   },

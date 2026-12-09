@@ -67,10 +67,10 @@ export const ProductCard = React.memo(function ProductCard({
   const lowStock = isLowStock(product, available);
   const hasExtraDetails = Boolean(
     product.description.trim() ||
-      product.sku ||
-      product.aliases.length ||
-      product.inventoryTracked ||
-      product.publicationHistory?.length,
+    product.sku ||
+    product.aliases.length ||
+    product.inventoryTracked ||
+    product.publicationHistory?.length,
   );
 
   return (
@@ -229,10 +229,7 @@ export const ProductCard = React.memo(function ProductCard({
         </Text>
       ) : null}
       <View
-        style={[
-          styles.productCardActionRow,
-          { borderTopColor: colors.border },
-        ]}
+        style={[styles.productCardActionRow, { borderTopColor: colors.border }]}
       >
         <Pressable
           accessibilityRole="button"
@@ -265,7 +262,12 @@ export const ProductCard = React.memo(function ProductCard({
           ]}
         >
           <Icon name="share-2" size={14} color={colors.accentForeground} />
-          <Text style={[styles.productCardShareText, { color: colors.accentForeground }]}>
+          <Text
+            style={[
+              styles.productCardShareText,
+              { color: colors.accentForeground },
+            ]}
+          >
             مشاركة
           </Text>
         </Pressable>
@@ -274,9 +276,7 @@ export const ProductCard = React.memo(function ProductCard({
         <>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={
-              `${detailsOpen ? "إخفاء" : "عرض"} معلومات ${product.name}`
-            }
+            accessibilityLabel={`${detailsOpen ? "إخفاء" : "عرض"} معلومات ${product.name}`}
             accessibilityState={{ expanded: detailsOpen }}
             onPress={() => setDetailsOpen((open) => !open)}
             style={[
@@ -297,23 +297,32 @@ export const ProductCard = React.memo(function ProductCard({
             <View style={styles.detailsDrawerBody}>
               {product.description.trim() ? (
                 <Text
-                  style={[styles.description, { color: colors.mutedForeground }]}
+                  style={[
+                    styles.description,
+                    { color: colors.mutedForeground },
+                  ]}
                 >
                   {product.description.trim()}
                 </Text>
               ) : null}
               {product.sku ? (
-                <Text style={[styles.helper, { color: colors.mutedForeground }]}>
+                <Text
+                  style={[styles.helper, { color: colors.mutedForeground }]}
+                >
                   رقم المنتج: {product.sku}
                 </Text>
               ) : null}
               {product.aliases.length ? (
-                <Text style={[styles.helper, { color: colors.mutedForeground }]}>
+                <Text
+                  style={[styles.helper, { color: colors.mutedForeground }]}
+                >
                   أسماء بديلة: {product.aliases.join("، ")}
                 </Text>
               ) : null}
               {product.inventoryTracked ? (
-                <Text style={[styles.helper, { color: colors.mutedForeground }]}>
+                <Text
+                  style={[styles.helper, { color: colors.mutedForeground }]}
+                >
                   المخزون المتاح: {formatArabicNumber(available)}
                   {product.stockReserved > 0
                     ? ` · محجوز: ${formatArabicNumber(product.stockReserved)}`
@@ -324,8 +333,11 @@ export const ProductCard = React.memo(function ProductCard({
                 </Text>
               ) : null}
               {product.publicationHistory?.length ? (
-                <Text style={[styles.helper, { color: colors.mutedForeground }]}>
-                  عمليات نشر سابقة: {formatArabicNumber(product.publicationHistory.length)}
+                <Text
+                  style={[styles.helper, { color: colors.mutedForeground }]}
+                >
+                  عمليات نشر سابقة:{" "}
+                  {formatArabicNumber(product.publicationHistory.length)}
                 </Text>
               ) : null}
             </View>
@@ -364,9 +376,7 @@ export function ProductPublicationStatus({
     snapshot?.jobs.filter(
       (job) => job.status === "failed" || job.status === "action_required",
     ) ?? [];
-  const visibleJobs = detailsOpen
-    ? (snapshot?.jobs ?? [])
-    : attentionJobs;
+  const visibleJobs = detailsOpen ? (snapshot?.jobs ?? []) : attentionJobs;
   return (
     <View style={styles.section}>
       <Text style={[styles.sectionTitle, { color: colors.foreground }]}>
@@ -412,9 +422,9 @@ export function ProductPublicationStatus({
           </Text>
           {progress?.needsAction ? (
             <Text style={[styles.helper, { color: colors.warning }]}>
-              {formatArabicNumber(progress.needsAction)} من العمليات تحتاج إجراءً منك
-              (غالباً إعادة ربط الحساب)؛ إعادة المحاولة لا تُصلحها. عالج السبب ثم
-              أعد النشر.
+              {formatArabicNumber(progress.needsAction)} من العمليات تحتاج إجراءً
+              منك (غالباً إعادة ربط الحساب)؛ إعادة المحاولة لا تُصلحها. عالج السبب
+              ثم أعد النشر.
             </Text>
           ) : null}
           {snapshot.jobs.length > 0 ? (
@@ -544,7 +554,7 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   marginChip: {
-    fontSize: 11.5,
+    fontSize: 12,
     fontWeight: "800",
     borderRadius: 8,
     overflow: "hidden",
@@ -559,7 +569,7 @@ const styles = StyleSheet.create({
     fontSize: 12,
   },
   description: { fontSize: 14, lineHeight: 21, textAlign: "right" },
-  helper: { fontSize: 13.5, lineHeight: 21, textAlign: "right" },
+  helper: { fontSize: 14, lineHeight: 21, textAlign: "right" },
   lowStockNotice: {
     flexDirection: "row",
     alignItems: "center",
@@ -611,7 +621,7 @@ const styles = StyleSheet.create({
   },
   productCardActionText: {
     flex: 1,
-    fontSize: 13.5,
+    fontSize: 14,
     fontWeight: "700",
     textAlign: "right",
   },
@@ -625,7 +635,7 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
   },
   productCardShareText: {
-    fontSize: 12.5,
+    fontSize: 12,
     fontWeight: "700",
   },
   publicationPanel: { gap: 10 },

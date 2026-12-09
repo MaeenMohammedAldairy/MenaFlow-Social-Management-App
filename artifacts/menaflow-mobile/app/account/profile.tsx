@@ -1,8 +1,17 @@
 import React, { useEffect, useState } from "react";
-import { ActivityIndicator, Image, Pressable, StyleSheet, View } from "react-native";
+import {
+  ActivityIndicator,
+  Image,
+  Pressable,
+  StyleSheet,
+  View,
+} from "react-native";
 import { usePreventRemove } from "expo-router";
 import { useUser } from "@clerk/expo";
-import { CairoText as Text, CairoTextInput as TextInput } from "@/components/CairoTypography";
+import {
+  CairoText as Text,
+  CairoTextInput as TextInput,
+} from "@/components/CairoTypography";
 import {
   BrandHeader,
   confirmDiscardChanges,
@@ -33,7 +42,8 @@ function LocalProfileScreen() {
       <Panel style={styles.panel}>
         <SectionTitle title="وضع التطوير المحلي" />
         <Text style={[styles.message, { color: colors.mutedForeground }]}>
-          لا توجد جلسة مستخدم موثقة في وضع التطوير المحلي. سجّل الدخول عبر Clerk لتعديل ملفك الشخصي وحفظ الإعداد.
+          لا توجد جلسة مستخدم موثقة في وضع التطوير المحلي. سجّل الدخول عبر Clerk
+          لتعديل ملفك الشخصي وحفظ الإعداد.
         </Text>
       </Panel>
     </Page>
@@ -59,18 +69,20 @@ function AuthenticatedProfileScreen() {
   const [errorMessage, setErrorMessage] = useState("");
   const [successMessage, setSuccessMessage] = useState("");
   const [allowRemoval, setAllowRemoval] = useState(false);
-  const displayName = [firstName.trim(), lastName.trim()].filter(Boolean).join(" ");
+  const displayName = [firstName.trim(), lastName.trim()]
+    .filter(Boolean)
+    .join(" ");
   const changed =
     firstName.trim() !== savedFirstName.trim() ||
     lastName.trim() !== savedLastName.trim();
   const emailAddress = user?.primaryEmailAddress;
   const emailVerified = emailAddress?.verification?.status === "verified";
   const accountCreatedAt = user?.createdAt
-    ? formatArabicDate(user.createdAt, {
+    ? (formatArabicDate(user.createdAt, {
         day: "numeric",
         month: "long",
         year: "numeric",
-      }) ?? "غير متاح"
+      }) ?? "غير متاح")
     : "غير متاح";
 
   usePreventRemove(changed && !saving && !allowRemoval, ({ repeat }) => {
@@ -166,22 +178,39 @@ function AuthenticatedProfileScreen() {
                   style={[styles.avatar, { backgroundColor: colors.secondary }]}
                 />
               ) : (
-                <View style={[styles.avatar, styles.avatarFallback, { backgroundColor: colors.accent }]}>
+                <View
+                  style={[
+                    styles.avatar,
+                    styles.avatarFallback,
+                    { backgroundColor: colors.accent },
+                  ]}
+                >
                   <Icon name="user" size={26} color={colors.primary} />
                 </View>
               )}
               <View style={styles.identityCopy}>
-                <Text style={[styles.identityName, { color: colors.foreground }]}>
+                <Text
+                  style={[styles.identityName, { color: colors.foreground }]}
+                >
                   {displayName || "أكمل اسمك"}
                 </Text>
-                <Text style={[styles.identityEmail, { color: colors.mutedForeground }]}>
+                <Text
+                  style={[
+                    styles.identityEmail,
+                    { color: colors.mutedForeground },
+                  ]}
+                >
                   {emailAddress?.emailAddress || "لا يوجد بريد إلكتروني"}
                 </Text>
                 <View style={styles.statusRow}>
                   <View
                     style={[
                       styles.statusDot,
-                      { backgroundColor: displayName ? colors.primary : colors.warning },
+                      {
+                        backgroundColor: displayName
+                          ? colors.primary
+                          : colors.warning,
+                      },
                     ]}
                   />
                   <Text
@@ -195,7 +224,9 @@ function AuthenticatedProfileScreen() {
                 </View>
               </View>
             </View>
-            <Text style={[styles.label, { color: colors.foreground }]}>الاسم الأول</Text>
+            <Text style={[styles.label, { color: colors.foreground }]}>
+              الاسم الأول
+            </Text>
             <TextInput
               value={firstName}
               onChangeText={(value) => {
@@ -219,7 +250,9 @@ function AuthenticatedProfileScreen() {
                 },
               ]}
             />
-            <Text style={[styles.label, { color: colors.foreground }]}>اسم العائلة (اختياري)</Text>
+            <Text style={[styles.label, { color: colors.foreground }]}>
+              اسم العائلة (اختياري)
+            </Text>
             <TextInput
               value={lastName}
               onChangeText={(value) => {
@@ -244,7 +277,9 @@ function AuthenticatedProfileScreen() {
                 },
               ]}
             />
-            <Text style={[styles.label, { color: colors.foreground }]}>البريد الإلكتروني</Text>
+            <Text style={[styles.label, { color: colors.foreground }]}>
+              البريد الإلكتروني
+            </Text>
             <TextInput
               value={emailAddress?.emailAddress ?? "لا يوجد بريد إلكتروني"}
               editable={false}
@@ -271,7 +306,9 @@ function AuthenticatedProfileScreen() {
                   size={16}
                   color={emailVerified ? colors.primary : colors.warning}
                 />
-                <Text style={[styles.infoTitle, { color: colors.mutedForeground }]}>
+                <Text
+                  style={[styles.infoTitle, { color: colors.mutedForeground }]}
+                >
                   حالة البريد
                 </Text>
               </View>
@@ -282,24 +319,34 @@ function AuthenticatedProfileScreen() {
               </Text>
               <View style={styles.infoLabel}>
                 <Icon name="user" size={16} color={colors.mutedForeground} />
-                <Text style={[styles.infoTitle, { color: colors.mutedForeground }]}>
+                <Text
+                  style={[styles.infoTitle, { color: colors.mutedForeground }]}
+                >
                   تاريخ إنشاء الحساب
                 </Text>
               </View>
             </View>
             {errorMessage ? (
-              <Text accessibilityRole="alert" style={[styles.error, { color: colors.destructive }]}>
+              <Text
+                accessibilityRole="alert"
+                style={[styles.error, { color: colors.destructive }]}
+              >
                 {errorMessage}
               </Text>
             ) : null}
             {successMessage ? (
-              <Text accessibilityRole="text" style={[styles.success, { color: colors.primary }]}>
+              <Text
+                accessibilityRole="text"
+                style={[styles.success, { color: colors.primary }]}
+              >
                 {successMessage}
               </Text>
             ) : null}
             {(() => {
               const saveDisabled = !changed || !firstName.trim() || saving;
-              const saveFg = saveDisabled ? colors.disabledForeground : colors.primaryForeground;
+              const saveFg = saveDisabled
+                ? colors.disabledForeground
+                : colors.primaryForeground;
               return (
                 <Pressable
                   accessibilityRole="button"
@@ -309,12 +356,16 @@ function AuthenticatedProfileScreen() {
                   style={({ pressed }) => [
                     styles.saveButton,
                     {
-                      backgroundColor: saveDisabled ? colors.disabled : colors.primary,
+                      backgroundColor: saveDisabled
+                        ? colors.disabled
+                        : colors.primary,
                       opacity: !saveDisabled && pressed ? 0.82 : 1,
                     },
                   ]}
                 >
-                  {saving ? <ActivityIndicator size="small" color={saveFg} /> : null}
+                  {saving ? (
+                    <ActivityIndicator size="small" color={saveFg} />
+                  ) : null}
                   <Text style={[styles.saveLabel, { color: saveFg }]}>
                     {saving ? "جارٍ حفظ التغييرات…" : "حفظ التغييرات"}
                   </Text>
@@ -326,12 +377,19 @@ function AuthenticatedProfileScreen() {
                 accessibilityRole="button"
                 disabled={saving}
                 onPress={resetChanges}
-                style={({ pressed }) => [styles.cancelButton, { opacity: !saving && pressed ? 0.65 : 1 }]}
+                style={({ pressed }) => [
+                  styles.cancelButton,
+                  { opacity: !saving && pressed ? 0.65 : 1 },
+                ]}
               >
                 <Text
                   style={[
                     styles.cancelLabel,
-                    { color: saving ? colors.disabledForeground : colors.mutedForeground },
+                    {
+                      color: saving
+                        ? colors.disabledForeground
+                        : colors.mutedForeground,
+                    },
                   ]}
                 >
                   استعادة الاسم المحفوظ
@@ -350,7 +408,12 @@ const styles = StyleSheet.create({
   message: { fontSize: 14, lineHeight: 21, textAlign: "right" },
   loading: { flexDirection: "row", alignItems: "center", gap: 9 },
   empty: { gap: 14 },
-  identity: { flexDirection: "row", alignItems: "center", gap: 12, marginBottom: 4 },
+  identity: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    marginBottom: 4,
+  },
   identityCopy: { flex: 1, alignItems: "flex-start", gap: 4 },
   identityName: { fontSize: 16, fontWeight: "800", textAlign: "right" },
   identityEmail: { fontSize: 13, textAlign: "right", writingDirection: "ltr" },
@@ -359,7 +422,12 @@ const styles = StyleSheet.create({
   statusRow: { flexDirection: "row", alignItems: "center", gap: 8 },
   statusDot: { width: 8, height: 8, borderRadius: 4 },
   statusText: { fontSize: 13, fontWeight: "700", textAlign: "right" },
-  label: { fontSize: 14, fontWeight: "700", textAlign: "right", marginBottom: -8 },
+  label: {
+    fontSize: 14,
+    fontWeight: "700",
+    textAlign: "right",
+    marginBottom: -8,
+  },
   input: {
     minHeight: 46,
     width: "100%",
@@ -374,8 +442,8 @@ const styles = StyleSheet.create({
   } as never,
   emailInput: { textAlign: "right", writingDirection: "ltr" },
   readOnlyInput: { opacity: 0.86 },
-  error: { fontSize: 13.5, lineHeight: 20, textAlign: "right" },
-  success: { fontSize: 13.5, lineHeight: 20, textAlign: "right" },
+  error: { fontSize: 14, lineHeight: 20, textAlign: "right" },
+  success: { fontSize: 14, lineHeight: 20, textAlign: "right" },
   infoRow: {
     minHeight: 44,
     borderTopWidth: StyleSheet.hairlineWidth,
@@ -386,8 +454,13 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   infoLabel: { flexDirection: "row", alignItems: "center", gap: 7 },
-  infoTitle: { fontSize: 13.5, textAlign: "right" },
-  infoValue: { flexShrink: 1, fontSize: 13.5, fontWeight: "700", textAlign: "right" },
+  infoTitle: { fontSize: 14, textAlign: "right" },
+  infoValue: {
+    flexShrink: 1,
+    fontSize: 14,
+    fontWeight: "700",
+    textAlign: "right",
+  },
   saveButton: {
     minHeight: 46,
     borderRadius: 13,
@@ -398,6 +471,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
   },
   saveLabel: { fontSize: 14, fontWeight: "800" },
-  cancelButton: { minHeight: 44, alignItems: "center", justifyContent: "center" },
+  cancelButton: {
+    minHeight: 44,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   cancelLabel: { fontSize: 14, fontWeight: "700" },
 });

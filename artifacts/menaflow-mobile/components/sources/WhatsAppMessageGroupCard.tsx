@@ -103,17 +103,20 @@ function describeSavedAssociationEndpoint(
   let content: string;
   if (trimmed) {
     const snippet = `«${trimmed.slice(0, 100)}${trimmed.length > 100 ? "…" : ""}»`;
-    content = endpoint.albumId && endpoint.albumPhotoCount > 0
-      ? `${snippet} · ${formatAlbumMediaLabelAr(endpoint.albumPhotoCount)}`
-      : snippet;
+    content =
+      endpoint.albumId && endpoint.albumPhotoCount > 0
+        ? `${snippet} · ${formatAlbumMediaLabelAr(endpoint.albumPhotoCount)}`
+        : snippet;
   } else if (endpoint.albumId) {
-    content = endpoint.isEmptyAlbumContainer && endpoint.albumPhotoCount === 0
-      ? "حاوية ألبوم"
-      : formatAlbumMediaLabelAr(endpoint.albumPhotoCount);
+    content =
+      endpoint.isEmptyAlbumContainer && endpoint.albumPhotoCount === 0
+        ? "حاوية ألبوم"
+        : formatAlbumMediaLabelAr(endpoint.albumPhotoCount);
   } else if (endpoint.hasMedia) {
-    content = endpoint.photoOrdinal !== null
-      ? `صورة ${formatArabicNumber(endpoint.photoOrdinal)}`
-      : "صورة أو وسيط مرفق";
+    content =
+      endpoint.photoOrdinal !== null
+        ? `صورة ${formatArabicNumber(endpoint.photoOrdinal)}`
+        : "صورة أو وسيط مرفق";
   } else if (endpoint.isEmptyAlbumContainer) {
     content = "حاوية ألبوم";
   } else {
@@ -145,7 +148,8 @@ export function WhatsAppMessageGroupCard({
 }: Props) {
   const colors = useColors();
   const [textExpanded, setTextExpanded] = useState(false);
-  const [savedAssociationsExpanded, setSavedAssociationsExpanded] = useState(false);
+  const [savedAssociationsExpanded, setSavedAssociationsExpanded] =
+    useState(false);
   const [allSuggestionsExpanded, setAllSuggestionsExpanded] = useState(false);
   const [editingBundlePhotos, setEditingBundlePhotos] = useState(false);
   const [uncheckedPhotosByPair, setUncheckedPhotosByPair] = useState<
@@ -208,7 +212,9 @@ export function WhatsAppMessageGroupCard({
   const lightboxItems = useMemo<LightboxMediaItem[]>(
     () =>
       group.media
-        .filter(({ item }) => item.downloadStatus === "stored" && Boolean(item.url))
+        .filter(
+          ({ item }) => item.downloadStatus === "stored" && Boolean(item.url),
+        )
         .map(({ item }) => ({
           id: item.id,
           mediaType: item.mediaType,
@@ -275,12 +281,15 @@ export function WhatsAppMessageGroupCard({
   }, [group.contentBundleId, visualMedia]);
   const canEditBundlePhotos = Boolean(
     group.contentBundleId &&
-      onToggleBundleMember &&
-      (bundlePhotoMembers.length >= 2 ||
-        (bundlePhotoMembers.length === 1 &&
-          bundlePhotoMembers[0].messageId !== sourceMessageId)),
+    onToggleBundleMember &&
+    (bundlePhotoMembers.length >= 2 ||
+      (bundlePhotoMembers.length === 1 &&
+        bundlePhotoMembers[0].messageId !== sourceMessageId)),
   );
-  const toggleInlineSuggestionPhoto = (pairKey: string, photoMessageId: string) => {
+  const toggleInlineSuggestionPhoto = (
+    pairKey: string,
+    photoMessageId: string,
+  ) => {
     setUncheckedPhotosByPair((current) => {
       const nextPair = { ...(current[pairKey] ?? {}) };
       if (nextPair[photoMessageId]) {
@@ -366,7 +375,10 @@ export function WhatsAppMessageGroupCard({
     if (jobStatus === "waiting_media" || group.mediaPending) {
       return { label: "جارٍ تحميل الوسائط", tone: "amber" };
     }
-    if (group.associationSuggestions.length > 0 || jobStatus === "waiting_association") {
+    if (
+      group.associationSuggestions.length > 0 ||
+      jobStatus === "waiting_association"
+    ) {
       return { label: "اقتراح ربط", tone: "amber" };
     }
     if (group.postId) {
@@ -428,7 +440,8 @@ export function WhatsAppMessageGroupCard({
             ? colors.primary
             : group.mediaFailed || jobStatus === "failed"
               ? colors.destructive
-              : group.mediaExpired || group.mediaPending ||
+              : group.mediaExpired ||
+                  group.mediaPending ||
                   group.associationSuggestions.length > 0
                 ? colors.warning
                 : colors.border,
@@ -451,9 +464,7 @@ export function WhatsAppMessageGroupCard({
               style={[
                 styles.selectCheckbox,
                 {
-                  borderColor: selected
-                    ? colors.primary
-                    : colors.controlBorder,
+                  borderColor: selected ? colors.primary : colors.controlBorder,
                   backgroundColor: selected
                     ? colors.primary
                     : colors.background,
@@ -544,7 +555,9 @@ export function WhatsAppMessageGroupCard({
               onPress={() => setInquiryExpanded(false)}
               hitSlop={6}
             >
-              <Text style={[styles.expandHint, { color: colors.mutedForeground }]}>
+              <Text
+                style={[styles.expandHint, { color: colors.mutedForeground }]}
+              >
                 طيّ
               </Text>
             </Pressable>
@@ -609,7 +622,11 @@ export function WhatsAppMessageGroupCard({
           {visualMedia[0].item.mediaType === "video" ? (
             <View style={styles.playBadgeOverlay}>
               <View style={styles.playBadgeCircle}>
-                <Icon name="play" size={18} color={colors.mediaOverlayForeground} />
+                <Icon
+                  name="play"
+                  size={18}
+                  color={colors.mediaOverlayForeground}
+                />
               </View>
             </View>
           ) : null}
@@ -692,13 +709,22 @@ export function WhatsAppMessageGroupCard({
                 {item.mediaType === "video" && extraCount === 0 ? (
                   <View style={styles.playBadgeOverlay}>
                     <View style={styles.playBadgeCircleSmall}>
-                      <Icon name="play" size={14} color={colors.mediaOverlayForeground} />
+                      <Icon
+                        name="play"
+                        size={14}
+                        color={colors.mediaOverlayForeground}
+                      />
                     </View>
                   </View>
                 ) : null}
                 {extraCount > 0 ? (
                   <View style={styles.moreCountOverlay}>
-                    <Text style={[styles.moreCountText, { color: colors.mediaOverlayForeground }]}>
+                    <Text
+                      style={[
+                        styles.moreCountText,
+                        { color: colors.mediaOverlayForeground },
+                      ]}
+                    >
                       +{formatArabicNumber(extraCount)}
                     </Text>
                   </View>
@@ -749,24 +775,29 @@ export function WhatsAppMessageGroupCard({
       {otherMedia.length > 0 ? (
         <View style={styles.attachmentsList}>
           {otherMedia.map(({ item, message }) => {
-            const isStored = item.downloadStatus === "stored" && Boolean(item.url);
-            const isExpired = item.downloadStatus === "failed" &&
+            const isStored =
+              item.downloadStatus === "stored" && Boolean(item.url);
+            const isExpired =
+              item.downloadStatus === "failed" &&
               isExpiredWhatsAppMediaFailure({
                 failureReason: item.failureReason ?? message.mediaDownloadError,
                 messageTimestamp: message.messageTimestamp,
               });
-            const isPending = item.downloadStatus !== "failed" &&
+            const isPending =
+              item.downloadStatus !== "failed" &&
               item.downloadStatus !== "stored";
-            const unavailableColor = isExpired || isPending
-              ? colors.warning
-              : colors.destructive;
-            const unavailableBackground = isExpired || isPending
-              ? colors.warningSoft
-              : colors.destructiveSoft;
+            const unavailableColor =
+              isExpired || isPending ? colors.warning : colors.destructive;
+            const unavailableBackground =
+              isExpired || isPending
+                ? colors.warningSoft
+                : colors.destructiveSoft;
             const isDoc = item.mediaType === "document";
             const isAudio = item.mediaType === "audio";
             const iconName = !isStored
-              ? isExpired || isPending ? "clock" : "wifi-off"
+              ? isExpired || isPending
+                ? "clock"
+                : "wifi-off"
               : isDoc
                 ? "file-text"
                 : isAudio
@@ -777,7 +808,8 @@ export function WhatsAppMessageGroupCard({
                 ? "الرابط غير متاح"
                 : describeMediaDownloadFailure({
                     downloadStatus: item.downloadStatus,
-                    failureReason: item.failureReason ?? message.mediaDownloadError,
+                    failureReason:
+                      item.failureReason ?? message.mediaDownloadError,
                     messageTimestamp: message.messageTimestamp,
                   })
               : item.fileName ||
@@ -801,9 +833,7 @@ export function WhatsAppMessageGroupCard({
                     backgroundColor: !isStored
                       ? unavailableBackground
                       : colors.background,
-                    borderColor: !isStored
-                      ? unavailableColor
-                      : colors.border,
+                    borderColor: !isStored ? unavailableColor : colors.border,
                   },
                 ]}
               >
@@ -823,10 +853,7 @@ export function WhatsAppMessageGroupCard({
                 </Text>
                 {isStored ? (
                   <Text
-                    style={[
-                      styles.attachmentAction,
-                      { color: colors.primary },
-                    ]}
+                    style={[styles.attachmentAction, { color: colors.primary }]}
                   >
                     معاينة
                   </Text>
@@ -845,7 +872,8 @@ export function WhatsAppMessageGroupCard({
           <Icon name="clock" size={15} color={colors.warning} />
           <Text style={[styles.inlineNoticeText, { color: colors.warning }]}>
             {`انتهت صلاحية ${formatArabicNumber(group.expiredMediaCount)} من وسائط واتساب؛ لن تدخل الوسائط المنتهية في اقتراح الربط.`}
-            {group.text.trim() || group.media.some(({ item }) => item.downloadStatus === "stored")
+            {group.text.trim() ||
+            group.media.some(({ item }) => item.downloadStatus === "stored")
               ? " النص والوسائط المخزنة الأخرى ما زالت متاحة للمراجعة."
               : " لا يوجد نص أو وسيط مخزّن متاح في هذه الرسالة."}
           </Text>
@@ -857,7 +885,8 @@ export function WhatsAppMessageGroupCard({
         >
           <Icon name="clock" size={15} color={colors.warning} />
           <Text style={[styles.inlineNoticeText, { color: colors.warning }]}>
-            جارٍ تنزيل بعض الوسائط؛ لن تُستخدم كمرشح للربط حتى تُحفظ، وستُعاد مراجعة الاقتراحات بعد اكتمال التنزيل.
+            جارٍ تنزيل بعض الوسائط؛ لن تُستخدم كمرشح للربط حتى تُحفظ، وستُعاد مراجعة
+            الاقتراحات بعد اكتمال التنزيل.
           </Text>
         </View>
       ) : null}
@@ -872,7 +901,8 @@ export function WhatsAppMessageGroupCard({
           <Text
             style={[styles.inlineNoticeText, { color: colors.destructive }]}
           >
-            تعذّر تحميل بعض الوسائط غير المنتهية؛ لا تدخل اقتراحات الربط حتى تُحفظ، ويمكن إعادة محاولة المزامنة إذا ظل مصدرها متاحًا.
+            تعذّر تحميل بعض الوسائط غير المنتهية؛ لا تدخل اقتراحات الربط حتى
+            تُحفظ، ويمكن إعادة محاولة المزامنة إذا ظل مصدرها متاحًا.
           </Text>
         </View>
       ) : null}
@@ -941,7 +971,10 @@ export function WhatsAppMessageGroupCard({
                 onPress={() => setAllSuggestionsExpanded((curr) => !curr)}
               >
                 <Text
-                  style={[styles.associationHandoffLink, { color: colors.primary }]}
+                  style={[
+                    styles.associationHandoffLink,
+                    { color: colors.primary },
+                  ]}
                 >
                   {allSuggestionsExpanded
                     ? "عرض الأول فقط"
@@ -973,7 +1006,7 @@ export function WhatsAppMessageGroupCard({
               (hydrated
                 ? hydrated.sourceMessage.id === sourceMessageId
                   ? hydratedCandidate?.text
-                  : hydrated.sourceMessage.text ?? hydratedCandidate?.text
+                  : (hydrated.sourceMessage.text ?? hydratedCandidate?.text)
                 : suggestion.previewText
               )?.trim() ?? "";
             const hydratedPhotos = hydratedCandidate?.media ?? [];
@@ -1174,7 +1207,9 @@ export function WhatsAppMessageGroupCard({
                           accessibilityRole="button"
                           accessibilityLabel={`فتح معاينة الصورة ${index + 1}`}
                           onPress={() =>
-                            item.url ? onPreview(mediaUrlForApp(item.url)) : undefined
+                            item.url
+                              ? onPreview(mediaUrlForApp(item.url))
+                              : undefined
                           }
                           style={[
                             styles.inlineThumbWrap,
@@ -1410,7 +1445,9 @@ export function WhatsAppMessageGroupCard({
               style={styles.inlineHeaderTitleRow}
             >
               <Icon name="link-2" size={15} color={colors.primary} />
-              <Text style={[styles.associationTitle, { color: colors.foreground }]}>
+              <Text
+                style={[styles.associationTitle, { color: colors.foreground }]}
+              >
                 {savedAssociations.length > 0
                   ? savedAssociations.length === 1
                     ? `رابط محفوظ (${formatArabicNumber(1)})`
@@ -1456,14 +1493,21 @@ export function WhatsAppMessageGroupCard({
                     setSavedAssociationsExpanded((current) => !current)
                   }
                 >
-                  <Text style={[styles.associationHandoffLink, { color: colors.accentForeground }]}>
+                  <Text
+                    style={[
+                      styles.associationHandoffLink,
+                      { color: colors.accentForeground },
+                    ]}
+                  >
                     {showSavedAssociationItems ? "إخفاء" : "عرض"}
                   </Text>
                 </Pressable>
               ) : null}
             </View>
           </View>
-          {editingBundlePhotos && group.contentBundleId && onToggleBundleMember ? (
+          {editingBundlePhotos &&
+          group.contentBundleId &&
+          onToggleBundleMember ? (
             <View
               style={[
                 styles.bundlePhotosEditor,
@@ -1537,169 +1581,197 @@ export function WhatsAppMessageGroupCard({
               </View>
             </View>
           ) : null}
-          {showSavedAssociationItems ? savedAssociations.map((association) => {
-            const firstPair = association.pairs[0];
-            const actionKey =
-              association.pairs.length === 1 && firstPair
-                ? `undo:${firstPair.firstMessageId}:${firstPair.secondMessageId}`
-                : `undo:group:${association.key}`;
-            const pending =
-              associationDecisionPending === actionKey ||
-              association.pairs.some(
-                (pair) =>
-                  associationDecisionPending ===
-                  `undo:${pair.firstMessageId}:${pair.secondMessageId}`,
-              );
-            const primaryPreview = describeSavedAssociationEndpoint(
-              association.primary,
-            );
-            const secondaryPreview = describeSavedAssociationEndpoint(
-              association.secondary,
-            );
-            const renderThumbStrip = (endpoint: SavedAssociationEndpoint) => {
-              if (endpoint.mediaItems.length === 0) return null;
-              const visibleThumbs = endpoint.mediaItems.slice(0, 4);
-              const extraCount = endpoint.mediaItems.length - visibleThumbs.length;
-              return (
-                <View style={styles.inlinePhotoStrip}>
-                  {visibleThumbs.map((item) => {
-                    const thumbUri = mediaUrlForApp(
-                      item.thumbnailUrl || item.url || "",
-                    );
-                    const fullUri = mediaUrlForApp(
-                      item.url || item.thumbnailUrl || "",
-                    );
-                    return (
-                      <Pressable
-                        key={item.id}
-                        accessibilityRole="button"
-                        accessibilityLabel="معاينة الصورة المرتبطة"
-                        onPress={() => (fullUri ? onPreview(fullUri) : undefined)}
-                        style={[
-                          styles.savedAssociationThumbWrap,
-                          { borderColor: colors.border },
-                        ]}
-                      >
-                        <Image
-                          source={{ uri: thumbUri }}
-                          style={styles.inlineThumbImg}
-                          contentFit="cover"
-                          cachePolicy="memory-disk"
-                        />
-                      </Pressable>
-                    );
-                  })}
-                  {extraCount > 0 ? (
-                    <View
+          {showSavedAssociationItems
+            ? savedAssociations.map((association) => {
+                const firstPair = association.pairs[0];
+                const actionKey =
+                  association.pairs.length === 1 && firstPair
+                    ? `undo:${firstPair.firstMessageId}:${firstPair.secondMessageId}`
+                    : `undo:group:${association.key}`;
+                const pending =
+                  associationDecisionPending === actionKey ||
+                  association.pairs.some(
+                    (pair) =>
+                      associationDecisionPending ===
+                      `undo:${pair.firstMessageId}:${pair.secondMessageId}`,
+                  );
+                const primaryPreview = describeSavedAssociationEndpoint(
+                  association.primary,
+                );
+                const secondaryPreview = describeSavedAssociationEndpoint(
+                  association.secondary,
+                );
+                const renderThumbStrip = (
+                  endpoint: SavedAssociationEndpoint,
+                ) => {
+                  if (endpoint.mediaItems.length === 0) return null;
+                  const visibleThumbs = endpoint.mediaItems.slice(0, 4);
+                  const extraCount =
+                    endpoint.mediaItems.length - visibleThumbs.length;
+                  return (
+                    <View style={styles.inlinePhotoStrip}>
+                      {visibleThumbs.map((item) => {
+                        const thumbUri = mediaUrlForApp(
+                          item.thumbnailUrl || item.url || "",
+                        );
+                        const fullUri = mediaUrlForApp(
+                          item.url || item.thumbnailUrl || "",
+                        );
+                        return (
+                          <Pressable
+                            key={item.id}
+                            accessibilityRole="button"
+                            accessibilityLabel="معاينة الصورة المرتبطة"
+                            onPress={() =>
+                              fullUri ? onPreview(fullUri) : undefined
+                            }
+                            style={[
+                              styles.savedAssociationThumbWrap,
+                              { borderColor: colors.border },
+                            ]}
+                          >
+                            <Image
+                              source={{ uri: thumbUri }}
+                              style={styles.inlineThumbImg}
+                              contentFit="cover"
+                              cachePolicy="memory-disk"
+                            />
+                          </Pressable>
+                        );
+                      })}
+                      {extraCount > 0 ? (
+                        <View
+                          style={[
+                            styles.savedAssociationThumbMore,
+                            {
+                              backgroundColor: colors.card,
+                              borderColor: colors.border,
+                            },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.inlineThumbMoreText,
+                              { color: colors.foreground },
+                            ]}
+                          >
+                            +{formatArabicNumber(extraCount)}
+                          </Text>
+                        </View>
+                      ) : null}
+                    </View>
+                  );
+                };
+                return (
+                  <View
+                    key={association.key}
+                    style={[
+                      styles.savedAssociationItem,
+                      { borderTopColor: colors.border },
+                    ]}
+                  >
+                    <Text
                       style={[
-                        styles.savedAssociationThumbMore,
+                        styles.savedAssociationPreview,
+                        { color: colors.foreground },
+                      ]}
+                    >
+                      ١ · {primaryPreview}
+                    </Text>
+                    {renderThumbStrip(association.primary)}
+                    <Text
+                      style={[
+                        styles.savedAssociationPreview,
+                        { color: colors.foreground },
+                      ]}
+                    >
+                      ٢ · {secondaryPreview}
+                    </Text>
+                    {renderThumbStrip(association.secondary)}
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="إلغاء ربط الرسالتين المحفوظ"
+                      disabled={Boolean(associationDecisionPending)}
+                      onPress={() =>
+                        AppAlert.alert(
+                          "إلغاء هذا الارتباط؟",
+                          "سيُحفظ الفصل صراحةً حتى لا يعيد المطابق التلقائي الربط نفسه. وإذا انقسمت مجموعة سبق تحليلها، ستُعاد معالجتها وفق إعدادات الاستخراج.",
+                          [
+                            { text: "إبقاء الارتباط", style: "cancel" },
+                            {
+                              text: "إلغاء الربط",
+                              style: "destructive",
+                              onPress: () => {
+                                if (
+                                  association.pairs.length > 1 &&
+                                  onUndoAssociationPairs
+                                ) {
+                                  onUndoAssociationPairs(
+                                    association.pairs,
+                                    actionKey,
+                                  );
+                                } else if (firstPair) {
+                                  onUndoAssociation(
+                                    firstPair.firstMessageId,
+                                    firstPair.secondMessageId,
+                                  );
+                                }
+                              },
+                            },
+                          ],
+                        )
+                      }
+                      style={({ pressed }) => [
+                        styles.undoAssociationButton,
                         {
-                          backgroundColor: colors.card,
-                          borderColor: colors.border,
+                          borderColor: colors.destructive,
+                          opacity: associationDecisionPending
+                            ? 0.55
+                            : pressed
+                              ? 0.82
+                              : 1,
                         },
                       ]}
                     >
-                      <Text
-                        style={[
-                          styles.inlineThumbMoreText,
-                          { color: colors.foreground },
-                        ]}
-                      >
-                        +{formatArabicNumber(extraCount)}
-                      </Text>
-                    </View>
-                  ) : null}
-                </View>
-              );
-            };
-            return (
-              <View
-                key={association.key}
-                style={[styles.savedAssociationItem, { borderTopColor: colors.border }]}
-              >
-                <Text style={[styles.savedAssociationPreview, { color: colors.foreground }]}>
-                  ١ · {primaryPreview}
-                </Text>
-                {renderThumbStrip(association.primary)}
-                <Text style={[styles.savedAssociationPreview, { color: colors.foreground }]}>
-                  ٢ · {secondaryPreview}
-                </Text>
-                {renderThumbStrip(association.secondary)}
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="إلغاء ربط الرسالتين المحفوظ"
-                  disabled={Boolean(associationDecisionPending)}
-                  onPress={() =>
-                    AppAlert.alert(
-                      "إلغاء هذا الارتباط؟",
-                      "سيُحفظ الفصل صراحةً حتى لا يعيد المطابق التلقائي الربط نفسه. وإذا انقسمت مجموعة سبق تحليلها، ستُعاد معالجتها وفق إعدادات الاستخراج.",
-                      [
-                        { text: "إبقاء الارتباط", style: "cancel" },
-                        {
-                          text: "إلغاء الربط",
-                          style: "destructive",
-                          onPress: () => {
-                            if (
-                              association.pairs.length > 1 &&
-                              onUndoAssociationPairs
-                            ) {
-                              onUndoAssociationPairs(
-                                association.pairs,
-                                actionKey,
-                              );
-                            } else if (firstPair) {
-                              onUndoAssociation(
-                                firstPair.firstMessageId,
-                                firstPair.secondMessageId,
-                              );
-                            }
-                          },
-                        },
-                      ],
-                    )
-                  }
-                  style={({ pressed }) => [
-                    styles.undoAssociationButton,
-                    {
-                      borderColor: colors.destructive,
-                      opacity: associationDecisionPending
-                        ? 0.55
-                        : pressed
-                          ? 0.82
-                          : 1,
-                    },
-                  ]}
-                >
-                  {pending ? (
-                    <ActivityIndicator size="small" color={colors.destructive} />
-                  ) : (
-                    <Text style={[styles.undoAssociationLabel, { color: colors.destructive }]}>
-                      إلغاء هذا الربط
-                    </Text>
-                  )}
-                </Pressable>
-              </View>
-            );
-          }) : null}
+                      {pending ? (
+                        <ActivityIndicator
+                          size="small"
+                          color={colors.destructive}
+                        />
+                      ) : (
+                        <Text
+                          style={[
+                            styles.undoAssociationLabel,
+                            { color: colors.destructive },
+                          ]}
+                        >
+                          إلغاء هذا الربط
+                        </Text>
+                      )}
+                    </Pressable>
+                  </View>
+                );
+              })
+            : null}
         </View>
       ) : null}
 
       {/* Needs-Text / Quota-Paused Warning */}
       {quotaPaused ? (
         <Text style={[styles.hintText, { color: colors.warning }]}>
-          توقّف التحليل مؤقتًا لانتهاء حصة الذكاء الاصطناعي لهذا الشهر، ويُستأنف تلقائيًا.
+          توقّف التحليل مؤقتًا لانتهاء حصة الذكاء الاصطناعي لهذا الشهر، ويُستأنف
+          تلقائيًا.
         </Text>
       ) : needsText ? (
         <Text style={[styles.hintText, { color: colors.warning }]}>
-          لم يُعثر على وصف واضح أو صورة مقروءة. راجع الصورة أو أعد المحاولة بعد التحقق من تفعيل قراءة الصور.
+          لم يُعثر على وصف واضح أو صورة مقروءة. راجع الصورة أو أعد المحاولة بعد
+          التحقق من تفعيل قراءة الصور.
         </Text>
       ) : null}
 
       {/* Layer 4B: Clean Footer Action Bar */}
       {!selectionMode ? (
-        <View
-          style={[styles.footerRow, { borderTopColor: colors.border }]}
-        >
+        <View style={[styles.footerRow, { borderTopColor: colors.border }]}>
           {isJobActive ? (
             <View style={styles.activeJobRow}>
               <ActivityIndicator size="small" color={colors.primary} />
@@ -1709,7 +1781,8 @@ export function WhatsAppMessageGroupCard({
                   : "جارٍ تحليل الرسالة لاستخراج المنتج…"}
               </Text>
             </View>
-          ) : group.postId || (coverage === "current" && Boolean(onOpenLinkedProducts)) ? (
+          ) : group.postId ||
+            (coverage === "current" && Boolean(onOpenLinkedProducts)) ? (
             <View style={styles.linkedFooterRow}>
               <Pressable
                 accessibilityRole="button"
@@ -1841,7 +1914,9 @@ export function WhatsAppMessageGroupCard({
               </Text>
             </Pressable>
           ) : (
-            <Text style={[styles.blockerText, { color: colors.mutedForeground }]}>
+            <Text
+              style={[styles.blockerText, { color: colors.mutedForeground }]}
+            >
               {whatsAppGroupConversionBlocker(group) ??
                 "هذه الرسالة غير مؤهلة للمراجعة الآن."}
             </Text>
@@ -1880,12 +1955,12 @@ const styles = StyleSheet.create({
     flexShrink: 0,
   },
   compactSender: {
-    fontSize: 12.5,
+    fontSize: 12,
     fontWeight: "700",
     flexShrink: 1,
   },
   compactBody: {
-    fontSize: 12.5,
+    fontSize: 12,
     lineHeight: 19,
     textAlign: "right",
   },
@@ -1894,7 +1969,7 @@ const styles = StyleSheet.create({
     flexShrink: 0,
   },
   expandHint: {
-    fontSize: 12.5,
+    fontSize: 12,
     fontWeight: "800",
   },
   card: {
@@ -1948,7 +2023,7 @@ const styles = StyleSheet.create({
     flexWrap: "wrap",
   },
   senderName: {
-    fontSize: 13.5,
+    fontSize: 14,
     fontWeight: "800",
     textAlign: "right",
     flexShrink: 1,
@@ -2011,7 +2086,7 @@ const styles = StyleSheet.create({
     padding: 12,
   },
   videoLabel: {
-    fontSize: 12.5,
+    fontSize: 12,
     fontWeight: "700",
   },
   videoChipText: {
@@ -2073,7 +2148,7 @@ const styles = StyleSheet.create({
   },
   attachmentLabel: {
     flex: 1,
-    fontSize: 12.5,
+    fontSize: 12,
     fontWeight: "700",
     textAlign: "right",
   },
@@ -2100,7 +2175,7 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   bodyText: {
-    fontSize: 13.5,
+    fontSize: 14,
     lineHeight: 22,
     textAlign: "right",
   },
@@ -2109,7 +2184,7 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
   },
   emptyText: {
-    fontSize: 12.5,
+    fontSize: 12,
     textAlign: "right",
   },
   associationCard: {
@@ -2168,7 +2243,7 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   associationTitle: {
-    fontSize: 12.5,
+    fontSize: 12,
     fontWeight: "800",
     textAlign: "right",
     flexShrink: 1,
@@ -2196,11 +2271,11 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
   },
   inlineEvidenceChipText: {
-    fontSize: 10.5,
+    fontSize: 10,
     fontWeight: "700",
   },
   inlineSuggestionQuote: {
-    fontSize: 12.5,
+    fontSize: 12,
     lineHeight: 18,
     textAlign: "right",
   },
@@ -2241,7 +2316,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   inlineThumbMoreText: {
-    fontSize: 11.5,
+    fontSize: 12,
     fontWeight: "800",
   },
   inlineActionsRow: {
@@ -2260,7 +2335,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
   },
   inlineAcceptLabel: {
-    fontSize: 12.5,
+    fontSize: 12,
     fontWeight: "800",
   },
   inlineSecondaryBtn: {
@@ -2304,7 +2379,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
   },
   reincludeLabel: {
-    fontSize: 11.5,
+    fontSize: 12,
     fontWeight: "800",
   },
   savedHeaderControls: {
@@ -2342,7 +2417,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   associationSubtitle: {
-    fontSize: 11.5,
+    fontSize: 12,
     lineHeight: 16,
     textAlign: "right",
   },
@@ -2367,7 +2442,7 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   activeJobLabel: {
-    fontSize: 12.5,
+    fontSize: 12,
     fontWeight: "700",
   },
   linkedFooterRow: {
@@ -2386,7 +2461,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
   },
   linkedActionLabel: {
-    fontSize: 12.5,
+    fontSize: 12,
     fontWeight: "800",
   },
   reanalyzeBtn: {
@@ -2398,7 +2473,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
   },
   reanalyzeLabel: {
-    fontSize: 12.5,
+    fontSize: 12,
     fontWeight: "700",
   },
   primaryCta: {

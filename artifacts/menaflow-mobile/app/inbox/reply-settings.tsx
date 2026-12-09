@@ -392,7 +392,7 @@ const styles = StyleSheet.create({
   cardIcons: { flexDirection: "row", alignItems: "center", gap: 4 },
   cardCopy: { flexShrink: 1, gap: 2 },
   cardTitle: { fontSize: 15, fontWeight: "800", textAlign: "right" },
-  cardNote: { fontSize: 13.5, textAlign: "right" },
+  cardNote: { fontSize: 14, textAlign: "right" },
   cardBody: { gap: 10 },
   statusRow: {
     flexDirection: "row",
@@ -417,7 +417,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
   },
   connectInlineLabel: {
-    fontSize: 12.5,
+    fontSize: 12,
     fontWeight: "800",
   },
 });

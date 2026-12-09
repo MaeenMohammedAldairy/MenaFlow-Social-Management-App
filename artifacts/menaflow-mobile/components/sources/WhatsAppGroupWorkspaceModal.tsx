@@ -1,4 +1,10 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   ActivityIndicator,
   FlatList,
@@ -33,10 +39,7 @@ import { LucideIcon as Icon } from "@/components/LucideIcon";
 import { EmptyState, StatusPill } from "@/components/Ui";
 import { useColors } from "@/hooks/useColors";
 import { mediaUrlForApp } from "@/lib/content-utils";
-import {
-  formatArabicNumber,
-  formatArabicRelativeTime,
-} from "@/lib/formatting";
+import { formatArabicNumber, formatArabicRelativeTime } from "@/lib/formatting";
 import {
   canConvertWhatsAppMessageGroup,
   groupWhatsAppMessages,
@@ -68,17 +71,10 @@ import {
 import { workspaceStyles as styles } from "./whatsapp-group-workspace-styles";
 
 export type GroupMessagesFilter =
-  | "all"
-  | "actionable"
-  | "media"
-  | "processed"
-  | "issues";
+  "all" | "actionable" | "media" | "processed" | "issues";
 
 export type WorkspaceViewMode =
-  | GroupMessagesFilter
-  | "links_pending"
-  | "links_accepted"
-  | "links_dismissed";
+  GroupMessagesFilter | "links_pending" | "links_accepted" | "links_dismissed";
 
 export type GroupMessagesSenderFilter = "all" | "merchant" | "customer";
 
@@ -125,7 +121,9 @@ const SENDER_ROLES: readonly SenderRole[] = ["supplier", "buyer", "unknown"];
 const SENDER_TRUSTS: readonly SenderTrust[] = ["trusted", "normal", "muted"];
 const BATCH_CHUNK = 50;
 
-function isLinkReviewView(mode: WorkspaceViewMode): mode is `links_${LinkReviewTabStatus}` {
+function isLinkReviewView(
+  mode: WorkspaceViewMode,
+): mode is `links_${LinkReviewTabStatus}` {
   return (
     mode === "links_pending" ||
     mode === "links_accepted" ||
@@ -253,7 +251,7 @@ export function WhatsAppGroupWorkspaceModal({
   const activeGroup = useMemo(
     () =>
       groupJid
-        ? availableGroups.find((entry) => entry.groupJid === groupJid) ?? null
+        ? (availableGroups.find((entry) => entry.groupJid === groupJid) ?? null)
         : null,
     [availableGroups, groupJid],
   );
@@ -266,7 +264,9 @@ export function WhatsAppGroupWorkspaceModal({
   const effectiveAutomation: LinkAutomationMode =
     (activeGroupId && localAutomationByGroupId[activeGroupId]) ||
     activeGroupAutomation;
-  const isManualMode = Boolean(activeGroupId && effectiveAutomation === "manual");
+  const isManualMode = Boolean(
+    activeGroupId && effectiveAutomation === "manual",
+  );
 
   const [groupPickerOpen, setGroupPickerOpen] = useState(false);
   const [senderMenuOpen, setSenderMenuOpen] = useState(false);
@@ -295,7 +295,9 @@ export function WhatsAppGroupWorkspaceModal({
   } | null>(null);
 
   // Hydrated pending link suggestions (used inline inside message cards AND in `links_pending` view)
-  const [pendingItems, setPendingItems] = useState<WhatsAppLinkReviewItem[]>([]);
+  const [pendingItems, setPendingItems] = useState<WhatsAppLinkReviewItem[]>(
+    [],
+  );
   const [pendingCursor, setPendingCursor] = useState<string | null>(null);
   const [pendingLoading, setPendingLoading] = useState(false);
   const [pendingError, setPendingError] = useState<string | null>(null);
@@ -305,7 +307,9 @@ export function WhatsAppGroupWorkspaceModal({
   const [autoUndone24h, setAutoUndone24h] = useState(0);
 
   // History link review slices (`links_accepted` / `links_dismissed`)
-  const [historyItems, setHistoryItems] = useState<WhatsAppLinkReviewItem[]>([]);
+  const [historyItems, setHistoryItems] = useState<WhatsAppLinkReviewItem[]>(
+    [],
+  );
   const [historyCursor, setHistoryCursor] = useState<string | null>(null);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
@@ -328,8 +332,9 @@ export function WhatsAppGroupWorkspaceModal({
   const [undoState, setUndoState] = useState<UndoState | null>(null);
   const [undoNowMs, setUndoNowMs] = useState(() => Date.now());
 
-  const messageListRef =
-    useRef<FlatList<DisplayedWhatsAppMessageGroup> | null>(null);
+  const messageListRef = useRef<FlatList<DisplayedWhatsAppMessageGroup> | null>(
+    null,
+  );
   const pendingReqRef = useRef(0);
   const historyReqRef = useRef(0);
 
@@ -400,7 +405,11 @@ export function WhatsAppGroupWorkspaceModal({
   }, [undoState]);
 
   const loadPendingReviews = useCallback(
-    async (options?: { append?: boolean; cursor?: string | null; silent?: boolean }) => {
+    async (options?: {
+      append?: boolean;
+      cursor?: string | null;
+      silent?: boolean;
+    }) => {
       if (!visible) return;
       if (activeGroupId && effectiveAutomation === "manual") {
         setPendingItems([]);
@@ -1014,10 +1023,7 @@ export function WhatsAppGroupWorkspaceModal({
         refreshActiveReviewsSilently(),
       ]);
     } catch (err) {
-      showToast(
-        "error",
-        formatUserErrorMessage(err, "تعذر التراجع عن الربط."),
-      );
+      showToast("error", formatUserErrorMessage(err, "تعذر التراجع عن الربط."));
     } finally {
       setLocalDecisionPending(null);
     }
@@ -1064,7 +1070,10 @@ export function WhatsAppGroupWorkspaceModal({
         return;
       }
       setAutomationSaving(true);
-      setLocalAutomationByGroupId((curr) => ({ ...curr, [activeGroupId]: mode }));
+      setLocalAutomationByGroupId((curr) => ({
+        ...curr,
+        [activeGroupId]: mode,
+      }));
       try {
         await updateWhatsAppGroupLinkAutomation(activeGroupId, {
           linkAutomation: mode,
@@ -1217,7 +1226,10 @@ export function WhatsAppGroupWorkspaceModal({
   ]);
 
   const handleToggleSelectMessage = useCallback((messageId: string) => {
-    setSelectedMessageIds((curr) => ({ ...curr, [messageId]: !curr[messageId] }));
+    setSelectedMessageIds((curr) => ({
+      ...curr,
+      [messageId]: !curr[messageId],
+    }));
   }, []);
 
   const handleToggleSelectLink = useCallback((itemId: string) => {
@@ -1230,7 +1242,8 @@ export function WhatsAppGroupWorkspaceModal({
   }, []);
 
   const handleBatchConvert = useCallback(async () => {
-    if (!onBatchAddToProductReview || selectedMessageIdList.length === 0) return;
+    if (!onBatchAddToProductReview || selectedMessageIdList.length === 0)
+      return;
     await onBatchAddToProductReview(selectedMessageIdList);
     setSelectedMessageIds({});
     setSelectionMode(false);
@@ -1252,7 +1265,9 @@ export function WhatsAppGroupWorkspaceModal({
               ? item.candidateMessageIds
               : [
                   ...new Set(
-                    (item.candidateMessage?.media ?? []).map((m) => m.messageId),
+                    (item.candidateMessage?.media ?? []).map(
+                      (m) => m.messageId,
+                    ),
                   ),
                 ];
           const unchecked = uncheckedReviewPhotos[item.id] ?? {};
@@ -1273,7 +1288,12 @@ export function WhatsAppGroupWorkspaceModal({
       await handleApplyLinkDecisions(targets, decision, `batch:${decision}`);
       setSelectionMode(false);
     },
-    [handleApplyLinkDecisions, pendingItems, selectedLinkIds, uncheckedReviewPhotos],
+    [
+      handleApplyLinkDecisions,
+      pendingItems,
+      selectedLinkIds,
+      uncheckedReviewPhotos,
+    ],
   );
 
   const openSinglePreview = useCallback((url: string) => {
@@ -1311,7 +1331,8 @@ export function WhatsAppGroupWorkspaceModal({
     {
       key: "actionable",
       label: "جاهزة للمراجعة",
-      count: actionableTotal && actionableTotal > 0 ? actionableTotal : undefined,
+      count:
+        actionableTotal && actionableTotal > 0 ? actionableTotal : undefined,
       tone: "primary",
     },
     {
@@ -1490,7 +1511,10 @@ export function WhatsAppGroupWorkspaceModal({
                   </Pressable>
                 ) : null}
                 <Text
-                  style={[styles.reviewSenderText, { color: colors.foreground }]}
+                  style={[
+                    styles.reviewSenderText,
+                    { color: colors.foreground },
+                  ]}
                   numberOfLines={1}
                 >
                   {senderLabel}
@@ -1523,12 +1547,8 @@ export function WhatsAppGroupWorkspaceModal({
               ) : null}
             </View>
             <StatusPill
-              label={
-                isAccepted ? "مرتبط" : isDismissed ? "مُخفى" : "مقترح"
-              }
-              tone={
-                isAccepted ? "green" : isDismissed ? "muted" : "amber"
-              }
+              label={isAccepted ? "مرتبط" : isDismissed ? "مُخفى" : "مقترح"}
+              tone={isAccepted ? "green" : isDismissed ? "muted" : "amber"}
             />
           </View>
 
@@ -1624,10 +1644,7 @@ export function WhatsAppGroupWorkspaceModal({
             </View>
 
             <View
-              style={[
-                styles.pairDivider,
-                { borderTopColor: colors.border },
-              ]}
+              style={[styles.pairDivider, { borderTopColor: colors.border }]}
             >
               <Icon name="link-2" size={13} color={colors.primary} />
             </View>
@@ -1683,8 +1700,7 @@ export function WhatsAppGroupWorkspaceModal({
                               hasMultiPhotoSelect && checked
                                 ? colors.primary
                                 : colors.border,
-                            opacity:
-                              hasMultiPhotoSelect && !checked ? 0.4 : 1,
+                            opacity: hasMultiPhotoSelect && !checked ? 0.4 : 1,
                           },
                         ]}
                       >
@@ -1887,11 +1903,7 @@ export function WhatsAppGroupWorkspaceModal({
                       styles.reviewPrimaryBtn,
                       {
                         backgroundColor: colors.primary,
-                        opacity: convertingSource
-                          ? 0.55
-                          : pressed
-                            ? 0.85
-                            : 1,
+                        opacity: convertingSource ? 0.55 : pressed ? 0.85 : 1,
                       },
                     ]}
                   >
@@ -2131,9 +2143,7 @@ export function WhatsAppGroupWorkspaceModal({
                       : effectiveAutomation !== "auto"
                         ? colors.accent
                         : colors.background,
-                    borderColor: settingsOpen
-                      ? colors.primary
-                      : colors.border,
+                    borderColor: settingsOpen ? colors.primary : colors.border,
                     opacity: pressed ? 0.8 : 1,
                   },
                 ]}
@@ -2348,10 +2358,7 @@ export function WhatsAppGroupWorkspaceModal({
               <View style={styles.settingsSection}>
                 <View style={styles.settingsHeaderRow}>
                   <Text
-                    style={[
-                      styles.settingsTitle,
-                      { color: colors.foreground },
-                    ]}
+                    style={[styles.settingsTitle, { color: colors.foreground }]}
                   >
                     وضع ربط الرسائل
                   </Text>
@@ -2430,10 +2437,7 @@ export function WhatsAppGroupWorkspaceModal({
                   </View>
                   {autoUndone24h > 0 ? (
                     <Text
-                      style={[
-                        styles.settingsHint,
-                        { color: colors.warning },
-                      ]}
+                      style={[styles.settingsHint, { color: colors.warning }]}
                     >
                       فصل تلقائي (٢٤ س): {formatArabicNumber(autoUndone24h)}
                     </Text>
@@ -2757,14 +2761,12 @@ export function WhatsAppGroupWorkspaceModal({
                     {
                       backgroundColor: active
                         ? colors.primary
-                        : chip.key === "links_pending" &&
-                            pendingBadgeCount > 0
+                        : chip.key === "links_pending" && pendingBadgeCount > 0
                           ? colors.warningSoft
                           : colors.background,
                       borderColor: active
                         ? colors.primary
-                        : chip.key === "links_pending" &&
-                            pendingBadgeCount > 0
+                        : chip.key === "links_pending" && pendingBadgeCount > 0
                           ? colors.warning
                           : colors.controlBorder,
                     },
@@ -2830,10 +2832,7 @@ export function WhatsAppGroupWorkspaceModal({
           >
             <ActivityIndicator size="small" color={colors.accentForeground} />
             <Text
-              style={[
-                styles.syncStripText,
-                { color: colors.accentForeground },
-              ]}
+              style={[styles.syncStripText, { color: colors.accentForeground }]}
             >
               جارٍ مزامنة أحدث الرسائل والوسائط…
             </Text>
@@ -3144,8 +3143,15 @@ export function WhatsAppGroupWorkspaceModal({
                 hitSlop={8}
                 onPress={activeNotice.onAction}
               >
+                {/* The toast surface is one of the soft tints (`accent`,
+                    `warningSoft`, `blueSoft`) where `primary` only clears AA in
+                    the dark palette; `accentForeground` is the token for tinted
+                    surfaces. */}
                 <Text
-                  style={[styles.toastAction, { color: colors.primary }]}
+                  style={[
+                    styles.toastAction,
+                    { color: colors.accentForeground },
+                  ]}
                 >
                   {activeNotice.actionLabel}
                 </Text>
@@ -3176,12 +3182,7 @@ export function WhatsAppGroupWorkspaceModal({
               },
             ]}
           >
-            <Text
-              style={[
-                styles.undoText,
-                { color: colors.background },
-              ]}
-            >
+            <Text style={[styles.undoText, { color: colors.background }]}>
               {undoState.kind === "member"
                 ? `تم فصل الصورة (${formatArabicNumber(undoRemaining)} ث)`
                 : `تم حفظ الربط (${formatArabicNumber(undoRemaining)} ث)`}
@@ -3189,10 +3190,7 @@ export function WhatsAppGroupWorkspaceModal({
             <Pressable
               accessibilityRole="button"
               onPress={() => void handleUndoBannerPress()}
-              style={[
-                styles.undoBtn,
-                { backgroundColor: colors.primary },
-              ]}
+              style={[styles.undoBtn, { backgroundColor: colors.primary }]}
             >
               <Text
                 style={[
@@ -3380,7 +3378,9 @@ export function WhatsAppGroupWorkspaceModal({
                           { color: colors.primaryForeground },
                         ]}
                       >
-                        تحويل ({formatArabicNumber(selectedMessageIdList.length)}) إلى المنتجات
+                        تحويل (
+                        {formatArabicNumber(selectedMessageIdList.length)}) إلى
+                        المنتجات
                       </Text>
                     </>
                   )}
@@ -3499,4 +3499,3 @@ export function WhatsAppGroupWorkspaceModal({
     </Modal>
   );
 }
-

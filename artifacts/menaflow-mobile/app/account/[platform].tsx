@@ -38,7 +38,11 @@ import { isLocalAuthDisabled } from "@/constants/auth";
 
 const platforms: Record<
   AccountPlatform,
-  { name: string; icon: "facebook" | "instagram" | "whatsapp"; tintKey: "facebook" | "instagram" | "whatsapp" }
+  {
+    name: string;
+    icon: "facebook" | "instagram" | "whatsapp";
+    tintKey: "facebook" | "instagram" | "whatsapp";
+  }
 > = {
   facebook: { name: "فيسبوك", icon: "facebook", tintKey: "facebook" },
   instagram: { name: "إنستغرام", icon: "instagram", tintKey: "instagram" },
@@ -69,7 +73,11 @@ function formatDate(value: string | null | undefined): string {
 
 function accountErrorMessage(error: unknown, fallback: string): string {
   const message = error instanceof Error ? error.message : "";
-  if (/190|token.*(expired|invalid)|session.*invalid|OAuthException/i.test(message)) {
+  if (
+    /190|token.*(expired|invalid)|session.*invalid|OAuthException/i.test(
+      message,
+    )
+  ) {
     return "انتهت صلاحية ربط الحساب أو تعذّر التحقق منه. أعد ربط الحساب ثم حاول مجددًا.";
   }
   if (/permission|not authorized|(#10|#200)|insufficient/i.test(message)) {
@@ -79,12 +87,16 @@ function accountErrorMessage(error: unknown, fallback: string): string {
 }
 
 function activityReasonMessage(reason: string): string {
-  if (/permission|not authorized|(#10|#200)|OAuthException|token/i.test(reason)) {
+  if (
+    /permission|not authorized|(#10|#200)|OAuthException|token/i.test(reason)
+  ) {
     return "تحتاج صلاحيات الحساب إلى التحديث. أعد ربط الحساب قبل إعادة النشر.";
   }
-  if (reason === "PUBLIC_MEDIA_BASE_URL_REQUIRED" ||
-      reason === "PUBLIC_MEDIA_URL_MUST_USE_HTTPS" ||
-      reason === "PUBLIC_MEDIA_BASE_URL_INVALID") {
+  if (
+    reason === "PUBLIC_MEDIA_BASE_URL_REQUIRED" ||
+    reason === "PUBLIC_MEDIA_URL_MUST_USE_HTTPS" ||
+    reason === "PUBLIC_MEDIA_BASE_URL_INVALID"
+  ) {
     return "تعذّر الوصول إلى الوسائط. تحقّق من إعداد رابط الوسائط العام قبل إعادة النشر.";
   }
   if (reason === "PREVIOUS_RESULT_UNCERTAIN") {
@@ -125,11 +137,16 @@ function AuthenticatedAccountDetails() {
 function AccountDetailsContent({ userId }: { userId: string | null }) {
   const colors = useColors();
   const queryClient = useQueryClient();
-  const { platform: rawPlatform, returnTo } = useLocalSearchParams<{ platform?: string; returnTo?: string }>();
+  const { platform: rawPlatform, returnTo } = useLocalSearchParams<{
+    platform?: string;
+    returnTo?: string;
+  }>();
   const platform = platformFromParam(rawPlatform);
   const [actionError, setActionError] = useState("");
   const [actionBusy, setActionBusy] = useState(false);
-  const [postFilter, setPostFilter] = useState<"all" | "with-image" | "text-only">("all");
+  const [postFilter, setPostFilter] = useState<
+    "all" | "with-image" | "text-only"
+  >("all");
   const queryKey = ["socialAccountDetails", userId ?? "local", platform];
 
   const detailsQuery = useQuery({
@@ -164,7 +181,10 @@ function AccountDetailsContent({ userId }: { userId: string | null }) {
       await detailsQuery.refetch();
     } catch (error) {
       setActionError(
-        accountErrorMessage(error, "تعذّر تحديث بيانات الحساب. تحقق من اتصال الحساب وصلاحياته ثم أعد المحاولة."),
+        accountErrorMessage(
+          error,
+          "تعذّر تحديث بيانات الحساب. تحقق من اتصال الحساب وصلاحياته ثم أعد المحاولة.",
+        ),
       );
     } finally {
       setActionBusy(false);
@@ -187,11 +207,12 @@ function AccountDetailsContent({ userId }: { userId: string | null }) {
     );
   };
 
-  const manageAccountsHref = returnTo === "onboarding"
-    ? ("/connect-accounts" as const)
-    : platform === "whatsapp"
-      ? ("/(tabs)/more/sources" as const)
-      : ("/(tabs)/more/accounts" as const);
+  const manageAccountsHref =
+    returnTo === "onboarding"
+      ? ("/connect-accounts" as const)
+      : platform === "whatsapp"
+        ? ("/(tabs)/more/sources" as const)
+        : ("/(tabs)/more/accounts" as const);
 
   const relinkAccount = () => {
     if (!platform) return;
@@ -212,7 +233,10 @@ function AccountDetailsContent({ userId }: { userId: string | null }) {
       router.replace(manageAccountsHref);
     } catch (error) {
       setActionError(
-        accountErrorMessage(error, "تعذّر فصل الحساب. أعد المحاولة أو أدر الحساب من صفحة المصادر."),
+        accountErrorMessage(
+          error,
+          "تعذّر فصل الحساب. أعد المحاولة أو أدر الحساب من صفحة المصادر.",
+        ),
       );
     } finally {
       setActionBusy(false);
@@ -242,7 +266,8 @@ function AccountDetailsContent({ userId }: { userId: string | null }) {
   }
 
   const connected = details?.connectionState === "connected";
-  const performance = platform === "facebook" ? details?.performance : undefined;
+  const performance =
+    platform === "facebook" ? details?.performance : undefined;
 
   return (
     <Page
@@ -260,9 +285,11 @@ function AccountDetailsContent({ userId }: { userId: string | null }) {
         back={{
           href: manageAccountsHref,
           label:
-            returnTo === "onboarding" ? "العودة إلى ربط الحسابات" : platform === "whatsapp"
-              ? "العودة إلى المصادر"
-              : "العودة إلى حسابات النشر",
+            returnTo === "onboarding"
+              ? "العودة إلى ربط الحسابات"
+              : platform === "whatsapp"
+                ? "العودة إلى المصادر"
+                : "العودة إلى حسابات النشر",
         }}
       />
 
@@ -278,7 +305,10 @@ function AccountDetailsContent({ userId }: { userId: string | null }) {
       ) : detailsQuery.isError ? (
         <Panel>
           <Text style={[styles.error, { color: colors.destructive }]}>
-            {accountErrorMessage(detailsQuery.error, "تعذّر تحميل تفاصيل هذا الحساب.")}
+            {accountErrorMessage(
+              detailsQuery.error,
+              "تعذّر تحميل تفاصيل هذا الحساب.",
+            )}
           </Text>
           <View style={styles.actionRow}>
             <ActionButton
@@ -347,7 +377,12 @@ function AccountDetailsContent({ userId }: { userId: string | null }) {
                     ]}
                   >
                     <Icon name="facebook" size={13} color={colors.facebook} />
-                    <Text style={[styles.facebookPageLabel, { color: colors.facebook }]}>
+                    <Text
+                      style={[
+                        styles.facebookPageLabel,
+                        { color: colors.facebook },
+                      ]}
+                    >
                       صفحة فيسبوك
                     </Text>
                   </View>
@@ -357,7 +392,9 @@ function AccountDetailsContent({ userId }: { userId: string | null }) {
                     styles.accountName,
                     {
                       color: colors.foreground,
-                      writingDirection: /^[+@\d]/.test(details.accountName.trim())
+                      writingDirection: /^[+@\d]/.test(
+                        details.accountName.trim(),
+                      )
                         ? "ltr"
                         : "rtl",
                     },
@@ -368,10 +405,7 @@ function AccountDetailsContent({ userId }: { userId: string | null }) {
                 {details.category || details.description ? (
                   <Text
                     numberOfLines={2}
-                    style={[
-                      styles.bodyText,
-                      { color: colors.mutedForeground },
-                    ]}
+                    style={[styles.bodyText, { color: colors.mutedForeground }]}
                   >
                     {details.category
                       ? details.description
@@ -388,14 +422,16 @@ function AccountDetailsContent({ userId }: { userId: string | null }) {
                         ? "غير موجود على الخادم"
                         : details.connectionState === "unavailable"
                           ? "تعذّر التحقق من الاتصال"
-                        : "غير متصل"
+                          : "غير متصل"
                   }
                   tone={connected ? "green" : "amber"}
                 />
               </View>
             </View>
             <View style={styles.metaRow}>
-              <Text style={[styles.metaLabel, { color: colors.mutedForeground }]}>
+              <Text
+                style={[styles.metaLabel, { color: colors.mutedForeground }]}
+              >
                 تاريخ الربط
               </Text>
               <Text style={[styles.metaValue, { color: colors.foreground }]}>
@@ -403,7 +439,9 @@ function AccountDetailsContent({ userId }: { userId: string | null }) {
               </Text>
             </View>
             <View style={styles.metaRow}>
-              <Text style={[styles.metaLabel, { color: colors.mutedForeground }]}>
+              <Text
+                style={[styles.metaLabel, { color: colors.mutedForeground }]}
+              >
                 آخر تحديث
               </Text>
               <Text style={[styles.metaValue, { color: colors.foreground }]}>
@@ -427,7 +465,10 @@ function AccountDetailsContent({ userId }: { userId: string | null }) {
                   label="إنشاء منشور"
                   icon="plus"
                   onPress={() =>
-                    router.push({ pathname: "/compose", params: { channel: "facebook" } })
+                    router.push({
+                      pathname: "/compose",
+                      params: { channel: "facebook" },
+                    })
                   }
                   disabled={!connected}
                 />
@@ -446,27 +487,54 @@ function AccountDetailsContent({ userId }: { userId: string | null }) {
           {performance ? (
             <Panel>
               <SectionTitle title="أداء النشر عبر MenaFlow" />
-              <Text style={[styles.bodyText, { color: colors.mutedForeground }]}>
-                أرقام مستخرجة من سجل منشوراتك وعمليات النشر لهذا الحساب، وليست تحليلات Meta.
+              <Text
+                style={[styles.bodyText, { color: colors.mutedForeground }]}
+              >
+                أرقام مستخرجة من سجل منشوراتك وعمليات النشر لهذا الحساب، وليست
+                تحليلات Meta.
               </Text>
               <View style={styles.metricsGrid}>
                 {[
-                  { label: "منشورات منشورة", value: performance.publishedCount, tint: colors.facebook },
-                  { label: "مجدولة", value: performance.scheduledCount, tint: colors.primary },
-                  { label: "بانتظار المراجعة", value: performance.reviewCount, tint: colors.warning },
-                  { label: "تحتاج مراجعة", value: performance.failedCount, tint: colors.destructive },
+                  {
+                    label: "منشورات منشورة",
+                    value: performance.publishedCount,
+                    tint: colors.facebook,
+                  },
+                  {
+                    label: "مجدولة",
+                    value: performance.scheduledCount,
+                    tint: colors.primary,
+                  },
+                  {
+                    label: "بانتظار المراجعة",
+                    value: performance.reviewCount,
+                    tint: colors.warning,
+                  },
+                  {
+                    label: "تحتاج مراجعة",
+                    value: performance.failedCount,
+                    tint: colors.destructive,
+                  },
                 ].map(({ label, value, tint }) => (
                   <View
                     key={String(label)}
                     style={[
                       styles.performanceCard,
-                      { borderColor: colors.border, backgroundColor: colors.background },
+                      {
+                        borderColor: colors.border,
+                        backgroundColor: colors.background,
+                      },
                     ]}
                   >
                     <Text style={[styles.metricValue, { color: tint }]}>
                       {formatCount(value)}
                     </Text>
-                    <Text style={[styles.metricLabel, { color: colors.mutedForeground }]}>
+                    <Text
+                      style={[
+                        styles.metricLabel,
+                        { color: colors.mutedForeground },
+                      ]}
+                    >
                       {label}
                     </Text>
                   </View>
@@ -477,17 +545,24 @@ function AccountDetailsContent({ userId }: { userId: string | null }) {
                   محاولات فريدة: {formatCount(performance.attemptedCount)}
                 </Text>
                 <Text style={[styles.bodyText, { color: colors.foreground }]}>
-                  نسبة النجاح: {performance.successRate === null
+                  نسبة النجاح:{" "}
+                  {performance.successRate === null
                     ? "لا توجد محاولات"
                     : `${formatCount(performance.successRate)}٪`}
                 </Text>
                 <Text style={[styles.bodyText, { color: colors.foreground }]}>
-                  منشورات مولّدة بالذكاء الاصطناعي ونُشرت: {formatCount(performance.aiPublishedCount)}
+                  منشورات مولّدة بالذكاء الاصطناعي ونُشرت:{" "}
+                  {formatCount(performance.aiPublishedCount)}
                 </Text>
               </View>
 
               <View style={styles.performanceSection}>
-                <Text style={[styles.performanceHeading, { color: colors.foreground }]}>
+                <Text
+                  style={[
+                    styles.performanceHeading,
+                    { color: colors.foreground },
+                  ]}
+                >
                   المنشورات المنشورة خلال آخر 30 يومًا
                 </Text>
                 {performance.weeklyPublished.map((week) => {
@@ -497,7 +572,12 @@ function AccountDetailsContent({ userId }: { userId: string | null }) {
                   );
                   return (
                     <View key={week.label} style={styles.weekRow}>
-                      <Text style={[styles.weekLabel, { color: colors.mutedForeground }]}>
+                      <Text
+                        style={[
+                          styles.weekLabel,
+                          { color: colors.mutedForeground },
+                        ]}
+                      >
                         {week.label}
                       </Text>
                       <View
@@ -516,7 +596,9 @@ function AccountDetailsContent({ userId }: { userId: string | null }) {
                           ]}
                         />
                       </View>
-                      <Text style={[styles.weekCount, { color: colors.foreground }]}>
+                      <Text
+                        style={[styles.weekCount, { color: colors.foreground }]}
+                      >
                         {formatCount(week.count)}
                       </Text>
                     </View>
@@ -525,38 +607,69 @@ function AccountDetailsContent({ userId }: { userId: string | null }) {
               </View>
 
               <View style={styles.performanceSection}>
-                <Text style={[styles.performanceHeading, { color: colors.foreground }]}>
+                <Text
+                  style={[
+                    styles.performanceHeading,
+                    { color: colors.foreground },
+                  ]}
+                >
                   آخر النشاطات
                 </Text>
                 {performance.recentActivity.length > 0 ? (
                   performance.recentActivity.slice(0, 8).map((event) => (
                     <View
                       key={event.id}
-                      style={[styles.activityCard, { borderColor: colors.border }]}
+                      style={[
+                        styles.activityCard,
+                        { borderColor: colors.border },
+                      ]}
                     >
                       <View style={styles.activityTopRow}>
-                        <Text style={[styles.activityTitle, { color: colors.foreground }]}>
+                        <Text
+                          style={[
+                            styles.activityTitle,
+                            { color: colors.foreground },
+                          ]}
+                        >
                           {event.title || "منشور"}
                         </Text>
-                        <Text style={[styles.activityStatus, {
-                          color: event.eventType === "publish_failed" ||
-                            event.eventType === "publish_uncertain"
-                            ? colors.destructive
-                            : event.eventType === "publish_succeeded" ||
-                                event.eventType === "publish_verified"
-                              ? colors.green
-                              : colors.mutedForeground,
-                        }]}>
+                        <Text
+                          style={[
+                            styles.activityStatus,
+                            {
+                              color:
+                                event.eventType === "publish_failed" ||
+                                event.eventType === "publish_uncertain"
+                                  ? colors.destructive
+                                  : event.eventType === "publish_succeeded" ||
+                                      event.eventType === "publish_verified"
+                                    ? colors.green
+                                    : colors.mutedForeground,
+                            },
+                          ]}
+                        >
                           {activityLabel(event.eventType)}
                         </Text>
                       </View>
-                      <Text style={[styles.metaValue, { color: colors.mutedForeground }]}>
+                      <Text
+                        style={[
+                          styles.metaValue,
+                          { color: colors.mutedForeground },
+                        ]}
+                      >
                         {formatDate(event.occurredAt)} · {event.actorLabel}
-                        {event.attempt ? ` · المحاولة ${formatCount(event.attempt)}` : ""}
+                        {event.attempt
+                          ? ` · المحاولة ${formatCount(event.attempt)}`
+                          : ""}
                       </Text>
                       {event.reason ? (
                         <>
-                          <Text style={[styles.activityReason, { color: colors.destructive }]}>
+                          <Text
+                            style={[
+                              styles.activityReason,
+                              { color: colors.destructive },
+                            ]}
+                          >
                             {activityReasonMessage(event.reason)}
                           </Text>
                           <View style={styles.actionRow}>
@@ -584,7 +697,9 @@ function AccountDetailsContent({ userId }: { userId: string | null }) {
                     </View>
                   ))
                 ) : (
-                  <Text style={[styles.bodyText, { color: colors.mutedForeground }]}>
+                  <Text
+                    style={[styles.bodyText, { color: colors.mutedForeground }]}
+                  >
                     لا توجد نشاطات مسجلة لهذا الحساب حتى الآن.
                   </Text>
                 )}
@@ -601,17 +716,32 @@ function AccountDetailsContent({ userId }: { userId: string | null }) {
                     key={metric.key}
                     style={[
                       styles.metricCard,
-                      { borderColor: colors.border, backgroundColor: colors.background },
+                      {
+                        borderColor: colors.border,
+                        backgroundColor: colors.background,
+                      },
                     ]}
                   >
-                    <Text style={[styles.metricValue, { color: colors.foreground }]}>
+                    <Text
+                      style={[styles.metricValue, { color: colors.foreground }]}
+                    >
                       {formatCount(metric.value)}
                     </Text>
-                    <Text style={[styles.metricLabel, { color: colors.mutedForeground }]}>
+                    <Text
+                      style={[
+                        styles.metricLabel,
+                        { color: colors.mutedForeground },
+                      ]}
+                    >
                       {metric.label}
                     </Text>
                     {metric.period ? (
-                      <Text style={[styles.metricPeriod, { color: colors.mutedForeground }]}>
+                      <Text
+                        style={[
+                          styles.metricPeriod,
+                          { color: colors.mutedForeground },
+                        ]}
+                      >
                         {metric.period}
                       </Text>
                     ) : null}
@@ -619,15 +749,24 @@ function AccountDetailsContent({ userId }: { userId: string | null }) {
                 ))}
               </View>
             ) : (
-              <Text style={[styles.bodyText, { color: colors.mutedForeground }]}>
-                لا توفر واجهة المنصة إحصاءات لهذا الحساب أو أن الصلاحيات غير كافية.
+              <Text
+                style={[styles.bodyText, { color: colors.mutedForeground }]}
+              >
+                لا توفر واجهة المنصة إحصاءات لهذا الحساب أو أن الصلاحيات غير
+                كافية.
               </Text>
             )}
             {details.issues.length > 0 ? (
               <View style={styles.issueList}>
                 {details.issues.map((issue) => (
-                  <Text key={issue} style={[styles.issue, { color: colors.warning }]}>
-                    {accountErrorMessage(new Error(issue), "تعذّر تحميل بعض بيانات الحساب.")}
+                  <Text
+                    key={issue}
+                    style={[styles.issue, { color: colors.warning }]}
+                  >
+                    {accountErrorMessage(
+                      new Error(issue),
+                      "تعذّر تحميل بعض بيانات الحساب.",
+                    )}
                   </Text>
                 ))}
                 <View style={styles.actionRow}>
@@ -651,7 +790,11 @@ function AccountDetailsContent({ userId }: { userId: string | null }) {
 
           <Panel>
             <SectionTitle
-              title={platform === "whatsapp" ? "حالة واتساب والرسائل" : "المنشورات المنشورة"}
+              title={
+                platform === "whatsapp"
+                  ? "حالة واتساب والرسائل"
+                  : "المنشورات المنشورة"
+              }
             />
             {platform === "whatsapp" ? (
               <>
@@ -665,8 +808,11 @@ function AccountDetailsContent({ userId }: { userId: string | null }) {
                   />
                 </View>
                 {details.groups?.length ? (
-                  <Text style={[styles.bodyText, { color: colors.mutedForeground }]}>
-                    المجموعات المحددة: {details.groups.map((group) => group.groupName).join("، ")}
+                  <Text
+                    style={[styles.bodyText, { color: colors.mutedForeground }]}
+                  >
+                    المجموعات المحددة:{" "}
+                    {details.groups.map((group) => group.groupName).join("، ")}
                   </Text>
                 ) : null}
               </>
@@ -675,15 +821,23 @@ function AccountDetailsContent({ userId }: { userId: string | null }) {
               <>
                 {platform === "facebook" ? (
                   <>
-                    <Text style={[styles.bodyText, { color: colors.mutedForeground }]}>
-                      {formatCount(details.posts.length)} منشورًا من أحدث منشورات الصفحة
+                    <Text
+                      style={[
+                        styles.bodyText,
+                        { color: colors.mutedForeground },
+                      ]}
+                    >
+                      {formatCount(details.posts.length)} منشورًا من أحدث منشورات
+                      الصفحة
                     </Text>
                     <View style={styles.filterRow}>
-                      {([
-                        ["all", "الكل"],
-                        ["with-image", "بصور"],
-                        ["text-only", "نصية"],
-                      ] as const).map(([filter, label]) => {
+                      {(
+                        [
+                          ["all", "الكل"],
+                          ["with-image", "بصور"],
+                          ["text-only", "نصية"],
+                        ] as const
+                      ).map(([filter, label]) => {
                         const selected = postFilter === filter;
                         return (
                           <Pressable
@@ -694,15 +848,23 @@ function AccountDetailsContent({ userId }: { userId: string | null }) {
                             style={[
                               styles.filterChip,
                               {
-                                backgroundColor: selected ? colors.blueSoft : colors.background,
-                                borderColor: selected ? colors.facebook : colors.border,
+                                backgroundColor: selected
+                                  ? colors.blueSoft
+                                  : colors.background,
+                                borderColor: selected
+                                  ? colors.facebook
+                                  : colors.border,
                               },
                             ]}
                           >
                             <Text
                               style={[
                                 styles.filterLabel,
-                                { color: selected ? colors.facebook : colors.mutedForeground },
+                                {
+                                  color: selected
+                                    ? colors.facebook
+                                    : colors.mutedForeground,
+                                },
                               ]}
                             >
                               {label}
@@ -716,124 +878,182 @@ function AccountDetailsContent({ userId }: { userId: string | null }) {
                 {visiblePosts.length > 0 ? (
                   <View style={styles.list}>
                     {visiblePosts.map((post) => (
-                  <View
-                    key={post.id}
-                    style={[styles.postCard, { borderColor: colors.border }]}
-                  >
-                    {platform === "facebook" ? (
-                      <View style={styles.facebookPostHeader}>
-                        <View
+                      <View
+                        key={post.id}
+                        style={[
+                          styles.postCard,
+                          { borderColor: colors.border },
+                        ]}
+                      >
+                        {platform === "facebook" ? (
+                          <View style={styles.facebookPostHeader}>
+                            <View
+                              style={[
+                                styles.facebookPostIcon,
+                                { backgroundColor: colors.blueSoft },
+                              ]}
+                            >
+                              <Icon
+                                name="facebook"
+                                size={15}
+                                color={colors.facebook}
+                              />
+                            </View>
+                            <View style={styles.facebookPostHeading}>
+                              <Text
+                                style={[
+                                  styles.facebookPostTitle,
+                                  { color: colors.foreground },
+                                ]}
+                              >
+                                منشور الصفحة
+                              </Text>
+                              <Text
+                                style={[
+                                  styles.metaValue,
+                                  { color: colors.mutedForeground },
+                                ]}
+                              >
+                                {formatDate(post.publishedAt)}
+                              </Text>
+                            </View>
+                          </View>
+                        ) : null}
+                        <Text
+                          numberOfLines={4}
                           style={[
-                            styles.facebookPostIcon,
-                            { backgroundColor: colors.blueSoft },
+                            styles.postText,
+                            { color: colors.foreground },
                           ]}
                         >
-                          <Icon name="facebook" size={15} color={colors.facebook} />
-                        </View>
-                        <View style={styles.facebookPostHeading}>
+                          {post.text || "منشور بدون نص"}
+                        </Text>
+                        {platform !== "facebook" ? (
                           <Text
                             style={[
-                              styles.facebookPostTitle,
-                              { color: colors.foreground },
+                              styles.metaValue,
+                              { color: colors.mutedForeground },
                             ]}
                           >
-                            منشور الصفحة
-                          </Text>
-                          <Text style={[styles.metaValue, { color: colors.mutedForeground }]}>
                             {formatDate(post.publishedAt)}
                           </Text>
-                        </View>
-                      </View>
-                    ) : null}
-                    <Text
-                      numberOfLines={4}
-                      style={[styles.postText, { color: colors.foreground }]}
-                    >
-                      {post.text || "منشور بدون نص"}
-                    </Text>
-                    {platform !== "facebook" ? (
-                      <Text style={[styles.metaValue, { color: colors.mutedForeground }]}>
-                        {formatDate(post.publishedAt)}
-                      </Text>
-                    ) : null}
-                    {post.imageUrl ? (
-                      <View style={styles.postMedia}>
-                        <Image
-                          source={{ uri: post.imageUrl }}
-                          style={[
-                            styles.postImage,
-                            { backgroundColor: colors.muted },
-                          ]}
-                          resizeMode="cover"
-                          accessibilityLabel={`وسائط منشور ${platformInfo.name}`}
-                        />
-                        {post.mediaType === "VIDEO" ? (
-                          <View
-                            style={[
-                              styles.postVideoBadge,
-                              { backgroundColor: colors.mediaOverlay },
-                            ]}
-                          >
-                            <Icon
-                              name="play"
-                              size={18}
-                              color={colors.mediaOverlayForeground}
+                        ) : null}
+                        {post.imageUrl ? (
+                          <View style={styles.postMedia}>
+                            <Image
+                              source={{ uri: post.imageUrl }}
+                              style={[
+                                styles.postImage,
+                                { backgroundColor: colors.muted },
+                              ]}
+                              resizeMode="cover"
+                              accessibilityLabel={`وسائط منشور ${platformInfo.name}`}
                             />
+                            {post.mediaType === "VIDEO" ? (
+                              <View
+                                style={[
+                                  styles.postVideoBadge,
+                                  { backgroundColor: colors.mediaOverlay },
+                                ]}
+                              >
+                                <Icon
+                                  name="play"
+                                  size={18}
+                                  color={colors.mediaOverlayForeground}
+                                />
+                              </View>
+                            ) : null}
+                            {post.mediaType === "VIDEO" && !post.imageUrl ? (
+                              <View
+                                style={[
+                                  styles.videoPlaceholder,
+                                  { backgroundColor: colors.secondary },
+                                ]}
+                              >
+                                <Icon
+                                  name="play"
+                                  size={22}
+                                  color={colors.primary}
+                                />
+                                <Text
+                                  style={[
+                                    styles.bodyText,
+                                    { color: colors.foreground },
+                                  ]}
+                                >
+                                  فيديو منشور
+                                </Text>
+                              </View>
+                            ) : null}
                           </View>
                         ) : null}
-                        {post.mediaType === "VIDEO" && !post.imageUrl ? (
-                          <View
-                            style={[
-                              styles.videoPlaceholder,
-                              { backgroundColor: colors.secondary },
-                            ]}
+                        <View style={styles.postStats}>
+                          {post.likes !== null ? (
+                            <View style={styles.postStat}>
+                              <Icon
+                                name="heart"
+                                size={14}
+                                color={colors.facebook}
+                              />
+                              <Text
+                                style={[
+                                  styles.bodyText,
+                                  { color: colors.mutedForeground },
+                                ]}
+                              >
+                                {formatCount(post.likes)} إعجاب
+                              </Text>
+                            </View>
+                          ) : null}
+                          {post.comments !== null ? (
+                            <View style={styles.postStat}>
+                              <Icon
+                                name="message-square"
+                                size={14}
+                                color={colors.mutedForeground}
+                              />
+                              <Text
+                                style={[
+                                  styles.bodyText,
+                                  { color: colors.mutedForeground },
+                                ]}
+                              >
+                                {formatCount(post.comments)} تعليق
+                              </Text>
+                            </View>
+                          ) : null}
+                          {post.views !== null ? (
+                            <View style={styles.postStat}>
+                              <Icon
+                                name="eye"
+                                size={14}
+                                color={colors.mutedForeground}
+                              />
+                              <Text
+                                style={[
+                                  styles.bodyText,
+                                  { color: colors.mutedForeground },
+                                ]}
+                              >
+                                {formatCount(post.views)} مشاهدة
+                              </Text>
+                            </View>
+                          ) : null}
+                        </View>
+                        {post.url ? (
+                          <Pressable
+                            accessibilityRole="link"
+                            onPress={() => void Linking.openURL(post.url!)}
+                            hitSlop={10}
                           >
-                            <Icon name="play" size={22} color={colors.primary} />
-                            <Text style={[styles.bodyText, { color: colors.foreground }]}>
-                              فيديو منشور
+                            <Text
+                              style={[styles.link, { color: colors.primary }]}
+                            >
+                              فتح المنشور
                             </Text>
-                          </View>
+                          </Pressable>
                         ) : null}
                       </View>
-                    ) : null}
-                    <View style={styles.postStats}>
-                      {post.likes !== null ? (
-                        <View style={styles.postStat}>
-                          <Icon name="heart" size={14} color={colors.facebook} />
-                          <Text style={[styles.bodyText, { color: colors.mutedForeground }]}>
-                            {formatCount(post.likes)} إعجاب
-                          </Text>
-                        </View>
-                      ) : null}
-                      {post.comments !== null ? (
-                        <View style={styles.postStat}>
-                          <Icon name="message-square" size={14} color={colors.mutedForeground} />
-                          <Text style={[styles.bodyText, { color: colors.mutedForeground }]}>
-                            {formatCount(post.comments)} تعليق
-                          </Text>
-                        </View>
-                      ) : null}
-                      {post.views !== null ? (
-                        <View style={styles.postStat}>
-                          <Icon name="eye" size={14} color={colors.mutedForeground} />
-                          <Text style={[styles.bodyText, { color: colors.mutedForeground }]}>
-                            {formatCount(post.views)} مشاهدة
-                          </Text>
-                        </View>
-                      ) : null}
-                    </View>
-                    {post.url ? (
-                      <Pressable
-                        accessibilityRole="link"
-                        onPress={() => void Linking.openURL(post.url!)}
-                        hitSlop={10}
-                      >
-                        <Text style={[styles.link, { color: colors.primary }]}>
-                          فتح المنشور
-                        </Text>
-                      </Pressable>
-                    ) : null}
-                  </View>
                     ))}
                   </View>
                 ) : (
@@ -846,8 +1066,15 @@ function AccountDetailsContent({ userId }: { userId: string | null }) {
               </>
             ) : platform === "whatsapp" && details.messages?.length ? (
               <>
-                <Text style={[styles.bodyText, { color: colors.mutedForeground }]}>
-                  {details.groups?.length ?? 0} مجموعة محددة · {formatCount(details.metrics.find((metric) => metric.key === "messages")?.value ?? 0)} رسالة محفوظة
+                <Text
+                  style={[styles.bodyText, { color: colors.mutedForeground }]}
+                >
+                  {details.groups?.length ?? 0} مجموعة محددة ·{" "}
+                  {formatCount(
+                    details.metrics.find((metric) => metric.key === "messages")
+                      ?.value ?? 0,
+                  )}{" "}
+                  رسالة محفوظة
                 </Text>
                 <View style={styles.list}>
                   {details.messages.map((message) => (
@@ -855,16 +1082,26 @@ function AccountDetailsContent({ userId }: { userId: string | null }) {
                       key={message.id}
                       style={[styles.postCard, { borderColor: colors.border }]}
                     >
-                      <Text style={[styles.postText, { color: colors.foreground }]}>
+                      <Text
+                        style={[styles.postText, { color: colors.foreground }]}
+                      >
                         {message.groupName}
                       </Text>
                       <Text
                         numberOfLines={4}
-                        style={[styles.bodyText, { color: colors.mutedForeground }]}
+                        style={[
+                          styles.bodyText,
+                          { color: colors.mutedForeground },
+                        ]}
                       >
                         {message.text || `رسالة ${message.messageType}`}
                       </Text>
-                      <Text style={[styles.metaValue, { color: colors.mutedForeground }]}>
+                      <Text
+                        style={[
+                          styles.metaValue,
+                          { color: colors.mutedForeground },
+                        ]}
+                      >
                         {formatDate(message.sentAt)}
                       </Text>
                     </View>
@@ -878,12 +1115,13 @@ function AccountDetailsContent({ userId }: { userId: string | null }) {
                 body="اختر مجموعات واتساب من صفحة المصادر، ثم ابدأ المزامنة لعرض الرسائل هنا."
               />
             ) : (
-              <Text style={[styles.bodyText, { color: colors.mutedForeground }]}>
+              <Text
+                style={[styles.bodyText, { color: colors.mutedForeground }]}
+              >
                 لا توجد منشورات متاحة للعرض من واجهة المنصة.
               </Text>
             )}
           </Panel>
-
         </>
       ) : null}
     </Page>
@@ -930,8 +1168,8 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     gap: 10,
   },
-  metaLabel: { fontSize: 13.5 },
-  metaValue: { fontSize: 13.5, textAlign: "right" },
+  metaLabel: { fontSize: 14 },
+  metaValue: { fontSize: 14, textAlign: "right" },
   bodyText: { fontSize: 14, lineHeight: 21, textAlign: "right" },
   metricsGrid: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   metricCard: {
@@ -959,15 +1197,24 @@ const styles = StyleSheet.create({
   performanceSection: { gap: 8 },
   performanceHeading: { fontSize: 14, fontWeight: "700", textAlign: "right" },
   weekRow: { flexDirection: "row", alignItems: "center", gap: 8 },
-  weekLabel: { width: 58, fontSize: 12.5, textAlign: "right" },
+  weekLabel: { width: 58, fontSize: 12, textAlign: "right" },
   weekTrack: { flex: 1, height: 8, borderRadius: 5, overflow: "hidden" },
   weekBar: { height: "100%", borderRadius: 5, alignSelf: "flex-start" },
-  weekCount: { width: 28, fontSize: 12.5, textAlign: "right" },
+  weekCount: { width: 28, fontSize: 12, textAlign: "right" },
   activityCard: { borderWidth: 1, borderRadius: 12, padding: 10, gap: 5 },
-  activityTopRow: { flexDirection: "row", justifyContent: "space-between", gap: 10 },
-  activityTitle: { flex: 1, fontSize: 14, fontWeight: "700", textAlign: "right" },
-  activityStatus: { fontSize: 12.5, fontWeight: "700", textAlign: "right" },
-  activityReason: { fontSize: 13.5, lineHeight: 20, textAlign: "right" },
+  activityTopRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    gap: 10,
+  },
+  activityTitle: {
+    flex: 1,
+    fontSize: 14,
+    fontWeight: "700",
+    textAlign: "right",
+  },
+  activityStatus: { fontSize: 12, fontWeight: "700", textAlign: "right" },
+  activityReason: { fontSize: 14, lineHeight: 20, textAlign: "right" },
   list: { gap: 8 },
   filterRow: { flexDirection: "row", flexWrap: "wrap", gap: 7 },
   filterChip: {
@@ -978,7 +1225,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 7,
   },
-  filterLabel: { fontSize: 13.5, fontWeight: "700" },
+  filterLabel: { fontSize: 14, fontWeight: "700" },
   postCard: { borderWidth: 1, borderRadius: 13, padding: 11, gap: 7 },
   facebookPostHeader: {
     flexDirection: "row",
@@ -994,7 +1241,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   facebookPostHeading: { flex: 1, alignItems: "flex-start", gap: 2 },
-  facebookPostTitle: { fontSize: 13.5, fontWeight: "700", textAlign: "right" },
+  facebookPostTitle: { fontSize: 14, fontWeight: "700", textAlign: "right" },
   postMedia: { position: "relative", width: "100%" },
   videoPlaceholder: {
     minHeight: 110,
@@ -1015,7 +1262,12 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     borderRadius: 10,
   },
-  postText: { fontSize: 14, lineHeight: 22, textAlign: "right", fontWeight: "700" },
+  postText: {
+    fontSize: 14,
+    lineHeight: 22,
+    textAlign: "right",
+    fontWeight: "700",
+  },
   postStats: { flexDirection: "row", flexWrap: "wrap", gap: 12 },
   postStat: { flexDirection: "row", alignItems: "center", gap: 5 },
   whatsappStatusRow: {
@@ -1023,14 +1275,14 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
   },
-  issue: { fontSize: 13.5, lineHeight: 20, textAlign: "right" },
+  issue: { fontSize: 14, lineHeight: 20, textAlign: "right" },
   issueList: { gap: 8, marginTop: 10 },
-  link: { fontSize: 13.5, fontWeight: "700", textAlign: "right" },
+  link: { fontSize: 14, fontWeight: "700", textAlign: "right" },
   facebookQuickActions: {
     flexDirection: "row",
     flexWrap: "wrap",
     gap: 8,
   },
-  error: { fontSize: 13.5, lineHeight: 20, textAlign: "right" },
+  error: { fontSize: 14, lineHeight: 20, textAlign: "right" },
   actionRow: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
 });

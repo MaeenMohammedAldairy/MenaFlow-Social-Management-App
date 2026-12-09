@@ -207,7 +207,9 @@ export default function OrderManagementScreen({
 
 function AuthenticatedOrders({ isTabRoot }: { isTabRoot: boolean }) {
   const { userId } = useAuth();
-  return <OrderManagementContent userId={userId ?? null} isTabRoot={isTabRoot} />;
+  return (
+    <OrderManagementContent userId={userId ?? null} isTabRoot={isTabRoot} />
+  );
 }
 
 function OrderManagementContent({
@@ -251,7 +253,9 @@ function OrderManagementContent({
     Boolean(initialSourceId || initialCustomerName || initialCustomerPhone),
   );
   const [customerName, setCustomerName] = useState(initialCustomerName ?? "");
-  const [customerPhone, setCustomerPhone] = useState(initialCustomerPhone ?? "");
+  const [customerPhone, setCustomerPhone] = useState(
+    initialCustomerPhone ?? "",
+  );
   const [deliveryAddress, setDeliveryAddress] = useState("");
   const [notes, setNotes] = useState("");
   const [sourceMetaInboxItemId, setSourceMetaInboxItemId] = useState(
@@ -273,12 +277,20 @@ function OrderManagementContent({
     collectionStatus: "not_collected" as CollectionStatus,
     collectedAmount: "0",
   });
-  const [expandedOrderHistoryId, setExpandedOrderHistoryId] = useState<string | null>(null);
-  const queryKey = ["orders", userId ?? "local", statusFilter, debouncedSearch] as const;
+  const [expandedOrderHistoryId, setExpandedOrderHistoryId] = useState<
+    string | null
+  >(null);
+  const queryKey = [
+    "orders",
+    userId ?? "local",
+    statusFilter,
+    debouncedSearch,
+  ] as const;
   const orders = useInfiniteQuery({
     queryKey,
     initialPageParam: undefined as string | undefined,
-    queryFn: ({ pageParam }) => getOrders(statusFilter, debouncedSearch, pageParam),
+    queryFn: ({ pageParam }) =>
+      getOrders(statusFilter, debouncedSearch, pageParam),
     getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
     refetchInterval: (query) =>
       query.state.data?.pages.some((page) =>
@@ -290,9 +302,19 @@ function OrderManagementContent({
             order.whatsappConfirmationStatus === "queued" ||
             order.whatsappConfirmationStatus === "processing" ||
             order.whatsappConfirmationStatus === "sending" ||
-            [...order.events.filter((event) => event.toStatus === "shipped"),
-              ...order.deliveryEvents.filter((event) => event.toStatus === "delivered" || event.toStatus === "returned")]
-              .some((event) => event.buyerNotifyStatus === "pending" || event.buyerNotifyStatus === "processing" || event.buyerNotifyStatus === "sending"),
+            [
+              ...order.events.filter((event) => event.toStatus === "shipped"),
+              ...order.deliveryEvents.filter(
+                (event) =>
+                  event.toStatus === "delivered" ||
+                  event.toStatus === "returned",
+              ),
+            ].some(
+              (event) =>
+                event.buyerNotifyStatus === "pending" ||
+                event.buyerNotifyStatus === "processing" ||
+                event.buyerNotifyStatus === "sending",
+            ),
         ),
       )
         ? 5_000
@@ -394,7 +416,8 @@ function OrderManagementContent({
     );
   }, [availableProducts, productSearch]);
   const selectedProducts = useMemo(
-    () => availableProducts.filter((product) => (quantities[product.id] ?? 0) > 0),
+    () =>
+      availableProducts.filter((product) => (quantities[product.id] ?? 0) > 0),
     [availableProducts, quantities],
   );
   const currencies = useMemo(
@@ -618,7 +641,9 @@ function OrderManagementContent({
                 بيانات التوصيل والتحصيل
               </Text>
               {deliveryEditOrder ? (
-                <Text style={[styles.fieldHint, { color: colors.mutedForeground }]}>
+                <Text
+                  style={[styles.fieldHint, { color: colors.mutedForeground }]}
+                >
                   الطلب {deliveryEditOrder.orderNumber}
                 </Text>
               ) : null}
@@ -659,7 +684,7 @@ function OrderManagementContent({
                           deliveryForm.deliveryStatus === status
                             ? colors.primaryForeground
                             : colors.foreground,
-                        fontSize: 13.5,
+                        fontSize: 14,
                         fontWeight: "700",
                       }}
                     >
@@ -771,7 +796,7 @@ function OrderManagementContent({
                           deliveryForm.collectionStatus === status
                             ? colors.primaryForeground
                             : colors.foreground,
-                        fontSize: 13.5,
+                        fontSize: 14,
                         fontWeight: "700",
                       }}
                     >
@@ -859,516 +884,603 @@ function OrderManagementContent({
         ItemSeparatorComponent={OrderSeparator}
         ListHeaderComponent={
           <View style={styles.orderHeaderStack}>
-      <BrandHeader
-        title="الطلبات"
-        back={
-          isTabRoot
-            ? undefined
-            : { href: "/(tabs)", label: "العودة إلى الرئيسية" }
-        }
-        action={
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={showForm ? "إغلاق نموذج الطلب" : "إنشاء طلب"}
-            onPress={() => {
-              setShowForm((current) => !current);
-              setFormError(null);
-              setSuccessMessage(null);
-            }}
-            style={[styles.addButton, { backgroundColor: colors.primary }]}
-          >
-            <Icon
-              name={showForm ? "x" : "plus"}
-              size={17}
-              color={colors.primaryForeground}
+            <BrandHeader
+              title="الطلبات"
+              back={
+                isTabRoot
+                  ? undefined
+                  : { href: "/(tabs)", label: "العودة إلى الرئيسية" }
+              }
+              action={
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    showForm ? "إغلاق نموذج الطلب" : "إنشاء طلب"
+                  }
+                  onPress={() => {
+                    setShowForm((current) => !current);
+                    setFormError(null);
+                    setSuccessMessage(null);
+                  }}
+                  style={[
+                    styles.addButton,
+                    { backgroundColor: colors.primary },
+                  ]}
+                >
+                  <Icon
+                    name={showForm ? "x" : "plus"}
+                    size={17}
+                    color={colors.primaryForeground}
+                  />
+                  <Text
+                    style={{
+                      color: colors.primaryForeground,
+                      fontWeight: "800",
+                      fontSize: 14,
+                    }}
+                  >
+                    {showForm ? "إغلاق" : "طلب جديد"}
+                  </Text>
+                </Pressable>
+              }
             />
-            <Text
-              style={{
-                color: colors.primaryForeground,
-                fontWeight: "800",
-                fontSize: 13.5,
-              }}
-            >
-              {showForm ? "إغلاق" : "طلب جديد"}
-            </Text>
-          </Pressable>
-        }
-      />
 
-      <FilterBar
-        activeCount={statusFilter === "all" ? 0 : 1}
-        onOpenFilters={() => setFiltersOpen(true)}
-      >
-        <View style={styles.searchFieldWrap}>
-          <CairoTextInput
-            accessibilityLabel="ابحث بالعميل أو رقم الطلب"
-            value={search}
-            onChangeText={setSearch}
-            placeholder="ابحث بالعميل أو رقم الطلب"
-            style={[styles.searchInput, { color: colors.foreground }]}
-          />
-          {search.length > 0 ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="مسح البحث"
-              onPress={() => setSearch("")}
-              hitSlop={8}
-              style={styles.clearSearchButton}
+            <FilterBar
+              activeCount={statusFilter === "all" ? 0 : 1}
+              onOpenFilters={() => setFiltersOpen(true)}
             >
-              <Icon name="x" size={16} color={colors.mutedForeground} />
-            </Pressable>
-          ) : null}
-        </View>
-      </FilterBar>
+              <View style={styles.searchFieldWrap}>
+                <CairoTextInput
+                  accessibilityLabel="ابحث بالعميل أو رقم الطلب"
+                  value={search}
+                  onChangeText={setSearch}
+                  placeholder="ابحث بالعميل أو رقم الطلب"
+                  style={[styles.searchInput, { color: colors.foreground }]}
+                />
+                {search.length > 0 ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="مسح البحث"
+                    onPress={() => setSearch("")}
+                    hitSlop={8}
+                    style={styles.clearSearchButton}
+                  >
+                    <Icon name="x" size={16} color={colors.mutedForeground} />
+                  </Pressable>
+                ) : null}
+              </View>
+            </FilterBar>
 
-      {successMessage ? (
-        <Panel style={[styles.noticePanel, { backgroundColor: colors.accent }]}>
-          <Icon name="check-circle" size={18} color={colors.accentForeground} />
-          <Text
-            accessibilityRole="alert"
-            style={{
-              color: colors.accentForeground,
-              flex: 1,
-              textAlign: "right",
-              fontWeight: "700",
-            }}
-          >
-            {successMessage}
-          </Text>
-        </Panel>
-      ) : null}
-      {formError ? (
-        <Panel style={[styles.errorPanel, { borderColor: colors.destructive }]}>
-          <Text
-            accessibilityRole="alert"
-            style={{ color: colors.destructive, textAlign: "right" }}
-          >
-            {formError}
-          </Text>
-        </Panel>
-      ) : null}
-
-      {showForm ? (
-        <Panel style={styles.formPanel}>
-          <View style={styles.sectionHeading}>
-            <View
-              style={[styles.sectionIcon, { backgroundColor: colors.accent }]}
-            >
-              <Icon name="shopping-bag" size={17} color={colors.primary} />
-            </View>
-            <Text style={[styles.sectionTitle, { color: colors.foreground }]}>
-              تفاصيل الطلب
-            </Text>
-          </View>
-          {sourceMetaInboxItemId ? (
-            <View
-              style={[styles.sourceNotice, { backgroundColor: colors.accent }]}
-            >
-              <Icon name="message-square" size={16} color={colors.accentForeground} />
-              <Text
-                style={{
-                  color: colors.accentForeground,
-                  flex: 1,
-                  textAlign: "right",
-                  fontSize: 13.5,
-                  fontWeight: "700",
-                }}
+            {successMessage ? (
+              <Panel
+                style={[styles.noticePanel, { backgroundColor: colors.accent }]}
               >
-                سيرتبط الطلب بالمحادثة التي جئت منها.
-              </Text>
-            </View>
-          ) : null}
-          <Text style={[styles.fieldLabel, { color: colors.foreground }]}>
-            اسم العميل *
-          </Text>
-          <CairoTextInput
-            accessibilityLabel="اسم العميل"
-            editable={!createMutation.isPending}
-            value={customerName}
-            onChangeText={(value) => {
-              setClientRequestId(null);
-              setCustomerName(value);
-            }}
-            placeholder="مثال: سارة محمد"
-            maxLength={160}
-            style={[
-              styles.input,
-              {
-                color: colors.foreground,
-                borderColor: colors.controlBorder,
-                backgroundColor: colors.background,
-              },
-            ]}
-          />
-          <Text style={[styles.fieldLabel, { color: colors.foreground }]}>
-            رقم التواصل
-          </Text>
-          <CairoTextInput
-            accessibilityLabel="رقم هاتف العميل"
-            editable={!createMutation.isPending}
-            value={customerPhone}
-            onChangeText={(value) => {
-              setClientRequestId(null);
-              setCustomerPhone(value);
-            }}
-            placeholder="+967..."
-            keyboardType="phone-pad"
-            maxLength={40}
-            style={[
-              styles.input,
-              {
-                color: colors.foreground,
-                borderColor: colors.controlBorder,
-                backgroundColor: colors.background,
-              },
-            ]}
-          />
-          {showOptionalOrderFields || deliveryAddress.trim() || notes.trim() ? (
-            <>
-              <Text style={[styles.fieldLabel, { color: colors.foreground }]}>
-                عنوان التوصيل
-              </Text>
-              <CairoTextInput
-                accessibilityLabel="عنوان التوصيل"
-                editable={!createMutation.isPending}
-                value={deliveryAddress}
-                onChangeText={(value) => {
-                  setClientRequestId(null);
-                  setDeliveryAddress(value);
-                }}
-                placeholder="المدينة، الحي، تفاصيل العنوان"
-                maxLength={500}
-                style={[
-                  styles.input,
-                  {
-                    color: colors.foreground,
-                    borderColor: colors.controlBorder,
-                    backgroundColor: colors.background,
-                  },
-                ]}
-              />
-              <Text style={[styles.fieldLabel, { color: colors.foreground }]}>
-                ملاحظات
-              </Text>
-              <CairoTextInput
-                accessibilityLabel="ملاحظات الطلب"
-                editable={!createMutation.isPending}
-                value={notes}
-                onChangeText={(value) => {
-                  setClientRequestId(null);
-                  setNotes(value);
-                }}
-                placeholder="ملاحظات اختيارية للطلب"
-                maxLength={1000}
-                multiline
-                style={[
-                  styles.input,
-                  styles.multiline,
-                  {
-                    color: colors.foreground,
-                    borderColor: colors.controlBorder,
-                    backgroundColor: colors.background,
-                  },
-                ]}
-              />
-            </>
-          ) : (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="إضافة عنوان توصيل أو ملاحظات اختيارية"
-              onPress={() => setShowOptionalOrderFields(true)}
-              style={({ pressed }) => [
-                styles.optionalToggle,
-                {
-                  borderColor: colors.controlBorder,
-                  backgroundColor: colors.background,
-                  opacity: pressed ? 0.72 : 1,
-                },
-              ]}
-            >
-              <Icon name="plus" size={15} color={colors.primary} />
-              <Text
-                style={[styles.optionalToggleText, { color: colors.primary }]}
-              >
-                إضافة عنوان توصيل أو ملاحظات (اختياري)
-              </Text>
-            </Pressable>
-          )}
-
-          <View style={styles.sectionHeading}>
-            <Text style={[styles.sectionTitle, { color: colors.foreground }]}>
-              المنتجات
-            </Text>
-            <Text style={[styles.fieldHint, { color: colors.mutedForeground }]}>
-              اختر من المنتجات النشطة ذات السعر المعتمد
-            </Text>
-          </View>
-          <View
-            style={[
-              styles.searchBox,
-              {
-                backgroundColor: colors.background,
-                borderColor: colors.controlBorder,
-              },
-            ]}
-          >
-            <Icon name="search" size={17} color={colors.mutedForeground} />
-            <CairoTextInput
-              accessibilityLabel="ابحث عن منتج للطلب"
-              value={productSearch}
-              onChangeText={setProductSearch}
-              placeholder="ابحث عن منتج"
-              style={[styles.searchInput, { color: colors.foreground }]}
-            />
-            {productSearch.trim() ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="مسح البحث عن المنتجات"
-                hitSlop={8}
-                onPress={() => setProductSearch("")}
-              >
-                <Icon name="x" size={16} color={colors.mutedForeground} />
-              </Pressable>
+                <Icon
+                  name="check-circle"
+                  size={18}
+                  color={colors.accentForeground}
+                />
+                <Text
+                  accessibilityRole="alert"
+                  style={{
+                    color: colors.accentForeground,
+                    flex: 1,
+                    textAlign: "right",
+                    fontWeight: "700",
+                  }}
+                >
+                  {successMessage}
+                </Text>
+              </Panel>
             ) : null}
-          </View>
-          {products.isPending ? (
-            <Text
-              style={[styles.inlineNotice, { color: colors.mutedForeground }]}
-            >
-              جارٍ تحميل المنتجات...
-            </Text>
-          ) : products.isError ? (
-            <View style={styles.errorInline}>
-              <Text style={{ color: colors.destructive, textAlign: "right" }}>
-                {orderErrorMessage(products.error)}
-              </Text>
-              <ActionButton
-                label="إعادة تحميل المنتجات"
-                icon="refresh-cw"
-                onPress={() => void products.refetch()}
-              />
-            </View>
-          ) : visibleProducts.length ? (
-            <View style={styles.productList}>
-              {visibleProducts.slice(0, 60).map((product) => {
-                const quantity = quantities[product.id] ?? 0;
-                return (
+            {formError ? (
+              <Panel
+                style={[styles.errorPanel, { borderColor: colors.destructive }]}
+              >
+                <Text
+                  accessibilityRole="alert"
+                  style={{ color: colors.destructive, textAlign: "right" }}
+                >
+                  {formError}
+                </Text>
+              </Panel>
+            ) : null}
+
+            {showForm ? (
+              <Panel style={styles.formPanel}>
+                <View style={styles.sectionHeading}>
                   <View
-                    key={product.id}
                     style={[
-                      styles.productRow,
+                      styles.sectionIcon,
+                      { backgroundColor: colors.accent },
+                    ]}
+                  >
+                    <Icon
+                      name="shopping-bag"
+                      size={17}
+                      color={colors.primary}
+                    />
+                  </View>
+                  <Text
+                    style={[styles.sectionTitle, { color: colors.foreground }]}
+                  >
+                    تفاصيل الطلب
+                  </Text>
+                </View>
+                {sourceMetaInboxItemId ? (
+                  <View
+                    style={[
+                      styles.sourceNotice,
+                      { backgroundColor: colors.accent },
+                    ]}
+                  >
+                    <Icon
+                      name="message-square"
+                      size={16}
+                      color={colors.accentForeground}
+                    />
+                    <Text
+                      style={{
+                        color: colors.accentForeground,
+                        flex: 1,
+                        textAlign: "right",
+                        fontSize: 14,
+                        fontWeight: "700",
+                      }}
+                    >
+                      سيرتبط الطلب بالمحادثة التي جئت منها.
+                    </Text>
+                  </View>
+                ) : null}
+                <Text style={[styles.fieldLabel, { color: colors.foreground }]}>
+                  اسم العميل *
+                </Text>
+                <CairoTextInput
+                  accessibilityLabel="اسم العميل"
+                  editable={!createMutation.isPending}
+                  value={customerName}
+                  onChangeText={(value) => {
+                    setClientRequestId(null);
+                    setCustomerName(value);
+                  }}
+                  placeholder="مثال: سارة محمد"
+                  maxLength={160}
+                  style={[
+                    styles.input,
+                    {
+                      color: colors.foreground,
+                      borderColor: colors.controlBorder,
+                      backgroundColor: colors.background,
+                    },
+                  ]}
+                />
+                <Text style={[styles.fieldLabel, { color: colors.foreground }]}>
+                  رقم التواصل
+                </Text>
+                <CairoTextInput
+                  accessibilityLabel="رقم هاتف العميل"
+                  editable={!createMutation.isPending}
+                  value={customerPhone}
+                  onChangeText={(value) => {
+                    setClientRequestId(null);
+                    setCustomerPhone(value);
+                  }}
+                  placeholder="+967..."
+                  keyboardType="phone-pad"
+                  maxLength={40}
+                  style={[
+                    styles.input,
+                    {
+                      color: colors.foreground,
+                      borderColor: colors.controlBorder,
+                      backgroundColor: colors.background,
+                    },
+                  ]}
+                />
+                {showOptionalOrderFields ||
+                deliveryAddress.trim() ||
+                notes.trim() ? (
+                  <>
+                    <Text
+                      style={[styles.fieldLabel, { color: colors.foreground }]}
+                    >
+                      عنوان التوصيل
+                    </Text>
+                    <CairoTextInput
+                      accessibilityLabel="عنوان التوصيل"
+                      editable={!createMutation.isPending}
+                      value={deliveryAddress}
+                      onChangeText={(value) => {
+                        setClientRequestId(null);
+                        setDeliveryAddress(value);
+                      }}
+                      placeholder="المدينة، الحي، تفاصيل العنوان"
+                      maxLength={500}
+                      style={[
+                        styles.input,
+                        {
+                          color: colors.foreground,
+                          borderColor: colors.controlBorder,
+                          backgroundColor: colors.background,
+                        },
+                      ]}
+                    />
+                    <Text
+                      style={[styles.fieldLabel, { color: colors.foreground }]}
+                    >
+                      ملاحظات
+                    </Text>
+                    <CairoTextInput
+                      accessibilityLabel="ملاحظات الطلب"
+                      editable={!createMutation.isPending}
+                      value={notes}
+                      onChangeText={(value) => {
+                        setClientRequestId(null);
+                        setNotes(value);
+                      }}
+                      placeholder="ملاحظات اختيارية للطلب"
+                      maxLength={1000}
+                      multiline
+                      style={[
+                        styles.input,
+                        styles.multiline,
+                        {
+                          color: colors.foreground,
+                          borderColor: colors.controlBorder,
+                          backgroundColor: colors.background,
+                        },
+                      ]}
+                    />
+                  </>
+                ) : (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="إضافة عنوان توصيل أو ملاحظات اختيارية"
+                    onPress={() => setShowOptionalOrderFields(true)}
+                    style={({ pressed }) => [
+                      styles.optionalToggle,
                       {
-                        backgroundColor: quantity
-                          ? colors.accent
-                          : colors.background,
-                        borderColor: quantity ? colors.primary : colors.border,
+                        borderColor: colors.controlBorder,
+                        backgroundColor: colors.background,
+                        opacity: pressed ? 0.72 : 1,
                       },
                     ]}
                   >
-                    <Pressable
-                      accessibilityRole="checkbox"
-                      accessibilityState={{ checked: quantity > 0 }}
-                      accessibilityLabel={`${product.name}${product.price ? `، ${product.price} ${product.currency}` : ""}`}
-                      onPress={() => toggleProduct(product)}
-                      disabled={createMutation.isPending}
-                      style={styles.productSelect}
+                    <Icon name="plus" size={15} color={colors.primary} />
+                    <Text
+                      style={[
+                        styles.optionalToggleText,
+                        { color: colors.primary },
+                      ]}
                     >
-                      <Icon
-                        name={quantity ? "check-circle" : "package"}
-                        size={19}
-                        color={
-                          quantity ? colors.primary : colors.mutedForeground
-                        }
-                      />
-                      <View style={styles.productCopy}>
-                        <Text
-                          style={[
-                            styles.productName,
-                            { color: colors.foreground },
-                          ]}
-                        >
-                          {product.name}
-                        </Text>
-                        <Text
-                          style={[
-                            styles.productPrice,
-                            { color: colors.mutedForeground },
-                          ]}
-                        >
-                          {formatArabicCurrency(
-                            Number(product.price),
-                            product.currency ?? "",
-                          )}
-                          {product.inventoryTracked
-                            ? ` · متاح ${formatArabicNumber(availableStock(product))}`
-                            : ""}
-                        </Text>
-                      </View>
-                    </Pressable>
-                    {quantity > 0 ? (
-                      <View style={styles.quantityControl}>
-                        <Pressable
-                          accessibilityRole="button"
-                          accessibilityLabel={`زيادة كمية ${product.name}`}
-                          onPress={() => adjustQuantity(product.id, 1)}
-                          disabled={createMutation.isPending}
-                          style={[
-                            styles.quantityButton,
-                            {
-                              backgroundColor: colors.card,
-                              borderColor: colors.controlBorder,
-                            },
-                          ]}
-                        >
-                          <Icon name="plus" size={14} color={colors.primary} />
-                        </Pressable>
-                        <Text
-                          accessibilityLabel={`الكمية ${quantity}`}
-                          style={[
-                            styles.quantityText,
-                            { color: colors.foreground },
-                          ]}
-                        >
-                          {formatArabicNumber(quantity)}
-                        </Text>
-                        <Pressable
-                          accessibilityRole="button"
-                          accessibilityLabel={`تقليل كمية ${product.name}`}
-                          onPress={() => adjustQuantity(product.id, -1)}
-                          disabled={createMutation.isPending}
-                          style={[
-                            styles.quantityButton,
-                            {
-                              backgroundColor: colors.card,
-                              borderColor: colors.controlBorder,
-                            },
-                          ]}
-                        >
-                          <Icon name="minus" size={14} color={colors.primary} />
-                        </Pressable>
-                      </View>
-                    ) : null}
-                  </View>
-                );
-              })}
-            </View>
-          ) : (
-            <EmptyState
-              icon="package"
-              title={
-                availableProducts.length
-                  ? "لا توجد نتائج"
-                  : "لا توجد منتجات جاهزة للطلب"
-              }
-              body={
-                availableProducts.length
-                  ? "جرّب اسمًا مختلفًا."
-                  : "فعّل منتجًا وحدد سعره وعملته أولًا من الكتالوج."
-              }
-            />
-          )}
-          {selectedProducts.length ? (
-            <View style={[styles.totalRow, { borderTopColor: colors.border }]}>
-              <Text style={[styles.totalLabel, { color: colors.foreground }]}>
-                الإجمالي التقديري
-              </Text>
-              <Text style={[styles.totalValue, { color: colors.primary }]}>
-                {formatArabicCurrency(estimatedTotal, selectedCurrency ?? "")}
-              </Text>
-            </View>
-          ) : null}
-          <ActionButton
-            label={
-              createMutation.isPending ? "جارٍ حفظ الطلب..." : "حفظ كمسودة"
-            }
-            icon={createMutation.isPending ? "clock" : "save"}
-            disabled={createMutation.isPending || products.isPending}
-            onPress={submitOrder}
-          />
-        </Panel>
-      ) : null}
+                      إضافة عنوان توصيل أو ملاحظات (اختياري)
+                    </Text>
+                  </Pressable>
+                )}
 
-      <Panel style={styles.listPanel}>
-        <View style={styles.sectionHeading}>
-          <View
-            style={[styles.sectionIcon, { backgroundColor: colors.accent }]}
-          >
-            <Icon name="file-text" size={17} color={colors.primary} />
-          </View>
-          <Text style={[styles.sectionTitle, { color: colors.foreground }]}>
-            سجل الطلبات
-          </Text>
-          {orders.data ? (
-            <View
-              style={[styles.countBadge, { backgroundColor: colors.secondary }]}
-            >
-              <Text style={[styles.countText, { color: colors.foreground }]}>
-                {formatArabicNumber(loadedOrders.length)}
-              </Text>
-            </View>
-          ) : null}
-          {loadedOrders.length > 0 ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="تصدير الطلبات كملف CSV"
-              onPress={() => {
-                const csv = buildOrdersCsv(loadedOrders);
-                const stamp = new Date().toISOString().slice(0, 10);
-                void deliverCsvExport(
-                  `menaflow-orders-${stamp}.csv`,
-                  csv,
-                  "تصدير سجل الطلبات",
-                )
-                  .then((outcome) => {
-                    if (outcome === "downloaded") {
-                      showAppNotice({
-                        title: "تم تصدير الطلبات",
-                        message: `تم تنزيل ملف CSV يحتوي على ${formatArabicNumber(loadedOrders.length)} طلب.`,
-                        tone: "success",
-                      });
+                <View style={styles.sectionHeading}>
+                  <Text
+                    style={[styles.sectionTitle, { color: colors.foreground }]}
+                  >
+                    المنتجات
+                  </Text>
+                  <Text
+                    style={[
+                      styles.fieldHint,
+                      { color: colors.mutedForeground },
+                    ]}
+                  >
+                    اختر من المنتجات النشطة ذات السعر المعتمد
+                  </Text>
+                </View>
+                <View
+                  style={[
+                    styles.searchBox,
+                    {
+                      backgroundColor: colors.background,
+                      borderColor: colors.controlBorder,
+                    },
+                  ]}
+                >
+                  <Icon
+                    name="search"
+                    size={17}
+                    color={colors.mutedForeground}
+                  />
+                  <CairoTextInput
+                    accessibilityLabel="ابحث عن منتج للطلب"
+                    value={productSearch}
+                    onChangeText={setProductSearch}
+                    placeholder="ابحث عن منتج"
+                    style={[styles.searchInput, { color: colors.foreground }]}
+                  />
+                  {productSearch.trim() ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="مسح البحث عن المنتجات"
+                      hitSlop={8}
+                      onPress={() => setProductSearch("")}
+                    >
+                      <Icon name="x" size={16} color={colors.mutedForeground} />
+                    </Pressable>
+                  ) : null}
+                </View>
+                {products.isPending ? (
+                  <Text
+                    style={[
+                      styles.inlineNotice,
+                      { color: colors.mutedForeground },
+                    ]}
+                  >
+                    جارٍ تحميل المنتجات...
+                  </Text>
+                ) : products.isError ? (
+                  <View style={styles.errorInline}>
+                    <Text
+                      style={{ color: colors.destructive, textAlign: "right" }}
+                    >
+                      {orderErrorMessage(products.error)}
+                    </Text>
+                    <ActionButton
+                      label="إعادة تحميل المنتجات"
+                      icon="refresh-cw"
+                      onPress={() => void products.refetch()}
+                    />
+                  </View>
+                ) : visibleProducts.length ? (
+                  <View style={styles.productList}>
+                    {visibleProducts.slice(0, 60).map((product) => {
+                      const quantity = quantities[product.id] ?? 0;
+                      return (
+                        <View
+                          key={product.id}
+                          style={[
+                            styles.productRow,
+                            {
+                              backgroundColor: quantity
+                                ? colors.accent
+                                : colors.background,
+                              borderColor: quantity
+                                ? colors.primary
+                                : colors.border,
+                            },
+                          ]}
+                        >
+                          <Pressable
+                            accessibilityRole="checkbox"
+                            accessibilityState={{ checked: quantity > 0 }}
+                            accessibilityLabel={`${product.name}${product.price ? `، ${product.price} ${product.currency}` : ""}`}
+                            onPress={() => toggleProduct(product)}
+                            disabled={createMutation.isPending}
+                            style={styles.productSelect}
+                          >
+                            <Icon
+                              name={quantity ? "check-circle" : "package"}
+                              size={19}
+                              color={
+                                quantity
+                                  ? colors.primary
+                                  : colors.mutedForeground
+                              }
+                            />
+                            <View style={styles.productCopy}>
+                              <Text
+                                style={[
+                                  styles.productName,
+                                  { color: colors.foreground },
+                                ]}
+                              >
+                                {product.name}
+                              </Text>
+                              <Text
+                                style={[
+                                  styles.productPrice,
+                                  { color: colors.mutedForeground },
+                                ]}
+                              >
+                                {formatArabicCurrency(
+                                  Number(product.price),
+                                  product.currency ?? "",
+                                )}
+                                {product.inventoryTracked
+                                  ? ` · متاح ${formatArabicNumber(availableStock(product))}`
+                                  : ""}
+                              </Text>
+                            </View>
+                          </Pressable>
+                          {quantity > 0 ? (
+                            <View style={styles.quantityControl}>
+                              <Pressable
+                                accessibilityRole="button"
+                                accessibilityLabel={`زيادة كمية ${product.name}`}
+                                onPress={() => adjustQuantity(product.id, 1)}
+                                disabled={createMutation.isPending}
+                                style={[
+                                  styles.quantityButton,
+                                  {
+                                    backgroundColor: colors.card,
+                                    borderColor: colors.controlBorder,
+                                  },
+                                ]}
+                              >
+                                <Icon
+                                  name="plus"
+                                  size={14}
+                                  color={colors.primary}
+                                />
+                              </Pressable>
+                              <Text
+                                accessibilityLabel={`الكمية ${quantity}`}
+                                style={[
+                                  styles.quantityText,
+                                  { color: colors.foreground },
+                                ]}
+                              >
+                                {formatArabicNumber(quantity)}
+                              </Text>
+                              <Pressable
+                                accessibilityRole="button"
+                                accessibilityLabel={`تقليل كمية ${product.name}`}
+                                onPress={() => adjustQuantity(product.id, -1)}
+                                disabled={createMutation.isPending}
+                                style={[
+                                  styles.quantityButton,
+                                  {
+                                    backgroundColor: colors.card,
+                                    borderColor: colors.controlBorder,
+                                  },
+                                ]}
+                              >
+                                <Icon
+                                  name="minus"
+                                  size={14}
+                                  color={colors.primary}
+                                />
+                              </Pressable>
+                            </View>
+                          ) : null}
+                        </View>
+                      );
+                    })}
+                  </View>
+                ) : (
+                  <EmptyState
+                    icon="package"
+                    title={
+                      availableProducts.length
+                        ? "لا توجد نتائج"
+                        : "لا توجد منتجات جاهزة للطلب"
                     }
-                  })
-                  .catch((exportError) => {
-                    showAppNotice({
-                      title: "تعذر التصدير",
-                      message: formatUserErrorMessage(
-                        exportError,
-                        "تعذّر تصدير سجل الطلبات حاليًا.",
-                      ),
-                      tone: "error",
-                    });
-                  });
-              }}
-              style={({ pressed }) => [
-                styles.exportCsvButton,
-                {
-                  borderColor: colors.controlBorder,
-                  backgroundColor: colors.background,
-                  opacity: pressed ? 0.72 : 1,
-                },
-              ]}
-            >
-              <Icon name="download" size={14} color={colors.primary} />
-              <Text style={[styles.exportCsvLabel, { color: colors.primary }]}>
-                CSV
-              </Text>
-            </Pressable>
-          ) : null}
-        </View>
-        {draftLoadedOrders.length >= 2 ? (
-          <ActionButton
-            label={
-              bulkConfirmingDrafts
-                ? `جارٍ تأكيد ${formatArabicNumber(bulkConfirmProgress.done)} من ${formatArabicNumber(bulkConfirmProgress.total)}…`
-                : `تأكيد جميع المسودات (${formatArabicNumber(draftLoadedOrders.length)})`
-            }
-            icon="check"
-            compact
-            disabled={bulkConfirmingDrafts || statusMutation.isPending}
-            onPress={confirmAllDraftOrders}
-          />
-        ) : null}
-      </Panel>
+                    body={
+                      availableProducts.length
+                        ? "جرّب اسمًا مختلفًا."
+                        : "فعّل منتجًا وحدد سعره وعملته أولًا من الكتالوج."
+                    }
+                  />
+                )}
+                {selectedProducts.length ? (
+                  <View
+                    style={[styles.totalRow, { borderTopColor: colors.border }]}
+                  >
+                    <Text
+                      style={[styles.totalLabel, { color: colors.foreground }]}
+                    >
+                      الإجمالي التقديري
+                    </Text>
+                    <Text
+                      style={[styles.totalValue, { color: colors.primary }]}
+                    >
+                      {formatArabicCurrency(
+                        estimatedTotal,
+                        selectedCurrency ?? "",
+                      )}
+                    </Text>
+                  </View>
+                ) : null}
+                <ActionButton
+                  label={
+                    createMutation.isPending ? "جارٍ حفظ الطلب..." : "حفظ كمسودة"
+                  }
+                  icon={createMutation.isPending ? "clock" : "save"}
+                  disabled={createMutation.isPending || products.isPending}
+                  onPress={submitOrder}
+                />
+              </Panel>
+            ) : null}
+
+            <Panel style={styles.listPanel}>
+              <View style={styles.sectionHeading}>
+                <View
+                  style={[
+                    styles.sectionIcon,
+                    { backgroundColor: colors.accent },
+                  ]}
+                >
+                  <Icon name="file-text" size={17} color={colors.primary} />
+                </View>
+                <Text
+                  style={[styles.sectionTitle, { color: colors.foreground }]}
+                >
+                  سجل الطلبات
+                </Text>
+                {orders.data ? (
+                  <View
+                    style={[
+                      styles.countBadge,
+                      { backgroundColor: colors.secondary },
+                    ]}
+                  >
+                    <Text
+                      style={[styles.countText, { color: colors.foreground }]}
+                    >
+                      {formatArabicNumber(loadedOrders.length)}
+                    </Text>
+                  </View>
+                ) : null}
+                {loadedOrders.length > 0 ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="تصدير الطلبات كملف CSV"
+                    onPress={() => {
+                      const csv = buildOrdersCsv(loadedOrders);
+                      const stamp = new Date().toISOString().slice(0, 10);
+                      void deliverCsvExport(
+                        `menaflow-orders-${stamp}.csv`,
+                        csv,
+                        "تصدير سجل الطلبات",
+                      )
+                        .then((outcome) => {
+                          if (outcome === "downloaded") {
+                            showAppNotice({
+                              title: "تم تصدير الطلبات",
+                              message: `تم تنزيل ملف CSV يحتوي على ${formatArabicNumber(loadedOrders.length)} طلب.`,
+                              tone: "success",
+                            });
+                          }
+                        })
+                        .catch((exportError) => {
+                          showAppNotice({
+                            title: "تعذر التصدير",
+                            message: formatUserErrorMessage(
+                              exportError,
+                              "تعذّر تصدير سجل الطلبات حاليًا.",
+                            ),
+                            tone: "error",
+                          });
+                        });
+                    }}
+                    style={({ pressed }) => [
+                      styles.exportCsvButton,
+                      {
+                        borderColor: colors.controlBorder,
+                        backgroundColor: colors.background,
+                        opacity: pressed ? 0.72 : 1,
+                      },
+                    ]}
+                  >
+                    <Icon name="download" size={14} color={colors.primary} />
+                    <Text
+                      style={[styles.exportCsvLabel, { color: colors.primary }]}
+                    >
+                      CSV
+                    </Text>
+                  </Pressable>
+                ) : null}
+              </View>
+              {draftLoadedOrders.length >= 2 ? (
+                <ActionButton
+                  label={
+                    bulkConfirmingDrafts
+                      ? `جارٍ تأكيد ${formatArabicNumber(bulkConfirmProgress.done)} من ${formatArabicNumber(bulkConfirmProgress.total)}…`
+                      : `تأكيد جميع المسودات (${formatArabicNumber(draftLoadedOrders.length)})`
+                  }
+                  icon="check"
+                  compact
+                  disabled={bulkConfirmingDrafts || statusMutation.isPending}
+                  onPress={confirmAllDraftOrders}
+                />
+              ) : null}
+            </Panel>
           </View>
         }
         ListEmptyComponent={
@@ -1603,7 +1715,11 @@ function OrderManagementContent({
             {order.collectionStatus === "remitted"
               ? "تم توريد المبلغ المحصّل"
               : "تم تحصيل المبلغ"}{" "}
-            · {formatArabicCurrency(Number(order.collectedAmount), order.currency)}
+            ·{" "}
+            {formatArabicCurrency(
+              Number(order.collectedAmount),
+              order.currency,
+            )}
           </Text>
         ) : null}
         {order.sourceMetaInboxItemId ? (
@@ -1688,13 +1804,22 @@ function OrderManagementContent({
             </Text>
           </View>
         ) : null}
-        {[...order.events.filter((event) => event.toStatus === "shipped"),
-          ...order.deliveryEvents.filter((event) => event.toStatus === "delivered" || event.toStatus === "returned")]
-          .some((event) => event.buyerNotifyStatus === "unknown" || event.buyerNotifyStatus === "failed") ? (
+        {[
+          ...order.events.filter((event) => event.toStatus === "shipped"),
+          ...order.deliveryEvents.filter(
+            (event) =>
+              event.toStatus === "delivered" || event.toStatus === "returned",
+          ),
+        ].some(
+          (event) =>
+            event.buyerNotifyStatus === "unknown" ||
+            event.buyerNotifyStatus === "failed",
+        ) ? (
           <View style={styles.detailRow}>
             <Icon name="alert-circle" size={14} color={colors.warning} />
             <Text style={[styles.detailText, { color: colors.warning }]}>
-              تعذّر التحقق من وصول تحديث الطلب. راجع المحادثة وتابع مع العميل يدويًا قبل إعادة الإرسال.
+              تعذّر التحقق من وصول تحديث الطلب. راجع المحادثة وتابع مع العميل
+              يدويًا قبل إعادة الإرسال.
             </Text>
           </View>
         ) : null}
@@ -1715,7 +1840,9 @@ function OrderManagementContent({
           <View style={[styles.history, { borderTopColor: colors.border }]}>
             <Pressable
               accessibilityRole="button"
-              accessibilityState={{ expanded: expandedOrderHistoryId === order.id }}
+              accessibilityState={{
+                expanded: expandedOrderHistoryId === order.id,
+              }}
               onPress={() =>
                 setExpandedOrderHistoryId((current) =>
                   current === order.id ? null : order.id,
@@ -1724,7 +1851,11 @@ function OrderManagementContent({
               style={styles.detailRow}
             >
               <Icon
-                name={expandedOrderHistoryId === order.id ? "chevron-up" : "chevron-down"}
+                name={
+                  expandedOrderHistoryId === order.id
+                    ? "chevron-up"
+                    : "chevron-down"
+                }
                 size={14}
                 color={colors.primary}
               />
@@ -1739,14 +1870,20 @@ function OrderManagementContent({
                 {order.events.length > 1 ? (
                   <>
                     <Text
-                      style={[styles.historyTitle, { color: colors.mutedForeground }]}
+                      style={[
+                        styles.historyTitle,
+                        { color: colors.mutedForeground },
+                      ]}
                     >
                       سجل الحالة
                     </Text>
                     {order.events.slice(-4).map((event) => (
                       <Text
                         key={event.id}
-                        style={[styles.historyText, { color: colors.mutedForeground }]}
+                        style={[
+                          styles.historyText,
+                          { color: colors.mutedForeground },
+                        ]}
                       >
                         {statusLabels[event.toStatus]} ·{" "}
                         {formatArabicDateTime(event.createdAt) ?? ""}
@@ -1757,14 +1894,20 @@ function OrderManagementContent({
                 {order.deliveryEvents.length ? (
                   <>
                     <Text
-                      style={[styles.historyTitle, { color: colors.mutedForeground }]}
+                      style={[
+                        styles.historyTitle,
+                        { color: colors.mutedForeground },
+                      ]}
                     >
                       سجل التوصيل
                     </Text>
                     {order.deliveryEvents.slice(-4).map((event) => (
                       <Text
                         key={event.id}
-                        style={[styles.historyText, { color: colors.mutedForeground }]}
+                        style={[
+                          styles.historyText,
+                          { color: colors.mutedForeground },
+                        ]}
                       >
                         {deliveryStatusLabels[event.toStatus]} ·{" "}
                         {formatArabicDateTime(event.createdAt) ?? ""}
@@ -1822,8 +1965,10 @@ function OrderManagementContent({
             >
               <Text
                 style={{
-                  color: isUpdating ? colors.disabledForeground : colors.destructive,
-                  fontSize: 13.5,
+                  color: isUpdating
+                    ? colors.disabledForeground
+                    : colors.destructive,
+                  fontSize: 14,
                   fontWeight: "700",
                 }}
               >
@@ -1916,7 +2061,7 @@ const styles = StyleSheet.create({
     paddingVertical: 5,
   },
   exportCsvLabel: {
-    fontSize: 12.5,
+    fontSize: 12,
     fontWeight: "800",
   },
   fieldLabel: {
@@ -1992,7 +2137,7 @@ const styles = StyleSheet.create({
   quantityText: {
     minWidth: 20,
     textAlign: "center",
-    fontSize: 13.5,
+    fontSize: 14,
     fontWeight: "800",
   },
   totalRow: {
@@ -2067,6 +2212,6 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderRadius: 11,
   },
-  inlineNotice: { textAlign: "right", fontSize: 13.5, paddingVertical: 8 },
+  inlineNotice: { textAlign: "right", fontSize: 14, paddingVertical: 8 },
   errorInline: { gap: 9, alignItems: "stretch" },
 });

@@ -9,6 +9,7 @@ async function loadOwnerRouter({ dbImpl, accessResult }) {
     new Proxy({ __table: name }, { get: (target, key) => target[key] ?? `${name}.${String(key)}` });
   const tables = Object.fromEntries(
     [
+      "clientErrorReports",
       "menaMetaAutoReplyJobs",
       "menaMetaConnections",
       "menaMetaInboxItems",
@@ -49,6 +50,7 @@ async function loadOwnerRouter({ dbImpl, accessResult }) {
       const t = __ot.tables;
       export const db = __ot.db;
       export const {
+        clientErrorReports,
         menaMetaAutoReplyJobs, menaMetaConnections, menaMetaInboxItems, menaOrders,
         menaWhatsAppAutoReplyEvents, menaWhatsAppConnections, menaWhatsAppDirectMessages,
         menaWhatsAppMessageMedia, pushNotificationOutbox, pushNotificationTokens, pushReceipts,

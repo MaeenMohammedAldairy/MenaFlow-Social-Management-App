@@ -27,6 +27,7 @@ import ordersRouter from "./orders";
 import ownerRouter from "./owner";
 import plansRouter from "./plans";
 import pushNotificationsRouter from "./push-notifications";
+import diagnosticsRouter from "./diagnostics";
 
 const router: IRouter = Router();
 
@@ -59,5 +60,6 @@ router.use(onboardingRouter);
 router.use(subscriptionsRouter);
 router.use(ordersRouter);
 router.use(pushNotificationsRouter);
+router.use(diagnosticsRouter);
 
 export default router;

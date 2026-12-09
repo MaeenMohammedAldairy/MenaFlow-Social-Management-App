@@ -8,10 +8,7 @@ import { ActionButton, Panel } from "@/components/Ui";
 import { useColors } from "@/hooks/useColors";
 import { createCatalogProduct } from "@/lib/product-catalog-api";
 import { formatUserErrorMessage } from "@/lib/user-error-message";
-import {
-  parseProductRows,
-  type ImportRow,
-} from "./csv-product-import-parser";
+import { parseProductRows, type ImportRow } from "./csv-product-import-parser";
 import { downloadProductCsvTemplate } from "./download-csv-template";
 
 type ImportReport = {
@@ -78,9 +75,7 @@ export function CsvProductImportCard({
     } catch (cause) {
       setRows(null);
       setFileName("");
-      setError(
-        formatUserErrorMessage(cause, "تعذر قراءة ملف CSV المحدد."),
-      );
+      setError(formatUserErrorMessage(cause, "تعذر قراءة ملف CSV المحدد."));
     }
   };
 
@@ -91,9 +86,7 @@ export function CsvProductImportCard({
     try {
       setTemplateMessage(await downloadProductCsvTemplate());
     } catch (cause) {
-      setTemplateMessage(
-        formatUserErrorMessage(cause, "تعذر تجهيز قالب CSV."),
-      );
+      setTemplateMessage(formatUserErrorMessage(cause, "تعذر تجهيز قالب CSV."));
     } finally {
       setTemplateBusy(false);
     }
@@ -166,7 +159,8 @@ export function CsvProductImportCard({
               استيراد المنتجات من CSV
             </Text>
             <Text style={[styles.body, { color: colors.mutedForeground }]}>
-              أضف ملفًا جدوليًا إلى كتالوج المنتجات. تُنشأ المنتجات كمسودات للمراجعة.
+              أضف ملفًا جدوليًا إلى كتالوج المنتجات. تُنشأ المنتجات كمسودات
+              للمراجعة.
             </Text>
           </View>
         </View>
@@ -186,8 +180,8 @@ export function CsvProductImportCard({
         </Text>
         <Text style={[styles.help, { color: colors.mutedForeground }]}>
           يمكن استخدام الأسماء الإنجليزية أيضًا: name, sku, description, price,
-          currency, availability, aliases. يوضع كل عمود في الصف الأول، وبحد
-          أقصى 200 منتج في الملف.
+          currency, availability, aliases. يوضع كل عمود في الصف الأول، وبحد أقصى
+          200 منتج في الملف.
         </Text>
       </View>
       <ActionButton
@@ -219,7 +213,10 @@ export function CsvProductImportCard({
       {progress ? (
         <View style={styles.progressBlock}>
           <View
-            style={[styles.progressTrack, { backgroundColor: colors.secondary }]}
+            style={[
+              styles.progressTrack,
+              { backgroundColor: colors.secondary },
+            ]}
             accessibilityRole="progressbar"
             accessibilityValue={{
               min: 0,
@@ -404,15 +401,15 @@ const styles = StyleSheet.create({
   },
   title: { fontSize: 16, fontWeight: "700" },
   body: { fontSize: 14, lineHeight: 22 },
-  help: { fontSize: 13.5, lineHeight: 20 },
-  fileName: { fontSize: 13.5 },
+  help: { fontSize: 14, lineHeight: 20 },
+  fileName: { fontSize: 14 },
   guide: {
     borderWidth: 1,
     borderRadius: 12,
     padding: 10,
     gap: 4,
   },
-  guideTitle: { fontSize: 13.5, fontWeight: "800", textAlign: "right" },
+  guideTitle: { fontSize: 14, fontWeight: "800", textAlign: "right" },
   progressBlock: { gap: 6 },
   progressTrack: {
     height: 8,
@@ -426,7 +423,12 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     gap: 10,
   },
-  cancelButton: { minHeight: 44, justifyContent: "center", paddingVertical: 4, paddingHorizontal: 6 },
+  cancelButton: {
+    minHeight: 44,
+    justifyContent: "center",
+    paddingVertical: 4,
+    paddingHorizontal: 6,
+  },
   cancelLabel: { fontSize: 13, fontWeight: "800" },
   table: { borderWidth: 1, borderRadius: 10, overflow: "hidden" },
   tableRow: {
@@ -437,9 +439,9 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
   },
   tableHeaderRow: { paddingVertical: 5 },
-  tableCell: { flex: 1, fontSize: 12.5, textAlign: "right" },
+  tableCell: { flex: 1, fontSize: 12, textAlign: "right" },
   tableHeaderCell: { fontWeight: "800" },
   preview: { borderWidth: 1, borderRadius: 12, padding: 12, gap: 8 },
   previewTitle: { fontSize: 14, fontWeight: "700" },
-  issue: { fontSize: 13.5, lineHeight: 20 },
+  issue: { fontSize: 14, lineHeight: 20 },
 });

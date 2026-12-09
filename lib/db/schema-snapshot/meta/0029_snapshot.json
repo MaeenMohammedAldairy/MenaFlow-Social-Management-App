@@ -1,9 +1,130 @@
 {
-  "id": "ddf7ac43-616e-4f3d-8e28-4415face0473",
+  "id": "7980a7af-10a1-436a-8ebb-3a1f13896bb5",
   "prevId": "0177eb07-5576-4d28-beaf-271a348062d8",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
+    "public.mena_client_error_reports": {
+      "name": "mena_client_error_reports",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "code": {
+          "name": "code",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "report_day": {
+          "name": "report_day",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "message": {
+          "name": "message",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "stack": {
+          "name": "stack",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "component_stack": {
+          "name": "component_stack",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "platform": {
+          "name": "platform",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "app_version": {
+          "name": "app_version",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "build_number": {
+          "name": "build_number",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "occurrence_count": {
+          "name": "occurrence_count",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        },
+        "first_seen_at": {
+          "name": "first_seen_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "last_seen_at": {
+          "name": "last_seen_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "mena_client_error_reports_unique_day": {
+          "name": "mena_client_error_reports_unique_day",
+          "columns": [
+            {
+              "expression": "code",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "report_day",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "mena_client_error_reports_occurrence_check": {
+          "name": "mena_client_error_reports_occurrence_check",
+          "value": "\"mena_client_error_reports\".\"occurrence_count\" >= 1"
+        }
+      },
+      "isRLSEnabled": false
+    },
     "public.mena_inbound_webhook_events": {
       "name": "mena_inbound_webhook_events",
       "schema": "",
@@ -8674,12 +8795,6 @@
         "provider_subscription_id": {
           "name": "provider_subscription_id",
           "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "vision_quota_paused_until": {
-          "name": "vision_quota_paused_until",
-          "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
         },

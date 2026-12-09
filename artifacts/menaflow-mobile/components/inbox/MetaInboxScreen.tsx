@@ -13,7 +13,10 @@ import { useAuth } from "@clerk/expo";
 import { isLocalAuthDisabled } from "@/constants/auth";
 import { POLL_AGGREGATE_MS, POLL_LIST_MS } from "@/lib/poll-intervals";
 import { formatUserErrorMessage } from "@/lib/user-error-message";
-import { CairoText as Text, CairoTextInput } from "@/components/CairoTypography";
+import {
+  CairoText as Text,
+  CairoTextInput,
+} from "@/components/CairoTypography";
 import { Skeleton } from "@/components/Skeleton";
 import { LucideIcon as Icon } from "@/components/LucideIcon";
 import {
@@ -136,7 +139,9 @@ function AuthenticatedMetaInbox() {
 function MetaInboxContent({ userId }: { userId: string | null }) {
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const { platform: routePlatform } = useLocalSearchParams<{ platform?: string }>();
+  const { platform: routePlatform } = useLocalSearchParams<{
+    platform?: string;
+  }>();
   const initialPlatform: InboxPlatform =
     routePlatform === "whatsapp" ||
     routePlatform === "facebook" ||
@@ -239,8 +244,8 @@ function MetaInboxContent({ userId }: { userId: string | null }) {
       return filter === "all" || item.kind === filter;
     });
     const visibleItems = normalizedSearch
-      ? filteredItems.filter((item) =>
-          matchesSearch(item.actorName) || matchesSearch(item.text),
+      ? filteredItems.filter(
+          (item) => matchesSearch(item.actorName) || matchesSearch(item.text),
         )
       : filteredItems;
     const groups = groupInboxItems(visibleItems);
@@ -322,7 +327,10 @@ function MetaInboxContent({ userId }: { userId: string | null }) {
           ]}
         >
           <View
-            style={[styles.conversationAvatar, { backgroundColor: colors.accent }]}
+            style={[
+              styles.conversationAvatar,
+              { backgroundColor: colors.accent },
+            ]}
           >
             <Icon name="whatsapp" size={21} color={colors.primary} />
           </View>
@@ -337,14 +345,26 @@ function MetaInboxContent({ userId }: { userId: string | null }) {
               >
                 {whatsappDirectConversationLabel(conversation)}
               </Text>
-              <Text style={[styles.conversationDate, { color: colors.mutedForeground }]}>
+              <Text
+                style={[
+                  styles.conversationDate,
+                  { color: colors.mutedForeground },
+                ]}
+              >
                 {formatArabicDateTime(conversation.lastMessageAt) ?? "غير محدد"}
               </Text>
             </View>
             <View style={styles.conversationPreviewRow}>
-              <Icon name="message-circle" size={15} color={colors.mutedForeground} />
+              <Icon
+                name="message-circle"
+                size={15}
+                color={colors.mutedForeground}
+              />
               <Text
-                style={[styles.conversationPreview, { color: colors.mutedForeground }]}
+                style={[
+                  styles.conversationPreview,
+                  { color: colors.mutedForeground },
+                ]}
                 numberOfLines={1}
               >
                 {conversation.preview || "رسالة بدون نص"}
@@ -394,10 +414,7 @@ function MetaInboxContent({ userId }: { userId: string | null }) {
         <View style={styles.conversationHeading}>
           <View style={styles.conversationTopLine}>
             <Text
-              style={[
-                styles.conversationTitle,
-                { color: colors.foreground },
-              ]}
+              style={[styles.conversationTitle, { color: colors.foreground }]}
               numberOfLines={1}
             >
               {group.title}
@@ -408,8 +425,7 @@ function MetaInboxContent({ userId }: { userId: string | null }) {
                 { color: colors.mutedForeground },
               ]}
             >
-              {formatArabicDateTime(latestItem.occurredAt) ??
-                "غير محدد"}
+              {formatArabicDateTime(latestItem.occurredAt) ?? "غير محدد"}
             </Text>
           </View>
           <View style={styles.conversationPreviewRow}>
@@ -498,9 +514,7 @@ function MetaInboxContent({ userId }: { userId: string | null }) {
           name="chevron-left"
           size={19}
           color={
-            group.platform === "instagram"
-              ? colors.instagram
-              : colors.facebook
+            group.platform === "instagram" ? colors.instagram : colors.facebook
           }
         />
       </Pressable>
@@ -518,177 +532,200 @@ function MetaInboxContent({ userId }: { userId: string | null }) {
         ItemSeparatorComponent={InboxRowSeparator}
         ListHeaderComponent={
           <View style={styles.listHeaderStack}>
-      <BrandHeader
-        title="المحادثات"
-        action={
-          <IconButton
-            icon="settings"
-            label="إدارة إعدادات الرد الآلي"
-            color={colors.primary}
-            onPress={() => router.push("/inbox/reply-settings")}
-          />
-        }
-      />
-      <FilterBar
-        activeCount={activeFilterCount}
-        onOpenFilters={() => setFiltersOpen(true)}
-      >
-        <CairoTextInput
-          accessibilityLabel="ابحث في الرسائل والتعليقات"
-          value={search}
-          onChangeText={setSearch}
-          placeholder="ابحث بالاسم أو نص الرسالة"
-          placeholderTextColor={colors.mutedForeground}
-          returnKeyType="search"
-          style={[styles.searchInput, { color: colors.foreground }]}
-        />
-        {search ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="مسح البحث"
-            hitSlop={10}
-            onPress={() => setSearch("")}
-          >
-            <Icon name="x" size={17} color={colors.mutedForeground} />
-          </Pressable>
-        ) : null}
-      </FilterBar>
+            <BrandHeader
+              title="المحادثات"
+              action={
+                <IconButton
+                  icon="settings"
+                  label="إدارة إعدادات الرد الآلي"
+                  color={colors.primary}
+                  onPress={() => router.push("/inbox/reply-settings")}
+                />
+              }
+            />
+            <FilterBar
+              activeCount={activeFilterCount}
+              onOpenFilters={() => setFiltersOpen(true)}
+            >
+              <CairoTextInput
+                accessibilityLabel="ابحث في الرسائل والتعليقات"
+                value={search}
+                onChangeText={setSearch}
+                placeholder="ابحث بالاسم أو نص الرسالة"
+                placeholderTextColor={colors.mutedForeground}
+                returnKeyType="search"
+                style={[styles.searchInput, { color: colors.foreground }]}
+              />
+              {search ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="مسح البحث"
+                  hitSlop={10}
+                  onPress={() => setSearch("")}
+                >
+                  <Icon name="x" size={17} color={colors.mutedForeground} />
+                </Pressable>
+              ) : null}
+            </FilterBar>
 
-      <View style={styles.inboxMeta}>
-        <Text style={[styles.resultCount, { color: colors.mutedForeground }]}>
-          {formatArabicNumber(rows.length)} محادثة
-        </Text>
-        {inbox.data?.webhook.lastEventAt ? (
-          <Text style={[styles.lastEvent, { color: colors.mutedForeground }]}>
-            {`آخر نشاط: ${formatArabicDateTime(inbox.data.webhook.lastEventAt) ?? "غير محدد"}`}
-          </Text>
-        ) : null}
-      </View>
-      {inbox.isError ? (
-        <Panel style={[styles.loadError, { borderColor: colors.border }]}>
-          <View
-            style={[
-              styles.loadErrorIcon,
-              { backgroundColor: colors.secondary },
-            ]}
-          >
-            <Icon name="alert-circle" size={22} color={colors.destructive} />
-          </View>
-          <Text style={[styles.loadErrorTitle, { color: colors.foreground }]}>
-            تعذر تحميل صندوق الوارد
-          </Text>
-          <Text
-            accessibilityRole="alert"
-            style={[styles.loadErrorText, { color: colors.mutedForeground }]}
-          >
-            {inboxErrorMessage(inbox.error)}
-          </Text>
-          <ActionButton
-            label={inbox.isFetching ? "جارٍ التحقق..." : "إعادة المحاولة"}
-            icon={inbox.isFetching ? "clock" : "refresh-cw"}
-            disabled={inbox.isFetching}
-            onPress={() => void inbox.refetch()}
-          />
-        </Panel>
-      ) : null}
-      {platform === "all" && whatsappInbox.isError ? (
-        <View style={{ gap: 8 }}>
-          <Text accessibilityRole="alert" style={{ color: colors.destructive }}>
-            تعذر تحميل محادثات واتساب: {inboxErrorMessage(whatsappInbox.error)}
-          </Text>
-          <ActionButton
-            label={whatsappInbox.isFetching ? "جارٍ التحقق..." : "إعادة تحميل واتساب"}
-            icon={whatsappInbox.isFetching ? "clock" : "refresh-cw"}
-            disabled={whatsappInbox.isFetching}
-            onPress={() => void whatsappInbox.refetch()}
-          />
-        </View>
-      ) : null}
+            <View style={styles.inboxMeta}>
+              <Text
+                style={[styles.resultCount, { color: colors.mutedForeground }]}
+              >
+                {formatArabicNumber(rows.length)} محادثة
+              </Text>
+              {inbox.data?.webhook.lastEventAt ? (
+                <Text
+                  style={[styles.lastEvent, { color: colors.mutedForeground }]}
+                >
+                  {`آخر نشاط: ${formatArabicDateTime(inbox.data.webhook.lastEventAt) ?? "غير محدد"}`}
+                </Text>
+              ) : null}
+            </View>
+            {inbox.isError ? (
+              <Panel style={[styles.loadError, { borderColor: colors.border }]}>
+                <View
+                  style={[
+                    styles.loadErrorIcon,
+                    { backgroundColor: colors.secondary },
+                  ]}
+                >
+                  <Icon
+                    name="alert-circle"
+                    size={22}
+                    color={colors.destructive}
+                  />
+                </View>
+                <Text
+                  style={[styles.loadErrorTitle, { color: colors.foreground }]}
+                >
+                  تعذر تحميل صندوق الوارد
+                </Text>
+                <Text
+                  accessibilityRole="alert"
+                  style={[
+                    styles.loadErrorText,
+                    { color: colors.mutedForeground },
+                  ]}
+                >
+                  {inboxErrorMessage(inbox.error)}
+                </Text>
+                <ActionButton
+                  label={inbox.isFetching ? "جارٍ التحقق..." : "إعادة المحاولة"}
+                  icon={inbox.isFetching ? "clock" : "refresh-cw"}
+                  disabled={inbox.isFetching}
+                  onPress={() => void inbox.refetch()}
+                />
+              </Panel>
+            ) : null}
+            {platform === "all" && whatsappInbox.isError ? (
+              <View style={{ gap: 8 }}>
+                <Text
+                  accessibilityRole="alert"
+                  style={{ color: colors.destructive }}
+                >
+                  تعذر تحميل محادثات واتساب:{" "}
+                  {inboxErrorMessage(whatsappInbox.error)}
+                </Text>
+                <ActionButton
+                  label={
+                    whatsappInbox.isFetching
+                      ? "جارٍ التحقق..."
+                      : "إعادة تحميل واتساب"
+                  }
+                  icon={whatsappInbox.isFetching ? "clock" : "refresh-cw"}
+                  disabled={whatsappInbox.isFetching}
+                  onPress={() => void whatsappInbox.refetch()}
+                />
+              </View>
+            ) : null}
           </View>
         }
         ListEmptyComponent={
           <>
-      {rows.length === 0 &&
-      (inbox.isPending || (platform === "all" && whatsappInbox.isPending)) ? (
-        <View
-          accessible
-          accessibilityLabel="جارٍ تحميل الرسائل والتعليقات"
-          style={styles.groups}
-        >
-          {[0, 1, 2].map((index) => (
-            <View
-              key={`inbox-skeleton-${index}`}
-              style={[
-                styles.conversationCard,
-                {
-                  backgroundColor: colors.card,
-                  borderColor: colors.border,
-                },
-              ]}
-            >
-              <Skeleton width={46} height={46} radius={16} />
-              <View style={styles.conversationHeading}>
-                <View style={styles.conversationTopLine}>
-                  <Skeleton width="42%" height={12} radius={6} />
-                  <Skeleton width={54} height={10} radius={5} />
-                </View>
-                <Skeleton width="86%" height={10} radius={5} />
-                <Skeleton width="60%" height={10} radius={5} />
+            {rows.length === 0 &&
+            (inbox.isPending ||
+              (platform === "all" && whatsappInbox.isPending)) ? (
+              <View
+                accessible
+                accessibilityLabel="جارٍ تحميل الرسائل والتعليقات"
+                style={styles.groups}
+              >
+                {[0, 1, 2].map((index) => (
+                  <View
+                    key={`inbox-skeleton-${index}`}
+                    style={[
+                      styles.conversationCard,
+                      {
+                        backgroundColor: colors.card,
+                        borderColor: colors.border,
+                      },
+                    ]}
+                  >
+                    <Skeleton width={46} height={46} radius={16} />
+                    <View style={styles.conversationHeading}>
+                      <View style={styles.conversationTopLine}>
+                        <Skeleton width="42%" height={12} radius={6} />
+                        <Skeleton width={54} height={10} radius={5} />
+                      </View>
+                      <Skeleton width="86%" height={10} radius={5} />
+                      <Skeleton width="60%" height={10} radius={5} />
+                    </View>
+                  </View>
+                ))}
               </View>
-            </View>
-          ))}
-        </View>
-      ) : rows.length === 0 &&
-      (inbox.isError || (platform === "all" && whatsappInbox.isError)) ? null : rows.length === 0 ? (
-        <EmptyState
-          icon="message-square"
-          title={
-            search
-              ? "لا توجد نتائج"
-              : "لا توجد محادثات بعد"
-          }
-          body={
-            search
-              ? "جرّب البحث باسم مختلف أو جزء من نص الرسالة."
-              : "ستظهر هنا الرسائل والتعليقات الواردة إلى حساباتك المتصلة."
-          }
-        />
-      ) : null}
+            ) : rows.length === 0 &&
+              (inbox.isError ||
+                (platform === "all" &&
+                  whatsappInbox.isError)) ? null : rows.length === 0 ? (
+              <EmptyState
+                icon="message-square"
+                title={search ? "لا توجد نتائج" : "لا توجد محادثات بعد"}
+                body={
+                  search
+                    ? "جرّب البحث باسم مختلف أو جزء من نص الرسالة."
+                    : "ستظهر هنا الرسائل والتعليقات الواردة إلى حساباتك المتصلة."
+                }
+              />
+            ) : null}
           </>
         }
         ListFooterComponent={
           <>
-      {olderError ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="إعادة محاولة تحميل عناصر أقدم"
-          onPress={() => void loadOlder()}
-          style={styles.loadOlderRetry}
-        >
-          <Text
-            accessibilityRole="alert"
-            style={[styles.loadOlderRetryText, { color: colors.destructive }]}
-          >
-            {`${olderError} — إعادة المحاولة`}
-          </Text>
-        </Pressable>
-      ) : canLoadOlder && loadingOlder ? (
-        <View
-          accessible
-          accessibilityLabel="جارٍ تحميل المزيد من المحادثات"
-          style={styles.loadOlderLoading}
-        >
-          <ActivityIndicator size="small" color={colors.primary} />
-          <Text
-            style={[
-              styles.loadOlderLoadingText,
-              { color: colors.mutedForeground },
-            ]}
-          >
-            جارٍ تحميل المزيد…
-          </Text>
-        </View>
-      ) : null}
+            {olderError ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="إعادة محاولة تحميل عناصر أقدم"
+                onPress={() => void loadOlder()}
+                style={styles.loadOlderRetry}
+              >
+                <Text
+                  accessibilityRole="alert"
+                  style={[
+                    styles.loadOlderRetryText,
+                    { color: colors.destructive },
+                  ]}
+                >
+                  {`${olderError} — إعادة المحاولة`}
+                </Text>
+              </Pressable>
+            ) : canLoadOlder && loadingOlder ? (
+              <View
+                accessible
+                accessibilityLabel="جارٍ تحميل المزيد من المحادثات"
+                style={styles.loadOlderLoading}
+              >
+                <ActivityIndicator size="small" color={colors.primary} />
+                <Text
+                  style={[
+                    styles.loadOlderLoadingText,
+                    { color: colors.mutedForeground },
+                  ]}
+                >
+                  جارٍ تحميل المزيد…
+                </Text>
+              </View>
+            ) : null}
           </>
         }
         style={styles.listFill}
@@ -771,8 +808,13 @@ const styles = StyleSheet.create({
     paddingVertical: 14,
   },
   loadOlderLoadingText: { fontSize: 13, fontWeight: "700" },
-  loadOlderRetry: { minHeight: 44, justifyContent: "center", alignItems: "center", paddingVertical: 14 },
-  loadOlderRetryText: { fontSize: 13.5, fontWeight: "700", textAlign: "center" },
+  loadOlderRetry: {
+    minHeight: 44,
+    justifyContent: "center",
+    alignItems: "center",
+    paddingVertical: 14,
+  },
+  loadOlderRetryText: { fontSize: 14, fontWeight: "700", textAlign: "center" },
   loadError: { alignItems: "center", gap: 10, paddingVertical: 20 },
   loadErrorIcon: {
     width: 52,
@@ -839,7 +881,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 7,
   },
-  conversationPreview: { flex: 1, fontSize: 13.5, textAlign: "right" },
+  conversationPreview: { flex: 1, fontSize: 14, textAlign: "right" },
   conversationBottomLine: {
     flexDirection: "row",
     alignItems: "center",
@@ -857,6 +899,6 @@ const styles = StyleSheet.create({
   platformLabel: { fontSize: 12, fontWeight: "700" },
   conversationCounts: { flexDirection: "row", alignItems: "center", gap: 10 },
   countItem: { flexDirection: "row", alignItems: "center", gap: 4 },
-  conversationMeta: { fontSize: 12.5 },
+  conversationMeta: { fontSize: 12 },
   lastEvent: { fontSize: 13, textAlign: "right" },
 });

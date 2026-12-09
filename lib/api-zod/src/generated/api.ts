@@ -1618,6 +1618,43 @@ export const ListPushTokensResponse = zod.object({
 
 
 /**
+ * Best-effort crash intake for the mobile error boundary. Called before sign-in completes, so it is unauthenticated; writes are deduplicated per (code, UTC day) and rate limited per IP. The mobile app calls this endpoint with a plain fetch rather than the generated client, so this entry documents the contract for the server and for future clients.
+ * @summary Report a mobile app crash
+ */
+export const reportClientErrorBodyCodeRegExp = new RegExp('^MF-[0-9A-Z]{1,20}$');
+export const reportClientErrorBodyNameMax = 80;
+
+export const reportClientErrorBodyMessageMax = 400;
+
+export const reportClientErrorBodyStackMax = 4000;
+
+export const reportClientErrorBodyComponentStackMax = 4000;
+
+export const reportClientErrorBodyPlatformMax = 16;
+
+export const reportClientErrorBodyAppVersionMax = 64;
+
+export const reportClientErrorBodyBuildNumberMax = 32;
+
+
+
+export const ReportClientErrorBody = zod.object({
+  "code": zod.string().regex(reportClientErrorBodyCodeRegExp).describe('Stable diagnostic code shown on the crash screen.'),
+  "name": zod.string().max(reportClientErrorBodyNameMax).optional(),
+  "message": zod.string().max(reportClientErrorBodyMessageMax),
+  "stack": zod.string().max(reportClientErrorBodyStackMax).optional(),
+  "componentStack": zod.string().max(reportClientErrorBodyComponentStackMax).optional(),
+  "platform": zod.string().max(reportClientErrorBodyPlatformMax).optional(),
+  "appVersion": zod.string().max(reportClientErrorBodyAppVersionMax).optional(),
+  "buildNumber": zod.string().max(reportClientErrorBodyBuildNumberMax).optional()
+})
+
+export const ReportClientErrorResponse = zod.object({
+  "accepted": zod.boolean().optional()
+})
+
+
+/**
  * @summary Counts of orders per status for the current workspace
  */
 export const getOrderSummaryResponseDraftMin = 0;

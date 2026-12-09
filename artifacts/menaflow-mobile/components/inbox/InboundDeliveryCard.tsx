@@ -1,6 +1,9 @@
 import { StyleSheet, View } from "react-native";
 import { CairoText as Text } from "@/components/CairoTypography";
-import { LucideIcon as Icon, type LucideIconName } from "@/components/LucideIcon";
+import {
+  LucideIcon as Icon,
+  type LucideIconName,
+} from "@/components/LucideIcon";
 import { ActionButton, StatusPill } from "@/components/Ui";
 import { useColors } from "@/hooks/useColors";
 
@@ -75,7 +78,9 @@ export function InboundDeliveryCard({
           size={18}
           color={delivered ? colors.primary : colors.warning}
         />
-        <Text style={[styles.title, { color: colors.foreground }]}>{title}</Text>
+        <Text style={[styles.title, { color: colors.foreground }]}>
+          {title}
+        </Text>
         <StatusPill
           label={delivered ? "يستقبل الأحداث" : "لم يصل شيء بعد"}
           tone={delivered ? "green" : "amber"}
@@ -92,7 +97,9 @@ export function InboundDeliveryCard({
         <View style={styles.facts}>
           {visibleFacts.map((fact) => (
             <View key={fact.label} style={styles.factRow}>
-              <Text style={[styles.factLabel, { color: colors.mutedForeground }]}>
+              <Text
+                style={[styles.factLabel, { color: colors.mutedForeground }]}
+              >
                 {fact.label}
               </Text>
               <Text style={[styles.factValue, { color: colors.foreground }]}>
@@ -122,7 +129,9 @@ export function InboundDeliveryCard({
                   size={16}
                   color={color}
                 />
-                <Text style={[styles.issueText, { color }]}>{issue.message}</Text>
+                <Text style={[styles.issueText, { color }]}>
+                  {issue.message}
+                </Text>
               </View>
             );
           })}
@@ -170,7 +179,7 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   title: { flex: 1, fontSize: 14, fontWeight: "800", textAlign: "right" },
-  summary: { fontSize: 12.5, lineHeight: 19, textAlign: "right" },
+  summary: { fontSize: 12, lineHeight: 19, textAlign: "right" },
   facts: { gap: 6 },
   factRow: {
     flexDirection: "row",
@@ -191,5 +200,5 @@ const styles = StyleSheet.create({
   },
   issueText: { flex: 1, fontSize: 13, lineHeight: 20, textAlign: "right" },
   action: { gap: 6, alignItems: "stretch" },
-  actionNote: { fontSize: 12.5, lineHeight: 19, textAlign: "right" },
+  actionNote: { fontSize: 12, lineHeight: 19, textAlign: "right" },
 });

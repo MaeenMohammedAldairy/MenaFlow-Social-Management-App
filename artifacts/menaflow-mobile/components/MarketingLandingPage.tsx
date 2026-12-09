@@ -935,7 +935,7 @@ const styles = StyleSheet.create({
   phoneBrandGroup: { flexDirection: "row", alignItems: "center", gap: 5 },
   phoneBrandIcon: { width: 15, height: 15, borderRadius: 4 },
   phoneBrand: {
-    fontSize: 10.5,
+    fontSize: 10,
     fontWeight: "800",
     color: palette.white,
     letterSpacing: 0.2,

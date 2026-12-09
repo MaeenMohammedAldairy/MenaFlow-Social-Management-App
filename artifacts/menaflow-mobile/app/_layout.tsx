@@ -877,7 +877,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   apiErrorButtonText: {
-    fontSize: 13.5,
+    fontSize: 14,
     fontWeight: "700",
   },
   apiErrorDismiss: {

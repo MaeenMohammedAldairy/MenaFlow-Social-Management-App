@@ -474,7 +474,7 @@ const styles = StyleSheet.create({
   },
   fallbackTitle: { fontSize: 14, fontWeight: "700", textAlign: "center" },
   fallbackBody: {
-    fontSize: 12.5,
+    fontSize: 12,
     lineHeight: 19,
     textAlign: "center",
     maxWidth: 320,
@@ -503,7 +503,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 4,
   },
-  stagePillText: { fontSize: 11.5, fontWeight: "700" },
+  stagePillText: { fontSize: 12, fontWeight: "700" },
   emptyStage: {
     minHeight: 132,
     borderRadius: 14,
@@ -546,7 +546,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 8,
   },
-  chipText: { fontSize: 12.5, fontWeight: "700" },
+  chipText: { fontSize: 12, fontWeight: "700" },
   addButton: {
     minHeight: 46,
     flexDirection: "row",
@@ -558,6 +558,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 10,
   },
-  addText: { fontSize: 13.5, fontWeight: "700" },
+  addText: { fontSize: 14, fontWeight: "700" },
   hint: { fontSize: 12, lineHeight: 18, textAlign: "right" },
 });

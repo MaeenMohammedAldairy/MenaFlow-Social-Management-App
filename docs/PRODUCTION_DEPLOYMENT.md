@@ -134,7 +134,11 @@ filter, update that filter during the rollout: old API instances may still repor
 `media-download`. Verify the new name in `workers`, alert on its `stale` or
 repeated `consecutiveErrors`, and alert if an expected worker is missing after
 the startup grace period. `/api/readyz` returns HTTP 200 even for stale workers,
-so a status-code-only check is insufficient. Worker snapshots are per process:
+so a status-code-only check is insufficient. Add `?strict=1` (e.g.
+`/api/readyz?strict=1`) to make the probe answer **503** whenever any worker in
+this process is stale or the database is down; the body names the stale
+workers. The default stays 200 because a resumed instance reads stale until its
+first pass lands. Worker snapshots are per process:
 replicas without the queue-driver lock may legitimately have no workers, and a
 separate worker or scheduled tick is not reflected in an API process's loop
 snapshots. Configure monitoring against the actual queue driver and inspect the

@@ -21,347 +21,180 @@ import { logger } from "./logger.ts";
  * wall-clock versions that sort *after* repo versions even when repo files were
  * skipped. Checking the columns themselves can never be fooled that way.
  */
-export const REQUIRED_SCHEMA_COLUMNS: Readonly<
-  Record<string, readonly string[]>
-> = {
-  mena_inbound_webhook_events: [
-    "id",
-    "workspace_id",
-    "platform",
-    "event",
-    "delivery_confirmed",
-    "instance_name",
-    "account_id",
-    "context",
+export const REQUIRED_SCHEMA_COLUMNS: Readonly<Record<string, readonly string[]>> = {
+  "mena_inbound_webhook_events": [
+    "id", "workspace_id", "platform", "event",
+    "delivery_confirmed", "instance_name", "account_id", "context",
     "created_at",
   ],
-  mena_order_delivery_events: [
-    "buyer_notified_at",
-    "buyer_notify_attempts",
-    "buyer_notify_next_attempt_at",
-    "buyer_notify_status",
-    "buyer_notify_lease_expires_at",
+  "mena_order_delivery_events": [
+    "buyer_notified_at", "buyer_notify_attempts", "buyer_notify_next_attempt_at",
+    "buyer_notify_status", "buyer_notify_lease_expires_at",
   ],
-  mena_order_events: [
-    "buyer_notified_at",
-    "buyer_notify_attempts",
-    "buyer_notify_next_attempt_at",
-    "buyer_notify_status",
-    "buyer_notify_lease_expires_at",
+  "mena_order_events": [
+    "buyer_notified_at", "buyer_notify_attempts", "buyer_notify_next_attempt_at",
+    "buyer_notify_status", "buyer_notify_lease_expires_at",
   ],
-  mena_meta_inbox_items: ["auto_reply_scheduling_pending"],
-  mena_meta_order_intakes: ["client_request_id"],
-  mena_order_items: ["order_id"],
-  mena_orders: [
-    "source_whatsapp_instance_name",
-    "whatsapp_confirmation_status",
+  "mena_meta_inbox_items": ["auto_reply_scheduling_pending"],
+  "mena_meta_order_intakes": ["client_request_id"],
+  "mena_order_items": [
+    "order_id",
   ],
-  mena_posts: ["scheduled_at"],
+  "mena_orders": [
+    "source_whatsapp_instance_name", "whatsapp_confirmation_status",
+  ],
+  "mena_posts": [
+    "scheduled_at",
+  ],
   // Engagement snapshots. Every column is listed because the guard treats a
   // table that is new since the baseline as an all-or-nothing addition — a
   // partially created table is a worse failure than a missing one.
-  mena_post_metrics: [
-    "id",
-    "workspace_id",
-    "post_id",
-    "channel",
-    "account_id",
-    "platform_post_id",
-    "impressions",
-    "reach",
-    "likes",
-    "comments",
-    "shares",
-    "saves",
-    "clicks",
-    "fetched_at",
-    "error",
-    "created_at",
-    "updated_at",
+  "mena_post_metrics": [
+    "id", "workspace_id", "post_id", "channel", "account_id",
+    "platform_post_id", "impressions", "reach", "likes", "comments",
+    "shares", "saves", "clicks", "fetched_at", "error",
+    "created_at", "updated_at",
   ],
-  mena_product_change_proposals: [
-    "id",
-    "workspace_id",
-    "product_id",
-    "suggestion_id",
-    "diff",
-    "status",
-    "decided_by",
-    "decided_at",
-    "created_at",
-    "updated_at",
+  "mena_product_change_proposals": [
+    "id", "workspace_id", "product_id", "suggestion_id",
+    "diff", "status", "decided_by", "decided_at",
+    "created_at", "updated_at",
   ],
-  mena_product_changes: [
-    "id",
-    "workspace_id",
-    "product_id",
-    "field",
-    "before_value",
-    "after_value",
-    "source_type",
-    "source_id",
-    "actor_id",
-    "created_at",
+  "mena_product_changes": [
+    "id", "workspace_id", "product_id", "field",
+    "before_value", "after_value", "source_type", "source_id",
+    "actor_id", "created_at",
   ],
-  mena_product_extraction_events: [
-    "id",
-    "workspace_id",
-    "job_id",
-    "suggestion_id",
-    "event",
-    "context",
-    "created_at",
+  "mena_product_extraction_events": [
+    "id", "workspace_id", "job_id", "suggestion_id",
+    "event", "context", "created_at",
   ],
-  mena_product_extraction_sources: ["item_index"],
-  mena_product_extraction_suggestions: [
-    "group_key",
-    "version",
+  "mena_product_extraction_sources": [
     "item_index",
-    "previous_suggestion_id",
-    "sender_role",
-    "match_strategy",
-    "matched_product_id",
-    "match_score",
-    "extraction_input_hash",
-    "ruleset_version",
-    "model_version",
-    "prompt_version",
-    "media_state",
-    "override_reason",
-    "dismissed_from_status",
   ],
-  mena_product_match_candidates: [
-    "id",
-    "workspace_id",
-    "suggestion_id",
-    "product_id",
-    "strategy",
-    "score",
-    "reasons",
-    "created_at",
+  "mena_product_extraction_suggestions": [
+    "group_key", "version", "item_index", "previous_suggestion_id",
+    "sender_role", "match_strategy", "matched_product_id", "match_score",
+    "extraction_input_hash", "ruleset_version", "model_version", "prompt_version",
+    "media_state", "override_reason", "dismissed_from_status",
   ],
-  mena_products: [
-    "normalized_name",
-    "source_trust",
-    "last_extraction_suggestion_id",
-    "updated_by",
-    "updated_reason",
-    "raw_price_text",
-    "price_status",
-    "features",
-    "specifications",
-    "accessories",
-    "post_text",
-    "post_text_source",
-    "post_text_meta",
-    "post_text_updated_at",
+  "mena_product_match_candidates": [
+    "id", "workspace_id", "suggestion_id", "product_id",
+    "strategy", "score", "reasons", "created_at",
+  ],
+  "mena_products": [
+    "normalized_name", "source_trust", "last_extraction_suggestion_id", "updated_by",
+    "updated_reason", "raw_price_text", "price_status", "features",
+    "specifications", "accessories", "post_text", "post_text_source",
+    "post_text_meta", "post_text_updated_at",
     // Read by the catalog's margin column and the product editor.
     "cost_price",
   ],
-  mena_push_notification_outbox: [
-    "id",
-    "workspace_id",
-    "event_type",
-    "recipient_user_id",
-    "title",
-    "body",
-    "data",
-    "dedupe_key",
-    "status",
-    "attempts",
-    "next_run_at",
-    "lease_expires_at",
-    "sent_at",
-    "recipient_count",
-    "retry_tokens",
-    "last_error",
-    "created_at",
+  "mena_push_notification_outbox": [
+    "id", "workspace_id", "event_type", "recipient_user_id",
+    "title", "body", "data", "dedupe_key",
+    "status", "attempts", "next_run_at", "lease_expires_at",
+    "sent_at", "recipient_count", "retry_tokens", "last_error", "created_at",
     "updated_at",
   ],
-  mena_rate_limit_counters: ["key_hash", "hits", "reset_at"],
-  mena_push_receipts: [
-    "ticket_id",
-    "notification_id",
-    "token",
-    "status",
-    "attempts",
-    "next_run_at",
-    "lease_expires_at",
-    "last_error",
-    "created_at",
-    "updated_at",
-  ],
-  mena_push_notification_tokens: [
-    "id",
-    "user_id",
-    "token",
-    "platform",
-    "device_id",
-    "enabled",
+  "mena_rate_limit_counters": ["key_hash", "hits", "reset_at"],
+  "mena_push_receipts": ["ticket_id", "notification_id", "token", "status", "attempts", "next_run_at", "lease_expires_at", "last_error", "created_at", "updated_at"],
+  // New table: all columns are listed because the gate treats a table that is
+  // new since the baseline as an all-or-nothing addition. The intake route
+  // keeps working (202) before the migration is applied, but /readyz and the
+  // worker gate keep the deploy visibly behind until it is.
+  "mena_client_error_reports": [
+    "id", "code", "report_day", "name", "message",
+    "stack", "component_stack", "platform", "app_version",
+    "build_number", "occurrence_count", "first_seen_at",
     "last_seen_at",
-    "created_at",
+  ],
+  "mena_push_notification_tokens": [
+    "id", "user_id", "token", "platform",
+    "device_id", "enabled", "last_seen_at", "created_at",
     "updated_at",
   ],
-  mena_webhook_idempotency: [
-    "id",
-    "provider",
-    "event_key",
-    "workspace_id",
+  "mena_webhook_idempotency": [
+    "id", "provider", "event_key", "workspace_id",
     "created_at",
   ],
-  mena_whatsapp_auto_reply_events: [
-    "attempts",
-    "next_run_at",
-    "lease_expires_at",
+  "mena_whatsapp_auto_reply_events": [
+    "attempts", "next_run_at", "lease_expires_at",
   ],
-  mena_whatsapp_bundle_member_overrides: [
-    "id",
-    "owner_id",
-    "workspace_id",
-    "bundle_id",
-    "message_id",
-    "included",
-    "decided_by",
-    "created_at",
+  "mena_whatsapp_bundle_member_overrides": [
+    "id", "owner_id", "workspace_id", "bundle_id",
+    "message_id", "included", "decided_by", "created_at",
     "updated_at",
   ],
-  mena_whatsapp_connections: ["phone_digits"],
-  mena_whatsapp_direct_message_media: [
-    "id",
-    "owner_id",
-    "workspace_id",
-    "instance_name",
-    "direct_message_id",
-    "provider_message_id",
-    "remote_jid_hash",
-    "media_index",
-    "media_type",
-    "mime_type",
-    "file_name",
-    "size_bytes",
-    "source_url",
-    "source_metadata",
-    "sha256",
-    "storage_key",
-    "storage_path",
-    "storage_provider",
-    "thumbnail_path",
-    "thumbnail_attempts",
-    "thumbnail_next_attempt_at",
-    "thumbnail_lease_expires_at",
-    "thumbnail_error",
-    "download_status",
-    "error_code",
-    "download_attempts",
-    "last_attempt_at",
-    "next_attempt_at",
-    "last_error",
-    "created_at",
-    "updated_at",
-  ],
-  mena_whatsapp_direct_messages: [
-    "sender_name",
-    "encrypted_text_body",
-    "expires_at",
-  ],
-  mena_whatsapp_group_selections: ["product_auto_extract", "link_automation"],
-  mena_whatsapp_image_fingerprints: [
-    "id",
-    "owner_id",
-    "workspace_id",
-    "media_id",
-    "message_id",
-    "image_sha256",
-    "prompt_version",
-    "fingerprint",
-    "provider",
-    "model",
-    "created_at",
-    "updated_at",
-  ],
-  mena_whatsapp_link_candidates: [
-    "id",
-    "owner_id",
-    "workspace_id",
-    "instance_name",
-    "group_id",
-    "source_message_id",
-    "candidate_message_id",
-    "candidate_group_key",
-    "candidate_media_group_id",
-    "reason",
-    "rule",
-    "confidence",
-    "auto_acceptable",
-    "evidence",
-    "status",
-    "engine_version",
-    "first_seen_at",
-    "updated_at",
-  ],
-  mena_whatsapp_message_media: [
-    "thumbnail_attempts",
-    "thumbnail_next_attempt_at",
-    "thumbnail_lease_expires_at",
-    "thumbnail_error",
-  ],
-  mena_whatsapp_messages: ["from_me"],
-  mena_whatsapp_opt_outs: [
-    "id",
-    "owner_id",
-    "workspace_id",
-    "customer_id",
-    "opted_out_at",
-    "opted_in_at",
-    "created_at",
-    "updated_at",
-  ],
-  mena_whatsapp_order_intakes: ["encrypted_customer_data", "expires_at"],
-  mena_whatsapp_product_extraction_jobs: [
-    "request_generation",
-    "claim_token",
-    "ruleset_version",
-    "reason_code",
-    "prompt_version",
-    "raw_extraction_response",
-    "dedupe_key",
-    "idempotency_key",
-    "last_attempt_at",
-    "dead_letter_at",
-  ],
-  mena_whatsapp_senders: [
-    "id",
-    "owner_id",
-    "workspace_id",
-    "instance_name",
-    "group_id",
-    "sender_key",
+  "mena_whatsapp_connections": [
     "phone_digits",
-    "lid_id",
-    "display_name",
-    "role",
-    "trust",
-    "product_message_count",
-    "last_seen_at",
-    "created_at",
-    "updated_at",
   ],
-  mena_whatsapp_webhook_inbox: [
-    "delivery_key",
-    "instance_name",
-    "encrypted_payload",
-    "claim_token",
-    "attempts",
-    "dead_lettered_at",
-    "last_error",
-    "available_at",
+  "mena_whatsapp_direct_message_media": [
+    "id", "owner_id", "workspace_id", "instance_name",
+    "direct_message_id", "provider_message_id", "remote_jid_hash", "media_index",
+    "media_type", "mime_type", "file_name", "size_bytes",
+    "source_url", "source_metadata", "sha256", "storage_key",
+    "storage_path", "storage_provider", "thumbnail_path", "thumbnail_attempts",
+    "thumbnail_next_attempt_at", "thumbnail_lease_expires_at", "thumbnail_error", "download_status",
+    "error_code", "download_attempts", "last_attempt_at", "next_attempt_at",
+    "last_error", "created_at", "updated_at",
+  ],
+  "mena_whatsapp_direct_messages": [
+    "sender_name", "encrypted_text_body", "expires_at",
+  ],
+  "mena_whatsapp_group_selections": [
+    "product_auto_extract", "link_automation",
+  ],
+  "mena_whatsapp_image_fingerprints": [
+    "id", "owner_id", "workspace_id", "media_id",
+    "message_id", "image_sha256", "prompt_version", "fingerprint",
+    "provider", "model", "created_at", "updated_at",
+  ],
+  "mena_whatsapp_link_candidates": [
+    "id", "owner_id", "workspace_id", "instance_name",
+    "group_id", "source_message_id", "candidate_message_id", "candidate_group_key",
+    "candidate_media_group_id", "reason", "rule", "confidence",
+    "auto_acceptable", "evidence", "status", "engine_version",
+    "first_seen_at", "updated_at",
+  ],
+  "mena_whatsapp_message_media": [
+    "thumbnail_attempts", "thumbnail_next_attempt_at", "thumbnail_lease_expires_at", "thumbnail_error",
+  ],
+  "mena_whatsapp_messages": [
+    "from_me",
+  ],
+  "mena_whatsapp_opt_outs": [
+    "id", "owner_id", "workspace_id", "customer_id",
+    "opted_out_at", "opted_in_at", "created_at", "updated_at",
+  ],
+  "mena_whatsapp_order_intakes": [
+    "encrypted_customer_data", "expires_at",
+  ],
+  "mena_whatsapp_product_extraction_jobs": [
+    "request_generation", "claim_token", "ruleset_version", "reason_code",
+    "prompt_version", "raw_extraction_response", "dedupe_key", "idempotency_key",
+    "last_attempt_at", "dead_letter_at",
+  ],
+  "mena_whatsapp_senders": [
+    "id", "owner_id", "workspace_id", "instance_name",
+    "group_id", "sender_key", "phone_digits", "lid_id",
+    "display_name", "role", "trust", "product_message_count",
+    "last_seen_at", "created_at", "updated_at",
+  ],
+  "mena_whatsapp_webhook_inbox": [
+    "delivery_key", "instance_name", "encrypted_payload", "claim_token",
+    "attempts", "dead_lettered_at", "last_error", "available_at",
     "created_at",
   ],
-  mena_workspace_deletion_requests: ["attempts", "last_error", "completed_at"],
+  "mena_workspace_deletion_requests": [
+    "attempts", "last_error", "completed_at",
+  ],
   // Read by the unprojected `select()` in `consumeSubscriptionUsage`, so a
   // database without it refuses every metered call, not only vision grouping.
-  mena_workspace_subscriptions: ["vision_quota_paused_until"],
-  mena_workspaces: ["business_type", "country", "timezone"],
+  "mena_workspace_subscriptions": ["vision_quota_paused_until"],
+  "mena_workspaces": [
+    "business_type", "country", "timezone",
+  ],
 };
 
 /**
@@ -452,7 +285,8 @@ export async function findMissingSchemaRequirements(): Promise<string[]> {
   const { db } = await import("@workspace/db");
   const result = await db.execute(missingSchemaRequirementsSql());
   const row = result.rows[0] as
-    { missing_columns?: unknown; missing_functions?: unknown } | undefined;
+    | { missing_columns?: unknown; missing_functions?: unknown }
+    | undefined;
   return [
     ...asStringArray(row?.missing_columns),
     ...asStringArray(row?.missing_functions),
@@ -473,14 +307,11 @@ export function isMissingSchemaError(error: unknown): boolean {
   while (current && typeof current === "object" && !seen.has(current)) {
     seen.add(current);
     const code = (current as { code?: unknown }).code;
-    if (typeof code === "string" && MISSING_SCHEMA_PG_CODES.has(code))
-      return true;
+    if (typeof code === "string" && MISSING_SCHEMA_PG_CODES.has(code)) return true;
     current = (current as { cause?: unknown }).cause;
   }
   const message = error instanceof Error ? error.message : String(error ?? "");
-  return /(?:column|relation) "[^"]+" (?:of relation "[^"]+" )?does not exist/i.test(
-    message,
-  );
+  return /(?:column|relation) "[^"]+" (?:of relation "[^"]+" )?does not exist/i.test(message);
 }
 
 export const SCHEMA_GATE_RECHECK_MS = 15_000;
@@ -516,9 +347,11 @@ export function createSchemaGate(deps: SchemaGateDeps) {
   const recheckMs = deps.recheckMs ?? SCHEMA_GATE_RECHECK_MS;
   const logIntervalMs = deps.logIntervalMs ?? SCHEMA_GATE_LOG_INTERVAL_MS;
   const logError =
-    deps.logError ?? ((fields, message) => logger.error(fields, message));
+    deps.logError ??
+    ((fields, message) => logger.error(fields, message));
   const logInfo =
-    deps.logInfo ?? ((fields, message) => logger.info(fields, message));
+    deps.logInfo ??
+    ((fields, message) => logger.info(fields, message));
 
   let status: SchemaGateSnapshot["status"] = "unknown";
   let missing: readonly string[] = [];
@@ -609,9 +442,7 @@ export function createSchemaGate(deps: SchemaGateDeps) {
         status,
         missing,
         lastCheckedAt:
-          lastCheckedAtMs === null
-            ? null
-            : new Date(lastCheckedAtMs).toISOString(),
+          lastCheckedAtMs === null ? null : new Date(lastCheckedAtMs).toISOString(),
       };
     },
   };

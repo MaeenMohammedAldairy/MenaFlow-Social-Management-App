@@ -1915,7 +1915,9 @@ const styles = StyleSheet.create({
   },
   mediaIndexText: {
     fontSize: 11,
-    lineHeight: 14,
+    // A counter inside a 20px thumbnail; kept tight on purpose, every other
+    // text step in the app uses ~1.5 leading for Arabic.
+    lineHeight: 15,
     fontWeight: "700",
   },
   videoPlaceholder: {
