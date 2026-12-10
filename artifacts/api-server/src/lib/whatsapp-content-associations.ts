@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, or, sql } from "drizzle-orm";
 import {
   db,
   menaWhatsAppContentAssociations,
@@ -64,15 +64,11 @@ async function affectedAssociationMessageIds(
   scope: AssociationScope,
   endpoints: readonly string[],
 ): Promise<string[]> {
-  const edges = await transaction.select({
-    leftMessageId: menaWhatsAppContentAssociations.leftMessageId,
-    rightMessageId: menaWhatsAppContentAssociations.rightMessageId,
-    decision: menaWhatsAppContentAssociations.decision,
-  }).from(menaWhatsAppContentAssociations).where(and(
-    eq(menaWhatsAppContentAssociations.workspaceId, scope.workspaceId),
-    eq(menaWhatsAppContentAssociations.instanceName, scope.instanceName),
-    eq(menaWhatsAppContentAssociations.groupId, scope.groupId),
-  ));
+  // Only the components these endpoints actually touch, walked outward, instead
+  // of every edge in the group. The old full-group read made each decision pay
+  // for the group's entire history — the O(E) cost M12 described — and the walk
+  // below only ever needed the seeds' own components.
+  const edges = await walkAcceptedComponent(transaction, scope, endpoints);
   const adjacency = new Map<string, string[]>();
   for (const edge of edges) {
     if (edge.decision !== "accepted") continue;
@@ -364,25 +360,82 @@ export async function getWhatsAppPageAssociations(
   return { bundlesByMessage, decisionsByGroup, associationRowsByGroup };
 }
 
+/**
+ * Hard ceiling on how many edges one component walk may pull.
+ *
+ * The walks below used to read *every* accepted edge in the group and then look
+ * for the one component containing a message — O(E) reads per interaction, and E
+ * grows with the group's lifetime because nothing archives decisions. That is
+ * invisible on a small group and quadratic in wall-clock on a busy one: opening a
+ * page of messages, or refreshing one bundle, paid for the whole group's history.
+ *
+ * Walking outward from the requested message instead costs O(edges in its own
+ * component), which is what the caller actually asked about. The cap keeps a
+ * pathological group from turning one request into an unbounded scan; a component
+ * larger than this is already refused by `GROUP_REOPEN_MEMBER_LIMIT` elsewhere,
+ * so hitting it means the data is outside the shape the rest of the system
+ * asserts, not that a legitimate bundle was truncated.
+ */
+const WHATSAPP_BUNDLE_WALK_EDGE_LIMIT = 512;
+
+/**
+ * Breadth-first walk of accepted edges starting from `seedIds`, fetching each
+ * frontier's neighbours in one query instead of loading the group.
+ */
+async function walkAcceptedComponent(
+  transaction: { select: typeof db.select } | typeof db,
+  scope: AssociationScope,
+  seedIds: readonly string[],
+): Promise<AssociationEdge[]> {
+  const seenEdges = new Set<string>();
+  const collected: AssociationEdge[] = [];
+  let frontier = [...new Set(seedIds)];
+  const visited = new Set(frontier);
+  while (frontier.length > 0) {
+    const rows = await transaction
+      .select({
+        leftMessageId: menaWhatsAppContentAssociations.leftMessageId,
+        rightMessageId: menaWhatsAppContentAssociations.rightMessageId,
+        decision: menaWhatsAppContentAssociations.decision,
+        contentBundleId: menaWhatsAppContentAssociations.contentBundleId,
+        createdAt: menaWhatsAppContentAssociations.createdAt,
+      })
+      .from(menaWhatsAppContentAssociations)
+      .where(and(
+        eq(menaWhatsAppContentAssociations.workspaceId, scope.workspaceId),
+        eq(menaWhatsAppContentAssociations.instanceName, scope.instanceName),
+        eq(menaWhatsAppContentAssociations.groupId, scope.groupId),
+        eq(menaWhatsAppContentAssociations.decision, "accepted"),
+        or(
+          inArray(menaWhatsAppContentAssociations.leftMessageId, frontier),
+          inArray(menaWhatsAppContentAssociations.rightMessageId, frontier),
+        ),
+      ))
+      .limit(WHATSAPP_BUNDLE_WALK_EDGE_LIMIT);
+    const next: string[] = [];
+    for (const row of rows) {
+      const key = `${row.leftMessageId}\u0000${row.rightMessageId}`;
+      if (seenEdges.has(key)) continue;
+      seenEdges.add(key);
+      collected.push(row);
+      for (const id of [row.leftMessageId, row.rightMessageId]) {
+        if (!visited.has(id)) {
+          visited.add(id);
+          next.push(id);
+        }
+      }
+    }
+    frontier = next;
+  }
+  return collected;
+}
+
 export async function getWhatsAppContentBundle(
   scope: AssociationScope,
   messageId: string,
 ): Promise<{ id: string; messageIds: string[] } | null> {
-  const rows = await db
-    .select({
-      leftMessageId: menaWhatsAppContentAssociations.leftMessageId,
-      rightMessageId: menaWhatsAppContentAssociations.rightMessageId,
-      decision: menaWhatsAppContentAssociations.decision,
-      contentBundleId: menaWhatsAppContentAssociations.contentBundleId,
-      createdAt: menaWhatsAppContentAssociations.createdAt,
-    })
-    .from(menaWhatsAppContentAssociations)
-    .where(and(
-      eq(menaWhatsAppContentAssociations.workspaceId, scope.workspaceId),
-      eq(menaWhatsAppContentAssociations.instanceName, scope.instanceName),
-      eq(menaWhatsAppContentAssociations.groupId, scope.groupId),
-      eq(menaWhatsAppContentAssociations.decision, "accepted"),
-    ));
+  // Only the component this message belongs to, not the whole group.
+  const rows = await walkAcceptedComponent(db, scope, [messageId]);
   return groupWhatsAppContentAssociations([messageId], rows).get(messageId) ?? null;
 }
 
@@ -564,7 +617,24 @@ export async function decideWhatsAppContentAssociation(input: {
   /** Optional preloaded group state from a worker batch pass. */
   senderAliases?: ReadonlyMap<string, string>;
   senderPolicies?: ReadonlyMap<string, SenderPolicy>;
-}): Promise<{ decision: WhatsAppContentAssociationDecision; contentBundleId: string | null }> {
+}): Promise<{
+  decision: WhatsAppContentAssociationDecision;
+  contentBundleId: string | null;
+  /**
+   * How many *other* bundles this decision absorbed into the surviving one, when
+   * it accepted an edge joining two already-accepted components. Zero for every
+   * other decision.
+   *
+   * An accepted edge is supposed to merge — that is what «these belong together»
+   * means. The problem was silence: two product cards became one and the caller
+   * was told only the surviving id, so an accidental pairing (two offers ten
+   * seconds apart from the same sender) re-pointed both and nothing said so. The
+   * count is what lets the surface write «دُمجت حزمتان» instead of quietly
+   * dropping one. Absent on the paths that return before reaching the merge
+   * logic; treat a missing value as zero.
+   */
+  mergedBundleCount?: number;
+}> {
   if (input.firstMessageId === input.secondMessageId) {
     throw new WhatsAppContentAssociationError("MESSAGE_SCOPE_MISMATCH");
   }
@@ -574,6 +644,11 @@ export async function decideWhatsAppContentAssociation(input: {
   );
   const systemActor = isSystemAssociationActor(input.decidedBy);
   const candidateTableAvailable = await isWhatsAppLinkCandidateTableAvailable();
+  // Counts bundles absorbed into the survivor by an accepted edge. It is written
+  // inside the transaction and read after it commits, so it is declared outside:
+  // a value scoped to the callback would be gone by the time the merge is
+  // logged and returned.
+  let mergedBundleCount = 0;
   const decided = await db.transaction(async (transaction) => {
     const { leftMessage, rightMessage, selections, scope } =
       await loadAssociationContext(transaction, {
@@ -813,6 +888,10 @@ export async function decideWhatsAppContentAssociation(input: {
       bundleMemberIds = [...combinedIds];
       const bundleIdsToMerge = [...new Set(existingBundles)];
       if (bundleIdsToMerge.length > 0) {
+        // Only a genuine fold counts: one bundle keeping its own id is not a
+        // merge, and reporting it as one would cry wolf on every extension.
+        // The number reported is how many *other* bundles were absorbed.
+        mergedBundleCount = bundleIdsToMerge.length > 1 ? bundleIdsToMerge.length - 1 : 0;
         await transaction
           .update(menaWhatsAppContentAssociations)
           .set({ contentBundleId, updatedAt: new Date() })
@@ -894,11 +973,30 @@ export async function decideWhatsAppContentAssociation(input: {
       transaction,
       tableAvailable: candidateTableAvailable,
     });
-    return { decision: input.decision, contentBundleId };
+    return { decision: input.decision, contentBundleId, mergedBundleCount };
   });
+  if ((decided.mergedBundleCount ?? 0) > 0) {
+    // Log before returning: a merge is not an error, but it is the one decision
+    // whose blast radius is another card, so it should be findable afterwards
+    // without a database query.
+    logger.info(
+      {
+        workspaceId: input.workspaceId,
+        firstMessageId: input.firstMessageId,
+        secondMessageId: input.secondMessageId,
+        contentBundleId: decided.contentBundleId,
+        mergedBundleCount: decided.mergedBundleCount,
+        decidedBy: input.decidedBy,
+      },
+      "WHATSAPP_CONTENT_ASSOCIATION_BUNDLES_MERGED",
+    );
+  }
   return {
     decision: decided.decision,
     contentBundleId: decided.contentBundleId,
+    // Normalised here: the transaction infers `undefined` for the early returns,
+    // and every caller reasons about a number.
+    mergedBundleCount: decided.mergedBundleCount ?? 0,
   };
 }
 
@@ -1291,7 +1389,13 @@ export type WhatsAppAssociationBatchItem = {
 };
 
 export type WhatsAppAssociationBatchItemResult =
-  | { ok: true; decision: WhatsAppContentAssociationDecision | "undecided"; contentBundleId: string | null }
+  | {
+      ok: true;
+      decision: WhatsAppContentAssociationDecision | "undecided";
+      contentBundleId: string | null;
+      /** Bundles folded into this one by an accepted edge, 0 when none were. */
+      mergedBundleCount?: number;
+    }
   | { ok: false; code: WhatsAppContentAssociationErrorCode | "INVALID_REQUEST" };
 
 /**
@@ -1330,7 +1434,12 @@ export async function decideWhatsAppContentAssociationsBatch(input: {
           secondMessageId: item.secondMessageId,
           decision: item.decision,
         });
-        results.push({ ok: true, decision: saved.decision, contentBundleId: saved.contentBundleId });
+        results.push({
+          ok: true,
+          decision: saved.decision,
+          contentBundleId: saved.contentBundleId,
+          mergedBundleCount: saved.mergedBundleCount,
+        });
       }
     } catch (error) {
       if (error instanceof WhatsAppContentAssociationError) {

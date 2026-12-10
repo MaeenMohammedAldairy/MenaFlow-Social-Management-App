@@ -61,6 +61,9 @@ import { runWhatsAppAutoQueueWorkspace } from "./whatsapp-autoqueue-workspace.ts
 import {
   decideWhatsAppExtractionMediaState,
   decideWhatsAppMediaGate,
+  describeWhatsAppAlbumCompletion,
+  whatsAppAlbumEvidenceFrom,
+  type ProductExtractionAlbumCompletion,
   shouldResetMediaForRequeue,
   WHATSAPP_ALBUM_SEAL_AFTER_MS,
   type ProductExtractionMediaState,
@@ -487,6 +490,10 @@ export async function queueUnprocessedWhatsAppProductMessages(
       mediaDownloadStatus: menaWhatsAppMessages.mediaDownloadStatus,
       mediaGroupId: menaWhatsAppMessages.mediaGroupId,
       mediaGroupSource: menaWhatsAppMessages.mediaGroupSource,
+      // Selected because this is a DISTINCT query and PostgreSQL requires every
+      // ORDER BY expression to appear in the select list. The column is part of
+      // the order, not of what the caller reads from the row.
+      mediaGroupIndex: menaWhatsAppMessages.mediaGroupIndex,
     })
     .from(menaWhatsAppMessages)
     .innerJoin(
@@ -627,7 +634,18 @@ export async function queueUnprocessedWhatsAppProductMessages(
             : []),
       ),
     )
-    .orderBy(asc(menaWhatsAppMessages.messageTimestamp))
+    // A timestamp alone is not an order: several messages of one album share the
+    // same second, and PostgreSQL is free to return them in any order it finds
+    // convenient — so the same bundle could be numbered differently on every
+    // re-read. The album index is the provider's own statement about which photo
+    // came first; the primary key is the fallback when it is absent (a plain
+    // photo, or a provider that sent no index). Together they make the reading
+    // reproducible, which is what a version number is supposed to mean.
+    .orderBy(
+      asc(menaWhatsAppMessages.messageTimestamp),
+      asc(menaWhatsAppMessages.mediaGroupIndex),
+      asc(menaWhatsAppMessages.id),
+    )
     .limit(200);
   if (batch && messages.length !== new Set(targetIds).size) {
     throw new Error("WHATSAPP_ASSOCIATED_MESSAGE_UNAVAILABLE");
@@ -1311,6 +1329,24 @@ export async function processProductExtractionJob(
     return;
   }
 
+  // An orphaned album photo: the message arrived inside a protocol album
+  // association whose parent key was missing, so it belongs to no album this
+  // system can name. The sync path already refuses to invent one (it stores the
+  // type `albumMediaUnresolved` and leaves `mediaGroupId` null); this is the other
+  // half — a merchant-visible reason instead of a value no screen ever read. Once
+  // here, no grouping can reach it: every album path filters on a confirmed
+  // source, so the job would otherwise end as an unremarkable `RECORDED` (or an
+  // offer built from a photo that has no product around it).
+  if (message.messageType === "albumMediaUnresolved") {
+    await updateJob(job, {
+      status: "complete",
+      stage: "association",
+      reasonCode: "SKIPPED_ALBUM_MEDIA_ORPHANED",
+      lastError: null,
+    });
+    return;
+  }
+
   const group = await resolveProductGroup(job.workspaceId, message.id);
   if (group?.conflict) {
     await updateJob(job, {
@@ -1337,7 +1373,13 @@ export async function processProductExtractionJob(
         inArray(menaWhatsAppMessages.id, sourceMessageIds),
       ),
     )
-    .orderBy(asc(menaWhatsAppMessages.messageTimestamp));
+    // Same reasoning as the batch query above: ties are the normal case inside
+    // one album, so the order must not depend on the planner.
+    .orderBy(
+      asc(menaWhatsAppMessages.messageTimestamp),
+      asc(menaWhatsAppMessages.mediaGroupIndex),
+      asc(menaWhatsAppMessages.id),
+    );
   // What this reading will actually consume, fingerprinted per message. A
   // member whose words changed since the last reading is a new input even if
   // the message id is the same — the offer must be read again, not skipped
@@ -1586,10 +1628,25 @@ export async function processProductExtractionJob(
       )
       .map((item) => item.mediaGroupExpectedCount ?? 0),
   );
-  if (
-    expectedAlbumMedia > 0 &&
-    !sourceMessages.some((item) => item.mediaDownloadStatus === "failed")
-  ) {
+  // The album's arrival state, kept for the reason code at the end of the run:
+  // «complete» is evidence that every declared photo arrived; «sealed_partial»
+  // is a deadline that expired on the ones that never did. The merchant's card
+  // must never confuse the two.
+  let albumCompletion: ProductExtractionAlbumCompletion =
+    expectedAlbumMedia > 0 ? "unknown" : "not_an_album";
+  let albumExpected = 0;
+  let albumStored = 0;
+  const albumMemberFailed = sourceMessages.some(
+    (item) => item.mediaDownloadStatus === "failed",
+  );
+  // A member deleted upstream can never deliver its photo, so the declared count
+  // is unreachable by construction. Without this the album would wait on a count
+  // that cannot clear and be sealed by the deadline as if the sender had simply
+  // gone quiet — blaming time for a deletion.
+  const albumMemberDeleted = sourceMessages.some(
+    (item) => item.messageStatus === "deleted",
+  );
+  if (expectedAlbumMedia > 0) {
     const mediaTimestamps = await db
       .select({ updatedAt: menaWhatsAppMessageMedia.updatedAt })
       .from(menaWhatsAppMessageMedia)
@@ -1599,7 +1656,19 @@ export async function processProductExtractionJob(
           inArray(menaWhatsAppMessageMedia.messageId, sourceMessageIds),
         ),
       );
-    if (mediaTimestamps.length < expectedAlbumMedia) {
+    // Recorded before the branch: an album whose photos all arrived must be
+    // reported as `complete`, and a count of zero here would have made the
+    // finished album look like one that never moved.
+    albumExpected = expectedAlbumMedia;
+    albumStored = mediaTimestamps.length;
+    if (mediaTimestamps.length >= expectedAlbumMedia) {
+      // Every declared photo is in storage. That is evidence, not a deadline, so
+      // it outranks a deletion or a failed sibling: the album the merchant will
+      // see is whole. (A deleted member that still counted toward `expected`
+      // cannot reach here — its count can never be met — which is the point of
+      // sealing it below instead of waiting.)
+      albumCompletion = "complete";
+    } else {
       const anythingPending = sourceMessages.some(
         (item) =>
           item.mediaAvailable &&
@@ -1614,9 +1683,31 @@ export async function processProductExtractionJob(
       // for the bundle has been touched in ten minutes, and nothing is still
       // being downloaded. The merchant gets the partial offer instead of an
       // offer that never arrives.
-      const stalled =
-        Date.now() - latestActivity.getTime() >= WHATSAPP_ALBUM_SEAL_AFTER_MS;
-      if (stalled && !anythingPending) {
+      const idleMs = Date.now() - latestActivity.getTime();
+      albumCompletion = describeWhatsAppAlbumCompletion(
+        whatsAppAlbumEvidenceFrom({
+          expectedAlbumMedia,
+          storedMediaRows: mediaTimestamps.length,
+          mediaPending: anythingPending,
+          mediaFailed: albumMemberFailed,
+          albumMemberDeleted,
+          idleMs,
+        }),
+      );
+      // Every state but `awaiting_media` ends the wait and lets the offer be read
+      // from what arrived. The three are not interchangeable — a deadline means
+      // the photos may still exist upstream, a deletion means the sender withdrew
+      // one, and `unknown` means a download of ours failed — so each names its own
+      // reason code and log. All three are worth a warning: each one produces a
+      // merchant-visible offer that is known to be short of the declared count.
+      // The opposite mistake is the expensive one: parking a job in
+      // `waiting_media` for a photo that can never arrive leaves it there forever,
+      // which is the failure these states exist to end.
+      if (
+        albumCompletion === "sealed_partial" ||
+        albumCompletion === "sealed_member_deleted" ||
+        albumCompletion === "unknown"
+      ) {
         logger.warn(
           {
             workspaceId: job.workspaceId,
@@ -1624,8 +1715,13 @@ export async function processProductExtractionJob(
             messageIds: sourceMessageIds,
             expectedAlbumMedia,
             storedMediaRows: mediaTimestamps.length,
+            albumMemberDeleted,
           },
-          "PRODUCT_EXTRACTION_ALBUM_SEALED_MEDIA_PARTIAL",
+          albumCompletion === "sealed_member_deleted"
+            ? "PRODUCT_EXTRACTION_ALBUM_SEALED_MEMBER_DELETED"
+            : albumCompletion === "unknown"
+              ? "PRODUCT_EXTRACTION_ALBUM_SEALED_MEDIA_UNKNOWN"
+              : "PRODUCT_EXTRACTION_ALBUM_SEALED_MEDIA_PARTIAL",
         );
       } else {
         await updateJob(job, {
@@ -1932,13 +2028,30 @@ export async function processProductExtractionJob(
   // happened. `not_applicable` means "this deployment does not read images";
   // `lost` means "there were images and WhatsApp would not give them back".
   const mediaIgnored = mediaState === "partial" || mediaState === "lost";
-  // Which of the three ways a group can end well this was: stored as new,
-  // re-read because the group grew, or stored while some of its media is gone.
-  const recordedReason: ExtractionReasonCode = mediaIgnored
-    ? "RECORDED_MEDIA_PARTIAL"
-    : groupGrew
-      ? "REEXTRACTED_GROUP_GROWN"
-      : "RECORDED";
+  // Which way a group ended: stored as new, re-read because the group grew,
+  // stored while some of its media is gone, or an album that either finished
+  // arriving or ran out of waiting time.
+  //
+  // The seal comes first because it is the more precise cause. Sealing only
+  // happens when no member is still downloading and none failed, so a sealed
+  // album's missing photos are missing *because* the deadline passed —
+  // «مع صور ناقصة» would blame the provider for a decision this system took.
+  // A failed download or a lost file still outranks everything else, and a
+  // re-read keeps its own name, so nothing that already had a meaning changes.
+  const recordedReason: ExtractionReasonCode =
+    albumCompletion === "sealed_member_deleted"
+      ? "RECORDED_ALBUM_MEMBER_DELETED"
+      : albumCompletion === "sealed_partial"
+        ? "RECORDED_ALBUM_SEALED_PARTIAL"
+        : albumCompletion === "unknown"
+          ? "RECORDED_ALBUM_MEDIA_UNKNOWN"
+          : mediaIgnored
+            ? "RECORDED_MEDIA_PARTIAL"
+            : groupGrew
+              ? "REEXTRACTED_GROUP_GROWN"
+              : albumCompletion === "complete"
+                ? "RECORDED_ALBUM_COMPLETE"
+                : "RECORDED";
 
   const senderRole: SenderRole = sourceMessages.some(
     (message) => message.fromMe,
@@ -2319,6 +2432,11 @@ export async function processProductExtractionJob(
           // review card asks the merchant to confirm it before one-tap approval.
           currencyDerivedFromCountry: candidate.currencyDerivedFromCountry,
           group_key: groupKey,
+          // Did the album finish arriving, or did the reading start without it?
+          // Stored separately from `reason_code` so a card can explain the album
+          // after the job row is gone, and so «still arriving» never reads as
+          // «photos are missing».
+          album_completion: albumCompletion,
           // Candidate sources identify evidence for this one product, not every
           // message read in the AI request. Preserve the input snapshot separately
           // so a later UI can compare membership without misclassifying multi-item

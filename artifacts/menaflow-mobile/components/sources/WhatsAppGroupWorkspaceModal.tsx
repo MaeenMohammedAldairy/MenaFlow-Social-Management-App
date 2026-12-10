@@ -50,12 +50,15 @@ import { formatUserErrorMessage } from "@/lib/user-error-message";
 import {
   absoluteLinkReviewMediaUrl,
   buildAcceptLinkDecisions,
+  describeLinkReviewBatchOutcome,
+  describeLinkReviewMergeNotice,
   formatSenderIdentity,
   isUndoWindowOpen,
   linkAutomationDescriptionAr,
   linkAutomationLabelAr,
   linkEvidenceChips,
   senderRoleLabelAr,
+  runLinkReviewDecisionBatches,
   senderTrustLabelAr,
   undirectedMessagePairKey,
   undoSecondsRemaining,
@@ -119,7 +122,6 @@ const AUTOMATION_MODES: readonly LinkAutomationMode[] = [
 ];
 const SENDER_ROLES: readonly SenderRole[] = ["supplier", "buyer", "unknown"];
 const SENDER_TRUSTS: readonly SenderTrust[] = ["trusted", "normal", "muted"];
-const BATCH_CHUNK = 50;
 
 function isLinkReviewView(
   mode: WorkspaceViewMode,
@@ -660,6 +662,23 @@ export function WhatsAppGroupWorkspaceModal({
         secondMessageId: string;
       }> = [];
       const excludedByBundleId = new Map<string, Set<string>>();
+      // Per-pair feedback so a single-target accept reports its own failure and
+      // never inflates the "saved" count with decisions that belonged to no item.
+      const pendingItemKeys = new Set(
+        pendingItems
+          .map((item) => {
+            const candidateId =
+              item.candidateMessage?.id ?? item.candidateMessageIds[0];
+            return candidateId
+              ? undirectedMessagePairKey(item.sourceMessage.id, candidateId)
+              : null;
+          })
+          .filter((key): key is string => Boolean(key)),
+      );
+      let failedDecisionCount = 0;
+      let appliedDecisionCount = 0;
+      // How many other product cards this action folded into the surviving ones.
+      let mergedCardsByThisAction = 0;
 
       try {
         const isTargetConfirmedAlbum = (
@@ -730,17 +749,22 @@ export function WhatsAppGroupWorkspaceModal({
             }
           }
           if (decisions.length > 1) {
-            const rest = await decideWhatsAppContentAssociationsBatch({
-              decisions: decisions.slice(1),
-            });
-            decisions.slice(1).forEach((pair, idx) => {
-              if (rest.results[idx]?.ok && decision === "accepted") {
-                acceptedPairs.push({
-                  firstMessageId: pair.firstMessageId,
-                  secondMessageId: pair.secondMessageId,
-                });
-              }
-            });
+            const restOutcome = await runLinkReviewDecisionBatches(
+              decisions.slice(1),
+              (chunk) =>
+                decideWhatsAppContentAssociationsBatch({ decisions: chunk }),
+            );
+            appliedDecisionCount += restOutcome.succeeded.length;
+            for (const entry of restOutcome.succeeded) {
+              if (decision !== "accepted") continue;
+              acceptedPairs.push({
+                firstMessageId: entry.decision.firstMessageId,
+                secondMessageId: entry.decision.secondMessageId,
+              });
+            }
+            failedDecisionCount += restOutcome.failed.length;
+            // The primary edge did save, so the pair still leaves the list even
+            // if a sibling-chunk failed; the partial toast names the rest.
           }
         } else {
           const decisions: WhatsAppContentAssociationInput[] = [];
@@ -792,46 +816,54 @@ export function WhatsAppGroupWorkspaceModal({
             removedPairKeys.add(pairKey);
           }
 
-          let failedCount = 0;
-          for (let i = 0; i < decisions.length; i += BATCH_CHUNK) {
-            const chunk = decisions.slice(i, i + BATCH_CHUNK);
-            const batchResult = await decideWhatsAppContentAssociationsBatch({
-              decisions: chunk,
+          // Every request stays within the server's documented cap. Each chunk
+          // is recorded on its own: a pair that was already saved is never
+          // resubmitted, and a chunk that fails is reported instead of being
+          // mistaken for a silent success.
+          const batchOutcome = await runLinkReviewDecisionBatches(
+            decisions,
+            (chunk) => decideWhatsAppContentAssociationsBatch({ decisions: chunk }),
+          );
+          for (const entry of batchOutcome.succeeded) {
+            // An accept that folded another card into this one: counted here so
+            // the merchant is told while the undo window is still open, instead
+            // of just noticing fewer rows in the list.
+            mergedCardsByThisAction += entry.result?.mergedBundleCount ?? 0;
+            const pair = entry.decision;
+            if (decision !== "accepted") continue;
+            acceptedPairs.push({
+              firstMessageId: pair.firstMessageId,
+              secondMessageId: pair.secondMessageId,
             });
-            chunk.forEach((pair, idx) => {
-              const entry = batchResult.results[idx];
-              if (!entry?.ok) {
-                failedCount += 1;
-                return;
-              }
-              if (decision === "accepted") {
-                acceptedPairs.push({
-                  firstMessageId: pair.firstMessageId,
-                  secondMessageId: pair.secondMessageId,
-                });
-                const pKey = undirectedMessagePairKey(
-                  pair.firstMessageId,
-                  pair.secondMessageId,
-                );
-                const excl = excludedByPairKey.get(pKey);
-                if (entry.contentBundleId && excl && excl.length > 0) {
-                  const set =
-                    excludedByBundleId.get(entry.contentBundleId) ??
-                    new Set<string>();
-                  excl.forEach((id) => set.add(id));
-                  excludedByBundleId.set(entry.contentBundleId, set);
-                }
-              }
-            });
+            const pKey = undirectedMessagePairKey(
+              pair.firstMessageId,
+              pair.secondMessageId,
+            );
+            const excl = excludedByPairKey.get(pKey);
+            const bundleId = entry.result?.contentBundleId ?? null;
+            if (bundleId && excl && excl.length > 0) {
+              const set =
+                excludedByBundleId.get(bundleId) ?? new Set<string>();
+              excl.forEach((id) => set.add(id));
+              excludedByBundleId.set(bundleId, set);
+            }
           }
-          if (failedCount > 0) {
-            showToast(
-              "warning",
-              `تعذر تطبيق ${formatArabicNumber(failedCount)} من الإجراءات المحددة.`,
+          // A pair whose decision did not reach the server stays in the list,
+          // so the merchant can retry exactly what is missing.
+          for (const entry of batchOutcome.failed) {
+            removedPairKeys.delete(
+              undirectedMessagePairKey(
+                entry.decision.firstMessageId,
+                entry.decision.secondMessageId,
+              ),
             );
           }
+          failedDecisionCount = batchOutcome.failed.length;
+          appliedDecisionCount += batchOutcome.succeeded.length;
         }
-
+        for (const pairKey of removedPairKeys) {
+          if (pendingItemKeys.has(pairKey)) appliedDecisionCount += 1;
+        }
         // Persist unchecked sibling album photo exclusions (A7)
         for (const [bundleId, excludedIds] of excludedByBundleId.entries()) {
           await updateWhatsAppBundleMembers(bundleId, {
@@ -860,18 +892,34 @@ export function WhatsAppGroupWorkspaceModal({
         }
         setSelectedLinkIds({});
 
-        if (decision === "accepted" && acceptedPairs.length > 0) {
+        // A partial failure is never reported as success: the toast names both
+        // counts, and the list is re-fetched so unsaved pairs remain visible.
+        const savedCount =
+          decision === "accepted" ? acceptedPairs.length : appliedDecisionCount;
+        const partialMessage = describeLinkReviewBatchOutcome({
+          succeeded: new Array(savedCount).fill(null),
+          failed: new Array(failedDecisionCount).fill(null),
+        });
+        if (partialMessage) {
+          haptic("warning");
+          showToast(
+            savedCount > 0 ? "warning" : "error",
+            partialMessage,
+          );
+        } else if (decision === "accepted" && acceptedPairs.length > 0) {
           haptic("success");
           setUndoState({
             kind: "link",
             pairs: acceptedPairs,
             acceptedAtMs: Date.now(),
           });
+          const mergeNotice = describeLinkReviewMergeNotice(mergedCardsByThisAction);
           showToast(
             "success",
-            acceptedPairs.length === 1
-              ? "تم ربط الرسالتين في حزمة واحدة."
-              : `تم ربط ${formatArabicNumber(acceptedPairs.length)} أزواج بنجاح.`,
+            mergeNotice ??
+              (acceptedPairs.length === 1
+                ? "تم ربط الرسالتين في حزمة واحدة."
+                : `تم ربط ${formatArabicNumber(acceptedPairs.length)} أزواج بنجاح.`),
           );
         } else if (decision === "dismissed") {
           haptic("light");
@@ -902,6 +950,18 @@ export function WhatsAppGroupWorkspaceModal({
           "error",
           formatUserErrorMessage(err, "تعذر حفظ قرار الربط. حاول مرة أخرى."),
         );
+        // Some pairs may have committed before the failing request; re-read so
+        // the list stops offering decisions that are already stored.
+        await Promise.all([
+          Promise.resolve(
+            onWorkflowMutated({
+              reloadMessages: Boolean(groupJid),
+              includeSyncStatus: true,
+              includeProducts: true,
+            }),
+          ),
+          refreshActiveReviewsSilently(),
+        ]).catch(() => undefined);
       } finally {
         setLocalDecisionPending(null);
       }
@@ -910,6 +970,7 @@ export function WhatsAppGroupWorkspaceModal({
       effectiveDecisionPending,
       groupJid,
       onWorkflowMutated,
+      pendingItems,
       refreshActiveReviewsSilently,
       showToast,
     ],

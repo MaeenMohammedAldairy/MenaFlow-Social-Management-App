@@ -138,8 +138,17 @@ router.patch(
         res.status(400).json({ error: "بيانات صور الحزمة غير صالحة." });
         return;
       }
+      // Trim before accepting: a blank id used to pass validation, reach the
+      // service as `""`, and fail there as «no such message in this bundle» —
+      // a 404 that sent the merchant looking for a photo instead of at the
+      // client bug that sent an empty name.
+      const messageId = (item as { messageId: string }).messageId.trim();
+      if (!messageId) {
+        res.status(400).json({ error: "بيانات صور الحزمة غير صالحة." });
+        return;
+      }
       updates.push({
-        messageId: (item as { messageId: string }).messageId.trim(),
+        messageId,
         included: (item as { included: boolean }).included,
       });
     }

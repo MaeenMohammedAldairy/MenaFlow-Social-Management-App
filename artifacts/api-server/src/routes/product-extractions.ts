@@ -76,7 +76,11 @@ import { ACTIVE_GROUP_REPROCESS_STATUSES, GROUP_REOPEN_MEMBER_LIMIT } from "../l
 import { requestWhatsAppProductGroupReview } from "../lib/whatsapp-product-group-request.ts";
 import { extractionReasonMessage } from "../lib/product-extraction-reasons.ts";
 import { supportedAvailability } from "../lib/product-extraction-evidence.ts";
-import { productExtractionMediaStateMessage } from "../lib/product-extraction-media-policy.ts";
+import {
+  productExtractionAlbumCompletionMessage,
+  productExtractionMediaStateMessage,
+  type ProductExtractionAlbumCompletion,
+} from "../lib/product-extraction-media-policy.ts";
 import { markLegacyVisionFactsUnverified, type ProductFact } from "../lib/product-facts.ts";
 
 import { WHATSAPP_EXTRACTION_BATCH_LIMIT } from "../lib/whatsapp-extraction-batch.ts";
@@ -344,7 +348,14 @@ router.get(
               inArray(productExtractionSources.suggestionId, suggestionIds),
             ),
           )
-          .orderBy(asc(menaWhatsAppMessages.messageTimestamp))
+          // Stable order: the preview list is assembled from album members that
+          // often share a timestamp, and a reshuffled list reads as a different
+          // bundle to anyone comparing two reviews.
+          .orderBy(
+            asc(menaWhatsAppMessages.messageTimestamp),
+            asc(menaWhatsAppMessages.mediaGroupIndex),
+            asc(menaWhatsAppMessages.id),
+          )
       : [];
     const sourceMediaRows = sourceRows.length
       ? await db
@@ -490,6 +501,7 @@ router.get(
           currencyDerivedFromCountry?: boolean | null;
           generated_sku?: boolean | null;
           vision_images?: { sent?: number; stored?: number; used?: number; folded?: number } | null;
+          album_completion?: string | null;
         };
         const sourceMediaIds = suggestionSources.flatMap((source) =>
           source.mediaPreviews.map((preview) => preview.id),
@@ -545,6 +557,19 @@ router.get(
           : suggestion.mediaState === "not_applicable" && sourceMediaIds.length > 0
             ? "partial"
             : suggestion.mediaState;
+        // How the album ended, taken from what the extraction wrote down rather
+        // than guessed from the media state: an album still arriving and an album
+        // whose deadline passed both look `partial` on the card otherwise.
+        const storedAlbumCompletion = storedExtracted.album_completion;
+        const albumCompletion: ProductExtractionAlbumCompletion | null =
+          storedAlbumCompletion === "complete" ||
+          storedAlbumCompletion === "sealed_partial" ||
+          storedAlbumCompletion === "sealed_member_deleted" ||
+          storedAlbumCompletion === "awaiting_media" ||
+          storedAlbumCompletion === "not_an_album" ||
+          storedAlbumCompletion === "unknown"
+            ? storedAlbumCompletion
+            : null;
         const reviewInput = {
           classification: suggestion.classification,
           status: suggestion.status,
@@ -571,6 +596,16 @@ router.get(
           mediaStateMessage: effectiveMediaState
             ? productExtractionMediaStateMessage(effectiveMediaState)
             : null,
+          albumCompletion,
+          // Only say something when the album itself has a story: «وصلت كل صور
+          // الألبوم» adds nothing to a card whose photos are already counted.
+          albumCompletionMessage:
+            albumCompletion === "sealed_partial"
+              ? productExtractionAlbumCompletionMessage(albumCompletion, {
+                  expected: counts?.sent,
+                  stored: counts?.stored,
+                })
+              : null,
           ...(suggestion.status === "possible_duplicate"
             ? {
                 possibleDuplicateProducts:

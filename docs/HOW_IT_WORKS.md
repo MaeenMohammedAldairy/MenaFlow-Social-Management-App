@@ -45,7 +45,7 @@ MenaFlow نظام من أربعة أجزاء تتحدث مع خادم واحد،
 | `lib/db` | `@workspace/db` | مخطط Drizzle (`src/schema/*.ts`، ESM أصيل بامتدادات `.ts`) + اتصال `pg` + حارس مضيف القاعدة (`connection-url.ts`) + `schema-snapshot/` (مولّدة لبوابة CI فقط). |
 | `lib/legal` | `@workspace/legal` | نصوص الخصوصية والشروط وحذف البيانات المشتركة لصفحات `/legal*`. |
 | `scripts/` (الجذر) | — (ليست حزمة؛ أُزيل هيكل `@workspace/scripts/hello` الفارغ) | سكربتات تشغيل Node (`dev.mjs`، نسخ احتياطي، ترحيلات بيانات، تقارير، نفق إنستغرام) + حراسات النشر والحصص والترحيلات. |
-| `supabase/migrations/` | — | **73 ملف SQL — المصدر الوحيد لتعريف قاعدة البيانات.** |
+| `supabase/migrations/` | — | **79 ملف SQL — المصدر الوحيد لتعريف قاعدة البيانات.** |
 | `docs/`, `.agents/memory/` | — | وثائق وقواعد للوكلاء. |
 
 **اتجاه التبعيات:** `mobile → api-client-react → api-zod`، `api-server → api-zod + db`، `api-spec → (يولّد) api-zod + api-client-react`. التطبيق لا يستورد `lib/db` إطلاقاً.
@@ -185,7 +185,7 @@ PostgreSQL على Supabase فقط (`lib/db` يرفض أي مضيف غير `*.sup
 
 **(أ) رسالة مجموعة (السوق الأهم):**
 - upsert في `mena_whatsapp_messages` (المجموعة، المرسل، `fromMe`، النوع، النص/التعليق، `replyToRemoteId`).
-- **تجميع الألبوم:** `whatsappAlbumUpsertValues` يملأ `mediaGroupId`، العدد المتوقع، الفهرس، ومصدره؛ ولا تُقرأ الصورة الأولى الحاملة للوصف فورًا، بل تنتظر مهلة هدوء بعد آخر sibling (`WHATSAPP_ALBUM_SETTLE_MS`، افتراضي 15 ثانية) حتى تكتمل الصور قبل اعتبار المحتوى نهائيًا؛ ونص مجاور لنفس المرسل قد يُربط بالألبوم خلال 30 ثانية (`WHATSAPP_TEXT_ALBUM_ASSOCIATION_MS`) أو عبر قرار صريح في `mena_whatsapp_content_associations`.
+- **تجميع الألبوم:** `whatsappAlbumUpsertValues` يملأ `mediaGroupId`، العدد المتوقع، الفهرس، ومصدره؛ ولا تُقرأ الصورة الأولى الحاملة للوصف فورًا، بل تنتظر مهلة هدوء بعد آخر sibling (`WHATSAPP_ALBUM_SETTLE_MS`، افتراضي 15 ثانية) حتى تكتمل الصور قبل اعتبار المحتوى نهائيًا؛ والربط لا يتم بمهلة زمنية: الرسالة النصية المفردة تنتظر `PRODUCT_EXTRACTION_BUNDLE_SETTLE_MS` (افتراضي 3 دقائق) لعل نصفها الثاني يصل، ثم يقرر محرّك الحزمة (`whatsapp-association-suggestions`) الاقتراح، ويُثبَّت بقرار صريح أو قبول تلقائي محصور في الردّ والألبوم غير الملتبس (`mena_whatsapp_content_associations`).
 - **الوسائط:** صفوف في `mena_whatsapp_message_media` بحالة تنزيل معلّقة → العامل `media-download` (كل 3 ثوانٍ) ينزّل من Evolution، يخزّن في **Supabase Storage** (الدلو `SUPABASE_STORAGE_BUCKET`) أو القرص المحلي كبديل، ويحسب sha256، ثم `media-thumbnails` (كل 5 ثوانٍ) يولّد مصغّرات بـ`sharp`. فشل التنزيل له سياسة إعادة محاولة وانتهاء صلاحية (`whatsapp-media-expiry-policy.ts`).
 - **الاستخراج:** إن كانت المجموعة `productAutoExtract=true` → العامل `product-extraction-queue` (كل دقيقة) ينشئ وظائف استخراج عبر `autoQueueWhatsAppProductExtractions`؛ وإلا يبقى **يدوياً** (التاجر يطلب من شاشة المصادر: `POST /api/social/products/extract-whatsapp` أو لمجموعة/رسالة محددة).
 - **لا مسار قديم:** التحويل التلقائي لرسائل المجموعات إلى منشورات (`whatsapp-marketing*.ts` + `/posts/process-whatsapp-backlog` + `/posts/from-message`) **أُزيل في 2026-11-30** — كان معطّلاً افتراضياً ولا تستدعيه الشاشات، ومع ذلك كان يكتب صفاً في `mena_content_jobs` لكل رسالة مجموعة بلا عامل يستهلكه. الطريق الوحيد من رسالة مجموعة إلى منشور هو: استخراج → مراجعة → منتج → نشر.

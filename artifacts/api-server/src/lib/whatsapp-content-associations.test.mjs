@@ -100,6 +100,62 @@ test("uses a valid album parent and preserves ordering data for out-of-order inc
   }), "protocol_association");
 });
 
+test("an unverified client marker never becomes an album id", () => {
+  // C8: whatever the sending app puts in a `groupedId`-shaped field used to be
+  // hashed into `media_group_id` and light `mediaGroupIsAlbum`, even though no
+  // code would ever group on it (`mediaGroupSource` stays null). The row then
+  // claimed album membership no confirmed evidence described.
+  const markerOnly = resolveWhatsAppAlbumSource({
+    ...albumScope,
+    remoteMessageId: "photo-with-client-marker",
+    mediaItemCount: 1,
+    mediaGroupMarker: "client-says-this-is-grouped",
+    advertisedMediaCount: null,
+    isAlbumContainer: false,
+    association: null,
+  });
+  assert.equal(
+    markerOnly.mediaGroupId,
+    null,
+    "a marker with no confirmed source must not name an album",
+  );
+
+  // The two confirmed sources still name one, and they agree — the marker was
+  // never needed to describe a real album.
+  const viaAssociation = resolveWhatsAppAlbumSource({
+    ...albumScope,
+    remoteMessageId: "child",
+    mediaItemCount: 1,
+    mediaGroupMarker: "same-marker",
+    advertisedMediaCount: null,
+    isAlbumContainer: false,
+    association: { parentMessageId: "parent", parentRemoteJid: groupJid, messageIndex: 1 },
+  });
+  const viaContainer = resolveWhatsAppAlbumSource({
+    ...albumScope,
+    remoteMessageId: "parent",
+    mediaItemCount: 0,
+    mediaGroupMarker: null,
+    advertisedMediaCount: 3,
+    isAlbumContainer: true,
+    association: null,
+  });
+  assert.equal(viaAssociation.mediaGroupId, viaContainer.mediaGroupId);
+  assert.notEqual(viaAssociation.mediaGroupId, null);
+
+  // A marker does not change what a confirmed album is worth either.
+  const withMarker = resolveWhatsAppAlbumSource({
+    ...albumScope,
+    remoteMessageId: "child",
+    mediaItemCount: 1,
+    mediaGroupMarker: "irrelevant",
+    advertisedMediaCount: null,
+    isAlbumContainer: false,
+    association: { parentMessageId: "parent", parentRemoteJid: groupJid, messageIndex: 1 },
+  });
+  assert.deepEqual(withMarker, viaAssociation);
+});
+
 test("retains provider candidates without merging close products or repeated text", () => {
   const time = Date.parse("2026-10-27T00:00:00.000Z");
   const textBefore = suggestionMessage({

@@ -3,6 +3,10 @@ import test from "node:test";
 import {
   buildAcceptLinkDecisions,
   buildCheckedPhotoDecisions,
+  chunkLinkReviewDecisions,
+  describeLinkReviewBatchOutcome,
+  describeLinkReviewMergeNotice,
+  runLinkReviewDecisionBatches,
   describeLinkRuleAr,
   formatGapAr,
   formatSenderIdentity,
@@ -11,6 +15,7 @@ import {
   linkEvidenceChips,
   undirectedMessagePairKey,
   undoSecondsRemaining,
+  LINK_REVIEW_BATCH_LIMIT,
   LINK_REVIEW_UNDO_WINDOW_MS,
 } from "./whatsapp-link-review-copy.ts";
 
@@ -161,4 +166,110 @@ test("buildAcceptLinkDecisions sends a single edge for confirmed albums (full or
     { firstMessageId: "text-1", secondMessageId: "photo-3", decision: "accepted" },
   ]);
   assert.deepEqual(nonAlbum.excludedMessageIds, ["photo-2"]);
+});
+
+test("batch chunking never exceeds the server's 25-decision cap", () => {
+  const make = (count) =>
+    Array.from({ length: count }, (_, index) => ({ index }));
+  assert.equal(LINK_REVIEW_BATCH_LIMIT, 25);
+
+  const cases = [1, 25, 26, 50, 51, 100];
+  for (const count of cases) {
+    const chunks = chunkLinkReviewDecisions(make(count));
+    const sizes = chunks.map((chunk) => chunk.length);
+    assert.equal(
+      Math.max(...sizes, 0) <= LINK_REVIEW_BATCH_LIMIT,
+      true,
+      `${count} decisions produced a chunk of ${Math.max(...sizes)}`,
+    );
+    assert.equal(
+      chunks.flat().length,
+      count,
+      `${count} decisions lost in chunking`,
+    );
+    assert.equal(
+      chunks.length,
+      Math.ceil(count / LINK_REVIEW_BATCH_LIMIT),
+      `${count} decisions need ${Math.ceil(count / LINK_REVIEW_BATCH_LIMIT)} requests`,
+    );
+  }
+  assert.deepEqual(chunkLinkReviewDecisions([]), []);
+});
+
+test("a merge between cards is named while the undo window is open", () => {
+  // A plain extension of one bundle absorbs nothing and must stay quiet, or the
+  // notice would fire on every accept and mean nothing.
+  assert.equal(describeLinkReviewMergeNotice(0), null);
+  assert.equal(describeLinkReviewMergeNotice(-1), null);
+  assert.equal(describeLinkReviewMergeNotice(Number.NaN), null);
+
+  const one = describeLinkReviewMergeNotice(1);
+  assert.match(one ?? "", /دُمجت حزمة أخرى/);
+  // The undo affordance is the whole point: the merchant can still take it back.
+  assert.match(one ?? "", /التراجع/);
+
+  const many = describeLinkReviewMergeNotice(3);
+  assert.match(many ?? "", /3/);
+  assert.match(many ?? "", /التراجع/);
+  // Two bundles involved is one absorbed — the copy must not double-count.
+  assert.notEqual(one, many);
+});
+
+test("a chunk that fails is reported alone and stops the run without replaying saved pairs", async () => {
+  const decisions = Array.from({ length: 100 }, (_, index) => ({
+    firstMessageId: `first-${index}`,
+    secondMessageId: `second-${index}`,
+  }));
+  const requested = [];
+  const outcome = await runLinkReviewDecisionBatches(decisions, async (chunk) => {
+    requested.push(chunk.length);
+    if (requested.length === 2) throw new Error("network down");
+    return { results: chunk.map(() => ({ ok: true, contentBundleId: "b-1" })) };
+  });
+
+  // 100 decisions at 25 per request: 4 chunks, the second threw.
+  assert.deepEqual(requested, [25, 25]);
+  assert.equal(outcome.succeeded.length, 25);
+  assert.equal(outcome.failed.length, 75);
+  assert.deepEqual(outcome.failedChunkIndexes, [1]);
+  // No pair appears in both lists: a saved decision is never replayed.
+  const saved = new Set(outcome.succeeded.map((entry) => entry.index));
+  assert.equal(
+    outcome.failed.some((entry) => saved.has(entry.index)),
+    false,
+  );
+  assert.deepEqual(outcome.succeeded[0].result, {
+    ok: true,
+    contentBundleId: "b-1",
+  });
+});
+
+test("per-item failures keep the rest of the chunk and surface their server bundle id", async () => {
+  const decisions = ["a", "b", "c"].map((id) => ({ id }));
+  const outcome = await runLinkReviewDecisionBatches(decisions, async (chunk) => ({
+    results: chunk.map((item) =>
+      item.id === "b"
+        ? { ok: false, code: "ASSOCIATION_DECISION_CONFLICT" }
+        : { ok: true, contentBundleId: `bundle-${item.id}` },
+    ),
+  }));
+
+  assert.equal(outcome.succeeded.length, 2);
+  assert.equal(outcome.failed.length, 1);
+  assert.equal(outcome.failed[0].decision.id, "b");
+  assert.equal(outcome.failed[0].result?.code, "ASSOCIATION_DECISION_CONFLICT");
+  // submitted in a single request — three decisions are under the cap
+  assert.equal(outcome.failedChunkIndexes.length, 0);
+});
+
+test("partial-batch copy names both counts in Arabic and stays silent on full success", () => {
+  assert.equal(describeLinkReviewBatchOutcome({ succeeded: [], failed: [] }), null);
+  const partial = describeLinkReviewBatchOutcome({
+    succeeded: [1, 2, 3],
+    failed: [1, 2],
+  });
+  assert.match(partial, /تم تطبيق 3 قرار/);
+  assert.match(partial, /تعذر 2/);
+  const total = describeLinkReviewBatchOutcome({ succeeded: [], failed: [1] });
+  assert.match(total, /تعذر تطبيق 1 قرار/);
 });
