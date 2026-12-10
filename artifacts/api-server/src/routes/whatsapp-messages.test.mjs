@@ -31,6 +31,12 @@ const operators = {
     const needle = String(pattern).replace(/^%|%$/g, "").replace(/\\([%_\\])/g, "$1").toLowerCase();
     return raw.toLowerCase().includes(needle);
   },
+  like: (field, pattern) => (row) => {
+    const raw = field(row);
+    if (typeof raw !== "string") return false;
+    const prefix = String(pattern).replace(/%$/, "");
+    return raw.startsWith(prefix);
+  },
   and: (...items) => (row) => items.filter(Boolean).every((item) => item(row)),
   or: (...items) => (row) => items.filter(Boolean).some((item) => item(row)),
   gte: (field, value) => (row) => field(row) >= value,
@@ -110,7 +116,7 @@ function dbFor(rows) {
 }
 
 const mockSources = {
-  "drizzle-orm": `const x=globalThis.__whatsappRouteTest.operators; export const {eq,lt,inArray,notInArray,ilike,and,or,gte,lte,asc,desc,sql,isNotNull,isNull,not,ne}=x;`,
+  "drizzle-orm": `const x=globalThis.__whatsappRouteTest.operators; export const {eq,lt,inArray,notInArray,ilike,like,and,or,gte,lte,asc,desc,sql,isNotNull,isNull,not,ne}=x;`,
   "@workspace/db": `const x=globalThis.__whatsappRouteTest; export const db=x.db; export const {${tables.join(",")}}=x.tables;`,
   "@workspace/db/schema": `const x=globalThis.__whatsappRouteTest; export const {${tables.join(",")}}=x.tables;`,
   "owner-access": `export const requestOwnerId=()=>"owner";`,
@@ -865,6 +871,58 @@ test("group GET suggests only stored media while keeping expired media separate 
       ["expired-photo", "pending-photo", "retryable-photo"].includes(item.candidateMessageId),
     ));
     assert.equal(db.writes, 0);
+  });
+});
+
+test("group issues include pending extraction jobs paused by canonical and legacy quota markers", async () => {
+  const rows = rowsForScenario();
+  const source = rows.menaWhatsAppMessages[0];
+  const pausedIds = ["paused-reason-code", "paused-legacy-marker", "paused-quota-code"];
+  rows.menaWhatsAppMessages.push(...pausedIds.map((id, index) => ({
+    ...source,
+    id,
+    remoteMessageId: `remote-${id}`,
+    messageTimestamp: new Date(`2026-10-27T03:0${index}:00Z`),
+    createdAt: new Date(`2026-10-27T03:0${index}:00Z`),
+  })));
+  rows.whatsappProductExtractionJobs = [
+    {
+      id: "job-paused-reason-code",
+      workspaceId: "workspace-a",
+      messageId: "paused-reason-code",
+      status: "pending",
+      reasonCode: "PAUSED_AI_QUOTA",
+      lastError: "SUBSCRIPTION_LIMIT_REACHED:aiGenerations",
+    },
+    {
+      id: "job-paused-legacy-marker",
+      workspaceId: "workspace-a",
+      messageId: "paused-legacy-marker",
+      status: "pending",
+      reasonCode: null,
+      lastError: "PAUSED_AI_QUOTA",
+    },
+    {
+      id: "job-paused-quota-code",
+      workspaceId: "workspace-a",
+      messageId: "paused-quota-code",
+      status: "pending",
+      reasonCode: null,
+      lastError: "SUBSCRIPTION_LIMIT_REACHED:aiGenerations",
+    },
+  ];
+
+  await withRoute(rows, async (url) => {
+    const endpoint = url.replace("?limit=1", "?limit=20");
+    const response = await fetch(`${endpoint}&filter=issues`, {
+      headers: { "x-workspace": "workspace-a" },
+    });
+    assert.equal(response.status, 200, JSON.stringify(fixture.errors));
+    const body = await response.json();
+    assert.deepEqual(
+      body.messages.map((message) => message.id).sort(),
+      pausedIds.sort(),
+    );
   });
 });
 
