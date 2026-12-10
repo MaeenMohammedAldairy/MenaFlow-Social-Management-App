@@ -2783,6 +2783,26 @@ export const waitingMediaSweepIntervalMs = 5 * 60_000;
 let lastWaitingMediaSweepAt = 0;
 
 /**
+ * How long a job may sit in `waiting_media` before the sweep releases it,
+ * regardless of why it is waiting.
+ *
+ * The two conditions below only catch media that *failed*. A job parked behind
+ * media that never fails and never arrives — a confirmed album whose siblings sit
+ * `not_required` because the group was never selected, or a provider that simply
+ * stops, or images the deployment does not sync — matches neither, so it waits
+ * forever. Nothing descends into that state maliciously; it is just the shape of
+ * a gate that waits for a count that no event will ever raise. A wait with no
+ * upper bound is not a wait, it is a leak that reads as progress in
+ * `pendingJobs.waitingMedia`.
+ *
+ * Two hours is generous relative to the ten-minute album seal: anything that is
+ * genuinely still arriving has long since arrived, and anything that has not is
+ * not coming. Releasing the row is the safe move — the gate re-decides with full
+ * knowledge of the bundle, and a bundle with text still produces its offer.
+ */
+export const waitingMediaMaxAgeMs = 2 * 60 * 60_000;
+
+/**
  * Fails jobs that are parked in `waiting_media` behind media that will never
  * arrive.
  *
@@ -2792,11 +2812,17 @@ let lastWaitingMediaSweepAt = 0;
  * Three such jobs sat in production for twelve hours behind a
  * `pendingJobs.waitingMedia` count that read as progress.
  *
- * Two conditions mark such a row:
+ * Three conditions mark such a row:
  * - the job's own message has media that failed for good, or
  * - the job was parked with `WHATSAPP_MEDIA_DOWNLOAD_FAILED`, which is the mark
  *   the old gate wrote when *any* message of the bundle — including a sibling
- *   this join does not reach — had given up.
+ *   this join does not reach — had given up, or
+ * - the row has been waiting longer than `waitingMediaMaxAgeMs` (C5). The first
+ *   two only fire on *failure*; media that neither fails nor arrives — a
+ *   confirmed album whose siblings sit `not_required`, a provider that simply
+ *   stops — matched neither and waited forever with no counter to raise. The
+ *   ceiling is deliberately generous relative to the album seal (15s) and the
+ *   bundle settle (3min), so it cannot cut a legitimate wait short.
  *
  * The sweep releases those rows back to `pending` rather than failing them,
  * because whether a dead download is fatal is a question about the whole
@@ -2842,6 +2868,14 @@ export async function releaseJobsWaitingOnTerminalMedia(
           and(
             eq(menaWhatsAppMessages.mediaAvailable, true),
             eq(menaWhatsAppMessages.mediaDownloadStatus, "failed"),
+          ),
+          // The timeout: waiting is bounded whether or not anything failed. A row
+          // whose media is neither failed nor arriving matches neither condition
+          // above, so without this it would never be released — the leak the
+          // sweep otherwise cannot see.
+          lt(
+            whatsappProductExtractionJobs.updatedAt,
+            new Date(now - waitingMediaMaxAgeMs),
           ),
         ),
       ),

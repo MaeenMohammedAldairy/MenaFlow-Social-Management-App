@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   extractMediaItemsFromMessage,
   extractWhatsAppReplyToRemoteId,
+  hasWhatsAppQuotedReplyStructure,
   extractWhatsAppTextFromMessage,
   extractWhatsAppWebhookMessageId,
   filterHistoryRecordsForGroup,
@@ -112,6 +113,104 @@ test("extracts replyToRemoteId from nested Baileys contextInfo wrappers", () => 
   assert.equal(
     extractWhatsAppReplyToRemoteId({ replyTo: "DIRECT-REPLY-3" }),
     "DIRECT-REPLY-3",
+  );
+});
+
+test("reads a reply that rides on quotedMessage instead of contextInfo", () => {
+  // Baileys and Evolution both carry the answered message under `quotedMessage`,
+  // and some builds keep the stanza id inside it. The old walk read only
+  // `contextInfo`, so a reply shaped this way produced no link at all — and the
+  // reply rule is the strongest evidence the association engine has.
+  assert.equal(
+    extractWhatsAppReplyToRemoteId({
+      message: {
+        extendedTextMessage: {
+          text: "بكم هذا؟",
+          quotedMessage: {
+            conversation: "منتج أ",
+            contextInfo: { stanzaId: "QUOTED-INNER-1" },
+          },
+        },
+      },
+    }),
+    "QUOTED-INNER-1",
+  );
+  // The id beside the quoted body, which is the other common layout.
+  assert.equal(
+    extractWhatsAppReplyToRemoteId({
+      message: {
+        imageMessage: {
+          quotedMessage: { stanzaId: "QUOTED-SIDE-2" },
+        },
+      },
+    }),
+    "QUOTED-SIDE-2",
+  );
+  // The protocol name the same payload travels under. `conversation` is a plain
+  // string in a real payload, so the quote rides on a typed message beside it —
+  // the shape a provider actually sends for a quoted plain-text reply.
+  assert.equal(
+    extractWhatsAppReplyToRemoteId({
+      message: {
+        conversation: "متوفر",
+        extendedTextMessage: {
+          text: "متوفر",
+          quotedMessagePayload: { stanzaId: "QUOTED-PROTOCOL-3" },
+        },
+      },
+    }),
+    "QUOTED-PROTOCOL-3",
+  );
+  // An explicit reply still wins without any of that structure.
+  assert.equal(
+    extractWhatsAppReplyToRemoteId({ replyTo: "DIRECT-REPLY-4" }),
+    "DIRECT-REPLY-4",
+  );
+});
+
+test("tells «not a reply» apart from «a reply with no stanza id»", () => {
+  // The distinction is the whole point: the first is a fact about the message,
+  // the second is a defect in what we read. They used to look identical — every
+  // reply in production reads as «not a reply» — so the channel could be dead
+  // and nothing would say so.
+  assert.equal(hasWhatsAppQuotedReplyStructure(null), false, "no payload");
+  assert.equal(
+    hasWhatsAppQuotedReplyStructure({ message: { conversation: "منتج أ" } }),
+    false,
+    "a plain message is not a reply",
+  );
+  assert.equal(
+    hasWhatsAppQuotedReplyStructure({
+      message: { extendedTextMessage: { text: "x", contextInfo: {} } },
+    }),
+    false,
+    "context info without a quoted message is not a reply",
+  );
+  // Now a real reply shape, resolvable and not.
+  assert.equal(
+    hasWhatsAppQuotedReplyStructure({
+      message: { extendedTextMessage: { contextInfo: { stanzaId: "OK" } } },
+    }),
+    true,
+  );
+  assert.equal(
+    hasWhatsAppQuotedReplyStructure({
+      message: { extendedTextMessage: { quotedMessage: { stanzaId: "OK" } } },
+    }),
+    true,
+  );
+  // A quoted body with no id anywhere: the reply exists, the target does not.
+  assert.equal(
+    hasWhatsAppQuotedReplyStructure({
+      message: { extendedTextMessage: { quotedMessage: { conversation: "منتج" } } },
+    }),
+    true,
+  );
+  assert.equal(
+    hasWhatsAppQuotedReplyStructure({
+      message: { imageMessage: { contextInfo: { quotedMessage: { conversation: "x" } } } },
+    }),
+    true,
   );
 });
 

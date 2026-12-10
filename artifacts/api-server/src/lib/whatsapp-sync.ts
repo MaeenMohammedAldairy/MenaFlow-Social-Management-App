@@ -44,6 +44,7 @@ import {
   extractWhatsAppMediaGroupId,
   extractWhatsAppMediaGroupExpectedCount,
   extractWhatsAppReplyToRemoteId,
+  hasWhatsAppQuotedReplyStructure,
   extractWhatsAppWebhookBatch,
   extractWhatsAppWebhookMessageId,
   getWhatsAppRecordRemoteJids,
@@ -525,12 +526,39 @@ async function persistImportedMessage(
   const albumAssociation = extractWhatsAppAlbumAssociation(payload);
   const hasAlbumAssociation = hasWhatsAppAlbumAssociation(payload);
   const mediaGroupMarker = extractWhatsAppMediaGroupId(payload);
+  const replyToRemoteId = extractWhatsAppReplyToRemoteId(payload);
+  // A reply is the strongest evidence the association engine has, and it is
+  // accepted automatically — but nothing in production has ever carried one.
+  // The field was extracted and stored, and when it came back empty there was no
+  // way to tell «this message is not a reply» from «the provider sent a reply in
+  // a shape this code does not read». Counting the shape is what makes that
+  // difference observable; without it the channel fails silently forever.
+  const replyShape = replyToRemoteId
+    ? "resolved"
+    : hasWhatsAppQuotedReplyStructure(payload)
+      ? "quoted_without_stanza_id"
+      : null;
+  if (replyShape === "quoted_without_stanza_id") {
+    logger.warn(
+      {
+        source: payload.source === "webhook" ? "webhook" : "history",
+        instanceName,
+        remoteMessageId,
+        // `messageType` is derived further below; log the raw provider field so
+        // this diagnostic stays above the declaration it would otherwise use
+        // before assignment.
+        payloadMessageType:
+          typeof payload.messageType === "string" ? payload.messageType : null,
+      },
+      "WHATSAPP_REPLY_QUOTED_WITHOUT_STANZA_ID",
+    );
+  }
   const advertisedMediaCount = extractWhatsAppMediaGroupExpectedCount(payload);
   const hasAlbumStructure = Boolean(
     isWhatsAppAlbumContainer(message) ||
-      hasAlbumAssociation ||
-      mediaGroupMarker !== null ||
-      advertisedMediaCount !== null,
+    hasAlbumAssociation ||
+    mediaGroupMarker !== null ||
+    advertisedMediaCount !== null,
   );
   if (
     !shouldSyncWhatsAppMessage(
@@ -706,7 +734,7 @@ async function persistImportedMessage(
         ? payload.source
         : "import",
     messageTimestamp,
-    replyToRemoteId: extractWhatsAppReplyToRemoteId(payload),
+    replyToRemoteId,
     updatedAt: new Date(),
   };
 
@@ -880,18 +908,18 @@ async function persistImportedMessage(
       });
     await recordWhatsAppSenderObservation(
       {
-      workspaceId,
-      ownerId,
-      instanceName,
-      groupId,
-      fromMe: fromBusiness,
-      participant: key?.participant ?? payload.participant,
-      participantAlt: key?.participantAlt ?? payload.participantAlt,
-      senderPn: key?.senderPn ?? payload.senderPn,
-      sender: payload.sender,
-      businessPhone,
-      displayName: senderName,
-      seenAt: effectiveRow.messageTimestamp ?? effectiveRow.updatedAt,
+        workspaceId,
+        ownerId,
+        instanceName,
+        groupId,
+        fromMe: fromBusiness,
+        participant: key?.participant ?? payload.participant,
+        participantAlt: key?.participantAlt ?? payload.participantAlt,
+        senderPn: key?.senderPn ?? payload.senderPn,
+        sender: payload.sender,
+        businessPhone,
+        displayName: senderName,
+        seenAt: effectiveRow.messageTimestamp ?? effectiveRow.updatedAt,
       },
       transaction,
     );
@@ -1463,8 +1491,8 @@ export async function syncGroupHistory(
     // message is imported at all, which is a larger effect than a wrong column.
     const hasAlbumStructure = Boolean(
       isWhatsAppAlbumContainer(message) ||
-        hasWhatsAppAlbumAssociation(envelope) ||
-        extractWhatsAppMediaGroupExpectedCount(envelope) !== null,
+      hasWhatsAppAlbumAssociation(envelope) ||
+      extractWhatsAppMediaGroupExpectedCount(envelope) !== null,
     );
     return shouldSyncWhatsAppMessage(
       connection.syncMessagesEnabled,
@@ -1706,7 +1734,7 @@ export async function syncGroupHistory(
           ? (firstFailureCode ?? "WHATSAPP_MESSAGE_IMPORT_FAILED")
           : historyBudgetReached
             ? // Not a fault: the run stopped on its budget and the next sync
-            // continues from the cursor this one advanced.
+              // continues from the cursor this one advanced.
               "WHATSAPP_HISTORY_RUN_BUDGET_REACHED"
             : historyScanCapReached
               ? "WHATSAPP_HISTORY_SCAN_CAP_REACHED"
@@ -2170,7 +2198,10 @@ async function processWhatsAppAutoReplyAsync(input: {
             input.connection.workspaceId,
           ),
           eq(menaWhatsAppAutoReplyEvents.attempts, input.attempts),
-          eq(menaWhatsAppAutoReplyEvents.status, sendStarted ? "sending" : "processing"),
+          eq(
+            menaWhatsAppAutoReplyEvents.status,
+            sendStarted ? "sending" : "processing",
+          ),
         ),
       );
   }
@@ -2596,8 +2627,8 @@ export async function processAcceptedWhatsAppWebhookEvent(
     // an outbound/business name overwrite the stored contact name.
     const directSenderName =
       direction === "inbound"
-      ? whatsappDirectSenderNameFromPayload(eventPayload, directMessage)
-      : null;
+        ? whatsappDirectSenderNameFromPayload(eventPayload, directMessage)
+        : null;
     // A media-only DM has no conversation or caption. Store a typed Arabic
     // placeholder instead of an empty body so the Inbox thread shows that a
     // photo/voice note arrived. Nothing is downloaded or copied here: the body
@@ -2760,11 +2791,11 @@ export async function processAcceptedWhatsAppWebhookEvent(
   }
   if (eventName === "MESSAGES_UPSERT") {
     recordWhatsAppInboundOutcome(describeWhatsAppInboundOutcome("PROCESSED"), {
-        workspaceId: connection.workspaceId,
-        instanceName,
-        eventName,
-        directIncoming: isDirectIncoming,
-        autoReplyQueued: autoReplyDecision.shouldQueue,
+      workspaceId: connection.workspaceId,
+      instanceName,
+      eventName,
+      directIncoming: isDirectIncoming,
+      autoReplyQueued: autoReplyDecision.shouldQueue,
     });
   }
   if (autoReplyDecision.shouldQueue) {

@@ -4,10 +4,8 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 import test from "node:test";
 
-const {
-  describeWhatsAppSyncStatus,
-  describeWhatsAppSyncFailure,
-} = await import("./whatsapp-sync-copy.ts");
+const { describeWhatsAppSyncStatus, describeWhatsAppSyncFailure } =
+  await import("./whatsapp-sync-copy.ts");
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const serverRoot = path.resolve(here, "../../api-server/src");
@@ -22,7 +20,10 @@ const serverRoot = path.resolve(here, "../../api-server/src");
 const NOT_SYNC_STATE_ERRORS = new Map([
   ["WHATSAPP_HISTORY_FILTER_IGNORED_FALLING_BACK_TO_SCAN", "log event name"],
   ["WHATSAPP_HISTORY_SCAN_PAGE_CAP_REACHED", "log event name"],
-  ["WHATSAPP_ALBUM_IDENTITY_CONFLICT", "warning log event; confirmed album identity is preserved, not stored in last_error"],
+  [
+    "WHATSAPP_ALBUM_IDENTITY_CONFLICT",
+    "warning log event; confirmed album identity is preserved, not stored in last_error",
+  ],
   [
     // Warn-level log event for a reply postponed by a limit that lifts by
     // itself. The merchant sees the stored `error_code`
@@ -31,13 +32,26 @@ const NOT_SYNC_STATE_ERRORS = new Map([
     "WHATSAPP_AUTO_REPLY_PAUSED_FOR_LIMIT",
     "log event name, not stored in last_error",
   ],
+  [
+    // C2 diagnostic: the provider sent a quoted reply whose shape carries no
+    // stanza id. Nothing the merchant can act on — they did not send it and
+    // cannot fix it — so it is a log event for us to count, not a sync state.
+    "WHATSAPP_REPLY_QUOTED_WITHOUT_STANZA_ID",
+    "log event name, not stored in last_error",
+  ],
   ["WHATSAPP_WEBHOOK_SECRET_REQUIRED", "webhook setup, answered to the caller"],
   ["WHATSAPP_WEBHOOK_URL_REQUIRED", "webhook setup, answered to the caller"],
   ["WHATSAPP_WEBHOOK_URL_INVALID", "webhook setup, answered to the caller"],
-  ["WHATSAPP_WEBHOOK_RECONFIGURE_FAILED", "webhook setup, answered to the caller"],
+  [
+    "WHATSAPP_WEBHOOK_RECONFIGURE_FAILED",
+    "webhook setup, answered to the caller",
+  ],
   ["WHATSAPP_RECIPIENT_PHONE_REQUIRED", "send path, not sync"],
   ["WHATSAPP_DIRECT_MESSAGE_NOT_FOUND", "inbox read path, not sync"],
-  ["EVOLUTION_API_RESPONSE_LIMIT_INVALID", "programmer error, throws a RangeError"],
+  [
+    "EVOLUTION_API_RESPONSE_LIMIT_INVALID",
+    "programmer error, throws a RangeError",
+  ],
 ]);
 
 const SYNC_SOURCE_FILES = [
@@ -51,7 +65,9 @@ function codesEmittedBySyncPath() {
   const codes = new Set();
   for (const relative of SYNC_SOURCE_FILES) {
     const source = readFileSync(path.join(serverRoot, relative), "utf8");
-    for (const match of source.matchAll(/"(?:EVOLUTION|WHATSAPP)_[A-Z0-9_]+"/g)) {
+    for (const match of source.matchAll(
+      /"(?:EVOLUTION|WHATSAPP)_[A-Z0-9_]+"/g,
+    )) {
       codes.add(match[0].slice(1, -1));
     }
   }
@@ -83,7 +99,9 @@ test("status labels normalise case and never echo the raw value", () => {
 });
 
 test("known failures are explained without showing the code", () => {
-  const message = describeWhatsAppSyncFailure("EVOLUTION_HISTORY_GROUP_MISMATCH");
+  const message = describeWhatsAppSyncFailure(
+    "EVOLUTION_HISTORY_GROUP_MISMATCH",
+  );
   assert.ok(message);
   assert.ok(!message.includes("EVOLUTION_HISTORY_GROUP_MISMATCH"), message);
   assert.ok(message.includes("المزامنة"), message);
@@ -116,7 +134,11 @@ test("the exclusion list stays honest", () => {
   const stale = [...NOT_SYNC_STATE_ERRORS.keys()]
     .filter((code) => !emitted.has(code))
     .sort();
-  assert.deepEqual(stale, [], "excluded codes no longer emitted by the sync path");
+  assert.deepEqual(
+    stale,
+    [],
+    "excluded codes no longer emitted by the sync path",
+  );
   for (const reason of NOT_SYNC_STATE_ERRORS.values()) {
     assert.ok(reason.trim().length > 0);
   }

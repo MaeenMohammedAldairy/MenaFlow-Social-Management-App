@@ -399,6 +399,33 @@ test("a source read has a tiebreaker, so the same bundle is numbered the same wa
   }
 });
 
+test("waiting for media is bounded, so a row cannot sit there forever", () => {
+  const source = read("./whatsapp-product-extraction.ts");
+  // C5: the sweep only matched media that *failed*. A job parked behind media
+  // that never fails and never arrives — a confirmed album whose siblings sit
+  // `not_required`, or a provider that just stops — matched neither condition and
+  // was never released. Nothing would ever raise its count.
+  assert.match(source, /export const waitingMediaMaxAgeMs = /);
+  const sweep = source.slice(
+    source.indexOf("export async function releaseJobsWaitingOnTerminalMedia"),
+    source.indexOf("PRODUCT_EXTRACTION_WAITING_MEDIA_RELEASED_FOR_REDECISION"),
+  );
+  assert.match(
+    sweep,
+    /lt\(\s*whatsappProductExtractionJobs\.updatedAt,\s*new Date\(now - waitingMediaMaxAgeMs\)/,
+    "the timeout must be one of the release conditions",
+  );
+  // It has to sit inside the same OR as the failure conditions: a row released by
+  // age alone still re-decides, which is what makes releasing it safe.
+  const orBlock = sweep.slice(sweep.indexOf("or("), sweep.indexOf(".orderBy("));
+  assert.match(orBlock, /waitingMediaMaxAgeMs/);
+  // Generous relative to the album seal: if something is still arriving after the
+  // seal it is already later than any real album, so two hours cannot cut short a
+  // legitimate wait.
+  const declared = source.match(/waitingMediaMaxAgeMs = ([^;]+);/)?.[1] ?? "";
+  assert.match(declared, /2 \* 60 \* 60_000/);
+});
+
 test("the manual reprocess route requests a manual rerun rather than group growth", () => {
   const route = read("../routes/product-extractions.ts");
   const start = route.indexOf('"/social/products/whatsapp-extractions/:id/reprocess"');

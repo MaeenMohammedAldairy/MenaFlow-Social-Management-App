@@ -1,7 +1,9 @@
 import { asRecord } from "./value-utils.ts";
 
 function normalizeText(value: unknown): string | null {
-  return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
+  return typeof value === "string" && value.trim().length > 0
+    ? value.trim()
+    : null;
 }
 
 function nestedMessageWrappers(current: Record<string, unknown>): unknown[] {
@@ -16,6 +18,17 @@ function nestedMessageWrappers(current: Record<string, unknown>): unknown[] {
     asRecord(current.protocolMessage)?.editedMessage,
   ];
 }
+
+/** The typed message fields a decoded payload may nest its body in. */
+const TYPED_MESSAGE_WRAPPERS = [
+  "extendedTextMessage",
+  "imageMessage",
+  "videoMessage",
+  "documentMessage",
+  "audioMessage",
+  "stickerMessage",
+  "albumMessage",
+] as const;
 
 function collectMessageLayers(
   value: Record<string, unknown> | null,
@@ -107,13 +120,86 @@ export function extractWhatsAppReplyToRemoteId(
       asRecord(layer.audioMessage)?.contextInfo,
       asRecord(layer.stickerMessage)?.contextInfo,
       asRecord(layer.albumMessage)?.contextInfo,
+      asRecord(layer.conversation)?.contextInfo,
     ];
     for (const candidate of contextCandidates) {
       const stanzaId = normalizeText(asRecord(candidate)?.stanzaId);
       if (stanzaId) return stanzaId;
     }
+    // A quoted reply that the provider did not attach a `contextInfo` to: Baileys
+    // and Evolution both carry the answered message under `quotedMessage` (or the
+    // protocol name `quotedMessagePayload`), and some builds keep the stanza id
+    // *inside* the quoted message rather than beside it. The old walk only read
+    // `contextInfo`, so a reply shaped this way produced no link at all — and the
+    // reply rule is the strongest evidence the association engine has.
+    //
+    // The quote may sit on the layer itself or on a typed message inside it
+    // (`extendedTextMessage.quotedMessage`), so both are searched.
+    const quoteHolders: unknown[] = [layer];
+    for (const wrapper of TYPED_MESSAGE_WRAPPERS) {
+      const inner = asRecord(layer[wrapper]);
+      if (inner) quoteHolders.push(inner);
+    }
+    for (const holder of quoteHolders) {
+      for (const quotedField of ["quotedMessage", "quotedMessagePayload"]) {
+        const quoted = asRecord(asRecord(holder)?.[quotedField]);
+        if (!quoted) continue;
+        const direct = normalizeText(quoted.stanzaId);
+        if (direct) return direct;
+        const nestedContext = normalizeText(
+          asRecord(quoted.contextInfo)?.stanzaId,
+        );
+        if (nestedContext) return nestedContext;
+        // The quoted message may itself be the answered payload, so one level of
+        // recursion reaches a stanza id inside its own context info.
+        for (const inner of Object.values(quoted)) {
+          const innerContext = asRecord(asRecord(inner)?.contextInfo);
+          const stanzaId = normalizeText(innerContext?.stanzaId);
+          if (stanzaId) return stanzaId;
+        }
+      }
+    }
   }
   return null;
+}
+
+/**
+ * Whether a payload carries a quoted reply at all, even when no stanza id could
+ * be read from it.
+ *
+ * This exists to separate two facts that look identical in the database: «the
+ * message is not a reply» and «the message is a reply, and the provider sent it
+ * without a stanza id». The second one is a defect in what we read, and it was
+ * invisible — every reply in production shows up as «not a reply», so the
+ * strongest association rule could be silently dead and nothing would say so.
+ */
+export function hasWhatsAppQuotedReplyStructure(
+  value: Record<string, unknown> | null,
+): boolean {
+  if (!value) return false;
+  for (const layer of collectMessageLayers(value)) {
+    // The quote may sit on the layer itself or on a typed message inside it.
+    const holders: Record<string, unknown>[] = [layer];
+    for (const wrapper of TYPED_MESSAGE_WRAPPERS) {
+      const inner = asRecord(layer[wrapper]);
+      if (inner) holders.push(inner);
+    }
+    for (const holder of holders) {
+      const contextInfo = asRecord(holder.contextInfo);
+      // Provider builds differ on where the quote lives: beside the message,
+      // inside its context info, or as the answered payload itself.
+      if (contextInfo?.stanzaId || contextInfo?.quotedMessage) return true;
+      for (const quotedField of ["quotedMessage", "quotedMessagePayload"]) {
+        const quoted = asRecord(holder[quotedField]);
+        if (!quoted) continue;
+        // The reply exists whether or not its target can be resolved. An
+        // unresolvable one is the case worth reporting, not a reason to call
+        // this «not a reply».
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 export function isWhatsAppRevokeProtocolMessage(
@@ -156,7 +242,10 @@ export function extractWhatsAppWebhookMessageId(
   return null;
 }
 
-function walkRecords(value: unknown, visit: (record: Record<string, unknown>) => void): void {
+function walkRecords(
+  value: unknown,
+  visit: (record: Record<string, unknown>) => void,
+): void {
   const seen = new Set<object>();
   const pending: unknown[] = [value];
 
@@ -181,27 +270,36 @@ export type WhatsAppAlbumAssociation = {
 };
 
 function isMediaAlbumAssociationType(value: unknown): boolean {
-  return value === 1 ||
-    (typeof value === "string" && value.toUpperCase() === "MEDIA_ALBUM");
+  return (
+    value === 1 ||
+    (typeof value === "string" && value.toUpperCase() === "MEDIA_ALBUM")
+  );
 }
 
 export function hasWhatsAppAlbumAssociation(value: unknown): boolean {
   let found = false;
   walkRecords(value, (record) => {
-    if (isMediaAlbumAssociationType(asRecord(record.messageAssociation)?.associationType)) {
+    if (
+      isMediaAlbumAssociationType(
+        asRecord(record.messageAssociation)?.associationType,
+      )
+    ) {
       found = true;
     }
   });
   return found;
 }
 
-export function extractWhatsAppAlbumAssociation(value: unknown): WhatsAppAlbumAssociation | null {
+export function extractWhatsAppAlbumAssociation(
+  value: unknown,
+): WhatsAppAlbumAssociation | null {
   let association: WhatsAppAlbumAssociation | null = null;
   walkRecords(value, (record) => {
     if (association) return;
     const messageAssociation = asRecord(record.messageAssociation);
     if (!messageAssociation) return;
-    if (!isMediaAlbumAssociationType(messageAssociation.associationType)) return;
+    if (!isMediaAlbumAssociationType(messageAssociation.associationType))
+      return;
     const parentKey = asRecord(messageAssociation.parentMessageKey);
     const parentMessageId = normalizeText(parentKey?.id);
     if (!parentMessageId) return;
@@ -222,12 +320,15 @@ export function extractWhatsAppAlbumAssociation(value: unknown): WhatsAppAlbumAs
 export function isWhatsAppAlbumContainer(value: unknown): boolean {
   let found = false;
   walkRecords(value, (record) => {
-    if (record.albumMessage && typeof record.albumMessage === "object") found = true;
+    if (record.albumMessage && typeof record.albumMessage === "object")
+      found = true;
   });
   return found;
 }
 
-export function extractWhatsAppWebhookBatch(value: unknown): Record<string, unknown>[] | null {
+export function extractWhatsAppWebhookBatch(
+  value: unknown,
+): Record<string, unknown>[] | null {
   const envelope = asRecord(value);
   if (!envelope) return null;
   const data = envelope.data;
@@ -240,7 +341,9 @@ export function extractWhatsAppWebhookBatch(value: unknown): Record<string, unkn
         ? envelope.messages
         : null;
   return batch
-    ? batch.map(asRecord).filter((item): item is Record<string, unknown> => item !== null)
+    ? batch
+        .map(asRecord)
+        .filter((item): item is Record<string, unknown> => item !== null)
     : null;
 }
 
@@ -257,7 +360,9 @@ export function hasWhatsAppMessageContent(value: unknown): boolean {
   walkRecords(value, (record) => {
     if (hasText) return;
     hasText = ["conversation", "text", "caption"].some(
-      (field) => typeof record[field] === "string" && Boolean((record[field] as string).trim()),
+      (field) =>
+        typeof record[field] === "string" &&
+        Boolean((record[field] as string).trim()),
     );
   });
   return hasText;
@@ -316,7 +421,9 @@ export function extractRemoteJidFromEnvelope(value: unknown): string | null {
   return walk(value);
 }
 
-export function extractRemoteMessageIdFromEnvelope(value: unknown): string | null {
+export function extractRemoteMessageIdFromEnvelope(
+  value: unknown,
+): string | null {
   const envelope = asRecord(value);
   if (!envelope) return null;
 
@@ -348,7 +455,9 @@ function normalizeMediaType(value: unknown): string {
   return "media";
 }
 
-export function extractMediaDetailsFromMessage(message: Record<string, unknown> | null): {
+export function extractMediaDetailsFromMessage(
+  message: Record<string, unknown> | null,
+): {
   mediaType: string;
   mimeType: string | null;
   fileName: string | null;
@@ -379,18 +488,22 @@ export function extractMediaItemsFromMessage(
   if (!message) return [];
 
   const layers = collectMessageLayers(message);
-  const album = layers
-    .map((layer) => asRecord(layer.albumMessage))
-    .find((node): node is Record<string, unknown> => node !== null) ?? null;
+  const album =
+    layers
+      .map((layer) => asRecord(layer.albumMessage))
+      .find((node): node is Record<string, unknown> => node !== null) ?? null;
   const albumItems = Array.isArray(album?.messages) ? album.messages : [];
   const sharedCaption =
     layers
       .map((layer) => normalizeText(layer.caption ?? layer.conversation))
       .find((text): text is string => text !== null) ??
     normalizeText(album?.caption);
-  const sources = albumItems.length > 0
-    ? albumItems.map(asRecord).filter((item): item is Record<string, unknown> => item !== null)
-    : [message];
+  const sources =
+    albumItems.length > 0
+      ? albumItems
+          .map(asRecord)
+          .filter((item): item is Record<string, unknown> => item !== null)
+      : [message];
   const output: WhatsAppMediaDetails[] = [];
 
   for (const source of sources) {
@@ -406,7 +519,9 @@ export function extractMediaItemsFromMessage(
   return output;
 }
 
-function extractSingleMediaDetails(message: Record<string, unknown>): Omit<WhatsAppMediaDetails, "sourceMessage"> | null {
+function extractSingleMediaDetails(
+  message: Record<string, unknown>,
+): Omit<WhatsAppMediaDetails, "sourceMessage"> | null {
   if (!message) return null;
 
   const layers = collectMessageLayers(message);
@@ -427,18 +542,27 @@ function extractSingleMediaDetails(message: Record<string, unknown>): Omit<Whats
 
   for (const node of mediaNodes) {
     const direct = asRecord(node);
-    const candidate = direct && (direct.imageMessage || direct.videoMessage || direct.audioMessage || direct.documentMessage || direct.stickerMessage || direct.pttMessage || direct.voiceMessage || direct.albumMessage)
-      ? asRecord(
-          direct.imageMessage ??
-          direct.videoMessage ??
-          direct.audioMessage ??
-          direct.documentMessage ??
-          direct.stickerMessage ??
-          direct.pttMessage ??
-          direct.voiceMessage ??
-          direct.albumMessage,
-        )
-      : direct;
+    const candidate =
+      direct &&
+      (direct.imageMessage ||
+        direct.videoMessage ||
+        direct.audioMessage ||
+        direct.documentMessage ||
+        direct.stickerMessage ||
+        direct.pttMessage ||
+        direct.voiceMessage ||
+        direct.albumMessage)
+        ? asRecord(
+            direct.imageMessage ??
+              direct.videoMessage ??
+              direct.audioMessage ??
+              direct.documentMessage ??
+              direct.stickerMessage ??
+              direct.pttMessage ??
+              direct.voiceMessage ??
+              direct.albumMessage,
+          )
+        : direct;
     if (!candidate) continue;
 
     const mimeType =
@@ -526,7 +650,9 @@ export function extractWhatsAppMediaGroupId(value: unknown): string | null {
   return null;
 }
 
-export function extractWhatsAppMediaGroupExpectedCount(value: unknown): number | null {
+export function extractWhatsAppMediaGroupExpectedCount(
+  value: unknown,
+): number | null {
   if (!asRecord(value)) return null;
   const countFields = [
     "mediaGroupExpectedCount",
@@ -539,33 +665,54 @@ export function extractWhatsAppMediaGroupExpectedCount(value: unknown): number |
   let expectedCount: number | null = null;
   walkRecords(value, (record) => {
     const association = asRecord(record.messageAssociation);
-    const expectedImages = typeof association?.expectedImageCount === "number"
-      ? association.expectedImageCount
-      : 0;
-    const expectedVideos = typeof association?.expectedVideoCount === "number"
-      ? association.expectedVideoCount
-      : 0;
+    const expectedImages =
+      typeof association?.expectedImageCount === "number"
+        ? association.expectedImageCount
+        : 0;
+    const expectedVideos =
+      typeof association?.expectedVideoCount === "number"
+        ? association.expectedVideoCount
+        : 0;
     const associatedTotal = expectedImages + expectedVideos;
     if (Number.isInteger(associatedTotal) && associatedTotal > 0) {
-      expectedCount = Math.max(expectedCount ?? 0, Math.min(associatedTotal, 100));
+      expectedCount = Math.max(
+        expectedCount ?? 0,
+        Math.min(associatedTotal, 100),
+      );
       return;
     }
     for (const field of countFields) {
       const candidate = record[field];
-      if (typeof candidate === "number" && Number.isInteger(candidate) && candidate > 0) {
+      if (
+        typeof candidate === "number" &&
+        Number.isInteger(candidate) &&
+        candidate > 0
+      ) {
         expectedCount = Math.max(expectedCount ?? 0, Math.min(candidate, 100));
       }
     }
     const album = asRecord(record.albumMessage);
     if (!album) return;
-    const containerImageCount = typeof album.expectedImageCount === "number" ? album.expectedImageCount : 0;
-    const containerVideoCount = typeof album.expectedVideoCount === "number" ? album.expectedVideoCount : 0;
+    const containerImageCount =
+      typeof album.expectedImageCount === "number"
+        ? album.expectedImageCount
+        : 0;
+    const containerVideoCount =
+      typeof album.expectedVideoCount === "number"
+        ? album.expectedVideoCount
+        : 0;
     const containerTotal = containerImageCount + containerVideoCount;
     if (Number.isInteger(containerTotal) && containerTotal > 0) {
-      expectedCount = Math.max(expectedCount ?? 0, Math.min(containerTotal, 100));
+      expectedCount = Math.max(
+        expectedCount ?? 0,
+        Math.min(containerTotal, 100),
+      );
     }
     if (Array.isArray(album.messages) && album.messages.length > 0) {
-      expectedCount = Math.max(expectedCount ?? 0, Math.min(album.messages.length, 100));
+      expectedCount = Math.max(
+        expectedCount ?? 0,
+        Math.min(album.messages.length, 100),
+      );
     }
   });
   return expectedCount;
@@ -608,7 +755,10 @@ export function getWhatsAppRecordRemoteJids(record: unknown): {
   return { primary, alternates };
 }
 
-export function filterHistoryRecordsForGroup(records: unknown[], groupJid: string): unknown[] {
+export function filterHistoryRecordsForGroup(
+  records: unknown[],
+  groupJid: string,
+): unknown[] {
   return records.filter((record) => {
     const { primary, alternates } = getWhatsAppRecordRemoteJids(record);
     return primary === groupJid || alternates.includes(groupJid);
@@ -627,13 +777,17 @@ export function isSelectedWhatsAppGroupMessage(
   );
 }
 
-export function normalizeWhatsAppWebhookEventName(value: unknown): string | null {
+export function normalizeWhatsAppWebhookEventName(
+  value: unknown,
+): string | null {
   if (typeof value !== "string") return null;
   const normalized = value.trim().replace(/[.-]/g, "_").toUpperCase();
   return normalized || null;
 }
 
-export function isWhatsAppMessageWebhookEvent(eventName: string | null): boolean {
+export function isWhatsAppMessageWebhookEvent(
+  eventName: string | null,
+): boolean {
   return (
     eventName === "MESSAGES_UPSERT" ||
     eventName === "MESSAGES_SET" ||
