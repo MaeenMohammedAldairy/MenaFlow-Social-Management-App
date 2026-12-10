@@ -27,12 +27,47 @@ export const EXTRACTION_REASON_CODES = [
   "SKIPPED_ALREADY_COVERED",
   /** A source message of the bundle could not be loaded. */
   "FAILED_ASSOCIATED_MESSAGE_UNAVAILABLE",
+  /**
+   * The photo arrived inside a protocol album association whose parent key was
+   * missing or unreadable, so it belongs to no album this system can name. It used
+   * to be stored with `messageType = albumMediaUnresolved` and nothing else — a
+   * value written in one place and read in none, so the merchant was told nothing
+   * and the photo could never be grouped by any later pass. Naming it as a reason
+   * is what puts it in front of a person instead of leaving it to rot quietly.
+   */
+  "SKIPPED_ALBUM_MEDIA_ORPHANED",
   /** Nothing readable yet: a photo whose download is still running. */
   "WAITING_MEDIA",
   /** A download gave up for good, and nothing else in the bundle is readable. */
   "FAILED_MEDIA_UNRECOVERABLE",
   /** A readable offer exists but some of its photos are gone forever. */
   "RECORDED_MEDIA_PARTIAL",
+  /**
+   * The bundle was a confirmed album and every photo the provider declared
+   * arrived. Distinct from `RECORDED` so «album finished arriving» is evidence,
+   * not an assumption.
+   */
+  "RECORDED_ALBUM_COMPLETE",
+  /**
+   * The same album never finished arriving; after the idle seal the offer was
+   * read from the photos that did. This is a deadline, not a lost photo.
+   */
+  "RECORDED_ALBUM_SEALED_PARTIAL",
+  /**
+   * A member of the album was deleted upstream before its photo arrived. Unlike
+   * the deadline above, nothing was waited for in vain: the photo is gone by the
+   * sender's own action, and no retry of ours brings it back. Named separately so
+   * the review card stops saying «مهلة الانتظار» about a deletion.
+   */
+  "RECORDED_ALBUM_MEMBER_DELETED",
+  /**
+   * The album was read from what arrived *after* a member's download gave up, so
+   * the count proves nothing: photos may be missing because we could not fetch
+   * them. Kept apart from the two seals above because the repair is a retry of
+   * the media, not a decision about the offer — and apart from
+   * `FAILED_MEDIA_UNRECOVERABLE`, which means nothing arrived at all.
+   */
+  "RECORDED_ALBUM_MEDIA_UNKNOWN",
   /** The bundle needs a merchant decision about which messages belong together. */
   "WAITING_ASSOCIATION",
   /**
@@ -132,9 +167,18 @@ const REASON_MESSAGES: Record<ExtractionReasonCode, string> = {
   SKIPPED_MESSAGE_UNRECEIVABLE: "الرسالة محذوفة أو لم تعد قابلة للاستخراج.",
   SKIPPED_ALREADY_COVERED: "كل رسائل هذه المجموعة استُخرجت سابقًا.",
   FAILED_ASSOCIATED_MESSAGE_UNAVAILABLE: "إحدى رسائل المجموعة المرتبطة غير متوفرة.",
+  SKIPPED_ALBUM_MEDIA_ORPHANED:
+    "وصلت صورة ضمن ألبوم تعذّر تحديد صاحبه، فلم تُربط بأي منتج.",
   WAITING_MEDIA: "بانتظار تنزيل الصور المرفقة.",
   FAILED_MEDIA_UNRECOVERABLE: "الصور لم تعد متاحة في واتساب ولا يوجد نص يُقرأ.",
   RECORDED_MEDIA_PARTIAL: "سُجِّل المنتج مع صور ناقصة.",
+  RECORDED_ALBUM_COMPLETE: "اكتمل الألبوم ووصلت كل صوره قبل القراءة.",
+  RECORDED_ALBUM_SEALED_PARTIAL:
+    "لم يكتمل الألبوم بعد مهلة الانتظار؛ قُرئ العرض بالصور التي وصلت.",
+  RECORDED_ALBUM_MEMBER_DELETED:
+    "حُذفت صورة من الألبوم من المصدر قبل وصولها؛ قُرئ العرض بالصور الباقية.",
+  RECORDED_ALBUM_MEDIA_UNKNOWN:
+    "تعذّر تنزيل بعض صور الألبوم؛ قُرئ العرض بما وصل، ويُستحسن إعادة المحاولة.",
   WAITING_ASSOCIATION: "يحتاج ربط الرسائل بمنتج واحد إلى قرار التاجر.",
   REEXTRACTED_GROUP_GROWN: "أُعيد الاستخراج بعد انضمام رسالة جديدة للمجموعة.",
   NEEDS_TEXT: "لا نص ولا صورة مقروءة في هذه الرسالة.",
@@ -155,6 +199,10 @@ export function extractionEventForReason(code: ExtractionReasonCode): string {
   switch (code) {
     case "RECORDED":
     case "RECORDED_MEDIA_PARTIAL":
+    case "RECORDED_ALBUM_COMPLETE":
+    case "RECORDED_ALBUM_SEALED_PARTIAL":
+    case "RECORDED_ALBUM_MEMBER_DELETED":
+    case "RECORDED_ALBUM_MEDIA_UNKNOWN":
     case "REEXTRACTED_GROUP_GROWN":
       return "EXTRACTION_SUCCEEDED";
     case "WAITING_MEDIA":
@@ -164,6 +212,8 @@ export function extractionEventForReason(code: ExtractionReasonCode): string {
     case "NEEDS_TEXT":
       return "EXTRACTION_NEEDS_TEXT";
     case "SKIPPED_ALREADY_COVERED":
+    case "SKIPPED_ALBUM_MEDIA_ORPHANED":
+      return "EXTRACTION_SKIPPED";
     case "SKIPPED_MESSAGE_UNRECEIVABLE":
       return "EXTRACTION_SKIPPED";
     case "FAILED_MEDIA_UNRECOVERABLE":

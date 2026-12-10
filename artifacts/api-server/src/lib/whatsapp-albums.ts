@@ -28,14 +28,23 @@ export function resolveWhatsAppAlbumSource(input: {
   isAlbumContainer: boolean;
   association: WhatsAppAlbumAssociation | null;
 }): { mediaGroupId: string | null; mediaGroupExpectedCount: number | null; mediaGroupIndex: number | null } {
+  // Only a confirmed source may own an album id.
+  //
+  // The client marker (`mediaGroupMarker`) is whatever the sending app happened
+  // to put in a `groupedId`-shaped field. Nothing verifies it, no code groups on
+  // it, and `mediaGroupSource` stays null for it — yet it used to be written into
+  // `media_group_id` and flip `mediaGroupIsAlbum`, so the row claimed to be part
+  // of an album that no confirmed evidence ever described. Both confirmed sources
+  // (a protocol association, a provider album container) carry their own parent
+  // key, so the marker is never needed to name a real album; when it is the only
+  // signal, the honest answer is «not confirmed» — leave the columns null rather
+  // than store a claim the rest of the system will refuse to read.
   const parentMessageId = input.association?.parentMessageId ??
     (input.isAlbumContainer && input.mediaItemCount === 0
       ? input.remoteMessageId
-      : input.mediaGroupMarker);
-  const hasGroupEvidence = Boolean(
-    parentMessageId || input.mediaGroupMarker || input.association || input.isAlbumContainer,
-  );
-  const mediaGroupId = !hasGroupEvidence
+      : null);
+  const hasConfirmedEvidence = Boolean(parentMessageId);
+  const mediaGroupId = !hasConfirmedEvidence
     ? null
     : whatsappAlbumId({
         ownerId: input.ownerId,

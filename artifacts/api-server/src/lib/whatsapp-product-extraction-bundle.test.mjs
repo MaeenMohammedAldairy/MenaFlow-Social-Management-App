@@ -1449,6 +1449,10 @@ test("an album with no media activity for ten minutes extracts the partial album
   await processProductExtractionJob(job());
   assert.equal(job().status, "complete");
   assert.ok(suggestions().length >= 1, "expected a suggestion for the partial album");
+  // The deadline expired before the declared photos arrived. That is sealed, not
+  // lost: the reading is real, and the reason has to say which one happened.
+  assert.equal(job().reasonCode, "RECORDED_ALBUM_SEALED_PARTIAL");
+  assert.equal(suggestions()[0].extractedData.album_completion, "sealed_partial");
 });
 
 test("an album whose media never arrived still extracts (seals) instead of waiting forever", async () => {
@@ -1464,7 +1468,45 @@ test("an album whose media never arrived still extracts (seals) instead of waiti
   await processProductExtractionJob(job());
   assert.equal(job().status, "complete");
   assert.ok(suggestions().length >= 1, "expected a suggestion for the sealed album");
+  // No media row ever arrived, so nothing moved and the seal fired. The stored
+  // album state is what the review card reads long after the job row is gone.
+  assert.equal(job().reasonCode, "RECORDED_ALBUM_SEALED_PARTIAL");
+  assert.equal(suggestions()[0].extractedData.album_completion, "sealed_partial");
 });
+
+test("an album whose declared photos all arrived is recorded as complete, not sealed", async () => {
+  // Four declared, four stored: the one album ending that is evidence.
+  seedAlbumWithPartialMedia(new Date(Date.now() - 20 * 60_000));
+  const image = rowsFor("menaWhatsAppMessages").find((row) => row.id === "image");
+  image.mediaDownloadStatus = "stored";
+  for (const index of [1, 2, 3]) addStoredMediaRow("image", index);
+  await processProductExtractionJob(job());
+  assert.equal(job().status, "complete");
+  assert.equal(suggestions()[0].extractedData.album_completion, "complete");
+  // Arrival is not reading. Vision is off in this harness, so the photos are on
+  // disk and unread — the reason must say `partial`, and never claim the album
+  // expired, which would send the merchant to chase photos that are right here.
+  assert.notEqual(job().reasonCode, "RECORDED_ALBUM_SEALED_PARTIAL");
+  assert.equal(job().reasonCode, "RECORDED_MEDIA_PARTIAL");
+});
+
+test("a failed album download is neither complete nor a timeout", async () => {
+  // One declared photo gave up downloading. The count proves nothing either way,
+  // so the album must not be labelled `sealed_partial` as if the provider went
+  // quiet — that wording sends the merchant looking upstream for a photo the
+  // system simply failed to fetch.
+  seedAlbumWithPartialMedia(new Date(Date.now() - 20 * 60_000));
+  const image = rowsFor("menaWhatsAppMessages").find((row) => row.id === "image");
+  image.mediaDownloadStatus = "failed";
+  await processProductExtractionJob(job());
+  expectNoSealedLabel();
+  assert.equal(suggestions()[0].extractedData.album_completion, "unknown");
+});
+
+function expectNoSealedLabel() {
+  assert.notEqual(job().reasonCode, "RECORDED_ALBUM_SEALED_PARTIAL");
+  assert.notEqual(job().reasonCode, "RECORDED_ALBUM_COMPLETE");
+}
 
 function addStoredMediaRow(messageId, index = 0) {
   rowsFor("menaWhatsAppMessageMedia").push({

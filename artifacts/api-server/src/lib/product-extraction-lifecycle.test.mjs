@@ -28,6 +28,7 @@ import { fileURLToPath } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const read = (relative) => readFileSync(path.join(HERE, relative), "utf8");
+import { effectiveCheckValues } from "./test-support/migration-checks.mjs";
 
 const {
   PRODUCT_EXTRACTION_STATUSES,
@@ -167,23 +168,20 @@ test("the only states a merchant can be stuck in are the ones we can count", () 
 });
 
 test("every reason code is one the database will accept", () => {
-  // `mena_whatsapp_product_extraction_job_reason_check` is the authority; the
-  // migration that created it is in the repo, so both are read here. A code in
-  // the module but not in the CHECK is a job that fails on write — which is how
-  // six re-extractions died for days.
-  const migration = read(
-    path.join(
-      "..", "..", "..", "..",
-      "supabase", "migrations",
-      "20261127000000_product_extraction_simplification.sql",
-    ),
+  // `mena_whatsapp_product_extraction_job_reason_check` is the authority, and it
+  // has been widened by a later migration: a code in the module but not in the
+  // newest CHECK is a job that fails on write, which is how six re-extractions
+  // died for days. So read the chain, not the first file that mentions it.
+  const { values: allowed, declaredIn } = effectiveCheckValues(
+    "mena_whatsapp_product_extraction_job_reason_check",
   );
-  const block = migration.match(/mena_whatsapp_product_extraction_job_reason_check[\s\S]*?\)\);/);
-  assert.ok(block, "the reason CHECK is gone from the migration");
-  const allowed = [...block[0].matchAll(/'([A-Z_]+)'/g)].map((m) => m[1]);
+  assert.ok(declaredIn, "no migration declares the reason CHECK");
   assert.ok(allowed.length > 10, "the reason CHECK parsed empty");
   for (const code of EXTRACTION_REASON_CODES) {
-    assert.ok(allowed.includes(code), `${code} is not in the database CHECK`);
+    assert.ok(
+      allowed.includes(code),
+      `${code} is not in the database CHECK as of ${declaredIn}`,
+    );
   }
 });
 
@@ -260,11 +258,145 @@ test("settled media wakes the bundle, not only the message that finished", () =>
 
 test("manual requests are queued and the worker waits for incomplete provider albums", () => {
   const source = read("./whatsapp-product-extraction.ts");
-  assert.match(source, /mediaTimestamps\.length < expectedAlbumMedia/);
+  // The worker still refuses to read a short album as if it were whole: the
+  // wait lives in the `else` of this comparison.
+  assert.match(source, /mediaTimestamps\.length >= expectedAlbumMedia/);
   assert.match(source, /WHATSAPP_ALBUM_MEDIA_INCOMPLETE/);
   const request = read("./whatsapp-product-group-request.ts");
   assert.match(request, /reason: "manual_reprocess",\s*skipActive: true/);
   assert.match(source, /requestWhatsAppProductGroupsReview\(/);
+});
+
+test("a deleted album member seals the job instead of parking it on a photo that cannot arrive", () => {
+  const source = read("./whatsapp-product-extraction.ts");
+  // The worker must look for deleted members at all — without this the album is
+  // judged only on counts, and a deleted photo's slot never clears.
+  assert.match(source, /albumMemberDeleted = sourceMessages\.some/);
+  assert.match(source, /item\.messageStatus === "deleted"/);
+  // ...and it must pass that fact into the completion decision.
+  assert.match(source, /albumMemberDeleted,[\s\S]{0,40}idleMs/);
+  // The seal branch has to accept the new state. Parking it would leave the job
+  // in `waiting_media` forever, which is precisely what the state was added to
+  // prevent, so this guard is about the failure coming back, not about style.
+  const sealStart = source.indexOf('albumCompletion === "sealed_partial" \u007c\u007c');
+  const sealEnd = source.indexOf("const mediaGate = decideWhatsAppMediaGate");
+  assert.ok(
+    sealStart >= 0 && sealEnd > sealStart,
+    "the seal branch must exist for this guard to mean anything",
+  );
+  const seal = source.slice(sealStart, sealEnd);
+  assert.match(seal, /albumCompletion === "sealed_member_deleted"/);
+  assert.ok(
+    seal.indexOf("sealed_member_deleted") < seal.indexOf("} else {"),
+    "the deleted state must be inside the sealing branch, not the waiting one",
+  );
+  // And the recorded reason names it, so the card stops calling it a deadline.
+  assert.match(source, /albumCompletion === "sealed_member_deleted"\s*\n\s*\? "RECORDED_ALBUM_MEMBER_DELETED"/);
+});
+
+test("a failed album download is named instead of parking the job on it", () => {
+  const source = read("./whatsapp-product-extraction.ts");
+  // The evidence passed to the decision must carry the failure. It used to be
+  // dropped, and the guard `!albumMemberFailed` skipped the whole block — so the
+  // one state that exists to describe a failed download could never be produced.
+  assert.match(source, /mediaFailed: albumMemberFailed/);
+  assert.doesNotMatch(
+    source,
+    /expectedAlbumMedia > 0 && !albumMemberFailed/,
+    "a failed download must reach the decision, not skip it",
+  );
+  // `unknown` is a verdict, not a limbo: it seals like the other incomplete
+  // endings instead of being rewritten into `awaiting_media`.
+  const sealStart = source.indexOf('albumCompletion === "sealed_partial" \u007c\u007c');
+  const sealEnd = source.indexOf("const mediaGate = decideWhatsAppMediaGate");
+  const seal = source.slice(sealStart, sealEnd);
+  assert.match(seal, /albumCompletion === "unknown"/);
+  assert.match(seal, /RECORDED_ALBUM_MEDIA_UNKNOWN|PRODUCT_EXTRACTION_ALBUM_SEALED_MEDIA_UNKNOWN/);
+  assert.doesNotMatch(
+    source,
+    /albumCompletion === "unknown"\) \{\s*\/\/[\s\S]{0,200}?"awaiting_media"/,
+    "unknown must not be resolved into another wait",
+  );
+  // And the reason code is one the constraint accepts.
+  assert.match(source, /"RECORDED_ALBUM_MEDIA_UNKNOWN"/);
+});
+
+test("an orphaned album photo ends with a reason a person can see", () => {
+  const source = read("./whatsapp-product-extraction.ts");
+  // The sync path stores `albumMediaUnresolved` and nothing else ever looked at
+  // it: the value was written in one place and read in none, so the photo could
+  // never be grouped and the merchant was never told why.
+  assert.match(source, /message\.messageType === "albumMediaUnresolved"/);
+  assert.match(source, /reasonCode: "SKIPPED_ALBUM_MEDIA_ORPHANED"/);
+  // It must be decided before any grouping work: every album path filters on a
+  // confirmed source, so reaching them would only produce a misleading offer.
+  const orphanAt = source.indexOf('messageType === "albumMediaUnresolved"');
+  const groupAt = source.indexOf("const group = await resolveProductGroup");
+  assert.ok(orphanAt >= 0 && groupAt > orphanAt, "the orphan check must precede grouping");
+});
+
+test("a merge between two bundles is reported instead of replaced silently", () => {
+  const source = read("./whatsapp-content-associations.ts");
+  // An accepted edge is supposed to merge — blocking it would be wrong. What was
+  // wrong is that the caller was told only the surviving bundle id, so two cards
+  // became one and nothing said so.
+  assert.match(source, /mergedBundleCount = bundleIdsToMerge\.length > 1/);
+  assert.match(source, /WHATSAPP_CONTENT_ASSOCIATION_BUNDLES_MERGED/);
+  assert.match(source, /mergedBundleCount: decided\.mergedBundleCount/);
+  // The count must describe absorbed bundles, not bundles involved: an ordinary
+  // extension of one bundle is not a merge and must not be reported as one.
+  assert.match(source, /bundleIdsToMerge\.length - 1/);
+});
+
+test("a bundle read walks only its own component, not the whole group", () => {
+  const source = read("./whatsapp-content-associations.ts");
+  // M12: reading one bundle used to pull every accepted edge in the group and
+  // then search for the component, which made each interaction O(group history).
+  assert.match(source, /const WHATSAPP_BUNDLE_WALK_EDGE_LIMIT = \d+/);
+  assert.match(source, /async function walkAcceptedComponent/);
+  const bundleFn = source.slice(
+    source.indexOf("export async function getWhatsAppContentBundle"),
+    source.indexOf("export const WHATSAPP_AUTO_ASSOCIATION_DECIDED_BY"),
+  );
+  assert.match(bundleFn, /walkAcceptedComponent\(db, scope, \[messageId\]\)/);
+  // The old shape — one query for the whole group — must not come back.
+  assert.doesNotMatch(
+    bundleFn,
+    /from\(menaWhatsAppContentAssociations\)\s*\.where\(and\([\s\S]{0,400}?eq\(menaWhatsAppContentAssociations\.decision, "accepted"\)\s*\)\)/,
+  );
+  // The other whole-group read in the same file is scoped too.
+  const affected = source.slice(
+    source.indexOf("async function affectedAssociationMessageIds"),
+    source.indexOf("export async function getWhatsAppContentBundle"),
+  );
+  assert.match(affected, /walkAcceptedComponent\(transaction, scope, endpoints\)/);
+});
+
+test("a source read has a tiebreaker, so the same bundle is numbered the same way twice", () => {
+  const source = read("./whatsapp-product-extraction.ts");
+  // C11: messages of one album share a timestamp, and PostgreSQL may return ties
+  // in any order. The reading is what a version number is supposed to describe,
+  // so an order that can change between reads makes «the same bundle» a lie.
+  // Match each `.orderBy(` up to the statement's semicolon: the argument list
+  // contains nested parentheses (`asc(...)`, `sql\`...\``), so stopping at the
+  // first `)` would cut the clause short and lose the tiebreakers.
+  const orderings = [...source.matchAll(/\.orderBy\(([\s\S]{0,500}?);/g)].map((m) => m[1]);
+  const sourceOrders = orderings.filter((clause) =>
+    clause.includes("menaWhatsAppMessages.messageTimestamp"),
+  );
+  assert.ok(sourceOrders.length >= 2, "expected the source reads to be found");
+  for (const clause of sourceOrders) {
+    assert.match(
+      clause,
+      /mediaGroupIndex/,
+      "an album index tiebreaker keeps siblings in the provider's own order",
+    );
+    assert.match(
+      clause,
+      /menaWhatsAppMessages\.id/,
+      "a primary-key tiebreaker makes the order total, not just better",
+    );
+  }
 });
 
 test("the manual reprocess route requests a manual rerun rather than group growth", () => {

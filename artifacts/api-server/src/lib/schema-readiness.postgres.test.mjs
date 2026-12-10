@@ -83,11 +83,10 @@ test(
         "20261204140000_order_return_media_dlq.sql",
         "20261204183945_product_post_text.sql",
         "20261206000000_product_extraction_dismiss_recovery.sql",
-        // The two this branch adds sit on the far side of the cutoff, so this
-        // test applies them in its "recover" step and the gate must name them
-        // as missing during the paused phase. Listing them is the point: an
-        // assertion that silently accepts any set of post-cutoff migrations
-        // would stop noticing when one is added without a schema sentinel.
+        // These product-cost and post-metrics migrations are also past the
+        // cutoff. The recovery step applies them, so the gate must name them as
+        // missing during the paused phase. Keep the list exact: a new
+        // post-cutoff migration without a schema sentinel must fail this test.
         "20261207000359_product_cost_price.sql",
         "20261207000406_post_metrics.sql",
         "20261207010000_deny_by_default_client_role_policies.sql",
@@ -99,10 +98,26 @@ test(
         "20261208220000_shared_rate_limit_counters.sql",
         "20261208221000_expo_push_receipts.sql",
         "20261208230000_vision_grouping_quota_pause.sql",
-        // Added by the crash-reporting branch on the same side of the cutoff;
-        // same reason for listing it: the gate must name its table as missing.
+        // Crash reporting and post analytics also add post-cutoff migrations.
+        // Pin the current crash-reporting filename after its rename so this
+        // assertion tracks the files applied by the recovery step.
         "20261209183347_client_error_reports.sql",
         "20261209201727_post_analytics_history.sql",
+        // Widens the extraction reason CHECK. Listed for the same reason as the
+        // rest: a migration added past the cutoff without a sentinel would
+        // otherwise slip past the gate unnoticed.
+        "20261210090000_extraction_album_completion_reasons.sql",
+        // Names the deleted-album-member ending so the card stops calling a
+        // deletion a deadline. Same rule: pinned here or it slips past the gate.
+        "20261210120000_extraction_album_member_deleted_reason.sql",
+        // Names the third incomplete ending — a failed download of ours — so an
+        // album read from a partial fetch says «retry the media», not «the album
+        // is whole». Pinned for the same reason as the two above it.
+        "20261210140000_extraction_album_media_unknown_reason.sql",
+        // Names the orphaned-photo ending, which used to be stored as a message
+        // type that nothing ever read. Pinned for the same reason: the gate must
+        // name a table this migration adds or widens.
+        "20261210160000_extraction_album_orphan_reason.sql",
       ],
     );
     await applyFiles(admin, schemaName, pre56);

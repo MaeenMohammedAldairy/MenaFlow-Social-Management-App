@@ -622,9 +622,12 @@ async function persistImportedMessage(
         hasValidProtocolAssociation: albumAssociation !== null,
         isProviderAlbumContainer,
       });
+  // `mediaGroupMarker` is deliberately absent: it is whatever the client put in a
+  // grouped-id-shaped field, and nothing verifies it. Letting it light this flag
+  // made a row claim album membership that no confirmed source describes. The
+  // three that remain are the ones the rest of the system trusts.
   const mediaGroupIsAlbum = Boolean(
     hasAlbumAssociation ||
-    mediaGroupMarker ||
     isWhatsAppAlbumContainer(message) ||
     advertisedMediaCount !== null,
   );
@@ -1455,10 +1458,12 @@ export async function syncGroupHistory(
       syncImagesEnabled: connection.syncImagesEnabled,
       syncVideosEnabled: connection.syncVideosEnabled,
     });
+    // Same distinction as the sync path: a client-supplied marker is not album
+    // structure. Keeping it here would let an unverified field decide whether a
+    // message is imported at all, which is a larger effect than a wrong column.
     const hasAlbumStructure = Boolean(
       isWhatsAppAlbumContainer(message) ||
         hasWhatsAppAlbumAssociation(envelope) ||
-        extractWhatsAppMediaGroupId(envelope) !== null ||
         extractWhatsAppMediaGroupExpectedCount(envelope) !== null,
     );
     return shouldSyncWhatsAppMessage(

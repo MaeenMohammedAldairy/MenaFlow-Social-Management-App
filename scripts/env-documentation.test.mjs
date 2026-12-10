@@ -85,6 +85,15 @@ function readCodeEnvNames() {
       )) {
         names.add(match[1]);
       }
+      // An injected `env: NodeJS.ProcessEnv = process.env` parameter is
+      // invisible to the scan above: that is how
+      // `PRODUCT_EXTRACTION_BUNDLE_SETTLE_MS` stayed undocumented while this
+      // gate passed. Cover `env.NAME` / `environment["NAME"]` reads too.
+      for (const match of source.matchAll(
+        /(?:^|[^\w$.])(?:env|environment)(?:\.|\[\s*["'])([A-Z][A-Z0-9_]*)/g,
+      )) {
+        names.add(match[1]);
+      }
     }
   }
   return names;

@@ -7,6 +7,134 @@ export type SenderTrust = "trusted" | "normal" | "muted";
 export const LINK_REVIEW_UNDO_WINDOW_MS = 5_000;
 export const LINK_REVIEW_BATCH_LIMIT = 25;
 
+/** Split decisions into request-sized chunks that never exceed the server cap. */
+export function chunkLinkReviewDecisions<T>(
+  decisions: readonly T[],
+  limit: number = LINK_REVIEW_BATCH_LIMIT,
+): T[][] {
+  const size = Number.isFinite(limit) && limit >= 1
+    ? Math.floor(limit)
+    : LINK_REVIEW_BATCH_LIMIT;
+  const chunks: T[][] = [];
+  for (let index = 0; index < decisions.length; index += size) {
+    chunks.push(decisions.slice(index, index + size));
+  }
+  return chunks;
+}
+
+export type LinkReviewBatchResultEntry = {
+  ok: boolean;
+  contentBundleId?: string | null;
+  /**
+   * How many other bundles this decision absorbed into the surviving one. The
+   * server reports it only for an accept that joined two already-accepted
+   * components, so an ordinary extension leaves it absent.
+   */
+  mergedBundleCount?: number;
+  code?: string;
+};
+
+export type LinkReviewBatchEntry<T> = {
+  index: number;
+  decision: T;
+  ok: boolean;
+  /** The server's own entry, when it answered (undefined for a thrown chunk). */
+  result?: LinkReviewBatchResultEntry;
+};
+
+export type LinkReviewBatchOutcome<T> = {
+  /** Decisions the server confirmed, in submission order. */
+  succeeded: LinkReviewBatchEntry<T>[];
+  /** Decisions that were rejected or never reached the server. */
+  failed: LinkReviewBatchEntry<T>[];
+  /** Index of the chunks whose request threw, so a retry can resume there. */
+  failedChunkIndexes: number[];
+};
+
+/**
+ * Apply decisions in chunks of at most `limit`, recording each chunk's result
+ * independently. A throwing chunk stops the run (the server may be unreachable)
+ * and is reported alongside the pairs that already succeeded, so the caller can
+ * keep the saved work, retry only what is missing, and never replay a success.
+ */
+export async function runLinkReviewDecisionBatches<T>(
+  decisions: readonly T[],
+  submit: (chunk: T[]) => Promise<{ results: LinkReviewBatchResultEntry[] }>,
+  options: { limit?: number; onChunkDone?: (outcome: LinkReviewBatchOutcome<T>) => void } = {},
+): Promise<LinkReviewBatchOutcome<T>> {
+  const chunks = chunkLinkReviewDecisions(decisions, options.limit);
+  const outcome: LinkReviewBatchOutcome<T> = {
+    succeeded: [],
+    failed: [],
+    failedChunkIndexes: [],
+  };
+  for (let chunkIndex = 0; chunkIndex < chunks.length; chunkIndex += 1) {
+    const chunk = chunks[chunkIndex]!;
+    const offset = chunkIndex * (options.limit ?? LINK_REVIEW_BATCH_LIMIT);
+    let results: LinkReviewBatchResultEntry[] = [];
+    try {
+      const response = await submit(chunk);
+      results = response?.results ?? [];
+    } catch {
+      // A network/server failure would repeat for every remaining chunk, so
+      // the run stops here. Every decision that was not confirmed — this chunk
+      // and the unsubmitted ones after it — is reported as failed, so the
+      // caller can keep them visible and retry exactly those.
+      outcome.failedChunkIndexes.push(chunkIndex);
+      for (let pending = chunkIndex; pending < chunks.length; pending += 1) {
+        const pendingChunk = chunks[pending]!;
+        const pendingOffset = pending * (options.limit ?? LINK_REVIEW_BATCH_LIMIT);
+        pendingChunk.forEach((decision, index) => {
+          outcome.failed.push({
+            index: pendingOffset + index,
+            decision,
+            ok: false,
+          });
+        });
+      }
+      options.onChunkDone?.({ ...outcome });
+      break;
+    }
+    chunk.forEach((decision, index) => {
+      const result = results[index];
+      const ok = result?.ok === true;
+      const entry = { index: offset + index, decision, ok, result };
+      if (ok) outcome.succeeded.push(entry);
+      else outcome.failed.push(entry);
+    });
+    options.onChunkDone?.({ ...outcome });
+  }
+  return outcome;
+}
+
+/** Arabic summary for a partially-applied batch; `null` when nothing failed. */
+/**
+ * Says that accepting this link folded another product card into this one.
+ *
+ * An ACCEPT is meant to merge — that is what «these belong together» means — so
+ * this is not a warning. It is the only decision whose effect lands on a card
+ * the merchant was not looking at, and until now nothing said so: two products
+ * became one and the list simply showed fewer rows. Naming it makes an accidental
+ * pairing visible while the undo window is still open, and `mergedBundleCount`
+ * counts bundles absorbed, so extending one bundle stays quiet.
+ */
+export function describeLinkReviewMergeNotice(mergedBundleCount: number): string | null {
+  if (!Number.isFinite(mergedBundleCount) || mergedBundleCount < 1) return null;
+  return mergedBundleCount === 1
+    ? "دُمجت حزمة أخرى في هذه الحزمة. يمكنك التراجع الآن."
+    : `دُمجت ${formatArabicNumber(mergedBundleCount)} حزم أخرى في هذه الحزمة. يمكنك التراجع الآن.`;
+}
+
+export function describeLinkReviewBatchOutcome(
+  outcome: { succeeded: unknown[]; failed: unknown[] },
+): string | null {
+  if (outcome.failed.length === 0) return null;
+  if (outcome.succeeded.length === 0) {
+    return `تعذر تطبيق ${formatArabicNumber(outcome.failed.length)} قرار. أعد المحاولة بعد لحظات.`;
+  }
+  return `تم تطبيق ${formatArabicNumber(outcome.succeeded.length)} قرار، وتعذر ${formatArabicNumber(outcome.failed.length)}. أعد المحاولة لإكمال الباقي.`;
+}
+
 const RULE_LABELS: Record<string, string> = {
   reply: "ردّ مباشر على الرسالة",
   album: "ضمن نفس الألبوم",

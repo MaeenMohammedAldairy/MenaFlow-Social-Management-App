@@ -2556,6 +2556,11 @@ export type WhatsAppContentAssociationBatchItemResult = {
   decision: 'accepted' | 'rejected' | 'dismissed' | 'undecided';
   /** @nullable */
   contentBundleId: string | null;
+  /**
+     * How many other bundles this decision absorbed into the surviving one, because the accepted edge joined two already-accepted components. An ACCEPT is meant to merge, but the merge used to be silent: two product cards became one and the caller was told only the surviving id. The count lets the surface say «دُمجت حزمتان» so an accidental pairing is visible and undoable instead of quietly replacing a card. It counts the bundles absorbed, not the bundles involved, so a plain extension of one bundle is not reported as a merge.
+     * @minimum 1
+     */
+  mergedBundleCount?: number;
 } | {
   ok: false;
   code: 'GROUP_NOT_SELECTED' | 'MESSAGE_NOT_AVAILABLE' | 'ASSOCIATION_DECISION_CONFLICT' | 'ASSOCIATION_DECISION_NOT_FOUND' | 'ASSOCIATION_BUNDLE_TOO_LARGE' | 'CROSS_SENDER_AUTO_LINK_FORBIDDEN' | 'MESSAGE_SCOPE_MISMATCH' | 'INVALID_REQUEST';
@@ -3379,6 +3384,22 @@ export const ProductExtractionSuggestionMediaState = {
   lost: 'lost',
 } as const;
 
+/**
+ * Whether a confirmed album finished arriving (`complete`), stopped moving before the provider's declared count arrived and was read from what survived (`sealed_partial`), lost a member to an upstream deletion so its count can never clear (`sealed_member_deleted`), is still waiting (`awaiting_media`), the group was never an album (`not_an_album`), or a download gave up so the count proves nothing (`unknown`). A deadline is not evidence: `sealed_partial` means the photos may exist upstream, so the merchant is asked rather than told the album is whole. A deletion is not a deadline either, and saying so stops the card blaming the wait for a photo the sender withdrew and nothing can recover.
+ * @nullable
+ */
+export type ProductExtractionSuggestionAlbumCompletion = typeof ProductExtractionSuggestionAlbumCompletion[keyof typeof ProductExtractionSuggestionAlbumCompletion] | null;
+
+
+export const ProductExtractionSuggestionAlbumCompletion = {
+  complete: 'complete',
+  sealed_partial: 'sealed_partial',
+  sealed_member_deleted: 'sealed_member_deleted',
+  awaiting_media: 'awaiting_media',
+  not_an_album: 'not_an_album',
+  unknown: 'unknown',
+} as const;
+
 export type ProductExtractionSuggestionClassification = typeof ProductExtractionSuggestionClassification[keyof typeof ProductExtractionSuggestionClassification];
 
 
@@ -3561,6 +3582,11 @@ export interface ProductExtractionSuggestion {
   itemIndex?: number;
   /** What happened to the group's photos. `included` means they were read with the text in one request; `partial` and `lost` mean the card's values came from text alone even though images existed, which is why a price-less card and an incomplete reading are different problems. */
   mediaState?: ProductExtractionSuggestionMediaState;
+  /**
+     * Whether a confirmed album finished arriving (`complete`), stopped moving before the provider's declared count arrived and was read from what survived (`sealed_partial`), lost a member to an upstream deletion so its count can never clear (`sealed_member_deleted`), is still waiting (`awaiting_media`), the group was never an album (`not_an_album`), or a download gave up so the count proves nothing (`unknown`). A deadline is not evidence: `sealed_partial` means the photos may exist upstream, so the merchant is asked rather than told the album is whole. A deletion is not a deadline either, and saying so stops the card blaming the wait for a photo the sender withdrew and nothing can recover.
+     * @nullable
+     */
+  albumCompletion?: ProductExtractionSuggestionAlbumCompletion;
   /** Whether all available source media could be previewed for an exact editor selection. */
   sourceMediaPreviewsComplete?: boolean;
   /**

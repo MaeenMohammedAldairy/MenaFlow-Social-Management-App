@@ -32,7 +32,18 @@ class Query {
   offset(value) { this.start = value; return this; }
   orderBy() { return this; }
   for() { return this; }
-  innerJoin() { throw new Error("fixture does not use grouped historical joins"); }
+  // The list endpoint aggregates counts in SQL. The fixture returns whole rows,
+  // so grouping is a no-op and `summarizeProductExtractionSuggestions` reads a
+  // missing `total` as zero — which is exactly what a client should see when no
+  // counted rows came back.
+  groupBy() { return this; }
+  // Joins are not emulated: every fixture row is flat, so a join would have to
+  // merge two tables by hand. Returning `this` keeps the source query's shape
+  // (`.from(...).innerJoin(...).where(...)`) while the `where` clause — which the
+  // fixture does understand — decides the rows. A test that needs real joins
+  // belongs in the PostgreSQL suite, not here.
+  innerJoin() { return this; }
+  leftJoin() { return this; }
   then(resolve, reject) {
     const rows = (fixture.rows[this.table] ?? []).filter(this.predicate ?? (() => true));
     const start = this.start ?? 0;
@@ -65,7 +76,7 @@ const mockedDb = {
   } }) }),
 };
 const stubs = {
-  "drizzle-orm": `const x=globalThis.__productRouteFixture.op; export const {and,eq,ne,gt,inArray,sql}=x; export const exists=()=>()=>true,isNotNull=()=>{},asc=()=>{},desc=()=>{},gte=()=>{},notInArray=()=>{};`,
+  "drizzle-orm": `const x=globalThis.__productRouteFixture.op; export const {and,eq,ne,gt,inArray,sql}=x; export const exists=()=>()=>true,isNotNull=()=>()=>true,asc=()=>{},desc=()=>{},gte=()=>()=>true,notInArray=(field,values)=>row=>!values.includes(field(row));`,
   "@workspace/db": `const x=globalThis.__productRouteFixture; export const db=x.db; export const {${names.join(",")}}=x.tables;`,
   "meta-inbox-utils": `export const metaString=x=>typeof x==='string'?x.trim():'';`,
   "product-source-media": `export const resolveWhatsAppSourceMediaIds=async input=>{const x=globalThis.__productRouteFixture; x.sourceInput=input; return x.sources.filter(id=>!input.candidateMediaIds || input.candidateMediaIds.includes(id));};`,
@@ -82,9 +93,9 @@ const stubs = {
   "product-intake-policy": `export const buildChangeDiff=()=>{};`,
   "product-intake-service": `export const recordExtractionEvent=async()=>{},recordProductChanges=async()=>{},requireProductWriter=(req,res,next)=>req.get('x-writer')?next():res.status(403).json({error:'writer required'});`,
   "product-extraction-reasons": `export const extractionReasonMessage=()=>{};`,
-  "product-extraction-media-policy": `export const productExtractionMediaStateMessage=()=>{};`,
+  "product-extraction-media-policy": `export const productExtractionMediaStateMessage=(state)=>state==='partial'?'لم تُقرأ كل الصور':state==='included'?'قُرئت كل الصور':null,productExtractionAlbumCompletionMessage=(completion,counts)=>completion==='sealed_partial'?'لم يكتمل الألبوم خلال مهلة الانتظار'+(counts&&typeof counts.expected==='number'&&typeof counts.stored==='number'?\`: وصلت \${counts.stored} من \${counts.expected}\`:''):completion==='complete'?'وصلت كل صور الألبوم':null;`,
   "product-route-helpers": `export const mediaUrls=()=>{},mediaRequestOrigin=()=>{},productMediaUrl=()=>{},catalogProductResponse=async x=>x;`,
-  "logger": `export const logger={warn(){},error(){},info(){}};`,
+  "logger": `const x=globalThis.__productRouteFixture; export const logger={warn(){},error(e){x.errors.push(String(e&&e.stack||e))},info(){}};`,
 };
 
 async function withRoutes(run, options = {}) {
@@ -428,6 +439,54 @@ test("an advertisement with sizes creates one draft per chosen size", async () =
     assert.equal(response.status, 422);
     assert.match((await response.json()).error, /عملة/);
     assert.equal(fixture.inserted.length, inserted);
+  });
+});
+
+test("a sealed album is explained as a deadline, not as an incomplete reading", async () => {
+  await withRoutes(async (url) => {
+    const base = {
+      workspaceId: "ws", status: "review", classification: "product",
+      senderRole: "customer", aiModel: "test", itemIndex: 1, version: 1,
+      mediaState: "partial", sources: [],
+    };
+    const data = (album_completion, vision) => ({
+      name: "ساعة", description: "وصف", price: "10", currency: "YER",
+      availability: "in_stock", sku: null, aliases: [],
+      album_completion,
+      ...(vision ? { vision_images: vision } : {}),
+    });
+    fixture.rows.productExtractionSuggestions = [
+      { ...base, id: "sealed", groupKey: "g-sealed", extractedData: data("sealed_partial", { sent: 5, stored: 3, used: 3 }) },
+      { ...base, id: "whole", groupKey: "g-whole", mediaState: "included", extractedData: data("complete", { sent: 4, stored: 4, used: 4 }) },
+      // A row written before album completion existed must not invent a verdict.
+      { ...base, id: "legacy", groupKey: "g-legacy", extractedData: data(undefined) },
+    ];
+    const response = await fetch(`${url}/social/products/whatsapp-extractions`, {
+      headers: { "x-workspace": "ws", "x-owner": "owner" },
+    });
+    assert.equal(response.status, 200, JSON.stringify(fixture.errors));
+    const body = await response.json();
+    const byId = Object.fromEntries(body.suggestions.map((row) => [row.id, row]));
+
+    assert.equal(byId.sealed.albumCompletion, "sealed_partial");
+    // The counts come from the stored vision row, so the sentence reports what
+    // actually arrived rather than a number the card guessed.
+    assert.match(byId.sealed.albumCompletionMessage, /3/);
+    assert.match(byId.sealed.albumCompletionMessage, /5/);
+    assert.match(byId.sealed.albumCompletionMessage, /مهلة الانتظار/);
+    // The generic photo sentence stays separate: one talks about arrival, the
+    // other about whether the model read what arrived.
+    assert.notEqual(byId.sealed.albumCompletionMessage, byId.sealed.mediaStateMessage);
+    // `partial` even though every stored photo was read — the point is that 2
+    // declared photos never arrived, and the card already knows it.
+    assert.equal(byId.sealed.mediaState, "partial");
+
+    assert.equal(byId.whole.albumCompletion, "complete");
+    // A whole album has no warning to give the merchant.
+    assert.equal(byId.whole.albumCompletionMessage, null);
+
+    assert.equal(byId.legacy.albumCompletion, null);
+    assert.equal(byId.legacy.albumCompletionMessage, null);
   });
 });
 
