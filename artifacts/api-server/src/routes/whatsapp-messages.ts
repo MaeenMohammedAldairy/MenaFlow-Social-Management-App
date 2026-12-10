@@ -511,7 +511,11 @@ router.get(
                 ]),
                 and(
                   eq(whatsappProductExtractionJobs.status, "pending"),
-                  eq(whatsappProductExtractionJobs.lastError, "PAUSED_AI_QUOTA"),
+                  or(
+                    eq(whatsappProductExtractionJobs.reasonCode, "PAUSED_AI_QUOTA"),
+                    eq(whatsappProductExtractionJobs.lastError, "PAUSED_AI_QUOTA"),
+                    sql`${whatsappProductExtractionJobs.lastError} like 'SUBSCRIPTION_LIMIT_REACHED%'`,
+                  ),
                 ),
               ),
             ),
@@ -923,6 +927,7 @@ router.get(
       const coverageJobs = coverageMemberIds.length ? await db.select({
         messageId: whatsappProductExtractionJobs.messageId,
         status: whatsappProductExtractionJobs.status,
+        reasonCode: whatsappProductExtractionJobs.reasonCode,
         lastError: whatsappProductExtractionJobs.lastError,
         updatedAt: whatsappProductExtractionJobs.updatedAt,
       }).from(whatsappProductExtractionJobs).where(and(

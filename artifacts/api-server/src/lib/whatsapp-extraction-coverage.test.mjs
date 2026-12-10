@@ -26,7 +26,13 @@ test("uses latest reading; legacy and ambiguous results are not guessed", () => 
 
 test("group status favors active work, then the newest terminal outcome", async () => {
   const { whatsappGroupJobDisplay } = await import("./whatsapp-extraction-coverage.ts");
-  const job = (messageId, status, lastError, day) => ({ messageId, status, lastError, updatedAt: new Date(`2026-01-${day}T00:00:00Z`) });
+  const job = (messageId, status, lastError, day, reasonCode = null) => ({
+    messageId,
+    status,
+    reasonCode,
+    lastError,
+    updatedAt: new Date(`2026-01-${day}T00:00:00Z`),
+  });
   const needsText = job("a", "complete", "PRODUCT_TEXT_REQUIRED", "02");
   assert.deepEqual(whatsappGroupJobDisplay(["a"], [needsText]), { status: null, outcome: "needs_text" });
   assert.deepEqual(whatsappGroupJobDisplay(["a", "b"], [needsText, job("b", "processing", null, "01")]), { status: "processing", outcome: null });
@@ -34,8 +40,28 @@ test("group status favors active work, then the newest terminal outcome", async 
   assert.deepEqual(whatsappGroupJobDisplay(["a", "b"], [job("a", "failed", "x", "01"), job("b", "complete", null, "03")]), { status: null, outcome: null });
   assert.deepEqual(whatsappGroupJobDisplay(["a", "b"], [needsText, job("b", "failed", "x", "03")]), { status: "failed", outcome: null });
   assert.deepEqual(whatsappGroupJobDisplay(["b"], [needsText]), { status: null, outcome: null });
-  const quotaPaused = job("a", "pending", "PAUSED_AI_QUOTA", "04");
-  assert.deepEqual(whatsappGroupJobDisplay(["a"], [quotaPaused]), { status: null, outcome: "quota_paused" });
+  const quotaPaused = job(
+    "a",
+    "pending",
+    "SUBSCRIPTION_LIMIT_REACHED:aiGenerations",
+    "04",
+    "PAUSED_AI_QUOTA",
+  );
+  assert.deepEqual(whatsappGroupJobDisplay(["a"], [quotaPaused]), {
+    status: null,
+    outcome: "quota_paused",
+  });
+  const quotaPausedWithEarlierError = job(
+    "b",
+    "pending",
+    "WHATSAPP_ALBUM_MEDIA_INCOMPLETE",
+    "04",
+    "PAUSED_AI_QUOTA",
+  );
+  assert.deepEqual(
+    whatsappGroupJobDisplay(["b"], [quotaPausedWithEarlierError]),
+    { status: null, outcome: "quota_paused" },
+  );
   assert.deepEqual(whatsappGroupJobDisplay(["a", "b"], [quotaPaused, job("b", "processing", null, "05")]), { status: "processing", outcome: null });
 });
 
