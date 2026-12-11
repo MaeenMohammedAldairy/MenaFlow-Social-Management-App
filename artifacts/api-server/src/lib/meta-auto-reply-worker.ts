@@ -539,7 +539,14 @@ async function markJob(
   // This function only records the automation outcome.
 }
 
-async function claimNextJob() {
+/**
+ * Claims the next due job, honouring the "a later direct turn cannot overtake an
+ * unfinished earlier one" rule shared with the WhatsApp queue.
+ *
+ * Exported because `journey-hardening.postgres.test.mjs` reproduces that ordering
+ * against real DDL; it is not called from anywhere else in the server.
+ */
+export async function claimNextMetaAutoReplyJob() {
   const now = new Date();
   await db
     .update(menaMetaInboxItems)
@@ -1237,7 +1244,13 @@ async function processJob(job: typeof menaMetaAutoReplyJobs.$inferSelect) {
       .where(
         and(
           eq(menaMetaAutoReplyJobs.id, job.id),
+          eq(menaMetaAutoReplyJobs.workspaceId, job.workspaceId),
           eq(menaMetaAutoReplyJobs.status, "processing"),
+          // A worker that lost its lease (slow model call, GC pause) must not
+          // send: another worker reclaimed the job, and the same customer would
+          // otherwise get the reply twice.
+          eq(menaMetaAutoReplyJobs.attempts, job.attempts),
+          gt(menaMetaAutoReplyJobs.leaseExpiresAt, new Date()),
         ),
       )
       .returning({ id: menaMetaAutoReplyJobs.id });
@@ -1381,7 +1394,7 @@ export async function processMetaAutoReplyQueue(limit = 5): Promise<void> {
   processing = true;
   try {
     for (let count = 0; count < limit; count += 1) {
-      const job = await claimNextJob();
+      const job = await claimNextMetaAutoReplyJob();
       if (!job) break;
       try {
         await processJob(job);

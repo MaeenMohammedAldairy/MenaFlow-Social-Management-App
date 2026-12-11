@@ -37,7 +37,8 @@ export type AlertEventType =
   | "publish_failure"
   | "new_order"
   | "quota_exhausted"
-  | "subscription_warning";
+  | "subscription_warning"
+  | "auto_reply_draft";
 
 /** A React Query key prefix: `["meta-inbox"]` matches every key starting with it. */
 export type QueryKeyPrefix = readonly string[];

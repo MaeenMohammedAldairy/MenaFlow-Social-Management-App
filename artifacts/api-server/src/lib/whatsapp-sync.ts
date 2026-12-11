@@ -1845,7 +1845,11 @@ async function processWhatsAppAutoReplyAsync(input: {
       await chatHasNewerWaitingWhatsAppAutoReply({
         workspaceId: input.connection.workspaceId,
         instanceName: input.instanceName,
-        remoteJidHash: input.remoteJidHash,
+        remoteJidHashes: whatsappDirectConversationKeys(
+          input.connection.workspaceId,
+          input.instanceName,
+          input.remoteJid,
+        ),
         claimId: input.claimId,
         messageTimestamp: input.messageTimestamp,
       })
@@ -2432,7 +2436,9 @@ export async function processWhatsAppAutoReplyQueue(
 async function chatHasNewerWaitingWhatsAppAutoReply(input: {
   workspaceId: string;
   instanceName: string;
-  remoteJidHash: string;
+  /** Every key rotation's hash of the chat, because rows written before
+   *  ENCRYPTION_KEY was rotated carry the previous key's hash. */
+  remoteJidHashes: readonly string[];
   claimId: string;
   messageTimestamp: Date;
 }): Promise<boolean> {
@@ -2461,7 +2467,9 @@ async function chatHasNewerWaitingWhatsAppAutoReply(input: {
       and(
         eq(menaWhatsAppAutoReplyEvents.workspaceId, input.workspaceId),
         eq(menaWhatsAppAutoReplyEvents.instanceName, input.instanceName),
-        eq(menaWhatsAppDirectMessages.remoteJidHash, input.remoteJidHash),
+        inArray(menaWhatsAppDirectMessages.remoteJidHash, [
+          ...input.remoteJidHashes,
+        ]),
         inArray(menaWhatsAppAutoReplyEvents.status, ["queued", "processing"]),
         gt(menaWhatsAppDirectMessages.messageTimestamp, input.messageTimestamp),
         ne(menaWhatsAppAutoReplyEvents.id, input.claimId),

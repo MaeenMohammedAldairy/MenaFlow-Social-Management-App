@@ -458,7 +458,7 @@ type AutoReplyDecisionBreakdown = {
  * Decision telemetry written by the self-correcting pipeline ("did the reply
  * pass on the first try, need one correction pass, ask a clarifying question,
  * or get withheld?"). Reads a column that only exists after
- * 20261207240000_auto_reply_decision.sql lands, so a missing column throws and
+ * 20261211031130_auto_reply_decision.sql lands, so a missing column throws and
  * this returns null instead of taking the whole console page down with it.
  */
 const AUTO_REPLY_DECISION_TABLES = {

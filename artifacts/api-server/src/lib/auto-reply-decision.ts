@@ -6,7 +6,7 @@
  * of a single "failed" pile.
  *
  * The `auto_reply_decision` column ships in migration
- * `20261207240000_auto_reply_decision.sql`. Until that migration is applied,
+ * `20261211031130_auto_reply_decision.sql`. Until that migration is applied,
  * every write fails — and a "column does not exist" error disables telemetry
  * for the rest of the process (logged once) instead of spamming a warning per
  * job. A transient error (connection reset, lock timeout) only skips that one

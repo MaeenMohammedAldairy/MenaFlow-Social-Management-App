@@ -262,6 +262,47 @@ test("redacts phone numbers written in Arabic-Indic and Extended Arabic-Indic di
   assert.equal(extended.includes("۷۷۷۱۲۳۴۵۶"), false);
 });
 
+test("conversation keys cover every configured key so a key rotation never strands a thread", () => {
+  const configuredKey = process.env.ENCRYPTION_KEY;
+  const configuredPrevious = process.env.ENCRYPTION_KEY_PREVIOUS;
+  try {
+    process.env.ENCRYPTION_KEY = "current-key";
+    delete process.env.ENCRYPTION_KEY_PREVIOUS;
+    const single = whatsappDirectConversationKeys(
+      "ws",
+      "inst",
+      "967777123456@s.whatsapp.net",
+    );
+    assert.equal(single.length, 1);
+
+    // A rotation rotates the lookup hash, so the worker must find the row that
+    // was written under the previous key. Only the current key is written now;
+    // both must be searched.
+    process.env.ENCRYPTION_KEY_PREVIOUS = "previous-key";
+    const rotated = whatsappDirectConversationKeys(
+      "ws",
+      "inst",
+      "967777123456@s.whatsapp.net",
+    );
+    assert.equal(rotated.length, 2);
+    assert.equal(rotated.includes(single[0]), true);
+    assert.notEqual(rotated[0], rotated[1]);
+
+    // Both keys configured but identical must not produce a duplicate lookup
+    // (DISTINCT on a duplicate IN list would silently return two rows for one).
+    process.env.ENCRYPTION_KEY_PREVIOUS = "current-key";
+    assert.equal(
+      whatsappDirectConversationKeys("ws", "inst", "967777123456@s.whatsapp.net").length,
+      1,
+    );
+  } finally {
+    if (configuredKey === undefined) delete process.env.ENCRYPTION_KEY;
+    else process.env.ENCRYPTION_KEY = configuredKey;
+    if (configuredPrevious === undefined) delete process.env.ENCRYPTION_KEY_PREVIOUS;
+    else process.env.ENCRYPTION_KEY_PREVIOUS = configuredPrevious;
+  }
+});
+
 test("redacts emails, URLs and WhatsApp JIDs anywhere in free text", () => {
   const redacted = redactWhatsAppPrivateData(
     "مراسلتي على fatima@example.com أو عبر https://wa.me/967777123456 أو 967777123456@s.whatsapp.net",
