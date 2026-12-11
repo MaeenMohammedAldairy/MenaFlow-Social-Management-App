@@ -1,0 +1,35 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+
+const route = readFileSync(new URL("./posts-read.ts", import.meta.url), "utf8");
+const spec = readFileSync(
+  new URL("../../../../lib/api-spec/openapi.yaml", import.meta.url),
+  "utf8",
+);
+
+test("posts-read exposes a single-post GET endpoint after static routes", () => {
+  assert.match(route, /router\.get\("\/posts\/:id", requireWorkspace/);
+  assert.match(route, /المنشور غير موجود في مساحة العمل الحالية/);
+  const eventsIndex = route.indexOf('router.get("/posts/events"');
+  const singleIndex = route.indexOf('router.get("/posts/:id"');
+  assert.ok(eventsIndex > -1 && singleIndex > -1, "routes must exist");
+  assert.ok(
+    singleIndex > eventsIndex,
+    "single-post route must be registered after /posts/events to avoid shadowing static routes",
+  );
+});
+
+test("openapi declares GET /posts/{id}", () => {
+  assert.match(spec, /\/posts\/\{id\}:\n\s+get:\n\s+operationId: getPost/);
+  assert.match(spec, /operationId: getPost[\s\S]*?operationId: updatePost/);
+});
+
+test("generated api client exposes getPost()", () => {
+  const client = readFileSync(
+    new URL("../../../../lib/api-client-react/src/generated/api.ts", import.meta.url),
+    "utf8",
+  );
+  assert.match(client, /export const getPost = async \(id: string/);
+  assert.match(client, /export function useGetPost/);
+});

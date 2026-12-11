@@ -126,12 +126,29 @@ export function engagementSummary(
  * successful one carries a timestamp. Age is measured against `now` so the
  * tests do not depend on the clock.
  */
+export function metricErrorLabel(error: string | null | undefined): string {
+  if (!error) return "تعذّر تحديث أرقام هذه المنصة.";
+  if (/permission|not authorized|oauth|access token/i.test(error)) {
+    return "تعذّر تحديث الأرقام بسبب صلاحيات الحساب. أعد ربط الحساب ثم حاول لاحقاً.";
+  }
+  if (/valid insights metric|invalid metric|#100|تعذّر تحميل بعض مقاييس/i.test(error)) {
+    return "بعض مقاييس المنصة غير مدعومة أو غير متاحة حالياً لهذا المنشور.";
+  }
+  return "تعذّر تحديث أرقام هذه المنصة.";
+}
+
 export function metricsFreshness(
   metric: PostMetricSnapshot,
   now: number = Date.now(),
+  options?: { hasValues?: boolean },
 ): { stale: boolean; label: string | null } {
   if (metric.error) {
-    return { stale: true, label: "تعذّر تحديث الأرقام" };
+    return {
+      stale: true,
+      label: options?.hasValues
+        ? "قراءة جزئية — بعض المقاييس غير متاحة"
+        : "تعذّر تحديث الأرقام",
+    };
   }
   if (!metric.fetchedAt) return { stale: true, label: null };
   const fetched = Date.parse(metric.fetchedAt);

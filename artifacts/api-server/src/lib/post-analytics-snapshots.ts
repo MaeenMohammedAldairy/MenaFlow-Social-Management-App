@@ -59,8 +59,10 @@ export async function persistPublicationMetricSnapshot(input: {
         permalinkUrl: permalinkFromResult(input.publishResults, input.channel),
         publishedAt: publishedAtFromResult(input.publishResults, input.channel),
         lastSyncedAt: input.collectedAt,
-        syncStatus: input.outcome.ok ? "success" : "failed",
-        syncError: input.outcome.ok ? null : input.outcome.error.slice(0, 500),
+        syncStatus: input.outcome.ok && !input.outcome.error ? "success" : "failed",
+        syncError: input.outcome.ok
+          ? (input.outcome.error ? input.outcome.error.slice(0, 500) : null)
+          : input.outcome.error.slice(0, 500),
         updatedAt: input.collectedAt,
       })
       .onConflictDoUpdate({
@@ -80,9 +82,9 @@ export async function persistPublicationMetricSnapshot(input: {
             input.channel,
           ),
           lastSyncedAt: input.collectedAt,
-          syncStatus: input.outcome.ok ? "success" : "failed",
+          syncStatus: input.outcome.ok && !input.outcome.error ? "success" : "failed",
           syncError: input.outcome.ok
-            ? null
+            ? (input.outcome.error ? input.outcome.error.slice(0, 500) : null)
             : input.outcome.error.slice(0, 500),
           updatedAt: input.collectedAt,
         },

@@ -15,8 +15,10 @@
 import React, { useCallback, useMemo, useState } from "react";
 import {
   AccessibilityInfo,
+  ActivityIndicator,
   Linking,
   Modal,
+  PanResponder,
   Pressable,
   RefreshControl,
   View,
@@ -29,7 +31,6 @@ import { AppAlert as Alert, showAppNotice } from "@/components/AppFeedback";
 import { CairoText as Text } from "@/components/CairoTypography";
 import {
   LucideIcon as Icon,
-  type LucideIconName,
 } from "@/components/LucideIcon";
 import { Skeleton } from "@/components/Skeleton";
 import { SocialPlatformIcon } from "@/components/SocialPlatformIcon";
@@ -48,195 +49,49 @@ import {
   useContentPublishingWorkflow,
   type MetaChannel,
 } from "@/hooks/use-content-publishing-workflow";
-import { useStudio, type Channel, type Post } from "@/context/StudioContext";
+import { mapApiPost, useStudio, type Channel, type Post } from "@/context/StudioContext";
 import {
   getGetSocialConnectionsQueryKey,
+  getPost,
   getSocialConnections,
 } from "@workspace/api-client-react";
 import { isLocalAuthDisabled } from "@/constants/auth";
 import { ContentPostDialogs } from "@/components/content/ContentPostDialogs";
-import { PostPreviewModal } from "@/components/content/PostPreviewModal";
 import { styles } from "@/components/content/content-styles";
+import { DetailsSectionHeader, EngagementCard, MetaRow } from "@/components/content/PostDetailSections";
 import { PostAnalyticsHistoryPanel } from "@/components/analytics/PostAnalyticsHistoryPanel";
 import {
-  formatArabicDate,
   formatArabicDateTime,
   formatArabicNumber,
 } from "@/lib/formatting";
 import {
   displayPostTitle,
   hasPostTitle,
-  mediaPreviewUrl,
-  mediaUrlForApp,
   platformLabel,
   postMediaType,
   postReadiness,
   publishReasonLabel,
   statusInfo,
-  whatsappMediaIdFromUrl,
 } from "@/lib/content-utils";
 import {
-  engagementRateByReach,
-  metricsFreshness,
-  type PostMetricSnapshot,
-} from "@/lib/post-engagement";
+  SOURCE_LABELS,
+  buildViewableMedia,
+  channelResults,
+  fullMediaUrl,
+  hexColorForChannel,
+  importedPermalink,
+  instagramBody,
+  isUnknownFacebook,
+  mediaThumbnail,
+  publishResultTone,
+  publishStatusLabel,
+  readinessMessageFor,
+  statusStripTheme,
+} from "@/lib/post-detail-helpers";
+
 import { formatUserErrorMessage } from "@/lib/user-error-message";
 
 const POSTS_FALLBACK = "/(tabs)/content" as const;
-
-const SOURCE_LABELS: Record<string, string> = {
-  whatsapp: "رسالة واتساب",
-  meta_import: "منشور مستورد من ميتا",
-  product: "منتج من الكتالوج",
-  extraction: "مستخرج من رسالة",
-  order: "طلب",
-  publication: "نشر",
-  manual: "إنشاء يدوي",
-};
-
-const PUBLISH_STATUS_LABELS: Record<string, string> = {
-  published: "تم النشر",
-  failed: "تعذّر النشر",
-  unknown: "غير مؤكد",
-  publishing: "جارٍ النشر",
-  scheduled: "مجدول",
-  skipped: "لم يُرسل",
-};
-
-type MetricKey =
-  | "likes"
-  | "comments"
-  | "shares"
-  | "saves"
-  | "reach"
-  | "impressions"
-  | "clicks";
-
-const METRIC_ROWS: ReadonlyArray<{
-  key: MetricKey;
-  label: string;
-  icon: LucideIconName;
-}> = [
-  { key: "likes", label: "إعجاب", icon: "heart" },
-  { key: "comments", label: "تعليق", icon: "message-circle" },
-  { key: "shares", label: "مشاركة", icon: "share-2" },
-  { key: "saves", label: "حفظ", icon: "save" },
-  { key: "reach", label: "وصول", icon: "users" },
-  { key: "impressions", label: "ظهور", icon: "eye" },
-  { key: "clicks", label: "نقرة", icon: "link-2" },
-];
-
-type ChannelPublishResult = {
-  channel: MetaChannel;
-  status: string;
-  url: string | null;
-  reason: unknown;
-};
-
-function isMetaChannel(channel: Channel): channel is MetaChannel {
-  return channel === "facebook" || channel === "instagram";
-}
-
-function channelResults(post: Post): ChannelPublishResult[] {
-  return post.channels.filter(isMetaChannel).flatMap((channel) => {
-    const result = post.publishResults?.[channel];
-    if (!result || typeof result !== "object") return [];
-    const record = result as Record<string, unknown>;
-    if (typeof record.status !== "string") return [];
-    return [
-      {
-        channel,
-        status: record.status,
-        url:
-          typeof record.url === "string" && record.url.startsWith("https://")
-            ? record.url
-            : null,
-        reason: record.reason,
-      },
-    ];
-  });
-}
-
-function publishStatusLabel(status: string): string {
-  return PUBLISH_STATUS_LABELS[status] ?? status;
-}
-
-function readinessMessageFor(post: Post): string | null {
-  const { hasText, hasMedia } = postReadiness(post);
-  if (!hasText && !hasMedia) {
-    return "أضف نصاً وأرفق وسيطاً واحداً على الأقل قبل الاعتماد أو النشر.";
-  }
-  if (!hasText) return "أضف نصاً للمنشور قبل اعتماده أو نشره.";
-  if (!hasMedia)
-    return "أرفق وسيطاً واحداً على الأقل قبل اعتماد المنشور أو نشره.";
-  return null;
-}
-
-/**
- * The image a media slot can actually render. Videos only get a real thumbnail
- * when one was generated; the raw file must never reach `<Image>` or it flips
- * into a permanent error state.
- */
-function mediaThumbnail(
-  post: Post,
-  mediaUrl: string,
-  index: number,
-  previewUrls: Record<string, string>,
-): string | null {
-  if (postMediaType(post, mediaUrl) === "image") {
-    return mediaPreviewUrl(
-      mediaUrl,
-      post.mediaPreviewUrls?.[index],
-      previewUrls,
-    );
-  }
-  const mediaId = whatsappMediaIdFromUrl(mediaUrl);
-  const thumbnail =
-    (mediaId ? previewUrls[`${mediaId}:thumbnail`] : undefined) ??
-    post.mediaPreviewUrls?.[index];
-  return thumbnail ? mediaUrlForApp(thumbnail) : null;
-}
-
-/** The original (not thumbnail) URL for the full-screen viewer. */
-function fullMediaUrl(
-  mediaUrl: string,
-  previewUrls: Record<string, string>,
-): string {
-  const mediaId = whatsappMediaIdFromUrl(mediaUrl);
-  return mediaUrlForApp(
-    (mediaId ? previewUrls[mediaId] : undefined) ?? mediaUrl,
-  );
-}
-
-function instagramBody(post: Post): string | null {
-  const body = post.metadata?.instagramBody;
-  if (typeof body !== "string") return null;
-  const trimmed = body.trim();
-  return trimmed && trimmed !== post.body.trim() ? trimmed : null;
-}
-
-function importedPermalink(post: Post): string | null {
-  const url = post.metadata?.permalinkUrl;
-  return typeof url === "string" && url.startsWith("https://") ? url : null;
-}
-
-function isUnknownFacebook(post: Post): boolean {
-  const result = post.publishResults?.facebook;
-  return (
-    Boolean(result) &&
-    typeof result === "object" &&
-    (result as Record<string, unknown>).status === "unknown"
-  );
-}
-
-function hexColorForChannel(
-  channel: Channel,
-  colors: ReturnType<typeof useColors>,
-): string {
-  if (channel === "facebook") return colors.facebook;
-  if (channel === "instagram") return colors.instagram;
-  return colors.green;
-}
 
 export function PostDetailScreen({ userId }: { userId: string | null }) {
   const colors = useColors();
@@ -252,13 +107,48 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
     publishPost,
     deletePost,
     refreshPosts,
+    loadMorePosts,
+    loadingMorePosts,
+    hasMorePosts,
+    cachePost,
     autoPublishSettings,
   } = useStudio();
-  const post = useMemo(
+  const postFromStore = useMemo(
     () => posts.find((item) => item.id === routeId) ?? null,
     [posts, routeId],
   );
-  const mediaPreviewUrls = useWhatsAppMediaPreviewRefresh(posts);
+  const [fetchingMissingPost, setFetchingMissingPost] = useState(false);
+  const [missingPostLookup, setMissingPostLookup] = useState<
+    "idle" | "loading" | "not_found" | "error"
+  >("idle");
+
+  React.useEffect(() => {
+    if (!ready || !routeId || postFromStore) return;
+    let active = true;
+    setFetchingMissingPost(true);
+    setMissingPostLookup("loading");
+    void getPost(routeId)
+      .then((item) => {
+        if (!active) return;
+        cachePost(mapApiPost(item));
+        setMissingPostLookup("idle");
+      })
+      .catch((error) => {
+        if (!active) return;
+        const status = (error as { status?: number } | null)?.status;
+        setMissingPostLookup(status === 404 ? "not_found" : "error");
+      })
+      .finally(() => {
+        if (active) setFetchingMissingPost(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [ready, routeId, postFromStore, cachePost]);
+
+  const post = postFromStore;
+  const relevantPosts = useMemo(() => (post ? [post] : []), [post]);
+  const mediaPreviewUrls = useWhatsAppMediaPreviewRefresh(relevantPosts);
   const publishingWorkflow = useContentPublishingWorkflow({
     autoPublish: autoPublishSettings.enabled,
     autoPublishChannels: autoPublishSettings.channels,
@@ -268,29 +158,12 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
     posts,
   });
   const {
-    publishDialogPostId,
-    setPublishDialogPostId,
     publishing,
-    publishMessage,
-    setPublishMessage,
-    publishOutcome,
-    setPublishOutcome,
-    publishChannelResults,
-    setPublishChannelResults,
-    selectedPublishChannels,
-    setSelectedPublishChannels,
-    resumingPartial,
-    retryChannels,
-    setRetryChannels,
-    retryConfirmationVisible,
-    setRetryConfirmationVisible,
     verifyingPostId,
     verificationFeedback,
     onPublish,
-    togglePublishChannel,
     onApprove,
     onVerifyFacebookStatus,
-    publishAndShowResult,
   } = publishingWorkflow;
 
   // The publish dialog needs the platforms actually linked to this workspace,
@@ -320,16 +193,44 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
   const [refreshing, setRefreshing] = useState(false);
   const [approving, setApproving] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [statusAction, setStatusAction] = useState<"idle" | "saving_draft" | "sending_review">("idle");
   const [editingPostId, setEditingPostId] = useState<string | null>(null);
   const [editingBody, setEditingBody] = useState("");
   const [editingMediaUrls, setEditingMediaUrls] = useState<string[]>([]);
   const [failedMediaUrls, setFailedMediaUrls] = useState<Set<string>>(
     () => new Set(),
   );
-  const [viewer, setViewer] = useState<{ uri: string; label: string } | null>(
+  const [viewer, setViewer] = useState<{ items: { uri: string; originalUrl: string; label: string; key: string }[]; index: number } | null>(
     null,
   );
-  const [previewOpen, setPreviewOpen] = useState(false);
+  const [viewerImageStatus, setViewerImageStatus] = useState<"loading" | "loaded" | "error">("loading");
+  const viewerUri = viewer?.items[viewer.index]?.uri ?? null;
+  React.useEffect(() => {
+    setViewerImageStatus("loading");
+  }, [viewerUri]);
+  const viewerRef = React.useRef(viewer);
+  viewerRef.current = viewer;
+  const viewerSwipe = React.useRef(
+    PanResponder.create({
+      onMoveShouldSetPanResponder: (_, g) =>
+        Math.abs(g.dx) > 18 && Math.abs(g.dx) > Math.abs(g.dy) * 1.2,
+      onPanResponderRelease: (_, g) => {
+        const current = viewerRef.current;
+        if (!current || current.items.length < 2) return;
+        if (g.dx > 40) {
+          setViewer((cur) =>
+            cur
+              ? { ...cur, index: (cur.index - 1 + cur.items.length) % cur.items.length }
+              : cur,
+          );
+        } else if (g.dx < -40) {
+          setViewer((cur) =>
+            cur ? { ...cur, index: (cur.index + 1) % cur.items.length } : cur,
+          );
+        }
+      },
+    }),
+  ).current;
   const markMediaFailed = useCallback((mediaUrl: string) => {
     setFailedMediaUrls((current) => new Set(current).add(mediaUrl));
   }, []);
@@ -338,10 +239,32 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
     setRefreshing(true);
     try {
       await refreshPosts();
+    } catch (error) {
+      showAppNotice({
+        title: "تعذر تحديث المنشورات",
+        message: formatUserErrorMessage(error, "تحقق من الاتصال ثم أعد المحاولة."),
+        tone: "error",
+      });
     } finally {
       setRefreshing(false);
     }
   }, [refreshPosts]);
+
+  const retryMissingPost = useCallback(() => {
+    if (!routeId) return;
+    setMissingPostLookup("loading");
+    setFetchingMissingPost(true);
+    void getPost(routeId)
+      .then((item) => {
+        cachePost(mapApiPost(item));
+        setMissingPostLookup("idle");
+      })
+      .catch((error) => {
+        const status = (error as { status?: number } | null)?.status;
+        setMissingPostLookup(status === 404 ? "not_found" : "error");
+      })
+      .finally(() => setFetchingMissingPost(false));
+  }, [routeId, cachePost]);
 
   const onEdit = (target: Post) => {
     setEditingPostId(target.id);
@@ -350,6 +273,7 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
   };
 
   const onDelete = (target: Post) => {
+    if (deleting) return;
     Alert.alert(
       "حذف المنشور؟",
       target.status === "published"
@@ -408,24 +332,38 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
     }
   };
 
-  const onSaveDraft = (target: Post) => {
-    void updatePostStatus(target.id, "draft").catch((error) =>
+  const onSaveDraft = async (target: Post) => {
+    if (statusAction !== "idle") return;
+    setStatusAction("saving_draft");
+    try {
+      await updatePostStatus(target.id, "draft");
+      AccessibilityInfo.announceForAccessibility("تم حفظ المنشور كمسودة");
+    } catch (error) {
       showAppNotice({
         title: "تعذر حفظ المسودة",
         message: formatUserErrorMessage(error, "تعذر تحديث حالة المنشور."),
         tone: "error",
-      }),
-    );
+      });
+    } finally {
+      setStatusAction("idle");
+    }
   };
 
-  const onSendToReview = (target: Post) => {
-    void updatePostStatus(target.id, "review").catch((error) =>
+  const onSendToReview = async (target: Post) => {
+    if (statusAction !== "idle") return;
+    setStatusAction("sending_review");
+    try {
+      await updatePostStatus(target.id, "review");
+      AccessibilityInfo.announceForAccessibility("تم إرسال المنشور للمراجعة");
+    } catch (error) {
       showAppNotice({
         title: "تعذر إرسال المنشور للمراجعة",
         message: formatUserErrorMessage(error, "تعذر تحديث حالة المنشور."),
         tone: "error",
-      }),
-    );
+      });
+    } finally {
+      setStatusAction("idle");
+    }
   };
 
   const header = (
@@ -482,29 +420,74 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
               <Skeleton width="54%" height={10} radius={5} />
             </View>
           </Panel>
+        ) : fetchingMissingPost || missingPostLookup === "loading" ? (
+          <Panel>
+            <View
+              accessible
+              accessibilityLabel="جارٍ تحميل تفاصيل المنشور"
+              style={styles.detailsStack}
+            >
+              <Skeleton width={96} height={22} radius={11} />
+              <Skeleton width="86%" height={18} radius={6} />
+              <Skeleton width="100%" height={10} radius={5} />
+              <Skeleton width="94%" height={10} radius={5} />
+              <Skeleton width="62%" height={10} radius={5} />
+              <Skeleton style={styles.skeletonMediaBlock} />
+              <Skeleton width="100%" height={48} radius={15} />
+            </View>
+          </Panel>
         ) : (
           <>
             <EmptyState
-              icon="file-text"
-              title="المنشور غير موجود"
+              icon={missingPostLookup === "error" ? "alert-circle" : "file-text"}
+              title={
+                missingPostLookup === "error"
+                  ? "تعذّر تحميل المنشور"
+                  : "المنشور غير موجود"
+              }
               body={
-                routeId
-                  ? "لا يوجد منشور بهذا المعرّف في مساحة العمل الحالية. قد يكون محذوفاً، أو لم يُحمَّل بعد ضمن الصفحات المسحوبة من الخادم."
-                  : "لم يصل معرّف المنشور مع هذا الرابط."
+                !routeId
+                  ? "لم يصل معرّف المنشور مع هذا الرابط."
+                  : missingPostLookup === "error"
+                    ? "تعذّر جلب تفاصيل المنشور من الخادم. تحقق من الاتصال ثم أعد المحاولة."
+                    : "لا يوجد منشور بهذا المعرّف في مساحة العمل الحالية. قد يكون محذوفاً أو لم تعد تملك الوصول إليه."
               }
             />
+            {missingPostLookup === "error" && routeId ? (
+              <ActionButton
+                label={fetchingMissingPost ? "جارٍ إعادة المحاولة…" : "إعادة محاولة جلب المنشور"}
+                icon="refresh-cw"
+                disabled={fetchingMissingPost}
+                onPress={retryMissingPost}
+              />
+            ) : null}
             <ActionButton
               label="العودة إلى المنشورات"
               icon="chevron-right"
+              secondary={missingPostLookup === "error"}
               onPress={() => navigateBack(POSTS_FALLBACK)}
             />
-            <ActionButton
-              label={refreshing ? "جارٍ التحديث…" : "تحديث المنشورات"}
-              icon="refresh-cw"
-              secondary
-              disabled={refreshing}
-              onPress={() => void onRefresh()}
-            />
+            {missingPostLookup !== "error" ? (
+              <ActionButton
+                label={refreshing ? "جارٍ التحديث…" : "تحديث المنشورات"}
+                icon="refresh-cw"
+                secondary
+                disabled={refreshing}
+                onPress={() => {
+                  void onRefresh();
+                  if (routeId) retryMissingPost();
+                }}
+              />
+            ) : null}
+            {hasMorePosts && missingPostLookup === "error" ? (
+              <ActionButton
+                label={loadingMorePosts ? "جارٍ تحميل منشورات أقدم…" : "تحميل منشورات أقدم"}
+                icon="download"
+                secondary
+                disabled={loadingMorePosts}
+                onPress={() => void loadMorePosts()}
+              />
+            ) : null}
           </>
         )}
       </Page>
@@ -534,38 +517,7 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
       : baseStatus;
   // The headline/next-step strip borrows the status tone so a failed or
   // waiting post is recognisable before its pill is even read.
-  const statusStrip = {
-    red: {
-      icon: "alert-circle" as const,
-      backgroundColor: colors.destructiveSoft,
-      borderColor: colors.destructive,
-      foregroundColor: colors.destructive,
-    },
-    amber: {
-      icon: "clock" as const,
-      backgroundColor: colors.warningSoft,
-      borderColor: colors.warning,
-      foregroundColor: colors.warning,
-    },
-    green: {
-      icon: "check-circle" as const,
-      backgroundColor: colors.accent,
-      borderColor: colors.border,
-      foregroundColor: colors.accentForeground,
-    },
-    blue: {
-      icon: "send" as const,
-      backgroundColor: colors.blueSoft,
-      borderColor: colors.border,
-      foregroundColor: colors.blue,
-    },
-    muted: {
-      icon: "info" as const,
-      backgroundColor: colors.secondary,
-      borderColor: colors.border,
-      foregroundColor: colors.mutedForeground,
-    },
-  }[status.tone];
+  const statusStrip = statusStripTheme(status.tone, colors);
   const readiness = postReadiness(post);
   const readinessMessage = readinessMessageFor(post);
   const failures = results.filter((result) =>
@@ -573,6 +525,13 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
   );
   const hasOwnTitle = hasPostTitle(post);
   const mediaUrls = post.mediaUrls ?? [];
+  const viewableMedia = buildViewableMedia(post, mediaUrls, mediaPreviewUrls, failedMediaUrls);
+  const primaryDateLabel =
+    post.status === "scheduled" && post.scheduledAt
+      ? `موعد النشر: ${formatArabicDateTime(post.scheduledAt) ?? "غير محدد"}`
+      : post.sourceMessageDate
+        ? `رسالة المصدر: ${formatArabicDateTime(post.sourceMessageDate) ?? "غير محدد"}`
+        : `أُنشئ: ${formatArabicDateTime(post.createdAt) ?? "غير محدد"}`;
   const reviewReason =
     (results.length === 0 ? post.error : null) ||
     (typeof post.metadata?.reviewReason === "string"
@@ -603,7 +562,8 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
     canApprove ||
     canSendToReview ||
     canSaveDraft ||
-    failures.length > 0;
+    isUnknownFacebook(post);
+  const actionBusy = approving || deleting || statusAction !== "idle" || publishing;
 
   return (
     <Page
@@ -619,6 +579,7 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
       {header}
 
       <View style={styles.detailsStack}>
+        {mediaUrls.length > 0 ? (
         <Panel style={styles.detailsSummary}>
           <View style={styles.detailsTopRow}>
             <StatusPill label={status.label} tone={status.tone} />
@@ -635,14 +596,247 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
               <Text
                 style={[styles.metaChipText, { color: colors.mutedForeground }]}
               >
-                {post.status === "scheduled" && post.scheduledAt
-                  ? `سيُنشر ${formatArabicDateTime(post.scheduledAt) ?? ""}`
-                  : (formatArabicDate(
-                      post.sourceMessageDate ?? post.createdAt,
-                    ) ?? "غير محدد")}
+                {primaryDateLabel}
               </Text>
             </View>
           </View>
+
+          <DetailsSectionHeader
+            icon="image"
+            title={`الوسائط (${formatArabicNumber(mediaUrls.length)})`}
+          />
+            <View style={styles.detailsMediaGrid}>
+              {mediaUrls.map((mediaUrl, index) => {
+                const mediaType = postMediaType(post, mediaUrl);
+                const thumbnail = mediaThumbnail(
+                  post,
+                  mediaUrl,
+                  index,
+                  mediaPreviewUrls,
+                );
+                const label = `وسيط ${formatArabicNumber(index + 1)} للمنشور`;
+                const failed = thumbnail
+                  ? failedMediaUrls.has(thumbnail)
+                  : false;
+                const isSingle = mediaUrls.length === 1;
+                const isDouble = mediaUrls.length === 2;
+                const isOddLastInGrid =
+                  mediaUrls.length > 2 &&
+                  mediaUrls.length % 2 === 1 &&
+                  index === mediaUrls.length - 1;
+                const layoutStyle = isSingle
+                  ? styles.detailsMediaItemSingle
+                  : isDouble
+                    ? styles.detailsMediaItemDouble
+                    : isOddLastInGrid
+                      ? styles.detailsMediaItemSingle
+                      : null;
+
+                if (thumbnail && !failed) {
+                  return (
+                    <Pressable
+                      key={`${mediaUrl}-${index}`}
+                      accessibilityRole="button"
+                      accessibilityLabel={
+                        mediaType === "video"
+                          ? `${label}، عرض الصورة المصغرة للفيديو`
+                          : `${label}، عرض بحجم كامل`
+                      }
+                      onPress={() => {
+                        const itemKey = `${mediaUrl}-${index}`;
+                        const viewerIndex = viewableMedia.findIndex((item) => item.key === itemKey);
+                        if (viewerIndex < 0) return;
+                        setViewer({ items: viewableMedia, index: viewerIndex });
+                      }}
+                      style={({ pressed }) => [
+                        styles.detailsMediaItem,
+                        layoutStyle,
+                        {
+                          backgroundColor: colors.accent,
+                          borderWidth: 1,
+                          borderColor: colors.border,
+                          opacity: pressed ? 0.86 : 1,
+                        },
+                      ]}
+                    >
+                      <Image
+                        source={{ uri: thumbnail }}
+                        style={styles.detailsMediaImage}
+                        contentFit="cover"
+                        cachePolicy="disk"
+                        transition={150}
+                        accessibilityLabel={label}
+                        onError={() => {
+                          if (thumbnail) markMediaFailed(thumbnail);
+                        }}
+                      />
+                      {mediaUrls.length > 1 ? (
+                        <View
+                          style={[styles.mediaIndexBadge, { backgroundColor: "rgba(15, 23, 42, 0.62)" }]}
+                        >
+                          <Text style={styles.mediaIndexBadgeText}>
+                            {formatArabicNumber(index + 1)}/{formatArabicNumber(mediaUrls.length)}
+                          </Text>
+                        </View>
+                      ) : null}
+                      {mediaType === "video" ? (
+                        <View style={styles.mediaPlayOverlay} pointerEvents="none">
+                          <View
+                            style={[
+                              styles.mediaPlayCircle,
+                              { backgroundColor: "rgba(15, 23, 42, 0.58)" },
+                            ]}
+                          >
+                            <Icon name="play" size={22} color="#FFFFFF" />
+                          </View>
+                        </View>
+                      ) : null}
+                      <View
+                        style={[styles.mediaExpandHint, { backgroundColor: "rgba(15, 23, 42, 0.58)" }]}
+                        pointerEvents="none"
+                      >
+                        <Icon name={mediaType === "video" ? "image" : "maximize-2"} size={14} color="#FFFFFF" />
+                      </View>
+                      {mediaType === "video" ? (
+                        <View
+                          style={[
+                            styles.mediaVideoBadge,
+                            { backgroundColor: colors.primary },
+                          ]}
+                        >
+                          <Icon
+                            name="play"
+                            size={12}
+                            color={colors.primaryForeground}
+                          />
+                          <Text
+                            style={[
+                              styles.mediaVideoLabel,
+                              { color: colors.primaryForeground },
+                            ]}
+                          >
+                            فيديو
+                          </Text>
+                        </View>
+                      ) : null}
+                    </Pressable>
+                  );
+                }
+                const resolvedUrl = fullMediaUrl(mediaUrl, mediaPreviewUrls);
+                const canOpen = /^https?:\/\//.test(resolvedUrl);
+                return (
+                  <Pressable
+                    key={`${mediaUrl}-${index}`}
+                    disabled={!canOpen}
+                    accessibilityRole={canOpen ? "link" : "image"}
+                    accessibilityLabel={
+                      canOpen
+                        ? `${label}، فتح الوسيط`
+                        : label
+                    }
+                    onPress={() => {
+                      void Linking.openURL(resolvedUrl).catch(() =>
+                        showAppNotice({
+                          title: "تعذر فتح الوسيط",
+                          message: "تحقق من اتصال الجهاز ثم أعد المحاولة.",
+                          tone: "error",
+                        }),
+                      );
+                    }}
+                    style={({ pressed }) => [
+                      styles.detailsMediaItem,
+                      layoutStyle,
+                      styles.detailsMediaPlaceholder,
+                      {
+                        backgroundColor: colors.accent,
+                        borderColor: failed
+                          ? colors.destructive
+                          : colors.border,
+                        borderStyle: "dashed",
+                        opacity: pressed && canOpen ? 0.85 : 1,
+                      },
+                    ]}
+                  >
+                    <Icon
+                      name={
+                        failed
+                          ? "alert-circle"
+                          : mediaType === "video"
+                            ? "play"
+                            : mediaType === "image"
+                              ? "image"
+                              : "file-text"
+                      }
+                      size={24}
+                      color={
+                        failed ? colors.destructive : colors.accentForeground
+                      }
+                    />
+                    <Text
+                      style={[
+                        styles.mediaVideoLabel,
+                        {
+                          color: failed
+                            ? colors.destructive
+                            : colors.accentForeground,
+                          textAlign: "center",
+                        },
+                      ]}
+                    >
+                      {failed
+                        ? "تعذر التحميل"
+                        : mediaType === "video"
+                          ? "لا تتوفر معاينة للفيديو"
+                          : mediaType === "image"
+                            ? "صورة"
+                            : "مستند"}
+                    </Text>
+                    {canOpen ? (
+                      <Text
+                        style={[
+                          styles.mediaVideoLabel,
+                          { color: colors.primary, textAlign: "center" },
+                        ]}
+                      >
+                        اضغط للفتح
+                      </Text>
+                    ) : null}
+                  </Pressable>
+                );
+              })}
+            </View>
+          {viewableMedia.length > 0 ? (
+            <Text
+              style={[styles.detailsCaption, { color: colors.mutedForeground, marginTop: 8 }]}
+            >
+              اضغط على الوسيط لعرضه بالحجم الكامل.
+            </Text>
+          ) : null}
+        </Panel>
+        ) : null}
+
+        <Panel style={styles.detailsSummary}>
+          {mediaUrls.length === 0 ? (
+          <View style={styles.detailsTopRow}>
+            <StatusPill label={status.label} tone={status.tone} />
+            <View
+              style={[
+                styles.metaChip,
+                {
+                  backgroundColor: colors.secondary,
+                  borderColor: colors.border,
+                },
+              ]}
+            >
+              <Icon name="clock" size={13} color={colors.mutedForeground} />
+              <Text
+                style={[styles.metaChipText, { color: colors.mutedForeground }]}
+              >
+                {primaryDateLabel}
+              </Text>
+            </View>
+          </View>
+          ) : null}
 
           {hasOwnTitle ? (
             <Text
@@ -682,6 +876,25 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
               {status.headline} — {status.nextStep}
             </Text>
           </View>
+
+          {mediaUrls.length === 0 ? (
+            <View
+              style={[
+                styles.detailsMediaEmpty,
+                { borderColor: colors.border, backgroundColor: colors.secondary },
+              ]}
+            >
+              <Icon name="image" size={22} color={colors.mutedForeground} />
+              <Text
+                style={[
+                  styles.detailsCaption,
+                  { color: colors.mutedForeground, textAlign: "center" },
+                ]}
+              >
+                لا توجد وسائط مرفقة بهذا المنشور.
+              </Text>
+            </View>
+          ) : null}
 
           {post.channels.length > 0 ? (
             <View style={styles.detailsChipsRow}>
@@ -835,10 +1048,11 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
             <View style={styles.detailsActions}>
               {canSendToReview ? (
                 <ActionButton
-                  label="إرسال للمراجعة"
-                  icon="send"
+                  label={statusAction === "sending_review" ? "جارٍ الإرسال للمراجعة…" : "إرسال للمراجعة"}
+                  icon={statusAction === "sending_review" ? "clock" : "send"}
+                  disabled={actionBusy}
                   style={{ width: "100%" }}
-                  onPress={() => onSendToReview(post)}
+                  onPress={() => void onSendToReview(post)}
                 />
               ) : canApprove ? (
                 <ActionButton
@@ -850,17 +1064,21 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
                         : "اعتماد المنشور"
                   }
                   icon={approving ? "clock" : "check"}
-                  disabled={Boolean(readinessMessage) || approving}
+                  disabled={Boolean(readinessMessage) || actionBusy}
                   style={{ width: "100%" }}
                   onPress={() => void onApproveCurrent(post)}
                 />
               ) : canPublish ? (
                 <ActionButton
                   label={
-                    post.status === "failed" ? "إعادة المحاولة" : "نشر الآن"
+                    publishing
+                      ? "جارٍ النشر…"
+                      : post.status === "failed"
+                        ? "إعادة المحاولة"
+                        : "نشر الآن"
                   }
-                  icon={post.status === "failed" ? "refresh-cw" : "send"}
-                  disabled={Boolean(readinessMessage)}
+                  icon={publishing ? "clock" : post.status === "failed" ? "refresh-cw" : "send"}
+                  disabled={Boolean(readinessMessage) || actionBusy}
                   style={{ width: "100%" }}
                   onPress={() => onPublish(post)}
                 />
@@ -870,21 +1088,18 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
               (canPublish && (canApprove || canSendToReview)) ||
               isUnknownFacebook(post) ? (
                 <View style={styles.detailsActionsRow}>
-                  <ActionButton
-                    label="معاينة"
-                    icon="eye"
-                    secondary
-                    style={{ flexGrow: 1, flexBasis: "42%" }}
-                    onPress={() => setPreviewOpen(true)}
-                  />
                   {canPublish && (canApprove || canSendToReview) ? (
                     <ActionButton
                       label={
-                        post.status === "failed" ? "إعادة المحاولة" : "نشر الآن"
+                        publishing
+                          ? "جارٍ النشر…"
+                          : post.status === "failed"
+                            ? "إعادة المحاولة"
+                            : "نشر الآن"
                       }
-                      icon={post.status === "failed" ? "refresh-cw" : "send"}
+                      icon={publishing ? "clock" : post.status === "failed" ? "refresh-cw" : "send"}
                       secondary
-                      disabled={Boolean(readinessMessage)}
+                      disabled={Boolean(readinessMessage) || actionBusy}
                       style={{ flexGrow: 1, flexBasis: "42%" }}
                       onPress={() => onPublish(post)}
                     />
@@ -894,17 +1109,19 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
                       label="تعديل"
                       icon="edit-3"
                       secondary
+                      disabled={actionBusy}
                       style={{ flexGrow: 1, flexBasis: "42%" }}
                       onPress={() => onEdit(post)}
                     />
                   ) : null}
                   {canSaveDraft ? (
                     <ActionButton
-                      label="حفظ كمسودة"
-                      icon="save"
+                      label={statusAction === "saving_draft" ? "جارٍ حفظ المسودة…" : "حفظ كمسودة"}
+                      icon={statusAction === "saving_draft" ? "clock" : "save"}
                       secondary
+                      disabled={actionBusy}
                       style={{ flexGrow: 1, flexBasis: "42%" }}
-                      onPress={() => onSaveDraft(post)}
+                      onPress={() => void onSaveDraft(post)}
                     />
                   ) : null}
                   {isUnknownFacebook(post) ? (
@@ -916,7 +1133,7 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
                       }
                       icon={verifyingPostId === post.id ? "clock" : "shield"}
                       secondary
-                      disabled={verifyingPostId === post.id}
+                      disabled={verifyingPostId === post.id || actionBusy}
                       style={{ flexGrow: 1, flexBasis: "42%" }}
                       onPress={() => void onVerifyFacebookStatus(post.id)}
                     />
@@ -924,6 +1141,13 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
                 </View>
               ) : null}
             </View>
+            {canPublish && (canApprove || canSendToReview) ? (
+              <Text style={[styles.detailsCaption, { color: colors.mutedForeground }]}>
+                {autoPublishSettings.enabled
+                  ? "الاعتماد هو المسار المعتاد: بعده سيُرسل المنشور تلقائياً. استخدم «نشر الآن» فقط إذا كنت تريد بدء النشر فوراً."
+                  : "الاعتماد يحفظ المنشور كجاهز، و«نشر الآن» يرسله للمنصات مباشرة. النشر التلقائي متوقف حالياً."}
+              </Text>
+            ) : null}
             {verificationFeedback[post.id] ? (
               <Text
                 accessibilityRole="text"
@@ -1020,157 +1244,7 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
           ) : null}
         </Panel>
 
-        <Panel>
-          <DetailsSectionHeader
-            icon="image"
-            title={
-              mediaUrls.length > 0
-                ? `الوسائط (${formatArabicNumber(mediaUrls.length)})`
-                : "الوسائط"
-            }
-          />
-          {mediaUrls.length === 0 ? (
-            <Text
-              style={[styles.detailsCaption, { color: colors.mutedForeground }]}
-            >
-              لا توجد وسائط مرفقة بهذا المنشور.
-            </Text>
-          ) : (
-            <View style={styles.detailsMediaGrid}>
-              {mediaUrls.map((mediaUrl, index) => {
-                const mediaType = postMediaType(post, mediaUrl);
-                const thumbnail = mediaThumbnail(
-                  post,
-                  mediaUrl,
-                  index,
-                  mediaPreviewUrls,
-                );
-                const label = `وسيط ${formatArabicNumber(index + 1)} للمنشور`;
-                const failed = thumbnail
-                  ? failedMediaUrls.has(thumbnail)
-                  : false;
-                const markFailed = () => {
-                  if (!thumbnail) return;
-                  setFailedMediaUrls((current) =>
-                    new Set(current).add(thumbnail),
-                  );
-                };
-                if (thumbnail && !failed) {
-                  return (
-                    <Pressable
-                      key={`${mediaUrl}-${index}`}
-                      accessibilityRole="button"
-                      accessibilityLabel={
-                        mediaType === "video"
-                          ? `${label}، عرض الصورة المصغرة للفيديو`
-                          : `${label}، عرض بحجم كامل`
-                      }
-                      onPress={() =>
-                        setViewer({
-                          uri:
-                            mediaType === "image"
-                              ? fullMediaUrl(mediaUrl, mediaPreviewUrls)
-                              : thumbnail,
-                          label: `${mediaType === "video" ? "صورة مصغرة للفيديو" : "صورة"} ${formatArabicNumber(index + 1)} من ${formatArabicNumber(mediaUrls.length)}`,
-                        })
-                      }
-                      style={({ pressed }) => [
-                        styles.detailsMediaItem,
-                        {
-                          backgroundColor: colors.accent,
-                          borderWidth: 1,
-                          borderColor: colors.border,
-                          opacity: pressed ? 0.86 : 1,
-                        },
-                      ]}
-                    >
-                      <Image
-                        source={{ uri: thumbnail }}
-                        style={styles.detailsMediaImage}
-                        contentFit="cover"
-                        cachePolicy="disk"
-                        accessibilityLabel={label}
-                        onError={markFailed}
-                      />
-                      {mediaType === "video" ? (
-                        <View
-                          style={[
-                            styles.mediaVideoBadge,
-                            { backgroundColor: colors.primary },
-                          ]}
-                        >
-                          <Icon
-                            name="image"
-                            size={12}
-                            color={colors.primaryForeground}
-                          />
-                          <Text
-                            style={[
-                              styles.mediaVideoLabel,
-                              { color: colors.primaryForeground },
-                            ]}
-                          >
-                            صورة الفيديو
-                          </Text>
-                        </View>
-                      ) : null}
-                    </Pressable>
-                  );
-                }
-                return (
-                  <View
-                    key={`${mediaUrl}-${index}`}
-                    style={[
-                      styles.detailsMediaItem,
-                      styles.detailsMediaPlaceholder,
-                      {
-                        backgroundColor: colors.accent,
-                        borderColor: failed
-                          ? colors.destructive
-                          : colors.border,
-                        borderStyle: "dashed",
-                      },
-                    ]}
-                  >
-                    <Icon
-                      name={
-                        failed
-                          ? "alert-circle"
-                          : mediaType === "video"
-                            ? "image"
-                            : mediaType === "image"
-                              ? "image"
-                              : "file-text"
-                      }
-                      size={20}
-                      color={
-                        failed ? colors.destructive : colors.accentForeground
-                      }
-                    />
-                    <Text
-                      style={[
-                        styles.mediaVideoLabel,
-                        {
-                          color: failed
-                            ? colors.destructive
-                            : colors.accentForeground,
-                        },
-                      ]}
-                    >
-                      {failed
-                        ? "تعذر التحميل"
-                        : mediaType === "video"
-                          ? "لا تتوفر معاينة للفيديو"
-                          : mediaType === "image"
-                            ? "صورة"
-                            : "مستند"}
-                    </Text>
-                  </View>
-                );
-              })}
-            </View>
-          )}
-        </Panel>
+
 
         {post.channels.length > 0 ? (
           <Panel>
@@ -1188,17 +1262,7 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
               </Text>
             ) : (
               results.map((result) => {
-                const published = result.status === "published";
-                const pending =
-                  result.status === "publishing" ||
-                  result.status === "scheduled";
-                const tone = published
-                  ? colors.green
-                  : pending
-                    ? colors.blue
-                    : result.status === "unknown" || result.status === "skipped"
-                      ? colors.warning
-                      : colors.destructive;
+                const resultTone = publishResultTone(result.status, colors);
                 return (
                   <View
                     key={result.channel}
@@ -1224,40 +1288,24 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
                         style={[
                           styles.readinessChip,
                           {
-                            borderColor: tone,
-                            backgroundColor: published
-                              ? colors.greenSoft
-                              : pending
-                                ? colors.blueSoft
-                                : result.status === "unknown" ||
-                                    result.status === "skipped"
-                                  ? colors.warningSoft
-                                  : colors.destructiveSoft,
+                            borderColor: resultTone.tone,
+                            backgroundColor: resultTone.backgroundColor,
                           },
                         ]}
                       >
                         <Icon
-                          name={
-                            published
-                              ? "check"
-                              : pending
-                                ? "clock"
-                                : result.status === "unknown" ||
-                                    result.status === "skipped"
-                                  ? "help-circle"
-                                  : "alert-circle"
-                          }
+                          name={resultTone.icon}
                           size={13}
-                          color={tone}
+                          color={resultTone.tone}
                         />
                         <Text
-                          style={[styles.readinessChipText, { color: tone }]}
+                          style={[styles.readinessChipText, { color: resultTone.tone }]}
                         >
                           {publishStatusLabel(result.status)}
                         </Text>
                       </View>
                     </View>
-                    {!published && publishReasonLabel(result.reason) ? (
+                    {!resultTone.published && publishReasonLabel(result.reason) ? (
                       <Text
                         style={[
                           styles.detailsCaption,
@@ -1345,7 +1393,7 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
               </Pressable>
             ) : null}
 
-            {post.status === "failed" && failures.length > 0 ? (
+            {failures.length > 0 && post.status !== "publishing" ? (
               <View
                 accessibilityRole="alert"
                 style={[
@@ -1371,29 +1419,24 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
                     مطلوب إجراء — {status.nextStep}
                   </Text>
                 </View>
-                {results
-                  .filter((result) => result.status === "published")
-                  .map((result) => (
-                    <Text
-                      key={result.channel}
-                      style={[styles.detailsCaption, { color: colors.green }]}
-                    >
-                      تم النشر بنجاح على {platformLabel(result.channel)}.
-                    </Text>
-                  ))}
-                {failures.map((result) => (
-                  <Text
-                    key={result.channel}
-                    style={[
-                      styles.detailsCaption,
-                      { color: colors.destructive },
-                    ]}
-                  >
-                    {result.status === "unknown"
-                      ? `لم يتأكد النشر على ${platformLabel(result.channel)}.`
-                      : `تعذّر النشر على ${platformLabel(result.channel)}.`}
-                  </Text>
-                ))}
+                <Text style={[styles.detailsCaption, { color: colors.foreground }]}>
+                  {failures
+                    .map((result) =>
+                      result.status === "unknown"
+                        ? `${platformLabel(result.channel)}: لم يتأكد النشر`
+                        : `${platformLabel(result.channel)}: تعذّر النشر`,
+                    )
+                    .join(" · ")}
+                </Text>
+                <ActionButton
+                  label={publishing ? "جارٍ فتح النشر…" : "إعادة محاولة القنوات المتعثرة"}
+                  icon={publishing ? "clock" : "refresh-cw"}
+                  secondary
+                  compact
+                  disabled={actionBusy}
+                  onPress={() => onPublish(post)}
+                  style={{ alignSelf: "flex-start", marginTop: 4 }}
+                />
               </View>
             ) : null}
           </Panel>
@@ -1450,9 +1493,7 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
           </Text>
         </Panel>
 
-        {post ? (
-          <PostAnalyticsHistoryPanel postId={post.id} userId={userId} />
-        ) : null}
+        <PostAnalyticsHistoryPanel postId={post.id} userId={userId} />
 
         <Panel>
           <DetailsSectionHeader icon="info" title="بيانات المنشور" />
@@ -1515,8 +1556,8 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
                 value: autoPublishSettings.enabled
                   ? post.autoPublish
                     ? "مفعّل لهذا المنشور"
-                    : "مفعّل للمساحة، وغير محدد لهذا المنشور"
-                  : "متوقف",
+                    : "مفعّل لمساحة العمل"
+                  : "متوقف لمساحة العمل",
               },
             ] as const
           ).map((row) => (
@@ -1558,19 +1599,21 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="حذف المنشور"
+              accessibilityState={{ disabled: deleting || actionBusy }}
+              disabled={deleting || actionBusy}
               onPress={() => onDelete(post)}
               style={({ pressed }) => [
                 styles.detailsDeleteButton,
                 {
                   backgroundColor: colors.destructive,
                   borderColor: colors.destructive,
-                  opacity: pressed ? 0.85 : 1,
-                  transform: [{ scale: pressed ? 0.99 : 1 }],
+                  opacity: deleting || actionBusy ? 0.55 : pressed ? 0.85 : 1,
+                  transform: [{ scale: pressed && !deleting && !actionBusy ? 0.99 : 1 }],
                 },
               ]}
             >
               <Icon
-                name="trash-2"
+                name={deleting ? "clock" : "trash-2"}
                 size={17}
                 color={colors.destructiveForeground}
               />
@@ -1580,7 +1623,7 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
                   { color: colors.destructiveForeground },
                 ]}
               >
-                حذف المنشور
+                {deleting ? "جارٍ الحذف…" : "حذف المنشور"}
               </Text>
             </Pressable>
           </Panel>
@@ -1597,53 +1640,10 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
         editingMediaUrls={editingMediaUrls}
         setEditingMediaUrls={setEditingMediaUrls}
         updatePost={updatePost}
-        publishDialogPostId={publishDialogPostId}
-        setPublishDialogPostId={setPublishDialogPostId}
-        publishMessage={publishMessage}
-        setPublishMessage={setPublishMessage}
-        publishOutcome={publishOutcome}
-        setPublishOutcome={setPublishOutcome}
-        publishChannelResults={publishChannelResults}
-        setPublishChannelResults={setPublishChannelResults}
-        onRetryFailedChannel={(failedChannel) => {
-          if (!publishDialogPostId) return;
-          void publishAndShowResult(publishDialogPostId, [failedChannel]);
-        }}
-        selectedPublishChannels={selectedPublishChannels}
-        setSelectedPublishChannels={setSelectedPublishChannels}
-        resumingPartial={resumingPartial}
-        onTogglePublishChannel={togglePublishChannel}
+        workflow={publishingWorkflow}
         connectedChannels={connectedChannels}
         connectionsLoaded={connectionsLoaded}
-        publishing={publishing}
-        publishAndShowResult={publishAndShowResult}
-        retryChannels={retryChannels}
-        setRetryChannels={setRetryChannels}
-        retryConfirmationVisible={retryConfirmationVisible}
-        setRetryConfirmationVisible={setRetryConfirmationVisible}
       />
-
-      {previewOpen ? (
-        <PostPreviewModal
-          key={post.id}
-          post={post}
-          autoPublish={autoPublishSettings.enabled}
-          mediaPreviewUrls={mediaPreviewUrls}
-          failedMediaUrls={failedMediaUrls}
-          markMediaFailed={markMediaFailed}
-          approving={approving}
-          onApprove={onApproveCurrent}
-          onPublish={(target) => {
-            setPreviewOpen(false);
-            onPublish(target);
-          }}
-          onEdit={(target) => {
-            setPreviewOpen(false);
-            onEdit(target);
-          }}
-          onClose={() => setPreviewOpen(false)}
-        />
-      ) : null}
 
       <Modal
         visible={viewer !== null}
@@ -1651,15 +1651,56 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
         animationType="fade"
         onRequestClose={() => setViewer(null)}
       >
-        <View style={styles.detailsViewerBackdrop} accessibilityViewIsModal>
+        <Pressable
+          style={styles.detailsViewerBackdrop}
+          accessibilityViewIsModal
+          accessibilityRole="button"
+          accessibilityLabel="إغلاق عارض الوسائط"
+          onPress={() => setViewer(null)}
+        >
           {viewer ? (
             <>
-              <Image
-                source={{ uri: viewer.uri }}
-                style={styles.detailsViewerImage}
-                contentFit="contain"
-                accessibilityLabel={viewer.label}
-              />
+              <View
+                style={styles.detailsViewerImageWrap}
+                {...viewerSwipe.panHandlers}
+              >
+                <Pressable
+                  accessibilityRole="image"
+                  accessibilityLabel={viewer.items[viewer.index]?.label ?? "وسيط"}
+                  onPress={() => {}}
+                  style={{ flex: 1 }}
+                >
+                  {viewerImageStatus === "error" ? (
+                    <View style={{ flex: 1, alignItems: "center", justifyContent: "center", gap: 12, padding: 24 }}>
+                      <Icon name="alert-circle" size={28} color="#FFFFFF" />
+                      <Text style={{ color: "#FFFFFF", textAlign: "center", fontSize: 14, lineHeight: 22 }}>
+                        تعذّر عرض الوسيط داخل العارض.
+                      </Text>
+                      <Text style={{ color: "rgba(255,255,255,0.75)", textAlign: "center", fontSize: 12, lineHeight: 18 }}>
+                        يمكنك فتح الوسيط الأصلي من الزر العلوي.
+                      </Text>
+                    </View>
+                  ) : (
+                    <Image
+                      source={{ uri: viewer.items[viewer.index]?.uri ?? "" }}
+                      style={styles.detailsViewerImage}
+                      contentFit="contain"
+                      accessibilityLabel={viewer.items[viewer.index]?.label ?? "وسيط"}
+                      onLoadStart={() => setViewerImageStatus("loading")}
+                      onLoad={() => setViewerImageStatus("loaded")}
+                      onError={() => setViewerImageStatus("error")}
+                    />
+                  )}
+                </Pressable>
+                {viewerImageStatus === "loading" ? (
+                  <View
+                    pointerEvents="none"
+                    style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, alignItems: "center", justifyContent: "center" }}
+                  >
+                    <ActivityIndicator color="#FFFFFF" />
+                  </View>
+                ) : null}
+              </View>
               <View
                 style={[
                   styles.viewerCaptionPill,
@@ -1667,8 +1708,79 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
                 ]}
               >
                 <Text style={[styles.detailsViewerCaption, { marginTop: 0 }]}>
-                  {viewer.label}
+                  {viewer.items[viewer.index]?.label ?? ""}
                 </Text>
+              </View>
+              {viewer.items.length > 1 ? (
+                <View style={styles.viewerNavRow}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="الوسيط السابق"
+                    onPress={(e) => {
+                      e.stopPropagation?.();
+                      setViewer((current) =>
+                        current
+                          ? { ...current, index: (current.index - 1 + current.items.length) % current.items.length }
+                          : current,
+                      );
+                    }}
+                    style={({ pressed }) => [
+                      styles.viewerNavButton,
+                      { backgroundColor: colors.mediaOverlay, opacity: pressed ? 0.8 : 1 },
+                    ]}
+                  >
+                    <Icon name="chevron-right" size={22} color="#FFFFFF" />
+                  </Pressable>
+                  <Text style={styles.viewerCounter}>
+                    {formatArabicNumber(viewer.index + 1)} / {formatArabicNumber(viewer.items.length)}
+                  </Text>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="الوسيط التالي"
+                    onPress={(e) => {
+                      e.stopPropagation?.();
+                      setViewer((current) =>
+                        current
+                          ? { ...current, index: (current.index + 1) % current.items.length }
+                          : current,
+                      );
+                    }}
+                    style={({ pressed }) => [
+                      styles.viewerNavButton,
+                      { backgroundColor: colors.mediaOverlay, opacity: pressed ? 0.8 : 1 },
+                    ]}
+                  >
+                    <Icon name="chevron-left" size={22} color="#FFFFFF" />
+                  </Pressable>
+                </View>
+              ) : null}
+              {viewer.items.length > 1 ? (
+                <Text style={{ color: "rgba(255,255,255,0.7)", fontSize: 11, marginTop: 4, textAlign: "center" }}>
+                  اسحب للتنقل بين الوسائط
+                </Text>
+              ) : null}
+              <View style={[styles.viewerTopActions, { top: insets.top + 16, left: insets.left + 16 }]}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="فتح الوسيط الأصلي"
+                  onPress={() => {
+                    const url = viewer.items[viewer.index]?.originalUrl;
+                    if (!url) return;
+                    void Linking.openURL(url).catch(() =>
+                      showAppNotice({
+                        title: "تعذر فتح الوسيط",
+                        message: "تحقق من اتصال الجهاز ثم أعد المحاولة.",
+                        tone: "error",
+                      }),
+                    );
+                  }}
+                  style={({ pressed }) => [
+                    styles.viewerActionButton,
+                    { backgroundColor: colors.mediaOverlay, opacity: pressed ? 0.8 : 1 },
+                  ]}
+                >
+                  <Icon name="external-link" size={20} color="#FFFFFF" />
+                </Pressable>
               </View>
               <Pressable
                 accessibilityRole="button"
@@ -1689,238 +1801,9 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
               </Pressable>
             </>
           ) : null}
-        </View>
+        </Pressable>
       </Modal>
     </Page>
   );
 }
 
-/**
- * Section heading with a small icon badge, so the six panels read as distinct
- * blocks (text, media, publishing, engagement…) instead of one long stack of
- * identically-titled cards. `destructive` recolors badge and title for the
- * delete panel.
- */
-function DetailsSectionHeader({
-  icon,
-  title,
-  destructive = false,
-}: {
-  icon: LucideIconName;
-  title: string;
-  destructive?: boolean;
-}) {
-  const colors = useColors();
-  return (
-    <View style={styles.detailsSectionHeader}>
-      <View
-        style={[
-          styles.detailsSectionIcon,
-          {
-            backgroundColor: destructive
-              ? colors.destructiveSoft
-              : colors.accent,
-          },
-        ]}
-      >
-        <Icon
-          name={icon}
-          size={17}
-          color={destructive ? colors.destructive : colors.primary}
-        />
-      </View>
-      <Text
-        style={[
-          styles.detailsSectionTitleText,
-          { color: destructive ? colors.destructive : colors.foreground },
-        ]}
-      >
-        {title}
-      </Text>
-    </View>
-  );
-}
-
-function MetaRow({
-  label,
-  value,
-  colors,
-  icon,
-  divided = false,
-  ltr = false,
-}: {
-  label: string;
-  value: string;
-  colors: ReturnType<typeof useColors>;
-  icon: LucideIconName;
-  divided?: boolean;
-  ltr?: boolean;
-}) {
-  return (
-    <View
-      style={[
-        styles.detailsMetaRow,
-        divided
-          ? { borderBottomWidth: 1, borderBottomColor: colors.border }
-          : null,
-      ]}
-    >
-      <View style={styles.dateChip}>
-        <View
-          style={[styles.metaRowIcon, { backgroundColor: colors.secondary }]}
-        >
-          <Icon name={icon} size={15} color={colors.mutedForeground} />
-        </View>
-        <Text
-          style={[styles.detailsMetaLabel, { color: colors.mutedForeground }]}
-        >
-          {label}
-        </Text>
-      </View>
-      <Text
-        selectable
-        style={[
-          styles.detailsMetaValue,
-          { color: colors.foreground },
-          ltr ? { writingDirection: "ltr" as const } : null,
-        ]}
-      >
-        {value}
-      </Text>
-    </View>
-  );
-}
-
-function EngagementCard({
-  metric,
-  colors,
-}: {
-  metric: PostMetricSnapshot;
-  colors: ReturnType<typeof useColors>;
-}) {
-  const freshness = metricsFreshness(metric);
-  const engagementRate = engagementRateByReach(metric);
-  const rows = METRIC_ROWS.flatMap(({ key, label, icon }) => {
-    const value = metric[key];
-    return typeof value === "number" && value >= 0
-      ? [{ key, label, value, icon }]
-      : [];
-  });
-  return (
-    <View
-      style={[
-        styles.detailsEngagementCard,
-        {
-          borderColor: colors.border,
-          backgroundColor: colors.background,
-        },
-      ]}
-    >
-      <View style={styles.detailsChannelHeader}>
-        <SocialPlatformIcon platform={metric.channel} size={18} />
-        <Text style={[styles.detailsChannelName, { color: colors.foreground }]}>
-          {platformLabel(metric.channel)}
-        </Text>
-        {freshness.label ? (
-          <View
-            style={[
-              styles.metaChip,
-              {
-                backgroundColor: freshness.stale
-                  ? colors.warningSoft
-                  : colors.secondary,
-                borderColor: freshness.stale ? colors.warning : colors.border,
-              },
-            ]}
-          >
-            <Icon
-              name="clock"
-              size={12}
-              color={freshness.stale ? colors.warning : colors.mutedForeground}
-            />
-            <Text
-              style={[
-                styles.metaChipText,
-                {
-                  color: freshness.stale
-                    ? colors.warning
-                    : colors.mutedForeground,
-                },
-              ]}
-            >
-              {freshness.label}
-            </Text>
-          </View>
-        ) : null}
-      </View>
-      {rows.length === 0 ? (
-        <Text
-          style={[styles.detailsCaption, { color: colors.mutedForeground }]}
-        >
-          {metric.error
-            ? "تعذّر تحديث أرقام هذه المنصة."
-            : "لم تُرجع المنصة أرقام تفاعل بعد."}
-        </Text>
-      ) : (
-        <View style={styles.detailsMetricGrid}>
-          {rows.map((row) => (
-            <View
-              key={row.key}
-              accessible
-              accessibilityLabel={`${row.label}: ${formatArabicNumber(row.value)}`}
-              style={[
-                styles.detailsMetric,
-                {
-                  borderColor: colors.border,
-                  backgroundColor: colors.card,
-                },
-              ]}
-            >
-              <View
-                style={[
-                  styles.detailsMetricIconWrap,
-                  { backgroundColor: colors.accent },
-                ]}
-              >
-                <Icon name={row.icon} size={14} color={colors.primary} />
-              </View>
-              <Text
-                style={[
-                  styles.detailsMetricValue,
-                  { color: colors.foreground },
-                ]}
-              >
-                {formatArabicNumber(row.value)}
-              </Text>
-              <Text
-                style={[
-                  styles.detailsMetricLabel,
-                  { color: colors.mutedForeground },
-                ]}
-              >
-                {row.label}
-              </Text>
-            </View>
-          ))}
-        </View>
-      )}
-      {engagementRate !== null ? (
-        <View
-          style={[styles.engagementRateRow, { borderTopColor: colors.border }]}
-        >
-          <Text
-            style={[
-              styles.detailsMetricLabel,
-              { color: colors.mutedForeground },
-            ]}
-          >
-            معدل التفاعل حسب الوصول
-          </Text>
-          <Text style={[styles.engagementRateValue, { color: colors.primary }]}>
-            {formatArabicNumber(Number(engagementRate.toFixed(1)))}٪
-          </Text>
-        </View>
-      ) : null}
-    </View>
-  );
-}

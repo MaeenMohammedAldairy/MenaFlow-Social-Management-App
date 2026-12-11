@@ -113,7 +113,7 @@ export interface Post {
   updatedAt?: string;
 }
 
-function mapApiPost(post: PostItem): Post {
+export function mapApiPost(post: PostItem): Post {
   return {
     id: post.id,
     title: post.title,
@@ -180,6 +180,7 @@ interface StudioActions {
   updatePreference: (key: keyof Preferences, value: boolean) => void;
   refreshPosts: () => Promise<void>;
   loadMorePosts: () => Promise<void>;
+  cachePost: (post: Post) => void;
 }
 
 interface StudioContextValue extends StudioState, StudioActions {
@@ -636,6 +637,7 @@ export function StudioProvider({
       actionsRef.current!.updateAutoPublishSettings(enabled, channels),
     deletePost: (id) => actionsRef.current!.deletePost(id),
     updatePreference: (key, value) => actionsRef.current!.updatePreference(key, value),
+    cachePost: (post) => actionsRef.current!.cachePost(post),
   }), []);
 
   const latestActions: StudioActions = {
@@ -831,6 +833,18 @@ export function StudioProvider({
         ...current,
         preferences: { ...current.preferences, [key]: preference },
       })),
+    cachePost: (post) => {
+      commit((current) => {
+        const exists = current.posts.some((p) => p.id === post.id);
+        if (exists) {
+          return {
+            ...current,
+            posts: current.posts.map((p) => (p.id === post.id ? { ...p, ...post } : p)),
+          };
+        }
+        return { ...current, posts: [post, ...current.posts] };
+      });
+    },
   };
   actionsRef.current = latestActions;
 

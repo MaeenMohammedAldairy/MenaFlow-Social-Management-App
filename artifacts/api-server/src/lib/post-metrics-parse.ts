@@ -24,7 +24,8 @@ export type PostMetricFields = {
 };
 
 export type PostMetricFetch =
-  { ok: true; fields: PostMetricFields } | { ok: false; error: string };
+  | { ok: true; fields: PostMetricFields; error?: string | null }
+  | { ok: false; error: string; fields?: null };
 
 /** The last of Graph's `values` points, which is the most recent one. */
 function lastValue(entry: Record<string, unknown>): number | null {

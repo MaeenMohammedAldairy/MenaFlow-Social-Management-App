@@ -55,7 +55,7 @@ import {
   statusInfo,
 } from "@/lib/content-utils";
 import { styles } from "./content-styles";
-import { postReadinessMessage, videoThumbnailUrl } from "./PostPreviewModal";
+import { readinessMessageFor, videoThumbnailUrl } from "@/lib/post-detail-helpers";
 
 type ContentPostListProps = {
   header?: ReactNode;
@@ -149,7 +149,7 @@ const PostCard = memo(function PostCard({
   // Without a title the helper returns the body's first line, which the card
   // already renders below - showing it twice is what made cards confusing.
   const hasOwnTitle = hasPostTitle(post);
-  const readinessMessage = postReadinessMessage(post);
+  const readinessMessage = readinessMessageFor(post);
   const expanded = expandedPostIds.has(post.id);
   const publishChannelResults = post.channels.flatMap((channel) => {
     if (channel !== "facebook" && channel !== "instagram") return [];

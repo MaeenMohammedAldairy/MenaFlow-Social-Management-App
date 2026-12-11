@@ -21,8 +21,7 @@ export function AnalyticsBarChart({
   const usable = values
     .map((item) => item.value)
     .filter((value): value is number => value !== null && value >= 0);
-  const maximum = Math.max(...usable, 0);
-  if (maximum === 0) {
+  if (usable.length === 0) {
     return (
       <View style={styles.empty}>
         <Text style={[styles.caption, { color: colors.mutedForeground }]}>
@@ -31,6 +30,7 @@ export function AnalyticsBarChart({
       </View>
     );
   }
+  const maximum = Math.max(...usable, 0);
   return (
     <View>
       <Text style={[styles.caption, { color: colors.mutedForeground }]}>
@@ -45,7 +45,9 @@ export function AnalyticsBarChart({
           const barHeight =
             item.value === null || item.value < 0
               ? 0
-              : Math.max(4, (item.value / maximum) * 112);
+              : maximum === 0
+                ? 4
+                : Math.max(4, (item.value / maximum) * 112);
           return (
             <View
               key={`${item.label}:${index}`}

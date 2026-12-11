@@ -37,6 +37,30 @@ type PublishChannelResult = {
   url?: string | null;
   reason?: string;
 };
+type PublishingWorkflow = {
+  publishDialogPostId: string | null;
+  setPublishDialogPostId: Dispatch<SetStateAction<string | null>>;
+  publishing: boolean;
+  publishMessage: string | null;
+  setPublishMessage: Dispatch<SetStateAction<string | null>>;
+  publishOutcome: PublishOutcome | null;
+  setPublishOutcome: Dispatch<SetStateAction<PublishOutcome | null>>;
+  publishChannelResults: PublishChannelResult[];
+  setPublishChannelResults: Dispatch<SetStateAction<PublishChannelResult[]>>;
+  selectedPublishChannels: MetaChannel[];
+  setSelectedPublishChannels: Dispatch<SetStateAction<MetaChannel[]>>;
+  resumingPartial: boolean;
+  retryChannels: MetaChannel[];
+  setRetryChannels: Dispatch<SetStateAction<MetaChannel[]>>;
+  retryConfirmationVisible: boolean;
+  setRetryConfirmationVisible: Dispatch<SetStateAction<boolean>>;
+  togglePublishChannel: (channel: MetaChannel) => void;
+  publishAndShowResult: (
+    postId: string,
+    channels: MetaChannel[],
+    retryUncertain?: boolean,
+  ) => Promise<void>;
+};
 type ContentPostDialogsProps = {
   posts: Post[];
   mediaPreviewUrls: Record<string, string>;
@@ -50,32 +74,9 @@ type ContentPostDialogsProps = {
     id: string,
     patch: Partial<Omit<Post, "id" | "createdAt">>,
   ) => Promise<void>;
-  publishDialogPostId: string | null;
-  setPublishDialogPostId: Dispatch<SetStateAction<string | null>>;
-  publishMessage: string | null;
-  setPublishMessage: Dispatch<SetStateAction<string | null>>;
-  publishOutcome: PublishOutcome | null;
-  setPublishOutcome: Dispatch<SetStateAction<PublishOutcome | null>>;
-  publishChannelResults: PublishChannelResult[];
-  setPublishChannelResults: Dispatch<SetStateAction<PublishChannelResult[]>>;
-  onRetryFailedChannel: (channel: MetaChannel) => void;
-  selectedPublishChannels: MetaChannel[];
-  setSelectedPublishChannels: Dispatch<SetStateAction<MetaChannel[]>>;
-  /** the dialog was opened on a post that already reached one platform */
-  resumingPartial?: boolean;
-  onTogglePublishChannel: (channel: MetaChannel) => void;
+  workflow: PublishingWorkflow;
   connectedChannels: MetaChannel[];
   connectionsLoaded: boolean;
-  publishing: boolean;
-  publishAndShowResult: (
-    postId: string,
-    channels: MetaChannel[],
-    retryUncertain?: boolean,
-  ) => Promise<void>;
-  retryChannels: MetaChannel[];
-  setRetryChannels: Dispatch<SetStateAction<MetaChannel[]>>;
-  retryConfirmationVisible: boolean;
-  setRetryConfirmationVisible: Dispatch<SetStateAction<boolean>>;
 };
 
 export function ContentPostDialogs({
@@ -88,28 +89,34 @@ export function ContentPostDialogs({
   editingMediaUrls,
   setEditingMediaUrls,
   updatePost,
-  publishDialogPostId,
-  setPublishDialogPostId,
-  publishMessage,
-  setPublishMessage,
-  publishOutcome,
-  setPublishOutcome,
-  publishChannelResults,
-  setPublishChannelResults,
-  onRetryFailedChannel,
-  selectedPublishChannels,
-  setSelectedPublishChannels,
-  resumingPartial = false,
-  onTogglePublishChannel,
+  workflow,
   connectedChannels,
   connectionsLoaded,
-  publishing,
-  publishAndShowResult,
-  retryChannels,
-  setRetryChannels,
-  retryConfirmationVisible,
-  setRetryConfirmationVisible,
 }: ContentPostDialogsProps) {
+  const {
+    publishDialogPostId,
+    setPublishDialogPostId,
+    publishMessage,
+    setPublishMessage,
+    publishOutcome,
+    setPublishOutcome,
+    publishChannelResults,
+    setPublishChannelResults,
+    selectedPublishChannels,
+    setSelectedPublishChannels,
+    resumingPartial,
+    retryChannels,
+    setRetryChannels,
+    retryConfirmationVisible,
+    setRetryConfirmationVisible,
+    togglePublishChannel: onTogglePublishChannel,
+    publishAndShowResult,
+    publishing,
+  } = workflow;
+  const onRetryFailedChannel = (failedChannel: MetaChannel) => {
+    if (!publishDialogPostId) return;
+    void publishAndShowResult(publishDialogPostId, [failedChannel]);
+  };
   const colors = useColors();
   const publishDialogPost = posts.find(
     (post) => post.id === publishDialogPostId,
@@ -258,20 +265,21 @@ export function ContentPostDialogs({
                 <Icon name="x" size={18} color={colors.mutedForeground} />
               </Pressable>
             </View>
-            <CairoTextInput
-              value={editingBody}
-              onChangeText={setEditingBody}
-              multiline
-              textAlign="right"
-              style={[
-                styles.editInput,
-                {
-                  color: colors.foreground,
-                  borderColor: colors.controlBorder,
-                  backgroundColor: colors.card,
-                },
-              ]}
-            />
+            <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={{ gap: 14 }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+              <CairoTextInput
+                value={editingBody}
+                onChangeText={setEditingBody}
+                multiline
+                textAlign="right"
+                style={[
+                  styles.editInput,
+                  {
+                    color: colors.foreground,
+                    borderColor: colors.controlBorder,
+                    backgroundColor: colors.card,
+                  },
+                ]}
+              />
             {editingMediaUrls.length > 0 ? (
               <>
                 <Text
@@ -282,6 +290,7 @@ export function ContentPostDialogs({
                 <ScrollView
                   style={styles.editMediaScroll}
                   contentContainerStyle={styles.editMediaList}
+                  nestedScrollEnabled
                 >
                   {editingMediaUrls.map((mediaUrl, index) => {
                     const editingPost = posts.find(
@@ -464,6 +473,7 @@ export function ContentPostDialogs({
                 </ScrollView>
               </>
             ) : null}
+            </ScrollView>
             <View style={styles.modalActionsRow}>
               <Pressable
                 accessibilityRole="button"
@@ -684,7 +694,7 @@ export function ContentPostDialogs({
                     {publishMessage}
                   </Text>
                 ) : (
-                  <View style={styles.publishChannelResults}>
+                  <ScrollView style={styles.publishChannelResults} contentContainerStyle={{ gap: 8 }} nestedScrollEnabled>
                     {publishChannelResults.map((result) => (
                       <View
                         key={result.channel}
@@ -802,7 +812,7 @@ export function ContentPostDialogs({
                         </View>
                       </View>
                     ))}
-                  </View>
+                  </ScrollView>
                 )}
               </>
             ) : (
