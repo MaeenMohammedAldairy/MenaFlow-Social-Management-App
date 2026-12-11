@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { Router, type Request, type Response } from "express";
 import {
   db,
@@ -509,6 +509,38 @@ router.post(
       return;
     }
     res.json({ cleared: true });
+  },
+);
+
+router.post(
+  "/social/meta-inbox/items/:id/draft/dismiss",
+  requireWorkspace,
+  async (req: Request, res: Response) => {
+    const ownerId = requireOwnerId(req, res);
+    const workspaceId = requestWorkspaceId(req);
+    if (!ownerId) return;
+    const itemId = metaString(req.params.id);
+    if (!itemId) {
+      res.status(400).json({ error: "معرّف الرسالة أو التعليق غير صالح." });
+      return;
+    }
+    const [updated] = await db
+      .update(menaMetaInboxItems)
+      .set({
+        metadata: sql`coalesce(${menaMetaInboxItems.metadata}, '{}'::jsonb) - 'autoReplyDraft'`,
+      })
+      .where(
+        and(
+          eq(menaMetaInboxItems.id, itemId),
+          eq(menaMetaInboxItems.workspaceId, workspaceId),
+        ),
+      )
+      .returning({ id: menaMetaInboxItems.id });
+    if (!updated) {
+      res.status(404).json({ error: "لم يتم العثور على الرسالة أو التعليق." });
+      return;
+    }
+    res.json({ dismissed: true, itemId: updated.id });
   },
 );
 

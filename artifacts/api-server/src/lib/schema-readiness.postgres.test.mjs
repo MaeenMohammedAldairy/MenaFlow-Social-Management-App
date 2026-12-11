@@ -72,9 +72,16 @@ test(
     await admin.query(`SET search_path TO "${schemaName}"`);
     const allFiles = readMigrationFiles();
     const pre56 = allFiles.filter(({ name }) => name <= CUTOFF);
-    const post55 = allFiles.filter(({ name }) => name > CUTOFF);
+    const appliedAfterCutoff = allFiles.filter(({ name }) => name > CUTOFF);
+    // The paused phase applies this list, then the recovery step applies
+    // `appliedAfterCutoff` — so the assertion and what actually runs cannot
+    // drift apart.
+    // The DDL inside a migration is idempotent by file name (`IF NOT EXISTS`,
+    // `DROP CONSTRAINT IF EXISTS`), which means two files whose names collide on
+    // order (a file checked in under a later prefix than the version Supabase
+    // stamped) still converge whether or not one is applied twice.
     assert.deepEqual(
-      post55.map(({ name }) => name),
+      appliedAfterCutoff.map(({ name }) => name),
       [
         "20261204010130_whatsapp_image_fingerprints.sql",
         "20261204010335_drop_mena_content_jobs.sql",
@@ -131,10 +138,13 @@ test(
         // Durable Clerk account-deletion outbox. Applied to the live project as
         // version `20261211014712`, so the file sorts after operator audit.
         "20261211014712_clerk_account_deletion_jobs.sql",
-        // Allows subscription-warning events in the push outbox.
+        // Allows subscription-warning events in the push outbox. The CHECK is
+        // rewritten again by the file below with `auto_reply_draft` added, so
+        // whichever of the two is applied last (all are applied in file-name
+        // order here) leaves the same superset behind.
         "20261211021235_subscription_warning_notifications.sql",
-        // Adds the auto-reply decision telemetry columns and allows the
-        // auto_reply_draft event in the push outbox.
+        // Adds the auto-reply decision telemetry columns and widens the same
+        // outbox CHECK to include `auto_reply_draft`.
         "20261211031130_auto_reply_decision.sql",
         // Adds the inbox/auto-reply query indexes that were applied to the
         // live project out of band and checked into the repository with the
@@ -292,7 +302,7 @@ test(
 
     // --- Phase 2: DBA applies the remaining migrations while the process stays up ---
     await admin.query(`SET search_path TO "${schemaName}"`);
-    await applyFiles(admin, schemaName, post55);
+    await applyFiles(admin, schemaName, appliedAfterCutoff);
     await admin.query("SET search_path TO public");
     clock += 60;
     await new Promise((resolve) => {

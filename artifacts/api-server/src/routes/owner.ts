@@ -447,6 +447,62 @@ router.get("/overview", async (_req, res) => {
   });
 });
 
+type AutoReplyDecisionBreakdown = {
+  grounded: number;
+  corrected: number;
+  clarification: number;
+  withheld: number;
+};
+
+/**
+ * Decision telemetry written by the self-correcting pipeline ("did the reply
+ * pass on the first try, need one correction pass, ask a clarifying question,
+ * or get withheld?"). Reads a column added by
+ * 20261211031130_auto_reply_decision.sql, so a database that has not had it
+ * applied throws and this returns null instead of taking the whole console page
+ * down with it.
+ */
+const AUTO_REPLY_DECISION_TABLES = {
+  whatsapp: "public.mena_whatsapp_auto_reply_events",
+  meta: "public.mena_meta_auto_reply_jobs",
+} as const;
+
+async function autoReplyDecisionBreakdown(
+  channel: keyof typeof AUTO_REPLY_DECISION_TABLES,
+  since: Date,
+): Promise<AutoReplyDecisionBreakdown | null> {
+  try {
+    const result = await db.execute(sql`
+      select auto_reply_decision as decision, count(*)::integer as total
+      from ${sql.raw(AUTO_REPLY_DECISION_TABLES[channel])}
+      where created_at >= ${since.toISOString()}::timestamptz
+        and auto_reply_decision is not null
+      group by auto_reply_decision
+    `);
+    const rows =
+      (result as unknown as {
+        rows?: Array<{ decision: string | null; total: number | string }>;
+      })?.rows ?? [];
+    const breakdown: AutoReplyDecisionBreakdown = {
+      grounded: 0,
+      corrected: 0,
+      clarification: 0,
+      withheld: 0,
+    };
+    for (const row of rows) {
+      const key = row.decision as keyof AutoReplyDecisionBreakdown | null;
+      if (key && key in breakdown) breakdown[key] += intValue(row.total);
+    }
+    return breakdown;
+  } catch (error) {
+    logger.warn(
+      { err: error, channel },
+      "auto_reply_decision telemetry unavailable (migration pending?)",
+    );
+    return null;
+  }
+}
+
 router.get("/auto-replies", async (req, res) => {
   const window = parseOwnerWindow(req.query["window"]);
   const now = new Date();
@@ -574,6 +630,9 @@ router.get("/auto-replies", async (req, res) => {
                 ...metaAutoReplyPausedCodes.map((code) =>
                   like(menaMetaAutoReplyJobs.errorCode, `${code}%`),
                 ),
+                // Withheld replies awaiting merchant review: the owner should
+                // see their rate per tone/instructions tuple, not nothing.
+                eq(menaMetaAutoReplyJobs.errorCode, "AUTO_REPLY_FACTS_UNVERIFIED"),
               ),
             ),
           ),
@@ -582,6 +641,33 @@ router.get("/auto-replies", async (req, res) => {
       .orderBy(desc(menaMetaAutoReplyJobs.createdAt))
       .limit(15),
   ]);
+
+  const [whatsappDecisions, metaDecisions, whatsappWithheldRows, metaWithheldRows] =
+    await Promise.all([
+      autoReplyDecisionBreakdown("whatsapp", window.since),
+      autoReplyDecisionBreakdown("meta", window.since),
+      db
+        .select({ total: count() })
+        .from(menaWhatsAppAutoReplyEvents)
+        .where(
+          and(
+            gte(menaWhatsAppAutoReplyEvents.createdAt, window.since),
+            eq(
+              menaWhatsAppAutoReplyEvents.errorCode,
+              "AUTO_REPLY_FACTS_UNVERIFIED",
+            ),
+          ),
+        ),
+      db
+        .select({ total: count() })
+        .from(menaMetaAutoReplyJobs)
+        .where(
+          and(
+            gte(menaMetaAutoReplyJobs.createdAt, window.since),
+            eq(menaMetaAutoReplyJobs.errorCode, "AUTO_REPLY_FACTS_UNVERIFIED"),
+          ),
+        ),
+    ]);
 
   res.json({
     window: window.key,
@@ -595,6 +681,8 @@ router.get("/auto-replies", async (req, res) => {
         errorCode: row.errorCode ?? "—",
         total: intValue(row.total),
       })),
+      withheld: intValue(whatsappWithheldRows[0]?.total),
+      decisions: whatsappDecisions,
       backlog: intValue(whatsappBacklog[0]?.total),
       oldestPendingAt: whatsappOldest[0]?.oldest ?? null,
       recentFailures: whatsappRecent,
@@ -608,6 +696,8 @@ router.get("/auto-replies", async (req, res) => {
         errorCode: row.errorCode ?? "—",
         total: intValue(row.total),
       })),
+      withheld: intValue(metaWithheldRows[0]?.total),
+      decisions: metaDecisions,
       backlog: intValue(metaBacklog[0]?.total),
       oldestPendingAt: metaOldest[0]?.oldest ?? null,
       recentFailures: metaRecent,

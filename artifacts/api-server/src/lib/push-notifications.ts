@@ -394,6 +394,27 @@ export async function notifyCustomerMessage(input: {
   );
 }
 
+/**
+ * The pipeline withheld a reply for merchant review (facts did not verify
+ * against the catalog, even after one self-correction pass). The customer is
+ * getting silence until the merchant opens the conversation, so say so.
+ */
+export async function notifyAutoReplyDraft(input: {
+  workspaceId: string;
+  channel: "facebook" | "instagram" | "whatsapp";
+  conversationId?: string | null;
+  platform?: string | null;
+}): Promise<void> {
+  const { workspaceId, ...draft } = input;
+  await enqueueNotificationSafely(
+    {
+      workspaceId,
+      draft: { eventType: "auto_reply_draft", at: new Date(), ...draft },
+    },
+    "auto_reply_draft",
+  );
+}
+
 /** A product failed to publish to a social channel. */
 export async function notifyPublishFailure(input: {
   workspaceId: string;

@@ -1,4 +1,4 @@
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import { db, menaMetaAutoReplyJobs, menaMetaInboxItems } from "@workspace/db";
 
 const replyLeaseMs = 90_000;
@@ -110,6 +110,9 @@ export async function completeMetaInboxReply(
       repliedAt: input.repliedAt,
       replyStatus: null,
       replyAttemptStartedAt: null,
+      // Any successful reply — the merchant using the suggested draft or a
+      // manual one — retires the draft suggestion stored on the item.
+      metadata: sql`coalesce(${menaMetaInboxItems.metadata}, '{}'::jsonb) - 'autoReplyDraft'`,
     })
     .where(
       and(

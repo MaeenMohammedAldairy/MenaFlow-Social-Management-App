@@ -137,3 +137,38 @@ test("extractProductLookupStems folds Arabic variants, preserves 2-char nouns, a
   assert.deepEqual(extractProductLookupStems("بكم. الرف"), ["رف"]);
   assert.ok(!extractProductLookupStems("الفي").includes("في"));
 });
+
+test("tracked out-of-stock products show out_of_stock even when stored as in_stock", async () => {
+  const { effectiveProductAvailability, toCatalogSummaryItems } = await import(
+    "./auto-reply-catalog.ts"
+  );
+  const trackedEmpty = {
+    availability: "in_stock",
+    inventoryTracked: true,
+    stockOnHand: 2,
+    stockReserved: 2,
+  };
+  assert.equal(effectiveProductAvailability(trackedEmpty), "out_of_stock");
+  const untracked = {
+    availability: "in_stock",
+    inventoryTracked: false,
+    stockOnHand: 0,
+    stockReserved: 0,
+  };
+  assert.equal(effectiveProductAvailability(untracked), "in_stock");
+  const summary = toCatalogSummaryItems([
+    {
+      sku: "X-1",
+      name: "دفاية",
+      normalizedName: "دفاية",
+      price: "100",
+      currency: "YER",
+      availability: "in_stock",
+      inventoryTracked: true,
+      stockOnHand: 0,
+      stockReserved: 0,
+    },
+  ]);
+  assert.equal(summary[0].availability, "out_of_stock");
+  assert.equal(summary[0].availableQuantity, 0);
+});

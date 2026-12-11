@@ -1,9 +1,6 @@
 import React from "react";
 import { Pressable, StyleSheet, View } from "react-native";
-import {
-  CairoText as Text,
-  CairoTextInput,
-} from "@/components/CairoTypography";
+import { CairoText as Text, CairoTextInput } from "@/components/CairoTypography";
 import { LucideIcon as Icon } from "@/components/LucideIcon";
 import { Panel } from "@/components/Ui";
 import { useColors } from "@/hooks/useColors";
@@ -28,9 +25,12 @@ export function MetaInboxItemCard({
   onReply,
   onConfirmUnknown,
   onRetryAutoReply,
+  onSendAutoReplyDraft,
+  onDismissAutoReplyDraft,
   sending,
   confirmingUnknown,
   retryingAutoReply,
+  dismissingAutoReplyDraft,
 }: {
   item: MetaInboxItem;
   replyText: string;
@@ -38,9 +38,14 @@ export function MetaInboxItemCard({
   onReply: () => void;
   onConfirmUnknown: () => void;
   onRetryAutoReply: () => void;
+  /** Send the withheld suggestion as-is. */
+  onSendAutoReplyDraft?: (text: string) => void;
+  /** Remove the withheld suggestion without sending it. */
+  onDismissAutoReplyDraft?: () => void;
   sending: boolean;
   confirmingUnknown: boolean;
   retryingAutoReply: boolean;
+  dismissingAutoReplyDraft?: boolean;
 }) {
   const colors = useColors();
   const autoReplyPaused =
@@ -87,7 +92,10 @@ export function MetaInboxItemCard({
         </View>
       </View>
       <View
-        style={[styles.incomingBubble, { backgroundColor: colors.secondary }]}
+        style={[
+          styles.incomingBubble,
+          { backgroundColor: colors.secondary },
+        ]}
       >
         {messageText &&
         !(media.length > 0 && messageText === "رسالة تحتوي على مرفق") ? (
@@ -102,14 +110,9 @@ export function MetaInboxItemCard({
       </View>
       {!item.replyText &&
       !item.replyStatus &&
-      [
-        "queued",
-        "processing",
-        "sending",
-        "failed",
-        "unknown",
-        "skipped",
-      ].includes(item.autoReplyStatus ?? "") ? (
+      ["queued", "processing", "sending", "failed", "unknown", "skipped"].includes(
+        item.autoReplyStatus ?? "",
+      ) ? (
         <View
           style={[
             styles.autoReplyStatus,
@@ -158,7 +161,8 @@ export function MetaInboxItemCard({
                 },
               ]}
             >
-              {/* Sits on `secondary`, where `primary` is 4.38:1 in light. */}
+              {/* Sits on `secondary`, where `primary` is 4.38:1 in light and
+                  fails AA for text; `accentForeground` clears it. */}
               <Icon
                 name="refresh-cw"
                 size={13}
@@ -185,6 +189,81 @@ export function MetaInboxItemCard({
         </View>
       ) : null}
 
+      {item.autoReplyDraft?.text &&
+      !item.replyText &&
+      !item.replyStatus &&
+      onSendAutoReplyDraft ? (
+        <View
+          style={[
+            styles.draftSuggestion,
+            {
+              backgroundColor: colors.accent,
+              borderColor: colors.warning,
+            },
+          ]}
+        >
+          <View style={styles.replyHeading}>
+            <Icon name="sparkles" size={13} color={colors.warning} />
+            <Text
+              style={[styles.draftHeading, { color: colors.warning }]}
+            >
+              اقتراح رد آلي — يحتاج اعتمادك
+            </Text>
+          </View>
+          <Text
+            selectable
+            style={[styles.message, { color: colors.foreground }]}
+          >
+            {item.autoReplyDraft.text}
+          </Text>
+          <Text
+            style={[styles.draftHint, { color: colors.mutedForeground }]}
+          >
+            لم يُرسل هذا الرد لأنه لم يجتز فحص مطابقة الكتالوج. يمكنك إرساله كما هو أو تعديله في حقل الرد.
+          </Text>
+          <View style={styles.draftActions}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="إرسال الاقتراح كما هو"
+              onPress={() => onSendAutoReplyDraft(item.autoReplyDraft!.text)}
+              style={[
+                styles.draftSend,
+                { backgroundColor: colors.primary },
+              ]}
+            >
+              <Icon name="send" size={14} color={colors.primaryForeground} />
+              <Text style={[styles.draftSendText, { color: colors.primaryForeground }]}>
+                إرسال الاقتراح
+              </Text>
+            </Pressable>
+            {onDismissAutoReplyDraft ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="تجاهل الاقتراح"
+                disabled={dismissingAutoReplyDraft}
+                onPress={onDismissAutoReplyDraft}
+                style={[
+                  styles.draftDismiss,
+                  {
+                    borderColor: colors.controlBorder,
+                    opacity: dismissingAutoReplyDraft ? 0.6 : 1,
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.draftDismissText,
+                    { color: colors.mutedForeground },
+                  ]}
+                >
+                  {dismissingAutoReplyDraft ? "جارٍ التجاهل..." : "تجاهل"}
+                </Text>
+              </Pressable>
+            ) : null}
+          </View>
+        </View>
+      ) : null}
+
       {item.replyText ? (
         <View
           style={[
@@ -197,23 +276,16 @@ export function MetaInboxItemCard({
         >
           <View style={styles.replyHeading}>
             <Icon name="send" size={13} color={colors.accentForeground} />
-            <Text
-              style={[styles.sentLabel, { color: colors.accentForeground }]}
-            >
+            <Text style={[styles.sentLabel, { color: colors.accentForeground }]}>
               الرد المرسل
             </Text>
             {item.repliedAt ? (
-              <Text
-                style={[styles.replyDate, { color: colors.mutedForeground }]}
-              >
+              <Text style={[styles.replyDate, { color: colors.mutedForeground }]}>
                 {formatArabicDateTime(item.repliedAt)}
               </Text>
             ) : null}
           </View>
-          <Text
-            selectable
-            style={[styles.message, { color: colors.foreground }]}
-          >
+          <Text selectable style={[styles.message, { color: colors.foreground }]}>
             {item.replyText}
           </Text>
         </View>
@@ -332,8 +404,8 @@ const styles = StyleSheet.create({
   card: { gap: 10, padding: 12, borderRadius: 16 },
   header: { flexDirection: "row", alignItems: "center", gap: 12 },
   labels: { flex: 1, gap: 3 },
-  actor: { fontSize: 15, fontWeight: "700", textAlign: "right" },
-  meta: { fontSize: 12, textAlign: "right" },
+  actor: { fontSize: 14.5, fontWeight: "700", textAlign: "right" },
+  meta: { fontSize: 12.5, textAlign: "right" },
   incomingBubble: {
     alignSelf: "flex-end",
     width: "100%",
@@ -342,7 +414,7 @@ const styles = StyleSheet.create({
     borderTopRightRadius: 4,
     padding: 11,
   },
-  message: { fontSize: 15, lineHeight: 23, textAlign: "right" },
+  message: { fontSize: 14.5, lineHeight: 23, textAlign: "right" },
   replyRow: { flexDirection: "row", alignItems: "flex-end", gap: 8 },
   input: {
     flex: 1,
@@ -355,6 +427,49 @@ const styles = StyleSheet.create({
     fontSize: 14,
     textAlign: "right",
     writingDirection: "rtl",
+  },
+  draftSuggestion: {
+    gap: 8,
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 11,
+  },
+  draftHeading: {
+    fontSize: 12.5,
+    fontWeight: "700",
+    textAlign: "right",
+  },
+  draftHint: {
+    fontSize: 11.5,
+    lineHeight: 17,
+    textAlign: "right",
+  },
+  draftActions: {
+    flexDirection: "row",
+    gap: 10,
+    justifyContent: "flex-start",
+  },
+  draftSend: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    borderRadius: 999,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+  },
+  draftSendText: {
+    fontSize: 12.5,
+    fontWeight: "700",
+  },
+  draftDismiss: {
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    justifyContent: "center",
+  },
+  draftDismissText: {
+    fontSize: 12.5,
   },
   sendButton: {
     width: 44,
@@ -377,7 +492,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 5,
   },
-  replyDate: { marginStart: "auto", fontSize: 12 },
+  replyDate: { marginLeft: "auto", fontSize: 12 },
   publicReplyHint: { fontSize: 13, textAlign: "right" },
   confirmRetryButton: {
     minHeight: 44,

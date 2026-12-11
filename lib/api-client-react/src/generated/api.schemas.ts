@@ -4169,6 +4169,18 @@ export const MetaInboxItemAutoReplyStatus = {
 } as const;
 
 /**
+ * A reply that failed the automatic fact check and was saved for the merchant to review instead of being sent. Null once the merchant sends any reply or dismisses the suggestion.
+ * @nullable
+ */
+export type MetaInboxItemAutoReplyDraft = {
+  text: string;
+  /** @nullable */
+  code?: string | null;
+  /** @nullable */
+  at?: string | null;
+} | null;
+
+/**
  * One message or comment from Facebook or Instagram. `autoReplyStatus` and `autoReplyErrorCode` come from the job that acted on the item, so a screen can explain why no reply went out instead of showing a generic failure.
  */
 export interface MetaInboxItem {
@@ -4202,6 +4214,11 @@ export interface MetaInboxItem {
   autoReplyStatus: MetaInboxItemAutoReplyStatus;
   /** @nullable */
   autoReplyErrorCode: string | null;
+  /**
+     * A reply that failed the automatic fact check and was saved for the merchant to review instead of being sent. Null once the merchant sends any reply or dismisses the suggestion.
+     * @nullable
+     */
+  autoReplyDraft: MetaInboxItemAutoReplyDraft;
 }
 
 export type MetaInboxWebhookStateAccounts = {
@@ -4858,6 +4875,11 @@ export const ListMetaInboxKind = {
   message: 'message',
   comment: 'comment',
 } as const;
+
+export type DismissMetaAutoReplyDraft200 = {
+  dismissed: true;
+  itemId: string;
+};
 
 export type GetWhatsAppMediaUrlParams = {
   variant?: GetWhatsAppMediaUrlVariant;

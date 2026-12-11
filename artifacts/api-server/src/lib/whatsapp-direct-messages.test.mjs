@@ -254,3 +254,109 @@ test("uses Evolution's pushName/senderName fields and rejects non-names", () => 
   assert.equal(normalizeWhatsAppDirectSenderName("x".repeat(121)), null);
   assert.equal(normalizeWhatsAppDirectSenderName(42), null);
 });
+
+test("redacts phone numbers written in Arabic-Indic and Extended Arabic-Indic digits", () => {
+  const arabicDigits = redactWhatsAppPrivateData("كلمني على ٠٩٦٧٧٧٧١٢٣٤٥٦ بسرعة");
+  assert.equal(arabicDigits.includes("٧٧٧١٢٣٤٥٦"), false);
+  const extended = redactWhatsAppPrivateData("رقمي ۰۹۶۷۷۷۱۲۳۴۵۶");
+  assert.equal(extended.includes("۷۷۷۱۲۳۴۵۶"), false);
+});
+
+test("conversation keys cover every configured key so a key rotation never strands a thread", () => {
+  const configuredKey = process.env.ENCRYPTION_KEY;
+  const configuredPrevious = process.env.ENCRYPTION_KEY_PREVIOUS;
+  try {
+    process.env.ENCRYPTION_KEY = "current-key";
+    delete process.env.ENCRYPTION_KEY_PREVIOUS;
+    const single = whatsappDirectConversationKeys(
+      "ws",
+      "inst",
+      "967777123456@s.whatsapp.net",
+    );
+    assert.equal(single.length, 1);
+
+    // A rotation rotates the lookup hash, so the worker must find the row that
+    // was written under the previous key. Only the current key is written now;
+    // both must be searched.
+    process.env.ENCRYPTION_KEY_PREVIOUS = "previous-key";
+    const rotated = whatsappDirectConversationKeys(
+      "ws",
+      "inst",
+      "967777123456@s.whatsapp.net",
+    );
+    assert.equal(rotated.length, 2);
+    assert.equal(rotated.includes(single[0]), true);
+    assert.notEqual(rotated[0], rotated[1]);
+
+    // Both keys configured but identical must not produce a duplicate lookup
+    // (DISTINCT on a duplicate IN list would silently return two rows for one).
+    process.env.ENCRYPTION_KEY_PREVIOUS = "current-key";
+    assert.equal(
+      whatsappDirectConversationKeys("ws", "inst", "967777123456@s.whatsapp.net").length,
+      1,
+    );
+  } finally {
+    if (configuredKey === undefined) delete process.env.ENCRYPTION_KEY;
+    else process.env.ENCRYPTION_KEY = configuredKey;
+    if (configuredPrevious === undefined) delete process.env.ENCRYPTION_KEY_PREVIOUS;
+    else process.env.ENCRYPTION_KEY_PREVIOUS = configuredPrevious;
+  }
+});
+
+test("redacts emails, URLs and WhatsApp JIDs anywhere in free text", () => {
+  const redacted = redactWhatsAppPrivateData(
+    "مراسلتي على fatima@example.com أو عبر https://wa.me/967777123456 أو 967777123456@s.whatsapp.net",
+  );
+  assert.equal(redacted.includes("fatima@example.com"), false);
+  assert.equal(redacted.includes("wa.me"), false);
+  assert.equal(redacted.includes("@s.whatsapp.net"), false);
+});
+
+test("keeps prices written next to a currency word while redacting phone-shaped runs", () => {
+  const kept = redactWhatsAppPrivateData("السيارة بسعر 1250000 ريال فقط");
+  assert.match(kept, /1250000 ريال/);
+  const redacted = redactWhatsAppPrivateData("رقمي المفضل 967777123456 متاح دائما");
+  assert.equal(redacted.includes("967777123456"), false);
+});
+
+test("a phone number beside a price is still redacted, while prices survive", () => {
+  // The price exemption is what keeps catalog facts in the prompt; it must not
+  // hand a phone number a free pass just because a currency word is nearby.
+  const mixed = redactWhatsAppPrivateData("سعر الباب 250 ريال، رقمي 967777123456");
+  assert.match(mixed, /250 ريال/);
+  assert.equal(mixed.includes("967777123456"), false);
+
+  // Arabic-Indic digits get the same treatment.
+  const arabicIndic = redactWhatsAppPrivateData(
+    "عطني سعرها ٦٥٠٠ ريال ورقه ٧٧٧١٢٣٤٥٦",
+  );
+  assert.match(arabicIndic, /٦٥٠٠ ريال/);
+  assert.equal(arabicIndic.includes("٧٧٧١٢٣٤٥٦"), false);
+
+  // A bare phone number with no currency word was always redacted.
+  assert.equal(
+    redactWhatsAppPrivateData("هاتفي 777123456").includes("777123456"),
+    false,
+  );
+
+  // A long number next to a currency word is a price, not a phone: it stays.
+  assert.match(
+    redactWhatsAppPrivateData("السيارة بسعر 1250000 ريال فقط"),
+    /1250000 ريال/,
+  );
+});
+
+test("redactPrivateDataTurns scrubs every turn including business replies", async () => {
+  const { redactPrivateDataTurns } = await import("./whatsapp-direct-messages.ts");
+  const turns = redactPrivateDataTurns([
+    { role: "customer", text: "رقم طلبي 967777123456" },
+    { role: "business", text: "تم تسجيله على 967777123456 بنجاح" },
+  ]);
+  assert.ok(turns.every((turn) => !turn.text.includes("967777123456")));
+});
+
+test("redaction is idempotent on already-scrubbed text", () => {
+  const once = redactWhatsAppPrivateData("رقم الهاتف: +967777123456");
+  const twice = redactWhatsAppPrivateData(once);
+  assert.equal(twice, once);
+});

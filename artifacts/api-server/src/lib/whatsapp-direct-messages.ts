@@ -191,26 +191,124 @@ export function whatsappDirectSenderNameFromPayload(
   return null;
 }
 
+// WhatsApp customers write digits in Latin, Arabic-Indic (٠..٩) and Extended
+// Arabic-Indic (۰..۹) forms. Every phone/number pattern below has to accept
+// all three, otherwise a number like ٠٥٥٠٠٠٠٠٠٠ leaks into the prompt while a
+// latin twin is redacted.
+const AR_INDIC_DIGITS = "٠-٩";
+const EXT_AR_INDIC_DIGITS = "۰-۹";
+const ALL_DIGITS = `0-9${AR_INDIC_DIGITS}${EXT_AR_INDIC_DIGITS}`;
+
+/** Converts any Unicode decimal digits in `value` to ASCII digits. */
+export function normalizeAutoReplyDigits(value: string): string {
+  return value.replace(/[٠-٩]/g, (digit) =>
+    String("٠١٢٣٤٥٦٧٨٩".indexOf(digit)),
+  ).replace(/[۰-۹]/g, (digit) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(digit)));
+}
+
+function countDigits(value: string): number {
+  const ascii = normalizeAutoReplyDigits(value);
+  let count = 0;
+  for (const char of ascii) if (char >= "0" && char <= "9") count += 1;
+  return count;
+}
+
+const CURRENCY_CONTEXT =
+  /(?:ريال|ر\s*\.\s*س|ر\s*\.\s*ي|سعودي|يمني|جنيه|درهم|دينار|دولار|sar|yer|aed|egp|usd|﷼|\$)/iu;
+
+/**
+ * Whether a digit run that survived the phone patterns is a price rather than a
+ * number worth removing.
+ *
+ * A currency word within a couple of tokens is what makes a number a price. A
+ * fixed character window is not enough: «سعر الباب 250 ريال، رقمي 967777123456»
+ * would hand the phone number the price exemption and send it to the provider,
+ * which is precisely the leak this function exists to prevent. So the currency
+ * word must be adjacent to the number — Arabic and English put it either side —
+ * and the number itself must not be a phone shape (a leading `+`, or 9+ digits
+ * with no decimal part).
+ */
+const PRICE_TOKEN_MAX_ADJACENT_CHARS = 12;
+function isPriceWithCurrency(
+  before: string,
+  candidate: string,
+  after: string,
+): boolean {
+  const ascii = normalizeAutoReplyDigits(candidate);
+  const digits = countDigits(candidate);
+  if (ascii.startsWith("+")) return false;
+  const hasFraction = /[.,٫٬]/u.test(ascii);
+  // A phone number written next to a price is still a phone number.
+  if (digits > 8 && !hasFraction) return false;
+  const windowBefore = before.slice(-PRICE_TOKEN_MAX_ADJACENT_CHARS);
+  const windowAfter = after.slice(0, PRICE_TOKEN_MAX_ADJACENT_CHARS);
+  return (
+    CURRENCY_CONTEXT.test(windowBefore) || CURRENCY_CONTEXT.test(windowAfter)
+  );
+}
+
+const PHONE_CANDIDATE = new RegExp(
+  `[+]?[${ALL_DIGITS}][${ALL_DIGITS}\\s().-]{5,25}[${ALL_DIGITS}]`,
+  "gu",
+);
+const EMAIL_PATTERN = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/gu;
+const URL_PATTERN = /(?:https?:\/\/|www\.)[^\s<>()"']+/giu;
+const WHATSAPP_JID_PATTERN = new RegExp(
+  `[${ALL_DIGITS}]{5,20}(?:-[${ALL_DIGITS}]+)?@(?:s\\.whatsapp\\.net|g\\.us|lid|c\\.us|newsletter)`,
+  "giu",
+);
+
+/**
+ * Scrubs private customer data from free text before it is handed to an AI
+ * provider. Applied by both automatic-reply queues (Meta and WhatsApp) and by
+ * any code that serializes a customer message into a prompt.
+ *
+ * Deliberately conservative on *labels* (name, phone, delivery address): a
+ * labelled field is redacted wholesale, whatever it contains. Unlabelled
+ * content is redacted only when it unambiguously looks private — an email, a
+ * URL, a WhatsApp JID or a phone-shaped run of 7–15 digits.
+ */
 export function redactWhatsAppPrivateData(value: string): string {
   const labeled = value
     .replace(
-      /(?:اسم\s*(?:العميل|المستلم)|الاسم|customer\s*name|name)\s*[:：=-]\s*[^\n,]+/giu,
+      /(?:اسم\s*(?:العميل|المستلم|المستخدم)?|الاسم|customer\s*name|name)\s*[:：=-]\s*[^\n,]+/giu,
       "الاسم: [محذوف]",
     )
     .replace(
-      /(?:رقم\s*(?:الهاتف|الجوال|التواصل)|الهاتف|الجوال|phone)\s*[:：=-]?\s*[+]?\d[\d\s().-]{5,23}\d/giu,
+      new RegExp(
+        `(?:رقم\\s*(?:الهاتف|الجوال|التواصل|الهاتف الجوال)|الهاتف|الجوال|رقم\\s*التواصل|phone(?:\\s*number)?)\\s*[:：=-]?\\s*[+]?[${ALL_DIGITS}][${ALL_DIGITS}\\s().-]{5,23}[${ALL_DIGITS}]`,
+        "giu",
+      ),
       "رقم الهاتف: [محذوف]",
     )
     .replace(
       /(?:عنوان\s*التوصيل(?:\s*بالتفصيل)?|العنوان|مكان\s*التوصيل|delivery\s*address|address)\s*[:：=-]\s*[^\n]+/giu,
       "عنوان التوصيل: [محذوف]",
     );
-  return labeled.replace(/[+]?\d[\d\s().-]{5,23}\d/gu, (candidate) => {
-    const digits = candidate.replace(/\D/gu, "");
-    return digits.length >= 7 && digits.length <= 15
-      ? "[رقم محذوف]"
-      : candidate;
-  });
+  return labeled
+    .replace(EMAIL_PATTERN, "[بريد محذوف]")
+    .replace(URL_PATTERN, "[رابط محذوف]")
+    .replace(WHATSAPP_JID_PATTERN, "[رقم محذوف]")
+    .replace(PHONE_CANDIDATE, (candidate, offset, whole) => {
+      const digits = countDigits(candidate);
+      if (digits < 7 || digits > 15) return candidate;
+      // A price written next to a currency word is catalog information the
+      // reply needs — redacting it would teach the model the wrong price.
+      const before = whole.slice(Math.max(0, offset - 24), offset);
+      const after = whole.slice(offset + candidate.length);
+      if (isPriceWithCurrency(before, candidate, after)) return candidate;
+      return "[رقم محذوف]";
+    });
+}
+
+/** Channel-neutral alias used by the Meta automatic-reply path. */
+export const redactPrivateOrderData = redactWhatsAppPrivateData;
+
+/** Redacts every turn of a conversation before it enters an AI prompt. */
+export function redactPrivateDataTurns<
+  T extends { role: "customer" | "business"; text: string },
+>(turns: readonly T[]): T[] {
+  return turns.map((turn) => ({ ...turn, text: redactPrivateOrderData(turn.text) }));
 }
 
 export function whatsappDirectMessageExpiry(
@@ -242,10 +340,12 @@ export function outboundWhatsAppDirectMessageValues(input: {
   instanceName: string;
   remoteJid: string;
   text: string;
-  status: "sending" | "sent";
+  status: "sending" | "sent" | "failed";
   messageTimestamp: Date;
   providerMessageId?: string | null;
   clientRequestId?: string | null;
+  /** Machine code for failed rows (e.g. the withheld auto-reply marker). */
+  errorCode?: string | null;
 }) {
   const conversationKey = whatsappDirectConversationKeys(
     input.workspaceId,
@@ -267,6 +367,7 @@ export function outboundWhatsAppDirectMessageValues(input: {
       : { clientRequestId: input.clientRequestId }),
     direction: "outbound" as const,
     status: input.status,
+    ...(input.errorCode === undefined ? {} : { errorCode: input.errorCode }),
     encryptedTextBody: encryptWhatsAppDirectMessageValue(
       normalizeWhatsAppDirectMessageText(input.text),
     ),

@@ -26,6 +26,32 @@
  */
 
 // ---------------------------------------------------------------------------
+// Reply length
+// ---------------------------------------------------------------------------
+
+/** Hard cap for one automatic reply bubble. */
+export const autoReplyMaxReplyLength = 2000;
+
+/**
+ * Shrinks an over-long reply instead of dropping it.
+ *
+ * Meta used to throw `META_AUTO_REPLY_INVALID_RESPONSE` past 2000 characters,
+ * which burned attempts on a reply that would never fit and ended with the
+ * customer getting nothing; WhatsApp already truncated at the last line or
+ * space. Same rule for both: keep everything up to the last sentence break
+ * before the cap (or hard-slice as a last resort).
+ */
+export function truncateAutoReplyText(
+  text: string,
+  limit: number = autoReplyMaxReplyLength,
+): string {
+  if (text.length <= limit) return text;
+  const sliced = text.slice(0, limit);
+  const lastBreak = Math.max(sliced.lastIndexOf("\n"), sliced.lastIndexOf(" "));
+  return (lastBreak > limit - 200 ? sliced.slice(0, lastBreak) : sliced).trim();
+}
+
+// ---------------------------------------------------------------------------
 // Pause on a limit that lifts by itself
 // ---------------------------------------------------------------------------
 
@@ -92,6 +118,29 @@ export function autoReplyNextRunAt(now: Date = new Date()): Date {
 
 /** Recorded when a newer message in the same conversation wins the reply. */
 export const autoReplySupersededCode = "SUPERSEDED_BY_NEWER_MESSAGE";
+
+/** How the pipeline decided for one reply, as stored on the job/event row. */
+export type AutoReplyPipelineDecision =
+  | "grounded"
+  | "corrected"
+  | "clarification"
+  | "withheld";
+
+/**
+ * The decision to persist for a reply that was actually sent.
+ *
+ * Both queues run the same pipeline and store the same four values; a withheld
+ * reply never reaches this point (it is recorded where it is parked), so the
+ * only leftovers to normalize are `withheld` itself and any future generation
+ * outcome that is not worth telemetry.
+ */
+export function sentAutoReplyDecision(
+  decision: string | null | undefined,
+): Exclude<AutoReplyPipelineDecision, "withheld"> {
+  return decision === "corrected" || decision === "clarification"
+    ? decision
+    : "grounded";
+}
 
 /** Recorded when a conversation hits the automatic-reply ceiling. */
 export const autoReplyLoopGuardCode = "AUTO_REPLY_LOOP_GUARD";

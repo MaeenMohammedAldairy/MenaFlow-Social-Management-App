@@ -28,6 +28,7 @@ import { patchOlderMetaInboxPages } from "@/lib/inbox-helpers";
 import { formatUserErrorMessage } from "@/lib/user-error-message";
 import {
   confirmMetaInboxReplyNotSent,
+  dismissMetaAutoReplyDraft,
   getMetaInbox,
   retryMetaAutoReply,
   sendMetaInboxReply,
@@ -160,6 +161,17 @@ function InboxConversationContent({ userId }: { userId: string | null }) {
       queryClient.invalidateQueries({ queryKey: inboxListQueryKey }),
   });
 
+  const dismissAutoReplyDraft = useMutation({
+    mutationFn: (item: MetaInboxItem) => dismissMetaAutoReplyDraft(item.id),
+    onSuccess: () => setActionError(null),
+    onError: (error) =>
+      setActionError(
+        formatUserErrorMessage(error, "تعذر تجاهل الاقتراح."),
+      ),
+    onSettled: () =>
+      queryClient.invalidateQueries({ queryKey: inboxListQueryKey }),
+  });
+
   const retryAutoReply = useMutation({
     meta: { suppressGlobalServerError: true },
     mutationFn: (item: MetaInboxItem) => retryMetaAutoReply(item.id),
@@ -188,10 +200,14 @@ function InboxConversationContent({ userId }: { userId: string | null }) {
     (item, index, items) =>
       items.findIndex((candidate) => candidate.id === item.id) === index,
   );
-  const items = loadedItems.sort((first, second) => {
-    const byDate = Date.parse(second.occurredAt) - Date.parse(first.occurredAt);
-    return byDate || second.id.localeCompare(first.id);
-  });
+  const items = loadedItems
+    .sort(
+      (first, second) => {
+        const byDate =
+          Date.parse(second.occurredAt) - Date.parse(first.occurredAt);
+        return byDate || second.id.localeCompare(first.id);
+      },
+    );
   const lastPage = olderPages.at(-1);
   const hasMore = lastPage?.hasMore ?? inbox.data?.hasMore ?? false;
   const nextCursor = lastPage?.nextCursor ?? inbox.data?.nextCursor ?? null;
@@ -215,9 +231,7 @@ function InboxConversationContent({ userId }: { userId: string | null }) {
           : { ...page, hasMore: false, nextCursor: null },
       ]);
     } catch (error) {
-      setOlderError(
-        formatUserErrorMessage(error, "تعذر تحميل العناصر الأقدم."),
-      );
+      setOlderError(formatUserErrorMessage(error, "تعذر تحميل العناصر الأقدم."));
     } finally {
       setLoadingOlder(false);
     }
@@ -352,7 +366,9 @@ function InboxConversationContent({ userId }: { userId: string | null }) {
                 name="message-circle"
                 size={21}
                 color={
-                  platform === "instagram" ? colors.instagram : colors.facebook
+                  platform === "instagram"
+                    ? colors.instagram
+                    : colors.facebook
                 }
               />
             </View>
@@ -363,7 +379,11 @@ function InboxConversationContent({ userId }: { userId: string | null }) {
                   { backgroundColor: colors.secondary },
                 ]}
               >
-                <Icon name="message-circle" size={14} color={colors.primary} />
+                <Icon
+                  name="message-circle"
+                  size={14}
+                  color={colors.primary}
+                />
                 <Text style={[styles.count, { color: colors.foreground }]}>
                   {formatArabicNumber(messageCount)} رسالة محمّلة
                 </Text>
@@ -374,7 +394,11 @@ function InboxConversationContent({ userId }: { userId: string | null }) {
                   { backgroundColor: colors.secondary },
                 ]}
               >
-                <Icon name="message-square" size={14} color={colors.primary} />
+                <Icon
+                  name="message-square"
+                  size={14}
+                  color={colors.primary}
+                />
                 <Text style={[styles.count, { color: colors.foreground }]}>
                   {formatArabicNumber(commentCount)} تعليق محمّل
                 </Text>
@@ -425,6 +449,18 @@ function InboxConversationContent({ userId }: { userId: string | null }) {
                     setActionError(null);
                     reply.mutate({ item, text: drafts[item.id]?.trim() ?? "" });
                   }}
+                  onSendAutoReplyDraft={(text) => {
+                    setActionError(null);
+                    reply.mutate({ item, text });
+                  }}
+                  onDismissAutoReplyDraft={() => {
+                    setActionError(null);
+                    dismissAutoReplyDraft.mutate(item);
+                  }}
+                  dismissingAutoReplyDraft={
+                    dismissAutoReplyDraft.isPending &&
+                    dismissAutoReplyDraft.variables?.id === item.id
+                  }
                   onConfirmUnknown={() => {
                     setActionError(null);
                     confirmRetry.mutate(item);

@@ -50,6 +50,7 @@ import {
   mediaUrls,
   productMediaPreviews,
 } from "./product-route-helpers";
+import { autoReplySettingsHash } from "../lib/whatsapp-auto-reply-policy";
 
 const router = Router();
 
@@ -814,6 +815,37 @@ router.put("/social/meta-auto-replies", requireWorkspace, async (req, res) => {
     return;
   }
 
+  const [existingSettings] = await db
+    .select({
+      language: menaMetaAutoReplySettings.language,
+      tone: menaMetaAutoReplySettings.tone,
+      instructions: menaMetaAutoReplySettings.instructions,
+      autoReplyTestedHash: menaMetaAutoReplySettings.autoReplyTestedHash,
+    })
+    .from(menaMetaAutoReplySettings)
+    .where(eq(menaMetaAutoReplySettings.workspaceId, workspaceId))
+    .limit(1);
+  const settingsHash = autoReplySettingsHash(settings);
+  const settingsChanged =
+    !existingSettings ||
+    existingSettings.language !== settings.language ||
+    existingSettings.tone !== settings.tone ||
+    (existingSettings.instructions ?? "") !== settings.instructions;
+  // Enabling requires a successful test with these exact settings, same
+  // contract as the WhatsApp channel: a reply that was never previewed with
+  // this language/tone/instructions tuple must not reach customers.
+  if (
+    settings.enabled &&
+    anyEnabled &&
+    existingSettings?.autoReplyTestedHash !== settingsHash
+  ) {
+    res.status(409).json({
+      error: "اختبر الرد بهذه الإعدادات أولاً قبل تفعيل الإرسال الآلي.",
+      code: "META_AUTO_REPLY_NOT_TESTED",
+    });
+    return;
+  }
+  const clearTestedHash = settingsChanged && !settings.enabled;
   const saved = await db.transaction(async (transaction) => {
     const [updated] = await transaction
       .insert(menaMetaAutoReplySettings)
@@ -822,11 +854,16 @@ router.put("/social/meta-auto-replies", requireWorkspace, async (req, res) => {
         ownerId,
         workspaceId,
         ...settings,
+        ...(clearTestedHash ? { autoReplyTestedHash: null } : {}),
         updatedAt: new Date(),
       })
       .onConflictDoUpdate({
         target: menaMetaAutoReplySettings.workspaceId,
-        set: { ...settings, updatedAt: new Date() },
+        set: {
+          ...settings,
+          ...(clearTestedHash ? { autoReplyTestedHash: null } : {}),
+          updatedAt: new Date(),
+        },
       })
       .returning();
     if (!updated) return undefined;
@@ -949,6 +986,39 @@ router.post(
         totalVerifiedProducts,
         isNewArrivalsQuery,
       });
+      try {
+        await db
+          .insert(menaMetaAutoReplySettings)
+          .values({
+            id: randomUUID(),
+            ownerId,
+            workspaceId,
+            ...parseSettings({
+              ...settings,
+              enabled: false,
+              facebookMessagesEnabled: false,
+              facebookCommentsEnabled: false,
+              instagramMessagesEnabled: false,
+              instagramCommentsEnabled: false,
+            })!,
+            autoReplyTestedHash: autoReplySettingsHash(settings),
+            updatedAt: new Date(),
+          })
+          .onConflictDoUpdate({
+            target: menaMetaAutoReplySettings.workspaceId,
+            set: {
+              autoReplyTestedHash: autoReplySettingsHash(settings),
+              updatedAt: new Date(),
+            },
+          });
+      } catch (hashError) {
+        // The test itself succeeded; a hash persistence failure must not
+        // hide that from the merchant, only block the enable gate.
+        logger.warn(
+          { workspaceId, errorCode: hashError instanceof Error ? hashError.message : "UNKNOWN" },
+          "Meta auto-reply test passed but the tested hash was not persisted",
+        );
+      }
       res.json({ reply, matchedProduct: matchingProduct?.name ?? null });
     } catch (error) {
       const classified = classifyAiRouteError(

@@ -3608,6 +3608,45 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiError"
+  /social/meta-inbox/items/{id}/draft/dismiss:
+    post:
+      operationId: dismissMetaAutoReplyDraft
+      tags: [social]
+      security:
+        - bearerAuth: []
+      summary: Dismiss the withheld automatic reply suggestion
+      description: >-
+        Removes the saved suggestion without sending it. The next automatic
+        reply for this conversation is not affected.
+      parameters:
+        - $ref: "#/components/parameters/MetaInboxItemId"
+      responses:
+        "200":
+          description: Suggestion dismissed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  dismissed:
+                    const: true
+                  itemId:
+                    type: string
+                required:
+                  - dismissed
+                  - itemId
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: No such item for this workspace
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
   /social/meta-inbox/items/{id}/reply:
     post:
       operationId: sendMetaInboxReply
@@ -10292,6 +10331,7 @@ components:
         - replyStatus
         - autoReplyStatus
         - autoReplyErrorCode
+        - autoReplyDraft
       properties:
         id:
           type: string
@@ -10347,6 +10387,22 @@ components:
             ]
         autoReplyErrorCode:
           type: [string, "null"]
+        autoReplyDraft:
+          description: >-
+            A reply that failed the automatic fact check and was saved for the
+            merchant to review instead of being sent. Null once the merchant
+            sends any reply or dismisses the suggestion.
+          type: [object, "null"]
+          properties:
+            text:
+              type: string
+            code:
+              type: [string, "null"]
+            at:
+              type: [string, "null"]
+              format: date-time
+          required:
+            - text
     MetaInboxWebhookState:
       type: object
       required:
