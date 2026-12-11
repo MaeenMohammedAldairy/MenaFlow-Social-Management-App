@@ -46,6 +46,15 @@ export async function persistPublicationMetricSnapshot(input: {
   outcome: PostMetricFetch;
   collectedAt: Date;
 }): Promise<{ publicationId: string; insertedMetricRows: number }> {
+  // A missing `publishedAt` in publish_results means "unknown", not "never
+  // published". Legacy rows only carry the date in publish_succeeded events,
+  // which the migration backfilled into this column; overwriting it with null
+  // erased the dashboard's publish date and forced every read onto the
+  // activity-event fallback.
+  const publishedAt = publishedAtFromResult(
+    input.publishResults,
+    input.channel,
+  );
   return db.transaction(async (tx) => {
     const [publication] = await tx
       .insert(menaPostPublications)
@@ -57,7 +66,7 @@ export async function persistPublicationMetricSnapshot(input: {
         accountId: input.accountId,
         platformPostId: input.platformPostId,
         permalinkUrl: permalinkFromResult(input.publishResults, input.channel),
-        publishedAt: publishedAtFromResult(input.publishResults, input.channel),
+        publishedAt,
         lastSyncedAt: input.collectedAt,
         syncStatus: input.outcome.ok && !input.outcome.error ? "success" : "failed",
         syncError: input.outcome.ok
@@ -77,10 +86,7 @@ export async function persistPublicationMetricSnapshot(input: {
             input.publishResults,
             input.channel,
           ),
-          publishedAt: publishedAtFromResult(
-            input.publishResults,
-            input.channel,
-          ),
+          ...(publishedAt ? { publishedAt } : {}),
           lastSyncedAt: input.collectedAt,
           syncStatus: input.outcome.ok && !input.outcome.error ? "success" : "failed",
           syncError: input.outcome.ok

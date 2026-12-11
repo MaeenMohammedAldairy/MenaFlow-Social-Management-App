@@ -294,7 +294,12 @@ export function mergeAnalyticsSeriesBatches(
         if (point.delta !== null) hasDelta.add(key);
         continue;
       }
-      current.value = (current.value ?? 0) + (point.value ?? 0);
+      // A `null` reading means "no valid data for this batch", not zero. Adding
+      // `?? 0` for both sides used to fabricate a 0-valued point out of two
+      // empty batches and hide a gap from the completeness indicator.
+      if (point.value !== null) {
+        current.value = (current.value ?? 0) + point.value;
+      }
       current.availablePublications += point.availablePublications;
       current.resetCount += point.resetCount;
       current.incomplete =

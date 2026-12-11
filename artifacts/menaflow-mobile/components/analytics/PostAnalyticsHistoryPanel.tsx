@@ -18,6 +18,7 @@ import {
   formatArabicDateTime,
   formatArabicNumber,
 } from "@/lib/formatting";
+import { formatUserErrorMessage } from "@/lib/user-error-message";
 import { AnalyticsBarChart } from "./AnalyticsBarChart";
 import { DetailsSectionHeader } from "@/components/content/PostDetailSections";
 
@@ -128,6 +129,11 @@ export function PostAnalyticsHistoryPanel({
     queryFn: () => getPostAnalyticsHistory(postId, params),
     enabled: Boolean(postId) && (isLocalAuthDisabled || Boolean(userId)),
     staleTime: 60_000,
+    refetchOnWindowFocus: false,
+    retry: 1,
+    // This panel renders its own Arabic error and retry button; raising the
+    // app-wide "server error" banner too would duplicate the same failure.
+    meta: { suppressGlobalApiError: true },
   });
   const publications = query.data?.publications ?? [];
 
@@ -246,7 +252,10 @@ export function PostAnalyticsHistoryPanel({
         ) : query.isError ? (
           <View style={styles.errorBlock}>
             <Text style={[styles.caption, { color: colors.destructive }]}>
-              تعذّر تحميل السجل التاريخي.
+              {formatUserErrorMessage(
+                query.error,
+                "تعذّر تحميل السجل التاريخي. أعد المحاولة بعد التحقق من الاتصال.",
+              )}
             </Text>
             <Pressable
               onPress={() => void query.refetch()}
@@ -394,7 +403,7 @@ export function PostAnalyticsHistoryPanel({
                             ]}
                           >
                             {last
-                              ? AVAILABILITY_LABELS[last.availability]
+                              ? AVAILABILITY_LABELS[last.availability] ?? "حالة قراءة غير معروفة"
                               : "لا توجد لقطة"}
                           </Text>
                           {last ? (
