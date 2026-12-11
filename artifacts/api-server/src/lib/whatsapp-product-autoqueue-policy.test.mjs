@@ -186,3 +186,11 @@ test("the timer leaves settled jobs alone and skips messages that have one", () 
     reviveSettledJobs: false,
   });
 });
+
+
+test("a quota reason code pauses auto-queueing even when an older error was retained", () => {
+  const row = { status: "pending", reasonCode: "PAUSED_AI_QUOTA", lastError: "temporary_failure", nextRunAt: "2026-11-25T18:00:00Z" };
+  assert.equal(isQuotaPauseRow(row, now), true);
+  assert.equal(isQuotaPauseRow({ ...row, nextRunAt: "2026-11-25T11:00:00Z" }, now), false);
+  assert.equal(isQuotaPauseRow({ ...row, status: "failed" }, now), false);
+});

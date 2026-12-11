@@ -136,6 +136,15 @@ test(
         // Adds the auto-reply decision telemetry columns and allows the
         // auto_reply_draft event in the push outbox.
         "20261211031130_auto_reply_decision.sql",
+        // Adds the inbox/auto-reply query indexes that were applied to the
+        // live project out of band and checked into the repository with the
+        // analytics publish-date repair. Pinned for the same reason: the gate
+        // must name every post-cutoff file the recovery step applies.
+        "20261211053614_inbox_and_auto_reply_query_indexes.sql",
+        // Restores NULL publication dates from publish_succeeded events.
+        "20261211054627_restore_publication_publish_dates.sql",
+        // Prevents an UPDATE from erasing a known publication date.
+        "20261211142532_guard_publication_publish_dates.sql",
       ],
     );
     await applyFiles(admin, schemaName, pre56);

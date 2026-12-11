@@ -46,7 +46,7 @@ export function ProductExtractionQueueStrip({
   }
   if (counts.quotaPaused > 0) {
     lines.push({
-      text: `${formatArabicNumber(counts.quotaPaused)} رسالة توقّف تحليلها مؤقتًا لانتهاء حصة الذكاء الاصطناعي لهذا الشهر. تُستأنف تلقائيًا، أو رقِّ خطتك لمتابعتها الآن.`,
+      text: `${formatArabicNumber(counts.quotaPaused)} رسالة تأجّل تحليلها بسبب حصة الذكاء الاصطناعي. سيُعاد فحصها تلقائيًا عند موعد المحاولة؛ يلزم توفر الحصة لاستكمالها.`,
       tone: "warning",
     });
   }

@@ -236,13 +236,13 @@ export function summarizeProductExtractionSuggestions(
     if (total === 0) continue;
     counts.total += total;
     if (row.classification === "product") counts.product += total;
-    if (row.classification === "not_product") counts.notProduct += total;
+    if (row.classification === "not_product" && row.status !== "superseded") counts.notProduct += total;
     if (row.status === "review") {
       counts.pendingReview += total;
       if (row.classification === "product") counts.pendingProductReview += total;
     }
     if (row.status === "draft_created") counts.draftCreated += total;
-    if (row.status === "possible_duplicate") counts.possibleDuplicate += total;
+    if (row.status === "possible_duplicate" && row.classification === "product") counts.possibleDuplicate += total;
     if (row.status === "update_proposed") counts.updateProposed += total;
     if (row.status === "accepted_update") counts.acceptedUpdate += total;
     if (row.status === "rejected_update") counts.rejectedUpdate += total;
@@ -284,6 +284,6 @@ export function buildProductExtractionPagination(input: {
     total,
     limit,
     offset,
-    nextOffset: next < total ? next : null,
+    nextOffset: next < total && next <= PRODUCT_EXTRACTION_LIST_MAX_OFFSET ? next : null,
   };
 }

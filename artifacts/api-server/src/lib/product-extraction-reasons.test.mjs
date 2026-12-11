@@ -15,6 +15,7 @@ import {
   extractionReasonMessage,
   isExtractionReasonCode,
   reasonCodeFromLastError,
+  safeExtractionFailureMessage,
 } from "./product-extraction-reasons.ts";
 import { effectiveCheckValues } from "./test-support/migration-checks.mjs";
 
@@ -115,4 +116,14 @@ test("an album that finished and one that timed out are different successes", ()
     extractionReasonMessage("RECORDED_MEDIA_PARTIAL"),
     "a deadline must not read like a lost photo",
   );
+});
+
+
+test("database errors preserve a safe SQLSTATE without saving SQL or parameters", () => {
+  const error = new Error('Failed query: insert into products values (private)', { cause: { code: "23505", detail: "private" } });
+  assert.equal(safeExtractionFailureMessage(error), "DATABASE_ERROR:23505");
+  assert.equal(reasonCodeFromLastError(safeExtractionFailureMessage(error)), "FAILED_PERSISTENCE");
+  assert.equal(safeExtractionFailureMessage(new Error("Failed query: private")), "DATABASE_ERROR");
+  assert.equal(safeExtractionFailureMessage(new Error("Failed query: private", { cause: { code: "secret" } })), "DATABASE_ERROR");
+  assert.equal(safeExtractionFailureMessage(new Error("PRODUCT_EXTRACTION_SHARED_SOURCE_NEEDS_EVIDENCE")), "PRODUCT_EXTRACTION_SHARED_SOURCE_NEEDS_EVIDENCE");
 });

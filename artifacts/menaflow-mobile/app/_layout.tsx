@@ -148,6 +148,14 @@ queryClient = new QueryClient({
   queryCache: new QueryCache({
     onSuccess: () => markNetworkAvailable(),
     onError: (error, query) => {
+      // Screens that render their own contextual error state opt out of the
+      // app-wide banner here. Without this, an optional background comparison
+      // query could raise "حدث خطأ في الخادم" over a perfectly usable screen,
+      // and a screen with an inline retry showed the same error twice.
+      if (query.meta?.suppressGlobalApiError === true) {
+        if (error instanceof TypeError) markNetworkUnavailable();
+        return;
+      }
       reportApiError(error, () =>
         queryClient.refetchQueries({
           queryKey: query.queryKey,
