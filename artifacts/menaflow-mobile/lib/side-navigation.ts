@@ -6,10 +6,6 @@ export type SideNavItemKey =
   | "content"
   | "inbox"
   | "orders"
-  | "accounts"
-  | "sources"
-  | "reply-settings"
-  | "publishing-settings"
   | "channels"
   | "reports"
   | "analytics"
@@ -25,10 +21,6 @@ export type SideNavItem = {
     | "/(tabs)/content"
     | "/(tabs)/inbox"
     | "/(tabs)/more"
-    | "/(tabs)/more/accounts"
-    | "/(tabs)/more/sources"
-    | "/inbox/reply-settings"
-    | "/publishing-settings"
     | "/(tabs)/more/channels"
     | "/(tabs)/more/reports"
     | "/(tabs)/more/analytics"
@@ -39,8 +31,9 @@ export type SideNavItem = {
 };
 
 /**
- * Single flat navigation list containing all primary screens and every screen
- * previously nested inside "المزيد" — zero nested tabs or hidden levels.
+ * Primary destinations plus one Channels hub. Publishing accounts, WhatsApp
+ * sources, auto-replies and auto-publishing remain reachable from that hub,
+ * avoiding four separate navigation entries for related connection tasks.
  */
 export const SIDE_NAV_ITEMS: readonly SideNavItem[] = [
   {
@@ -80,34 +73,18 @@ export const SIDE_NAV_ITEMS: readonly SideNavItem[] = [
     badgeKind: "orders",
   },
   {
-    key: "accounts",
-    label: "حسابات النشر",
-    href: "/(tabs)/more/accounts",
-    matchPrefixes: ["/more/accounts", "/connect-accounts"],
-  },
-  {
-    key: "sources",
-    label: "مصادر ومجموعات واتساب",
-    href: "/(tabs)/more/sources",
-    matchPrefixes: ["/more/sources", "/whatsapp-setup"],
-  },
-  {
-    key: "reply-settings",
-    label: "إعدادات الرد الآلي",
-    href: "/inbox/reply-settings",
-    matchPrefixes: ["/inbox/reply-settings"],
-  },
-  {
-    key: "publishing-settings",
-    label: "النشر التلقائي",
-    href: "/publishing-settings",
-    matchPrefixes: ["/publishing-settings"],
-  },
-  {
     key: "channels",
-    label: "ملخص حالة القنوات",
+    label: "القنوات والربط",
     href: "/(tabs)/more/channels",
-    matchPrefixes: ["/more/channels"],
+    matchPrefixes: [
+      "/more/channels",
+      "/more/accounts",
+      "/connect-accounts",
+      "/more/sources",
+      "/whatsapp-setup",
+      "/inbox/reply-settings",
+      "/publishing-settings",
+    ],
   },
   {
     key: "reports",
