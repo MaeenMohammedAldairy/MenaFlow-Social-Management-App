@@ -83,6 +83,8 @@ import {
   autoReplyLoopGuardCode,
   autoReplyNextRunAt,
   autoReplySupersededCode,
+  sentAutoReplyDecision,
+  type AutoReplyPipelineDecision,
 } from "../lib/auto-reply-policy";
 import {
   planAutoReplyFailure,
@@ -1774,7 +1776,7 @@ async function processWhatsAppAutoReplyAsync(input: {
   // record the outbound message in the conversation, settle the event as sent.
   const deliverReply = async (
     text: string,
-    decision: "grounded" | "corrected" | "clarification" = "grounded",
+    decision: Exclude<AutoReplyPipelineDecision, "withheld"> = "grounded",
   ): Promise<void> => {
     const bodyText = text.trim();
     // Never call the provider with an empty message — the generated reply
@@ -2221,14 +2223,7 @@ async function processWhatsAppAutoReplyAsync(input: {
           return;
         }
 
-        await deliverReply(
-          reply,
-          generation.decision === "corrected"
-            ? "corrected"
-            : generation.decision === "clarification"
-              ? "clarification"
-              : "grounded",
-        );
+        await deliverReply(reply, sentAutoReplyDecision(generation.decision));
       },
     });
     if (consentGate.status === "opted_out") {

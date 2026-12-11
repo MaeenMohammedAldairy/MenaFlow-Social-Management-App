@@ -134,7 +134,7 @@ async function loadMetaWorker({ item, connection, settings, sendReply, generateR
       export const toCatalogSummaryItems = () => [];
       export const toMetaAutoReplyProductContext = () => null;
     `,
-    "auto-reply-policy": `export const autoReplyLoopGuardCode = "LOOP_GUARD"; export const autoReplySupersededCode = "SUPERSEDED";`,
+    "auto-reply-policy": `export const autoReplyLoopGuardCode = "LOOP_GUARD"; export const autoReplySupersededCode = "SUPERSEDED"; export const sentAutoReplyDecision = (decision) => decision === "corrected" || decision === "clarification" ? decision : "grounded";`,
     "auto-reply-decision": `export const recordAutoReplyDecision = async () => {};`,
     "push-notifications": `export const notifyAutoReplyDraft = async () => {}; export const notifyCustomerMessage = async () => {};`,
     "auto-reply-failure": `export const planAutoReplyFailure = (_e, attempts, max) => ({ kind: attempts >= max ? "fail" : "retry", status: "failed", errorCode: "REPLY_ERROR", nextRunAt: new Date() });`,

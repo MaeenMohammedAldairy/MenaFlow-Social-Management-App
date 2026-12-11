@@ -119,6 +119,29 @@ export function autoReplyNextRunAt(now: Date = new Date()): Date {
 /** Recorded when a newer message in the same conversation wins the reply. */
 export const autoReplySupersededCode = "SUPERSEDED_BY_NEWER_MESSAGE";
 
+/** How the pipeline decided for one reply, as stored on the job/event row. */
+export type AutoReplyPipelineDecision =
+  | "grounded"
+  | "corrected"
+  | "clarification"
+  | "withheld";
+
+/**
+ * The decision to persist for a reply that was actually sent.
+ *
+ * Both queues run the same pipeline and store the same four values; a withheld
+ * reply never reaches this point (it is recorded where it is parked), so the
+ * only leftovers to normalize are `withheld` itself and any future generation
+ * outcome that is not worth telemetry.
+ */
+export function sentAutoReplyDecision(
+  decision: string | null | undefined,
+): Exclude<AutoReplyPipelineDecision, "withheld"> {
+  return decision === "corrected" || decision === "clarification"
+    ? decision
+    : "grounded";
+}
+
 /** Recorded when a conversation hits the automatic-reply ceiling. */
 export const autoReplyLoopGuardCode = "AUTO_REPLY_LOOP_GUARD";
 

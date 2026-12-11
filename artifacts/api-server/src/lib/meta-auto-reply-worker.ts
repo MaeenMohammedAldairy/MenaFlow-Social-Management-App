@@ -51,6 +51,7 @@ import {
 import {
   autoReplyLoopGuardCode,
   autoReplySupersededCode,
+  sentAutoReplyDecision,
 } from "./auto-reply-policy";
 import { recordAutoReplyDecision } from "./auto-reply-decision";
 import { notifyAutoReplyDraft } from "./push-notifications";
@@ -1334,12 +1335,7 @@ async function processJob(job: typeof menaMetaAutoReplyJobs.$inferSelect) {
       table: "meta",
       id: job.id,
       workspaceId: job.workspaceId,
-      decision:
-        generation.decision === "corrected"
-          ? "corrected"
-          : generation.decision === "clarification"
-            ? "clarification"
-            : "grounded",
+      decision: sentAutoReplyDecision(generation.decision),
     });
   } catch (error) {
     if (

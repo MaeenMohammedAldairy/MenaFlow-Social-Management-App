@@ -20,12 +20,9 @@ import {
   menaWhatsAppAutoReplyEvents,
 } from "@workspace/db";
 import { logger } from "./logger.ts";
+import type { AutoReplyPipelineDecision } from "./auto-reply-policy.ts";
 
-export type AutoReplyPipelineDecision =
-  | "grounded"
-  | "corrected"
-  | "clarification"
-  | "withheld";
+export type { AutoReplyPipelineDecision };
 
 let decisionColumnAvailable = true;
 
