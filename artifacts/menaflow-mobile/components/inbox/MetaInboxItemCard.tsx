@@ -1,10 +1,13 @@
 import React from "react";
 import { Pressable, StyleSheet, View } from "react-native";
-import { CairoText as Text, CairoTextInput } from "@/components/CairoTypography";
+import {
+  CairoText as Text,
+  CairoTextInput,
+} from "@/components/CairoTypography";
 import { LucideIcon as Icon } from "@/components/LucideIcon";
 import { Panel } from "@/components/Ui";
 import { useColors } from "@/hooks/useColors";
-import { formatArabicDateTime } from "@/lib/formatting";
+import { formatArabicDateTime, formatArabicNumber } from "@/lib/formatting";
 import type { MetaInboxItem } from "@/lib/meta-inbox-api";
 import {
   canRetryMetaAutoReply,
@@ -92,10 +95,7 @@ export function MetaInboxItemCard({
         </View>
       </View>
       <View
-        style={[
-          styles.incomingBubble,
-          { backgroundColor: colors.secondary },
-        ]}
+        style={[styles.incomingBubble, { backgroundColor: colors.secondary }]}
       >
         {messageText &&
         !(media.length > 0 && messageText === "رسالة تحتوي على مرفق") ? (
@@ -110,9 +110,14 @@ export function MetaInboxItemCard({
       </View>
       {!item.replyText &&
       !item.replyStatus &&
-      ["queued", "processing", "sending", "failed", "unknown", "skipped"].includes(
-        item.autoReplyStatus ?? "",
-      ) ? (
+      [
+        "queued",
+        "processing",
+        "sending",
+        "failed",
+        "unknown",
+        "skipped",
+      ].includes(item.autoReplyStatus ?? "") ? (
         <View
           style={[
             styles.autoReplyStatus,
@@ -148,7 +153,15 @@ export function MetaInboxItemCard({
           {canRetryMetaAutoReply(item.autoReplyStatus) && onRetryAutoReply ? (
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="إعادة محاولة الرد الآلي"
+              accessibilityLabel={
+                retryingAutoReply
+                  ? "جارٍ إعادة محاولة الرد الآلي"
+                  : "إعادة محاولة الرد الآلي"
+              }
+              accessibilityState={{
+                disabled: retryingAutoReply,
+                busy: retryingAutoReply,
+              }}
               disabled={retryingAutoReply}
               onPress={onRetryAutoReply}
               style={[
@@ -204,9 +217,7 @@ export function MetaInboxItemCard({
         >
           <View style={styles.replyHeading}>
             <Icon name="sparkles" size={13} color={colors.warning} />
-            <Text
-              style={[styles.draftHeading, { color: colors.warning }]}
-            >
+            <Text style={[styles.draftHeading, { color: colors.warning }]}>
               اقتراح رد آلي — يحتاج اعتمادك
             </Text>
           </View>
@@ -216,30 +227,49 @@ export function MetaInboxItemCard({
           >
             {item.autoReplyDraft.text}
           </Text>
-          <Text
-            style={[styles.draftHint, { color: colors.mutedForeground }]}
-          >
-            لم يُرسل هذا الرد لأنه لم يجتز فحص مطابقة الكتالوج. يمكنك إرساله كما هو أو تعديله في حقل الرد.
+          <Text style={[styles.draftHint, { color: colors.mutedForeground }]}>
+            لم يُرسل هذا الرد لأنه لم يجتز فحص مطابقة الكتالوج. يمكنك إرساله كما
+            هو أو تعديله في حقل الرد.
           </Text>
           <View style={styles.draftActions}>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="إرسال الاقتراح كما هو"
+              accessibilityLabel={
+                sending ? "جارٍ إرسال الاقتراح" : "إرسال الاقتراح كما هو"
+              }
+              accessibilityState={{ disabled: sending, busy: sending }}
+              disabled={sending}
               onPress={() => onSendAutoReplyDraft(item.autoReplyDraft!.text)}
               style={[
                 styles.draftSend,
-                { backgroundColor: colors.primary },
+                {
+                  backgroundColor: colors.primary,
+                  opacity: sending ? 0.65 : 1,
+                },
               ]}
             >
               <Icon name="send" size={14} color={colors.primaryForeground} />
-              <Text style={[styles.draftSendText, { color: colors.primaryForeground }]}>
-                إرسال الاقتراح
+              <Text
+                style={[
+                  styles.draftSendText,
+                  { color: colors.primaryForeground },
+                ]}
+              >
+                {sending ? "جارٍ الإرسال…" : "إرسال الاقتراح"}
               </Text>
             </Pressable>
             {onDismissAutoReplyDraft ? (
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="تجاهل الاقتراح"
+                accessibilityLabel={
+                  dismissingAutoReplyDraft
+                    ? "جارٍ تجاهل الاقتراح"
+                    : "تجاهل الاقتراح"
+                }
+                accessibilityState={{
+                  disabled: dismissingAutoReplyDraft,
+                  busy: dismissingAutoReplyDraft,
+                }}
                 disabled={dismissingAutoReplyDraft}
                 onPress={onDismissAutoReplyDraft}
                 style={[
@@ -276,16 +306,23 @@ export function MetaInboxItemCard({
         >
           <View style={styles.replyHeading}>
             <Icon name="send" size={13} color={colors.accentForeground} />
-            <Text style={[styles.sentLabel, { color: colors.accentForeground }]}>
+            <Text
+              style={[styles.sentLabel, { color: colors.accentForeground }]}
+            >
               الرد المرسل
             </Text>
             {item.repliedAt ? (
-              <Text style={[styles.replyDate, { color: colors.mutedForeground }]}>
+              <Text
+                style={[styles.replyDate, { color: colors.mutedForeground }]}
+              >
                 {formatArabicDateTime(item.repliedAt)}
               </Text>
             ) : null}
           </View>
-          <Text selectable style={[styles.message, { color: colors.foreground }]}>
+          <Text
+            selectable
+            style={[styles.message, { color: colors.foreground }]}
+          >
             {item.replyText}
           </Text>
         </View>
@@ -316,7 +353,15 @@ export function MetaInboxItemCard({
           {item.replyStatus === "unknown" ? (
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="تأكيد عدم ظهور الرد وإتاحة إعادة المحاولة"
+              accessibilityLabel={
+                confirmingUnknown
+                  ? "جارٍ التحقق من نتيجة الرد"
+                  : "تأكيد عدم ظهور الرد وإتاحة إعادة المحاولة"
+              }
+              accessibilityState={{
+                disabled: confirmingUnknown,
+                busy: confirmingUnknown,
+              }}
               disabled={confirmingUnknown}
               onPress={onConfirmUnknown}
               style={[
@@ -379,7 +424,11 @@ export function MetaInboxItemCard({
             />
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="إرسال الرد"
+              accessibilityLabel={sending ? "جارٍ إرسال الرد" : "إرسال الرد"}
+              accessibilityState={{
+                disabled: sending || !replyText.trim(),
+                busy: sending,
+              }}
               disabled={sending || !replyText.trim()}
               onPress={onReply}
               style={({ pressed }) => [
@@ -394,6 +443,22 @@ export function MetaInboxItemCard({
               <Icon name="send" size={17} color={colors.primaryForeground} />
             </Pressable>
           </View>
+          {replyText.length >= 1800 ? (
+            <Text
+              accessibilityLiveRegion="polite"
+              style={[
+                styles.replyCharacterCount,
+                {
+                  color:
+                    replyText.length >= 1950
+                      ? colors.warning
+                      : colors.mutedForeground,
+                },
+              ]}
+            >
+              {`${formatArabicNumber(replyText.length)} / ${formatArabicNumber(2000)} حرف`}
+            </Text>
+          ) : null}
         </>
       )}
     </Panel>
@@ -416,6 +481,7 @@ const styles = StyleSheet.create({
   },
   message: { fontSize: 14.5, lineHeight: 23, textAlign: "right" },
   replyRow: { flexDirection: "row", alignItems: "flex-end", gap: 8 },
+  replyCharacterCount: { fontSize: 11, textAlign: "left" },
   input: {
     flex: 1,
     minHeight: 44,
@@ -450,6 +516,7 @@ const styles = StyleSheet.create({
     justifyContent: "flex-start",
   },
   draftSend: {
+    minHeight: 44,
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
@@ -462,11 +529,12 @@ const styles = StyleSheet.create({
     fontWeight: "700",
   },
   draftDismiss: {
+    minHeight: 44,
+    justifyContent: "center",
     borderRadius: 999,
     borderWidth: 1,
     paddingHorizontal: 14,
     paddingVertical: 9,
-    justifyContent: "center",
   },
   draftDismissText: {
     fontSize: 12.5,

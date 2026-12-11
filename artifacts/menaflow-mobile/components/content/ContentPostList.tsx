@@ -58,7 +58,10 @@ import {
   statusInfo,
 } from "@/lib/content-utils";
 import { styles } from "./content-styles";
-import { readinessMessageFor, videoThumbnailUrl } from "@/lib/post-detail-helpers";
+import {
+  readinessMessageFor,
+  videoThumbnailUrl,
+} from "@/lib/post-detail-helpers";
 
 type ContentPostListProps = {
   header?: ReactNode;
@@ -691,11 +694,16 @@ const PostCard = memo(function PostCard({
               key={result.channel}
               style={[styles.sourceText, { color: colors.destructive }]}
             >
-              {(result.status === "unknown" || result.status === "publishing")
+              {result.status === "unknown" || result.status === "publishing"
                 ? `لم يتأكد النشر على ${platformLabel(result.channel)}: `
                 : `تعذّر النشر على ${platformLabel(result.channel)}: `}
-              {publishChannelOutcomeReason(post.status, result.status, result.channel, result.reason) ??
-                ((result.status === "unknown" || result.status === "publishing")
+              {publishChannelOutcomeReason(
+                post.status,
+                result.status,
+                result.channel,
+                result.reason,
+              ) ??
+                (result.status === "unknown" || result.status === "publishing"
                   ? "تحقق من المنصة قبل إعادة المحاولة لتجنب نشر نسخة مكررة."
                   : "تعذّر النشر على هذه المنصة. راجع إعدادات الحساب ثم أعد المحاولة.")}
             </Text>
@@ -775,7 +783,10 @@ const PostCard = memo(function PostCard({
           <Pressable
             accessibilityRole="button"
             disabled={verifyingPostId !== null}
-            accessibilityState={{ disabled: verifyingPostId !== null, busy: verifyingPostId === post.id }}
+            accessibilityState={{
+              disabled: verifyingPostId !== null,
+              busy: verifyingPostId === post.id,
+            }}
             onPress={() => void onVerifyFacebookStatus(post.id)}
             style={({ pressed }) => [
               styles.expandContentButton,
@@ -798,12 +809,14 @@ const PostCard = memo(function PostCard({
                 : "تحقق من حالة النشر على فيسبوك"}
             </Text>
           </Pressable>
-
         </View>
       ) : null}
 
       {verificationFeedback[post.id] ? (
-        <Text accessibilityLiveRegion="polite" style={[styles.publishMessage, { color: colors.mutedForeground }]}>
+        <Text
+          accessibilityLiveRegion="polite"
+          style={[styles.publishMessage, { color: colors.mutedForeground }]}
+        >
           {verificationFeedback[post.id]}
         </Text>
       ) : null}
@@ -1269,6 +1282,7 @@ export function ContentPostList({
               {hasActiveFilters ? (
                 <Pressable
                   accessibilityRole="button"
+                  accessibilityLabel="مسح البحث والمرشحات لإظهار كل المنشورات"
                   onPress={onClearFilters}
                   style={({ pressed }) => [
                     styles.clearFiltersButton,
@@ -1322,6 +1336,7 @@ export function ContentPostList({
           <>
             {loadingMorePosts ? (
               <Text
+                accessibilityLiveRegion="polite"
                 style={[
                   styles.intro,
                   { color: colors.mutedForeground, textAlign: "right" },

@@ -57,6 +57,7 @@ export function Page({
   children,
   scroll = true,
   refreshControl,
+  stickyFooter,
   bottomPadding,
   onScroll,
   scrollEventThrottle,
@@ -67,6 +68,8 @@ export function Page({
   children: React.ReactNode;
   scroll?: boolean;
   refreshControl?: React.ReactElement<RefreshControlProps>;
+  /** Keeps critical actions visible while long page content scrolls. */
+  stickyFooter?: React.ReactNode;
   bottomPadding?: number;
   onScroll?: ScrollViewProps["onScroll"];
   /** Override for screens that read the offset to page in more content. */
@@ -129,6 +132,7 @@ export function Page({
       {scroll ? (
         <ScrollView
           ref={scrollRef}
+          style={stickyFooter ? styles.pageScrollWithFooter : undefined}
           refreshControl={refreshControl}
           onScroll={onScroll}
           scrollEventThrottle={
@@ -145,6 +149,30 @@ export function Page({
       ) : (
         content
       )}
+      {stickyFooter ? (
+        <View
+          style={[
+            styles.pageStickyFooter,
+            {
+              backgroundColor: colors.background,
+              borderTopColor: colors.border,
+              paddingBottom:
+                Platform.OS === "web" || railOwnsNavigation
+                  ? 12
+                  : 12 + insets.bottom,
+            },
+          ]}
+        >
+          <View
+            style={[
+              styles.pageStickyFooterContent,
+              contentMaxWidth ? { maxWidth: contentMaxWidth } : null,
+            ]}
+          >
+            {stickyFooter}
+          </View>
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -683,6 +711,7 @@ export function ActionButton({
   onPress,
   secondary = false,
   disabled = false,
+  busy = false,
   compact = false,
   style,
 }: {
@@ -691,6 +720,7 @@ export function ActionButton({
   onPress: () => void;
   secondary?: boolean;
   disabled?: boolean;
+  busy?: boolean;
   compact?: boolean;
   style?: StyleProp<ViewStyle>;
 }) {
@@ -714,7 +744,7 @@ export function ActionButton({
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
-      accessibilityState={{ disabled }}
+      accessibilityState={{ disabled, busy }}
       testID={`button-${label}`}
       onPress={onPress}
       disabled={disabled}
@@ -913,6 +943,16 @@ export function IconButton({
 
 const styles = StyleSheet.create({
   page: { flex: 1 },
+  pageScrollWithFooter: { flex: 1 },
+  pageStickyFooter: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingTop: 10,
+    paddingHorizontal: 18,
+  },
+  pageStickyFooterContent: {
+    width: "100%",
+    alignSelf: "center",
+  },
   scrollContent: { flexGrow: 1 },
   pageContent: { paddingHorizontal: 18, gap: 18 },
   pageContentFill: { flex: 1 },

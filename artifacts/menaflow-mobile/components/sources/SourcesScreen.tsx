@@ -2393,7 +2393,9 @@ function SourcesContent({
       return "إعادة التفويض";
     }
     if (isConnected(key)) return "إلغاء الربط";
-    return "ربط الحساب";
+    if (key === "facebook") return "ربط صفحة فيسبوك";
+    if (key === "instagram") return "ربط إنستغرام";
+    return "ربط واتساب";
   };
 
   const connectActionsRef = useRef({
@@ -2450,8 +2452,246 @@ function SourcesContent({
     includeWhatsApp,
   ]);
 
+  const setupFooter =
+    includeWhatsApp && isPublishingAccounts
+      ? (() => {
+          const advancePending =
+            completeSocialSetup.isPending ||
+            (progressSetup.isPending && progressSetup.variables === "advance");
+          const skipPending =
+            progressSetup.isPending && progressSetup.variables === "skip";
+          const anyProgressPending =
+            completeSocialSetup.isPending || progressSetup.isPending;
+          const connectionMutating =
+            disconnectingSource !== null ||
+            Object.values(busySources).some(Boolean);
+          const continueDisabled =
+            !hasConnectedSocialAccount ||
+            connectionsQuery.isError ||
+            connectionsQuery.isPending ||
+            onboardingPending ||
+            onboardingFailed ||
+            anyProgressPending ||
+            connectionMutating;
+          const skipDisabled =
+            anyProgressPending ||
+            onboardingPending ||
+            onboardingFailed ||
+            connectionMutating;
+          const hintPalette =
+            setupStatusCopy.tone === "ready"
+              ? {
+                  backgroundColor: colors.accent,
+                  foregroundColor: colors.accentForeground,
+                  icon: "check-circle" as const,
+                }
+              : setupStatusCopy.tone === "error"
+                ? {
+                    backgroundColor: colors.destructiveSoft,
+                    foregroundColor: colors.destructive,
+                    icon: "alert-circle" as const,
+                  }
+                : setupStatusCopy.tone === "attention"
+                  ? {
+                      backgroundColor: colors.warningSoft,
+                      foregroundColor: colors.warning,
+                      icon: "alert-circle" as const,
+                    }
+                  : {
+                      backgroundColor: colors.secondary,
+                      foregroundColor: colors.secondaryForeground,
+                      icon: "info" as const,
+                    };
+          const primaryForeground = continueDisabled
+            ? colors.disabledForeground
+            : colors.primaryForeground;
+          const secondaryForeground = skipDisabled
+            ? colors.disabledForeground
+            : colors.foreground;
+          return (
+            <View style={styles.setupFooter}>
+              <View
+                accessibilityLiveRegion="polite"
+                style={[
+                  styles.setupHint,
+                  { backgroundColor: hintPalette.backgroundColor },
+                ]}
+              >
+                {setupStatusCopy.tone === "loading" ? (
+                  <ActivityIndicator
+                    size="small"
+                    color={hintPalette.foregroundColor}
+                  />
+                ) : (
+                  <Icon
+                    name={hintPalette.icon}
+                    size={18}
+                    color={hintPalette.foregroundColor}
+                  />
+                )}
+                <Text
+                  style={[
+                    styles.setupHintText,
+                    { color: hintPalette.foregroundColor },
+                  ]}
+                >
+                  {setupStatusCopy.text}
+                </Text>
+              </View>
+              {(completeSocialSetup.isError || progressSetup.isError) && (
+                <Text
+                  accessibilityRole="alert"
+                  style={[
+                    styles.error,
+                    { color: colors.destructive, textAlign: "center" },
+                  ]}
+                >
+                  تعذر حفظ حالة الإعداد. تحقق من اتصال الإنترنت ثم أعد المحاولة.
+                </Text>
+              )}
+              {showContinueAction ? (
+                <View style={styles.setupActionsRow}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      inOnboarding
+                        ? "متابعة إلى الأتمتة والردود"
+                        : "المتابعة إلى لوحة التحكم"
+                    }
+                    accessibilityState={{
+                      disabled: continueDisabled,
+                      busy: advancePending,
+                    }}
+                    disabled={continueDisabled}
+                    onPress={() =>
+                      inOnboarding
+                        ? startProgress("advance")
+                        : completeSocialSetup.mutate()
+                    }
+                    style={({ pressed }) => [
+                      styles.setupPrimary,
+                      styles.setupActionButton,
+                      {
+                        backgroundColor: continueDisabled
+                          ? colors.disabled
+                          : colors.primary,
+                        opacity: !continueDisabled && pressed ? 0.9 : 1,
+                      },
+                    ]}
+                  >
+                    {advancePending ? (
+                      <ActivityIndicator color={primaryForeground} />
+                    ) : (
+                      <>
+                        <Text
+                          style={[
+                            styles.setupPrimaryText,
+                            { color: primaryForeground },
+                          ]}
+                        >
+                          متابعة
+                        </Text>
+                        <ArrowLeft size={19} color={primaryForeground} />
+                      </>
+                    )}
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      inOnboarding
+                        ? "إكمال الإعداد لاحقًا والانتقال إلى لوحة التحكم"
+                        : "العودة إلى لوحة التحكم"
+                    }
+                    accessibilityState={{
+                      disabled: skipDisabled,
+                      busy: skipPending,
+                    }}
+                    disabled={skipDisabled}
+                    onPress={() =>
+                      inOnboarding
+                        ? startProgress("skip")
+                        : router.replace("/(tabs)")
+                    }
+                    style={({ pressed }) => [
+                      styles.setupSecondary,
+                      styles.setupActionButton,
+                      {
+                        borderColor: colors.border,
+                        backgroundColor: skipDisabled
+                          ? colors.disabled
+                          : colors.card,
+                        opacity: !skipDisabled && pressed ? 0.85 : 1,
+                      },
+                    ]}
+                  >
+                    {skipPending ? (
+                      <ActivityIndicator color={secondaryForeground} />
+                    ) : (
+                      <>
+                        <Text
+                          style={[
+                            styles.setupSecondaryText,
+                            { color: secondaryForeground },
+                          ]}
+                        >
+                          {inOnboarding ? "إكمال لاحقًا" : "لوحة التحكم"}
+                        </Text>
+                        <ArrowLeft size={17} color={secondaryForeground} />
+                      </>
+                    )}
+                  </Pressable>
+                </View>
+              ) : (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="العودة إلى لوحة التحكم"
+                  accessibilityState={{
+                    disabled: anyProgressPending || connectionMutating,
+                  }}
+                  disabled={anyProgressPending || connectionMutating}
+                  onPress={() => router.replace("/(tabs)")}
+                  style={({ pressed }) => [
+                    styles.setupPrimary,
+                    {
+                      backgroundColor:
+                        anyProgressPending || connectionMutating
+                          ? colors.disabled
+                          : colors.primary,
+                      opacity: pressed ? 0.9 : 1,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.setupPrimaryText,
+                      {
+                        color:
+                          anyProgressPending || connectionMutating
+                            ? colors.disabledForeground
+                            : colors.primaryForeground,
+                      },
+                    ]}
+                  >
+                    العودة إلى لوحة التحكم
+                  </Text>
+                  <ArrowLeft
+                    size={18}
+                    color={
+                      anyProgressPending || connectionMutating
+                        ? colors.disabledForeground
+                        : colors.primaryForeground
+                    }
+                  />
+                </Pressable>
+              )}
+            </View>
+          );
+        })()
+      : null;
+
   return (
     <Page
+      stickyFooter={setupFooter}
       contentMaxWidth={
         !isPublishingAccounts ? 680 : includeWhatsApp ? 600 : undefined
       }
@@ -2737,6 +2977,7 @@ function SourcesContent({
         <SourcesConnectionsPanel
           compactLayout={compactLayout}
           onboarding={includeWhatsApp && isPublishingAccounts}
+          showRefresh={!(includeWhatsApp && isPublishingAccounts)}
           sourceKeys={["facebook", "instagram", "whatsapp"]}
           refreshLabel="تحديث حالة الحسابات"
           isRefreshing={refreshing}
@@ -2765,240 +3006,6 @@ function SourcesContent({
           onRefresh={() => void refreshSources()}
         />
       ) : null}
-
-      {includeWhatsApp &&
-        isPublishingAccounts &&
-        (() => {
-          const advancePending =
-            completeSocialSetup.isPending ||
-            (progressSetup.isPending && progressSetup.variables === "advance");
-          const skipPending =
-            progressSetup.isPending && progressSetup.variables === "skip";
-          const anyProgressPending =
-            completeSocialSetup.isPending || progressSetup.isPending;
-          const connectionMutating =
-            disconnectingSource !== null ||
-            Object.values(busySources).some(Boolean);
-          const continueDisabled =
-            !hasConnectedSocialAccount ||
-            connectionsQuery.isError ||
-            connectionsQuery.isPending ||
-            onboardingPending ||
-            onboardingFailed ||
-            anyProgressPending ||
-            connectionMutating;
-          const skipDisabled =
-            anyProgressPending ||
-            onboardingPending ||
-            onboardingFailed ||
-            connectionMutating;
-          const hintPalette =
-            setupStatusCopy.tone === "ready"
-              ? {
-                  backgroundColor: colors.accent,
-                  foregroundColor: colors.accentForeground,
-                  icon: "check-circle" as const,
-                }
-              : setupStatusCopy.tone === "error"
-                ? {
-                    backgroundColor: colors.destructiveSoft,
-                    foregroundColor: colors.destructive,
-                    icon: "alert-circle" as const,
-                  }
-                : setupStatusCopy.tone === "attention"
-                  ? {
-                      backgroundColor: colors.warningSoft,
-                      foregroundColor: colors.warning,
-                      icon: "alert-circle" as const,
-                    }
-                  : {
-                      backgroundColor: colors.secondary,
-                      foregroundColor: colors.secondaryForeground,
-                      icon: "info" as const,
-                    };
-          const primaryForeground = continueDisabled
-            ? colors.disabledForeground
-            : colors.primaryForeground;
-          const secondaryForeground = skipDisabled
-            ? colors.disabledForeground
-            : colors.foreground;
-          return (
-            <View style={styles.setupFooter}>
-              <View
-                accessibilityLiveRegion="polite"
-                style={[
-                  styles.setupHint,
-                  { backgroundColor: hintPalette.backgroundColor },
-                ]}
-              >
-                {setupStatusCopy.tone === "loading" ? (
-                  <ActivityIndicator
-                    size="small"
-                    color={hintPalette.foregroundColor}
-                  />
-                ) : (
-                  <Icon
-                    name={hintPalette.icon}
-                    size={18}
-                    color={hintPalette.foregroundColor}
-                  />
-                )}
-                <Text
-                  style={[
-                    styles.setupHintText,
-                    { color: hintPalette.foregroundColor },
-                  ]}
-                >
-                  {setupStatusCopy.text}
-                </Text>
-              </View>
-              {(completeSocialSetup.isError || progressSetup.isError) && (
-                <Text
-                  accessibilityRole="alert"
-                  style={[
-                    styles.error,
-                    { color: colors.destructive, textAlign: "center" },
-                  ]}
-                >
-                  تعذر حفظ حالة الإعداد. تحقق من اتصال الإنترنت ثم أعد المحاولة.
-                </Text>
-              )}
-              {showContinueAction ? (
-                <>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={
-                      inOnboarding
-                        ? "متابعة إلى الأتمتة والردود"
-                        : "المتابعة إلى لوحة التحكم"
-                    }
-                    accessibilityState={{
-                      disabled: continueDisabled,
-                      busy: advancePending,
-                    }}
-                    disabled={continueDisabled}
-                    onPress={() =>
-                      inOnboarding
-                        ? startProgress("advance")
-                        : completeSocialSetup.mutate()
-                    }
-                    style={({ pressed }) => [
-                      styles.setupPrimary,
-                      {
-                        backgroundColor: continueDisabled
-                          ? colors.disabled
-                          : colors.primary,
-                        opacity: !continueDisabled && pressed ? 0.9 : 1,
-                      },
-                    ]}
-                  >
-                    {advancePending ? (
-                      <ActivityIndicator color={primaryForeground} />
-                    ) : (
-                      <>
-                        <Text
-                          style={[
-                            styles.setupPrimaryText,
-                            { color: primaryForeground },
-                          ]}
-                        >
-                          متابعة
-                        </Text>
-                        <ArrowLeft size={19} color={primaryForeground} />
-                      </>
-                    )}
-                  </Pressable>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={
-                      inOnboarding
-                        ? "إكمال الإعداد لاحقًا والانتقال إلى لوحة التحكم"
-                        : "العودة إلى لوحة التحكم"
-                    }
-                    accessibilityState={{
-                      disabled: skipDisabled,
-                      busy: skipPending,
-                    }}
-                    disabled={skipDisabled}
-                    onPress={() =>
-                      inOnboarding
-                        ? startProgress("skip")
-                        : router.replace("/(tabs)")
-                    }
-                    style={({ pressed }) => [
-                      styles.setupSecondary,
-                      {
-                        borderColor: colors.border,
-                        backgroundColor: skipDisabled
-                          ? colors.disabled
-                          : colors.card,
-                        opacity: !skipDisabled && pressed ? 0.85 : 1,
-                      },
-                    ]}
-                  >
-                    {skipPending ? (
-                      <ActivityIndicator color={secondaryForeground} />
-                    ) : (
-                      <>
-                        <Text
-                          style={[
-                            styles.setupSecondaryText,
-                            { color: secondaryForeground },
-                          ]}
-                        >
-                          {inOnboarding ? "إكمال لاحقًا" : "لوحة التحكم"}
-                        </Text>
-                        <ArrowLeft size={17} color={secondaryForeground} />
-                      </>
-                    )}
-                  </Pressable>
-                </>
-              ) : (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="العودة إلى لوحة التحكم"
-                  accessibilityState={{
-                    disabled: anyProgressPending || connectionMutating,
-                  }}
-                  disabled={anyProgressPending || connectionMutating}
-                  onPress={() => router.replace("/(tabs)")}
-                  style={({ pressed }) => [
-                    styles.setupPrimary,
-                    {
-                      backgroundColor:
-                        anyProgressPending || connectionMutating
-                          ? colors.disabled
-                          : colors.primary,
-                      opacity: pressed ? 0.9 : 1,
-                    },
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.setupPrimaryText,
-                      {
-                        color:
-                          anyProgressPending || connectionMutating
-                            ? colors.disabledForeground
-                            : colors.primaryForeground,
-                      },
-                    ]}
-                  >
-                    العودة إلى لوحة التحكم
-                  </Text>
-                  <ArrowLeft
-                    size={18}
-                    color={
-                      anyProgressPending || connectionMutating
-                        ? colors.disabledForeground
-                        : colors.primaryForeground
-                    }
-                  />
-                </Pressable>
-              )}
-            </View>
-          );
-        })()}
 
       {!isPublishingAccounts ? (
         connectionsQuery.isLoading && !connections ? (
@@ -3415,7 +3422,9 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   setupBackText: { fontSize: 14, fontWeight: "800" },
-  setupFooter: { gap: 12, marginTop: 4 },
+  setupFooter: { gap: 8 },
+  setupActionsRow: { flexDirection: "row", gap: 8 },
+  setupActionButton: { flex: 1, minWidth: 0, minHeight: 50 },
   setupHint: {
     borderRadius: 16,
     paddingHorizontal: 14,

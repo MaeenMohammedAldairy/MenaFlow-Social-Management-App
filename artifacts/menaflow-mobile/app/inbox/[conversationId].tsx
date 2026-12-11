@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Pressable,
@@ -85,6 +85,7 @@ function InboxConversationContent({ userId }: { userId: string | null }) {
   >([]);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [olderError, setOlderError] = useState<string | null>(null);
+  const olderRequestGeneration = useRef(0);
   const inbox = useQuery({
     queryKey,
     queryFn: () =>
@@ -94,9 +95,9 @@ function InboxConversationContent({ userId }: { userId: string | null }) {
       }),
     enabled: Boolean(
       scopeReady &&
-        personId &&
-        platform &&
-        (isLocalAuthDisabled || Boolean(userId)),
+      personId &&
+      platform &&
+      (isLocalAuthDisabled || Boolean(userId)),
     ),
     refetchInterval: POLL_ACTIVE_CONVERSATION_MS,
     refetchOnWindowFocus: true,
@@ -105,7 +106,12 @@ function InboxConversationContent({ userId }: { userId: string | null }) {
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [actionError, setActionError] = useState<string | null>(null);
   useEffect(() => {
+    // Ignore an older-page request that resolves after the reader switches
+    // workspace or conversation; otherwise its messages can leak into the new
+    // thread and its loading state can remain stuck.
+    olderRequestGeneration.current += 1;
     setOlderPages([]);
+    setLoadingOlder(false);
     setOlderError(null);
     setActionError(null);
   }, [activeWorkspaceId, personId, platform]);
@@ -149,7 +155,9 @@ function InboxConversationContent({ userId }: { userId: string | null }) {
         patchOlderMetaInboxPages(current, item.id, {
           replyStatus: null,
           autoReplyStatus:
-            item.autoReplyStatus === "unknown" ? "failed" : item.autoReplyStatus,
+            item.autoReplyStatus === "unknown"
+              ? "failed"
+              : item.autoReplyStatus,
         }),
       );
     },
@@ -165,9 +173,7 @@ function InboxConversationContent({ userId }: { userId: string | null }) {
     mutationFn: (item: MetaInboxItem) => dismissMetaAutoReplyDraft(item.id),
     onSuccess: () => setActionError(null),
     onError: (error) =>
-      setActionError(
-        formatUserErrorMessage(error, "تعذر تجاهل الاقتراح."),
-      ),
+      setActionError(formatUserErrorMessage(error, "تعذر تجاهل الاقتراح.")),
     onSettled: () =>
       queryClient.invalidateQueries({ queryKey: inboxListQueryKey }),
   });
@@ -200,20 +206,17 @@ function InboxConversationContent({ userId }: { userId: string | null }) {
     (item, index, items) =>
       items.findIndex((candidate) => candidate.id === item.id) === index,
   );
-  const items = loadedItems
-    .sort(
-      (first, second) => {
-        const byDate =
-          Date.parse(second.occurredAt) - Date.parse(first.occurredAt);
-        return byDate || second.id.localeCompare(first.id);
-      },
-    );
+  const items = loadedItems.sort((first, second) => {
+    const byDate = Date.parse(second.occurredAt) - Date.parse(first.occurredAt);
+    return byDate || second.id.localeCompare(first.id);
+  });
   const lastPage = olderPages.at(-1);
   const hasMore = lastPage?.hasMore ?? inbox.data?.hasMore ?? false;
   const nextCursor = lastPage?.nextCursor ?? inbox.data?.nextCursor ?? null;
   const canLoadOlder = hasMore && Boolean(nextCursor);
   const loadOlder = async () => {
     if (!nextCursor || !personId || !platform || loadingOlder) return;
+    const requestGeneration = olderRequestGeneration.current;
     setLoadingOlder(true);
     setOlderError(null);
     try {
@@ -222,6 +225,7 @@ function InboxConversationContent({ userId }: { userId: string | null }) {
         personId,
         platform,
       });
+      if (olderRequestGeneration.current !== requestGeneration) return;
       const loadedIds = new Set(loadedItems.map((item) => item.id));
       const hasNewItems = page.items.some((item) => !loadedIds.has(item.id));
       setOlderPages((current) => [
@@ -231,12 +235,18 @@ function InboxConversationContent({ userId }: { userId: string | null }) {
           : { ...page, hasMore: false, nextCursor: null },
       ]);
     } catch (error) {
-      setOlderError(formatUserErrorMessage(error, "تعذر تحميل العناصر الأقدم."));
+      if (olderRequestGeneration.current === requestGeneration)
+        setOlderError(
+          formatUserErrorMessage(error, "تعذر تحميل العناصر الأقدم."),
+        );
     } finally {
-      setLoadingOlder(false);
+      if (olderRequestGeneration.current === requestGeneration)
+        setLoadingOlder(false);
     }
   };
   const refreshInbox = () => {
+    olderRequestGeneration.current += 1;
+    setLoadingOlder(false);
     setOlderPages([]);
     setOlderError(null);
     void inbox.refetch();
@@ -366,9 +376,7 @@ function InboxConversationContent({ userId }: { userId: string | null }) {
                 name="message-circle"
                 size={21}
                 color={
-                  platform === "instagram"
-                    ? colors.instagram
-                    : colors.facebook
+                  platform === "instagram" ? colors.instagram : colors.facebook
                 }
               />
             </View>
@@ -379,11 +387,7 @@ function InboxConversationContent({ userId }: { userId: string | null }) {
                   { backgroundColor: colors.secondary },
                 ]}
               >
-                <Icon
-                  name="message-circle"
-                  size={14}
-                  color={colors.primary}
-                />
+                <Icon name="message-circle" size={14} color={colors.primary} />
                 <Text style={[styles.count, { color: colors.foreground }]}>
                   {formatArabicNumber(messageCount)} رسالة محمّلة
                 </Text>
@@ -394,11 +398,7 @@ function InboxConversationContent({ userId }: { userId: string | null }) {
                   { backgroundColor: colors.secondary },
                 ]}
               >
-                <Icon
-                  name="message-square"
-                  size={14}
-                  color={colors.primary}
-                />
+                <Icon name="message-square" size={14} color={colors.primary} />
                 <Text style={[styles.count, { color: colors.foreground }]}>
                   {formatArabicNumber(commentCount)} تعليق محمّل
                 </Text>
@@ -496,6 +496,11 @@ function InboxConversationContent({ userId }: { userId: string | null }) {
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="إعادة محاولة تحميل رسائل أقدم"
+              accessibilityState={{
+                disabled: loadingOlder,
+                busy: loadingOlder,
+              }}
+              disabled={loadingOlder}
               onPress={() => void loadOlder()}
               style={styles.loadOlderRetry}
             >
@@ -512,6 +517,8 @@ function InboxConversationContent({ userId }: { userId: string | null }) {
           ) : canLoadOlder && loadingOlder ? (
             <View
               accessible
+              accessibilityRole="status"
+              accessibilityLiveRegion="polite"
               accessibilityLabel="جارٍ تحميل رسائل أقدم"
               style={styles.loadOlderLoading}
             >

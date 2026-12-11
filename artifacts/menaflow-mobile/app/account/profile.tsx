@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Image,
@@ -62,10 +62,12 @@ function AuthenticatedProfileScreen() {
   const initialFirstName = user?.firstName ?? fallbackParts[0] ?? "";
   const initialLastName = user?.lastName ?? fallbackParts.slice(1).join(" ");
   const [firstName, setFirstName] = useState(initialFirstName);
+  const [firstNameTouched, setFirstNameTouched] = useState(false);
   const [lastName, setLastName] = useState(initialLastName);
   const [savedFirstName, setSavedFirstName] = useState(initialFirstName);
   const [savedLastName, setSavedLastName] = useState(initialLastName);
   const [saving, setSaving] = useState(false);
+  const lastNameInputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
   const [errorMessage, setErrorMessage] = useState("");
   const [successMessage, setSuccessMessage] = useState("");
   const [allowRemoval, setAllowRemoval] = useState(false);
@@ -75,6 +77,8 @@ function AuthenticatedProfileScreen() {
   const changed =
     firstName.trim() !== savedFirstName.trim() ||
     lastName.trim() !== savedLastName.trim();
+  const firstNameError =
+    firstNameTouched && !firstName.trim() ? "الاسم الأول مطلوب." : "";
   const emailAddress = user?.primaryEmailAddress;
   const emailVerified = emailAddress?.verification?.status === "verified";
   const accountCreatedAt = user?.createdAt
@@ -94,6 +98,7 @@ function AuthenticatedProfileScreen() {
 
   useEffect(() => {
     setFirstName(initialFirstName);
+    setFirstNameTouched(false);
     setLastName(initialLastName);
     setSavedFirstName(initialFirstName);
     setSavedLastName(initialLastName);
@@ -106,7 +111,8 @@ function AuthenticatedProfileScreen() {
     const normalizedLastName = lastName.trim();
     if (!user || saving) return;
     if (!normalizedFirstName) {
-      setErrorMessage("الاسم الأول مطلوب.");
+      setFirstNameTouched(true);
+      setErrorMessage("");
       setSuccessMessage("");
       return;
     }
@@ -141,6 +147,7 @@ function AuthenticatedProfileScreen() {
 
   const resetChanges = () => {
     setFirstName(savedFirstName);
+    setFirstNameTouched(false);
     setLastName(savedLastName);
     setErrorMessage("");
     setSuccessMessage("");
@@ -225,12 +232,20 @@ function AuthenticatedProfileScreen() {
               </View>
             </View>
             <Text style={[styles.label, { color: colors.foreground }]}>
-              الاسم الأول
+              الاسم الأول{" "}
+              <Text
+                accessibilityLabel="حقل مطلوب"
+                style={{ color: colors.destructive }}
+              >
+                *
+              </Text>
             </Text>
             <TextInput
               value={firstName}
               onChangeText={(value) => {
+                setFirstNameTouched(true);
                 setFirstName(value);
+                setErrorMessage("");
                 setSuccessMessage("");
               }}
               placeholder="أدخل اسمك الأول"
@@ -240,7 +255,10 @@ function AuthenticatedProfileScreen() {
               textContentType="givenName"
               maxLength={50}
               returnKeyType="next"
+              blurOnSubmit={false}
+              onSubmitEditing={() => lastNameInputRef.current?.focus()}
               accessibilityLabel="الاسم الأول"
+              accessibilityHint="حقل مطلوب. اضغط التالي للانتقال إلى اسم العائلة."
               style={[
                 styles.input,
                 {
@@ -250,13 +268,23 @@ function AuthenticatedProfileScreen() {
                 },
               ]}
             />
+            {firstNameError ? (
+              <Text
+                accessibilityRole="alert"
+                style={[styles.error, { color: colors.destructive }]}
+              >
+                {firstNameError}
+              </Text>
+            ) : null}
             <Text style={[styles.label, { color: colors.foreground }]}>
               اسم العائلة (اختياري)
             </Text>
             <TextInput
               value={lastName}
+              ref={lastNameInputRef}
               onChangeText={(value) => {
                 setLastName(value);
+                setErrorMessage("");
                 setSuccessMessage("");
               }}
               placeholder="أدخل اسم العائلة"
@@ -337,13 +365,14 @@ function AuthenticatedProfileScreen() {
             {successMessage ? (
               <Text
                 accessibilityRole="text"
+                accessibilityLiveRegion="polite"
                 style={[styles.success, { color: colors.primary }]}
               >
                 {successMessage}
               </Text>
             ) : null}
             {(() => {
-              const saveDisabled = !changed || !firstName.trim() || saving;
+              const saveDisabled = !changed || saving;
               const saveFg = saveDisabled
                 ? colors.disabledForeground
                 : colors.primaryForeground;
@@ -375,6 +404,8 @@ function AuthenticatedProfileScreen() {
             {changed ? (
               <Pressable
                 accessibilityRole="button"
+                accessibilityLabel="استعادة الاسم المحفوظ"
+                accessibilityState={{ disabled: saving }}
                 disabled={saving}
                 onPress={resetChanges}
                 style={({ pressed }) => [

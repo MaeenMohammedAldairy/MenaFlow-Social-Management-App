@@ -149,9 +149,13 @@ function ComposeContent({ userId }: { userId: string | null }) {
   const [saving, setSaving] = useState(false);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [draftRestored, setDraftRestored] = useState(false);
+  const [draftSaveStatus, setDraftSaveStatus] = useState<
+    "idle" | "saving" | "saved" | "error"
+  >("idle");
   const [copySourceTitle, setCopySourceTitle] = useState<string | null>(null);
   const draftHydratedRef = useRef(false);
   const hydratedDraftKeyRef = useRef<string | null>(null);
+  const draftSaveAttemptRef = useRef(0);
   // Scheduling (§4.7): the merchant picks a local wall-clock time; it travels
   // to the server as an absolute ISO instant, so no timezone guessing.
   const [scheduleOpen, setScheduleOpen] = useState(false);
@@ -191,6 +195,8 @@ function ComposeContent({ userId }: { userId: string | null }) {
         : false,
     }),
   );
+  const instagramTextTooLong =
+    selected.includes("instagram") && body.length > 2200;
 
   useEffect(() => {
     let active = true;
@@ -302,13 +308,23 @@ function ComposeContent({ userId }: { userId: string | null }) {
       savedAt: new Date().toISOString(),
     };
     if (!hasMeaningfulComposeDraft(payload)) {
+      draftSaveAttemptRef.current += 1;
+      setDraftSaveStatus("idle");
       void AsyncStorage.removeItem(draftKey).catch(() => undefined);
       return;
     }
     const timer = setTimeout(() => {
-      void AsyncStorage.setItem(draftKey, JSON.stringify(payload)).catch(
-        () => undefined,
-      );
+      const attempt = ++draftSaveAttemptRef.current;
+      setDraftSaveStatus("saving");
+      void AsyncStorage.setItem(draftKey, JSON.stringify(payload))
+        .then(() => {
+          if (draftSaveAttemptRef.current === attempt)
+            setDraftSaveStatus("saved");
+        })
+        .catch(() => {
+          if (draftSaveAttemptRef.current === attempt)
+            setDraftSaveStatus("error");
+        });
     }, 500);
     return () => clearTimeout(timer);
   }, [
@@ -402,6 +418,15 @@ function ComposeContent({ userId }: { userId: string | null }) {
       showAppNotice({
         title: "اختر قناة",
         message: "حدد قناة واحدة على الأقل لتوضيح وجهة المحتوى.",
+        tone: "error",
+      });
+      return;
+    }
+    if (status !== "draft" && instagramTextTooLong) {
+      showAppNotice({
+        title: "اختصر النص للنشر على إنستغرام",
+        message:
+          "تجاوز نص المنشور الحد المسموح لإنستغرام. اختصره أو أزل اختيار إنستغرام للمتابعة.",
         tone: "error",
       });
       return;
@@ -826,6 +851,7 @@ function ComposeContent({ userId }: { userId: string | null }) {
             icon="zap"
             onPress={generateDraft}
             disabled={idea.trim().length < 3 || aiGeneration.isPending}
+            busy={aiGeneration.isPending}
           />
           {idea.trim().length > 0 && idea.trim().length < 3 ? (
             <Text style={[styles.helper, { color: colors.mutedForeground }]}>
@@ -875,6 +901,7 @@ function ComposeContent({ userId }: { userId: string | null }) {
               نص المنشور
             </Text>
             <Text
+              accessibilityLiveRegion="polite"
               style={[
                 styles.characterCount,
                 {
@@ -1379,6 +1406,26 @@ function ComposeContent({ userId }: { userId: string | null }) {
             </View>
           ) : null}
         </View>
+        {draftSaveStatus !== "idle" ? (
+          <Text
+            accessibilityLiveRegion="polite"
+            style={[
+              styles.draftSaveStatus,
+              {
+                color:
+                  draftSaveStatus === "error"
+                    ? colors.destructive
+                    : colors.mutedForeground,
+              },
+            ]}
+          >
+            {draftSaveStatus === "saving"
+              ? "جارٍ حفظ التغييرات على هذا الجهاز…"
+              : draftSaveStatus === "saved"
+                ? "تم حفظ التغييرات تلقائيًا على هذا الجهاز"
+                : "تعذّر حفظ نسخة تلقائية. انسخ النص قبل مغادرة الصفحة."}
+          </Text>
+        ) : null}
         <View style={styles.formActions}>
           <ActionButton
             label={saving ? "جارٍ الحفظ…" : "حفظ كمسودة"}
@@ -1386,6 +1433,7 @@ function ComposeContent({ userId }: { userId: string | null }) {
             secondary
             onPress={() => submit("draft")}
             disabled={!body.trim() || saving || mediaUploading}
+            busy={saving}
           />
           <ActionButton
             label={saving ? "جارٍ الحفظ…" : "إرسال للمراجعة"}
@@ -1393,17 +1441,41 @@ function ComposeContent({ userId }: { userId: string | null }) {
             secondary={scheduleOpen}
             onPress={() => submit("review")}
             disabled={
-              !body.trim() || saving || mediaUploading || publishingUnavailable
+              !body.trim() ||
+              saving ||
+              mediaUploading ||
+              publishingUnavailable ||
+              instagramTextTooLong
             }
+            busy={saving}
           />
           <ActionButton
-            label={saving ? "جارٍ الحفظ…" : "جدولة النشر"}
+            label={
+              saving
+                ? "جارٍ الحفظ…"
+                : scheduleOpen
+                  ? "تأكيد الجدولة"
+                  : "اختيار موعد للجدولة"
+            }
             icon="clock"
             secondary={!scheduleOpen}
-            onPress={() => submit("scheduled")}
+            onPress={() => {
+              if (!scheduleOpen) {
+                setHasUnsavedChanges(true);
+                setScheduleOpen(true);
+                setScheduleError("");
+                return;
+              }
+              void submit("scheduled");
+            }}
             disabled={
-              !body.trim() || saving || mediaUploading || publishingUnavailable
+              !body.trim() ||
+              saving ||
+              mediaUploading ||
+              publishingUnavailable ||
+              (scheduleOpen && instagramTextTooLong)
             }
+            busy={saving}
           />
         </View>
         <View
@@ -1592,6 +1664,7 @@ const styles = StyleSheet.create({
   scheduleFields: { flexDirection: "row", gap: 8 },
   scheduleField: { flex: 1, gap: 6 },
   scheduleInput: { minHeight: 44, fontSize: 14 },
+  draftSaveStatus: { fontSize: 12, lineHeight: 18, textAlign: "right" },
   formActions: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   connectNotice: {
     minHeight: 44,
