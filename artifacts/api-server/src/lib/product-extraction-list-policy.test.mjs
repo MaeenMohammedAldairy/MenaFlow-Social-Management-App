@@ -228,3 +228,23 @@ test("a superseded version is history, not review work", () => {
     "dismissed is controlled separately and excluded by default",
   );
 });
+
+
+test("review tab counts exclude hidden history and non-product duplicates", () => {
+  const counts = summarizeProductExtractionSuggestions([
+    { classification: "not_product", status: "review", total: 4 },
+    { classification: "not_product", status: "superseded", total: 3 },
+    { classification: "not_product", status: "possible_duplicate", total: 2 },
+    { classification: "product", status: "possible_duplicate", total: 1 },
+  ]);
+  assert.equal(counts.notProduct, 6);
+  assert.equal(counts.possibleDuplicate, 1);
+  assert.equal(counts.total - counts.superseded, 7);
+});
+
+
+test("pagination never returns an offset the parser will clamp to a repeated page", () => {
+  assert.equal(buildProductExtractionPagination({ total: 12000, limit: 50, offset: 9950 }).nextOffset, 10000);
+  assert.equal(buildProductExtractionPagination({ total: 12000, limit: 50, offset: 10000 }).nextOffset, null);
+  assert.equal(buildProductExtractionPagination({ total: 12000, limit: 50, offset: 9990 }).nextOffset, null);
+});
