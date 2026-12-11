@@ -23,6 +23,7 @@ export const AUTOQUEUE_WORKSPACE_BATCH_SIZE = 10;
 type JobRow = {
   status: string | null;
   lastError: string | null;
+  reasonCode?: string | null;
   nextRunAt: Date | string | null;
 };
 
@@ -30,7 +31,8 @@ type JobRow = {
  * Whether a pending job row is an active AI-quota postponement.
  *
  * This is the same condition the catalog reports as `pendingJobs.quotaPaused`:
- * a pending job, scheduled for the future, carrying the quota-exhausted reason.
+ * a pending job, scheduled for the future, carrying the quota reason code or
+ * the legacy quota-exhausted error.
  * Auto-queueing over an active pause would insert jobs at `nextRunAt = now`,
  * jumping the queue the pause just protected — each would fail on the same quota
  * and re-pause the workspace, once per message, forever. A postponed job whose
@@ -39,7 +41,8 @@ type JobRow = {
  */
 export function isQuotaPauseRow(row: JobRow, now: Date = new Date()): boolean {
   if (row.status !== "pending") return false;
-  if (!row.lastError?.startsWith(QUOTA_EXHAUSTED_REASON_PREFIX)) return false;
+  if (row.reasonCode !== "PAUSED_AI_QUOTA" &&
+      !row.lastError?.startsWith(QUOTA_EXHAUSTED_REASON_PREFIX)) return false;
   if (row.nextRunAt === null || row.nextRunAt === undefined) return false;
   const nextRunAt =
     row.nextRunAt instanceof Date ? row.nextRunAt : new Date(row.nextRunAt);

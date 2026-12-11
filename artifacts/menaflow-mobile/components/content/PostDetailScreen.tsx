@@ -21,6 +21,7 @@ import {
   PanResponder,
   Pressable,
   RefreshControl,
+  ScrollView,
   View,
 } from "react-native";
 import { Image } from "expo-image";
@@ -62,6 +63,7 @@ import { styles } from "@/components/content/content-styles";
 import { DetailsSectionHeader, EngagementCard, MetaRow } from "@/components/content/PostDetailSections";
 import { PostAnalyticsHistoryPanel } from "@/components/analytics/PostAnalyticsHistoryPanel";
 import {
+  arabicCountPhrase,
   formatArabicDateTime,
   formatArabicNumber,
 } from "@/lib/formatting";
@@ -205,6 +207,10 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
   const [failedMediaUrls, setFailedMediaUrls] = useState<Set<string>>(
     () => new Set(),
   );
+  const [selectedMedia, setSelectedMedia] = useState<{
+    postId: string;
+    index: number;
+  } | null>(null);
   const [viewer, setViewer] = useState<{ items: { uri: string; originalUrl: string; label: string; key: string }[]; index: number } | null>(
     null,
   );
@@ -239,6 +245,16 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
   const markMediaFailed = useCallback((mediaUrl: string) => {
     setFailedMediaUrls((current) => new Set(current).add(mediaUrl));
   }, []);
+  React.useEffect(() => {
+    const activeItem = viewer?.items[viewer.index];
+    if (!activeItem || !postFromStore) return;
+    const index = (postFromStore.mediaUrls ?? []).findIndex(
+      (mediaUrl, mediaIndex) => `${mediaUrl}-${mediaIndex}` === activeItem.key,
+    );
+    if (index >= 0) {
+      setSelectedMedia({ postId: postFromStore.id, index });
+    }
+  }, [viewer?.index, viewer?.items, postFromStore]);
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
@@ -532,7 +548,55 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
   );
   const hasOwnTitle = hasPostTitle(post);
   const mediaUrls = post.mediaUrls ?? [];
-  const viewableMedia = buildViewableMedia(post, mediaUrls, mediaPreviewUrls, failedMediaUrls);
+  const viewableMedia = buildViewableMedia(
+    post,
+    mediaUrls,
+    mediaPreviewUrls,
+    failedMediaUrls,
+  );
+  const selectedMediaIndex = Math.min(
+    selectedMedia?.postId === post.id ? selectedMedia.index : 0,
+    Math.max(0, mediaUrls.length - 1),
+  );
+  const selectedMediaUrl = mediaUrls[selectedMediaIndex];
+  const selectedMediaType = selectedMediaUrl
+    ? postMediaType(post, selectedMediaUrl)
+    : "image";
+  const selectedMediaThumbnail = selectedMediaUrl
+    ? mediaThumbnail(post, selectedMediaUrl, selectedMediaIndex, mediaPreviewUrls)
+    : null;
+  const selectedMediaFailed = Boolean(
+    selectedMediaThumbnail && failedMediaUrls.has(selectedMediaThumbnail),
+  );
+  const selectedMediaHasThumbnail = Boolean(
+    selectedMediaThumbnail && !selectedMediaFailed,
+  );
+  const selectedMediaFullUrl = selectedMediaUrl
+    ? fullMediaUrl(selectedMediaUrl, mediaPreviewUrls)
+    : "";
+  const selectedMediaCanOpen = /^https?:\/\//.test(selectedMediaFullUrl);
+  const selectedMediaViewerIndex = selectedMediaUrl
+    ? viewableMedia.findIndex(
+        (item) => item.key === `${selectedMediaUrl}-${selectedMediaIndex}`,
+      )
+    : -1;
+  const selectedMediaCanOpenViewer =
+    selectedMediaHasThumbnail && selectedMediaViewerIndex >= 0;
+  const selectedMediaLabel = `وسيط ${formatArabicNumber(selectedMediaIndex + 1)} للمنشور`;
+  const openSelectedMedia = () => {
+    if (selectedMediaHasThumbnail && selectedMediaViewerIndex >= 0) {
+      setViewer({ items: viewableMedia, index: selectedMediaViewerIndex });
+      return;
+    }
+    if (!selectedMediaCanOpen) return;
+    void Linking.openURL(selectedMediaFullUrl).catch(() =>
+      showAppNotice({
+        title: "تعذر فتح الوسيط",
+        message: "تحقق من اتصال الجهاز ثم أعد المحاولة.",
+        tone: "error",
+      }),
+    );
+  };
   const primaryDateLabel =
     post.status === "scheduled" && post.scheduledAt
       ? `موعد النشر: ${formatArabicDateTime(post.scheduledAt) ?? "غير محدد"}`
@@ -589,10 +653,15 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
         {mediaUrls.length > 0 ? (
         <Panel style={styles.detailsSummary}>
           <View style={styles.detailsTopRow}>
-            <StatusPill label={status.label} tone={status.tone} />
+            <StatusPill
+              label={status.label}
+              tone={status.tone}
+              style={styles.detailsStatusPill}
+            />
             <View
               style={[
                 styles.metaChip,
+                styles.detailsDateChip,
                 {
                   backgroundColor: colors.secondary,
                   borderColor: colors.border,
@@ -608,197 +677,116 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
             </View>
           </View>
 
-          <DetailsSectionHeader
-            icon="image"
-            title={`الوسائط (${formatArabicNumber(mediaUrls.length)})`}
-          />
-            <View style={styles.detailsMediaGrid}>
-              {mediaUrls.map((mediaUrl, index) => {
-                const mediaType = postMediaType(post, mediaUrl);
-                const thumbnail = mediaThumbnail(
-                  post,
-                  mediaUrl,
-                  index,
-                  mediaPreviewUrls,
-                );
-                const label = `وسيط ${formatArabicNumber(index + 1)} للمنشور`;
-                const failed = thumbnail
-                  ? failedMediaUrls.has(thumbnail)
-                  : false;
-                const isSingle = mediaUrls.length === 1;
-                const isDouble = mediaUrls.length === 2;
-                const isOddLastInGrid =
-                  mediaUrls.length > 2 &&
-                  mediaUrls.length % 2 === 1 &&
-                  index === mediaUrls.length - 1;
-                const layoutStyle = isSingle
-                  ? styles.detailsMediaItemSingle
-                  : isDouble
-                    ? styles.detailsMediaItemDouble
-                    : isOddLastInGrid
-                      ? styles.detailsMediaItemSingle
-                      : null;
+          <View style={styles.detailsMediaGallery}>
+            <View style={styles.detailsMediaHeadingRow}>
+              <Text
+                style={[styles.detailsMediaHeading, { color: colors.foreground }]}
+              >
+                صور وفيديوهات المنشور
+              </Text>
+              <Text
+                style={[styles.detailsMediaCount, { color: colors.mutedForeground }]}
+              >
+                {arabicCountPhrase(mediaUrls.length, {
+                  one: "وسيط واحد",
+                  two: "وسيطان",
+                  few: "وسائط",
+                  many: "وسيطًا",
+                })}
+              </Text>
+            </View>
 
-                if (thumbnail && !failed) {
-                  return (
-                    <Pressable
-                      key={`${mediaUrl}-${index}`}
-                      accessibilityRole="button"
-                      accessibilityLabel={
-                        mediaType === "video"
-                          ? `${label}، عرض الصورة المصغرة للفيديو`
-                          : `${label}، عرض بحجم كامل`
-                      }
-                      onPress={() => {
-                        const itemKey = `${mediaUrl}-${index}`;
-                        const viewerIndex = viewableMedia.findIndex((item) => item.key === itemKey);
-                        if (viewerIndex < 0) return;
-                        setViewer({ items: viewableMedia, index: viewerIndex });
-                      }}
-                      style={({ pressed }) => [
-                        styles.detailsMediaItem,
-                        layoutStyle,
-                        {
-                          backgroundColor: colors.accent,
-                          borderWidth: 1,
-                          borderColor: colors.border,
-                          opacity: pressed ? 0.86 : 1,
-                        },
-                      ]}
-                    >
-                      <Image
-                        source={{ uri: thumbnail }}
-                        style={styles.detailsMediaImage}
-                        contentFit="cover"
-                        cachePolicy="disk"
-                        transition={150}
-                        accessibilityLabel={label}
-                        onError={() => {
-                          if (thumbnail) markMediaFailed(thumbnail);
-                        }}
-                      />
-                      {mediaUrls.length > 1 ? (
-                        <View
-                          style={[styles.mediaIndexBadge, { backgroundColor: "rgba(15, 23, 42, 0.62)" }]}
-                        >
-                          <Text style={styles.mediaIndexBadgeText}>
-                            {formatArabicNumber(index + 1)}/{formatArabicNumber(mediaUrls.length)}
-                          </Text>
-                        </View>
-                      ) : null}
-                      {mediaType === "video" ? (
-                        <View style={styles.mediaPlayOverlay} pointerEvents="none">
-                          <View
-                            style={[
-                              styles.mediaPlayCircle,
-                              { backgroundColor: "rgba(15, 23, 42, 0.58)" },
-                            ]}
-                          >
-                            <Icon name="play" size={22} color="#FFFFFF" />
-                          </View>
-                        </View>
-                      ) : null}
-                      <View
-                        style={[styles.mediaExpandHint, { backgroundColor: "rgba(15, 23, 42, 0.58)" }]}
-                        pointerEvents="none"
-                      >
-                        <Icon name={mediaType === "video" ? "image" : "maximize-2"} size={14} color="#FFFFFF" />
-                      </View>
-                      {mediaType === "video" ? (
-                        <View
-                          style={[
-                            styles.mediaVideoBadge,
-                            { backgroundColor: colors.primary },
-                          ]}
-                        >
-                          <Icon
-                            name="play"
-                            size={12}
-                            color={colors.primaryForeground}
-                          />
-                          <Text
-                            style={[
-                              styles.mediaVideoLabel,
-                              { color: colors.primaryForeground },
-                            ]}
-                          >
-                            فيديو
-                          </Text>
-                        </View>
-                      ) : null}
-                    </Pressable>
-                  );
+            <View
+              style={[
+                styles.detailsMediaStage,
+                {
+                  backgroundColor: colors.secondary,
+                  borderColor: selectedMediaFailed
+                    ? colors.destructive
+                    : colors.border,
+                },
+              ]}
+            >
+              <Pressable
+                accessibilityRole={
+                  selectedMediaCanOpenViewer
+                    ? "button"
+                    : selectedMediaCanOpen
+                      ? "link"
+                      : "image"
                 }
-                const resolvedUrl = fullMediaUrl(mediaUrl, mediaPreviewUrls);
-                const canOpen = /^https?:\/\//.test(resolvedUrl);
-                return (
-                  <Pressable
-                    key={`${mediaUrl}-${index}`}
-                    disabled={!canOpen}
-                    accessibilityRole={canOpen ? "link" : "image"}
-                    accessibilityLabel={
-                      canOpen
-                        ? `${label}، فتح الوسيط`
-                        : label
-                    }
-                    onPress={() => {
-                      void Linking.openURL(resolvedUrl).catch(() =>
-                        showAppNotice({
-                          title: "تعذر فتح الوسيط",
-                          message: "تحقق من اتصال الجهاز ثم أعد المحاولة.",
-                          tone: "error",
-                        }),
-                      );
-                    }}
-                    style={({ pressed }) => [
-                      styles.detailsMediaItem,
-                      layoutStyle,
-                      styles.detailsMediaPlaceholder,
-                      {
-                        backgroundColor: colors.accent,
-                        borderColor: failed
-                          ? colors.destructive
-                          : colors.border,
-                        borderStyle: "dashed",
-                        opacity: pressed && canOpen ? 0.85 : 1,
-                      },
+                accessibilityLabel={
+                  selectedMediaCanOpenViewer
+                    ? selectedMediaType === "video"
+                      ? `${selectedMediaLabel}، عرض الصورة المصغرة للفيديو`
+                      : `${selectedMediaLabel}، عرض بحجم كامل`
+                    : selectedMediaCanOpen
+                      ? `${selectedMediaLabel}، فتح الوسيط`
+                      : selectedMediaLabel
+                }
+                accessibilityHint={
+                  selectedMediaCanOpenViewer
+                    ? "يفتح معاينة الوسيط في العارض."
+                    : selectedMediaCanOpen
+                      ? "يفتح الوسيط الأصلي."
+                      : undefined
+                }
+                disabled={!selectedMediaHasThumbnail && !selectedMediaCanOpen}
+                onPress={openSelectedMedia}
+                style={({ pressed }) => [
+                  styles.detailsMediaStagePressable,
+                  { opacity: pressed ? 0.88 : 1 },
+                ]}
+              >
+                {selectedMediaHasThumbnail && selectedMediaThumbnail ? (
+                  <Image
+                    source={{ uri: selectedMediaThumbnail }}
+                    style={styles.detailsMediaStageImage}
+                    contentFit="cover"
+                    cachePolicy="disk"
+                    transition={150}
+                    accessibilityLabel={selectedMediaLabel}
+                    onError={() => markMediaFailed(selectedMediaThumbnail)}
+                  />
+                ) : (
+                  <View
+                    style={[
+                      styles.detailsMediaStageFallback,
+                      { backgroundColor: colors.secondary },
                     ]}
                   >
                     <Icon
                       name={
-                        failed
+                        selectedMediaFailed
                           ? "alert-circle"
-                          : mediaType === "video"
+                          : selectedMediaType === "video"
                             ? "play"
-                            : mediaType === "image"
+                            : selectedMediaType === "image"
                               ? "image"
                               : "file-text"
                       }
-                      size={24}
+                      size={28}
                       color={
-                        failed ? colors.destructive : colors.accentForeground
+                        selectedMediaFailed
+                          ? colors.destructive
+                          : colors.mutedForeground
                       }
                     />
                     <Text
                       style={[
                         styles.mediaVideoLabel,
-                        {
-                          color: failed
-                            ? colors.destructive
-                            : colors.accentForeground,
-                          textAlign: "center",
-                        },
+                        { color: colors.foreground, textAlign: "center" },
                       ]}
                     >
-                      {failed
+                      {selectedMediaFailed
                         ? "تعذر التحميل"
-                        : mediaType === "video"
+                        : selectedMediaType === "video"
                           ? "لا تتوفر معاينة للفيديو"
-                          : mediaType === "image"
+                          : selectedMediaType === "image"
                             ? "صورة"
                             : "مستند"}
                     </Text>
-                    {canOpen ? (
+                    {selectedMediaCanOpen ? (
                       <Text
                         style={[
                           styles.mediaVideoLabel,
@@ -808,27 +796,229 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
                         اضغط للفتح
                       </Text>
                     ) : null}
-                  </Pressable>
-                );
-              })}
+                  </View>
+                )}
+                {selectedMediaType === "video" && selectedMediaHasThumbnail ? (
+                  <View
+                    style={styles.mediaPlayOverlay}
+                    pointerEvents="none"
+                  >
+                    <View
+                      style={[
+                        styles.mediaPlayCircle,
+                        { backgroundColor: colors.mediaOverlay },
+                      ]}
+                    >
+                      <Icon
+                        name="play"
+                        size={22}
+                        color={colors.mediaOverlayForeground}
+                      />
+                    </View>
+                  </View>
+                ) : null}
+              </Pressable>
+
+              <View
+                pointerEvents="none"
+                style={styles.detailsMediaStageTopRow}
+              >
+                {selectedMediaIndex === 0 ? (
+                  <View
+                    style={[
+                      styles.detailsMediaStagePill,
+                      { backgroundColor: colors.mediaOverlay },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.detailsMediaStagePillText,
+                        { color: colors.mediaOverlayForeground },
+                      ]}
+                    >
+                      الرئيسية
+                    </Text>
+                  </View>
+                ) : (
+                  <View />
+                )}
+                <View
+                  style={[
+                    styles.detailsMediaStagePill,
+                    { backgroundColor: colors.mediaOverlay },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.detailsMediaStagePillText,
+                      { color: colors.mediaOverlayForeground },
+                    ]}
+                  >
+                    {formatArabicNumber(selectedMediaIndex + 1)} /{" "}
+                    {formatArabicNumber(mediaUrls.length)}
+                  </Text>
+                </View>
+              </View>
+
+              {selectedMediaHasThumbnail ? (
+                <View
+                  pointerEvents="none"
+                  style={[
+                    styles.mediaExpandHint,
+                    { backgroundColor: colors.mediaOverlay },
+                  ]}
+                >
+                  <Icon
+                    name={
+                      selectedMediaType === "video" ? "image" : "maximize-2"
+                    }
+                    size={15}
+                    color={colors.mediaOverlayForeground}
+                  />
+                </View>
+              ) : null}
+              {selectedMediaType === "video" && selectedMediaHasThumbnail ? (
+                <View
+                  pointerEvents="none"
+                  style={[
+                    styles.mediaVideoBadge,
+                    { backgroundColor: colors.primary },
+                  ]}
+                >
+                  <Icon
+                    name="play"
+                    size={12}
+                    color={colors.primaryForeground}
+                  />
+                  <Text
+                    style={[
+                      styles.mediaVideoLabel,
+                      { color: colors.primaryForeground },
+                    ]}
+                  >
+                    فيديو
+                  </Text>
+                </View>
+              ) : null}
             </View>
-          {viewableMedia.length > 0 ? (
-            <Text
-              style={[styles.detailsCaption, { color: colors.mutedForeground, marginTop: 8 }]}
-            >
-              اضغط على الوسيط لعرضه بالحجم الكامل.
-            </Text>
-          ) : null}
+
+            {mediaUrls.length > 1 ? (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                keyboardShouldPersistTaps="handled"
+                contentContainerStyle={styles.detailsMediaThumbRow}
+              >
+                {mediaUrls.map((mediaUrl, index) => {
+                  const mediaType = postMediaType(post, mediaUrl);
+                  const thumbnail = mediaThumbnail(
+                    post,
+                    mediaUrl,
+                    index,
+                    mediaPreviewUrls,
+                  );
+                  const failed = thumbnail
+                    ? failedMediaUrls.has(thumbnail)
+                    : false;
+                  const active = index === selectedMediaIndex;
+                  const label = `وسيط ${formatArabicNumber(index + 1)} من ${formatArabicNumber(mediaUrls.length)}${index === 0 ? "، الرئيسية" : ""}`;
+                  return (
+                    <Pressable
+                      key={`${mediaUrl}-${index}`}
+                      accessibilityRole="button"
+                      accessibilityLabel={label}
+                      accessibilityState={{ selected: active }}
+                      accessibilityHint="يحدد الوسيط للمعاينة الكبيرة."
+                      onPress={() => setSelectedMedia({ postId: post.id, index })}
+                      style={({ pressed }) => [
+                        styles.detailsMediaThumb,
+                        {
+                          backgroundColor: colors.muted,
+                          borderColor: active ? colors.primary : colors.border,
+                          opacity: pressed ? 0.8 : 1,
+                        },
+                      ]}
+                    >
+                      {thumbnail && !failed ? (
+                        <Image
+                          source={{ uri: thumbnail }}
+                          style={styles.detailsMediaThumbImage}
+                          contentFit="cover"
+                          cachePolicy="disk"
+                          transition={120}
+                          accessibilityLabel={label}
+                          onError={() => markMediaFailed(thumbnail)}
+                        />
+                      ) : (
+                        <View style={styles.detailsMediaThumbFallback}>
+                          <Icon
+                            name={
+                              failed
+                                ? "alert-circle"
+                                : mediaType === "video"
+                                  ? "play"
+                                  : "image"
+                            }
+                            size={20}
+                            color={
+                              failed
+                                ? colors.destructive
+                                : colors.mutedForeground
+                            }
+                          />
+                        </View>
+                      )}
+                      {mediaType === "video" && thumbnail && !failed ? (
+                        <View
+                          pointerEvents="none"
+                          style={[
+                            styles.detailsMediaThumbVideo,
+                            { backgroundColor: colors.mediaOverlay },
+                          ]}
+                        >
+                          <Icon
+                            name="play"
+                            size={13}
+                            color={colors.mediaOverlayForeground}
+                          />
+                        </View>
+                      ) : null}
+                      {index === 0 ? (
+                        <View
+                          pointerEvents="none"
+                          style={[
+                            styles.detailsMediaMainDot,
+                            { backgroundColor: colors.primary },
+                          ]}
+                        >
+                          <Icon
+                            name="check"
+                            size={11}
+                            color={colors.primaryForeground}
+                          />
+                        </View>
+                      ) : null}
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+            ) : null}
+          </View>
         </Panel>
         ) : null}
 
         <Panel style={styles.detailsSummary}>
           {mediaUrls.length === 0 ? (
           <View style={styles.detailsTopRow}>
-            <StatusPill label={status.label} tone={status.tone} />
+            <StatusPill
+              label={status.label}
+              tone={status.tone}
+              style={styles.detailsStatusPill}
+            />
             <View
               style={[
                 styles.metaChip,
+                styles.detailsDateChip,
                 {
                   backgroundColor: colors.secondary,
                   borderColor: colors.border,
@@ -911,6 +1101,7 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
                   accessibilityLabel={`منصة ${platformLabel(channel)}`}
                   style={[
                     styles.postChannelBadge,
+                    styles.detailsChannelBadge,
                     {
                       borderColor: colors.border,
                       backgroundColor: colors.background,
@@ -1058,7 +1249,7 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
                   label={statusAction === "sending_review" ? "جارٍ الإرسال للمراجعة…" : "إرسال للمراجعة"}
                   icon={statusAction === "sending_review" ? "clock" : "send"}
                   disabled={actionBusy}
-                  style={{ width: "100%" }}
+                  style={[styles.detailsActionButton, { width: "100%" }]}
                   onPress={() => void onSendToReview(post)}
                 />
               ) : canApprove ? (
@@ -1072,7 +1263,7 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
                   }
                   icon={approving ? "clock" : "check"}
                   disabled={Boolean(readinessMessage) || actionBusy}
-                  style={{ width: "100%" }}
+                  style={[styles.detailsActionButton, { width: "100%" }]}
                   onPress={() => void onApproveCurrent(post)}
                 />
               ) : canPublish ? (
@@ -1086,7 +1277,7 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
                   }
                   icon={publishing ? "clock" : post.status === "failed" ? "refresh-cw" : "send"}
                   disabled={Boolean(readinessMessage) || actionBusy}
-                  style={{ width: "100%" }}
+                  style={[styles.detailsActionButton, { width: "100%" }]}
                   onPress={() => onPublish(post)}
                 />
               ) : null}
@@ -1107,7 +1298,7 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
                       icon={publishing ? "clock" : post.status === "failed" ? "refresh-cw" : "send"}
                       secondary
                       disabled={Boolean(readinessMessage) || actionBusy}
-                      style={{ flexGrow: 1, flexBasis: "42%" }}
+                      style={[styles.detailsActionButton, { flexGrow: 1, flexBasis: "42%" }]}
                       onPress={() => onPublish(post)}
                     />
                   ) : null}
@@ -1117,7 +1308,7 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
                       icon="edit-3"
                       secondary
                       disabled={actionBusy}
-                      style={{ flexGrow: 1, flexBasis: "42%" }}
+                      style={[styles.detailsActionButton, { flexGrow: 1, flexBasis: "42%" }]}
                       onPress={() => onEdit(post)}
                     />
                   ) : null}
@@ -1127,7 +1318,7 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
                       icon={statusAction === "saving_draft" ? "clock" : "save"}
                       secondary
                       disabled={actionBusy}
-                      style={{ flexGrow: 1, flexBasis: "42%" }}
+                      style={[styles.detailsActionButton, { flexGrow: 1, flexBasis: "42%" }]}
                       onPress={() => void onSaveDraft(post)}
                     />
                   ) : null}
@@ -1141,7 +1332,7 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
                       icon={verifyingPostId === post.id ? "clock" : "shield"}
                       secondary
                       disabled={verifyingPostId !== null || actionBusy}
-                      style={{ flexGrow: 1, flexBasis: "42%" }}
+                      style={[styles.detailsActionButton, { flexGrow: 1, flexBasis: "42%" }]}
                       onPress={() => void onVerifyFacebookStatus(post.id)}
                     />
                   ) : null}
@@ -1462,7 +1653,7 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
                   compact
                   disabled={actionBusy}
                   onPress={() => onPublish(post)}
-                  style={{ alignSelf: "flex-start", marginTop: 4 }}
+                  style={[styles.detailsActionButton, { alignSelf: "flex-start", marginTop: 4 }]}
                 />
               </View>
             ) : null}
@@ -1782,7 +1973,12 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
                 </View>
               ) : null}
               {viewer.items.length > 1 ? (
-                <Text style={{ color: "rgba(255,255,255,0.7)", fontSize: 11, marginTop: 4, textAlign: "center" }}>
+                <Text
+                  style={[
+                    styles.viewerSwipeHint,
+                    { color: colors.mediaOverlayForeground, opacity: 0.82 },
+                  ]}
+                >
                   اسحب للتنقل بين الوسائط
                 </Text>
               ) : null}

@@ -10,6 +10,10 @@ const helpers = readFileSync(
   new URL("../../lib/post-detail-helpers.ts", import.meta.url),
   "utf8",
 );
+const detailStyles = readFileSync(
+  new URL("./content-styles.ts", import.meta.url),
+  "utf8",
+);
 
 test("post detail makes approval wording depend on automatic publishing", () => {
   assert.match(
@@ -17,6 +21,15 @@ test("post detail makes approval wording depend on automatic publishing", () => 
     /autoPublishSettings\.enabled\s*\? "اعتماد للنشر التلقائي"\s*: "اعتماد المنشور"/,
   );
   assert.match(screen, /النشر التلقائي متوقف/);
+});
+
+test("post media uses a product-style main stage and selectable horizontal thumbnails", () => {
+  assert.match(screen, /styles\.detailsMediaStage/);
+  assert.match(screen, /<ScrollView\s+horizontal/);
+  assert.match(screen, /accessibilityState=\{\{ selected: active \}\}/);
+  assert.match(screen, /styles\.detailsMediaThumbRow/);
+  assert.match(detailStyles, /detailsMediaStage:\s*\{[^}]*height:\s*240/);
+  assert.match(detailStyles, /detailsMediaThumb:\s*\{[^}]*width:\s*64/);
 });
 
 test("post detail labels partial publication and delegates channel status tones to helpers", () => {
