@@ -3977,7 +3977,7 @@ export const getGetPostHistoryUrl = (id: string,) => {
 }
 
 /**
- * Returns the newest 100 activity records. Edit events contain a bounded field diff; media history reports counts rather than exposing stored media IDs or signed preview URLs.
+ * Returns the newest 100 activity records. Edit events contain a bounded field diff; media history reports counts. Provider identifiers, URLs, and raw publishing errors are omitted from event details.
  * @summary Get the workspace-scoped change and lifecycle history for a post
  */
 export const getPostHistory = async (id: string, options?: Parameters<typeof customFetch>[1]): Promise<PostHistoryResponse> => {
@@ -4025,7 +4025,7 @@ export type GetPostHistoryQueryError = ErrorType<ApiError>
 
 
 /**
- * Returns the newest 100 activity records. Edit events contain a bounded field diff; media history reports counts rather than exposing stored media IDs or signed preview URLs.
+ * Returns the newest 100 activity records. Edit events contain a bounded field diff; media history reports counts. Provider identifiers, URLs, and raw publishing errors are omitted from event details.
  * @summary Get the workspace-scoped change and lifecycle history for a post
  */
 export function useGetPostHistory<TData = Awaited<ReturnType<typeof getPostHistory>>, TError = ErrorType<ApiError>>(
@@ -4039,7 +4039,7 @@ export function useGetPostHistory<TData = Awaited<ReturnType<typeof getPostHisto
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 /**
- * Returns the newest 100 activity records. Edit events contain a bounded field diff; media history reports counts rather than exposing stored media IDs or signed preview URLs.
+ * Returns the newest 100 activity records. Edit events contain a bounded field diff; media history reports counts. Provider identifiers, URLs, and raw publishing errors are omitted from event details.
  * @summary Get the workspace-scoped change and lifecycle history for a post
  */
 export function useGetPostHistory<TData = Awaited<ReturnType<typeof getPostHistory>>, TError = ErrorType<ApiError>>(
@@ -4053,7 +4053,7 @@ export function useGetPostHistory<TData = Awaited<ReturnType<typeof getPostHisto
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 /**
- * Returns the newest 100 activity records. Edit events contain a bounded field diff; media history reports counts rather than exposing stored media IDs or signed preview URLs.
+ * Returns the newest 100 activity records. Edit events contain a bounded field diff; media history reports counts. Provider identifiers, URLs, and raw publishing errors are omitted from event details.
  * @summary Get the workspace-scoped change and lifecycle history for a post
  */
 export function useGetPostHistory<TData = Awaited<ReturnType<typeof getPostHistory>>, TError = ErrorType<ApiError>>(
@@ -4061,7 +4061,7 @@ export function useGetPostHistory<TData = Awaited<ReturnType<typeof getPostHisto
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 /**
- * Returns the newest 100 activity records. Edit events contain a bounded field diff; media history reports counts rather than exposing stored media IDs or signed preview URLs.
+ * Returns the newest 100 activity records. Edit events contain a bounded field diff; media history reports counts. Provider identifiers, URLs, and raw publishing errors are omitted from event details.
  * @summary Get the workspace-scoped change and lifecycle history for a post
  */
 export function useGetPostHistory<TData = Awaited<ReturnType<typeof getPostHistory>>, TError = ErrorType<ApiError>>(

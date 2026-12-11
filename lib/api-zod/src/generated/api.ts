@@ -1448,7 +1448,7 @@ export const GetPostsPageResponse = zod.object({
 
 
 /**
- * Returns the newest 100 activity records. Edit events contain a bounded field diff; media history reports counts rather than exposing stored media IDs or signed preview URLs.
+ * Returns the newest 100 activity records. Edit events contain a bounded field diff; media history reports counts. Provider identifiers, URLs, and raw publishing errors are omitted from event details.
  * @summary Get the workspace-scoped change and lifecycle history for a post
  */
 export const getPostHistoryPathIdMax = 150;
