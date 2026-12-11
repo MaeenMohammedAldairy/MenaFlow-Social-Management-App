@@ -133,6 +133,9 @@ test(
         "20261211014712_clerk_account_deletion_jobs.sql",
         // Allows subscription-warning events in the push outbox.
         "20261211021235_subscription_warning_notifications.sql",
+        // Adds the auto-reply decision telemetry columns and allows the
+        // auto_reply_draft event in the push outbox.
+        "20261211031130_auto_reply_decision.sql",
       ],
     );
     await applyFiles(admin, schemaName, pre56);
