@@ -1621,6 +1621,49 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiError"
+  /posts/{id}/history:
+    get:
+      operationId: getPostHistory
+      tags: [posts]
+      security:
+        - bearerAuth: []
+      summary: Get the workspace-scoped change and lifecycle history for a post
+      description: >-
+        Returns the newest 100 activity records. Edit events contain a bounded
+        field diff; media history reports counts. Provider identifiers, URLs,
+        and raw publishing errors are omitted from event details.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            maxLength: 150
+      responses:
+        "200":
+          description: Post history events, newest first
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PostHistoryResponse"
+        "400":
+          description: Invalid post ID
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: Post not found in the active workspace
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
   /posts/{id}/analytics:
     get:
       operationId: getPostAnalyticsHistory
@@ -2680,6 +2723,55 @@ paths:
                 $ref: "#/components/schemas/ApiError"
         "401":
           description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+  /social/products/media/{mediaId}/url:
+    get:
+      operationId: getProductMediaUrl
+      tags: [products]
+      security:
+        - bearerAuth: []
+      summary: Mint a fresh signed URL for workspace-owned product media
+      description: >-
+        Product media previews are capability URLs and expire. This authenticated
+        endpoint checks the media id against the current workspace before
+        issuing a fresh URL. The original file is never returned by this route.
+      parameters:
+        - name: mediaId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+        - name: variant
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [original, thumbnail]
+      responses:
+        "200":
+          description: A fresh signed media URL
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProductMediaUrlResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: Media id is invalid or belongs to another workspace
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: Media signing is not configured
           content:
             application/json:
               schema:
@@ -5835,6 +5927,12 @@ components:
       properties:
         url:
           type: string
+    ProductMediaUrlResponse:
+      type: object
+      required: [url]
+      properties:
+        url:
+          type: string
     ProductPublicationHistory:
       type: object
       description: One channel+account the product was actually published to
@@ -7310,6 +7408,57 @@ components:
         lastSuccessfulAt:
           type: [string, "null"]
           format: date-time
+    PostHistoryChange:
+      type: object
+      required: [field, before, after]
+      properties:
+        field:
+          type: string
+          enum: [title, body, channels, media, status, scheduledAt]
+        before:
+          nullable: true
+          oneOf:
+            - type: string
+            - type: number
+            - type: array
+              items:
+                type: string
+        after:
+          nullable: true
+          oneOf:
+            - type: string
+            - type: number
+            - type: array
+              items:
+                type: string
+    PostHistoryEvent:
+      type: object
+      required: [id, eventType, channel, actorId, occurredAt, details]
+      properties:
+        id:
+          type: string
+        eventType:
+          type: string
+        channel:
+          type: string
+        actorId:
+          type: string
+        occurredAt:
+          type: string
+          format: date-time
+        details:
+          type: object
+          additionalProperties: true
+    PostHistoryResponse:
+      type: object
+      required: [postId, events]
+      properties:
+        postId:
+          type: string
+        events:
+          type: array
+          items:
+            $ref: "#/components/schemas/PostHistoryEvent"
     PostAnalyticsHistory:
       type: object
       properties:

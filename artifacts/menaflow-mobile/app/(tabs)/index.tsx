@@ -3,6 +3,7 @@ import React, { useMemo, useState } from "react";
 import {
   Pressable,
   RefreshControl,
+  ScrollView,
   StyleSheet,
   useWindowDimensions,
   View,
@@ -10,7 +11,10 @@ import {
 import { CairoText as Text } from "@/components/CairoTypography";
 import { Skeleton } from "@/components/Skeleton";
 import { AppImage } from "@/components/AppImage";
-import { LucideIcon as Icon } from "@/components/LucideIcon";
+import {
+  LucideIcon as Icon,
+  type LucideIconName,
+} from "@/components/LucideIcon";
 import { useColors } from "@/hooks/useColors";
 import { useStudio, type Post, type PostStatus } from "@/context/StudioContext";
 import { useWorkspace } from "@/context/WorkspaceContext";
@@ -63,6 +67,8 @@ import {
   getActivityPostTitle,
 } from "@/lib/activity-formatting";
 import { getMetaInbox, metaInboxPersonId } from "@/lib/meta-inbox-api";
+import { countLoadedConversations } from "@/lib/inbox-count";
+import { getWhatsAppDirectConversations } from "@/lib/whatsapp-direct-inbox-api";
 import { getOrderSummary } from "@/lib/orders-api";
 import { getProductCatalog } from "@/lib/product-catalog-api";
 import { mediaUrlForApp, postMediaType } from "@/lib/content-utils";
@@ -162,6 +168,7 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
     queryKey: [
       ...getGetSocialConnectionsQueryKey(),
       userId ?? "local",
+      activeWorkspaceId,
     ] as const,
     queryFn: getSocialConnections,
     enabled: scopeReady,
@@ -180,12 +187,22 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
   });
 
   const inboxQuery = useQuery({
-    queryKey: ["meta-inbox", userId ?? "local"],
+    queryKey: ["meta-inbox", userId ?? "local", activeWorkspaceId],
     queryFn: () => getMetaInbox(),
     enabled: scopeReady,
     retry: false,
     refetchInterval: POLL_LIST_MS,
     refetchOnWindowFocus: true,
+    meta: { suppressGlobalServerError: true },
+  });
+  const whatsappInboxQuery = useQuery({
+    queryKey: ["whatsapp-direct-inbox", userId ?? "local", activeWorkspaceId],
+    queryFn: getWhatsAppDirectConversations,
+    enabled: scopeReady && Boolean(connections?.whatsapp),
+    retry: false,
+    refetchInterval: POLL_LIST_MS,
+    refetchOnWindowFocus: true,
+    meta: { suppressGlobalServerError: true },
   });
   const catalogQuery = useQuery({
     queryKey: ["product-catalog", userId ?? "local"],
@@ -196,13 +213,36 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
     refetchOnWindowFocus: true,
   });
   const orderSummaryQuery = useQuery({
-    queryKey: ["order-summary", userId ?? "local"],
+    queryKey: ["order-summary", userId ?? "local", activeWorkspaceId],
     queryFn: getOrderSummary,
     enabled: scopeReady,
     staleTime: 30_000,
     refetchInterval: POLL_AGGREGATE_MS,
     refetchOnWindowFocus: true,
+    meta: { suppressGlobalServerError: true },
   });
+  // Match the unfiltered inbox: Meta groups people per platform, while each
+  // WhatsApp direct conversation is a separate row. Meta may have older pages.
+  const conversationsError =
+    connectionsQuery.isError ||
+    inboxQuery.isError ||
+    (Boolean(connections?.whatsapp) && whatsappInboxQuery.isError);
+  const conversationCount =
+    !conversationsError &&
+    connections &&
+    inboxQuery.data &&
+    (!connections.whatsapp || whatsappInboxQuery.data)
+      ? countLoadedConversations(
+          inboxQuery.data.items,
+          connections.whatsapp
+            ? whatsappInboxQuery.data!.conversations.length
+            : 0,
+        )
+      : null;
+  const conversationCountIsFloor =
+    (inboxQuery.data?.hasMore ?? false) ||
+    (Boolean(connections?.whatsapp) &&
+      (whatsappInboxQuery.data?.conversations.length ?? 0) >= 100);
   const activeProductCount = catalogQuery.data
     ? catalogQuery.data.filter((product) => product.status === "active").length
     : null;
@@ -214,6 +254,7 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
         refreshPosts(),
         connectionsQuery.refetch(),
         inboxQuery.refetch(),
+        ...(connections?.whatsapp ? [whatsappInboxQuery.refetch()] : []),
         catalogQuery.refetch(),
         orderSummaryQuery.refetch(),
       ]);
@@ -683,19 +724,20 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
       <View style={styles.metricsRow}>
         {[
           {
-            label: "الوارد",
-            description: inboxQuery.isError
+            label: "المحادثات",
+            description: conversationsError
               ? "تعذر تحميل البيانات"
-              : "رسائل وتعليقات فيسبوك وإنستغرام",
+              : "من الوارد المتاح",
             icon: "message-circle" as const,
-            value: inboxQuery.isPending
-              ? "…"
-              : inboxQuery.isError
-                ? "—"
-                : inboxQuery.data?.hasMore
-                  ? `${formatArabicNumber(inboxQuery.data.items.length)}+`
-                  : formatArabicNumber(inboxQuery.data?.items.length ?? 0),
-            loading: inboxQuery.isPending,
+            value:
+              conversationCount === null
+                ? conversationsError
+                  ? "—"
+                  : "…"
+                : conversationCountIsFloor
+                  ? `${formatArabicNumber(conversationCount)}+`
+                  : formatArabicNumber(conversationCount),
+            loading: conversationCount === null && !conversationsError,
             href: "/(tabs)/inbox" as const,
             disabled: false,
           },
@@ -815,6 +857,55 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
           </Pressable>
         ))}
       </View>
+
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.quickShortcutsRow}
+      >
+        {(
+          [
+            {
+              label: "مصادر واتساب",
+              icon: "whatsapp",
+              href: "/(tabs)/more/sources",
+            },
+            { label: "الرد الآلي", icon: "zap", href: "/inbox/reply-settings" },
+            {
+              label: "النشر التلقائي",
+              icon: "send",
+              href: "/publishing-settings",
+            },
+            {
+              label: "التقارير",
+              icon: "bar-chart-2",
+              href: "/(tabs)/more/reports",
+            },
+          ] as Array<{ label: string; icon: LucideIconName; href: Href }>
+        ).map((shortcut) => (
+          <Pressable
+            key={shortcut.label}
+            accessibilityRole="button"
+            accessibilityLabel={shortcut.label}
+            onPress={() => router.push(shortcut.href)}
+            style={({ pressed }) => [
+              styles.quickShortcutChip,
+              {
+                backgroundColor: colors.card,
+                borderColor: colors.border,
+                opacity: pressed ? 0.76 : 1,
+              },
+            ]}
+          >
+            <Icon name={shortcut.icon} size={15} color={colors.primary} />
+            <Text
+              style={[styles.quickShortcutLabel, { color: colors.foreground }]}
+            >
+              {shortcut.label}
+            </Text>
+          </Pressable>
+        ))}
+      </ScrollView>
 
       <View
         style={[
@@ -1769,4 +1860,22 @@ const styles = StyleSheet.create({
   activityDate: { fontSize: 12, lineHeight: 17, textAlign: "right" },
   activityError: { gap: 8, paddingVertical: 10 },
   activityErrorText: { fontSize: 14, lineHeight: 21, textAlign: "center" },
+  quickShortcutsRow: {
+    flexDirection: "row",
+    gap: 8,
+    paddingVertical: 2,
+  },
+  quickShortcutChip: {
+    minHeight: 44,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 14,
+  },
+  quickShortcutLabel: {
+    fontSize: 13,
+    fontWeight: "700",
+  },
 });

@@ -22,6 +22,7 @@ import {
   type Post,
   type PostStatus,
 } from "@/context/StudioContext";
+import { useWorkspace } from "@/context/WorkspaceContext";
 import { ActionButton, BrandHeader, EmptyState, Page } from "@/components/Ui";
 import {
   getGetSocialConnectionsQueryKey,
@@ -89,6 +90,7 @@ function AuthenticatedContentScreen() {
 
 function ContentScreenContent({ userId }: { userId: string | null }) {
   const colors = useColors();
+  const { activeWorkspaceId, scopeReady } = useWorkspace();
   const { status: routeStatusParam, date: routeDateParam } =
     useLocalSearchParams<{ status?: string; date?: string }>();
   const routeStatus = Array.isArray(routeStatusParam)
@@ -130,8 +132,6 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
   );
   const [search, setSearch] = useState("");
   const [editingPostId, setEditingPostId] = useState<string | null>(null);
-  const [editingBody, setEditingBody] = useState("");
-  const [editingMediaUrls, setEditingMediaUrls] = useState<string[]>([]);
   const [refreshing, setRefreshing] = useState(false);
   const [loadMoreError, setLoadMoreError] = useState<string | null>(null);
   const [connectedChannels, setConnectedChannels] = useState<
@@ -158,10 +158,18 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
     onVerifyFacebookStatus,
   } = publishingWorkflow;
   const reportSummaryQuery = useQuery({
-    queryKey: ["posts", "report-summary", userId ?? "local", "all"],
+    queryKey: [
+      "posts",
+      "report-summary",
+      userId ?? "local",
+      activeWorkspaceId,
+      "all",
+    ],
     queryFn: () => getPostReportSummary({ range: "all" }),
+    enabled: scopeReady && (isLocalAuthDisabled || Boolean(userId)),
     staleTime: 60_000,
     retry: 2,
+    meta: { suppressGlobalServerError: true },
   });
   const connectionsQuery = useQuery({
     queryKey: [
@@ -169,10 +177,11 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
       userId ?? "local",
     ] as const,
     queryFn: getSocialConnections,
-    enabled: isLocalAuthDisabled || Boolean(userId),
+    enabled: scopeReady && (isLocalAuthDisabled || Boolean(userId)),
     retry: 2,
     refetchOnReconnect: true,
     refetchOnWindowFocus: true,
+    meta: { suppressGlobalServerError: true },
   });
   const connectionsLoaded =
     connectionsQuery.isSuccess || connectionsQuery.isError;
@@ -435,8 +444,6 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
 
   const onEdit = (post: Post) => {
     setEditingPostId(post.id);
-    setEditingBody(post.body);
-    setEditingMediaUrls(post.mediaUrls ?? []);
   };
 
   // Review round: the queue of posts that are actually decidable right now.
@@ -1283,10 +1290,6 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
         mediaPreviewUrls={mediaPreviewUrls}
         editingPostId={editingPostId}
         setEditingPostId={setEditingPostId}
-        editingBody={editingBody}
-        setEditingBody={setEditingBody}
-        editingMediaUrls={editingMediaUrls}
-        setEditingMediaUrls={setEditingMediaUrls}
         updatePost={updatePost}
         workflow={publishingWorkflow}
         connectedChannels={connectedChannels}

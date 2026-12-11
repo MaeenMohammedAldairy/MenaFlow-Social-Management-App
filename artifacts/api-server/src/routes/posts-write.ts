@@ -34,6 +34,7 @@ import {
   pickClientPostMetadata,
 } from "../lib/post-write-policy.ts";
 import { parseScheduledAt } from "../lib/scheduling.ts";
+import { postHistoryChanges } from "../lib/post-history.ts";
 
 import { notifyPostsChanged } from "../lib/post-events.ts";
 import { normalizeChannels } from "../lib/post-channels.ts";
@@ -243,12 +244,10 @@ router.patch("/posts/:id", requireWorkspace, async (req, res) => {
     // processes that channel, so a metadata write mid-publish can change the
     // post that goes out.
     if (current.status === "publishing" && contentEditRequested) {
-      res
-        .status(409)
-        .json({
-          error: "لا يمكن تعديل محتوى المنشور أثناء إرساله.",
-          code: "POST_CONTENT_LOCKED",
-        });
+      res.status(409).json({
+        error: "لا يمكن تعديل محتوى المنشور أثناء إرساله.",
+        code: "POST_CONTENT_LOCKED",
+      });
       return;
     }
     // Once any channel is live on Meta, editing the stored content would make
@@ -421,27 +420,40 @@ router.patch("/posts/:id", requireWorkspace, async (req, res) => {
     }
 
     const eventTypes: PostActivityEventType[] = [];
+    const historyChanges = postHistoryChanges(current, updated);
     const contentChanged =
-      updates.title !== undefined ||
-      updates.body !== undefined ||
-      updates.channels !== undefined ||
-      Array.isArray(rawBody.mediaUrls) ||
-      rawBody.metadata !== undefined;
+      historyChanges.some(
+        (change) =>
+          change.field === "title" ||
+          change.field === "body" ||
+          change.field === "channels" ||
+          change.field === "media" ||
+          change.field === "scheduledAt",
+      ) || rawBody.metadata !== undefined;
     if (contentChanged) eventTypes.push("post_edited");
+    let nextStatus: string | null = null;
     if (updates.status !== undefined && updates.status !== current.status) {
-      const nextStatus = normalizeClientSettableStatus(
+      nextStatus = normalizeClientSettableStatus(
         updates.status,
         current.status,
         true,
       );
       if (nextStatus === "review") eventTypes.push("post_submitted_for_review");
       if (nextStatus === "approved") eventTypes.push("post_approved");
-      if (nextStatus === "scheduled") {
-        eventTypes.push("post_scheduled");
-      }
+      if (nextStatus === "scheduled") eventTypes.push("post_scheduled");
       if (current.status === "review" && nextStatus === "published") {
         eventTypes.push("post_approved");
       }
+    }
+    const scheduleChanged = historyChanges.some(
+      (change) => change.field === "scheduledAt",
+    );
+    if (
+      updated.status === "scheduled" &&
+      scheduleChanged &&
+      !eventTypes.includes("post_scheduled")
+    ) {
+      eventTypes.push("post_scheduled");
     }
     if (eventTypes.length > 0) {
       const [metaConnection] = await db
@@ -459,6 +471,8 @@ router.patch("/posts/:id", requireWorkspace, async (req, res) => {
         },
         eventTypes,
         metaConnection,
+        { changes: historyChanges },
+        updated.updatedAt instanceof Date ? updated.updatedAt : new Date(),
       );
       if (events.length > 0)
         await db.insert(menaPostActivityEvents).values(events);

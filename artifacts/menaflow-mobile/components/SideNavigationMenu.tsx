@@ -46,13 +46,14 @@ function useOrdersAttentionCountForUser(
   userId: string | null,
   enabled: boolean,
 ): number {
-  const { scopeReady } = useWorkspace();
+  const { activeWorkspaceId, scopeReady } = useWorkspace();
   const query = useQuery({
-    queryKey: ["order-summary", userId ?? "local"],
+    queryKey: ["order-summary", userId ?? "local", activeWorkspaceId],
     queryFn: getOrderSummary,
     enabled: enabled && scopeReady,
     staleTime: 30_000,
     refetchInterval: POLL_AGGREGATE_MS,
+    meta: { suppressGlobalServerError: true },
   });
   if (!query.data) return 0;
   return query.data.draft + query.data.confirmed + query.data.preparing;

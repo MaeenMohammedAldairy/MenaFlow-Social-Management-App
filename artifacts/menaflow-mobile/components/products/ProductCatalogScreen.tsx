@@ -1753,6 +1753,11 @@ function ProductCatalogContent({
                 setError("");
               }}
             />
+            {extractionFilter === "updates" ? (
+              <Text style={[styles.helper, { color: colors.mutedForeground }]}>
+                تحديثات المنتجات جزء من «تمت معالجتها»، وليست عددًا إضافيًا.
+              </Text>
+            ) : null}
             {extractionFilter === "pending" &&
             bulkApprovableSuggestions.length > 0 ? (
               <ProductBulkApproveBar
@@ -2022,10 +2027,21 @@ function ProductCatalogContent({
                 {NOT_PRODUCT_FILTER_NOTE}
               </Text>
             ) : null}
+            {extractionFilter === "dismissed" && extractions.data !== undefined ? (
+              <Text accessibilityRole="status" style={[styles.helper, { color: colors.mutedForeground }]}>
+                النتائج المستبعدة{senderRoleFilter !== "all" ? " للمرسل المحدد" : ""}: {formatArabicNumber(extractionPagination.total)}
+              </Text>
+            ) : null}
             {extractionPagination.total > extractionSuggestions.length ? (
               <Text style={[styles.helper, { color: colors.mutedForeground }]}>
                 المعروض {formatArabicNumber(extractionSuggestions.length)} من{" "}
                 {formatArabicNumber(extractionPagination.total)}
+              </Text>
+            ) : null}
+            {extractions.data !== undefined && extractionPagination.nextOffset === null &&
+            extractionPagination.total > extractionSuggestions.length ? (
+              <Text accessibilityRole="status" style={[styles.helper, { color: colors.mutedForeground }]}>
+                وصلت إلى حد عرض النتائج. استخدم تصفية المرسل أو راجع بعض الاقتراحات لإظهار المزيد.
               </Text>
             ) : null}
             {bulkDismissResults.length > 0 ? (

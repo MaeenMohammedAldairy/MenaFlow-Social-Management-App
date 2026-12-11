@@ -132,7 +132,11 @@ test("analytics controls meet 44px touch targets and visible control contrast", 
     new URL("../analytics/PostAnalyticsHistoryPanel.tsx", import.meta.url),
     "utf8",
   );
-  assert.match(dashboard, /enabled:\s*scopeReady\s*&&\s*period\.valid/);
+  assert.match(
+    dashboard,
+    /const queryEnabled =\s*scopeReady && period\.valid && \(isLocalAuthDisabled \|\| Boolean\(userId\)\)/,
+  );
+  assert.match(dashboard, /enabled:\s*queryEnabled/);
   assert.match(dashboard, /chip:\s*\{[^}]*minHeight:\s*44/);
   assert.match(dashboard, /dateInput:\s*\{[^}]*minHeight:\s*44/);
   assert.match(dashboard, /pageButton:\s*\{[^}]*minHeight:\s*44/);

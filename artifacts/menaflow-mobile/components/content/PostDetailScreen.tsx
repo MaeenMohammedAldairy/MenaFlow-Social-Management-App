@@ -26,7 +26,7 @@ import {
 } from "react-native";
 import { Image } from "expo-image";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useLocalSearchParams } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import { useQuery } from "@tanstack/react-query";
 import { AppAlert as Alert, showAppNotice } from "@/components/AppFeedback";
 import { CairoText as Text } from "@/components/CairoTypography";
@@ -51,6 +51,7 @@ import {
   type MetaChannel,
 } from "@/hooks/use-content-publishing-workflow";
 import { mapApiPost, useStudio, type Channel, type Post } from "@/context/StudioContext";
+import { useWorkspace } from "@/context/WorkspaceContext";
 import {
   getGetSocialConnectionsQueryKey,
   getPost,
@@ -61,13 +62,16 @@ import { ContentPostDialogs } from "@/components/content/ContentPostDialogs";
 import { styles } from "@/components/content/content-styles";
 import { DetailsSectionHeader, EngagementCard, MetaRow } from "@/components/content/PostDetailSections";
 import { PostAnalyticsHistoryPanel } from "@/components/analytics/PostAnalyticsHistoryPanel";
+import { PostActivityHistoryPanel } from "@/components/content/PostActivityHistoryPanel";
 import {
   arabicCountPhrase,
   formatArabicDateTime,
   formatArabicNumber,
 } from "@/lib/formatting";
 import {
+  canEditPostContent,
   canVerifyFacebookOutcome,
+  hasPublishedPostContent,
   displayPostTitle,
   hasPostTitle,
   platformLabel,
@@ -100,6 +104,7 @@ const POSTS_FALLBACK = "/(tabs)/content" as const;
 export function PostDetailScreen({ userId }: { userId: string | null }) {
   const colors = useColors();
   const insets = useSafeAreaInsets();
+  const { scopeReady } = useWorkspace();
   const params = useLocalSearchParams<{ id?: string }>();
   const routeId = (params.id ?? "").trim();
   const {
@@ -127,7 +132,7 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
   >("idle");
 
   React.useEffect(() => {
-    if (!ready || !routeId || postFromStore) return;
+    if (!scopeReady || !ready || !routeId || postFromStore) return;
     let active = true;
     setFetchingMissingPost(true);
     setMissingPostLookup("loading");
@@ -148,7 +153,7 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
     return () => {
       active = false;
     };
-  }, [ready, routeId, postFromStore, cachePost]);
+  }, [scopeReady, ready, routeId, postFromStore, cachePost]);
 
   const post = postFromStore;
   const relevantPosts = useMemo(() => (post ? [post] : []), [post]);
@@ -178,10 +183,11 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
       userId ?? "local",
     ] as const,
     queryFn: getSocialConnections,
-    enabled: isLocalAuthDisabled || Boolean(userId),
+    enabled: scopeReady && (isLocalAuthDisabled || Boolean(userId)),
     retry: 2,
     refetchOnReconnect: true,
     refetchOnWindowFocus: true,
+    meta: { suppressGlobalServerError: true },
   });
   const connectedChannels = useMemo<MetaChannel[]>(() => {
     const data = connectionsQuery.data;
@@ -199,8 +205,6 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
   const [deleting, setDeleting] = useState(false);
   const [statusAction, setStatusAction] = useState<"idle" | "saving_draft" | "sending_review">("idle");
   const [editingPostId, setEditingPostId] = useState<string | null>(null);
-  const [editingBody, setEditingBody] = useState("");
-  const [editingMediaUrls, setEditingMediaUrls] = useState<string[]>([]);
   const [failedMediaUrls, setFailedMediaUrls] = useState<Set<string>>(
     () => new Set(),
   );
@@ -286,8 +290,6 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
 
   const onEdit = (target: Post) => {
     setEditingPostId(target.id);
-    setEditingBody(target.body);
-    setEditingMediaUrls(target.mediaUrls ?? []);
   };
 
   const onDelete = (target: Post) => {
@@ -612,7 +614,8 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
     post.metadata?.externalPlatform === "instagram"
       ? post.metadata.externalPlatform
       : null;
-  const canEdit = post.status !== "publishing";
+  const canEdit = canEditPostContent(post);
+  const canCreateEditedCopy = hasPublishedPostContent(post);
   const canPublish =
     post.status === "review" ||
     post.status === "approved" ||
@@ -626,6 +629,7 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
     post.status !== "publishing";
   const showActions =
     canEdit ||
+    canCreateEditedCopy ||
     canPublish ||
     canApprove ||
     canSendToReview ||
@@ -1279,6 +1283,7 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
                 />
               ) : null}
               {canEdit ||
+              canCreateEditedCopy ||
               canSaveDraft ||
               (canPublish && (canApprove || canSendToReview)) ||
               isUnknownFacebook(post) ? (
@@ -1307,6 +1312,21 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
                       disabled={actionBusy}
                       style={[styles.detailsActionButton, { flexGrow: 1, flexBasis: "42%" }]}
                       onPress={() => onEdit(post)}
+                    />
+                  ) : null}
+                  {canCreateEditedCopy ? (
+                    <ActionButton
+                      label="إنشاء نسخة معدّلة"
+                      icon="copy"
+                      secondary
+                      disabled={actionBusy}
+                      style={[styles.detailsActionButton, { flexGrow: 1, flexBasis: "42%" }]}
+                      onPress={() =>
+                        router.push({
+                          pathname: "/compose",
+                          params: { duplicate: post.id },
+                        })
+                      }
                     />
                   ) : null}
                   {canSaveDraft ? (
@@ -1709,6 +1729,7 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
         </Panel>
 
         <PostAnalyticsHistoryPanel postId={post.id} userId={userId} />
+        <PostActivityHistoryPanel postId={post.id} userId={userId} />
 
         <Panel>
           <DetailsSectionHeader icon="info" title="بيانات المنشور" />
@@ -1850,10 +1871,6 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
         mediaPreviewUrls={mediaPreviewUrls}
         editingPostId={editingPostId}
         setEditingPostId={setEditingPostId}
-        editingBody={editingBody}
-        setEditingBody={setEditingBody}
-        editingMediaUrls={editingMediaUrls}
-        setEditingMediaUrls={setEditingMediaUrls}
         updatePost={updatePost}
         workflow={publishingWorkflow}
         connectedChannels={connectedChannels}

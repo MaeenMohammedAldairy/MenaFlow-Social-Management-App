@@ -87,6 +87,7 @@ import {
   extractionEventForReason,
   extractionReasonFor,
   reasonCodeFromLastError,
+  safeExtractionFailureMessage,
   requiresReasonForTransition,
   type ExtractionReasonCode,
 } from "./product-extraction-reasons.ts";
@@ -2670,6 +2671,7 @@ export async function hasActiveExtractionQuotaPause(
     .select({
       status: whatsappProductExtractionJobs.status,
       lastError: whatsappProductExtractionJobs.lastError,
+      reasonCode: whatsappProductExtractionJobs.reasonCode,
       nextRunAt: whatsappProductExtractionJobs.nextRunAt,
     })
     .from(whatsappProductExtractionJobs)
@@ -2678,7 +2680,10 @@ export async function hasActiveExtractionQuotaPause(
         eq(whatsappProductExtractionJobs.workspaceId, workspaceId),
         eq(whatsappProductExtractionJobs.status, "pending"),
         gt(whatsappProductExtractionJobs.nextRunAt, now),
-        sql`${whatsappProductExtractionJobs.lastError} like ${`${QUOTA_EXHAUSTED_REASON_PREFIX}%`}`,
+        or(
+          eq(whatsappProductExtractionJobs.reasonCode, "PAUSED_AI_QUOTA"),
+          sql`${whatsappProductExtractionJobs.lastError} like ${`${QUOTA_EXHAUSTED_REASON_PREFIX}%`}`,
+        ),
       ),
     )
     .limit(1);
@@ -2959,10 +2964,7 @@ export async function processWhatsAppProductExtractionQueue(): Promise<void> {
         try {
           await processProductExtractionJob(job);
         } catch (error) {
-          const reason =
-            error instanceof Error
-              ? error.message
-              : "PRODUCT_EXTRACTION_FAILED";
+          const reason = safeExtractionFailureMessage(error);
           const plan = planExtractionFailure({
             reason,
             attempts: job.attempts,
