@@ -35,6 +35,7 @@ import { useColors } from "@/hooks/useColors";
 import { formatUserErrorMessage } from "@/lib/user-error-message";
 import { formatArabicDateTime, formatArabicNumber } from "@/lib/formatting";
 import { isLocalAuthDisabled } from "@/constants/auth";
+import { useWorkspace } from "@/context/WorkspaceContext";
 
 const platforms: Record<
   AccountPlatform,
@@ -145,6 +146,7 @@ function AuthenticatedAccountDetails() {
 function AccountDetailsContent({ userId }: { userId: string | null }) {
   const colors = useColors();
   const queryClient = useQueryClient();
+  const { activeWorkspaceId, scopeReady } = useWorkspace();
   const { platform: rawPlatform, returnTo } = useLocalSearchParams<{
     platform?: string;
     returnTo?: string;
@@ -155,7 +157,12 @@ function AccountDetailsContent({ userId }: { userId: string | null }) {
   const [postFilter, setPostFilter] = useState<
     "all" | "with-image" | "text-only"
   >("all");
-  const queryKey = ["socialAccountDetails", userId ?? "local", platform];
+  const queryKey = [
+    "socialAccountDetails",
+    userId ?? "local",
+    activeWorkspaceId,
+    platform,
+  ];
 
   const detailsQuery = useQuery({
     queryKey,
@@ -163,8 +170,12 @@ function AccountDetailsContent({ userId }: { userId: string | null }) {
       if (!platform) throw new Error("منصة الحساب غير صالحة.");
       return getSocialAccountDetails(platform, { signal });
     },
-    enabled: platform !== null,
+    enabled:
+      scopeReady &&
+      platform !== null &&
+      (isLocalAuthDisabled || Boolean(userId)),
     retry: false,
+    meta: { suppressGlobalServerError: true },
   });
   const details: SocialAccountDetails | undefined = detailsQuery.data;
   const platformInfo = platform ? platforms[platform] : null;
@@ -301,7 +312,7 @@ function AccountDetailsContent({ userId }: { userId: string | null }) {
         }}
       />
 
-      {detailsQuery.isLoading ? (
+      {!scopeReady || detailsQuery.isLoading ? (
         <Panel>
           <View style={styles.loadingRow}>
             <ActivityIndicator color={colors.primary} />

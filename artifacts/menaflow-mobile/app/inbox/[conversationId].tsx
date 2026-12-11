@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   ActivityIndicator,
   Pressable,
@@ -21,7 +21,10 @@ import {
   Panel,
 } from "@/components/Ui";
 import { useColors } from "@/hooks/useColors";
+import { useWorkspace } from "@/context/WorkspaceContext";
 import { formatArabicDateTime, formatArabicNumber } from "@/lib/formatting";
+import { apiErrorCode } from "@/lib/api-error-notice";
+import { patchOlderMetaInboxPages } from "@/lib/inbox-helpers";
 import { formatUserErrorMessage } from "@/lib/user-error-message";
 import {
   confirmMetaInboxReplyNotSent,
@@ -53,6 +56,7 @@ function AuthenticatedInboxConversation() {
 function InboxConversationContent({ userId }: { userId: string | null }) {
   const colors = useColors();
   const queryClient = useQueryClient();
+  const { activeWorkspaceId, scopeReady } = useWorkspace();
   const { conversationId: rawPersonId, platform: rawPlatform } =
     useLocalSearchParams<{
       conversationId?: string | string[];
@@ -63,10 +67,15 @@ function InboxConversationContent({ userId }: { userId: string | null }) {
     ? rawPlatform[0]
     : rawPlatform;
   const platform = isMetaPlatform(platformParam) ? platformParam : null;
-  const inboxListQueryKey = ["meta-inbox", userId ?? "local"] as const;
+  const inboxListQueryKey = [
+    "meta-inbox",
+    userId ?? "local",
+    activeWorkspaceId,
+  ] as const;
   const queryKey = [
     "meta-inbox",
     userId ?? "local",
+    activeWorkspaceId,
     personId,
     platform,
   ] as const;
@@ -82,27 +91,67 @@ function InboxConversationContent({ userId }: { userId: string | null }) {
         personId,
         platform: platform ?? undefined,
       }),
-    enabled: Boolean(personId && platform && (isLocalAuthDisabled || userId)),
+    enabled: Boolean(
+      scopeReady &&
+        personId &&
+        platform &&
+        (isLocalAuthDisabled || Boolean(userId)),
+    ),
     refetchInterval: POLL_ACTIVE_CONVERSATION_MS,
     refetchOnWindowFocus: true,
+    meta: { suppressGlobalServerError: true },
   });
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [actionError, setActionError] = useState<string | null>(null);
+  useEffect(() => {
+    setOlderPages([]);
+    setOlderError(null);
+    setActionError(null);
+  }, [activeWorkspaceId, personId, platform]);
+
   const reply = useMutation({
+    meta: { suppressGlobalServerError: true },
     mutationFn: ({ item, text }: { item: MetaInboxItem; text: string }) =>
       sendMetaInboxReply(item.id, text),
-    onSuccess: (_result, variables) => {
+    onSuccess: (result, variables) => {
       setDrafts((current) => ({ ...current, [variables.item.id]: "" }));
       setActionError(null);
+      setOlderPages((current) =>
+        patchOlderMetaInboxPages(current, variables.item.id, {
+          replyText: result.replyText ?? variables.text,
+          repliedAt: result.repliedAt ?? new Date().toISOString(),
+          replyStatus: null,
+        }),
+      );
     },
-    onError: (error) =>
-      setActionError(formatUserErrorMessage(error, "تعذر إرسال الرد.")),
+    onError: (error, variables) => {
+      setActionError(formatUserErrorMessage(error, "تعذر إرسال الرد."));
+      if (apiErrorCode(error) === "META_SEND_RESULT_UNKNOWN") {
+        setOlderPages((current) =>
+          patchOlderMetaInboxPages(current, variables.item.id, {
+            replyStatus: "unknown",
+            autoReplyStatus: "unknown",
+            autoReplyErrorCode: "MANUAL_SEND_RESULT_UNKNOWN",
+          }),
+        );
+      }
+    },
     onSettled: () =>
       queryClient.invalidateQueries({ queryKey: inboxListQueryKey }),
   });
   const confirmRetry = useMutation({
+    meta: { suppressGlobalServerError: true },
     mutationFn: (item: MetaInboxItem) => confirmMetaInboxReplyNotSent(item.id),
-    onSuccess: () => setActionError(null),
+    onSuccess: (_result, item) => {
+      setActionError(null);
+      setOlderPages((current) =>
+        patchOlderMetaInboxPages(current, item.id, {
+          replyStatus: null,
+          autoReplyStatus:
+            item.autoReplyStatus === "unknown" ? "failed" : item.autoReplyStatus,
+        }),
+      );
+    },
     onError: (error) =>
       setActionError(
         formatUserErrorMessage(error, "تعذر تأكيد نتيجة محاولة الرد."),
@@ -112,8 +161,18 @@ function InboxConversationContent({ userId }: { userId: string | null }) {
   });
 
   const retryAutoReply = useMutation({
+    meta: { suppressGlobalServerError: true },
     mutationFn: (item: MetaInboxItem) => retryMetaAutoReply(item.id),
-    onSuccess: () => setActionError(null),
+    onSuccess: (result, item) => {
+      setActionError(null);
+      setOlderPages((current) =>
+        patchOlderMetaInboxPages(current, item.id, {
+          autoReplyStatus:
+            result.autoReplyStatus as MetaInboxItem["autoReplyStatus"],
+          autoReplyErrorCode: null,
+        }),
+      );
+    },
     onError: (error) =>
       setActionError(
         formatUserErrorMessage(error, "تعذر إعادة محاولة الرد الآلي."),
@@ -218,7 +277,7 @@ function InboxConversationContent({ userId }: { userId: string | null }) {
         </Panel>
       ) : null}
 
-      {inbox.isPending && personId && platform ? (
+      {(!scopeReady || inbox.isPending) && personId && platform ? (
         <Text style={[styles.notice, { color: colors.mutedForeground }]}>
           جارٍ تحميل المحادثة...
         </Text>

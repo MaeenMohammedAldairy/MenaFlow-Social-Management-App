@@ -22,6 +22,7 @@ import { CairoText as Text } from "@/components/CairoTypography";
 import { LucideIcon as Icon } from "@/components/LucideIcon";
 import { useColors } from "@/hooks/useColors";
 import { useStudio, type Channel } from "@/context/StudioContext";
+import { useWorkspace } from "@/context/WorkspaceContext";
 import { isLocalAuthDisabled } from "@/constants/auth";
 import { platformLabel } from "@/lib/content-utils";
 import { formatUserErrorMessage } from "@/lib/user-error-message";
@@ -41,6 +42,7 @@ function AuthenticatedAutoPublishSettings() {
 
 function AutoPublishSettingsContent({ userId }: { userId: string | null }) {
   const colors = useColors();
+  const { scopeReady } = useWorkspace();
   const { autoPublishSettings, updateAutoPublishSettings } = useStudio();
   const [autoPublish, setAutoPublish] = useState(autoPublishSettings.enabled);
   const [autoPublishChannels, setAutoPublishChannels] = useState<Channel[]>(
@@ -64,10 +66,11 @@ function AutoPublishSettingsContent({ userId }: { userId: string | null }) {
       userId ?? "local",
     ] as const,
     queryFn: getSocialConnections,
-    enabled: isLocalAuthDisabled || Boolean(userId),
+    enabled: scopeReady && (isLocalAuthDisabled || Boolean(userId)),
     retry: 2,
     refetchOnReconnect: true,
     refetchOnWindowFocus: true,
+    meta: { suppressGlobalServerError: true },
   });
   const connectionsLoaded =
     connectionsQuery.isSuccess || connectionsQuery.isError;

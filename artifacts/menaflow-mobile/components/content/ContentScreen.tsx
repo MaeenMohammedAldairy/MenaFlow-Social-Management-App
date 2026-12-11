@@ -22,6 +22,7 @@ import {
   type Post,
   type PostStatus,
 } from "@/context/StudioContext";
+import { useWorkspace } from "@/context/WorkspaceContext";
 import { ActionButton, BrandHeader, EmptyState, Page } from "@/components/Ui";
 import {
   getGetSocialConnectionsQueryKey,
@@ -89,6 +90,7 @@ function AuthenticatedContentScreen() {
 
 function ContentScreenContent({ userId }: { userId: string | null }) {
   const colors = useColors();
+  const { activeWorkspaceId, scopeReady } = useWorkspace();
   const { status: routeStatusParam, date: routeDateParam } =
     useLocalSearchParams<{ status?: string; date?: string }>();
   const routeStatus = Array.isArray(routeStatusParam)
@@ -156,10 +158,18 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
     onVerifyFacebookStatus,
   } = publishingWorkflow;
   const reportSummaryQuery = useQuery({
-    queryKey: ["posts", "report-summary", userId ?? "local", "all"],
+    queryKey: [
+      "posts",
+      "report-summary",
+      userId ?? "local",
+      activeWorkspaceId,
+      "all",
+    ],
     queryFn: () => getPostReportSummary({ range: "all" }),
+    enabled: scopeReady && (isLocalAuthDisabled || Boolean(userId)),
     staleTime: 60_000,
     retry: 2,
+    meta: { suppressGlobalServerError: true },
   });
   const connectionsQuery = useQuery({
     queryKey: [
@@ -167,10 +177,11 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
       userId ?? "local",
     ] as const,
     queryFn: getSocialConnections,
-    enabled: isLocalAuthDisabled || Boolean(userId),
+    enabled: scopeReady && (isLocalAuthDisabled || Boolean(userId)),
     retry: 2,
     refetchOnReconnect: true,
     refetchOnWindowFocus: true,
+    meta: { suppressGlobalServerError: true },
   });
   const connectionsLoaded =
     connectionsQuery.isSuccess || connectionsQuery.isError;

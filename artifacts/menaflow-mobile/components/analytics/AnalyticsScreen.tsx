@@ -20,6 +20,7 @@ import {
   SectionTitle,
 } from "@/components/Ui";
 import { isLocalAuthDisabled } from "@/constants/auth";
+import { useWorkspace } from "@/context/WorkspaceContext";
 import { useColors } from "@/hooks/useColors";
 import { formatArabicDate, formatArabicNumber } from "@/lib/formatting";
 import { formatUserErrorMessage } from "@/lib/user-error-message";
@@ -109,6 +110,7 @@ function AuthenticatedAnalyticsScreen() {
 
 function AnalyticsScreenContent({ userId }: { userId: string | null }) {
   const colors = useColors();
+  const { activeWorkspaceId, scopeReady } = useWorkspace();
   const [range, setRange] = useState<RangeKey>("30");
   const [customFrom, setCustomFrom] = useState("");
   const [customTo, setCustomTo] = useState("");
@@ -177,9 +179,14 @@ function AnalyticsScreenContent({ userId }: { userId: string | null }) {
       topPostsOffset,
     ],
   );
-  const queryEnabled = period.valid && (isLocalAuthDisabled || Boolean(userId));
+  const queryEnabled =
+    scopeReady && period.valid && (isLocalAuthDisabled || Boolean(userId));
   const dashboardQuery = useQuery({
-    queryKey: [...getGetAnalyticsDashboardQueryKey(params), userId ?? "local"],
+    queryKey: [
+      ...getGetAnalyticsDashboardQueryKey(params),
+      userId ?? "local",
+      activeWorkspaceId,
+    ],
     queryFn: () => getAnalyticsDashboard(params),
     enabled: queryEnabled,
     staleTime: 60_000,
@@ -189,7 +196,7 @@ function AnalyticsScreenContent({ userId }: { userId: string | null }) {
     placeholderData: keepPreviousData,
     refetchOnWindowFocus: false,
     retry: 1,
-    meta: { suppressGlobalApiError: true },
+    meta: { suppressGlobalApiError: true, suppressGlobalServerError: true },
   });
   // The comparison query only needs `summary`. It must not inherit the top-post
   // page offset, or paging through results would refetch an entire second
@@ -221,6 +228,7 @@ function AnalyticsScreenContent({ userId }: { userId: string | null }) {
     queryKey: [
       ...getGetAnalyticsDashboardQueryKey(previousParams),
       userId ?? "local",
+      activeWorkspaceId,
       "previous",
     ],
     queryFn: () => getAnalyticsDashboard(previousParams),
@@ -228,7 +236,7 @@ function AnalyticsScreenContent({ userId }: { userId: string | null }) {
     staleTime: 60_000,
     refetchOnWindowFocus: false,
     retry: 0,
-    meta: { suppressGlobalApiError: true },
+    meta: { suppressGlobalApiError: true, suppressGlobalServerError: true },
   });
   const data = dashboardQuery.data;
   const accounts = data?.accounts ?? [];
@@ -543,7 +551,7 @@ function AnalyticsScreenContent({ userId }: { userId: string | null }) {
             onPress={() => void dashboardQuery.refetch()}
           />
         </Panel>
-      ) : dashboardQuery.isLoading ? (
+      ) : !scopeReady || dashboardQuery.isLoading ? (
         <Panel>
           <Text style={{ color: colors.mutedForeground }}>
             جارٍ تحميل البيانات التاريخية…
