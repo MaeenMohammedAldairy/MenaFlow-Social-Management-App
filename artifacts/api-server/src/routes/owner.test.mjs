@@ -11,6 +11,7 @@ async function loadOwnerRouter({ dbImpl, accessResult }) {
     [
       "clientErrorReports",
       "menaMetaAutoReplyJobs",
+      "menaOperatorAuditEvents",
       "menaMetaConnections",
       "menaMetaInboxItems",
       "menaOrders",
@@ -38,7 +39,8 @@ async function loadOwnerRouter({ dbImpl, accessResult }) {
   const stubs = {
     express: `const __ot = globalThis.__ownerTest; export const Router = () => ({
       use: (fn) => __ot.middlewares.push(fn),
-      get: (path, ...fns) => __ot.routes.push({ path, handler: fns.at(-1) }),
+      get: (path, ...fns) => __ot.routes.push({ method: "get", path, handler: fns.at(-1) }),
+      post: (path, ...fns) => __ot.routes.push({ method: "post", path, handler: fns.at(-1) }),
     });`,
     "drizzle-orm": `
       const op = (...a) => a;
@@ -51,7 +53,7 @@ async function loadOwnerRouter({ dbImpl, accessResult }) {
       export const db = __ot.db;
       export const {
         clientErrorReports,
-        menaMetaAutoReplyJobs, menaMetaConnections, menaMetaInboxItems, menaOrders,
+        menaMetaAutoReplyJobs, menaOperatorAuditEvents, menaMetaConnections, menaMetaInboxItems, menaOrders,
         menaWhatsAppAutoReplyEvents, menaWhatsAppConnections, menaWhatsAppDirectMessages,
         menaWhatsAppMessageMedia, pushNotificationOutbox, pushNotificationTokens, pushReceipts,
         whatsappProductExtractionJobs, workspaceMembers,
@@ -252,4 +254,238 @@ test("owner /workspaces and /workspaces/:id align usage periodKey with billing p
     () => {},
   );
   assert.equal(gateStatus, 404);
+});
+
+test("manual plan activation writes the plan and its audit row in one transaction", async () => {
+  const written = [];
+  const existing = {
+    id: "subscription:ws-1",
+    workspaceId: "ws-1",
+    planId: "free",
+    status: "active",
+    currentPeriodEnd: null,
+  };
+  let insertedAudit;
+
+  // Purpose-built double: the activation path selects the workspace, inserts a
+  // free row if needed, locks the subscription, updates it, and inserts the
+  // audit row — so `from()` has to tell those apart.
+  const { routes } = await loadOwnerRouter({
+    dbImpl: {
+      transaction: async (fn) => {
+        const tx = {
+          select: () => {
+            let table = "";
+            const chain = {
+              from: (tbl) => {
+                table = tbl.__table;
+                return chain;
+              },
+              where: () => chain,
+              for: () => chain,
+              limit: async () => {
+                if (table === "workspaces") {
+                  return [{ id: "ws-1", name: "متجر صنعاء" }];
+                }
+                if (table === "workspaceSubscriptions") {
+                  return [{ ...existing }];
+                }
+                return [];
+              },
+            };
+            return chain;
+          },
+          update: () => ({
+            set: (values) => {
+              written.push(values);
+              return {
+                where: () => ({
+                  returning: async () => [{ ...existing, ...values }],
+                }),
+              };
+            },
+          }),
+          insert: (tbl) => ({
+            values: (row) => {
+              if (tbl.__table === "menaOperatorAuditEvents") {
+                insertedAudit = row;
+                return Promise.resolve();
+              }
+              return { onConflictDoNothing: async () => {} };
+            },
+          }),
+        };
+        return fn(tx);
+      },
+    },
+    accessResult: { allowed: true, mode: "token", reason: "ok", userId: null },
+  });
+
+  const route = routes.find(
+    (entry) => entry.method === "post" && entry.path === "/workspaces/:id/subscription",
+  );
+  assert.ok(route, "the activation route is missing");
+
+  let status = 200;
+  let payload;
+  const res = {
+    locals: { ownerMode: "token" },
+    status: (code) => {
+      status = code;
+      return res;
+    },
+    json: (body) => {
+      payload = body;
+    },
+  };
+  await route.handler(
+    {
+      params: { id: "ws-1" },
+      body: { planId: "growth", months: 2, reference: "تحويل 9911" },
+      get: () => undefined,
+      ip: "127.0.0.1",
+    },
+    res,
+    (error) => {
+      throw error;
+    },
+  );
+
+  // The plan was written with a period the operator chose, not a default.
+  assert.equal(status, 200);
+  assert.equal(payload.subscription.planId, "growth");
+  assert.equal(written.length, 1);
+  assert.equal(written[0].planId, "growth");
+  assert.equal(written[0].paymentProvider, "manual");
+  const days =
+    (written[0].currentPeriodEnd - written[0].currentPeriodStart) / 86_400_000;
+  assert.ok(days >= 59 && days <= 63, `two calendar months, got ${days} days`);
+
+  // And it left a record: who, what, and the reference the operator was given.
+  assert.ok(insertedAudit, "no audit row was written");
+  assert.equal(insertedAudit.action, "plan.activate");
+  assert.equal(insertedAudit.actor, "operator:token");
+  assert.equal(insertedAudit.reference, "تحويل 9911");
+  assert.equal(insertedAudit.workspaceId, "ws-1");
+  assert.equal(insertedAudit.before.planId, "free");
+  assert.equal(insertedAudit.after.planId, "growth");
+});
+
+test("an invalid activation is refused before anything is written", async () => {
+  const { routes } = await loadOwnerRouter({
+    dbImpl: {
+      transaction: async () => {
+        throw new Error("nothing may be written for an invalid request");
+      },
+    },
+    accessResult: { allowed: true, mode: "token", reason: "ok", userId: null },
+  });
+  const route = routes.find(
+    (entry) => entry.method === "post" && entry.path === "/workspaces/:id/subscription",
+  );
+
+  for (const body of [
+    { planId: "free", months: 1, reference: "x" },
+    { planId: "growth", months: 0, reference: "x" },
+    { planId: "growth", months: 1, reference: "  " },
+    { planId: "enterprise", months: 1, reference: "x" },
+  ]) {
+    let status = 0;
+    let payload;
+    const res = {
+      locals: { ownerMode: "token" },
+      status: (code) => {
+        status = code;
+        return res;
+      },
+      json: (value) => {
+        payload = value;
+      },
+    };
+    await route.handler(
+      { params: { id: "ws-1" }, body, get: () => undefined, ip: "127.0.0.1" },
+      res,
+      (error) => {
+        throw error;
+      },
+    );
+    assert.equal(status, 422, `accepted ${JSON.stringify(body)}`);
+    assert.ok(payload.code, "the refusal carries no code for the console");
+  }
+});
+
+test("activating over a paid period that still runs is refused instead of shortened", async () => {
+  const farEnd = new Date(Date.now() + 200 * 86_400_000);
+  let updated = false;
+  const { routes } = await loadOwnerRouter({
+    dbImpl: {
+      transaction: async (fn) =>
+        fn({
+          select: () => {
+            let table = "";
+            const chain = {
+              from: (tbl) => {
+                table = tbl.__table;
+                return chain;
+              },
+              where: () => chain,
+              for: () => chain,
+              limit: async () =>
+                table === "workspaces"
+                  ? [{ id: "ws-1", name: "متجر" }]
+                  : [
+                      {
+                        id: "subscription:ws-1",
+                        workspaceId: "ws-1",
+                        planId: "growth",
+                        status: "active",
+                        currentPeriodEnd: farEnd,
+                      },
+                    ],
+            };
+            return chain;
+          },
+          update: () => ({
+            set: () => {
+              updated = true;
+              return { where: () => ({ returning: async () => [] }) };
+            },
+          }),
+          insert: () => ({ values: () => ({ onConflictDoNothing: async () => {} }) }),
+        }),
+    },
+    accessResult: { allowed: true, mode: "token", reason: "ok", userId: null },
+  });
+  const route = routes.find(
+    (entry) => entry.method === "post" && entry.path === "/workspaces/:id/subscription",
+  );
+
+  let status = 0;
+  let payload;
+  const res = {
+    locals: { ownerMode: "token" },
+    status: (code) => {
+      status = code;
+      return res;
+    },
+    json: (value) => {
+      payload = value;
+    },
+  };
+  await route.handler(
+    {
+      params: { id: "ws-1" },
+      body: { planId: "starter", months: 1, reference: "تجديد" },
+      get: () => undefined,
+      ip: "127.0.0.1",
+    },
+    res,
+    (error) => {
+      throw error;
+    },
+  );
+
+  assert.equal(status, 409);
+  assert.equal(payload.code, "PAID_PERIOD_WOULD_SHRINK");
+  assert.equal(updated, false, "a refused activation must not write the row");
 });

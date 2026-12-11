@@ -417,6 +417,20 @@ export const REQUIRED_SCHEMA_COLUMNS: Readonly<
   // Read by the unprojected `select()` in `consumeSubscriptionUsage`, so a
   // database without it refuses every metered call, not only vision grouping.
   mena_workspace_subscriptions: ["vision_quota_paused_until"],
+  // The operator's audit ledger. The console writes here in the same transaction
+  // as a manual plan activation, so a database without it turns every activation
+  // into a 500 after the plan row already moved — the order matters, and the gate
+  // is what enforces "migration first".
+  mena_operator_audit_events: [
+    "id",
+    "actor",
+    "action",
+    "workspace_id",
+    "before",
+    "after",
+    "reference",
+    "created_at",
+  ],
   mena_workspaces: ["business_type", "country", "timezone"],
 };
 

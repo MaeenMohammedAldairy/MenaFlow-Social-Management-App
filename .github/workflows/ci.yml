@@ -85,6 +85,19 @@ jobs:
           fi
           tail -n 15 /tmp/menaflow-tests.tap
           node scripts/verify-pg-tap.mjs /tmp/menaflow-tests.tap
+      # A failed run's console log is not always retrievable from the API, and a
+      # truncated one is enough to lose the failing test's name. Keep the whole
+      # TAP stream (and the executed-files log the verifier reads) as artifacts
+      # so the failure can be read from the run page instead of re-run locally.
+      - name: Upload the TAP stream when tests fail
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: menaflow-tap
+          path: |
+            /tmp/menaflow-tests.tap
+            /tmp/menaflow-test-files.log
+          if-no-files-found: ignore
       - run: pnpm run typecheck
       - name: Build the API bundle
         env:

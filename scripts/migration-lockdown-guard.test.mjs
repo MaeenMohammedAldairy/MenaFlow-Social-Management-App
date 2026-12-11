@@ -137,19 +137,31 @@ const ROLE_PAIR = String.raw`(?:anon\s*,\s*authenticated|authenticated\s*,\s*ano
 function tablesIn(fragment) {
   return fragment
     .split(",")
-    .map((part) => part.trim().replace(/^public\s*\.\s*/i, "").replace(/^"|"$/g, "").toLowerCase())
+    .map((part) =>
+      part
+        .trim()
+        .replace(/^public\s*\.\s*/i, "")
+        .replace(/^"|"$/g, "")
+        .toLowerCase(),
+    )
     .filter((name) => /^[a-z_][a-z0-9_$]*$/.test(name));
 }
 
 const STATEMENT_PATTERNS = [
   {
     kind: "create",
-    pattern: new RegExp(String.raw`\bcreate\s+table\s+(?:if\s+not\s+exists\s+)?${TABLE}`, "gi"),
+    pattern: new RegExp(
+      String.raw`\bcreate\s+table\s+(?:if\s+not\s+exists\s+)?${TABLE}`,
+      "gi",
+    ),
     tables: (match) => tablesIn(match[1] ?? match[2]),
   },
   {
     kind: "drop",
-    pattern: new RegExp(String.raw`\bdrop\s+table\s+(?:if\s+exists\s+)?${TABLE}`, "gi"),
+    pattern: new RegExp(
+      String.raw`\bdrop\s+table\s+(?:if\s+exists\s+)?${TABLE}`,
+      "gi",
+    ),
     tables: (match) => tablesIn(match[1] ?? match[2]),
   },
   {
@@ -184,13 +196,22 @@ function collectEvents(files) {
       let match;
       while ((match = pattern.exec(sql)) !== null) {
         for (const table of tables(match)) {
-          events.push({ kind, table, file: file.name, fileOrder, offset: match.index });
+          events.push({
+            kind,
+            table,
+            file: file.name,
+            fileOrder,
+            offset: match.index,
+          });
         }
       }
     }
   });
   return events.sort(
-    (a, b) => a.fileOrder - b.fileOrder || a.offset - b.offset || a.kind.localeCompare(b.kind),
+    (a, b) =>
+      a.fileOrder - b.fileOrder ||
+      a.offset - b.offset ||
+      a.kind.localeCompare(b.kind),
   );
 }
 
@@ -242,7 +263,9 @@ export function scanMigrationLockdown(files) {
     state.set(event.table, entry);
   }
 
-  const tables = [...state.values()].sort((a, b) => a.table.localeCompare(b.table));
+  const tables = [...state.values()].sort((a, b) =>
+    a.table.localeCompare(b.table),
+  );
   const existing = tables.filter((entry) => entry.exists);
   const violations = existing
     .filter((entry) => entry.enableRls === null || entry.revoke === null)
@@ -251,11 +274,18 @@ export function scanMigrationLockdown(files) {
       createdIn: entry.createdIn,
       missing: [
         ...(entry.enableRls === null ? ["ENABLE ROW LEVEL SECURITY"] : []),
-        ...(entry.revoke === null ? ["REVOKE ALL … FROM anon, authenticated"] : []),
+        ...(entry.revoke === null
+          ? ["REVOKE ALL … FROM anon, authenticated"]
+          : []),
       ],
     }));
 
-  return { tables, existing, dropped: tables.filter((entry) => !entry.exists), violations };
+  return {
+    tables,
+    existing,
+    dropped: tables.filter((entry) => !entry.exists),
+    violations,
+  };
 }
 
 function readMigrationFiles(dir = MIGRATIONS_DIR) {
@@ -317,13 +347,14 @@ test("the schema the migrations build is the schema the live database holds", ()
   // (55), plus shared rate counters and Expo receipts (57), plus the client
   // crash-reports table for the mobile error boundary intake (58), plus the
   // per-publication identity and metric-history tables for analytics (60), plus
-  // the durable Clerk account-deletion outbox (61).
+  // the durable Clerk account-deletion outbox (61), plus the operator audit
+  // ledger for manual plan activation (62).
   // Changing it means a migration added or removed a table, which is exactly the
   // moment the lockdown requirement applies, so it should be updated by hand
   // with the guard's verdict in front of you.
   assert.equal(
     repo.existing.length,
-    61,
+    62,
     `surviving tables: ${repo.existing.map((entry) => entry.table).join(", ")}`,
   );
   // The 13 WhatsApp Cloud tables were removed a day after they were added, and
@@ -339,14 +370,22 @@ test("the link-review pipeline tables are locked down in their own migration", (
   ]) {
     const entry = repo.existing.find((table) => table.table === name);
     assert.ok(entry, `${name} should survive the migrations`);
-    assert.equal(entry.enableRls, "20261204130000_whatsapp_link_review_pipeline.sql");
-    assert.equal(entry.revoke, "20261204130000_whatsapp_link_review_pipeline.sql");
+    assert.equal(
+      entry.enableRls,
+      "20261204130000_whatsapp_link_review_pipeline.sql",
+    );
+    assert.equal(
+      entry.revoke,
+      "20261204130000_whatsapp_link_review_pipeline.sql",
+    );
   }
 });
 
 test("the delivery log table is locked down", () => {
   // Regression canary for the defect this guard was written for.
-  const entry = repo.existing.find((table) => table.table === "mena_inbound_webhook_events");
+  const entry = repo.existing.find(
+    (table) => table.table === "mena_inbound_webhook_events",
+  );
   assert.ok(entry, "mena_inbound_webhook_events should survive the migrations");
   assert.equal(entry.enableRls, "20261124010000_inbound_webhook_events.sql");
   assert.equal(entry.revoke, "20261124010000_inbound_webhook_events.sql");
@@ -358,13 +397,19 @@ test("the delivery log table is locked down", () => {
 
 test("flags a table created without either half of the pair", () => {
   const scan = scanMigrationLockdown([
-    file("0001_a.sql", 'CREATE TABLE public.mena_widgets (id text PRIMARY KEY);'),
+    file(
+      "0001_a.sql",
+      "CREATE TABLE public.mena_widgets (id text PRIMARY KEY);",
+    ),
   ]);
   assert.deepEqual(scan.violations, [
     {
       table: "mena_widgets",
       createdIn: "0001_a.sql",
-      missing: ["ENABLE ROW LEVEL SECURITY", "REVOKE ALL … FROM anon, authenticated"],
+      missing: [
+        "ENABLE ROW LEVEL SECURITY",
+        "REVOKE ALL … FROM anon, authenticated",
+      ],
     },
   ]);
 });
@@ -423,7 +468,10 @@ test("requires the lockdown again after a drop and re-create", () => {
         "REVOKE ALL ON TABLE public.mena_widgets FROM anon, authenticated;",
     ),
     file("0002_b.sql", "DROP TABLE public.mena_widgets;"),
-    file("0003_c.sql", "CREATE TABLE public.mena_widgets (id text, name text);"),
+    file(
+      "0003_c.sql",
+      "CREATE TABLE public.mena_widgets (id text, name text);",
+    ),
   ]);
   assert.deepEqual(
     scan.violations.map((violation) => violation.createdIn),
@@ -487,7 +535,10 @@ test("accepts one REVOKE naming several tables at once", () => {
     ),
   ]);
   assert.deepEqual(scan.violations, []);
-  assert.deepEqual(scan.existing.map((entry) => entry.revoke), ["0002_b.sql", "0002_b.sql"]);
+  assert.deepEqual(
+    scan.existing.map((entry) => entry.revoke),
+    ["0002_b.sql", "0002_b.sql"],
+  );
 });
 
 test("accepts REVOKE ALL ON without the TABLE keyword", () => {
