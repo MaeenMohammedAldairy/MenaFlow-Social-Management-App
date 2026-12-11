@@ -29,7 +29,10 @@ export const workspaces = pgTable(
   },
   (table) => [
     index("mena_workspaces_created_by_idx").on(table.createdBy),
-    check("mena_workspaces_country_format", sql`${table.country} IS NULL OR ${table.country} ~ '^[A-Z]{2}$'`),
+    check(
+      "mena_workspaces_country_format",
+      sql`${table.country} IS NULL OR ${table.country} ~ '^[A-Z]{2}$'`,
+    ),
   ],
 );
 
@@ -124,5 +127,35 @@ export const workspaceDeletionRequests = pgTable(
 export type Workspace = typeof workspaces.$inferSelect;
 export type WorkspaceOnboarding = typeof workspaceOnboarding.$inferSelect;
 export type WorkspaceMember = typeof workspaceMembers.$inferSelect;
+export const clerkAccountDeletionJobs = pgTable(
+  "mena_clerk_account_deletion_jobs",
+  {
+    userId: text("user_id").primaryKey(),
+    status: text("status").notNull().default("pending"),
+    attempts: integer("attempts").notNull().default(0),
+    nextRunAt: timestamp("next_run_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    leaseExpiresAt: timestamp("lease_expires_at", { withTimezone: true }),
+    lastError: text("last_error"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index("mena_clerk_account_deletion_jobs_due_idx").on(
+      table.status,
+      table.nextRunAt,
+    ),
+    check(
+      "mena_clerk_account_deletion_jobs_status_check",
+      sql`${table.status} IN ('pending', 'processing', 'failed')`,
+    ),
+  ],
+);
+
 export type WorkspaceDeletionRequest =
   typeof workspaceDeletionRequests.$inferSelect;

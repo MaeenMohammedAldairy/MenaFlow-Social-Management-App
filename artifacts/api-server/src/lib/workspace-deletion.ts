@@ -42,6 +42,7 @@ import {
   productPublicationJobs,
   products,
   pushNotificationOutbox,
+  pool,
   whatsappProductExtractionJobs,
   workspaceDeletionRequests,
   workspaceMembers,
@@ -199,14 +200,27 @@ async function deleteWorkspaceRows(
   requestId: string,
   workspaceId: string,
   now: Date,
-): Promise<string[]> {
-  return db.transaction(async (transaction) => {
-    // Read first: `workspaceMembers` is one of the tables deleted below, and
-    // these ids are the input to the Clerk cleanup that runs after commit.
-    const members = await transaction
-      .select({ userId: workspaceMembers.userId })
-      .from(workspaceMembers)
-      .where(eq(workspaceMembers.workspaceId, workspaceId));
+): Promise<void> {
+  await db.transaction(async (transaction) => {
+    // Persist Clerk cleanup before erasing memberships. The job has no workspace
+    // foreign key, so an outage at Clerk cannot erase the only retry record.
+    // Users who still belong to another workspace are deliberately excluded.
+    await transaction.execute(sql`
+      INSERT INTO public.mena_clerk_account_deletion_jobs (user_id)
+      SELECT member.user_id
+      FROM public.mena_workspace_members member
+      WHERE member.workspace_id = ${workspaceId}
+        AND btrim(member.user_id) <> ''
+        AND NOT EXISTS (
+          SELECT 1
+          FROM public.mena_workspace_members other_member
+          WHERE other_member.user_id = member.user_id
+            AND other_member.workspace_id <> ${workspaceId}
+        )
+      ON CONFLICT (user_id) DO UPDATE SET
+        status = 'pending', attempts = 0, next_run_at = now(),
+        lease_expires_at = NULL, last_error = NULL, updated_at = now()
+    `);
 
     // Transient 'completed' mark inside the same transaction that erases the
     // workspace: the row cannot outlive its workspace (restrict FK), so the
@@ -287,81 +301,178 @@ async function deleteWorkspaceRows(
     );
 
     await transaction.delete(workspaces).where(eq(workspaces.id, workspaceId));
-
-    return members.map((member) => member.userId);
   });
 }
 
 /**
- * Deletes the Clerk accounts that belonged to the erased workspace.
- *
- * `lib/legal/src/documents.ts` promises exactly this — "يُحذف حساب Clerk نفسه
- * في الخطوة الأخيرة" — and nothing ever did it: the worker erased every row and
- * left the merchant able to sign in again, into an empty workspace that the
- * first request would recreate. That is a compliance gap, not a cosmetic one.
- *
- * Rules, and why:
- * - **After** the database erasure, never before. A Clerk deletion that
- *   succeeded while a row deletion then failed would leave a merchant whose
- *   account is gone but whose data is not, and no client to retry from.
- * - **Best effort.** A Clerk outage must not resurrect the workspace or mark
- *   the request failed and re-run the erasure; the promise is that the account
- *   goes, and an outage is retried by the merchant's next deletion request, not
- *   by replaying destructive steps.
- * - **Only members of this workspace.** The list is read inside the erasure
- *   transaction, so it is the same membership set that just lost its rows, and
- *   a user who also belongs elsewhere is skipped: deleting their Clerk account
- *   would erase their access to a workspace they did not ask to leave.
- * - **`not_found` is success.** The account may already be gone (deleted from
- *   Clerk's dashboard, or a previous attempt got this far), and a retry must be
- *   idempotent.
+ * Clerk deletions live in a durable outbox because the workspace request row
+ * and workspace itself are erased before the external identity provider can be
+ * relied on. Failed or interrupted Clerk calls therefore remain retryable.
  */
-async function deleteClerkAccounts(
-  members: string[],
-  workspaceId: string,
-): Promise<void> {
-  const unique = [...new Set(members.filter((id) => id.trim()))];
-  if (unique.length === 0) return;
-  // `clerkClient` is imported at module scope so that a missing key cannot stop
-  // the server from booting; without `CLERK_SECRET_KEY` (the local
-  // `MENA_AUTH_DISABLED` setup) there is no account to delete, and the call
-  // would only produce a rate-limited retry loop against an unauthenticated
-  // endpoint. Say so once per batch instead.
-  if (!process.env.CLERK_SECRET_KEY?.trim()) {
-    logger.warn(
-      { workspaceId, accounts: unique.length },
-      "CLERK_SECRET_KEY is unset; workspace data was erased but Clerk accounts were not",
+const CLERK_DELETE_BATCH_LIMIT = 5;
+const CLERK_DELETE_LEASE_MS = 5 * 60_000;
+const CLERK_DELETE_MAX_ATTEMPTS = 5;
+const CLERK_DELETE_BASE_RETRY_MS = 15 * 60_000;
+
+/**
+ * Recheck membership while holding the same per-user transaction lock used by
+ * first-workspace creation. Without that lock, a user could create a workspace
+ * between the membership check and Clerk deletion, losing access to the new one.
+ */
+async function deleteClerkAccountForJob(job: {
+  user_id: string;
+  attempts: number;
+}): Promise<"deleted" | "retained"> {
+  const client = await pool.connect();
+  let transactionOpen = false;
+  let releaseError: Error | undefined;
+  try {
+    await client.query("BEGIN");
+    transactionOpen = true;
+    await client.query(
+      "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+      [job.user_id],
     );
-    return;
-  }
-  for (const userId of unique) {
+    const membership = await client.query(
+      "SELECT 1 FROM public.mena_workspace_members WHERE user_id = $1 LIMIT 1",
+      [job.user_id],
+    );
+    if (membership.rowCount) {
+      await client.query(
+        `DELETE FROM public.mena_clerk_account_deletion_jobs
+         WHERE user_id = $1 AND status = 'processing' AND attempts = $2`,
+        [job.user_id, job.attempts],
+      );
+      await client.query("COMMIT");
+      transactionOpen = false;
+      return "retained";
+    }
+
     try {
-      const [memberships] = await db
-        .select({ total: sql<number>`count(*)::int` })
-        .from(workspaceMembers)
-        .where(eq(workspaceMembers.userId, userId));
-      // `workspaceMembers` rows for this workspace are already gone, so any
-      // remaining row belongs to another workspace this user must keep.
-      if ((memberships?.total ?? 0) > 0) {
+      await clerkClient.users.deleteUser(job.user_id);
+    } catch (error) {
+      if ((error as { status?: number }).status !== 404) throw error;
+    }
+    await client.query(
+      `DELETE FROM public.mena_clerk_account_deletion_jobs
+       WHERE user_id = $1 AND status = 'processing' AND attempts = $2`,
+      [job.user_id, job.attempts],
+    );
+    await client.query("COMMIT");
+    transactionOpen = false;
+    return "deleted";
+  } catch (error) {
+    if (transactionOpen) {
+      try {
+        await client.query("ROLLBACK");
+      } catch (rollbackError) {
+        releaseError =
+          rollbackError instanceof Error
+            ? rollbackError
+            : new Error(String(rollbackError));
+      }
+      transactionOpen = false;
+    }
+    throw error;
+  } finally {
+    client.release(releaseError);
+  }
+}
+
+export async function processClerkAccountDeletionQueue(): Promise<number> {
+  if (!process.env.CLERK_SECRET_KEY?.trim()) return 0;
+
+  // A process can die on its final allowed attempt before it records failure.
+  // Expire those leases into a visible terminal state instead of leaving a
+  // processing row that no future pass is allowed to claim.
+  await pool.query(
+    `UPDATE public.mena_clerk_account_deletion_jobs
+     SET status = 'failed', lease_expires_at = NULL,
+         last_error = COALESCE(last_error, 'CLERK_DELETE_ATTEMPTS_EXHAUSTED'),
+         updated_at = now()
+     WHERE status = 'processing' AND attempts >= $1
+       AND lease_expires_at < now()`,
+    [CLERK_DELETE_MAX_ATTEMPTS],
+  );
+
+  const claimed = await pool.query<{
+    user_id: string;
+    attempts: number;
+  }>(
+    `WITH due AS (
+       SELECT user_id
+       FROM public.mena_clerk_account_deletion_jobs
+       WHERE attempts < $1
+         AND ((status = 'pending' AND next_run_at <= now())
+           OR (status = 'processing' AND lease_expires_at < now()))
+       ORDER BY next_run_at
+       LIMIT $2
+       FOR UPDATE SKIP LOCKED
+     )
+     UPDATE public.mena_clerk_account_deletion_jobs j
+     SET status = 'processing', attempts = j.attempts + 1,
+         lease_expires_at = now() + ($3 * interval '1 millisecond'),
+         updated_at = now()
+     FROM due
+     WHERE j.user_id = due.user_id
+     RETURNING j.user_id, j.attempts`,
+    [
+      CLERK_DELETE_MAX_ATTEMPTS,
+      CLERK_DELETE_BATCH_LIMIT,
+      CLERK_DELETE_LEASE_MS,
+    ],
+  );
+
+  let processed = 0;
+  for (const job of claimed.rows) {
+    // `attempts` is the fencing token for this claim. Unlike a timestamptz
+    // lease, it round-trips losslessly through the JS driver and prevents a
+    // slow, expired worker from settling a newer claim.
+    try {
+      const outcome = await deleteClerkAccountForJob(job);
+      processed += 1;
+      if (outcome === "retained") {
         logger.info(
-          { workspaceId, userId },
+          {},
           "Clerk account belongs to another workspace; not deleting it",
         );
         continue;
       }
-      await clerkClient.users.deleteUser(userId);
-      logger.info({ workspaceId }, "Clerk account deleted with its workspace");
+      logger.info({}, "Clerk account deletion completed");
     } catch (error) {
-      const status = (error as { status?: number }).status;
-      if (status === 404) {
-        continue; // already gone — idempotent
-      }
+      const delayMs = Math.min(
+        24 * 60 * 60_000,
+        CLERK_DELETE_BASE_RETRY_MS * 2 ** Math.max(0, job.attempts - 1),
+      );
+      const exhausted = job.attempts >= CLERK_DELETE_MAX_ATTEMPTS;
+      await pool.query(
+        `UPDATE public.mena_clerk_account_deletion_jobs
+         SET status = CASE WHEN $3 THEN 'failed' ELSE 'pending' END,
+             next_run_at = now() + ($4 * interval '1 millisecond'),
+             lease_expires_at = NULL, last_error = $5, updated_at = now()
+         WHERE user_id = $1 AND status = 'processing' AND attempts = $2`,
+        [
+          job.user_id,
+          job.attempts,
+          exhausted,
+          delayMs,
+          (error instanceof Error
+            ? error.message
+            : "CLERK_USER_DELETE_FAILED"
+          ).slice(0, 500),
+        ],
+      );
       logger.warn(
-        { err: error, workspaceId },
-        "Clerk account deletion failed; workspace data is already erased",
+        {
+          attempts: job.attempts,
+          exhausted,
+          retryInMs: exhausted ? null : delayMs,
+        },
+        "Clerk account deletion failed; durable retry recorded",
       );
     }
   }
+  return processed;
 }
 
 async function teardownWorkspace(
@@ -372,9 +483,7 @@ async function teardownWorkspace(
   await unsubscribeMetaWebhooks(workspaceId);
   await deleteEvolutionInstances(workspaceId);
   await deleteMediaObjectsByPrefixes(workspaceStoragePrefixes(workspaceId));
-  const members = await deleteWorkspaceRows(requestId, workspaceId, now);
-  // See `deleteClerkAccounts`: after the rows, and never fatal.
-  await deleteClerkAccounts(members, workspaceId);
+  await deleteWorkspaceRows(requestId, workspaceId, now);
 }
 
 export async function processWorkspaceDeletionQueue(): Promise<{

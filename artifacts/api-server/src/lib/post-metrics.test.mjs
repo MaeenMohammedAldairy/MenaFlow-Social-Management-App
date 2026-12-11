@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import {
@@ -6,6 +7,19 @@ import {
   parseInstagramInsights,
 } from "./post-metrics-parse.ts";
 
+const source = await readFile(
+  new URL("./post-metrics.ts", import.meta.url),
+  "utf8",
+);
+
+test("the due-post selector correlates against mena_posts, not a missing alias", () => {
+  const dueSql = source.match(/sql`EXISTS \([\s\S]*?`,\n/)?.[0];
+  assert.ok(dueSql, "the per-channel due selector must exist");
+  // Interpolated columns become the real table name. Raw `posts.foo` text is
+  // invalid because this query does not alias `mena_posts` as `posts`.
+  const rawSql = dueSql.replace(/\$\{[^}]+\}/g, "");
+  assert.doesNotMatch(rawSql, /\bposts\./);
+});
 /**
  * Graph is inconsistent about which shape an insight takes: `{value}` for a post
  * metric, `{values:[{value}]}` on the insights edge, and a bare number for some
