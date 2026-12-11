@@ -124,7 +124,7 @@ export const workspaceStyles = StyleSheet.create({
   },
   segmentBtn: {
     flex: 1,
-    minHeight: 36,
+    minHeight: 44,
     borderRadius: 9,
     borderWidth: 1,
     alignItems: "center",
@@ -160,7 +160,7 @@ export const workspaceStyles = StyleSheet.create({
     gap: 5,
   },
   miniPill: {
-    minHeight: 26,
+    minHeight: 44,
     borderRadius: 999,
     borderWidth: 1,
     paddingHorizontal: 9,
@@ -536,8 +536,8 @@ export const workspaceStyles = StyleSheet.create({
     paddingBottom: 10,
   },
   lightboxCloseBtn: {
-    width: 40,
-    height: 40,
+    width: 44,
+    height: 44,
     borderRadius: 999,
     backgroundColor: "rgba(255,255,255,0.16)",
     alignItems: "center",
@@ -565,7 +565,7 @@ export const workspaceStyles = StyleSheet.create({
     paddingTop: 12,
   },
   lightboxNavBtn: {
-    minHeight: 38,
+    minHeight: 44,
     paddingHorizontal: 18,
     borderRadius: 999,
     backgroundColor: "rgba(255,255,255,0.16)",

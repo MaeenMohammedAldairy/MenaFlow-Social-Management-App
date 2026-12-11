@@ -1,0 +1,437 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  ActivityIndicator,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  View,
+} from "react-native";
+import * as Haptics from "expo-haptics";
+import {
+  listWhatsAppGroupSenders,
+  updateWhatsAppSenderPolicy,
+} from "@workspace/api-client-react";
+import type { WhatsAppGroupSender } from "@workspace/api-client-react";
+import { CairoText as Text } from "@/components/CairoTypography";
+import { LucideIcon as Icon } from "@/components/LucideIcon";
+import { useColors } from "@/hooks/useColors";
+import { formatArabicNumber } from "@/lib/formatting";
+import { formatUserErrorMessage } from "@/lib/user-error-message";
+import {
+  formatSenderIdentity,
+  linkAutomationDescriptionAr,
+  linkAutomationLabelAr,
+  senderRoleLabelAr,
+  senderTrustLabelAr,
+  type LinkAutomationMode,
+  type SenderRole,
+  type SenderTrust,
+} from "@/lib/whatsapp-link-review-copy";
+import { workspaceStyles as styles } from "./whatsapp-group-workspace-styles";
+
+type NoticeTone = "info" | "success" | "warning" | "error";
+type WorkflowMutationOptions = {
+  reloadMessages?: boolean;
+  includeSenders?: boolean;
+  includeSyncStatus?: boolean;
+  includeProducts?: boolean;
+};
+
+const AUTOMATION_MODES: readonly LinkAutomationMode[] = [
+  "auto",
+  "suggest",
+  "manual",
+];
+const SENDER_ROLES: readonly SenderRole[] = ["supplier", "buyer", "unknown"];
+const SENDER_TRUSTS: readonly SenderTrust[] = ["trusted", "normal", "muted"];
+
+function haptic(): void {
+  if (Platform.OS === "web") return;
+  void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+}
+
+export function WhatsAppGroupSettingsPanel({
+  visible,
+  reloadKey,
+  groupId,
+  groupJid,
+  instanceName,
+  automation,
+  automationSaving,
+  autoUndone24h,
+  onAutomationChange,
+  onWorkflowMutated,
+  onRefreshReviews,
+  onNotice,
+}: {
+  visible: boolean;
+  reloadKey: number;
+  groupId: string | null;
+  groupJid: string | null;
+  instanceName?: string | null;
+  automation: LinkAutomationMode;
+  automationSaving: boolean;
+  autoUndone24h: number;
+  onAutomationChange: (mode: LinkAutomationMode) => void;
+  onWorkflowMutated: (
+    options?: WorkflowMutationOptions,
+  ) => Promise<void> | void;
+  onRefreshReviews: () => Promise<void>;
+  onNotice: (tone: NoticeTone, message: string) => void;
+}) {
+  const colors = useColors();
+  const [senders, setSenders] = useState<WhatsAppGroupSender[]>([]);
+  const [sendersLoading, setSendersLoading] = useState(false);
+  const [sendersError, setSendersError] = useState<string | null>(null);
+  const [savingSenderKey, setSavingSenderKey] = useState<string | null>(null);
+  const requestVersion = useRef(0);
+  const previousGroupId = useRef(groupId);
+  const groupIdRef = useRef(groupId);
+  groupIdRef.current = groupId;
+
+  const loadSenders = useCallback(async () => {
+    if (!visible || !groupId) return;
+    const request = ++requestVersion.current;
+    setSendersLoading(true);
+    setSendersError(null);
+    try {
+      const result = await listWhatsAppGroupSenders({
+        groupId,
+        ...(instanceName ? { instanceName } : {}),
+      });
+      if (request !== requestVersion.current) return;
+      setSenders(result.senders);
+    } catch (error) {
+      if (request !== requestVersion.current) return;
+      setSendersError(
+        formatUserErrorMessage(error, "تعذر تحميل قائمة المُرسلين."),
+      );
+    } finally {
+      if (request === requestVersion.current) setSendersLoading(false);
+    }
+  }, [groupId, instanceName, visible]);
+
+  useEffect(() => {
+    if (previousGroupId.current !== groupId) {
+      previousGroupId.current = groupId;
+      setSenders([]);
+      setSavingSenderKey(null);
+    }
+    if (visible && groupId) void loadSenders();
+    else requestVersion.current += 1;
+  }, [groupId, loadSenders, reloadKey, visible]);
+
+  const updateSender = useCallback(
+    async (
+      sender: WhatsAppGroupSender,
+      patch: { role?: SenderRole; trust?: SenderTrust },
+    ) => {
+      if (!groupId || savingSenderKey) return;
+      const senderGroupId = groupId;
+      setSavingSenderKey(sender.senderKey);
+      try {
+        const result = await updateWhatsAppSenderPolicy({
+          groupId: senderGroupId,
+          senderId: sender.senderKey,
+          ...(instanceName ? { instanceName } : {}),
+          ...patch,
+        });
+        if (senderGroupId !== groupIdRef.current) return;
+        setSenders((current) =>
+          current.map((entry) =>
+            entry.senderKey === sender.senderKey
+              ? {
+                  ...entry,
+                  role: result.sender.role,
+                  trust: result.sender.trust,
+                }
+              : entry,
+          ),
+        );
+        haptic();
+        onNotice("success", "تم تحديث صلاحية المُرسل.");
+        await Promise.all([
+          Promise.resolve(
+            onWorkflowMutated({
+              reloadMessages: Boolean(groupJid),
+              includeSenders: true,
+              includeSyncStatus: false,
+              includeProducts: false,
+            }),
+          ),
+          onRefreshReviews(),
+        ]);
+      } catch (error) {
+        if (senderGroupId === groupIdRef.current) {
+          onNotice(
+            "error",
+            formatUserErrorMessage(error, "تعذر حفظ صلاحية المُرسل."),
+          );
+        }
+      } finally {
+        if (senderGroupId === groupIdRef.current) setSavingSenderKey(null);
+      }
+    },
+    [
+      groupId,
+      groupJid,
+      instanceName,
+      onNotice,
+      onRefreshReviews,
+      onWorkflowMutated,
+      savingSenderKey,
+    ],
+  );
+
+  if (!visible || !groupId) return null;
+
+  return (
+    <View
+      style={[
+        styles.settingsDrawer,
+        {
+          backgroundColor: colors.card,
+          borderBottomColor: colors.border,
+        },
+      ]}
+    >
+      <ScrollView
+        style={styles.settingsScroll}
+        contentContainerStyle={styles.settingsContent}
+      >
+        <View style={styles.settingsSection}>
+          <View style={styles.settingsHeaderRow}>
+            <Text style={[styles.settingsTitle, { color: colors.foreground }]}>
+              وضع ربط الرسائل
+            </Text>
+            {automationSaving ? (
+              <ActivityIndicator size="small" color={colors.primary} />
+            ) : null}
+          </View>
+          <View style={styles.segmentRow}>
+            {AUTOMATION_MODES.map((mode) => {
+              const active = automation === mode;
+              return (
+                <Pressable
+                  key={mode}
+                  accessibilityRole="button"
+                  accessibilityState={{
+                    selected: active,
+                    disabled: automationSaving,
+                  }}
+                  disabled={automationSaving}
+                  onPress={() => onAutomationChange(mode)}
+                  style={[
+                    styles.segmentBtn,
+                    {
+                      backgroundColor: active
+                        ? colors.primary
+                        : colors.background,
+                      borderColor: active
+                        ? colors.primary
+                        : colors.controlBorder,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.segmentLabel,
+                      {
+                        color: active
+                          ? colors.primaryForeground
+                          : colors.foreground,
+                      },
+                    ]}
+                  >
+                    {linkAutomationLabelAr(mode)}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+          <Text
+            style={[styles.settingsHint, { color: colors.mutedForeground }]}
+          >
+            {linkAutomationDescriptionAr(automation)}
+          </Text>
+        </View>
+
+        <View
+          style={[
+            styles.settingsSection,
+            {
+              borderTopWidth: StyleSheet.hairlineWidth,
+              borderTopColor: colors.border,
+              paddingTop: 10,
+            },
+          ]}
+        >
+          <View style={styles.settingsHeaderRow}>
+            <View style={styles.reviewTitleRow}>
+              <Icon name="users" size={14} color={colors.primary} />
+              <Text
+                style={[styles.settingsTitle, { color: colors.foreground }]}
+              >
+                صلاحيات المُرسلين
+              </Text>
+            </View>
+            {autoUndone24h > 0 ? (
+              <Text style={[styles.settingsHint, { color: colors.warning }]}>
+                فصل تلقائي (٢٤ س): {formatArabicNumber(autoUndone24h)}
+              </Text>
+            ) : null}
+          </View>
+          {sendersLoading && senders.length === 0 ? (
+            <ActivityIndicator size="small" color={colors.primary} />
+          ) : sendersError ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="إعادة محاولة تحميل المرسلين"
+              onPress={() => void loadSenders()}
+            >
+              <Text
+                style={[styles.settingsHint, { color: colors.destructive }]}
+              >
+                {sendersError} · اضغط لإعادة المحاولة
+              </Text>
+            </Pressable>
+          ) : senders.length === 0 ? (
+            <Text
+              style={[styles.settingsHint, { color: colors.mutedForeground }]}
+            >
+              لا يوجد مُرسلون مسجّلون لهذه المجموعة بعد.
+            </Text>
+          ) : (
+            senders.slice(0, 12).map((sender) => {
+              const busy = savingSenderKey === sender.senderKey;
+              const display = formatSenderIdentity({
+                displayName: sender.displayName,
+                phoneDigits: sender.phoneDigits,
+                lidId: sender.lidId,
+                senderKey: sender.senderKey,
+              });
+              return (
+                <View
+                  key={sender.senderKey}
+                  style={[
+                    styles.senderRow,
+                    {
+                      backgroundColor: colors.background,
+                      borderColor: colors.border,
+                      opacity: busy ? 0.6 : 1,
+                    },
+                  ]}
+                >
+                  <View style={styles.senderTopRow}>
+                    <Text
+                      style={[styles.senderName, { color: colors.foreground }]}
+                      numberOfLines={1}
+                    >
+                      {display}
+                    </Text>
+                    <Text
+                      style={[
+                        styles.reviewTimeText,
+                        { color: colors.mutedForeground },
+                      ]}
+                    >
+                      {formatArabicNumber(sender.productMessageCount)} عرض
+                    </Text>
+                  </View>
+                  <View style={styles.senderChipsRow}>
+                    {SENDER_ROLES.map((role) => {
+                      const active = sender.role === role;
+                      return (
+                        <Pressable
+                          key={role}
+                          accessibilityRole="radio"
+                          accessibilityState={{
+                            checked: active,
+                            disabled: Boolean(savingSenderKey),
+                          }}
+                          disabled={Boolean(savingSenderKey)}
+                          onPress={() => void updateSender(sender, { role })}
+                          style={[
+                            styles.miniPill,
+                            {
+                              backgroundColor: active
+                                ? colors.primary
+                                : colors.card,
+                              borderColor: active
+                                ? colors.primary
+                                : colors.controlBorder,
+                            },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.miniPillText,
+                              {
+                                color: active
+                                  ? colors.primaryForeground
+                                  : colors.foreground,
+                              },
+                            ]}
+                          >
+                            {senderRoleLabelAr(role)}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                    <View style={styles.miniDivider} />
+                    {SENDER_TRUSTS.map((trust) => {
+                      const active = sender.trust === trust;
+                      return (
+                        <Pressable
+                          key={trust}
+                          accessibilityRole="radio"
+                          accessibilityState={{
+                            checked: active,
+                            disabled: Boolean(savingSenderKey),
+                          }}
+                          disabled={Boolean(savingSenderKey)}
+                          onPress={() => void updateSender(sender, { trust })}
+                          style={[
+                            styles.miniPill,
+                            {
+                              backgroundColor: active
+                                ? trust === "muted"
+                                  ? colors.destructive
+                                  : colors.accent
+                                : colors.card,
+                              borderColor: active
+                                ? trust === "muted"
+                                  ? colors.destructive
+                                  : colors.primary
+                                : colors.controlBorder,
+                            },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.miniPillText,
+                              {
+                                color: active
+                                  ? trust === "muted"
+                                    ? colors.primaryForeground
+                                    : colors.accentForeground
+                                  : colors.foreground,
+                              },
+                            ]}
+                          >
+                            {senderTrustLabelAr(trust)}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                </View>
+              );
+            })
+          )}
+        </View>
+      </ScrollView>
+    </View>
+  );
+}

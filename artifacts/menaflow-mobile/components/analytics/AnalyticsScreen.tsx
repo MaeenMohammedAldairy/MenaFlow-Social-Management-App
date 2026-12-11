@@ -21,6 +21,7 @@ import {
 } from "@/components/Ui";
 import { isLocalAuthDisabled } from "@/constants/auth";
 import { useColors } from "@/hooks/useColors";
+import { useWorkspace } from "@/context/WorkspaceContext";
 import { formatArabicDate, formatArabicNumber } from "@/lib/formatting";
 import { AnalyticsBarChart } from "./AnalyticsBarChart";
 
@@ -106,6 +107,7 @@ function AuthenticatedAnalyticsScreen() {
 
 function AnalyticsScreenContent({ userId }: { userId: string | null }) {
   const colors = useColors();
+  const { scopeReady } = useWorkspace();
   const [range, setRange] = useState<RangeKey>("30");
   const [customFrom, setCustomFrom] = useState("");
   const [customTo, setCustomTo] = useState("");
@@ -177,7 +179,8 @@ function AnalyticsScreenContent({ userId }: { userId: string | null }) {
   const dashboardQuery = useQuery({
     queryKey: [...getGetAnalyticsDashboardQueryKey(params), userId ?? "local"],
     queryFn: () => getAnalyticsDashboard(params),
-    enabled: period.valid && (isLocalAuthDisabled || Boolean(userId)),
+    enabled:
+      scopeReady && period.valid && (isLocalAuthDisabled || Boolean(userId)),
     staleTime: 60_000,
   });
   const previousParams = useMemo<GetAnalyticsDashboardParams>(() => {
@@ -198,6 +201,7 @@ function AnalyticsScreenContent({ userId }: { userId: string | null }) {
     ],
     queryFn: () => getAnalyticsDashboard(previousParams),
     enabled:
+      scopeReady &&
       period.valid &&
       comparePrevious &&
       (isLocalAuthDisabled || Boolean(userId)),
@@ -227,7 +231,9 @@ function AnalyticsScreenContent({ userId }: { userId: string | null }) {
               backgroundColor:
                 selected === choice.value ? colors.primary : colors.secondary,
               borderColor:
-                selected === choice.value ? colors.primary : colors.border,
+                selected === choice.value
+                  ? colors.primary
+                  : colors.controlBorder,
             },
           ]}
         >
@@ -346,7 +352,7 @@ function AnalyticsScreenContent({ userId }: { userId: string | null }) {
                 styles.dateInput,
                 {
                   color: colors.foreground,
-                  borderColor: colors.border,
+                  borderColor: colors.controlBorder,
                   backgroundColor: colors.background,
                 },
               ]}
@@ -361,7 +367,7 @@ function AnalyticsScreenContent({ userId }: { userId: string | null }) {
                 styles.dateInput,
                 {
                   color: colors.foreground,
-                  borderColor: colors.border,
+                  borderColor: colors.controlBorder,
                   backgroundColor: colors.background,
                 },
               ]}
@@ -467,7 +473,7 @@ function AnalyticsScreenContent({ userId }: { userId: string | null }) {
         )}
       </Panel>
 
-      {dashboardQuery.isError ? (
+      {dashboardQuery.isError && scopeReady ? (
         <Panel>
           <EmptyState
             icon="bar-chart-2"
@@ -481,10 +487,12 @@ function AnalyticsScreenContent({ userId }: { userId: string | null }) {
             onPress={() => void dashboardQuery.refetch()}
           />
         </Panel>
-      ) : dashboardQuery.isLoading ? (
+      ) : !scopeReady || dashboardQuery.isLoading ? (
         <Panel>
           <Text style={{ color: colors.mutedForeground }}>
-            جارٍ تحميل البيانات التاريخية…
+            {!scopeReady
+              ? "جارٍ تجهيز مساحة العمل…"
+              : "جارٍ تحميل البيانات التاريخية…"}
           </Text>
         </Panel>
       ) : data ? (
@@ -914,7 +922,7 @@ const styles = StyleSheet.create({
   chip: {
     borderWidth: 1,
     borderRadius: 18,
-    minHeight: 34,
+    minHeight: 44,
     paddingHorizontal: 12,
     paddingVertical: 7,
     justifyContent: "center",
@@ -931,7 +939,7 @@ const styles = StyleSheet.create({
     flex: 1,
     borderWidth: 1,
     borderRadius: 12,
-    minHeight: 42,
+    minHeight: 44,
     paddingHorizontal: 10,
     textAlign: "right",
     fontSize: 12,
@@ -1001,7 +1009,7 @@ const styles = StyleSheet.create({
   },
   pageButton: {
     borderRadius: 14,
-    minHeight: 36,
+    minHeight: 44,
     justifyContent: "center",
     paddingHorizontal: 14,
   },

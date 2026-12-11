@@ -75,7 +75,10 @@ test("studio context exports mapApiPost and cachePost for deep-link hydration", 
 });
 
 test("detail screen guards actions with pending state and explains publish vs approve", () => {
-  assert.match(screen, /const actionBusy = approving \|\| deleting \|\| statusAction !== "idle" \|\| publishing/);
+  assert.match(
+    screen,
+    /const actionBusy = approving \|\| deleting \|\| statusAction !== "idle" \|\| publishing/,
+  );
   assert.match(screen, /جارٍ الإرسال للمراجعة…/);
   assert.match(screen, /جارٍ حفظ المسودة…/);
   assert.match(screen, /disabled=\{actionBusy\}/);
@@ -104,14 +107,36 @@ test("analytics panel uses consistent header and safe refresh/error UX", () => {
   assert.doesNotMatch(panel, /SectionTitle/);
   assert.match(panel, /query\.isFetching/);
   assert.match(panel, /ActivityIndicator/);
+  assert.match(panel, /enabled:\s*scopeReady/);
+  assert.match(panel, /جارٍ تجهيز مساحة العمل/);
   assert.match(panel, /إعادة محاولة تحميل السجل التاريخي/);
 });
 
-test("analytics bar chart renders real zero values instead of treating them as empty", () => {
+test("analytics bar chart preserves zero values and exposes each reading to screen readers", () => {
   const chart = readFileSync(
     new URL("../analytics/AnalyticsBarChart.tsx", import.meta.url),
     "utf8",
   );
   assert.match(chart, /if \(usable\.length === 0\)/);
   assert.match(chart, /maximum === 0/);
+  assert.match(chart, /accessible\s+accessibilityRole="text"/);
+  assert.match(chart, /accessibilityLabel=\{`\$\{item\.label\}:/);
+});
+
+test("analytics controls meet 44px touch targets and visible control contrast", () => {
+  const dashboard = readFileSync(
+    new URL("../analytics/AnalyticsScreen.tsx", import.meta.url),
+    "utf8",
+  );
+  const history = readFileSync(
+    new URL("../analytics/PostAnalyticsHistoryPanel.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.match(dashboard, /enabled:\s*scopeReady\s*&&\s*period\.valid/);
+  assert.match(dashboard, /chip:\s*\{[^}]*minHeight:\s*44/);
+  assert.match(dashboard, /dateInput:\s*\{[^}]*minHeight:\s*44/);
+  assert.match(dashboard, /pageButton:\s*\{[^}]*minHeight:\s*44/);
+  assert.match(dashboard, /borderColor: colors\.controlBorder/);
+  assert.match(history, /chip:\s*\{[^}]*minHeight:\s*44/);
+  assert.match(history, /colors\.controlBorder/);
 });

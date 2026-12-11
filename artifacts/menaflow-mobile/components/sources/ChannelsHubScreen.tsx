@@ -14,6 +14,7 @@ import { LucideIcon as Icon } from "@/components/LucideIcon";
 import { SocialPlatformIcon } from "@/components/SocialPlatformIcon";
 import { useColors } from "@/hooks/useColors";
 import { useStudio } from "@/context/StudioContext";
+import { useWorkspace } from "@/context/WorkspaceContext";
 import { isLocalAuthDisabled } from "@/constants/auth";
 import { getMetaAutoReplySettings } from "@/lib/meta-inbox-api";
 import { formatArabicNumber } from "@/lib/formatting";
@@ -37,21 +38,25 @@ function AuthenticatedChannelsHub() {
 function ChannelsHubContent({ userId }: { userId: string | null }) {
   const colors = useColors();
   const { autoPublishSettings } = useStudio();
+  const { scopeReady } = useWorkspace();
   const connectionsQuery = useQuery({
     queryKey: [
       ...getGetSocialConnectionsQueryKey(),
       userId ?? "local",
     ] as const,
     queryFn: getSocialConnections,
+    enabled: scopeReady,
   });
   const metaReplyQuery = useQuery({
     queryKey: ["meta-auto-reply-settings", userId ?? "local"] as const,
     queryFn: getMetaAutoReplySettings,
+    enabled: scopeReady,
     retry: false,
   });
   const whatsAppReplyQuery = useQuery({
     queryKey: ["whatsappAutoReplySettings", userId ?? "local"] as const,
     queryFn: getWhatsAppAutoReplySettings,
+    enabled: scopeReady,
     retry: false,
   });
 
@@ -65,9 +70,19 @@ function ChannelsHubContent({ userId }: { userId: string | null }) {
   const whatsAppReplyEnabled =
     whatsAppReplyQuery.data?.connected === true &&
     whatsAppReplyQuery.data?.settings.enabled === true;
+  const connectionsLoading = !scopeReady || connectionsQuery.isLoading;
+  const connectionsUnavailable = connectionsQuery.isError;
+  const repliesLoading =
+    !scopeReady || metaReplyQuery.isLoading || whatsAppReplyQuery.isLoading;
+  const repliesUnavailable =
+    metaReplyQuery.isError || whatsAppReplyQuery.isError;
+  const statusUnavailable = connectionsUnavailable || repliesUnavailable;
 
+  // Facebook and Instagram are separate publishing accounts; counting either
+  // one as the whole accounts category overstated readiness in the hub summary.
   const readyCount = [
-    facebookReady || instagramReady,
+    facebookReady,
+    instagramReady,
     whatsAppConnected,
     autoPublishSettings.enabled,
     metaReplyEnabled || whatsAppReplyEnabled,
@@ -75,6 +90,7 @@ function ChannelsHubContent({ userId }: { userId: string | null }) {
 
   const [refreshing, setRefreshing] = useState(false);
   const onRefresh = async () => {
+    if (!scopeReady) return;
     setRefreshing(true);
     try {
       await Promise.all([
@@ -108,17 +124,43 @@ function ChannelsHubContent({ userId }: { userId: string | null }) {
         back={{ href: "/(tabs)", label: "العودة إلى الرئيسية" }}
       />
       <Text style={[styles.progress, { color: colors.mutedForeground }]}>
-        {connectionsQuery.isLoading
+        {connectionsLoading
           ? "جارٍ التحقق من حالة القنوات…"
-          : `${formatArabicNumber(readyCount)} من ${formatArabicNumber(4)} جاهزة`}
+          : statusUnavailable
+            ? "تعذّر التحقق من حالة بعض القنوات أو إعداداتها."
+            : `${formatArabicNumber(readyCount)} من ${formatArabicNumber(5)} جاهزة`}
       </Text>
+      {statusUnavailable ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="إعادة التحقق من القنوات والإعدادات"
+          accessibilityState={{ disabled: refreshing, busy: refreshing }}
+          disabled={refreshing}
+          onPress={() => void onRefresh()}
+          style={[
+            styles.retryButton,
+            {
+              borderColor: colors.controlBorder,
+              backgroundColor: colors.card,
+              opacity: refreshing ? 0.6 : 1,
+            },
+          ]}
+        >
+          <Icon
+            name={refreshing ? "clock" : "refresh-cw"}
+            size={16}
+            color={colors.primary}
+          />
+          <Text style={[styles.secondaryLabel, { color: colors.primary }]}>
+            {refreshing ? "جارٍ التحقق…" : "إعادة المحاولة"}
+          </Text>
+        </Pressable>
+      ) : null}
 
       <Panel style={styles.card}>
         <View style={styles.cardHeader}>
           <View style={styles.cardTitleGroup}>
-            <View
-              style={[styles.cardIcon, { backgroundColor: colors.accent }]}
-            >
+            <View style={[styles.cardIcon, { backgroundColor: colors.accent }]}>
               <Icon name="share-2" size={17} color={colors.primary} />
             </View>
             <Text style={[styles.cardTitle, { color: colors.foreground }]}>
@@ -129,6 +171,7 @@ function ChannelsHubContent({ userId }: { userId: string | null }) {
             accessibilityRole="button"
             accessibilityLabel="إدارة حسابات النشر"
             onPress={() => open("/(tabs)/more/accounts")}
+            style={styles.headerAction}
           >
             <Text style={[styles.link, { color: colors.primary }]}>إدارة</Text>
           </Pressable>
@@ -142,6 +185,8 @@ function ChannelsHubContent({ userId }: { userId: string | null }) {
             connections?.facebook?.authorizationStatus ===
             "needs_reauthorization"
           }
+          loading={connectionsLoading}
+          unavailable={connectionsUnavailable}
         />
         <ChannelRow
           platform="instagram"
@@ -152,15 +197,15 @@ function ChannelsHubContent({ userId }: { userId: string | null }) {
             connections?.instagram?.authorizationStatus ===
             "needs_reauthorization"
           }
+          loading={connectionsLoading}
+          unavailable={connectionsUnavailable}
         />
       </Panel>
 
       <Panel style={styles.card}>
         <View style={styles.cardHeader}>
           <View style={styles.cardTitleGroup}>
-            <View
-              style={[styles.cardIcon, { backgroundColor: colors.accent }]}
-            >
+            <View style={[styles.cardIcon, { backgroundColor: colors.accent }]}>
               <Icon name="message-square" size={17} color={colors.primary} />
             </View>
             <Text style={[styles.cardTitle, { color: colors.foreground }]}>
@@ -168,19 +213,41 @@ function ChannelsHubContent({ userId }: { userId: string | null }) {
             </Text>
           </View>
           <StatusPill
-            label={whatsAppConnected ? "متصل" : "غير مرتبط"}
-            tone={whatsAppConnected ? "green" : "amber"}
+            label={
+              connectionsLoading
+                ? "جارٍ التحقق"
+                : connectionsUnavailable
+                  ? "تعذّر التحقق"
+                  : whatsAppConnected
+                    ? "متصل"
+                    : "غير مرتبط"
+            }
+            tone={
+              connectionsLoading || connectionsUnavailable
+                ? "muted"
+                : whatsAppConnected
+                  ? "green"
+                  : "amber"
+            }
           />
         </View>
         <Text style={[styles.cardBody, { color: colors.mutedForeground }]}>
-          {whatsAppConnected
-            ? `المصدر: ${connections?.whatsapp?.accountName || "حساب واتساب"}. اختر المجموعات التي تُستورد رسائلها.`
-            : "اربط واتساب لاستيراد رسائل المجموعات وتحويلها إلى منشورات."}
+          {connectionsLoading
+            ? "جارٍ التحقق من حالة اتصال واتساب…"
+            : connectionsUnavailable
+              ? "تعذّر التحقق من اتصال واتساب. اسحب للتحديث قبل تغيير الإعدادات."
+              : whatsAppConnected
+                ? `المصدر: ${connections?.whatsapp?.accountName || "حساب واتساب"}. اختر المجموعات التي تُستورد رسائلها.`
+                : "اربط واتساب لاستيراد رسائل المجموعات وتحويلها إلى منشورات."}
         </Text>
         <View style={styles.cardActions}>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="الانتقال إلى مصدر واتساب والمزامنة"
+            accessibilityState={{
+              disabled: connectionsLoading || connectionsUnavailable,
+            }}
+            disabled={connectionsLoading || connectionsUnavailable}
             onPress={() =>
               open(
                 whatsAppConnected
@@ -193,7 +260,11 @@ function ChannelsHubContent({ userId }: { userId: string | null }) {
             }
             style={[
               styles.secondaryButton,
-              { borderColor: colors.border, backgroundColor: colors.card },
+              {
+                borderColor: colors.border,
+                backgroundColor: colors.card,
+                opacity: connectionsLoading || connectionsUnavailable ? 0.5 : 1,
+              },
             ]}
           >
             <Text style={[styles.secondaryLabel, { color: colors.primary }]}>
@@ -227,9 +298,7 @@ function ChannelsHubContent({ userId }: { userId: string | null }) {
       <Panel style={styles.card}>
         <View style={styles.cardHeader}>
           <View style={styles.cardTitleGroup}>
-            <View
-              style={[styles.cardIcon, { backgroundColor: colors.accent }]}
-            >
+            <View style={[styles.cardIcon, { backgroundColor: colors.accent }]}>
               <Icon name="zap" size={17} color={colors.primary} />
             </View>
             <Text style={[styles.cardTitle, { color: colors.foreground }]}>
@@ -257,7 +326,9 @@ function ChannelsHubContent({ userId }: { userId: string | null }) {
             ]}
           >
             <Text style={[styles.secondaryLabel, { color: colors.primary }]}>
-              {autoPublishSettings.enabled ? "إدارة الإعدادات" : "تفعيل النشر التلقائي"}
+              {autoPublishSettings.enabled
+                ? "إدارة الإعدادات"
+                : "تفعيل النشر التلقائي"}
             </Text>
             <Icon name="chevron-left" size={15} color={colors.primary} />
           </Pressable>
@@ -267,9 +338,7 @@ function ChannelsHubContent({ userId }: { userId: string | null }) {
       <Panel style={styles.card}>
         <View style={styles.cardHeader}>
           <View style={styles.cardTitleGroup}>
-            <View
-              style={[styles.cardIcon, { backgroundColor: colors.accent }]}
-            >
+            <View style={[styles.cardIcon, { backgroundColor: colors.accent }]}>
               <Icon name="message-circle" size={17} color={colors.primary} />
             </View>
             <Text style={[styles.cardTitle, { color: colors.foreground }]}>
@@ -278,16 +347,40 @@ function ChannelsHubContent({ userId }: { userId: string | null }) {
           </View>
           <StatusPill
             label={
-              metaReplyEnabled || whatsAppReplyEnabled ? "مفعّل" : "متوقف"
+              repliesLoading
+                ? "جارٍ التحقق"
+                : repliesUnavailable
+                  ? "تعذّر التحقق"
+                  : metaReplyEnabled || whatsAppReplyEnabled
+                    ? "مفعّل"
+                    : "متوقف"
             }
             tone={
-              metaReplyEnabled || whatsAppReplyEnabled ? "green" : "amber"
+              repliesLoading || repliesUnavailable
+                ? "muted"
+                : metaReplyEnabled || whatsAppReplyEnabled
+                  ? "green"
+                  : "amber"
             }
           />
         </View>
         <Text style={[styles.cardBody, { color: colors.mutedForeground }]}>
-          {`فيسبوك وإنستغرام: ${metaReplyEnabled ? "مفعّل" : "متوقف"} · واتساب: ${
-            whatsAppReplyEnabled ? "مفعّل" : "متوقف"
+          {`فيسبوك وإنستغرام: ${
+            !scopeReady || metaReplyQuery.isLoading
+              ? "جارٍ التحقق"
+              : metaReplyQuery.isError
+                ? "تعذّر التحقق"
+                : metaReplyEnabled
+                  ? "مفعّل"
+                  : "متوقف"
+          } · واتساب: ${
+            !scopeReady || whatsAppReplyQuery.isLoading
+              ? "جارٍ التحقق"
+              : whatsAppReplyQuery.isError
+                ? "تعذّر التحقق"
+                : whatsAppReplyEnabled
+                  ? "مفعّل"
+                  : "متوقف"
           }`}
         </Text>
         <View style={styles.cardActions}>
@@ -317,12 +410,16 @@ function ChannelRow({
   account,
   connected,
   needsReconnect,
+  loading,
+  unavailable,
 }: {
   platform: "facebook" | "instagram";
   label: string;
   account: string | null;
   connected: boolean;
   needsReconnect: boolean;
+  loading: boolean;
+  unavailable: boolean;
 }) {
   const colors = useColors();
   return (
@@ -336,12 +433,28 @@ function ChannelRow({
           numberOfLines={1}
           style={[styles.channelAccount, { color: colors.mutedForeground }]}
         >
-          {account ? `@${account}` : "لم يُربط بعد"}
+          {loading
+            ? "جارٍ التحقق…"
+            : unavailable
+              ? "تعذّر التحقق"
+              : account
+                ? `@${account}`
+                : "لم يُربط بعد"}
         </Text>
       </View>
       <StatusPill
-        label={connected ? "متصل" : needsReconnect ? "يحتاج ربطًا" : "غير مرتبط"}
-        tone={connected ? "green" : "amber"}
+        label={
+          loading
+            ? "جارٍ التحقق"
+            : unavailable
+              ? "تعذّر التحقق"
+              : connected
+                ? "متصل"
+                : needsReconnect
+                  ? "يحتاج ربطًا"
+                  : "غير مرتبط"
+        }
+        tone={loading || unavailable ? "muted" : connected ? "green" : "amber"}
       />
     </View>
   );
@@ -349,6 +462,16 @@ function ChannelRow({
 
 const styles = StyleSheet.create({
   progress: { fontSize: 13, fontWeight: "700", textAlign: "right" },
+  retryButton: {
+    minHeight: 44,
+    alignSelf: "flex-start",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+  },
   card: { gap: 10 },
   cardHeader: {
     flexDirection: "row",
@@ -378,6 +501,11 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   link: { fontSize: 14, fontWeight: "700" },
+  headerAction: {
+    minHeight: 44,
+    justifyContent: "center",
+    paddingHorizontal: 8,
+  },
   channelRow: {
     flexDirection: "row",
     alignItems: "center",

@@ -1,11 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {
-  SIDE_NAV_ITEMS,
-  isSideNavItemActive,
-} from "./side-navigation.ts";
+import { SIDE_NAV_ITEMS, isSideNavItemActive } from "./side-navigation.ts";
 
-test("SIDE_NAV_ITEMS exposes unique keys and hrefs across all primary and secondary screens flatly", () => {
+test("SIDE_NAV_ITEMS keeps core destinations distinct and consolidates channel setup", () => {
   const keys = new Set(SIDE_NAV_ITEMS.map((item) => item.key));
   const hrefs = new Set(SIDE_NAV_ITEMS.map((item) => item.href));
 
@@ -17,16 +14,24 @@ test("SIDE_NAV_ITEMS exposes unique keys and hrefs across all primary and second
     "content",
     "inbox",
     "orders",
-    "accounts",
-    "sources",
-    "reply-settings",
-    "publishing-settings",
     "channels",
     "reports",
+    "analytics",
     "activities",
     "settings",
   ]) {
     assert.ok(keys.has(required), `missing side-nav item: ${required}`);
+  }
+  for (const consolidated of [
+    "accounts",
+    "sources",
+    "reply-settings",
+    "publishing-settings",
+  ]) {
+    assert.ok(
+      !keys.has(consolidated),
+      `duplicate side-nav item remains: ${consolidated}`,
+    );
   }
 });
 
@@ -35,7 +40,10 @@ test("isSideNavItemActive accurately highlights active route without /more or /i
 
   assert.equal(isSideNavItemActive("/", itemsByKey.get("home")), true);
   assert.equal(isSideNavItemActive("/products", itemsByKey.get("home")), false);
-  assert.equal(isSideNavItemActive("/products", itemsByKey.get("products")), true);
+  assert.equal(
+    isSideNavItemActive("/products", itemsByKey.get("products")),
+    true,
+  );
   // The product workspace (view/edit/create) and review queue stay under المنتجات
   // without `/product` swallowing `/product-catalog` or `/product-review`.
   for (const path of [
@@ -44,20 +52,50 @@ test("isSideNavItemActive accurately highlights active route without /more or /i
     "/product/prod-1",
     "/product/new",
   ]) {
-    assert.equal(isSideNavItemActive(path, itemsByKey.get("products")), true, path);
-    assert.equal(isSideNavItemActive(path, itemsByKey.get("content")), false, path);
+    assert.equal(
+      isSideNavItemActive(path, itemsByKey.get("products")),
+      true,
+      path,
+    );
+    assert.equal(
+      isSideNavItemActive(path, itemsByKey.get("content")),
+      false,
+      path,
+    );
   }
 
   // /more is the Orders tab root; it must match orders and NOT reports/settings
   assert.equal(isSideNavItemActive("/more", itemsByKey.get("orders")), true);
-  assert.equal(isSideNavItemActive("/more/orders", itemsByKey.get("orders")), true);
-  assert.equal(isSideNavItemActive("/more/reports", itemsByKey.get("orders")), false);
-  assert.equal(isSideNavItemActive("/more/reports", itemsByKey.get("reports")), true);
-  assert.equal(isSideNavItemActive("/more/channels", itemsByKey.get("channels")), true);
-  assert.equal(isSideNavItemActive("/more/sources", itemsByKey.get("sources")), true);
+  assert.equal(
+    isSideNavItemActive("/more/orders", itemsByKey.get("orders")),
+    true,
+  );
+  assert.equal(
+    isSideNavItemActive("/more/reports", itemsByKey.get("orders")),
+    false,
+  );
+  assert.equal(
+    isSideNavItemActive("/more/reports", itemsByKey.get("reports")),
+    true,
+  );
+  for (const path of [
+    "/more/channels",
+    "/more/accounts",
+    "/connect-accounts",
+    "/more/sources",
+    "/whatsapp-setup",
+    "/inbox/reply-settings",
+    "/publishing-settings",
+  ]) {
+    assert.equal(
+      isSideNavItemActive(path, itemsByKey.get("channels")),
+      true,
+      path,
+    );
+  }
 
   assert.equal(
-    isSideNavItemActive("/inbox/reply-settings", itemsByKey.get("reply-settings")),
+    isSideNavItemActive("/inbox/reply-settings", itemsByKey.get("channels")),
     true,
   );
   assert.equal(

@@ -51,6 +51,8 @@ export function AnalyticsBarChart({
           return (
             <View
               key={`${item.label}:${index}`}
+              accessible
+              accessibilityRole="text"
               accessibilityLabel={`${item.label}: ${item.value === null ? "لا توجد مقارنة صالحة" : formatArabicNumber(item.value)}${item.incomplete ? ", بيانات جزئية" : ""}`}
               style={styles.bucket}
             >
@@ -107,7 +109,7 @@ const styles = StyleSheet.create({
     justifyContent: "flex-end",
     gap: 6,
   },
-  value: { fontSize: 11, fontWeight: "700", maxWidth: "100%" },
+  value: { fontSize: 12, fontWeight: "700", maxWidth: "100%" },
   barTrack: {
     height: 120,
     width: 34,
@@ -116,6 +118,6 @@ const styles = StyleSheet.create({
     overflow: "hidden",
   },
   bar: { width: "100%", borderRadius: 10 },
-  label: { fontSize: 10, fontWeight: "600" },
+  label: { fontSize: 12, fontWeight: "600" },
   caption: { fontSize: 12, lineHeight: 18, textAlign: "right" },
 });

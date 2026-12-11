@@ -28,7 +28,9 @@ import {
   ProductCard,
   ProductPublicationStatus,
 } from "@/components/products/ProductCatalogCard";
+import { ProductCandidatePostsPanel } from "@/components/products/ProductCandidatePostsPanel";
 import { productRequestGroupIds } from "@/lib/product-request-navigation";
+import { toggleSelectedId, toggleVisibleIds } from "@/lib/product-selection";
 import { formatUserErrorMessage } from "@/lib/user-error-message";
 import {
   buildProductsCsv,
@@ -68,6 +70,7 @@ import type { CountryCode } from "libphonenumber-js";
 import { router, useIsFocused, useLocalSearchParams } from "expo-router";
 import {
   useInfiniteQuery,
+  useIsFetching,
   useMutation,
   useQuery,
   useQueryClient,
@@ -104,7 +107,6 @@ import {
   createExtractionProductDraft,
   dismissProductExtraction,
   extractScannedPostProduct,
-  getProductCandidates,
   getProductCatalog,
   getWhatsAppProductExtractions,
   importProductCandidate,
@@ -277,7 +279,6 @@ function ProductCatalogContent({
   const [senderFiltersOpen, setSenderFiltersOpen] = useState(false);
   const [catalogToolsOpen, setCatalogToolsOpen] = useState(false);
   const [scanPanelOpen, setScanPanelOpen] = useState(false);
-  const [candidatePostsOpen, setCandidatePostsOpen] = useState(false);
   const [selectedScanPlatform, setSelectedScanPlatform] =
     useState<AccountPlatform | null>(null);
   const [selectedScanOperation, setSelectedScanOperation] = useState<
@@ -333,14 +334,6 @@ function ProductCatalogContent({
     userId ?? "local",
     activeTab,
     activeWorkspaceId,
-  ] as const;
-  const [candidateSearch, setCandidateSearch] = useState("");
-  const deferredCandidateSearch = useDeferredValue(candidateSearch.trim());
-  const candidatesKey = [
-    "product-post-candidates",
-    userId ?? "local",
-    activeWorkspaceId,
-    deferredCandidateSearch,
   ] as const;
   const [extractionFilter, setExtractionFilter] = useState<ExtractionFilterId>(
     () => {
@@ -446,20 +439,8 @@ function ProductCatalogContent({
       badgeCounts.possibleDuplicate +
       badgeCounts.updateProposed
     : null;
-  const candidates = useInfiniteQuery({
-    queryKey: candidatesKey,
-    queryFn: ({ pageParam }) =>
-      getProductCandidates(pageParam, deferredCandidateSearch),
-    initialPageParam: 0,
-    getNextPageParam: (page) => page.nextOffset ?? undefined,
-    enabled:
-      isFocused &&
-      activeTab === "extractions" &&
-      candidatePostsOpen &&
-      scopeReady &&
-      (isLocalAuthDisabled || Boolean(userId)),
-    retry: false,
-    refetchInterval: 45 * 60_000,
+  const candidateFetchCount = useIsFetching({
+    queryKey: ["product-post-candidates", userId ?? "local"],
   });
   // Paged on the server. `getNextPageParam` returns `undefined` once the last
   // page has been read, which is what stops the "load more" button appearing.
@@ -878,19 +859,16 @@ function ProductCatalogContent({
       );
       return;
     }
-    setSelectedProductIds((current) => {
-      const next = new Set(current);
-      if (next.has(productId)) next.delete(productId);
-      else next.add(productId);
-      return next;
-    });
+    setSelectedProductIds(
+      (current) =>
+        toggleSelectedId(current, productId, MAX_SELECTED_PRODUCTS) ?? current,
+    );
     setError("");
   };
   const toggleAllVisibleProducts = () => {
+    const visibleIds = selectableVisibleProducts.map((product) => product.id);
     const remaining = MAX_SELECTED_PRODUCTS - selectedProductIds.size;
-    const additions = selectableVisibleProducts.filter(
-      (product) => !selectedProductIds.has(product.id),
-    );
+    const additions = visibleIds.filter((id) => !selectedProductIds.has(id));
     if (!selectedAllVisible && additions.length > remaining) {
       setError(
         `يمكن تحديد ${MAX_SELECTED_PRODUCTS} منتجًا كحد أقصى لكل عملية نشر.`,
@@ -898,18 +876,15 @@ function ProductCatalogContent({
     } else {
       setError("");
     }
-    setSelectedProductIds((current) => {
-      const next = new Set(current);
-      if (selectedAllVisible) {
-        selectableVisibleProducts.forEach((product) => next.delete(product.id));
-      } else {
-        selectableVisibleProducts
-          .filter((product) => !next.has(product.id))
-          .slice(0, Math.max(remaining, 0))
-          .forEach((product) => next.add(product.id));
-      }
-      return next;
-    });
+    setSelectedProductIds(
+      (current) =>
+        toggleVisibleIds(
+          current,
+          visibleIds,
+          selectedAllVisible,
+          MAX_SELECTED_PRODUCTS,
+        ).selected,
+    );
   };
   const dismissExtraction = useMutation({
     mutationFn: dismissProductExtraction,
@@ -1441,12 +1416,9 @@ function ProductCatalogContent({
   };
 
   const toggleReviewSelection = (suggestionId: string) => {
-    setSelectedSuggestionIds((current) => {
-      const next = new Set(current);
-      if (next.has(suggestionId)) next.delete(suggestionId);
-      else next.add(suggestionId);
-      return next;
-    });
+    setSelectedSuggestionIds(
+      (current) => toggleSelectedId(current, suggestionId) ?? current,
+    );
   };
 
   const renderExtractionCard = (
@@ -1565,7 +1537,7 @@ function ProductCatalogContent({
           <RefreshControl
             refreshing={
               catalog.isRefetching ||
-              candidates.isRefetching ||
+              candidateFetchCount > 0 ||
               extractions.isRefetching ||
               targetedExtraction.isRefetching
             }
@@ -3240,197 +3212,13 @@ function ProductCatalogContent({
           />
         ) : null}
 
-        {activeTab === "extractions" ? (
-          <View style={styles.section}>
-            <Panel style={styles.scanPanel}>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityState={{ expanded: candidatePostsOpen }}
-                onPress={() => setCandidatePostsOpen((open) => !open)}
-                style={styles.disclosureAction}
-              >
-                <View style={styles.candidateSectionCopy}>
-                  <Text
-                    style={[styles.sectionTitle, { color: colors.foreground }]}
-                  >
-                    منشورات سابقة
-                  </Text>
-                  <Text
-                    style={[styles.helper, { color: colors.mutedForeground }]}
-                  >
-                    استورد منتجًا من منشور لم يرتبط بمنتج بعد.
-                  </Text>
-                </View>
-                <Icon
-                  name={candidatePostsOpen ? "chevron-up" : "chevron-down"}
-                  size={16}
-                  color={colors.primary}
-                />
-              </Pressable>
-              {candidatePostsOpen ? (
-                <View style={styles.section}>
-                  <Field
-                    label="البحث في المنشورات السابقة"
-                    value={candidateSearch}
-                    onChangeText={setCandidateSearch}
-                  />
-                  {candidates.isRefetchError && candidates.data ? (
-                    <ProductRefreshNotice
-                      fetching={candidates.isFetching}
-                      onRetry={() => void candidates.refetch()}
-                    />
-                  ) : null}
-                  {candidates.isError && !candidates.data ? (
-                    <View>
-                      <Text
-                        accessibilityRole="alert"
-                        style={{
-                          color: colors.destructive,
-                          textAlign: "right",
-                        }}
-                      >
-                        {formatUserErrorMessage(
-                          candidates.error,
-                          "تعذر تحميل المنشورات المرشحة.",
-                        )}
-                      </Text>
-                      <ActionButton
-                        label="إعادة المحاولة"
-                        icon="refresh-cw"
-                        secondary
-                        onPress={() => void candidates.refetch()}
-                      />
-                    </View>
-                  ) : candidates.isPending ? (
-                    <Text
-                      style={{
-                        color: colors.mutedForeground,
-                        textAlign: "right",
-                      }}
-                    >
-                      جارٍ تحميل المنشورات...
-                    </Text>
-                  ) : candidates.data?.pages.some(
-                      (page) => page.candidates.length,
-                    ) ? (
-                    <>
-                      {candidates.data.pages
-                        .flatMap((page) => page.candidates)
-                        .map((post) => (
-                          <View
-                            key={post.id}
-                            style={[
-                              styles.candidate,
-                              {
-                                backgroundColor: colors.background,
-                                borderColor: colors.border,
-                              },
-                            ]}
-                          >
-                            <Text
-                              style={[
-                                styles.productName,
-                                { color: colors.foreground },
-                              ]}
-                            >
-                              {post.title || "منشور بدون عنوان"}
-                            </Text>
-                            {post.body ? (
-                              <Text
-                                numberOfLines={3}
-                                style={[
-                                  styles.description,
-                                  { color: colors.mutedForeground },
-                                ]}
-                              >
-                                {post.body}
-                              </Text>
-                            ) : null}
-                            {post.mediaPreviews.length ? (
-                              <View
-                                accessibilityLabel={`وسائط المنشور، ${post.mediaPreviews.length} عنصر`}
-                                style={styles.productMediaList}
-                              >
-                                {post.mediaPreviews.slice(0, 4).map((media) =>
-                                  media.mediaType === "image" ? (
-                                    <ProductMediaThumbnail
-                                      key={media.id}
-                                      uri={media.url}
-                                      label="معاينة وسيط المنشور"
-                                    />
-                                  ) : (
-                                    <View
-                                      key={media.id}
-                                      style={[
-                                        styles.productMediaThumbnail,
-                                        styles.productVideoPlaceholder,
-                                        { backgroundColor: colors.accent },
-                                      ]}
-                                    >
-                                      <Icon
-                                        name="play"
-                                        size={22}
-                                        color={colors.primary}
-                                      />
-                                    </View>
-                                  ),
-                                )}
-                              </View>
-                            ) : null}
-                            <ActionButton
-                              label={
-                                importPost.isPending &&
-                                importPost.variables === post.id
-                                  ? "جارٍ إنشاء المسودة..."
-                                  : "استخراج بيانات المنتج واستيراده"
-                              }
-                              icon="file-plus"
-                              disabled={importPost.isPending}
-                              onPress={() => importPost.mutate(post.id)}
-                            />
-                          </View>
-                        ))}
-                      {candidates.isFetchNextPageError ? (
-                        <Text
-                          accessibilityRole="alert"
-                          style={{ color: colors.destructive }}
-                        >
-                          تعذر تحميل الصفحة التالية. حاول مرة أخرى.
-                        </Text>
-                      ) : null}
-                      {candidates.hasNextPage ? (
-                        <ActionButton
-                          label={
-                            candidates.isFetchingNextPage
-                              ? "جارٍ تحميل المزيد…"
-                              : candidates.isFetchNextPageError
-                                ? "إعادة تحميل الصفحة التالية"
-                                : "تحميل المزيد من المنشورات"
-                          }
-                          icon="refresh-cw"
-                          secondary
-                          disabled={candidates.isFetchingNextPage}
-                          onPress={() => void candidates.fetchNextPage()}
-                        />
-                      ) : null}
-                    </>
-                  ) : (
-                    <Text
-                      style={{
-                        color: colors.mutedForeground,
-                        textAlign: "right",
-                      }}
-                    >
-                      {deferredCandidateSearch
-                        ? "لا توجد منشورات مطابقة للبحث."
-                        : "لا توجد منشورات منشورة غير مرتبطة بمنتج."}
-                    </Text>
-                  )}
-                </View>
-              ) : null}
-            </Panel>
-          </View>
-        ) : null}
+        <ProductCandidatePostsPanel
+          visible={activeTab === "extractions"}
+          userId={userId}
+          importing={importPost.isPending}
+          pendingPostId={importPost.variables ?? null}
+          onImport={(postId) => importPost.mutate(postId)}
+        />
       </Page>
       {selectedProducts.length > 0 ? (
         <Panel

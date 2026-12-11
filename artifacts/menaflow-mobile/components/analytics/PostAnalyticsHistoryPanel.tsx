@@ -13,6 +13,7 @@ import { LucideIcon as Icon } from "@/components/LucideIcon";
 import { EmptyState, Panel } from "@/components/Ui";
 import { isLocalAuthDisabled } from "@/constants/auth";
 import { useColors } from "@/hooks/useColors";
+import { useWorkspace } from "@/context/WorkspaceContext";
 import {
   formatArabicDate,
   formatArabicDateTime,
@@ -98,6 +99,7 @@ export function PostAnalyticsHistoryPanel({
   userId: string | null;
 }) {
   const colors = useColors();
+  const { scopeReady } = useWorkspace();
   const [days, setDays] = useState<"7" | "30" | "90">("30");
   const [channel, setChannel] = useState<"all" | "facebook" | "instagram">(
     "all",
@@ -127,7 +129,8 @@ export function PostAnalyticsHistoryPanel({
       userId ?? "local",
     ],
     queryFn: () => getPostAnalyticsHistory(postId, params),
-    enabled: Boolean(postId) && (isLocalAuthDisabled || Boolean(userId)),
+    enabled:
+      scopeReady && Boolean(postId) && (isLocalAuthDisabled || Boolean(userId)),
     staleTime: 60_000,
   });
   const publications = query.data?.publications ?? [];
@@ -150,7 +153,7 @@ export function PostAnalyticsHistoryPanel({
               backgroundColor:
                 selected === option.value ? colors.primary : colors.secondary,
               borderColor:
-                selected === option.value ? colors.primary : colors.border,
+                selected === option.value ? colors.primary : colors.controlBorder,
             },
           ]}
         >
@@ -192,7 +195,11 @@ export function PostAnalyticsHistoryPanel({
             }}
             style={({ pressed }) => [
               styles.refreshButton,
-              { borderColor: colors.border, backgroundColor: colors.secondary, opacity: query.isFetching ? 0.55 : pressed ? 0.8 : 1 },
+              {
+                borderColor: colors.controlBorder,
+                backgroundColor: colors.secondary,
+                opacity: query.isFetching ? 0.55 : pressed ? 0.8 : 1,
+              },
             ]}
           >
             {query.isFetching ? (
@@ -241,11 +248,13 @@ export function PostAnalyticsHistoryPanel({
           : null}
         {chips(METRICS, metric, setMetric)}
 
-        {query.isLoading ? (
+        {!scopeReady || query.isLoading ? (
           <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 8 }}>
             <ActivityIndicator size="small" color={colors.primary} />
             <Text style={[styles.caption, { color: colors.mutedForeground }]}>
-              جارٍ تحميل سجل اللقطات…
+              {!scopeReady
+                ? "جارٍ تجهيز مساحة العمل…"
+                : "جارٍ تحميل سجل اللقطات…"}
             </Text>
           </View>
         ) : query.isError ? (
@@ -452,7 +461,7 @@ const styles = StyleSheet.create({
   chip: {
     borderWidth: 1,
     borderRadius: radius.pill,
-    minHeight: 40,
+    minHeight: 44,
     paddingHorizontal: spacing.md,
     justifyContent: "center",
   },
