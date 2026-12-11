@@ -436,6 +436,13 @@ export function ProductReviewSummaryCard({ suggestion, expanded, selected, showS
     ? allMedia.find((media) => media.mediaType === "image")
     : undefined;
   const group = suggestion.sources.find((source) => source.groupName)?.groupName;
+  const unnamedProduct = suggestion.classification === "product" && !suggestion.extractedData.name?.trim();
+  const sourcePreview = unnamedProduct
+    ? suggestion.sources.find((source) => source.text.trim())?.text.trim()
+    : null;
+  const additionalReasons = summary.decision
+    ? Math.max(0, (suggestion.reviewReasons ?? []).filter((reason) => reason.blocking).length - 1)
+    : 0;
   const mediaCountLabel =
     suggestion.classification === "product" && uniqueMediaCount > 1
       ? `${formatArabicNumber(uniqueMediaCount)} صور`
@@ -476,8 +483,26 @@ export function ProductReviewSummaryCard({ suggestion, expanded, selected, showS
           </Pressable>
         ) : null}
       </View>
+      {sourcePreview ? (
+        <Text numberOfLines={2} style={[styles.helper, { color: colors.mutedForeground }]}>
+          من الرسالة: {sourcePreview}
+        </Text>
+      ) : unnamedProduct ? (
+        <Text style={[styles.helper, { color: colors.mutedForeground }]}>
+          {suggestion.sources.length === 0
+            ? "الرسالة المصدر غير متاحة؛ أدخل اسم المنتج بعد التحقق."
+            : thumbnail
+              ? "لا يوجد نص في الرسائل المصدر؛ راجع الصورة وأدخل الاسم."
+              : "لا يوجد نص في الرسائل المصدر؛ راجع المصدر وأدخل الاسم."}
+        </Text>
+      ) : null}
       {summary.price ? <Text style={[styles.description, { color: colors.foreground }]}>{summary.price}</Text> : null}
-      {summary.decision ? <Text style={[styles.helper, { color: colors.mutedForeground }]}>يحتاج قرارك: {summary.decision}</Text> : null}
+      {summary.decision ? (
+        <Text style={[styles.helper, { color: colors.mutedForeground }]}>
+          يحتاج قرارك: {summary.decision}
+          {additionalReasons > 0 ? ` وهناك ${formatArabicNumber(additionalReasons)} من نقاط المراجعة الأخرى.` : ""}
+        </Text>
+      ) : null}
       <Pressable accessibilityRole="button" accessibilityState={{ expanded }}
         accessibilityLabel={`${expanded ? "إخفاء تفاصيل" : summary.action} — ${summary.title}`}
         style={styles.disclosureAction} onPress={onToggleDetails}>

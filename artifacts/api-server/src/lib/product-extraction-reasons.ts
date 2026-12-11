@@ -131,6 +131,19 @@ export function extractionReasonFor(input: {
   return input.reason;
 }
 
+/** Avoid persisting SQL and bound message data from Drizzle's query errors. */
+export function safeExtractionFailureMessage(error: unknown): string {
+  if (!(error instanceof Error)) return "PRODUCT_EXTRACTION_FAILED";
+  if (!error.message.startsWith("Failed query:")) return error.message;
+  const cause = error.cause;
+  const code = cause && typeof cause === "object" && "code" in cause
+    ? cause.code
+    : null;
+  return typeof code === "string" && /^[0-9A-Z]{5}$/.test(code)
+    ? `DATABASE_ERROR:${code}`
+    : "DATABASE_ERROR";
+}
+
 /** Maps an existing `last_error` value onto a reason code, for old rows. */
 export function reasonCodeFromLastError(lastError: string | null | undefined): ExtractionReasonCode {
   if (!lastError) return "RECORDED";

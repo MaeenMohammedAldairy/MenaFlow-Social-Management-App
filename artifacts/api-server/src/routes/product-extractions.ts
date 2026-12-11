@@ -246,7 +246,7 @@ router.get(
       .select()
       .from(productExtractionSuggestions)
       .where(filteredWhere)
-      .orderBy(desc(productExtractionSuggestions.createdAt))
+      .orderBy(desc(productExtractionSuggestions.createdAt), desc(productExtractionSuggestions.id))
       .limit(listQuery.limit)
       .offset(listQuery.offset);
     const unfiltered =
@@ -254,7 +254,7 @@ router.get(
       listQuery.statuses.length === 0 &&
       senderRoleFilter === null && !sourceMessageId;
     const total = unfiltered
-      ? suggestionCounts.total
+      ? suggestionCounts.total - suggestionCounts.superseded
       : (
           await db
             .select({ total: sql<number>`count(*)::int` })
