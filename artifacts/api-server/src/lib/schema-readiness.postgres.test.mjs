@@ -131,6 +131,8 @@ test(
         // Durable Clerk account-deletion outbox. Applied to the live project as
         // version `20261211014712`, so the file sorts after operator audit.
         "20261211014712_clerk_account_deletion_jobs.sql",
+        // Allows subscription-warning events in the push outbox.
+        "20261211021235_subscription_warning_notifications.sql",
       ],
     );
     await applyFiles(admin, schemaName, pre56);
@@ -186,6 +188,7 @@ test(
       "mena_whatsapp_bundle_member_overrides.id",
       "mena_workspace_subscriptions.vision_quota_paused_until",
       "function:mena_enforce_post_subscription_limit(billing-period)",
+      "constraint:mena_push_notification_outbox_event_type_check(subscription_warning)",
     ]) {
       assert.ok(
         missingBefore.includes(expected),

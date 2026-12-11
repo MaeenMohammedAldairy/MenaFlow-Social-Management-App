@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { enqueueProductPublications, retryProductPublications } from "../lib/product-publication-enqueue.ts";
 import { and, asc, eq, inArray } from "drizzle-orm";
 import { Router } from "express";
 import {
@@ -10,9 +10,9 @@ import {
 import { missingMetaIntegrationPermissions } from "../lib/meta-oauth.ts";
 import {
   buildProductPublicationMatrix,
+  samePublicationMatrix,
   describeInFlightPublications,
   inFlightPublicationPairs,
-  isProductPublicationRetryable,
   type ProductPublicationTarget,
 } from "../lib/product-publishing-logic.ts";
 import {
@@ -125,6 +125,23 @@ router.post(
   }
 
   const workspaceId = requestWorkspaceId(req);
+  const requestedMatrix = buildProductPublicationMatrix(productIds, targets);
+  const replyExisting = async () => {
+    const existing = await db.select().from(productPublicationJobs).where(and(
+      eq(productPublicationJobs.workspaceId, workspaceId),
+      eq(productPublicationJobs.requestKey, requestKey),
+    )).orderBy(asc(productPublicationJobs.createdAt));
+    if (!existing.length) return false;
+    if (!samePublicationMatrix(requestedMatrix, existing)) {
+      res.status(409).json({ error: "مفتاح طلب النشر مستخدم لمنتجات أو حسابات مختلفة. ابدأ طلبًا جديدًا.", code: "PRODUCT_PUBLICATION_KEY_CONFLICT" });
+    } else {
+      res.status(202).json({ requestKey, jobs: existing.map(publicationJobResponse), summary: publicationSummary(existing) });
+    }
+    return true;
+  };
+  // A replay must return its original batch before quota or connection checks;
+  // that batch may itself have spent the last unit in the meantime.
+  if (await replyExisting()) return;
   const [connection] = await db
     .select()
     .from(menaMetaConnections)
@@ -243,7 +260,7 @@ router.post(
     }
   }
 
-  const matrix = buildProductPublicationMatrix(productIds, targets);
+  const matrix = requestedMatrix;
   // The request key only survives as long as the app does. Without this check a
   // restart, a second phone, or a second tap after the spinner vanished queued
   // the same product on the same page again, and Meta received two posts.
@@ -262,6 +279,7 @@ router.post(
     ));
   const inFlight = inFlightPublicationPairs(matrix, running);
   if (inFlight.length > 0) {
+    if (await replyExisting()) return;
     // Which product, on which channel: the refusal is all-or-nothing, so a
     // merchant with nine products needs to know which one to wait for. The
     // sentence names them instead of saying «this product» about nine.
@@ -287,8 +305,9 @@ router.post(
       .postsCreated ?? 0;
   const remaining = Math.max(0, planLimit - overview.usage.postsCreated);
   if (matrix.length > remaining) {
+    if (await replyExisting()) return;
     res.status(409).json({
-      error: `لا تكفي حصة المنشورات: المتبقي في خطتك هذا الشهر ${remaining} من ${planLimit}، وطلبك ينشر ${matrix.length}. قلّل عدد المنتجات أو القنوات، أو ارتقِ بالخطة.`,
+      error: `لا تكفي حصة المنشورات: المتبقي في خطتك خلال الفترة الحالية ${remaining} من ${planLimit}، وطلبك ينشر ${matrix.length}. قلّل عدد المنتجات أو القنوات، أو انتظر تجدد الحصة.`,
       code: "POSTS_QUOTA_INSUFFICIENT",
       remaining,
       limit: planLimit,
@@ -298,32 +317,27 @@ router.post(
   }
 
   const now = new Date();
-  await db
-    .insert(productPublicationJobs)
-    .values(matrix.map((item) => ({
-      id: randomUUID(),
-      ownerId,
-      workspaceId,
-      requestKey,
-      productId: item.productId,
-      channel: item.channel,
-      accountId: item.accountId,
-      status: "queued" as const,
-      attempts: 0,
-      nextRunAt: now,
-      createdBy: requestWorkspaceUserId(req) || ownerId,
-      createdAt: now,
-      updatedAt: now,
-    })))
-    .onConflictDoNothing();
-  const jobs = await db
-    .select()
-    .from(productPublicationJobs)
-    .where(and(
-      eq(productPublicationJobs.workspaceId, workspaceId),
-      eq(productPublicationJobs.requestKey, requestKey),
-    ))
-    .orderBy(asc(productPublicationJobs.createdAt));
+  const result = await enqueueProductPublications({
+    workspaceId, requestKey, matrix, now, ownerId,
+    createdBy: requestWorkspaceUserId(req) || ownerId,
+  });
+  if (result.kind === "uncertain") {
+    res.status(409).json({ error: "نتيجة نشر سابقة لهذا المنتج والحساب غير مؤكدة. تحقّق من الحساب ونتيجة المنشور قبل إنشاء محاولة جديدة لتجنب التكرار.", code: "PRODUCT_PUBLICATION_OUTCOME_UNCERTAIN" });
+    return;
+  }
+  if (result.kind === "in_flight") {
+    const names = new Map(publishableProducts.map((product) => [product.id, product.name] as const));
+    res.status(409).json({
+      error: `${describeInFlightPublications(result.conflicts, names)} قيد النشر بالفعل. انتظر انتهاء المحاولة الجارية بدلًا من تكرارها، أو راجع سجل النشر لمعرفة النتيجة.`,
+      code: "PRODUCT_PUBLICATION_IN_FLIGHT", inFlight: result.conflicts,
+    });
+    return;
+  }
+  const jobs = result.jobs;
+  if (!samePublicationMatrix(matrix, jobs)) {
+    res.status(409).json({ error: "مفتاح طلب النشر مستخدم لمنتجات أو حسابات مختلفة. ابدأ طلبًا جديدًا.", code: "PRODUCT_PUBLICATION_KEY_CONFLICT" });
+    return;
+  }
   res.status(202).json({
     requestKey,
     jobs: jobs.map(publicationJobResponse),
@@ -386,55 +400,24 @@ router.post(
     return;
   }
   const workspaceId = requestWorkspaceId(req);
-  const candidates = await db
-    .select({
-      id: productPublicationJobs.id,
-      status: productPublicationJobs.status,
-      lastError: productPublicationJobs.lastError,
-    })
-    .from(productPublicationJobs)
-    .where(and(
-      eq(productPublicationJobs.workspaceId, workspaceId),
-      inArray(productPublicationJobs.id, jobIds),
-    ));
-  const retryableIds = candidates
-    .filter((job) => isProductPublicationRetryable(job))
-    .map((job) => job.id);
-  if (retryableIds.length === 0) {
-    const blockedByUncertain = candidates.some(
-      (job) => job.lastError === "PUBLISH_RESULT_UNCERTAIN",
-    );
+  const outcome = await retryProductPublications(workspaceId, jobIds, new Date());
+  if (outcome.kind === "none") {
     res.status(409).json({
-      error: blockedByUncertain
+      error: outcome.uncertain
         ? "نتيجة المحاولة السابقة غير مؤكدة؛ راجع الحساب على Meta قبل إعادة النشر حتى لا يتكرر المنشور."
         : "لا توجد عمليات قابلة لإعادة المحاولة ضمن التحديد.",
-      code: blockedByUncertain ? "PRODUCT_PUBLICATION_OUTCOME_UNCERTAIN" : "PRODUCT_PUBLICATION_NOT_RETRYABLE",
+      code: outcome.uncertain ? "PRODUCT_PUBLICATION_OUTCOME_UNCERTAIN" : "PRODUCT_PUBLICATION_NOT_RETRYABLE",
     });
     return;
   }
-  const retried = await db
-    .update(productPublicationJobs)
-    .set({
-      status: "queued",
-      attempts: 0,
-      lastError: null,
-      nextRunAt: new Date(),
-      startedAt: null,
-      completedAt: null,
-      updatedAt: new Date(),
-    })
-    .where(and(
-      eq(productPublicationJobs.workspaceId, workspaceId),
-      inArray(productPublicationJobs.status, ["failed", "action_required"]),
-      inArray(productPublicationJobs.id, retryableIds),
-    ))
-    .returning();
-  if (retried.length === 0) {
+  if (outcome.kind === "conflict") {
     res.status(409).json({
-      error: "تغيرت حالة العمليات قبل إعادة المحاولة؛ حدّث القائمة وحاول مجدداً.",
+      error: "توجد عملية نشر جارية للمنتج والحساب نفسيهما، أو يتضمن التحديد عمليات مكررة. انتظر انتهاءها وراجع النتائج قبل إعادة المحاولة.",
+      code: "PRODUCT_PUBLICATION_IN_FLIGHT",
     });
     return;
   }
+  const retried = outcome.jobs;
   const requestKeys: string[] = [...new Set(retried.map((job) => job.requestKey))];
   const jobs = await db
     .select()

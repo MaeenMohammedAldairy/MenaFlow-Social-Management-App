@@ -64,6 +64,7 @@ import {
   formatArabicNumber,
 } from "@/lib/formatting";
 import {
+  canVerifyFacebookOutcome,
   displayPostTitle,
   hasPostTitle,
   mediaPreviewUrl,
@@ -71,6 +72,7 @@ import {
   platformLabel,
   postMediaType,
   postReadiness,
+  publishChannelOutcomeReason,
   publishReasonLabel,
   statusInfo,
   whatsappMediaIdFromUrl,
@@ -222,10 +224,11 @@ function importedPermalink(post: Post): string | null {
 
 function isUnknownFacebook(post: Post): boolean {
   const result = post.publishResults?.facebook;
-  return (
-    Boolean(result) &&
-    typeof result === "object" &&
-    (result as Record<string, unknown>).status === "unknown"
+  return canVerifyFacebookOutcome(
+    post.status,
+    result && typeof result === "object"
+      ? (result as Record<string, unknown>).status
+      : null,
   );
 }
 
@@ -516,7 +519,8 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
     (result) => result.status === "published",
   );
   const hasUnsuccessfulChannel = results.some((result) =>
-    ["failed", "unknown", "skipped"].includes(result.status),
+    ["failed", "unknown", "skipped"].includes(result.status) ||
+    (post.status === "failed" && result.status === "publishing"),
   );
   const baseStatus = statusInfo(post.status, {
     autoPublish: autoPublishSettings.enabled,
@@ -569,7 +573,8 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
   const readiness = postReadiness(post);
   const readinessMessage = readinessMessageFor(post);
   const failures = results.filter((result) =>
-    ["failed", "unknown", "skipped"].includes(result.status),
+    ["failed", "unknown", "skipped"].includes(result.status) ||
+    (post.status === "failed" && result.status === "publishing"),
   );
   const hasOwnTitle = hasPostTitle(post);
   const mediaUrls = post.mediaUrls ?? [];
@@ -916,7 +921,7 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
                       }
                       icon={verifyingPostId === post.id ? "clock" : "shield"}
                       secondary
-                      disabled={verifyingPostId === post.id}
+                      disabled={verifyingPostId !== null}
                       style={{ flexGrow: 1, flexBasis: "42%" }}
                       onPress={() => void onVerifyFacebookStatus(post.id)}
                     />
@@ -926,7 +931,7 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
             </View>
             {verificationFeedback[post.id] ? (
               <Text
-                accessibilityRole="text"
+                accessibilityLiveRegion="polite"
                 style={[
                   styles.detailsCaption,
                   { color: colors.mutedForeground },
@@ -1189,14 +1194,13 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
             ) : (
               results.map((result) => {
                 const published = result.status === "published";
-                const pending =
-                  result.status === "publishing" ||
-                  result.status === "scheduled";
+                const interrupted = post.status === "failed" && result.status === "publishing";
+                const pending = !interrupted && (result.status === "publishing" || result.status === "scheduled");
                 const tone = published
                   ? colors.green
                   : pending
                     ? colors.blue
-                    : result.status === "unknown" || result.status === "skipped"
+                    : result.status === "unknown" || result.status === "skipped" || interrupted
                       ? colors.warning
                       : colors.destructive;
                 return (
@@ -1230,7 +1234,7 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
                               : pending
                                 ? colors.blueSoft
                                 : result.status === "unknown" ||
-                                    result.status === "skipped"
+                                    (result.status === "skipped" || interrupted)
                                   ? colors.warningSoft
                                   : colors.destructiveSoft,
                           },
@@ -1243,7 +1247,7 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
                               : pending
                                 ? "clock"
                                 : result.status === "unknown" ||
-                                    result.status === "skipped"
+                                    (result.status === "skipped" || interrupted)
                                   ? "help-circle"
                                   : "alert-circle"
                           }
@@ -1253,18 +1257,18 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
                         <Text
                           style={[styles.readinessChipText, { color: tone }]}
                         >
-                          {publishStatusLabel(result.status)}
+                          {interrupted ? "غير مؤكد" : publishStatusLabel(result.status)}
                         </Text>
                       </View>
                     </View>
-                    {!published && publishReasonLabel(result.reason) ? (
+                    {!published && publishChannelOutcomeReason(post.status, result.status, result.channel, result.reason) ? (
                       <Text
                         style={[
                           styles.detailsCaption,
                           { color: colors.mutedForeground },
                         ]}
                       >
-                        {publishReasonLabel(result.reason)}
+                        {publishChannelOutcomeReason(post.status, result.status, result.channel, result.reason)}
                       </Text>
                     ) : null}
                     {result.url ? (
@@ -1389,7 +1393,7 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
                       { color: colors.destructive },
                     ]}
                   >
-                    {result.status === "unknown"
+                    {result.status === "unknown" || result.status === "publishing"
                       ? `لم يتأكد النشر على ${platformLabel(result.channel)}.`
                       : `تعذّر النشر على ${platformLabel(result.channel)}.`}
                   </Text>

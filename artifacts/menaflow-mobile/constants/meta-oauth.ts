@@ -46,7 +46,7 @@ export function metaOAuthErrorMessage(
     case "subscription_limit":
       return (
         detail ||
-        "بلغت الحد الأقصى لقنوات خطتك الحالية. يمكنك الترقية لإضافة قنوات أخرى."
+        "بلغت الحد الأقصى لقنوات خطتك الحالية. افصل قناة قبل إضافة قناة أخرى."
       );
     case "connection_failed":
       return "تعذّر إكمال الاتصال بخدمات ميتا. حاول مرة أخرى بعد قليل.";

@@ -1,5 +1,12 @@
+import { recoverLegacyQuotaPublications } from "./product-publication-enqueue.ts";
+import { isPostQuotaError } from "./post-quota-error.ts";
+import {
+  getSubscriptionOverview,
+  notifyPostQuotaDenial,
+  notifyQuotaApproaching,
+} from "./subscriptions.ts";
 import { randomUUID } from "node:crypto";
-import { and, asc, eq, inArray, lt, lte, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, lt, lte, sql } from "drizzle-orm";
 import {
   db,
   menaMetaConnections,
@@ -16,6 +23,7 @@ import {
   isVerifiedActiveProduct,
   PRODUCT_PUBLICATION_MAX_AUTO_ATTEMPTS,
   productPublicationBackoffMs,
+  publicationJobFailureReason,
 } from "./product-publishing-logic.ts";
 import {
   productPostText,
@@ -255,6 +263,8 @@ async function preparePost(job: PublicationJob) {
     }
     return [createdPost];
   });
+  if (!job.postId)
+    await notifyQuotaApproaching(job.workspaceId, "postsCreated");
   return post;
 }
 
@@ -338,7 +348,8 @@ async function processPublicationJob(job: PublicationJob): Promise<void> {
     await updateJob(job, {
       status,
       permalink: result.url ?? null,
-      lastError: status === "published" ? null : (reason ?? result.status),
+      lastError:
+        status === "published" ? null : publicationJobFailureReason(result),
       completedAt: new Date(),
     });
     notifyPostsChanged(job.ownerId);
@@ -438,11 +449,19 @@ async function processPublicationJob(job: PublicationJob): Promise<void> {
           publicationJobFence(job),
         ),
       );
+    const failureReason = publicationJobFailureReason({
+      status:
+        (latestResults[job.channel] as { status?: string } | undefined)
+          ?.status ?? "failed",
+      reason,
+    });
     await updateJob(job, {
-      status: isProductPublicationActionRequired(reason)
-        ? "action_required"
-        : "failed",
-      lastError: reason,
+      status:
+        failureReason === "PUBLISH_RESULT_UNCERTAIN" ||
+        isProductPublicationActionRequired(reason)
+          ? "action_required"
+          : "failed",
+      lastError: failureReason,
       completedAt: new Date(),
     });
     notifyPostsChanged(job.ownerId);
@@ -588,6 +607,25 @@ export async function processProductPublicationQueue(): Promise<void> {
       }
     }
 
+    // Recheck each workspace under the same lock as enqueue and retry, so a
+    // legacy recovery cannot resurrect a duplicate while another job is active.
+    const old = await db
+      .selectDistinct({ workspaceId: productPublicationJobs.workspaceId })
+      .from(productPublicationJobs)
+      .where(
+        and(
+          inArray(productPublicationJobs.status, ["failed", "action_required"]),
+          eq(
+            productPublicationJobs.lastError,
+            "SUBSCRIPTION_LIMIT_REACHED:posts",
+          ),
+          isNull(productPublicationJobs.postId),
+        ),
+      )
+      .limit(25);
+    for (const entry of old)
+      await recoverLegacyQuotaPublications(entry.workspaceId, new Date());
+
     const jobs = await db.transaction(async (transaction) => {
       const queued = await transaction
         .select()
@@ -622,6 +660,33 @@ export async function processProductPublicationQueue(): Promise<void> {
       try {
         await processPublicationJob(job);
       } catch (error) {
+        // The trigger runs before any post or external publish is committed. A
+        // quota denial is safe to retry, unlike an uncertain Meta publish.
+        if (!job.postId && isPostQuotaError(error)) {
+          await notifyPostQuotaDenial(job.workspaceId);
+          let retryAt = new Date(Date.now() + 60 * 60 * 1000);
+          try {
+            const overview = await getSubscriptionOverview(job.workspaceId);
+            const end = overview.periodEnd
+              ? new Date(overview.periodEnd)
+              : null;
+            if (end && Number.isFinite(end.getTime()) && end > new Date())
+              retryAt = end;
+          } catch (overviewError) {
+            logger.warn(
+              { err: overviewError, jobId: job.id },
+              "Could not determine quota renewal; retrying later",
+            );
+          }
+          await updateJob(job, {
+            status: "queued",
+            lastError: "SUBSCRIPTION_LIMIT_REACHED:posts",
+            nextRunAt: retryAt,
+            attempts: Math.max(0, job.attempts - 1),
+            completedAt: null,
+          });
+          continue;
+        }
         const reason =
           error instanceof Error ? error.message : "PRODUCT_PUBLISH_FAILED";
         await updateJob(job, {

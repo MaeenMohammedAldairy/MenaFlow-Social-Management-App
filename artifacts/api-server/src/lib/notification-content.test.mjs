@@ -489,3 +489,18 @@ test("an unspecified subjectKind still behaves as a product", () => {
   assert.equal(content.title, "فشل نشر منتج");
   assert.equal(content.data.route, "/(tabs)/products");
 });
+
+test("subscription warnings are distinct per threshold, meter, period and trial", () => {
+  const at = new Date("2026-12-01T00:00:00Z");
+  const base = { eventType: "subscription_warning", kind: "quota", meter: "postsCreated", used: 8, limit: 10, periodKey: "2026-12", at };
+  const warning = buildNotificationContent(base);
+  const exhausted = buildNotificationContent({ eventType: "quota_exhausted", meter: "postsCreated", used: 10, limit: 10, periodKey: "2026-12", at });
+  const trial = buildNotificationContent({ eventType: "subscription_warning", kind: "trial", trialEndEpoch: 1234, at });
+  assert.match(warning.title, /اقتربت/);
+  assert.match(trial.title, /التجريبية/);
+  assert.notEqual(warning.dedupeKey, exhausted.dedupeKey);
+  assert.notEqual(warning.dedupeKey, buildNotificationContent({ ...base, meter: "aiGenerations" }).dedupeKey);
+  assert.notEqual(warning.dedupeKey, buildNotificationContent({ ...base, periodKey: "2027-01" }).dedupeKey);
+  assert.equal(trial.data.route, "/(tabs)/more/settings");
+  assert.match(buildNotificationContent({ eventType: "quota_exhausted", meter: "channels", used: 2, limit: 2, periodKey: "2026-12", at }).body, /افصل قناة/);
+});

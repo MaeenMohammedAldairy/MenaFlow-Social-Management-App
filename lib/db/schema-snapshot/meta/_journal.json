@@ -239,6 +239,13 @@
       "when": 1796954360819,
       "tag": "0033_romantic_sentinels",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1796956603009,
+      "tag": "0034_amazing_wraith",
+      "breakpoints": true
     }
   ]
 }

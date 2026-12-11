@@ -1,5 +1,6 @@
 -- Keep external identity deletion retryable after the workspace and its
 -- workspace-scoped deletion request have been erased.
+-- Recorded on the MenaFlow production project as 20261211014712.
 CREATE TABLE IF NOT EXISTS public.mena_clerk_account_deletion_jobs (
   user_id text PRIMARY KEY,
   status text NOT NULL DEFAULT 'pending',

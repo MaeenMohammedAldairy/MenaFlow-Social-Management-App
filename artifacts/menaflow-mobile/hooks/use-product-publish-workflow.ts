@@ -8,7 +8,7 @@ import {
   getSocialConnections,
 } from "@workspace/api-client-react";
 import { isLocalAuthDisabled } from "@/constants/auth";
-import { parseLastPublication } from "@/lib/catalog-card";
+import { parseLastPublication, publicationPollInterval } from "@/lib/catalog-card";
 import {
   generateProductPostText,
   getProductPublicationJobs,
@@ -131,8 +131,7 @@ export function useProductPublishWorkflow({
     queryFn: () => getProductPublicationJobs(requestKey!),
     enabled: isFocused && canQuery && Boolean(requestKey),
     retry: false,
-    refetchInterval: (query) =>
-      query.state.data?.summary.inProgress ? 2000 : false,
+    refetchInterval: (query) => publicationPollInterval(query.state.data),
   });
   const publicationSettled = Boolean(
     requestKey && publication.data && publication.data.summary.inProgress === 0,
@@ -159,8 +158,8 @@ export function useProductPublishWorkflow({
 
   // The batch that was in flight when the app closed is not lost: the request
   // key is remembered locally, so the catalog status panel comes back on the
-  // next launch instead of vanishing with the process. A key older than a day
-  // is dropped.
+  // next launch instead of vanishing with the process. A key older than 45 days
+  // is dropped, allowing quota-paused jobs to survive a monthly reset.
   const lastPublicationStorageKey = `menaflow.last-publication:${userKey}`;
   useEffect(() => {
     if (!restoreLastPublication) return;

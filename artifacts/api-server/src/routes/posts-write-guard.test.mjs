@@ -5,6 +5,10 @@ import express from "express";
 const state = {
   currentPost: null,
   insertedValues: null,
+  verification: null,
+  savedVerification: null,
+  failActivity: false,
+  changed: 0,
 };
 
 const chain = (rows) => ({
@@ -18,9 +22,10 @@ const chain = (rows) => ({
 const dbMock = mock.module("@workspace/db", {
   namedExports: {
     db: {
-      select: () => chain(state.currentPost ? [state.currentPost] : []),
+      select: (fields) => chain(fields?.pageId ? [{ pageId: "page-1" }] : state.currentPost ? [state.currentPost] : []),
       insert: () => ({
         values: (values) => {
+          if (state.failActivity) throw new Error("simulated activity failure");
           state.insertedValues = values;
           return {
             onConflictDoNothing: () => ({
@@ -49,8 +54,14 @@ const wsMock = mock.module("../lib/workspace-context.ts", {
     requestWorkspaceId: () => "ws-1",
   },
 });
+const subscriptionMock = mock.module("../lib/subscriptions.ts", {
+  namedExports: { notifyPostQuotaDenial: async () => {}, notifyQuotaApproaching: async () => {} },
+});
+const verificationMock = mock.module("../lib/product-publication-verification.ts", {
+  namedExports: { saveFacebookVerification: async () => state.savedVerification },
+});
 const eventsMock = mock.module("../lib/post-events.ts", {
-  namedExports: { notifyPostsChanged: () => {} },
+  namedExports: { notifyPostsChanged: () => { state.changed += 1; } },
 });
 const domainMock = mock.module("./posts-domain.ts", {
   namedExports: {
@@ -64,13 +75,13 @@ const domainMock = mock.module("./posts-domain.ts", {
   },
 });
 const metaMock = mock.module("../lib/meta-publishing.ts", {
-  namedExports: { verifyFacebookPublishStatus: async () => ({}) },
+  namedExports: { verifyFacebookPublishStatus: async () => state.verification ?? ({}) },
 });
 const publishMock = mock.module("../lib/post-publish.ts", {
   namedExports: {
     markPostPublishFailed: async () => {},
     publishClaimedPost: async () => ({}),
-    summarizePublishResults: () => ({}),
+    summarizePublishResults: () => ({ fullyPublished: true, error: null }),
   },
 });
 const recoveryMock = mock.module("../lib/post-publish-recovery.ts", {
@@ -84,7 +95,7 @@ const activityMock = mock.module("../lib/post-activity.ts", {
 });
 
 test.after(() => {
-  for (const m of [dbMock, authMock, wsMock, eventsMock, domainMock, metaMock, publishMock, recoveryMock, activityMock]) {
+  for (const m of [dbMock, authMock, wsMock, subscriptionMock, verificationMock, eventsMock, domainMock, metaMock, publishMock, recoveryMock, activityMock]) {
     m.restore();
   }
 });
@@ -179,5 +190,25 @@ test("POST /posts/:id/publish refuses draft and review posts before claiming", a
     });
     assert.equal(res.status, 409, status);
     assert.equal((await res.json()).code, "POST_NOT_APPROVED", status);
+  }
+});
+
+ test("Facebook verification remains successful if the activity record fails after saving", async () => {
+  state.currentPost = { id: "p-verify", workspaceId: "ws-1", status: "failed", channels: ["facebook"], publishResults: { facebook: { status: "unknown" } }, updatedAt: new Date() };
+  state.savedVerification = { ...state.currentPost, status: "published", publishResults: { facebook: { status: "published", postId: "remote" } } };
+  state.verification = { status: "found", result: { status: "published", postId: "remote", url: null } };
+  state.failActivity = true;
+  state.changed = 0;
+  try {
+    const response = await fetch(`${base}/posts/p-verify/verify-facebook`, { method: "POST" });
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.status, "found");
+    assert.equal(body.post.status, "published");
+    assert.equal(state.changed, 1);
+  } finally {
+    state.failActivity = false;
+    state.verification = null;
+    state.savedVerification = null;
   }
 });

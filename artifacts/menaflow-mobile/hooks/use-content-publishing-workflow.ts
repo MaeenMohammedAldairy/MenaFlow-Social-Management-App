@@ -154,7 +154,12 @@ export function useContentPublishingWorkflow({
     setVerificationFeedback((current) => ({ ...current, [postId]: "" }));
     try {
       const result = await verifyFacebookPost(postId);
-      await refreshPosts();
+      let refreshFailed = false;
+      try {
+        await refreshPosts();
+      } catch {
+        refreshFailed = true;
+      }
       const message =
         result.status === "found"
           ? "تأكدنا أن المنشور موجود على فيسبوك. تم تحديث حالته دون إعادة نشره."
@@ -162,7 +167,10 @@ export function useContentPublishingWorkflow({
             ? "لم يُعثر على المنشور في سجلات فيسبوك بعد فحص موجز الصفحة. لم تتم إعادة إرساله؛ يمكنك اختيار إعادة المحاولة يدويًا."
             : (publishReasonLabel(result.reason) ??
               "تعذّر التحقق من فيسبوك. لم تتم إعادة إرسال المنشور. تحقق من اتصال Meta وصلاحيات الصفحة ثم أعد الفحص.");
-      setVerificationFeedback((current) => ({ ...current, [postId]: message }));
+      const feedback = refreshFailed ? `${message} تعذر تحديث القائمة؛ حدّثها يدويًا.` : message;
+      setVerificationFeedback((current) => ({ ...current, [postId]: feedback }));
+      // The post may disappear from a filtered list after its status changes.
+      showAppNotice({ title: "التحقق من فيسبوك", message: feedback, tone: result.status === "found" ? "success" : "info" });
     } catch (error) {
       setVerificationFeedback((current) => ({
         ...current,

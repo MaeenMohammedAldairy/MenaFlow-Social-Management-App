@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   buildProductPublicationMatrix,
+  samePublicationMatrix,
   describeInFlightPublications,
   inFlightPublicationPairs,
   composeProductPostBody,
@@ -279,4 +280,28 @@ test("expired tokens, missing publish scopes and over-limit IG captions require 
   assert.equal(productPublicationBackoffMs(1), 30_000);
   assert.equal(productPublicationBackoffMs(2), 60_000);
   assert.equal(productPublicationBackoffMs(3), 120_000);
+});
+
+test("an idempotency key identifies one exact publication matrix", () => {
+  const a = { productId: "p1", channel: "facebook", accountId: "a" };
+  const b = { productId: "p2", channel: "instagram", accountId: "b" };
+  assert.equal(samePublicationMatrix([a, b], [b, a]), true);
+  assert.equal(samePublicationMatrix([a, b], [a]), false);
+  assert.equal(samePublicationMatrix([a, b], [a, { ...b, accountId: "other" }]), false);
+  assert.equal(samePublicationMatrix([a, a], [a, a]), false);
+});
+
+test("legacy duplicates and quota-paused jobs cannot be retried blindly", async () => {
+  const { isProductPublicationRetryable } = await import("./product-publishing-logic.ts");
+  assert.equal(isProductPublicationRetryable({ status: "action_required", lastError: "PRODUCT_PUBLICATION_DUPLICATE_IN_FLIGHT" }), false);
+  assert.equal(isProductPublicationRetryable({ status: "failed", lastError: "SUBSCRIPTION_LIMIT_REACHED:posts" }), false);
+});
+
+test("uncertain provider results use a stable marker while preserving resolved results", async () => {
+  const { publicationJobFailureReason, publicationOutcomeUncertain } = await import("./product-publishing-logic.ts");
+  assert.equal(publicationJobFailureReason({status: "unknown", reason: "META_RESPONSE_MISSING_POST_ID"}), "PUBLISH_RESULT_UNCERTAIN");
+  assert.equal(publicationJobFailureReason({status: "failed", reason: "META_ACCOUNT_NOT_CONNECTED"}), "META_ACCOUNT_NOT_CONNECTED");
+  assert.equal(publicationOutcomeUncertain({channel: "facebook", lastError: "NETWORK", publishResults: { facebook: {status: "unknown"} }}), true);
+  assert.equal(publicationOutcomeUncertain({channel: "facebook", lastError: "PUBLISH_RESULT_UNCERTAIN", publishResults: { facebook: {status: "failed"} }}), false);
+  assert.equal(publicationOutcomeUncertain({channel: "facebook", lastError: "PUBLISH_RESULT_UNCERTAIN", publishResults: null}), true);
 });
