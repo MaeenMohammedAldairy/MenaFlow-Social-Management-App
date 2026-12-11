@@ -1720,6 +1720,56 @@ export const GetKnownPostIdsResponse = zod.object({
 
 
 /**
+ * @summary Get a single post by ID for the active workspace
+ */
+export const GetPostParams = zod.object({
+  "id": zod.coerce.string()
+})
+
+export const GetPostResponse = zod.object({
+  "id": zod.string(),
+  "title": zod.string(),
+  "body": zod.string(),
+  "channels": zod.array(zod.enum(['instagram', 'facebook', 'whatsapp'])),
+  "status": zod.enum(['draft', 'review', 'approved', 'scheduled', 'publishing', 'published', 'failed']).describe('`publishing` while a publish attempt is in flight, `failed` when one failed — the two the app needs most and the contract used to omit.'),
+  "sourceType": zod.string().describe('How the post came to exist; "manual" unless it came from a message.'),
+  "sourceMessageId": zod.string().nullable(),
+  "sourceGroupJid": zod.string().nullable(),
+  "sourceGroupName": zod.string().nullable(),
+  "sourceMessageDate": zod.string().datetime({"offset":true}).nullable(),
+  "sourceText": zod.string().nullable(),
+  "metadata": zod.record(zod.string(), zod.unknown()),
+  "mediaUrls": zod.array(zod.string()).describe('Signed URLs, valid for a limited time; re-fetch rather than cache.'),
+  "mediaPreviewUrls": zod.array(zod.string()),
+  "autoPublish": zod.boolean(),
+  "autoPublishChannels": zod.array(zod.enum(['facebook', 'instagram', 'whatsapp'])),
+  "publishResults": zod.record(zod.string(), zod.object({
+  "status": zod.enum(['published', 'failed', 'unknown', 'publishing', 'skipped']).describe('`unknown` means the platform was asked but did not answer; the post may be live. Verify before retrying or the merchant gets a duplicate.'),
+  "postId": zod.string().optional(),
+  "url": zod.string().nullish(),
+  "reason": zod.string().optional(),
+  "attemptedAt": zod.string().datetime({"offset":true}).optional()
+})).describe('The last publish attempt per channel.'),
+  "metrics": zod.array(zod.object({
+  "channel": zod.enum(['facebook', 'instagram']),
+  "impressions": zod.number().nullable(),
+  "reach": zod.number().nullable(),
+  "likes": zod.number().nullable(),
+  "comments": zod.number().nullable(),
+  "shares": zod.number().nullable(),
+  "saves": zod.number().nullable(),
+  "clicks": zod.number().nullable(),
+  "fetchedAt": zod.string().datetime({"offset":true}).nullable().describe('When these numbers were read from Meta. Null when the last refresh failed, because a failed read cannot vouch for when the stored numbers are from.'),
+  "error": zod.string().nullable().describe('The last refresh\'s failure, if it failed.')
+}).describe('One channel\'s engagement for a published post, as last stored by the background refresh. Read from the database, never fetched while the list renders. A null counter means the platform does not report it (saves on Facebook) or the read did not return it — never that the count is zero.')).describe('Per-channel engagement, stored by the background refresh. Empty until a published post has been measured once.'),
+  "scheduledAt": zod.string().datetime({"offset":true}).nullable().describe('Due time for posts with status "scheduled"; null otherwise.'),
+  "error": zod.string().nullable().describe('Why the last publish failed, already worded for the merchant.'),
+  "createdAt": zod.string().datetime({"offset":true}),
+  "updatedAt": zod.string().datetime({"offset":true}).nullable()
+})
+
+
+/**
  * Owner-only. Only the properties present are changed. Content edits (title, body, channels, mediaUrls, metadata) are refused with 409 while the post is being published. Moving a post to "approved" runs the readiness check and returns as soon as the approval is recorded — auto-publish, where the workspace enables it, is done by a background worker. "scheduled" (or a non-null scheduledAt) requires a future instant.
  * @summary Update a post
  */

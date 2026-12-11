@@ -122,7 +122,7 @@ export function buildMetricSnapshotRows(input: {
           : !input.outcome.ok
             ? "failed"
             : rawValue === null
-              ? "unavailable"
+              ? (input.outcome.error ? "failed" : "unavailable")
               : "available";
     return {
       id: idFactory(),

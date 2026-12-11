@@ -450,4 +450,64 @@ router.get("/posts/events", requireWorkspace, (req, res) => {
   });
 });
 
+router.get("/posts/:id", requireWorkspace, async (req, res) => {
+  const ownerId = requireOwnerId(req, res);
+  const workspaceId = requestWorkspaceId(req);
+  if (!ownerId) return;
+  const postId = typeof req.params.id === "string" ? req.params.id.trim() : "";
+  if (!postId || postId.length > 150) {
+    res.status(400).json({ error: "معرّف المنشور غير صالح." });
+    return;
+  }
+
+  try {
+    const requestHost = req.get("host");
+    const requestOrigin = requestHost
+      ? `${req.protocol}://${requestHost}`
+      : undefined;
+    const [row] = await db
+      .select()
+      .from(posts)
+      .where(and(eq(posts.id, postId), eq(posts.workspaceId, workspaceId)))
+      .limit(1);
+    if (!row) {
+      res.status(404).json({ error: "المنشور غير موجود في مساحة العمل الحالية." });
+      return;
+    }
+
+    const allMediaIds = normalizePostMediaUrls(row.mediaUrls);
+    const [authorizedMediaIds, metrics, groupSelection] = await Promise.all([
+      workspaceMediaIds(workspaceId, allMediaIds),
+      postMetricsForPostIds([row.id]),
+      row.sourceGroupJid
+        ? db
+            .select({ groupName: menaWhatsAppGroupSelections.groupName })
+            .from(menaWhatsAppGroupSelections)
+            .where(
+              and(
+                eq(menaWhatsAppGroupSelections.workspaceId, workspaceId),
+                eq(menaWhatsAppGroupSelections.groupJid, row.sourceGroupJid),
+              ),
+            )
+            .limit(1)
+            .then((rows) => rows[0]?.groupName)
+        : Promise.resolve(undefined),
+    ]);
+
+    res.json(
+      await responseForRow(
+        row,
+        workspaceId,
+        groupSelection,
+        authorizedMediaIds,
+        requestOrigin,
+        metrics.get(row.id),
+      ),
+    );
+  } catch (error) {
+    logger.error({ error, postId }, "Error fetching post");
+    res.status(500).json({ error: "تعذر تحميل المنشور." });
+  }
+});
+
 export default router;

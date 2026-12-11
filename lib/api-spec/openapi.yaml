@@ -1853,6 +1853,43 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
   /posts/{id}:
+    get:
+      operationId: getPost
+      tags: [posts]
+      security:
+        - bearerAuth: []
+      summary: Get a single post by ID for the active workspace
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Post
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PostItem"
+        "400":
+          description: Invalid post ID
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: Post not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
     patch:
       operationId: updatePost
       tags: [posts]

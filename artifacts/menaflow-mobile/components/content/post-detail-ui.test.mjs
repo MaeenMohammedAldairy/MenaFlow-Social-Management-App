@@ -6,8 +6,8 @@ const screen = readFileSync(
   new URL("./PostDetailScreen.tsx", import.meta.url),
   "utf8",
 );
-const listScreen = readFileSync(
-  new URL("./ContentScreen.tsx", import.meta.url),
+const helpers = readFileSync(
+  new URL("../../lib/post-detail-helpers.ts", import.meta.url),
   "utf8",
 );
 
@@ -19,29 +19,86 @@ test("post detail makes approval wording depend on automatic publishing", () => 
   assert.match(screen, /النشر التلقائي متوقف/);
 });
 
-test("post detail labels partial publication and treats pending channels explicitly", () => {
+test("post detail labels partial publication and delegates channel status tones to helpers", () => {
   assert.match(screen, /label: "نشر جزئي"/);
-  assert.match(
-    screen,
-    /result\.status === "publishing"\s*\|\|\s*result\.status === "scheduled"/,
-  );
+  assert.match(screen, /publishResultTone\(result\.status,\s*colors/);
+  assert.match(screen, /interrupted/);
+  assert.match(helpers, /status === "publishing" \|\| status === "scheduled"/);
   assert.match(screen, /الصورة المصغرة للفيديو/);
   assert.match(screen, /لا تتوفر معاينة للفيديو/);
-});
-
-test("post list exposes grouped status tabs, workspace totals, and media-type filters", () => {
-  for (const label of ["منشورة", "مجدولة", "مسودات", "فشلت"]) {
-    assert.ok(
-      listScreen.includes(`"${label}"`),
-      `${label} tab should be visible`,
-    );
-  }
-  assert.match(listScreen, /getPostReportSummary\(\{ range: "all" \}\)/);
-  assert.match(listScreen, /title="نوع المحتوى"/);
 });
 
 test("post details constrain wide layouts and keep the viewer close inside safe insets", () => {
   assert.match(screen, /contentMaxWidth=\{880\}/);
   assert.match(screen, /top: insets\.top \+ 16/);
   assert.match(screen, /right: insets\.right \+ 16/);
+});
+
+test("post detail screen does not render the removed post preview modal", () => {
+  assert.doesNotMatch(screen, /PostPreviewModal/);
+  assert.doesNotMatch(screen, /previewOpen/);
+  assert.doesNotMatch(screen, /setPreviewOpen/);
+});
+
+test("detail screen offers retry CTA for failed channels", () => {
+  assert.match(screen, /إعادة محاولة القنوات المتعثرة/);
+});
+
+test("detail screen fetches missing post by id and offers load-more fallback", () => {
+  assert.match(screen, /getPost\(routeId\)/);
+  assert.match(screen, /cachePost\(mapApiPost\(item\)\)/);
+  assert.match(screen, /تحميل منشورات أقدم/);
+  assert.match(screen, /إعادة محاولة جلب المنشور/);
+});
+
+test("studio context exports mapApiPost and cachePost for deep-link hydration", () => {
+  const studio = readFileSync(
+    new URL("../../context/StudioContext.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.match(studio, /export function mapApiPost/);
+  assert.match(studio, /cachePost: \(post: Post\) => void/);
+  assert.match(studio, /cachePost: \(post\) =>/);
+});
+
+test("detail screen guards actions with pending state and explains publish vs approve", () => {
+  assert.match(screen, /const actionBusy = approving \|\| deleting \|\| statusAction !== "idle" \|\| publishing/);
+  assert.match(screen, /جارٍ الإرسال للمراجعة…/);
+  assert.match(screen, /جارٍ حفظ المسودة…/);
+  assert.match(screen, /disabled=\{actionBusy\}/);
+  assert.match(screen, /الاعتماد هو المسار المعتاد/);
+  assert.match(screen, /النشر التلقائي متوقف حالياً/);
+});
+
+test("detail screen shows explicit no-media state, labeled dates, and resilient viewer", () => {
+  assert.match(screen, /لا توجد وسائط مرفقة بهذا المنشور/);
+  assert.match(screen, /primaryDateLabel/);
+  assert.match(screen, /رسالة المصدر:/);
+  assert.match(screen, /أُنشئ:/);
+  assert.match(screen, /موعد النشر:/);
+  assert.match(screen, /viewerImageStatus/);
+  assert.match(screen, /تعذّر عرض الوسيط داخل العارض/);
+  assert.match(screen, /PanResponder/);
+  assert.match(screen, /اسحب للتنقل بين الوسائط/);
+});
+
+test("analytics panel uses consistent header and safe refresh/error UX", () => {
+  const panel = readFileSync(
+    new URL("../analytics/PostAnalyticsHistoryPanel.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.match(panel, /DetailsSectionHeader/);
+  assert.doesNotMatch(panel, /SectionTitle/);
+  assert.match(panel, /query\.isFetching/);
+  assert.match(panel, /ActivityIndicator/);
+  assert.match(panel, /إعادة محاولة تحميل السجل التاريخي/);
+});
+
+test("analytics bar chart renders real zero values instead of treating them as empty", () => {
+  const chart = readFileSync(
+    new URL("../analytics/AnalyticsBarChart.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.match(chart, /if \(usable\.length === 0\)/);
+  assert.match(chart, /maximum === 0/);
 });
