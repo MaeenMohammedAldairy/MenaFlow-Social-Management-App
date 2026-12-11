@@ -126,7 +126,10 @@ test(
         // name a table this migration adds or widens.
         "20261210160000_extraction_album_orphan_reason.sql",
         // The operator audit ledger written by the manual plan-activation route.
+        // Applied to the live project as version `20261211003654`.
         "20261211003654_operator_audit_events.sql",
+        // Durable Clerk account-deletion outbox. Applied to the live project as
+        // version `20261211014712`, so the file sorts after operator audit.
         "20261211014712_clerk_account_deletion_jobs.sql",
         // Allows subscription-warning events in the push outbox.
         "20261211021235_subscription_warning_notifications.sql",

@@ -1,13 +1,5 @@
 import { randomUUID } from "node:crypto";
-import {
-  and,
-  eq,
-  gt,
-  isNull,
-  isNotNull,
-  notExists,
-  or,
-} from "drizzle-orm";
+import { and, eq, gt, isNull, isNotNull, notExists, or } from "drizzle-orm";
 import {
   db,
   menaMetaConnections,
@@ -248,9 +240,11 @@ let reconciliationRunning = false;
 
 function needsSubscriptionRetry(
   platform: MetaIntegration,
-  accountId: typeof menaMetaConnections.pageId | typeof menaMetaConnections.instagramUserId,
+  accountId:
+    | typeof menaMetaConnections.pageId
+    | typeof menaMetaConnections.instagramUserId,
   retryBefore: Date,
- ) {
+) {
   const currentSubscription = db
     .select({ id: menaMetaWebhookSubscriptions.id })
     .from(menaMetaWebhookSubscriptions)
@@ -284,7 +278,10 @@ function needsSubscriptionRetry(
 }
 
 export async function processMetaWebhookSubscriptionQueue(): Promise<void> {
-  if (reconciliationRunning || !process.env.MENA_META_WEBHOOK_VERIFY_TOKEN?.trim()) {
+  if (
+    reconciliationRunning ||
+    !process.env.MENA_META_WEBHOOK_VERIFY_TOKEN?.trim()
+  ) {
     return;
   }
   reconciliationRunning = true;

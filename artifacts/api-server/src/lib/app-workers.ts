@@ -43,7 +43,10 @@ import { purgeOldInboundWebhookEvents } from "./inbound-delivery-log";
 import { processScheduledPostsQueue } from "./scheduled-posts";
 import { processApprovedPostsQueue } from "./approved-posts";
 import { recoverStalePublishingPosts } from "./post-publish-recovery";
-import { processWorkspaceDeletionQueue } from "./workspace-deletion";
+import {
+  processClerkAccountDeletionQueue,
+  processWorkspaceDeletionQueue,
+} from "./workspace-deletion";
 import { runWhatsAppWebhookSelfHeal } from "./whatsapp-webhook-self-heal";
 import {
   isPushDeliveryConfigured,
@@ -59,6 +62,7 @@ type WorkerName =
   | "approved-posts"
   | "post-publish-recovery"
   | "workspace-deletion"
+  | "clerk-account-deletion"
   | "auto-reply-recovery"
   | "meta-auto-replies"
   | "meta-order-confirmations"
@@ -193,6 +197,15 @@ const workers: WorkerDefinition[] = [
     run: processWorkspaceDeletionQueue,
     disabledMessage: "Workspace deletion worker disabled",
     errorMessage: "Workspace deletion queue poll failed",
+  },
+  {
+    name: "clerk-account-deletion",
+    intervalMs: 60_000,
+    enabled: () => Boolean(process.env.CLERK_SECRET_KEY?.trim()),
+    run: processClerkAccountDeletionQueue,
+    disabledMessage:
+      "Clerk account deletion retries disabled because CLERK_SECRET_KEY is not configured",
+    errorMessage: "Clerk account deletion queue poll failed",
   },
   {
     name: "auto-reply-recovery",
@@ -375,7 +388,8 @@ const workers: WorkerDefinition[] = [
     // no longer exists — and without this pass the table only ever grows.
     name: "push-token-retention",
     intervalMs: 6 * 60 * 60_000,
-    enabled: () => process.env.PUSH_NOTIFICATION_WORKER_ENABLED !== "false",
+    // Token cleanup does not need Expo delivery to be configured or enabled.
+    enabled: () => true,
     run: pruneStalePushTokens,
     disabledMessage: "Push token retention worker disabled",
     errorMessage: "Push token retention purge failed",
@@ -385,9 +399,8 @@ const workers: WorkerDefinition[] = [
     // purging them hourly is what keeps that constraint from growing forever.
     name: "push-notification-retention",
     intervalMs: 60 * 60 * 1000,
-    enabled: () =>
-      process.env.PUSH_NOTIFICATION_WORKER_ENABLED !== "false" &&
-      isPushDeliveryConfigured(),
+    // Settled outbox/receipt cleanup is independent of Expo send credentials.
+    enabled: () => true,
     run: async () => {
       const outbox = await purgeSettledPushNotifications();
       const receipts = await purgeSettledPushReceipts();

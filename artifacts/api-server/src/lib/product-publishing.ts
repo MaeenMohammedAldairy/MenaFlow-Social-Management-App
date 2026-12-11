@@ -57,19 +57,37 @@ async function resolveProductName(job: PublicationJob): Promise<string | null> {
   return product?.name ?? null;
 }
 
+/** True only while this exact claim still owns the publication job. */
+function publicationJobFence(job: PublicationJob) {
+  return sql`EXISTS (
+    SELECT 1
+    FROM public.mena_product_publication_jobs owning_job
+    WHERE owning_job.id = ${job.id}
+      AND owning_job.workspace_id = ${job.workspaceId}
+      AND owning_job.status = 'processing'
+      AND owning_job.attempts = ${job.attempts}
+  )`;
+}
+
 async function updateJob(
   job: PublicationJob,
   values: Partial<typeof productPublicationJobs.$inferInsert>,
 ): Promise<void> {
-  await db
+  const updated = await db
     .update(productPublicationJobs)
     .set({ ...values, updatedAt: new Date() })
     .where(
       and(
         eq(productPublicationJobs.id, job.id),
         eq(productPublicationJobs.workspaceId, job.workspaceId),
+        eq(productPublicationJobs.status, "processing"),
+        eq(productPublicationJobs.attempts, job.attempts),
       ),
-    );
+    )
+    .returning({ id: productPublicationJobs.id });
+  // A stale-recovery pass or a later claim owns the row now. The old worker
+  // must neither overwrite its outcome nor enqueue a duplicate alert.
+  if (updated.length === 0) return;
 
   // Hooked here rather than at each failure branch, so the four existing ones —
   // and any branch added later — cannot forget to tell the merchant. A job that
@@ -168,6 +186,30 @@ async function preparePost(job: PublicationJob) {
 
   const postId = job.postId ?? randomUUID();
   const [post] = await db.transaction(async (transaction) => {
+    // Fence before touching the post. A stale worker that arrives after
+    // recovery or a newer claim must not resurrect the job by writing
+    // `processing` back over it, nor reset the post to `publishing`.
+    const [ownedJob] = await transaction
+      .update(productPublicationJobs)
+      .set({
+        postId,
+        status: "processing",
+        lastError: null,
+        startedAt: job.startedAt ?? new Date(),
+        completedAt: null,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(productPublicationJobs.id, job.id),
+          eq(productPublicationJobs.workspaceId, job.workspaceId),
+          eq(productPublicationJobs.status, "processing"),
+          eq(productPublicationJobs.attempts, job.attempts),
+        ),
+      )
+      .returning();
+    if (!ownedJob) throw new Error("PRODUCT_PUBLICATION_CLAIM_LOST");
+
     if (!job.postId) {
       await transaction.insert(posts).values({
         id: postId,
@@ -204,32 +246,19 @@ async function preparePost(job: PublicationJob) {
         .update(posts)
         .set({ status: "publishing", error: null, updatedAt: new Date() })
         .where(
-          and(eq(posts.id, postId), eq(posts.workspaceId, job.workspaceId)),
+          and(
+            eq(posts.id, postId),
+            eq(posts.workspaceId, job.workspaceId),
+            publicationJobFence(job),
+          ),
         );
     }
-    const [updatedJob] = await transaction
-      .update(productPublicationJobs)
-      .set({
-        postId,
-        status: "processing",
-        lastError: null,
-        startedAt: job.startedAt ?? new Date(),
-        completedAt: null,
-        updatedAt: new Date(),
-      })
-      .where(
-        and(
-          eq(productPublicationJobs.id, job.id),
-          eq(productPublicationJobs.workspaceId, job.workspaceId),
-        ),
-      )
-      .returning();
     const [createdPost] = await transaction
       .select()
       .from(posts)
       .where(and(eq(posts.id, postId), eq(posts.workspaceId, job.workspaceId)))
       .limit(1);
-    if (!updatedJob || !createdPost) {
+    if (!createdPost) {
       throw new Error("PRODUCT_POST_PREPARATION_FAILED");
     }
     return [createdPost];
@@ -253,7 +282,11 @@ async function processPublicationJob(job: PublicationJob): Promise<void> {
           .update(posts)
           .set({ publishResults: latestResults, updatedAt: new Date() })
           .where(
-            and(eq(posts.id, post.id), eq(posts.workspaceId, job.workspaceId)),
+            and(
+              eq(posts.id, post.id),
+              eq(posts.workspaceId, job.workspaceId),
+              publicationJobFence(job),
+            ),
           );
       },
       job.workspaceId,
@@ -272,7 +305,11 @@ async function processPublicationJob(job: PublicationJob): Promise<void> {
         .update(posts)
         .set({ status: "approved", error: reason, updatedAt: new Date() })
         .where(
-          and(eq(posts.id, post.id), eq(posts.workspaceId, job.workspaceId)),
+          and(
+            eq(posts.id, post.id),
+            eq(posts.workspaceId, job.workspaceId),
+            publicationJobFence(job),
+          ),
         );
       await updateJob(job, {
         status: "queued",
@@ -302,18 +339,100 @@ async function processPublicationJob(job: PublicationJob): Promise<void> {
         updatedAt: new Date(),
       })
       .where(
-        and(eq(posts.id, post.id), eq(posts.workspaceId, job.workspaceId)),
+        and(
+          eq(posts.id, post.id),
+          eq(posts.workspaceId, job.workspaceId),
+          publicationJobFence(job),
+        ),
       );
     await updateJob(job, {
       status,
       permalink: result.url ?? null,
-      lastError: status === "published" ? null : publicationJobFailureReason(result),
+      lastError:
+        status === "published" ? null : publicationJobFailureReason(result),
       completedAt: new Date(),
     });
     notifyPostsChanged(job.ownerId);
   } catch (error) {
     const reason =
       error instanceof Error ? error.message : "META_PUBLISH_FAILED";
+    const channelResult = latestResults[job.channel] as
+      { status?: unknown; url?: unknown } | undefined;
+
+    // The Graph request can succeed before a later database/activity write
+    // fails. Never turn that confirmed success into a failed post or alert.
+    if (channelResult?.status === "published") {
+      try {
+        await db
+          .update(posts)
+          .set({
+            status: "published",
+            publishResults: latestResults,
+            error: null,
+            updatedAt: new Date(),
+          })
+          .where(
+            and(
+              eq(posts.id, post.id),
+              eq(posts.workspaceId, job.workspaceId),
+              publicationJobFence(job),
+            ),
+          );
+        await updateJob(job, {
+          status: "published",
+          permalink:
+            typeof channelResult.url === "string" ? channelResult.url : null,
+          lastError: null,
+          completedAt: new Date(),
+        });
+        notifyPostsChanged(job.ownerId);
+      } catch (settlementError) {
+        logger.error(
+          { err: settlementError, jobId: job.id, workspaceId: job.workspaceId },
+          "Confirmed product publication could not be fully settled",
+        );
+      }
+      return;
+    }
+
+    // `publishing` and `unknown` are intentionally not converted to failure:
+    // stale recovery will eventually mark the result uncertain, preventing a
+    // blind duplicate publish when the request may already have reached Meta.
+    if (
+      channelResult?.status === "publishing" ||
+      channelResult?.status === "unknown"
+    ) {
+      try {
+        await db
+          .update(posts)
+          .set({
+            status: "publishing",
+            publishResults: latestResults,
+            error: null,
+            updatedAt: new Date(),
+          })
+          .where(
+            and(
+              eq(posts.id, post.id),
+              eq(posts.workspaceId, job.workspaceId),
+              eq(posts.status, "publishing"),
+              publicationJobFence(job),
+            ),
+          );
+        await updateJob(job, {
+          status: "processing",
+          lastError: reason,
+          completedAt: null,
+        });
+      } catch (settlementError) {
+        logger.error(
+          { err: settlementError, jobId: job.id, workspaceId: job.workspaceId },
+          "Uncertain product publication could not be retained for recovery",
+        );
+      }
+      return;
+    }
+
     await db
       .update(posts)
       .set({
@@ -323,16 +442,25 @@ async function processPublicationJob(job: PublicationJob): Promise<void> {
         updatedAt: new Date(),
       })
       .where(
-        and(eq(posts.id, post.id), eq(posts.workspaceId, job.workspaceId)),
+        and(
+          eq(posts.id, post.id),
+          eq(posts.workspaceId, job.workspaceId),
+          eq(posts.status, "publishing"),
+          publicationJobFence(job),
+        ),
       );
     const failureReason = publicationJobFailureReason({
-      status: (latestResults[job.channel] as { status?: string } | undefined)?.status ?? "failed",
+      status:
+        (latestResults[job.channel] as { status?: string } | undefined)
+          ?.status ?? "failed",
       reason,
     });
     await updateJob(job, {
-      status: failureReason === "PUBLISH_RESULT_UNCERTAIN" || isProductPublicationActionRequired(reason)
-        ? "action_required"
-        : "failed",
+      status:
+        failureReason === "PUBLISH_RESULT_UNCERTAIN" ||
+        isProductPublicationActionRequired(reason)
+          ? "action_required"
+          : "failed",
       lastError: failureReason,
       completedAt: new Date(),
     });
@@ -368,12 +496,8 @@ export async function processProductPublicationQueue(): Promise<void> {
       )
       .returning();
     for (const job of stale) {
+      let notify = true;
       if (job.postId) {
-        // Reconcile the same way the post worker does: a channel that was
-        // marked `publishing` may or may not have reached Meta, so it becomes
-        // `unknown` (which blocks a blind retry) instead of `failed` (which
-        // reads as "never sent"). A channel that was never reached is a plain
-        // failure.
         const [post] = await db
           .select()
           .from(posts)
@@ -384,12 +508,46 @@ export async function processProductPublicationQueue(): Promise<void> {
             ),
           )
           .limit(1);
-        if (post?.status === "publishing") {
+        if (post?.status === "published") {
+          // The post result committed but the job settlement did not. Do not
+          // report a successful Meta publish as uncertain just because the
+          // product-job write was interrupted.
+          const results =
+            post.publishResults && typeof post.publishResults === "object"
+              ? (post.publishResults as Record<string, unknown>)
+              : {};
+          const channelResult =
+            results[job.channel] && typeof results[job.channel] === "object"
+              ? (results[job.channel] as Record<string, unknown>)
+              : {};
+          await db
+            .update(productPublicationJobs)
+            .set({
+              status: "published",
+              permalink:
+                typeof channelResult.url === "string"
+                  ? channelResult.url
+                  : null,
+              lastError: null,
+              completedAt: new Date(),
+              updatedAt: new Date(),
+            })
+            .where(
+              and(
+                eq(productPublicationJobs.id, job.id),
+                eq(productPublicationJobs.status, "action_required"),
+              ),
+            );
+          notify = false;
+        } else if (post?.status === "publishing") {
+          // Share the same conservative interrupted-publish policy as the post
+          // recovery worker. Compare the exact version read so only one worker
+          // can settle and notify for this interrupted attempt.
           const outcome = reconcileInterruptedPublish(
             post.channels,
             post.publishResults,
           );
-          await db
+          const reconciled = await db
             .update(posts)
             .set({
               status: outcome.fullyPublished ? "published" : "failed",
@@ -402,30 +560,71 @@ export async function processProductPublicationQueue(): Promise<void> {
                 eq(posts.id, post.id),
                 eq(posts.workspaceId, job.workspaceId),
                 eq(posts.status, "publishing"),
+                eq(posts.updatedAt, post.updatedAt),
               ),
-            );
+            )
+            .returning({ id: posts.id });
+          notify = reconciled.length > 0;
+          if (notify && outcome.fullyPublished) {
+            const results = outcome.publishResults as Record<string, unknown>;
+            const channelResult =
+              results[job.channel] && typeof results[job.channel] === "object"
+                ? (results[job.channel] as Record<string, unknown>)
+                : {};
+            await db
+              .update(productPublicationJobs)
+              .set({
+                status: "published",
+                permalink:
+                  typeof channelResult.url === "string"
+                    ? channelResult.url
+                    : null,
+                lastError: null,
+                completedAt: new Date(),
+                updatedAt: new Date(),
+              })
+              .where(
+                and(
+                  eq(productPublicationJobs.id, job.id),
+                  eq(productPublicationJobs.status, "action_required"),
+                ),
+              );
+            notify = false;
+          }
+        } else if (post) {
+          // The general post recovery or publisher already settled this row.
+          // It owns the corresponding notification; avoid sending a duplicate.
+          notify = false;
         }
       }
-      // This bulk recovery updates jobs directly instead of through updateJob,
-      // so it alerts separately. A job left processing past the engine's own
-      // ceiling is precisely the one the merchant stopped watching for.
-      await notifyPublishFailure({
-        workspaceId: job.workspaceId,
-        subjectName: (await resolveProductName(job)) ?? "منتج",
-        reason: "PUBLISH_RESULT_UNCERTAIN",
-        jobId: job.id,
-      });
+      if (notify) {
+        await notifyPublishFailure({
+          workspaceId: job.workspaceId,
+          subjectName: (await resolveProductName(job)) ?? "منتج",
+          reason: "PUBLISH_RESULT_UNCERTAIN",
+          jobId: job.id,
+        });
+      }
     }
 
     // Recheck each workspace under the same lock as enqueue and retry, so a
     // legacy recovery cannot resurrect a duplicate while another job is active.
-    const old = await db.selectDistinct({ workspaceId: productPublicationJobs.workspaceId })
-      .from(productPublicationJobs).where(and(
-        inArray(productPublicationJobs.status, ["failed", "action_required"]),
-        eq(productPublicationJobs.lastError, "SUBSCRIPTION_LIMIT_REACHED:posts"),
-        isNull(productPublicationJobs.postId),
-      )).limit(25);
-    for (const entry of old) await recoverLegacyQuotaPublications(entry.workspaceId, new Date());
+    const old = await db
+      .selectDistinct({ workspaceId: productPublicationJobs.workspaceId })
+      .from(productPublicationJobs)
+      .where(
+        and(
+          inArray(productPublicationJobs.status, ["failed", "action_required"]),
+          eq(
+            productPublicationJobs.lastError,
+            "SUBSCRIPTION_LIMIT_REACHED:posts",
+          ),
+          isNull(productPublicationJobs.postId),
+        ),
+      )
+      .limit(25);
+    for (const entry of old)
+      await recoverLegacyQuotaPublications(entry.workspaceId, new Date());
 
     const jobs = await db.transaction(async (transaction) => {
       const queued = await transaction

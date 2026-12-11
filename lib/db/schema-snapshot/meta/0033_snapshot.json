@@ -1,5 +1,5 @@
 {
-  "id": "b286364b-834d-4826-b029-bd256f9a6b89",
+  "id": "a74246ea-e6d5-4f43-9fb5-87156ff275f6",
   "prevId": "a8f28425-12ad-4294-a99e-74acf26db216",
   "version": "7",
   "dialect": "postgresql",
@@ -6250,6 +6250,99 @@
       },
       "isRLSEnabled": false
     },
+    "public.mena_clerk_account_deletion_jobs": {
+      "name": "mena_clerk_account_deletion_jobs",
+      "schema": "",
+      "columns": {
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'pending'"
+        },
+        "attempts": {
+          "name": "attempts",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "next_run_at": {
+          "name": "next_run_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "lease_expires_at": {
+          "name": "lease_expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "last_error": {
+          "name": "last_error",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "mena_clerk_account_deletion_jobs_due_idx": {
+          "name": "mena_clerk_account_deletion_jobs_due_idx",
+          "columns": [
+            {
+              "expression": "status",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "next_run_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "mena_clerk_account_deletion_jobs_status_check": {
+          "name": "mena_clerk_account_deletion_jobs_status_check",
+          "value": "\"mena_clerk_account_deletion_jobs\".\"status\" IN ('pending', 'processing', 'failed')"
+        }
+      },
+      "isRLSEnabled": false
+    },
     "public.mena_workspace_deletion_requests": {
       "name": "mena_workspace_deletion_requests",
       "schema": "",
@@ -10827,7 +10920,7 @@
       "checkConstraints": {
         "mena_push_notification_outbox_event_type_check": {
           "name": "mena_push_notification_outbox_event_type_check",
-          "value": "\"mena_push_notification_outbox\".\"event_type\" IN ('customer_message', 'publish_failure', 'new_order', 'quota_exhausted', 'subscription_warning')"
+          "value": "\"mena_push_notification_outbox\".\"event_type\" IN ('customer_message', 'publish_failure', 'new_order', 'quota_exhausted')"
         },
         "mena_push_notification_outbox_status_check": {
           "name": "mena_push_notification_outbox_status_check",

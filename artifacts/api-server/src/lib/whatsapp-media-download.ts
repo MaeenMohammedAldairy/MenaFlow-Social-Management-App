@@ -81,7 +81,10 @@ function sourceMediaHash(value: string | null): string | null {
   const normalized = value.trim();
   if (/^[a-f0-9]{64}$/i.test(normalized)) return normalized.toLowerCase();
   if (!/^[a-z0-9+/_-]+={0,2}$/i.test(normalized)) return null;
-  const bytes = Buffer.from(normalized.replace(/-/g, "+").replace(/_/g, "/"), "base64");
+  const bytes = Buffer.from(
+    normalized.replace(/-/g, "+").replace(/_/g, "/"),
+    "base64",
+  );
   return bytes.length === 32 ? bytes.toString("hex") : null;
 }
 
@@ -99,7 +102,11 @@ function mediaBuffer(payload: Record<string, unknown>): Buffer | null {
     serialized?.type === "Buffer" &&
     Array.isArray(serialized.data) &&
     serialized.data.every(
-      (byte) => typeof byte === "number" && Number.isInteger(byte) && byte >= 0 && byte <= 255,
+      (byte) =>
+        typeof byte === "number" &&
+        Number.isInteger(byte) &&
+        byte >= 0 &&
+        byte <= 255,
     )
   ) {
     const buffer = Buffer.from(serialized.data);
@@ -120,26 +127,33 @@ function mediaErrorCode(error: unknown): string {
 }
 
 function isRetryableMediaError(errorCode: string): boolean {
-  if ([
-    "MEDIA_DOWNLOAD_TIMEOUT",
-    "EVOLUTION_API_TIMEOUT",
-    "EVOLUTION_API_UNREACHABLE",
-    "EVOLUTION_API_REQUEST_FAILED",
-    "ECONNRESET",
-    "ECONNREFUSED",
-    "ETIMEDOUT",
-    "EAI_AGAIN",
-    "EIO",
-    "EBUSY",
-  ].includes(errorCode)) {
+  if (
+    [
+      "MEDIA_DOWNLOAD_TIMEOUT",
+      "EVOLUTION_API_TIMEOUT",
+      "EVOLUTION_API_UNREACHABLE",
+      "EVOLUTION_API_REQUEST_FAILED",
+      "ECONNRESET",
+      "ECONNREFUSED",
+      "ETIMEDOUT",
+      "EAI_AGAIN",
+      "EIO",
+      "EBUSY",
+    ].includes(errorCode)
+  ) {
     return true;
   }
   const status = errorCode.match(/^EVOLUTION_MEDIA_HTTP_(\d{3})$/)?.[1];
-  return Boolean(status && [408, 425, 429, 500, 502, 503, 504].includes(Number(status)));
+  return Boolean(
+    status && [408, 425, 429, 500, 502, 503, 504].includes(Number(status)),
+  );
 }
 
 function nextRetryAt(attempt: number, now: Date): Date {
-  const delay = Math.min(RETRY_MAX_MS, RETRY_BASE_MS * 2 ** Math.max(0, attempt - 1));
+  const delay = Math.min(
+    RETRY_MAX_MS,
+    RETRY_BASE_MS * 2 ** Math.max(0, attempt - 1),
+  );
   return new Date(now.getTime() + delay);
 }
 
@@ -153,7 +167,12 @@ async function hasUsableFile(
     const file = await stat(filePath);
     return file.isFile() && file.size > 0;
   } catch (error) {
-    if (error && typeof error === "object" && "code" in error && error.code === "ENOENT") {
+    if (
+      error &&
+      typeof error === "object" &&
+      "code" in error &&
+      error.code === "ENOENT"
+    ) {
       return false;
     }
     throw error;
@@ -172,18 +191,20 @@ async function fetchMedia(
     id: keyFromMessage.id ?? messageKey.id,
     remoteJid: keyFromMessage.remoteJid ?? messageKey.remoteJid,
   };
-  const payload = asRecord(await evolutionRequest(
-    `chat/getBase64FromMediaMessage/${encodeURIComponent(instanceName)}`,
-    {
-      method: "POST",
-      body: JSON.stringify({
-        message: { ...sourceMessage, key },
-        convertToMp4: false,
-      }),
-    },
-    30_000,
-    MAX_EVOLUTION_MEDIA_RESPONSE_BYTES,
-  ));
+  const payload = asRecord(
+    await evolutionRequest(
+      `chat/getBase64FromMediaMessage/${encodeURIComponent(instanceName)}`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          message: { ...sourceMessage, key },
+          convertToMp4: false,
+        }),
+      },
+      30_000,
+      MAX_EVOLUTION_MEDIA_RESPONSE_BYTES,
+    ),
+  );
   const buffer = payload ? mediaBuffer(payload) : null;
   if (!buffer) throw new Error("MEDIA_DOWNLOAD_FAILED");
   const data = asRecord(payload?.data);
@@ -258,7 +279,10 @@ async function acquireAndStoreMediaBuffer(input: {
         !reusable.sizeBytes ||
         input.details.sizeBytes === reusable.sizeBytes) &&
       reusable.storagePath &&
-      await hasUsableFile(reusable.storagePath, reusable.storageProvider ?? "local")
+      (await hasUsableFile(
+        reusable.storagePath,
+        reusable.storageProvider ?? "local",
+      ))
     ) {
       return { kind: "reuse", reusable };
     }
@@ -280,16 +304,19 @@ async function acquireAndStoreMediaBuffer(input: {
   if (bytes > MAX_WHATSAPP_MEDIA_BYTES) {
     throw new Error("WHATSAPP_MEDIA_SIZE_LIMIT_EXCEEDED");
   }
-  const mimeType = normalizeMimeType(downloaded.mimeType ?? input.details.mimeType);
+  const mimeType = normalizeMimeType(
+    downloaded.mimeType ?? input.details.mimeType,
+  );
   const mimeExtension = mimeType?.split("/")[1];
   const fileExtension = input.details.fileName?.slice(
     input.details.fileName.lastIndexOf("."),
   );
-  const extension = mimeExtension && /^[a-z0-9.+-]{1,20}$/i.test(mimeExtension)
-    ? `.${mimeExtension}`
-    : fileExtension && /^\.[a-z0-9]{1,12}$/i.test(fileExtension)
-      ? fileExtension
-      : ".bin";
+  const extension =
+    mimeExtension && /^[a-z0-9.+-]{1,20}$/i.test(mimeExtension)
+      ? `.${mimeExtension}`
+      : fileExtension && /^\.[a-z0-9]{1,12}$/i.test(fileExtension)
+        ? fileExtension
+        : ".bin";
   const hash = createHash("sha256").update(downloaded.buffer).digest("hex");
   if (advertisedHash && hash !== advertisedHash) {
     throw new Error("MEDIA_SOURCE_HASH_MISMATCH");
@@ -308,16 +335,17 @@ async function acquireAndStoreMediaBuffer(input: {
     mimeType ?? "application/octet-stream",
   );
   const uploadMs = Math.round(performance.now() - uploadStartedAt);
-  const storagePath = provider === "supabase"
-    ? objectPath
-    : path.join(
-        MEDIA_ROOT,
-        pathSegment(input.workspaceId),
-        pathSegment(input.ownerId),
-        pathSegment(input.instanceName),
-        pathSegment(input.storageScope),
-        `${hash}${extension}`,
-      );
+  const storagePath =
+    provider === "supabase"
+      ? objectPath
+      : path.join(
+          MEDIA_ROOT,
+          pathSegment(input.workspaceId),
+          pathSegment(input.ownerId),
+          pathSegment(input.instanceName),
+          pathSegment(input.storageScope),
+          `${hash}${extension}`,
+        );
   let localWriteMs = 0;
   if (provider === "local") {
     const localWriteStartedAt = performance.now();
@@ -351,10 +379,13 @@ async function storeMedia(
   const details = extractMediaItemsFromMessage(sourceMessage)[0];
   if (!details) throw new Error("MEDIA_SOURCE_UNAVAILABLE");
   const mediaIndex =
-    typeof entry.mediaIndex === "number" && Number.isInteger(entry.mediaIndex) && entry.mediaIndex >= 0
+    typeof entry.mediaIndex === "number" &&
+    Number.isInteger(entry.mediaIndex) &&
+    entry.mediaIndex >= 0
       ? entry.mediaIndex
       : 0;
-  const sourceKey = asRecord(entry.messageKey) ?? asRecord(sourceMessage.key) ?? {};
+  const sourceKey =
+    asRecord(entry.messageKey) ?? asRecord(sourceMessage.key) ?? {};
   const key = {
     ...sourceKey,
     id: sourceKey.id ?? message.remoteMessageId,
@@ -402,7 +433,7 @@ async function storeMedia(
   if (!existing) throw new Error("MEDIA_TRACKING_ROW_UNAVAILABLE");
   if (
     existing.downloadStatus === "stored" &&
-    await hasUsableFile(existing.storagePath, existing.storageProvider)
+    (await hasUsableFile(existing.storagePath, existing.storageProvider))
   ) {
     await requeueWhatsAppProductBundle(message.workspaceId, message.id);
     return "stored";
@@ -419,9 +450,12 @@ async function storeMedia(
   if (existing.downloadAttempts >= attemptLimit) return "failed";
   if (
     existing.downloadStatus === "failed" &&
-    !isRetryableMediaError(existing.lastError ?? existing.failureReason ?? "") &&
+    !isRetryableMediaError(
+      existing.lastError ?? existing.failureReason ?? "",
+    ) &&
     existing.failureReason !== "STORED_MEDIA_FILE_MISSING"
-  ) return "failed";
+  )
+    return "failed";
   if (existing.nextAttemptAt && existing.nextAttemptAt > now) return "pending";
 
   const [attempt] = await db
@@ -430,16 +464,24 @@ async function storeMedia(
       downloadStatus: "pending",
       downloadAttempts: sql`${menaWhatsAppMessageMedia.downloadAttempts} + 1`,
       lastAttemptAt: now,
-      nextAttemptAt: null,
+      nextAttemptAt: new Date(now.getTime() + MEDIA_DOWNLOAD_CLAIM_LEASE_MS),
       failureReason: null,
       lastError: null,
       updatedAt: now,
     })
-    .where(and(
-      identity,
-      eq(menaWhatsAppMessageMedia.downloadAttempts, existing.downloadAttempts),
-      or(isNull(menaWhatsAppMessageMedia.nextAttemptAt), lte(menaWhatsAppMessageMedia.nextAttemptAt, now)),
-    ))
+    .where(
+      and(
+        identity,
+        eq(
+          menaWhatsAppMessageMedia.downloadAttempts,
+          existing.downloadAttempts,
+        ),
+        or(
+          isNull(menaWhatsAppMessageMedia.nextAttemptAt),
+          lte(menaWhatsAppMessageMedia.nextAttemptAt, now),
+        ),
+      ),
+    )
     .returning({ downloadAttempts: menaWhatsAppMessageMedia.downloadAttempts });
   if (!attempt) {
     const [current] = await db
@@ -449,6 +491,14 @@ async function storeMedia(
       .limit(1);
     return current?.downloadStatus === "stored" ? "stored" : "pending";
   }
+
+  // Only the worker whose claim is still current may settle the row. If the
+  // lease expired and another worker claimed it, the attempt fence rejects
+  // this late write instead of clobbering the newer result.
+  const claimFence = and(
+    identity,
+    eq(menaWhatsAppMessageMedia.downloadAttempts, attempt.downloadAttempts),
+  );
 
   const startedAt = performance.now();
   let downloadMs = 0;
@@ -469,22 +519,22 @@ async function storeMedia(
         const [reusable] = await db
           .select()
           .from(menaWhatsAppMessageMedia)
-          .where(and(
-            eq(menaWhatsAppMessageMedia.workspaceId, message.workspaceId),
-            eq(menaWhatsAppMessageMedia.sha256, hash),
-            eq(menaWhatsAppMessageMedia.downloadStatus, "stored"),
-            ne(menaWhatsAppMessageMedia.id, existing.id),
-          ))
+          .where(
+            and(
+              eq(menaWhatsAppMessageMedia.workspaceId, message.workspaceId),
+              eq(menaWhatsAppMessageMedia.sha256, hash),
+              eq(menaWhatsAppMessageMedia.downloadStatus, "stored"),
+              ne(menaWhatsAppMessageMedia.id, existing.id),
+            ),
+          )
           .limit(1);
-        return reusable
-          ? { ...reusable, hash }
-          : null;
+        return reusable ? { ...reusable, hash } : null;
       },
     });
 
     if (acquired.kind === "reuse") {
       const reusable = acquired.reusable;
-      await db
+      const [storedRow] = await db
         .update(menaWhatsAppMessageMedia)
         .set({
           fileName: details.fileName ?? reusable.fileName,
@@ -501,7 +551,9 @@ async function storeMedia(
           nextAttemptAt: null,
           updatedAt: new Date(),
         })
-        .where(identity);
+        .where(claimFence)
+        .returning({ id: menaWhatsAppMessageMedia.id });
+      if (!storedRow) return "pending";
       await requeueWhatsAppProductBundle(message.workspaceId, message.id);
       return "stored";
     }
@@ -511,7 +563,7 @@ async function storeMedia(
     localWriteMs = acquired.localWriteMs;
     downloadedBytes = acquired.bytes;
     storageProvider = acquired.provider;
-    await db
+    const [storedRow] = await db
       .update(menaWhatsAppMessageMedia)
       .set({
         fileName: acquired.fileName,
@@ -528,8 +580,9 @@ async function storeMedia(
         nextAttemptAt: null,
         updatedAt: new Date(),
       })
-      .where(identity)
+      .where(claimFence)
       .returning({ id: menaWhatsAppMessageMedia.id });
+    if (!storedRow) return "pending";
     // The bundle, not just this message: every sibling job parked behind this
     // download has to be re-decided, or it keeps waiting for a photo that landed.
     await requeueWhatsAppProductBundle(message.workspaceId, message.id);
@@ -557,10 +610,13 @@ async function storeMedia(
       messageAgeMs: messageAgeMs(message.messageTimestamp, new Date()),
       errorCode,
     });
-    const retry = isRetryableMediaError(failureReason) &&
+    const retry =
+      isRetryableMediaError(failureReason) &&
       attempt.downloadAttempts < attemptLimit;
-    const retryAt = retry ? nextRetryAt(attempt.downloadAttempts, new Date()) : null;
-    await db
+    const retryAt = retry
+      ? nextRetryAt(attempt.downloadAttempts, new Date())
+      : null;
+    const [settledRow] = await db
       .update(menaWhatsAppMessageMedia)
       .set({
         downloadStatus: retry ? "pending" : "failed",
@@ -569,7 +625,9 @@ async function storeMedia(
         nextAttemptAt: retryAt,
         updatedAt: new Date(),
       })
-      .where(identity);
+      .where(claimFence)
+      .returning({ id: menaWhatsAppMessageMedia.id });
+    if (!settledRow) return "pending";
     if (!retry) {
       // Wake any extraction job parked behind this media download immediately
       // so the media gate can re-decide without waiting for the 60s sweep.
@@ -595,10 +653,18 @@ async function storeMedia(
   }
 }
 
-type WhatsAppDirectMediaRow = typeof menaWhatsAppDirectMessageMedia.$inferSelect;
+type WhatsAppDirectMediaRow =
+  typeof menaWhatsAppDirectMessageMedia.$inferSelect;
 
-/** Downloads and stores one direct-message attachment. Never throws for a
- * transport failure — the row keeps the failure code and remains retryable. */
+const MEDIA_DOWNLOAD_CLAIM_LEASE_MS = 5 * 60_000;
+
+/**
+ * Claim one attachment for a bounded window. `nextAttemptAt` already defines
+ * when a row may next be attempted, so using it as the claim lease keeps
+ * competing workers from downloading the same file without adding a second
+ * lease column. Final writes still fence on the claimed attempt: if a worker
+ * stalls past the lease, a newer claim owns the row.
+ */
 async function storeDirectMedia(
   media: WhatsAppDirectMediaRow,
 ): Promise<"stored" | "pending" | "failed"> {
@@ -626,19 +692,48 @@ async function storeDirectMedia(
   );
   if (
     media.downloadStatus === "stored" &&
-    await hasUsableFile(media.storagePath, media.storageProvider)
-  ) return "stored";
+    (await hasUsableFile(media.storagePath, media.storageProvider))
+  )
+    return "stored";
 
   const now = new Date();
   const attemptLimit = mediaDownloadAttemptLimit({
     messageAgeMs: messageAgeMs(media.createdAt, now),
     defaultLimit: MAX_DOWNLOAD_ATTEMPTS,
   });
-  if (media.downloadAttempts >= attemptLimit) return "failed";
+  if (media.downloadAttempts >= attemptLimit) {
+    // A worker can die after claiming its final attempt. Persist the terminal
+    // state, or the pending row would be selected forever and starve newer
+    // direct media behind the queue's oldest-first limit.
+    const exhaustedReason =
+      media.lastError ??
+      media.errorCode ??
+      "MEDIA_DOWNLOAD_ATTEMPTS_EXHAUSTED";
+    await db
+      .update(menaWhatsAppDirectMessageMedia)
+      .set({
+        downloadStatus: "failed",
+        errorCode: exhaustedReason,
+        lastError: exhaustedReason,
+        nextAttemptAt: null,
+        updatedAt: now,
+      })
+      .where(
+        and(
+          identity,
+          eq(
+            menaWhatsAppDirectMessageMedia.downloadAttempts,
+            media.downloadAttempts,
+          ),
+        ),
+      );
+    return "failed";
+  }
   if (
     media.downloadStatus === "failed" &&
     !isRetryableMediaError(media.lastError ?? media.errorCode ?? "")
-  ) return "failed";
+  )
+    return "failed";
   if (media.nextAttemptAt && media.nextAttemptAt > now) return "pending";
 
   const [attempt] = await db
@@ -647,20 +742,27 @@ async function storeDirectMedia(
       downloadStatus: "pending",
       downloadAttempts: sql`${menaWhatsAppDirectMessageMedia.downloadAttempts} + 1`,
       lastAttemptAt: now,
-      nextAttemptAt: null,
+      nextAttemptAt: new Date(now.getTime() + MEDIA_DOWNLOAD_CLAIM_LEASE_MS),
       errorCode: null,
       lastError: null,
       updatedAt: now,
     })
-    .where(and(
-      identity,
-      eq(menaWhatsAppDirectMessageMedia.downloadAttempts, media.downloadAttempts),
-      or(
-        isNull(menaWhatsAppDirectMessageMedia.nextAttemptAt),
-        lte(menaWhatsAppDirectMessageMedia.nextAttemptAt, now),
+    .where(
+      and(
+        identity,
+        eq(
+          menaWhatsAppDirectMessageMedia.downloadAttempts,
+          media.downloadAttempts,
+        ),
+        or(
+          isNull(menaWhatsAppDirectMessageMedia.nextAttemptAt),
+          lte(menaWhatsAppDirectMessageMedia.nextAttemptAt, now),
+        ),
       ),
-    ))
-    .returning({ downloadAttempts: menaWhatsAppDirectMessageMedia.downloadAttempts });
+    )
+    .returning({
+      downloadAttempts: menaWhatsAppDirectMessageMedia.downloadAttempts,
+    });
   if (!attempt) {
     const [current] = await db
       .select({ downloadStatus: menaWhatsAppDirectMessageMedia.downloadStatus })
@@ -687,44 +789,48 @@ async function storeDirectMedia(
         const [reusable] = await db
           .select()
           .from(menaWhatsAppDirectMessageMedia)
-          .where(and(
-            eq(menaWhatsAppDirectMessageMedia.workspaceId, media.workspaceId),
-            eq(menaWhatsAppDirectMessageMedia.sha256, hash),
-            eq(menaWhatsAppDirectMessageMedia.downloadStatus, "stored"),
-            ne(menaWhatsAppDirectMessageMedia.id, media.id),
-          ))
+          .where(
+            and(
+              eq(menaWhatsAppDirectMessageMedia.workspaceId, media.workspaceId),
+              eq(menaWhatsAppDirectMessageMedia.sha256, hash),
+              eq(menaWhatsAppDirectMessageMedia.downloadStatus, "stored"),
+              ne(menaWhatsAppDirectMessageMedia.id, media.id),
+            ),
+          )
           .limit(1);
         return reusable ? { ...reusable, hash } : null;
       },
     });
 
-    const stored = acquired.kind === "reuse"
-      ? {
-          mimeType: acquired.reusable.mimeType ?? normalizeMimeType(details.mimeType),
-          storageKey: acquired.reusable.storageKey,
-          storagePath: acquired.reusable.storagePath,
-          storageProvider: acquired.reusable.storageProvider ?? "local",
-          thumbnailPath: acquired.reusable.thumbnailPath,
-          sha256: acquired.reusable.hash,
-          fileName: details.fileName ?? acquired.reusable.fileName,
-          sizeBytes: details.sizeBytes ?? acquired.reusable.sizeBytes,
-        }
-      : {
-          mimeType: acquired.mimeType,
-          storageKey: acquired.storageKey,
-          storagePath: acquired.storagePath,
-          storageProvider: acquired.provider,
-          thumbnailPath: null,
-          sha256: acquired.hash,
-          fileName: acquired.fileName,
-          sizeBytes: acquired.sizeBytes,
-        };
+    const stored =
+      acquired.kind === "reuse"
+        ? {
+            mimeType:
+              acquired.reusable.mimeType ?? normalizeMimeType(details.mimeType),
+            storageKey: acquired.reusable.storageKey,
+            storagePath: acquired.reusable.storagePath,
+            storageProvider: acquired.reusable.storageProvider ?? "local",
+            thumbnailPath: acquired.reusable.thumbnailPath,
+            sha256: acquired.reusable.hash,
+            fileName: details.fileName ?? acquired.reusable.fileName,
+            sizeBytes: details.sizeBytes ?? acquired.reusable.sizeBytes,
+          }
+        : {
+            mimeType: acquired.mimeType,
+            storageKey: acquired.storageKey,
+            storagePath: acquired.storagePath,
+            storageProvider: acquired.provider,
+            thumbnailPath: null,
+            sha256: acquired.hash,
+            fileName: acquired.fileName,
+            sizeBytes: acquired.sizeBytes,
+          };
     if (acquired.kind === "downloaded") {
       downloadMs = acquired.downloadMs;
       uploadMs = acquired.uploadMs;
       downloadedBytes = acquired.bytes;
     }
-    await db
+    const [storedRow] = await db
       .update(menaWhatsAppDirectMessageMedia)
       .set({
         ...stored,
@@ -734,8 +840,21 @@ async function storeDirectMedia(
         nextAttemptAt: null,
         updatedAt: new Date(),
       })
-      .where(identity)
+      .where(
+        and(
+          identity,
+          eq(
+            menaWhatsAppDirectMessageMedia.downloadAttempts,
+            attempt.downloadAttempts,
+          ),
+        ),
+      )
       .returning({ id: menaWhatsAppDirectMessageMedia.id });
+    if (!storedRow) {
+      // The claim lease expired and another worker owns the row. Our file may
+      // have landed, but we must not mark the newer attempt as settled.
+      return "pending";
+    }
     logger.info(
       {
         mediaId: media.id,
@@ -755,10 +874,13 @@ async function storeDirectMedia(
       messageAgeMs: messageAgeMs(media.createdAt, new Date()),
       errorCode,
     });
-    const retry = isRetryableMediaError(failureReason) &&
+    const retry =
+      isRetryableMediaError(failureReason) &&
       attempt.downloadAttempts < attemptLimit;
-    const retryAt = retry ? nextRetryAt(attempt.downloadAttempts, new Date()) : null;
-    await db
+    const retryAt = retry
+      ? nextRetryAt(attempt.downloadAttempts, new Date())
+      : null;
+    const [settledRow] = await db
       .update(menaWhatsAppDirectMessageMedia)
       .set({
         downloadStatus: retry ? "pending" : "failed",
@@ -767,7 +889,17 @@ async function storeDirectMedia(
         nextAttemptAt: retryAt,
         updatedAt: new Date(),
       })
-      .where(identity);
+      .where(
+        and(
+          identity,
+          eq(
+            menaWhatsAppDirectMessageMedia.downloadAttempts,
+            attempt.downloadAttempts,
+          ),
+        ),
+      )
+      .returning({ id: menaWhatsAppDirectMessageMedia.id });
+    if (!settledRow) return "pending";
     logger.error(
       {
         mediaId: media.id,
@@ -784,32 +916,38 @@ async function storeDirectMedia(
   }
 }
 
-export async function retryWhatsAppMediaDownload(message: WhatsAppMessage): Promise<boolean> {
+export async function retryWhatsAppMediaDownload(
+  message: WhatsAppMessage,
+): Promise<boolean> {
   assertWorkspaceContext(message.workspaceId);
   if (!message.groupId) throw new Error("WHATSAPP_GROUP_IDENTITY_REQUIRED");
   const [persistedMessage] = await db
     .select()
     .from(menaWhatsAppMessages)
-    .where(and(
-      eq(menaWhatsAppMessages.id, message.id),
-      eq(menaWhatsAppMessages.workspaceId, message.workspaceId),
-      eq(menaWhatsAppMessages.instanceName, message.instanceName),
-      eq(menaWhatsAppMessages.groupId, message.groupId),
-    ))
+    .where(
+      and(
+        eq(menaWhatsAppMessages.id, message.id),
+        eq(menaWhatsAppMessages.workspaceId, message.workspaceId),
+        eq(menaWhatsAppMessages.instanceName, message.instanceName),
+        eq(menaWhatsAppMessages.groupId, message.groupId),
+      ),
+    )
     .limit(1);
   if (!persistedMessage) return false;
 
   const existingMedia = await db
     .select()
     .from(menaWhatsAppMessageMedia)
-    .where(and(
-      eq(menaWhatsAppMessageMedia.workspaceId, message.workspaceId),
-      eq(menaWhatsAppMessageMedia.messageId, message.id),
-    ));
+    .where(
+      and(
+        eq(menaWhatsAppMessageMedia.workspaceId, message.workspaceId),
+        eq(menaWhatsAppMessageMedia.messageId, message.id),
+      ),
+    );
   let missingStoredFile = false;
   for (const media of existingMedia) {
     if (media.downloadStatus !== "stored") continue;
-    if (!await hasUsableFile(media.storagePath, media.storageProvider)) {
+    if (!(await hasUsableFile(media.storagePath, media.storageProvider))) {
       missingStoredFile = true;
       await db
         .update(menaWhatsAppMessageMedia)
@@ -820,16 +958,19 @@ export async function retryWhatsAppMediaDownload(message: WhatsAppMessage): Prom
           nextAttemptAt: null,
           updatedAt: new Date(),
         })
-        .where(and(
-          eq(menaWhatsAppMessageMedia.workspaceId, message.workspaceId),
-          eq(menaWhatsAppMessageMedia.id, media.id),
-        ));
+        .where(
+          and(
+            eq(menaWhatsAppMessageMedia.workspaceId, message.workspaceId),
+            eq(menaWhatsAppMessageMedia.id, media.id),
+          ),
+        );
     }
   }
   if (
     persistedMessage.mediaDownloadStatus === "not_required" &&
     existingMedia.length === 0
-  ) return true;
+  )
+    return true;
   if (
     persistedMessage.mediaDownloadStatus === "stored" &&
     !missingStoredFile &&
@@ -837,13 +978,15 @@ export async function retryWhatsAppMediaDownload(message: WhatsAppMessage): Prom
     existingMedia.every((media) => media.downloadStatus === "stored") &&
     (!Array.isArray(persistedMessage.sourceMediaPayload) ||
       existingMedia.length >= persistedMessage.sourceMediaPayload.length)
-  ) return true;
+  )
+    return true;
 
   if (
     persistedMessage.mediaDownloadStatus === "not_required" &&
     existingMedia.length === 0 &&
     !persistedMessage.mediaAvailable
-  ) return true;
+  )
+    return true;
 
   const [connection] = await db
     .select({
@@ -852,10 +995,12 @@ export async function retryWhatsAppMediaDownload(message: WhatsAppMessage): Prom
       syncVideosEnabled: menaWhatsAppConnections.syncVideosEnabled,
     })
     .from(menaWhatsAppConnections)
-    .where(and(
-      eq(menaWhatsAppConnections.workspaceId, persistedMessage.workspaceId),
-      eq(menaWhatsAppConnections.instanceName, persistedMessage.instanceName),
-    ))
+    .where(
+      and(
+        eq(menaWhatsAppConnections.workspaceId, persistedMessage.workspaceId),
+        eq(menaWhatsAppConnections.instanceName, persistedMessage.instanceName),
+      ),
+    )
     .limit(1);
   if (!connection) {
     await db
@@ -865,13 +1010,18 @@ export async function retryWhatsAppMediaDownload(message: WhatsAppMessage): Prom
         mediaDownloadError: "WHATSAPP_CONNECTION_NOT_FOUND",
         updatedAt: new Date(),
       })
-      .where(and(
-        eq(menaWhatsAppMessages.workspaceId, message.workspaceId),
-        eq(menaWhatsAppMessages.id, message.id),
-      ));
+      .where(
+        and(
+          eq(menaWhatsAppMessages.workspaceId, message.workspaceId),
+          eq(menaWhatsAppMessages.id, message.id),
+        ),
+      );
     return false;
   }
-  if (!Array.isArray(persistedMessage.sourceMediaPayload) || persistedMessage.sourceMediaPayload.length === 0) {
+  if (
+    !Array.isArray(persistedMessage.sourceMediaPayload) ||
+    persistedMessage.sourceMediaPayload.length === 0
+  ) {
     const reason = missingStoredFile
       ? "STORED_MEDIA_FILE_MISSING_SOURCE_UNAVAILABLE"
       : "MEDIA_SOURCE_PAYLOAD_UNAVAILABLE";
@@ -882,14 +1032,19 @@ export async function retryWhatsAppMediaDownload(message: WhatsAppMessage): Prom
         mediaDownloadError: reason,
         updatedAt: new Date(),
       })
-      .where(and(
-        eq(menaWhatsAppMessages.workspaceId, message.workspaceId),
-        eq(menaWhatsAppMessages.id, message.id),
-      ));
+      .where(
+        and(
+          eq(menaWhatsAppMessages.workspaceId, message.workspaceId),
+          eq(menaWhatsAppMessages.id, message.id),
+        ),
+      );
     return false;
   }
 
-  const selected = filterWhatsAppMediaItems(persistedMessage.sourceMediaPayload, connection);
+  const selected = filterWhatsAppMediaItems(
+    persistedMessage.sourceMediaPayload,
+    connection,
+  );
   if (selected.length === 0) {
     await db
       .update(menaWhatsAppMessages)
@@ -899,10 +1054,12 @@ export async function retryWhatsAppMediaDownload(message: WhatsAppMessage): Prom
         sourceMediaPayload: null,
         updatedAt: new Date(),
       })
-      .where(and(
-        eq(menaWhatsAppMessages.id, message.id),
-        eq(menaWhatsAppMessages.workspaceId, message.workspaceId),
-      ));
+      .where(
+        and(
+          eq(menaWhatsAppMessages.id, message.id),
+          eq(menaWhatsAppMessages.workspaceId, message.workspaceId),
+        ),
+      );
     return true;
   }
 
@@ -927,9 +1084,8 @@ export async function retryWhatsAppMediaDownload(message: WhatsAppMessage): Prom
     : outcomes.includes("failed")
       ? "failed"
       : "stored";
-  const error = status === "failed"
-    ? "MEDIA_DOWNLOAD_FAILED_REQUIRES_REVIEW"
-    : null;
+  const error =
+    status === "failed" ? "MEDIA_DOWNLOAD_FAILED_REQUIRES_REVIEW" : null;
   await db
     .update(menaWhatsAppMessages)
     .set({
@@ -938,11 +1094,13 @@ export async function retryWhatsAppMediaDownload(message: WhatsAppMessage): Prom
       sourceMediaPayload: status === "stored" ? null : selected,
       updatedAt: new Date(),
     })
-    .where(and(
-      eq(menaWhatsAppMessages.ownerId, message.ownerId),
-      eq(menaWhatsAppMessages.workspaceId, message.workspaceId),
-      eq(menaWhatsAppMessages.id, message.id),
-    ));
+    .where(
+      and(
+        eq(menaWhatsAppMessages.ownerId, message.ownerId),
+        eq(menaWhatsAppMessages.workspaceId, message.workspaceId),
+        eq(menaWhatsAppMessages.id, message.id),
+      ),
+    );
   return status === "stored";
 }
 
@@ -961,35 +1119,39 @@ export async function processWhatsAppDirectMediaDownloadQueue(): Promise<number>
     const pending = await db
       .select()
       .from(menaWhatsAppDirectMessageMedia)
-      .where(and(
-        eq(menaWhatsAppDirectMessageMedia.downloadStatus, "pending"),
-        or(
-          isNull(menaWhatsAppDirectMessageMedia.nextAttemptAt),
-          lte(menaWhatsAppDirectMessageMedia.nextAttemptAt, now),
+      .where(
+        and(
+          eq(menaWhatsAppDirectMessageMedia.downloadStatus, "pending"),
+          or(
+            isNull(menaWhatsAppDirectMessageMedia.nextAttemptAt),
+            lte(menaWhatsAppDirectMessageMedia.nextAttemptAt, now),
+          ),
         ),
-      ))
+      )
       .orderBy(asc(menaWhatsAppDirectMessageMedia.updatedAt))
       .limit(10);
 
     let completed = 0;
     for (let offset = 0; offset < pending.length; offset += 3) {
       const batch = pending.slice(offset, offset + 3);
-      const outcomes = await Promise.all(batch.map(async (media) => {
-        try {
-          const result = await storeDirectMedia(media);
-          return result === "stored";
-        } catch (error) {
-          logger.error(
-            {
-              mediaId: media.id,
-              providerMessageId: media.providerMessageId,
-              reason: mediaErrorCode(error),
-            },
-            "WhatsApp direct media queue item failed",
-          );
-          return false;
-        }
-      }));
+      const outcomes = await Promise.all(
+        batch.map(async (media) => {
+          try {
+            const result = await storeDirectMedia(media);
+            return result === "stored";
+          } catch (error) {
+            logger.error(
+              {
+                mediaId: media.id,
+                providerMessageId: media.providerMessageId,
+                reason: mediaErrorCode(error),
+              },
+              "WhatsApp direct media queue item failed",
+            );
+            return false;
+          }
+        }),
+      );
       completed += outcomes.filter(Boolean).length;
     }
     return completed;
@@ -1010,44 +1172,56 @@ export async function processWhatsAppMediaDownloadQueue(): Promise<number> {
     const messages = await db
       .select()
       .from(menaWhatsAppMessages)
-      .where(and(
-        ne(menaWhatsAppMessages.messageStatus, "deleted"),
-        eq(menaWhatsAppMessages.mediaAvailable, true),
-        eq(menaWhatsAppMessages.mediaDownloadStatus, "pending"),
-        isNotNull(menaWhatsAppMessages.groupId),
-        isNotNull(menaWhatsAppMessages.sourceMediaPayload),
-        notExists(
-          db
-            .select({ id: menaWhatsAppMessageMedia.id })
-            .from(menaWhatsAppMessageMedia)
-            .where(and(
-              eq(menaWhatsAppMessageMedia.workspaceId, menaWhatsAppMessages.workspaceId),
-              eq(menaWhatsAppMessageMedia.messageId, menaWhatsAppMessages.id),
-              isNotNull(menaWhatsAppMessageMedia.nextAttemptAt),
-              gt(menaWhatsAppMessageMedia.nextAttemptAt, now),
-            )),
+      .where(
+        and(
+          ne(menaWhatsAppMessages.messageStatus, "deleted"),
+          eq(menaWhatsAppMessages.mediaAvailable, true),
+          eq(menaWhatsAppMessages.mediaDownloadStatus, "pending"),
+          isNotNull(menaWhatsAppMessages.groupId),
+          isNotNull(menaWhatsAppMessages.sourceMediaPayload),
+          notExists(
+            db
+              .select({ id: menaWhatsAppMessageMedia.id })
+              .from(menaWhatsAppMessageMedia)
+              .where(
+                and(
+                  eq(
+                    menaWhatsAppMessageMedia.workspaceId,
+                    menaWhatsAppMessages.workspaceId,
+                  ),
+                  eq(
+                    menaWhatsAppMessageMedia.messageId,
+                    menaWhatsAppMessages.id,
+                  ),
+                  isNotNull(menaWhatsAppMessageMedia.nextAttemptAt),
+                  gt(menaWhatsAppMessageMedia.nextAttemptAt, now),
+                ),
+              ),
+          ),
         ),
-      ))
+      )
       .orderBy(asc(menaWhatsAppMessages.updatedAt))
       .limit(10);
 
     let completed = 0;
     for (let offset = 0; offset < messages.length; offset += 3) {
       const batch = messages.slice(offset, offset + 3);
-      const outcomes = await Promise.all(batch.map(async (message) => {
-        try {
-          return await retryWhatsAppMediaDownload(message);
-        } catch (error) {
-          logger.error(
-            {
-              messageId: message.id,
-              reason: mediaErrorCode(error),
-            },
-            "WhatsApp media queue item failed",
-          );
-          return false;
-        }
-      }));
+      const outcomes = await Promise.all(
+        batch.map(async (message) => {
+          try {
+            return await retryWhatsAppMediaDownload(message);
+          } catch (error) {
+            logger.error(
+              {
+                messageId: message.id,
+                reason: mediaErrorCode(error),
+              },
+              "WhatsApp media queue item failed",
+            );
+            return false;
+          }
+        }),
+      );
       completed += outcomes.filter(Boolean).length;
     }
 
@@ -1082,13 +1256,16 @@ type ThumbnailCandidate = {
   attempts: number;
 };
 
-async function buildMediaThumbnail(candidate: ThumbnailCandidate): Promise<string> {
+async function buildMediaThumbnail(
+  candidate: ThumbnailCandidate,
+): Promise<string> {
   if (!candidate.mimeType || !candidate.storagePath) {
     throw new Error("MEDIA_SOURCE_UNAVAILABLE");
   }
-  const original = candidate.storageProvider === "supabase"
-    ? await readMediaObject(candidate.storagePath)
-    : await readLocalMedia(candidate.storagePath);
+  const original =
+    candidate.storageProvider === "supabase"
+      ? await readMediaObject(candidate.storagePath)
+      : await readLocalMedia(candidate.storagePath);
   const thumbnail = await createMediaThumbnail(original);
   let thumbnailPath = thumbnailObjectPath(candidate.storagePath);
   if (candidate.storageProvider === "supabase") {
@@ -1115,7 +1292,8 @@ const thumbnailDuePredicate = sql`(
 )`;
 
 async function claimThumbnailBatch(
-  tableName: "mena_whatsapp_message_media" | "mena_whatsapp_direct_message_media",
+  tableName:
+    "mena_whatsapp_message_media" | "mena_whatsapp_direct_message_media",
   limit = 5,
 ): Promise<ThumbnailCandidate[]> {
   // Short transaction: lock + lease + increment attempts, then release the DB
@@ -1140,7 +1318,8 @@ async function claimThumbnailBatch(
       WHERE m.id = candidates.id
       RETURNING m.id, m.workspace_id, m.storage_path, m.storage_provider, m.mime_type, m.thumbnail_attempts
     `);
-    const rows = (result as unknown as { rows?: Record<string, unknown>[] }).rows ?? [];
+    const rows =
+      (result as unknown as { rows?: Record<string, unknown>[] }).rows ?? [];
     return rows.map((row) => ({
       id: String(row.id),
       workspaceId: String(row.workspace_id),
@@ -1153,7 +1332,8 @@ async function claimThumbnailBatch(
 }
 
 async function runThumbnailClaim(
-  table: typeof menaWhatsAppMessageMedia | typeof menaWhatsAppDirectMessageMedia,
+  table:
+    typeof menaWhatsAppMessageMedia | typeof menaWhatsAppDirectMessageMedia,
   media: ThumbnailCandidate,
   label: string,
 ): Promise<boolean> {
@@ -1214,18 +1394,24 @@ export async function processWhatsAppMediaThumbnailQueue(): Promise<number> {
 
     let completed = 0;
     for (const media of groupPending) {
-      if (await runThumbnailClaim(
-        menaWhatsAppMessageMedia,
-        media,
-        "WhatsApp thumbnail job failed",
-      )) completed += 1;
+      if (
+        await runThumbnailClaim(
+          menaWhatsAppMessageMedia,
+          media,
+          "WhatsApp thumbnail job failed",
+        )
+      )
+        completed += 1;
     }
     for (const media of directPending) {
-      if (await runThumbnailClaim(
-        menaWhatsAppDirectMessageMedia,
-        media,
-        "WhatsApp direct thumbnail job failed",
-      )) completed += 1;
+      if (
+        await runThumbnailClaim(
+          menaWhatsAppDirectMessageMedia,
+          media,
+          "WhatsApp direct thumbnail job failed",
+        )
+      )
+        completed += 1;
     }
     return completed;
   } finally {
