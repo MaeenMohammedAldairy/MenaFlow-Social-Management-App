@@ -247,18 +247,24 @@ router.get("/posts/:id/analytics", requireWorkspace, async (req, res) => {
         // `collected_at` is NOT NULL, but a driver returning an unparseable
         // value must not crash the whole history response. Drop that single
         // point instead of serializing an invalid timestamp.
-        metrics: (byPublication.get(publication.id) ?? []).flatMap((snapshot) => {
-          const collectedAt = isoOrNull(snapshot.collectedAt);
-          return collectedAt === null ? [] : [{
-            name: snapshot.metricName,
-            value: snapshot.metricValue,
-            availability: snapshot.availability,
-            collectedAt,
-            sourceAt: isoOrNull(snapshot.sourceAt),
-            sourceMetricName: snapshot.sourceMetricName,
-            sourceMetadata: snapshot.sourceMetadata,
-          }];
-        }),
+        metrics: (byPublication.get(publication.id) ?? []).flatMap(
+          (snapshot) => {
+            const collectedAt = isoOrNull(snapshot.collectedAt);
+            return collectedAt === null
+              ? []
+              : [
+                  {
+                    name: snapshot.metricName,
+                    value: snapshot.metricValue,
+                    availability: snapshot.availability,
+                    collectedAt,
+                    sourceAt: isoOrNull(snapshot.sourceAt),
+                    sourceMetricName: snapshot.sourceMetricName,
+                    sourceMetadata: snapshot.sourceMetadata,
+                  },
+                ];
+          },
+        ),
       })),
     });
   } catch (error) {
@@ -536,7 +542,9 @@ router.get("/posts/:id", requireWorkspace, async (req, res) => {
       .where(and(eq(posts.id, postId), eq(posts.workspaceId, workspaceId)))
       .limit(1);
     if (!row) {
-      res.status(404).json({ error: "المنشور غير موجود في مساحة العمل الحالية." });
+      res
+        .status(404)
+        .json({ error: "المنشور غير موجود في مساحة العمل الحالية." });
       return;
     }
 
