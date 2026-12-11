@@ -713,6 +713,9 @@ function AuthenticatedSetup() {
                           >
                             {type}
                           </Text>
+                          {businessType === type ? (
+                            <Check size={17} color={theme.primary} />
+                          ) : null}
                         </Pressable>
                       ))}
                     </View>
@@ -728,6 +731,10 @@ function AuthenticatedSetup() {
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel="اختر بلد النشاط"
+                    accessibilityState={{
+                      expanded: countryOpen,
+                      disabled: busy || readOnly,
+                    }}
                     disabled={busy || readOnly}
                     onPress={() => setCountryOpen(true)}
                     style={[
@@ -901,7 +908,11 @@ function AuthenticatedSetup() {
 
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityState={{ busy: finishSetup.isPending }}
+                  accessibilityLabel="اختيار حساب وربطه"
+                  accessibilityState={{
+                    disabled: busy,
+                    busy: finishSetup.isPending,
+                  }}
                   disabled={busy}
                   onPress={() => handleExit("connect")}
                   style={({ pressed }) => [
@@ -925,7 +936,7 @@ function AuthenticatedSetup() {
                       },
                     ]}
                   >
-                    ربط الآن
+                    اختيار حساب وربطه
                   </Text>
                   <ArrowLeft
                     size={18}
@@ -937,7 +948,11 @@ function AuthenticatedSetup() {
 
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityState={{ busy: finishSetup.isPending }}
+                  accessibilityLabel="إكمال الإعداد لاحقًا والانتقال إلى لوحة التحكم"
+                  accessibilityState={{
+                    disabled: busy,
+                    busy: finishSetup.isPending,
+                  }}
                   disabled={busy}
                   onPress={() => handleExit("dashboard")}
                   style={({ pressed }) => [
@@ -963,7 +978,7 @@ function AuthenticatedSetup() {
                       },
                     ]}
                   >
-                    ادخل لوحة التحكم
+                    إكمال الإعداد لاحقًا
                   </Text>
                 </Pressable>
 
@@ -1001,8 +1016,8 @@ function AuthenticatedSetup() {
                 <Text
                   style={[styles.description, { color: theme.mutedForeground }]}
                 >
-                  اضبط الرد الذكي والأسئلة المتكررة لكل قناة مرتبطة، أو تابع
-                  الآن وعدّلها لاحقًا من صفحة «الرد الآلي».
+                  اختر قناة لفتح إعدادات الرد الذكي والأسئلة المتكررة. هذه
+                  الخطوة اختيارية ويمكنك ضبطها لاحقًا من صفحة «الرد الآلي».
                 </Text>
                 {connectionsQuery.isPending ? (
                   <View
@@ -1108,6 +1123,7 @@ function AuthenticatedSetup() {
                 ) : null}
                 <Pressable
                   accessibilityRole="button"
+                  accessibilityLabel="إنهاء الإعداد"
                   disabled={busy}
                   accessibilityState={{
                     disabled: busy,
@@ -1149,7 +1165,9 @@ function AuthenticatedSetup() {
                       },
                     ]}
                   >
-                    {finishAutomation.isPending ? "جارٍ الحفظ…" : "متابعة"}
+                    {finishAutomation.isPending
+                      ? "جارٍ إنهاء الإعداد…"
+                      : "إنهاء الإعداد"}
                   </Text>
                   {!finishAutomation.isPending ? (
                     <ArrowLeft
@@ -1164,6 +1182,7 @@ function AuthenticatedSetup() {
                 </Pressable>
                 <Pressable
                   accessibilityRole="button"
+                  accessibilityLabel="تخطي إعداد الردود والانتقال إلى لوحة التحكم"
                   accessibilityState={{
                     disabled: busy,
                     busy: finishSetup.isPending,
@@ -1200,6 +1219,8 @@ function AuthenticatedSetup() {
                 </Pressable>
                 <Pressable
                   accessibilityRole="button"
+                  accessibilityLabel="العودة إلى خطوة ربط الحسابات"
+                  accessibilityState={{ disabled: busy }}
                   disabled={busy}
                   onPress={() => router.replace("/connect-accounts")}
                   style={styles.backRow}
@@ -1235,7 +1256,7 @@ function AuthenticatedSetup() {
                 >
                   <Check size={20} color={theme.primary} />
                   <Text style={[styles.infoText, { color: theme.foreground }]}>
-                    تم اكتمال الإعداد بنجاح
+                    اكتمل الإعداد بنجاح
                   </Text>
                 </View>
                 {!status.data?.socialAccountsCompleted ? (
@@ -1276,6 +1297,9 @@ function AuthenticatedSetup() {
                 </Pressable>
                 <Pressable
                   accessibilityRole="button"
+                  accessibilityLabel={
+                    summaryOpen ? "إخفاء ملخص الإعداد" : "مشاهدة ملخص الإعداد"
+                  }
                   accessibilityState={{ expanded: summaryOpen }}
                   onPress={() => setSummaryOpen((open) => !open)}
                   style={[
@@ -1289,8 +1313,15 @@ function AuthenticatedSetup() {
                       { color: theme.foreground },
                     ]}
                   >
-                    مشاهدة ملخص الإعداد
+                    {summaryOpen ? "إخفاء ملخص الإعداد" : "مشاهدة ملخص الإعداد"}
                   </Text>
+                  <ChevronDown
+                    size={17}
+                    color={theme.icon}
+                    style={{
+                      transform: [{ rotate: summaryOpen ? "180deg" : "0deg" }],
+                    }}
+                  />
                 </Pressable>
                 {summaryOpen ? (
                   <View
@@ -1459,7 +1490,10 @@ const styles = StyleSheet.create({
   typeList: { borderWidth: 1, borderRadius: 14, overflow: "hidden" },
   typeOption: {
     minHeight: 44,
-    justifyContent: "center",
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
     paddingHorizontal: 14,
   },
   infoBanner: {

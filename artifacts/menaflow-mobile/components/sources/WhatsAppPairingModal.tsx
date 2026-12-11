@@ -184,7 +184,11 @@ export function WhatsAppPairingModal({
                     <Pressable
                       accessibilityRole="button"
                       accessibilityLabel={
-                        copiedCode ? "تم نسخ رمز الربط" : "نسخ رمز الربط"
+                        copiedCode
+                          ? "تم نسخ رمز الربط"
+                          : Platform.OS === "web"
+                            ? "نسخ رمز الربط"
+                            : "مشاركة رمز الربط"
                       }
                       onPress={() => void handleCopyPairingCode()}
                       style={({ pressed }) => [
@@ -235,6 +239,7 @@ export function WhatsAppPairingModal({
                   {`رقم واتساب: ${formattedInternationalPhone || input.phoneNumber}`}
                 </Text>
                 <Text
+                  accessibilityLiveRegion="polite"
                   style={[
                     styles.connectionProgress,
                     {
@@ -251,6 +256,14 @@ export function WhatsAppPairingModal({
                     {input.pairingCode ? (
                       <Pressable
                         accessibilityRole="button"
+                        accessibilityLabel={
+                          input.showQrCode
+                            ? "إخفاء رمز QR"
+                            : "عرض رمز QR كبديل لرمز الربط"
+                        }
+                        accessibilityState={{
+                          expanded: Boolean(input.showQrCode),
+                        }}
                         onPress={() =>
                           onChangeInput((current) =>
                             current
@@ -293,6 +306,8 @@ export function WhatsAppPairingModal({
                 ) : null}
                 <Pressable
                   accessibilityRole="button"
+                  accessibilityLabel="تعديل رقم واتساب"
+                  accessibilityState={{ disabled: busy }}
                   disabled={busy}
                   onPress={() => {
                     onChangeInput((current) =>
@@ -317,7 +332,8 @@ export function WhatsAppPairingModal({
                 {pairingTimedOut ? (
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityState={{ disabled: busy }}
+                    accessibilityLabel="التحقق من حالة ربط واتساب مجددًا"
+                    accessibilityState={{ disabled: busy, busy }}
                     disabled={busy}
                     onPress={onCheckAgain}
                     style={[styles.pairingRefresh, { opacity: busy ? 0.6 : 1 }]}
@@ -334,6 +350,14 @@ export function WhatsAppPairingModal({
                 ) : null}
                 <Pressable
                   accessibilityRole="button"
+                  accessibilityLabel={
+                    busy
+                      ? "جارٍ إصدار رمز ربط جديد"
+                      : pairingTimedOut || input.pairingCode
+                        ? "طلب رمز ربط جديد"
+                        : "طلب رمز ربط عبر QR"
+                  }
+                  accessibilityState={{ disabled: busy, busy }}
                   disabled={busy}
                   onPress={() => onSubmit(true)}
                   testID="whatsapp-pairing-code-submit"
@@ -462,6 +486,12 @@ export function WhatsAppPairingModal({
             <View style={styles.dialogActions}>
               <Pressable
                 accessibilityRole="button"
+                accessibilityLabel={
+                  input.pairingCode
+                    ? "إلغاء محاولة ربط واتساب"
+                    : "إغلاق نافذة ربط واتساب"
+                }
+                accessibilityState={{ disabled: busy, busy }}
                 disabled={busy}
                 onPress={onClose}
                 style={[
@@ -492,6 +522,8 @@ export function WhatsAppPairingModal({
               {!input.pairingCode && !input.qrCodeBase64 ? (
                 <Pressable
                   accessibilityRole="button"
+                  accessibilityLabel="إرسال رمز ربط واتساب"
+                  accessibilityState={{ disabled: busy, busy }}
                   disabled={busy}
                   onPress={() => onSubmit(false)}
                   testID="whatsapp-pairing-submit"

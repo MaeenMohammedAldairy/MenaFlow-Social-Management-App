@@ -29,6 +29,12 @@ const onboardingDescriptions: Record<SourceKey, string> = {
   whatsapp: "الرد على العملاء واستيراد عروض المنتجات من المجموعات",
 };
 
+const onboardingRequirements: Record<SourceKey, string> = {
+  facebook: "يتطلب صفحة تملك صلاحية إدارتها.",
+  instagram: "يتطلب حسابًا احترافيًا مرتبطًا بصفحة فيسبوك.",
+  whatsapp: "يتطلب واتساب أعمال وهاتفك لإتمام الربط.",
+};
+
 const sources: SourceDefinition[] = [
   {
     key: "facebook",
@@ -50,6 +56,8 @@ const sources: SourceDefinition[] = [
 interface SourcesConnectionsPanelProps {
   compactLayout: boolean;
   onboarding?: boolean;
+  /** Hide redundant manual refresh when the onboarding flow refreshes on return. */
+  showRefresh?: boolean;
   sourceKeys: SourceKey[];
   /** Omitted when the page title already names what the cards below are. */
   sectionTitle?: string;
@@ -78,6 +86,7 @@ interface SourcesConnectionsPanelProps {
 export function SourcesConnectionsPanel({
   compactLayout,
   onboarding = false,
+  showRefresh = true,
   sourceKeys,
   sectionTitle,
   refreshLabel,
@@ -265,7 +274,11 @@ export function SourcesConnectionsPanel({
               accessibilityRole="button"
               accessibilityLabel={`${source.name}، ${statusLabel}`}
               accessibilityHint={
-                manageMode ? "يفتح تفاصيل الحساب" : "يبدأ ربط الحساب"
+                manageMode
+                  ? "يفتح تفاصيل الحساب"
+                  : onboarding && !connected
+                    ? `يبدأ ربط الحساب. ${onboardingRequirements[source.key]}`
+                    : "يبدأ ربط الحساب"
               }
               accessibilityState={{
                 disabled: actionDisabled,
@@ -326,6 +339,16 @@ export function SourcesConnectionsPanel({
                       ? onboardingDescriptions[source.key]
                       : source.description)}
                 </Text>
+                {onboarding && !connected && !isLoading ? (
+                  <Text
+                    style={[
+                      styles.sourceRequirement,
+                      { color: colors.mutedForeground },
+                    ]}
+                  >
+                    {onboardingRequirements[source.key]}
+                  </Text>
+                ) : null}
               </View>
             </Pressable>
 
@@ -449,58 +472,60 @@ export function SourcesConnectionsPanel({
         );
       })}
 
-      <View style={styles.refreshRow}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={refreshLabel}
-          accessibilityState={{ disabled: isRefreshing, busy: isRefreshing }}
-          disabled={isRefreshing}
-          onPress={onRefresh}
-          style={({ pressed }) => [
-            styles.refreshButton,
-            {
-              borderColor: colors.border,
-              backgroundColor: isRefreshing
-                ? colors.disabled
-                : onboarding
-                  ? theme.card
-                  : colors.card,
-              opacity: !isRefreshing && pressed ? 0.8 : 1,
-            },
-          ]}
-        >
-          {isRefreshing ? (
-            <ActivityIndicator size="small" color={colors.primary} />
-          ) : (
-            <Icon name="refresh-cw" size={15} color={colors.primary} />
-          )}
-          <Text
-            style={[
-              styles.refreshLabel,
+      {showRefresh ? (
+        <View style={styles.refreshRow}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={refreshLabel}
+            accessibilityState={{ disabled: isRefreshing, busy: isRefreshing }}
+            disabled={isRefreshing}
+            onPress={onRefresh}
+            style={({ pressed }) => [
+              styles.refreshButton,
               {
-                color: isRefreshing
-                  ? colors.disabledForeground
-                  : colors.primary,
+                borderColor: colors.border,
+                backgroundColor: isRefreshing
+                  ? colors.disabled
+                  : onboarding
+                    ? theme.card
+                    : colors.card,
+                opacity: !isRefreshing && pressed ? 0.8 : 1,
               },
             ]}
           >
-            {isRefreshing ? "جارٍ التحديث…" : refreshLabel}
-          </Text>
-        </Pressable>
-        {refreshNotice && !isRefreshing && !readableConnectionError ? (
-          <View accessibilityLiveRegion="polite" style={styles.refreshNotice}>
-            <Icon name="check-circle" size={15} color={colors.primary} />
+            {isRefreshing ? (
+              <ActivityIndicator size="small" color={colors.primary} />
+            ) : (
+              <Icon name="refresh-cw" size={15} color={colors.primary} />
+            )}
             <Text
               style={[
-                styles.refreshNoticeText,
-                { color: colors.mutedForeground },
+                styles.refreshLabel,
+                {
+                  color: isRefreshing
+                    ? colors.disabledForeground
+                    : colors.primary,
+                },
               ]}
             >
-              {refreshNotice}
+              {isRefreshing ? "جارٍ التحديث…" : refreshLabel}
             </Text>
-          </View>
-        ) : null}
-      </View>
+          </Pressable>
+          {refreshNotice && !isRefreshing && !readableConnectionError ? (
+            <View accessibilityLiveRegion="polite" style={styles.refreshNotice}>
+              <Icon name="check-circle" size={15} color={colors.primary} />
+              <Text
+                style={[
+                  styles.refreshNoticeText,
+                  { color: colors.mutedForeground },
+                ]}
+              >
+                {refreshNotice}
+              </Text>
+            </View>
+          ) : null}
+        </View>
+      ) : null}
     </Panel>
   );
 }
@@ -601,6 +626,12 @@ const styles = StyleSheet.create({
   sourceDescription: {
     fontSize: 13,
     lineHeight: 19,
+    textAlign: "right",
+  },
+  sourceRequirement: {
+    fontSize: 11,
+    lineHeight: 16,
+    fontWeight: "600",
     textAlign: "right",
   },
   cardActions: { gap: 8 },

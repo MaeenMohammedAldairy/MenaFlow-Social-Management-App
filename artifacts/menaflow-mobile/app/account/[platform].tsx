@@ -191,7 +191,7 @@ function AccountDetailsContent({ userId }: { userId: string | null }) {
   };
 
   const syncAccount = async () => {
-    if (!platform) return;
+    if (!platform || !connected || actionBusy) return;
     setActionBusy(true);
     setActionError("");
     try {
@@ -323,7 +323,10 @@ function AccountDetailsContent({ userId }: { userId: string | null }) {
         </Panel>
       ) : detailsQuery.isError ? (
         <Panel>
-          <Text style={[styles.error, { color: colors.destructive }]}>
+          <Text
+            accessibilityRole="alert"
+            style={[styles.error, { color: colors.destructive }]}
+          >
             {accountErrorMessage(
               detailsQuery.error,
               "تعذّر تحميل تفاصيل هذا الحساب.",
@@ -478,28 +481,60 @@ function AccountDetailsContent({ userId }: { userId: string | null }) {
                 </Text>
               </Pressable>
             ) : null}
-            {platform === "facebook" ? (
-              <View style={styles.facebookQuickActions}>
-                <ActionButton
-                  label="إنشاء منشور"
-                  icon="plus"
-                  onPress={() =>
-                    router.push({
-                      pathname: "/compose",
-                      params: { channel: "facebook" },
-                    })
-                  }
-                  disabled={!connected}
-                />
-                {details.externalUrl ? (
+            <View style={styles.socialQuickActions}>
+              {platform !== "whatsapp" ? (
+                connected ? (
                   <ActionButton
-                    label="فتح صفحة فيسبوك"
-                    icon="external-link"
-                    secondary
-                    onPress={() => void Linking.openURL(details.externalUrl!)}
+                    label="إنشاء منشور"
+                    icon="plus"
+                    onPress={() =>
+                      router.push({
+                        pathname: "/compose",
+                        params: { channel: platform },
+                      })
+                    }
                   />
-                ) : null}
-              </View>
+                ) : (
+                  <ActionButton
+                    label="إعادة ربط الحساب"
+                    icon="link"
+                    onPress={relinkAccount}
+                    disabled={actionBusy}
+                  />
+                )
+              ) : null}
+              <ActionButton
+                label={
+                  actionBusy
+                    ? platform === "whatsapp"
+                      ? "جارٍ مزامنة الرسائل…"
+                      : "جارٍ التحديث…"
+                    : platform === "whatsapp"
+                      ? "مزامنة الرسائل الآن"
+                      : "تحديث البيانات"
+                }
+                icon="refresh-cw"
+                secondary
+                onPress={() => void syncAccount()}
+                disabled={!connected || actionBusy || detailsQuery.isFetching}
+                busy={actionBusy || detailsQuery.isFetching}
+              />
+              {platform === "facebook" && details.externalUrl ? (
+                <ActionButton
+                  label="فتح صفحة فيسبوك"
+                  icon="external-link"
+                  secondary
+                  onPress={() => void Linking.openURL(details.externalUrl!)}
+                />
+              ) : null}
+            </View>
+            {actionError ? (
+              <Text
+                accessibilityRole="alert"
+                style={[styles.error, { color: colors.destructive }]}
+              >
+                {actionError}
+              </Text>
             ) : null}
           </Panel>
 
@@ -1134,11 +1169,15 @@ function AccountDetailsContent({ userId }: { userId: string | null }) {
                 body="اختر مجموعات واتساب من صفحة المصادر، ثم ابدأ المزامنة لعرض الرسائل هنا."
               />
             ) : (
-              <Text
-                style={[styles.bodyText, { color: colors.mutedForeground }]}
-              >
-                لا توجد منشورات متاحة للعرض من واجهة المنصة.
-              </Text>
+              <EmptyState
+                icon={connected ? "file-text" : "wifi-off"}
+                title={connected ? "لا توجد منشورات معروضة" : "الحساب غير متصل"}
+                body={
+                  connected
+                    ? "لم تُرجع المنصة منشورات لهذا الحساب. استخدم زر «إنشاء منشور» أعلى بيانات الحساب للبدء من MenaFlow."
+                    : "أعد ربط الحساب من الإجراء أعلى بيانات الحساب لعرض منشوراته وبياناته من المنصة."
+                }
+              />
             )}
           </Panel>
         </>
@@ -1297,7 +1336,7 @@ const styles = StyleSheet.create({
   issue: { fontSize: 14, lineHeight: 20, textAlign: "right" },
   issueList: { gap: 8, marginTop: 10 },
   link: { fontSize: 14, fontWeight: "700", textAlign: "right" },
-  facebookQuickActions: {
+  socialQuickActions: {
     flexDirection: "row",
     flexWrap: "wrap",
     gap: 8,

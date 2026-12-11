@@ -142,7 +142,12 @@ export function WhatsAppConnectionSheet({
 
           {checkResult ? (
             <View
-              accessibilityRole="alert"
+              accessibilityRole={
+                checkResult.tone === "error" ? "alert" : "text"
+              }
+              accessibilityLiveRegion={
+                checkResult.tone === "success" ? "polite" : undefined
+              }
               style={[
                 styles.checkBanner,
                 {
