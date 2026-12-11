@@ -30,7 +30,9 @@ export function AnalyticsBarChart({
       </View>
     );
   }
-  const maximum = Math.max(...usable, 0);
+  // `Math.max(...usable)` blows the stack for long custom ranges; reduce keeps
+  // the chart linear in the number of buckets.
+  const maximum = usable.reduce((max, value) => Math.max(max, value), 0);
   return (
     <View>
       <Text style={[styles.caption, { color: colors.mutedForeground }]}>

@@ -23,6 +23,7 @@ import {
   StatusPill,
 } from "@/components/Ui";
 import { useColors } from "@/hooks/useColors";
+import { useWorkspace } from "@/context/WorkspaceContext";
 import { isLocalAuthDisabled } from "@/constants/auth";
 import { formatArabicNumber } from "@/lib/formatting";
 import { whatsAppFunctionalStatus } from "@/lib/whatsapp-functional-status";
@@ -113,11 +114,18 @@ function WhatsAppReplyContent({
 }) {
   const colors = useColors();
   const queryClient = useQueryClient();
-  const queryKey = ["whatsappAutoReplySettings", userId ?? "local"];
+  const { activeWorkspaceId, scopeReady } = useWorkspace();
+  const queryKey = [
+    "whatsappAutoReplySettings",
+    userId ?? "local",
+    activeWorkspaceId,
+  ];
   const settingsQuery = useQuery({
     queryKey,
     queryFn: getWhatsAppAutoReplySettings,
+    enabled: scopeReady && (isLocalAuthDisabled || Boolean(userId)),
     retry: false,
+    meta: { suppressGlobalServerError: true },
   });
   const connected = settingsQuery.data?.connected === true;
   const [settings, setSettings] =

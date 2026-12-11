@@ -21,6 +21,10 @@ test("parses valid saved drafts and drops corrupt or empty payloads", () => {
       businessContext: "",
       tone: "promotional",
       selected: ["instagram"],
+      media: [{ id: "product-media-image-1", url: "https://media.example/preview", mediaType: "image" }],
+      scheduleOpen: true,
+      scheduleDate: "2026-12-20",
+      scheduleTime: "16:30",
       savedAt: "2026-12-01T10:00:00.000Z",
     }),
   );
@@ -28,6 +32,12 @@ test("parses valid saved drafts and drops corrupt or empty payloads", () => {
   assert.equal(valid.title, "عرض رمضان");
   assert.equal(valid.tone, "promotional");
   assert.deepEqual(valid.selected, ["instagram"]);
+  assert.deepEqual(valid.media, [
+    { id: "product-media-image-1", url: "https://media.example/preview", mediaType: "image" },
+  ]);
+  assert.equal(valid.scheduleOpen, true);
+  assert.equal(valid.scheduleDate, "2026-12-20");
+  assert.equal(valid.scheduleTime, "16:30");
 
   assert.equal(parseSavedComposeDraft("{bad json"), null);
   assert.equal(

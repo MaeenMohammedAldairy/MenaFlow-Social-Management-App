@@ -7,7 +7,10 @@ import express, { Router } from "express";
 import { logger } from "../lib/logger";
 import { metaString } from "../lib/meta-inbox-utils";
 
-import { verifySignedMediaRequest } from "../lib/public-media-url";
+import {
+  signedProductMediaUrl,
+  verifySignedMediaRequest,
+} from "../lib/public-media-url";
 import {
   createMediaJpeg,
   readMediaObject,
@@ -23,6 +26,7 @@ import {
 
 import {
   parseProductMediaId,
+  productMediaInfo,
   productMediaStoragePath,
 } from "../lib/product-utils.ts";
 
@@ -135,6 +139,35 @@ router.get("/social/products/public-media/:mediaId", async (req, res) => {
     throw error;
   }
 });
+
+router.get(
+  "/social/products/media/:mediaId/url",
+  requireWorkspace,
+  async (req, res) => {
+    const ownerId = requireOwnerId(req, res);
+    if (!ownerId) return;
+    const workspaceId = requestWorkspaceId(req);
+    const mediaId = metaString(req.params.mediaId);
+    if (!mediaId) {
+      res.status(404).json({ error: "الوسيط غير موجود في مساحة العمل." });
+      return;
+    }
+    const media = productMediaInfo(mediaId, workspaceId);
+    if (!media) {
+      res.status(404).json({ error: "الوسيط غير موجود في مساحة العمل." });
+      return;
+    }
+
+    const requestedVariant = req.query.variant === "thumbnail" ? "thumbnail" : "original";
+    const variant = media.mediaType === "image" ? requestedVariant : "original";
+    const url = signedProductMediaUrl(mediaId, variant, mediaRequestOrigin(req));
+    if (!url) {
+      res.status(503).json({ error: "تعذّر إنشاء رابط معاينة الوسيط." });
+      return;
+    }
+    res.json({ url });
+  },
+);
 
 router.post(
   "/social/products/media",

@@ -8,6 +8,7 @@ import {
 } from "@workspace/db";
 
 import { recordOrEmpty as safeRecord } from "../lib/value-utils.ts";
+import { isoOrNull } from "../lib/date-values.ts";
 import { isPostQuotaError } from "../lib/post-quota-error.ts";
 import { subscriptionDenial } from "../lib/subscription-denial.ts";
 import { publishClaimedPost } from "../lib/post-publish.ts";
@@ -240,13 +241,9 @@ export async function publishApprovedPosts(
 }
 
 export function toIso(value: Date | string | null | undefined): string | null {
-  if (!value) return null;
-  if (value instanceof Date) return value.toISOString();
-  if (typeof value === "string") {
-    const date = new Date(value);
-    return Number.isNaN(date.getTime()) ? null : date.toISOString();
-  }
-  return null;
+  // Shared with the analytics routes: an invalid Date or a driver-supplied
+  // timestamp string must become `null`, never a thrown RangeError/TypeError.
+  return isoOrNull(value);
 }
 
 export function normalizeStatus(value: unknown): string {
@@ -282,6 +279,8 @@ export function postActivityEvents(
   post: { id: string; title: string; channels: string[] },
   eventTypes: PostActivityEventType[],
   metaConnection: typeof menaMetaConnections.$inferSelect | undefined,
+  extraDetails: Record<string, unknown> = {},
+  occurredAt = new Date(),
 ) {
   return post.channels.flatMap((channel) => {
     if (channel !== "facebook" && channel !== "instagram") return [];
@@ -298,7 +297,8 @@ export function postActivityEvents(
         channel,
         eventType,
         actorId: ownerId,
-        details: { title: post.title },
+        occurredAt,
+        details: { title: post.title, ...extraDetails },
       }),
     );
   });

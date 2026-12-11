@@ -1448,6 +1448,31 @@ export const GetPostsPageResponse = zod.object({
 
 
 /**
+ * Returns the newest 100 activity records. Edit events contain a bounded field diff; media history reports counts. Provider identifiers, URLs, and raw publishing errors are omitted from event details.
+ * @summary Get the workspace-scoped change and lifecycle history for a post
+ */
+export const getPostHistoryPathIdMax = 150;
+
+
+
+export const GetPostHistoryParams = zod.object({
+  "id": zod.coerce.string().max(getPostHistoryPathIdMax)
+})
+
+export const GetPostHistoryResponse = zod.object({
+  "postId": zod.string(),
+  "events": zod.array(zod.object({
+  "id": zod.string(),
+  "eventType": zod.string(),
+  "channel": zod.string(),
+  "actorId": zod.string(),
+  "occurredAt": zod.string().datetime({"offset":true}),
+  "details": zod.record(zod.string(), zod.unknown())
+}))
+})
+
+
+/**
  * @summary Get historical metrics for each platform publication of a workspace post
  */
 export const GetPostAnalyticsHistoryParams = zod.object({
@@ -2717,6 +2742,27 @@ export const UploadProductMediaResponse = zod.object({
   "mediaType": zod.string()
 }),zod.null()]).describe('Null only if the server has no media signing key configured.')
 })
+})
+
+
+/**
+ * Product media previews are capability URLs and expire. This authenticated endpoint checks the media id against the current workspace before issuing a fresh URL. The original file is never returned by this route.
+ * @summary Mint a fresh signed URL for workspace-owned product media
+ */
+export const getProductMediaUrlPathMediaIdMin = 1;
+
+
+
+export const GetProductMediaUrlParams = zod.object({
+  "mediaId": zod.coerce.string().min(getProductMediaUrlPathMediaIdMin)
+})
+
+export const GetProductMediaUrlQueryParams = zod.object({
+  "variant": zod.enum(['original', 'thumbnail']).optional()
+})
+
+export const GetProductMediaUrlResponse = zod.object({
+  "url": zod.string()
 })
 
 

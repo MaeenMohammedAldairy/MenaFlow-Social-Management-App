@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Pressable, StyleSheet, TextInput, View } from "react-native";
 import { router } from "expo-router";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useAuth } from "@clerk/expo";
 import {
   getAnalyticsDashboard,
@@ -20,14 +20,18 @@ import {
   SectionTitle,
 } from "@/components/Ui";
 import { isLocalAuthDisabled } from "@/constants/auth";
+import { useWorkspace } from "@/context/WorkspaceContext";
 import { useColors } from "@/hooks/useColors";
 import { formatArabicDate, formatArabicNumber } from "@/lib/formatting";
+import { formatUserErrorMessage } from "@/lib/user-error-message";
 import { AnalyticsBarChart } from "./AnalyticsBarChart";
 
 type RangeKey = "7" | "30" | "90" | "custom";
 type MetricKey =
   "reach" | "impressions" | "likes" | "comments" | "shares" | "video_views";
 type Period = { from: Date; to: Date; valid: boolean };
+
+const TOP_POSTS_LIMIT = 20;
 
 const METRIC_LABELS: Record<MetricKey, string> = {
   reach: "الوصول",
@@ -106,6 +110,7 @@ function AuthenticatedAnalyticsScreen() {
 
 function AnalyticsScreenContent({ userId }: { userId: string | null }) {
   const colors = useColors();
+  const { activeWorkspaceId, scopeReady } = useWorkspace();
   const [range, setRange] = useState<RangeKey>("30");
   const [customFrom, setCustomFrom] = useState("");
   const [customTo, setCustomTo] = useState("");
@@ -157,7 +162,7 @@ function AnalyticsScreenContent({ userId }: { userId: string | null }) {
       from: period.valid ? period.from.toISOString() : "",
       to: period.valid ? period.to.toISOString() : "",
       topPostsOffset,
-      topPostsLimit: 20,
+      topPostsLimit: TOP_POSTS_LIMIT,
       ...(effectiveChannel ? { channel: effectiveChannel } : {}),
       ...(selectedAccount ? { accountId: selectedAccount.accountId } : {}),
       ...(contentType === "all" ? {} : { contentType }),
@@ -174,37 +179,85 @@ function AnalyticsScreenContent({ userId }: { userId: string | null }) {
       topPostsOffset,
     ],
   );
+  const queryEnabled =
+    scopeReady && period.valid && (isLocalAuthDisabled || Boolean(userId));
   const dashboardQuery = useQuery({
-    queryKey: [...getGetAnalyticsDashboardQueryKey(params), userId ?? "local"],
+    queryKey: [
+      ...getGetAnalyticsDashboardQueryKey(params),
+      userId ?? "local",
+      activeWorkspaceId,
+    ],
     queryFn: () => getAnalyticsDashboard(params),
-    enabled: period.valid && (isLocalAuthDisabled || Boolean(userId)),
+    enabled: queryEnabled,
     staleTime: 60_000,
+    // The dashboard is one of the heaviest API calls in the app. Keep the last
+    // result visible while a filter changes, and do not turn a background tab
+    // focus into two fresh full-range aggregations.
+    placeholderData: keepPreviousData,
+    refetchOnWindowFocus: false,
+    retry: 1,
+    meta: { suppressGlobalApiError: true, suppressGlobalServerError: true },
   });
+  // The comparison query only needs `summary`. It must not inherit the top-post
+  // page offset, or paging through results would refetch an entire second
+  // dashboard on every click.
   const previousParams = useMemo<GetAnalyticsDashboardParams>(() => {
     const duration = period.to.getTime() - period.from.getTime();
     const previousTo = new Date(period.from.getTime() - 1);
     const previousFrom = new Date(previousTo.getTime() - duration);
     return {
-      ...params,
       from: previousFrom.toISOString(),
       to: previousTo.toISOString(),
+      granularity: params.granularity,
+      channel: params.channel,
+      accountId: params.accountId,
+      contentType: params.contentType,
+      status: params.status,
+      topPostsOffset: 0,
+      topPostsLimit: 1,
     };
-  }, [params, period]);
+  }, [
+    period,
+    params.granularity,
+    params.channel,
+    params.accountId,
+    params.contentType,
+    params.status,
+  ]);
   const previousQuery = useQuery({
     queryKey: [
       ...getGetAnalyticsDashboardQueryKey(previousParams),
       userId ?? "local",
+      activeWorkspaceId,
       "previous",
     ],
     queryFn: () => getAnalyticsDashboard(previousParams),
-    enabled:
-      period.valid &&
-      comparePrevious &&
-      (isLocalAuthDisabled || Boolean(userId)),
+    enabled: queryEnabled && comparePrevious,
     staleTime: 60_000,
+    refetchOnWindowFocus: false,
+    retry: 0,
+    meta: { suppressGlobalApiError: true, suppressGlobalServerError: true },
   });
   const data = dashboardQuery.data;
   const accounts = data?.accounts ?? [];
+  // A selected account can disappear when another filter changes; keeping the
+  // stale id would silently query a group with no data.
+  useEffect(() => {
+    if (accountSelection === "all" || !data?.accounts) return;
+    if (
+      !data.accounts.some(
+        (item) => `${item.platform}:${item.accountId}` === accountSelection,
+      )
+    ) {
+      setAccountSelection("all");
+    }
+  }, [data?.accounts, accountSelection]);
+  const collectedRange = data?.period
+    ? rangeLabel(
+        new Date(data.period.collectedFrom),
+        new Date(data.period.collectedTo),
+      )
+    : rangeLabel(period.from, period.to);
   const series = (data?.timeseries ?? []).filter(
     (point) => point.metricName === metric,
   );
@@ -256,6 +309,7 @@ function AnalyticsScreenContent({ userId }: { userId: string | null }) {
   ) => {
     if (!comparePrevious) return "";
     if (previousQuery.isLoading) return "مقارنة الفترة السابقة…";
+    if (previousQuery.isError) return "تعذّر تحميل بيانات الفترة السابقة";
     if (current === null || previous === null)
       return "لا تتوفر بيانات قابلة للمقارنة";
     if (previous === 0)
@@ -455,10 +509,23 @@ function AnalyticsScreenContent({ userId }: { userId: string | null }) {
             (value) => setComparePrevious(value === "on"),
           )}
         </View>
+        {comparePrevious && previousQuery.isError ? (
+          <View style={styles.filterRow}>
+            <Text style={[styles.note, { color: colors.warning }]}>
+              تعذّر تحميل الفترة السابقة؛ المقارنة غير متاحة حالياً.
+            </Text>
+            <ActionButton
+              label="إعادة محاولة المقارنة"
+              icon="refresh-cw"
+              secondary
+              onPress={() => void previousQuery.refetch()}
+            />
+          </View>
+        ) : null}
         {period.valid ? (
           <Text style={[styles.periodHint, { color: colors.mutedForeground }]}>
             تاريخ النشر: {rangeLabel(period.from, period.to)} · جمع اللقطات:{" "}
-            {rangeLabel(period.from, period.to)}
+            {collectedRange}
           </Text>
         ) : (
           <Text style={[styles.periodHint, { color: colors.destructive }]}>
@@ -472,7 +539,10 @@ function AnalyticsScreenContent({ userId }: { userId: string | null }) {
           <EmptyState
             icon="bar-chart-2"
             title="تعذّر تحميل التحليلات"
-            body="لم تتغير بيانات المنشورات. أعد المحاولة بعد التحقق من الاتصال."
+            body={formatUserErrorMessage(
+              dashboardQuery.error,
+              "لم تُحمّل بيانات المنشورات. أعد المحاولة بعد التحقق من الاتصال.",
+            )}
           />
           <ActionButton
             label="إعادة المحاولة"
@@ -481,7 +551,7 @@ function AnalyticsScreenContent({ userId }: { userId: string | null }) {
             onPress={() => void dashboardQuery.refetch()}
           />
         </Panel>
-      ) : dashboardQuery.isLoading ? (
+      ) : !scopeReady || dashboardQuery.isLoading ? (
         <Panel>
           <Text style={{ color: colors.mutedForeground }}>
             جارٍ تحميل البيانات التاريخية…
@@ -758,6 +828,8 @@ function AnalyticsScreenContent({ userId }: { userId: string | null }) {
             data.topPosts.map((post) => (
               <Pressable
                 key={post.postId}
+                accessibilityRole="link"
+                accessibilityLabel={`تفاصيل المنشور: ${post.title || post.bodyExcerpt || "منشور"}`}
                 onPress={() =>
                   router.push({
                     pathname: "/post/[id]",
@@ -807,14 +879,16 @@ function AnalyticsScreenContent({ userId }: { userId: string | null }) {
               </Text>
             </Panel>
           )}
-          {data.completeness.topPostsTotal > 20 ? (
+          {data.completeness.topPostsTotal > TOP_POSTS_LIMIT ? (
             <View style={styles.pagination}>
               <Pressable
                 accessibilityRole="button"
                 accessibilityState={{ disabled: topPostsOffset === 0 }}
                 disabled={topPostsOffset === 0}
                 onPress={() =>
-                  setTopPostsOffset((offset) => Math.max(0, offset - 20))
+                  setTopPostsOffset((offset) =>
+                    Math.max(0, offset - TOP_POSTS_LIMIT),
+                  )
                 }
                 style={[
                   styles.pageButton,
@@ -848,7 +922,9 @@ function AnalyticsScreenContent({ userId }: { userId: string | null }) {
                   disabled: !data.completeness.topPostsHasMore,
                 }}
                 disabled={!data.completeness.topPostsHasMore}
-                onPress={() => setTopPostsOffset((offset) => offset + 20)}
+                onPress={() =>
+                  setTopPostsOffset((offset) => offset + TOP_POSTS_LIMIT)
+                }
                 style={[
                   styles.pageButton,
                   {
@@ -866,7 +942,19 @@ function AnalyticsScreenContent({ userId }: { userId: string | null }) {
             </View>
           ) : null}
         </>
-      ) : null}
+      ) : queryEnabled ? null : (
+        <Panel>
+          <EmptyState
+            icon="bar-chart-2"
+            title="التحليلات غير متاحة الآن"
+            body={
+              period.valid
+                ? "سجّل الدخول لعرض بيانات التحليلات الخاصة بمساحة العمل."
+                : "أدخل فترة صحيحة بصيغة YYYY-MM-DD لعرض التحليلات."
+            }
+          />
+        </Panel>
+      )}
     </Page>
   );
 }
@@ -901,7 +989,7 @@ function MetricSummaryRow({
               },
             ]}
           >
-            {AVAILABILITY_LABELS[metric.availability]}
+            {AVAILABILITY_LABELS[metric.availability] ?? "بيانات غير مكتملة"}
           </Text>
         ) : null}
       </View>

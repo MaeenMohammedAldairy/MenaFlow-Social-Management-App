@@ -14,6 +14,7 @@ import { LucideIcon as Icon } from "@/components/LucideIcon";
 import { SocialPlatformIcon } from "@/components/SocialPlatformIcon";
 import { useColors } from "@/hooks/useColors";
 import { useStudio } from "@/context/StudioContext";
+import { useWorkspace } from "@/context/WorkspaceContext";
 import { isLocalAuthDisabled } from "@/constants/auth";
 import { getMetaAutoReplySettings } from "@/lib/meta-inbox-api";
 import { formatArabicNumber } from "@/lib/formatting";
@@ -37,22 +38,38 @@ function AuthenticatedChannelsHub() {
 function ChannelsHubContent({ userId }: { userId: string | null }) {
   const colors = useColors();
   const { autoPublishSettings } = useStudio();
+  const { activeWorkspaceId, scopeReady } = useWorkspace();
   const connectionsQuery = useQuery({
     queryKey: [
       ...getGetSocialConnectionsQueryKey(),
       userId ?? "local",
+      activeWorkspaceId,
     ] as const,
     queryFn: getSocialConnections,
+    enabled: scopeReady && (isLocalAuthDisabled || Boolean(userId)),
+    meta: { suppressGlobalServerError: true },
   });
   const metaReplyQuery = useQuery({
-    queryKey: ["meta-auto-reply-settings", userId ?? "local"] as const,
+    queryKey: [
+      "meta-auto-reply-settings",
+      userId ?? "local",
+      activeWorkspaceId,
+    ] as const,
     queryFn: getMetaAutoReplySettings,
+    enabled: scopeReady && (isLocalAuthDisabled || Boolean(userId)),
     retry: false,
+    meta: { suppressGlobalServerError: true },
   });
   const whatsAppReplyQuery = useQuery({
-    queryKey: ["whatsappAutoReplySettings", userId ?? "local"] as const,
+    queryKey: [
+      "whatsappAutoReplySettings",
+      userId ?? "local",
+      activeWorkspaceId,
+    ] as const,
     queryFn: getWhatsAppAutoReplySettings,
+    enabled: scopeReady && (isLocalAuthDisabled || Boolean(userId)),
     retry: false,
+    meta: { suppressGlobalServerError: true },
   });
 
   const connections = connectionsQuery.data;

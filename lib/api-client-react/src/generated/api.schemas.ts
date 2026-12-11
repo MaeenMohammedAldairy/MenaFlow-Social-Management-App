@@ -704,6 +704,10 @@ export interface WhatsAppMediaUrlResponse {
   url: string;
 }
 
+export interface ProductMediaUrlResponse {
+  url: string;
+}
+
 export type ProductPublicationHistoryChannel = typeof ProductPublicationHistoryChannel[keyof typeof ProductPublicationHistoryChannel];
 
 
@@ -1851,6 +1855,40 @@ export interface AnalyticsDashboardResponse {
   lastAttemptAt: string | null;
   /** @nullable */
   lastSuccessfulAt: string | null;
+}
+
+export type PostHistoryChangeField = typeof PostHistoryChangeField[keyof typeof PostHistoryChangeField];
+
+
+export const PostHistoryChangeField = {
+  title: 'title',
+  body: 'body',
+  channels: 'channels',
+  media: 'media',
+  status: 'status',
+  scheduledAt: 'scheduledAt',
+} as const;
+
+export interface PostHistoryChange {
+  field: PostHistoryChangeField;
+  before: string | number | string[] | null;
+  after: string | number | string[] | null;
+}
+
+export type PostHistoryEventDetails = { [key: string]: unknown };
+
+export interface PostHistoryEvent {
+  id: string;
+  eventType: string;
+  channel: string;
+  actorId: string;
+  occurredAt: string;
+  details: PostHistoryEventDetails;
+}
+
+export interface PostHistoryResponse {
+  postId: string;
+  events: PostHistoryEvent[];
 }
 
 export type PostAnalyticsPublicationChannel = typeof PostAnalyticsPublicationChannel[keyof typeof PostAnalyticsPublicationChannel];
@@ -4693,6 +4731,18 @@ export type UploadProductMediaParams = {
    */
   mediaType?: string;
 };
+
+export type GetProductMediaUrlParams = {
+  variant?: GetProductMediaUrlVariant;
+};
+
+export type GetProductMediaUrlVariant = typeof GetProductMediaUrlVariant[keyof typeof GetProductMediaUrlVariant];
+
+
+export const GetProductMediaUrlVariant = {
+  original: 'original',
+  thumbnail: 'thumbnail',
+} as const;
 
 export type GetProductPublicMediaParams = {
   expires: string;

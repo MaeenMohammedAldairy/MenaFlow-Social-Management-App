@@ -1,5 +1,4 @@
 import * as Haptics from "expo-haptics";
-import * as ImagePicker from "expo-image-picker";
 import { router, useLocalSearchParams, usePreventRemove } from "expo-router";
 import React, { useEffect, useRef, useState } from "react";
 import { Platform, Pressable, StyleSheet, View } from "react-native";
@@ -25,7 +24,11 @@ import {
   Panel,
   SectionTitle,
 } from "@/components/Ui";
-import { useStudioActions, type Channel } from "@/context/StudioContext";
+import {
+  useStudio,
+  useStudioActions,
+  type Channel,
+} from "@/context/StudioContext";
 import { useWorkspace } from "@/context/WorkspaceContext";
 import { useAuth } from "@clerk/expo";
 import { useColors } from "@/hooks/useColors";
@@ -34,9 +37,20 @@ import {
   hasMeaningfulComposeDraft,
   parseSavedComposeDraft,
 } from "@/lib/compose-draft-storage";
-import { formatArabicNumber, normalizeArabicDigits } from "@/lib/formatting";
+import { canonicalPostMediaId } from "@/lib/post-edit-draft-storage";
+import { formatArabicNumber } from "@/lib/formatting";
+import {
+  localScheduleFields,
+  parseLocalSchedule,
+} from "@/lib/scheduling-input";
+import { pickAndUploadMedia } from "@/lib/media-library-upload";
+import {
+  mediaPreviewNeedsRefresh,
+  refreshStoredMediaPreview,
+} from "@/lib/post-media-preview";
+import { MEDIA_ATTACHMENT_LIMIT } from "@/lib/media-upload-policy";
 import { publishingAvailability, publishingBlocked } from "@/lib/setup-flow";
-import { uploadProductMedia } from "@/lib/product-catalog-api";
+import { postMediaType } from "@/lib/content-utils";
 import { formatUserErrorMessage } from "@/lib/user-error-message";
 import {
   getGetSocialConnectionsQueryKey as getSocialConnectionsQueryKey,
@@ -47,6 +61,26 @@ import { useQuery } from "@tanstack/react-query";
 import { hasEligibleSocialConnection } from "@workspace/api-zod";
 
 type SelectedMedia = { id: string; url: string; mediaType: string };
+
+async function refreshComposeMediaPreviews(
+  items: SelectedMedia[],
+): Promise<SelectedMedia[]> {
+  return Promise.all(
+    items.map(async (item) => {
+      if (!mediaPreviewNeedsRefresh(item.url)) return item;
+      try {
+        const url = await refreshStoredMediaPreview(
+          item.id,
+          item.mediaType === "image" ? "thumbnail" : "original",
+        );
+        return url ? { ...item, url } : item;
+      } catch {
+        // A preview failure must not discard the stable media id or draft.
+        return item;
+      }
+    }),
+  );
+}
 
 const channelOptions: { key: Channel; label: string; icon: LucideIconName }[] =
   [
@@ -71,10 +105,20 @@ function ComposeContent({ userId }: { userId: string | null }) {
   const insets = useSafeAreaInsets();
   const { addPost } = useStudioActions();
   const { activeWorkspaceId, scopeReady } = useWorkspace();
-  const draftKey = composeDraftStorageKey(activeWorkspaceId);
-  const { channel: initialChannel } = useLocalSearchParams<{
-    channel?: string;
-  }>();
+  const { posts } = useStudio();
+  const { channel: initialChannel, duplicate: duplicatePostIdParam } =
+    useLocalSearchParams<{
+      channel?: string;
+      duplicate?: string;
+    }>();
+  const duplicatePostId =
+    typeof duplicatePostIdParam === "string" ? duplicatePostIdParam.trim() : "";
+  const duplicatePost =
+    posts.find((post) => post.id === duplicatePostId) ?? null;
+  const draftKey = composeDraftStorageKey(
+    activeWorkspaceId,
+    duplicatePostId ? `copy:${duplicatePostId}` : undefined,
+  );
   const initialSelected: Channel[] =
     initialChannel === "facebook" || initialChannel === "instagram"
       ? [initialChannel]
@@ -105,7 +149,9 @@ function ComposeContent({ userId }: { userId: string | null }) {
   const [saving, setSaving] = useState(false);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [draftRestored, setDraftRestored] = useState(false);
+  const [copySourceTitle, setCopySourceTitle] = useState<string | null>(null);
   const draftHydratedRef = useRef(false);
+  const hydratedDraftKeyRef = useRef<string | null>(null);
   // Scheduling (§4.7): the merchant picks a local wall-clock time; it travels
   // to the server as an absolute ISO instant, so no timezone guessing.
   const [scheduleOpen, setScheduleOpen] = useState(false);
@@ -148,9 +194,16 @@ function ComposeContent({ userId }: { userId: string | null }) {
 
   useEffect(() => {
     let active = true;
+    if (draftHydratedRef.current && hydratedDraftKeyRef.current === draftKey) {
+      return () => {
+        active = false;
+      };
+    }
     draftHydratedRef.current = false;
+    hydratedDraftKeyRef.current = null;
+    let didHydrate = false;
     void AsyncStorage.getItem(draftKey)
-      .then((raw) => {
+      .then(async (raw) => {
         if (!active) return;
         const saved = parseSavedComposeDraft(raw);
         if (saved) {
@@ -159,21 +212,75 @@ function ComposeContent({ userId }: { userId: string | null }) {
           setIdea(saved.idea);
           setBusinessContext(saved.businessContext);
           setTone(saved.tone);
-          if (!initialChannel) {
-            setSelected(saved.selected);
-          }
+          if (!initialChannel) setSelected(saved.selected);
+          const savedMedia = (saved.media ?? []).map((item) => ({
+            id: canonicalPostMediaId(item.id),
+            url: item.url,
+            mediaType: item.mediaType,
+          }));
+          const freshSavedMedia = await refreshComposeMediaPreviews(savedMedia);
+          if (!active) return;
+          setMedia(freshSavedMedia);
+          setScheduleOpen(saved.scheduleOpen ?? false);
+          setScheduleDate(saved.scheduleDate ?? "");
+          setScheduleTime(saved.scheduleTime ?? "");
+          setCopySourceTitle(
+            duplicatePostId ? duplicatePost?.title || "منشور سابق" : null,
+          );
           setHasUnsavedChanges(true);
           setDraftRestored(true);
+          didHydrate = true;
+          return;
         }
+        if (duplicatePost) {
+          const copiedChannels = duplicatePost.channels.filter(
+            (channel): channel is "facebook" | "instagram" =>
+              channel === "facebook" || channel === "instagram",
+          );
+          setTitle(duplicatePost.title);
+          setBody(duplicatePost.body);
+          setIdea("");
+          setBusinessContext("");
+          setTone("friendly");
+          setMode("manual");
+          setSelected(copiedChannels);
+          const copiedMedia = (duplicatePost.mediaUrls ?? []).map(
+            (url, index) => ({
+              id: canonicalPostMediaId(url),
+              url: duplicatePost.mediaPreviewUrls?.[index] ?? url,
+              mediaType: postMediaType(duplicatePost, url),
+            }),
+          );
+          const freshCopiedMedia =
+            await refreshComposeMediaPreviews(copiedMedia);
+          if (!active) return;
+          setMedia(freshCopiedMedia);
+          setScheduleOpen(false);
+          setScheduleDate("");
+          setScheduleTime("");
+          setCopySourceTitle(duplicatePost.title || "منشور سابق");
+          setHasUnsavedChanges(true);
+          setDraftRestored(true);
+          didHydrate = true;
+          return;
+        }
+        // A route opened before its source post has reached the local cache. Keep
+        // hydration pending so the source can seed the copy when it arrives.
+        didHydrate = !duplicatePostId;
       })
-      .catch(() => undefined)
+      .catch(() => {
+        didHydrate = !duplicatePostId;
+      })
       .finally(() => {
-        if (active) draftHydratedRef.current = true;
+        if (active && didHydrate) {
+          draftHydratedRef.current = true;
+          hydratedDraftKeyRef.current = draftKey;
+        }
       });
     return () => {
       active = false;
     };
-  }, [draftKey, initialChannel]);
+  }, [draftKey, initialChannel, duplicatePost, duplicatePostId]);
 
   useEffect(() => {
     if (!draftHydratedRef.current) return;
@@ -184,6 +291,14 @@ function ComposeContent({ userId }: { userId: string | null }) {
       businessContext,
       tone,
       selected,
+      media: media.map((item) => ({
+        id: canonicalPostMediaId(item.id),
+        url: item.url,
+        mediaType: item.mediaType,
+      })),
+      scheduleOpen,
+      scheduleDate,
+      scheduleTime,
       savedAt: new Date().toISOString(),
     };
     if (!hasMeaningfulComposeDraft(payload)) {
@@ -196,7 +311,19 @@ function ComposeContent({ userId }: { userId: string | null }) {
       );
     }, 500);
     return () => clearTimeout(timer);
-  }, [body, businessContext, draftKey, idea, selected, title, tone]);
+  }, [
+    body,
+    businessContext,
+    draftKey,
+    idea,
+    media,
+    scheduleDate,
+    scheduleOpen,
+    scheduleTime,
+    selected,
+    title,
+    tone,
+  ]);
 
   const clearRestoredDraft = () => {
     setTitle("");
@@ -205,31 +332,26 @@ function ComposeContent({ userId }: { userId: string | null }) {
     setBusinessContext("");
     setTone("friendly");
     setSelected(initialSelected);
+    setMedia([]);
+    setScheduleOpen(false);
+    setScheduleDate("");
+    setScheduleTime("");
+    setCopySourceTitle(null);
     setHasUnsavedChanges(false);
     setDraftRestored(false);
     void AsyncStorage.removeItem(draftKey).catch(() => undefined);
   };
 
-  const localParts = (date: Date) => ({
-    date: `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`,
-    time: `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`,
-  });
   const applySchedulePreset = (preset: Date) => {
-    const parts = localParts(preset);
+    const parts = localScheduleFields(preset);
     setHasUnsavedChanges(true);
     setScheduleOpen(true);
     setScheduleDate(parts.date);
     setScheduleTime(parts.time);
     setScheduleError("");
   };
-  const scheduledInstant = (): Date | null => {
-    const normalizedDate = normalizeArabicDigits(scheduleDate).trim();
-    const normalizedTime = normalizeArabicDigits(scheduleTime).trim();
-    if (!normalizedDate || !normalizedTime) return null;
-    const date = new Date(`${normalizedDate}T${normalizedTime}:00`);
-    if (Number.isNaN(date.getTime())) return null;
-    return date;
-  };
+  const scheduledInstant = (): Date | null =>
+    parseLocalSchedule(scheduleDate, scheduleTime);
 
   usePreventRemove(hasUnsavedChanges, ({ repeat }) => {
     if (allowRemovalRef.current) {
@@ -357,51 +479,21 @@ function ComposeContent({ userId }: { userId: string | null }) {
   };
 
   const addMedia = async () => {
-    if (mediaUploading) return;
+    if (mediaUploading || media.length >= MEDIA_ATTACHMENT_LIMIT) return;
     setMediaError("");
+    setMediaUploading(true);
     try {
-      const selection = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ["images", "videos"],
-        allowsMultipleSelection: true,
-        quality: 0.9,
+      const result = await pickAndUploadMedia({
+        currentCount: media.length,
+        onUploaded: ({ id, mediaType, preview }) => {
+          setHasUnsavedChanges(true);
+          setMedia((current) => [
+            ...current,
+            { id, url: preview.url, mediaType },
+          ]);
+        },
       });
-      if (selection.canceled) return;
-      const availableSlots = 20 - media.length;
-      if (availableSlots <= 0) {
-        setMediaError("يمكن إرفاق 20 وسيطًا كحد أقصى للمنشور.");
-        return;
-      }
-      if (selection.assets.length > availableSlots) {
-        setMediaError(
-          `يمكن إضافة ${availableSlots} وسيطًا إضافيًا فقط؛ الحد الأقصى 20.`,
-        );
-      }
-      setHasUnsavedChanges(true);
-      setMediaUploading(true);
-      for (const asset of selection.assets.slice(0, availableSlots)) {
-        if (asset.fileSize && asset.fileSize > 20 * 1024 * 1024) {
-          setMediaError("حجم كل ملف يجب ألا يتجاوز 20 ميغابايت.");
-          continue;
-        }
-        if (!asset.mimeType) {
-          setMediaError("تعذّر تحديد نوع أحد الملفات المختارة.");
-          continue;
-        }
-        const uploaded = await uploadProductMedia({
-          uri: asset.uri,
-          mimeType: asset.mimeType,
-        });
-        if (!uploaded.mediaPreview)
-          throw new Error("تم رفع الوسيط لكن تعذّر إنشاء معاينته.");
-        setMedia((current) => [
-          ...current,
-          {
-            id: uploaded.id,
-            url: uploaded.mediaPreview!.url,
-            mediaType: uploaded.mediaType,
-          },
-        ]);
-      }
+      if (result.errors.length) setMediaError(result.errors.join(" "));
     } catch (error) {
       setMediaError(
         formatUserErrorMessage(
@@ -548,7 +640,9 @@ function ComposeContent({ userId }: { userId: string | null }) {
         >
           <Icon name="clock" size={16} color={colors.primary} />
           <Text style={[styles.restoredText, { color: colors.foreground }]}>
-            تمت استعادة مسودة غير محفوظة
+            {copySourceTitle
+              ? `نسخة جديدة من «${copySourceTitle}»؛ لن يتغير المنشور الأصلي.`
+              : "تمت استعادة مسودة غير محفوظة"}
           </Text>
           <Pressable
             accessibilityRole="button"
@@ -1031,13 +1125,14 @@ function ComposeContent({ userId }: { userId: string | null }) {
             <Text
               style={[styles.optionHint, { color: colors.mutedForeground }]}
             >
-              {formatArabicNumber(media.length)} / {formatArabicNumber(20)}
+              {formatArabicNumber(media.length)} /{" "}
+              {formatArabicNumber(MEDIA_ATTACHMENT_LIMIT)}
             </Text>
           </View>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="اختيار صور أو فيديو"
-            disabled={mediaUploading || media.length >= 20}
+            disabled={mediaUploading || media.length >= MEDIA_ATTACHMENT_LIMIT}
             onPress={addMedia}
             style={({ pressed }) => [
               styles.addMediaButton,

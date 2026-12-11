@@ -81,6 +81,13 @@ import {
   markNetworkAvailable,
   markNetworkUnavailable,
 } from "@/lib/network-status";
+import {
+  apiErrorNoticeMessage,
+  apiErrorStatus,
+  buildApiErrorNotice,
+  resolveApiErrorNoticeOnSuccess,
+  type ApiErrorNotice,
+} from "@/lib/api-error-notice";
 
 if (Platform.OS === "web" && typeof document !== "undefined") {
   // Safari throws when a style array reaches a DOM node; install the guard
@@ -93,38 +100,36 @@ if (Platform.OS === "web" && typeof document !== "undefined") {
 // Prevent the splash screen from auto-hiding before asset loading is complete.
 SplashScreen.preventAutoHideAsync();
 
-type ApiErrorNotice = {
-  kind: "unauthorized" | "forbidden" | "server";
-  retry?: () => Promise<void>;
-  signOutFailed?: boolean;
-};
-
-let apiErrorListener: ((notice: ApiErrorNotice) => void) | null = null;
+let apiErrorListener:
+  | ((
+      updater:
+        | ApiErrorNotice
+        | null
+        | ((current: ApiErrorNotice | null) => ApiErrorNotice | null),
+    ) => void)
+  | null = null;
 let queryClient: QueryClient;
 
-function apiErrorStatus(error: unknown): number | null {
-  if (
-    error instanceof Error &&
-    error.name === "ApiError" &&
-    "status" in error &&
-    typeof error.status === "number"
-  ) {
-    return error.status;
+function reportApiError(
+  error: unknown,
+  options: {
+    retry?: () => Promise<void>;
+    queryKeyHash?: string;
+    suppressServerError?: boolean;
+  } = {},
+): void {
+  const notice = buildApiErrorNotice(error, options);
+  if (notice) {
+    apiErrorListener?.(notice);
+    return;
   }
-  return null;
-}
-
-function reportApiError(error: unknown, retry?: () => Promise<void>): void {
-  const status = apiErrorStatus(error);
-  if (status === 401) {
-    apiErrorListener?.({ kind: "unauthorized" });
-  } else if (status === 403) {
-    apiErrorListener?.({ kind: "forbidden" });
-  } else if (status !== null && status >= 500) {
-    apiErrorListener?.({ kind: "server", retry });
-  } else if (error instanceof TypeError) {
+  if (apiErrorStatus(error) === null && error instanceof TypeError) {
     markNetworkUnavailable();
   }
+}
+
+function clearRecoveredServerNotice(): void {
+  apiErrorListener?.((current) => resolveApiErrorNoticeOnSuccess(current));
 }
 
 function isWorkspaceSummary(value: unknown): value is WorkspaceSummary {
@@ -146,19 +151,51 @@ function isWorkspaceSummary(value: unknown): value is WorkspaceSummary {
 
 queryClient = new QueryClient({
   queryCache: new QueryCache({
-    onSuccess: () => markNetworkAvailable(),
+    onSuccess: () => {
+      markNetworkAvailable();
+      clearRecoveredServerNotice();
+    },
     onError: (error, query) => {
-      reportApiError(error, () =>
-        queryClient.refetchQueries({
-          queryKey: query.queryKey,
-          exact: true,
-        }),
-      );
+      const meta = query.meta as
+        | {
+            suppressGlobalApiError?: boolean;
+            suppressGlobalServerError?: boolean;
+          }
+        | undefined;
+      // Screens that render their own contextual error state opt out of the
+      // app-wide banner here. Without this, an optional background comparison
+      // query could raise "حدث خطأ في الخادم" over a perfectly usable screen,
+      // and a screen with an inline retry showed the same error twice.
+      if (meta?.suppressGlobalApiError === true) {
+        if (apiErrorStatus(error) === null && error instanceof TypeError) {
+          markNetworkUnavailable();
+        }
+        return;
+      }
+      const suppressServerError = Boolean(meta?.suppressGlobalServerError);
+      reportApiError(error, {
+        queryKeyHash: query.queryHash,
+        suppressServerError,
+        retry: () =>
+          queryClient.refetchQueries({
+            queryKey: query.queryKey,
+            exact: true,
+          }),
+      });
     },
   }),
   mutationCache: new MutationCache({
-    onSuccess: () => markNetworkAvailable(),
-    onError: (error) => reportApiError(error),
+    onSuccess: () => {
+      markNetworkAvailable();
+      clearRecoveredServerNotice();
+    },
+    onError: (error, _variables, _context, mutation) => {
+      const suppressServerError = Boolean(
+        (mutation.meta as { suppressGlobalServerError?: boolean } | undefined)
+          ?.suppressGlobalServerError,
+      );
+      reportApiError(error, { suppressServerError });
+    },
   }),
   defaultOptions: {
     queries: {
@@ -675,13 +712,7 @@ function SessionAppNavigator({
                 <Text
                   style={[styles.apiErrorText, { color: colors.foreground }]}
                 >
-                  {apiErrorNotice.kind === "unauthorized"
-                    ? apiErrorNotice.signOutFailed
-                      ? "تعذر إنهاء الجلسة. تحقق من اتصالك ثم حاول تسجيل الدخول مجددًا."
-                      : "انتهت صلاحية الجلسة أو تعذر التحقق منها. سجّل الدخول مجددًا للمتابعة."
-                    : apiErrorNotice.kind === "forbidden"
-                      ? "ليس لديك صلاحية لتنفيذ هذا الإجراء."
-                      : "حدث خطأ في الخادم. حاول مرة أخرى لاحقًا."}
+                  {apiErrorNoticeMessage(apiErrorNotice)}
                 </Text>
                 <View style={styles.apiErrorActions}>
                   {apiErrorNotice.kind === "unauthorized" ? (

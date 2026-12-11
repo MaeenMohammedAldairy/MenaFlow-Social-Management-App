@@ -222,11 +222,11 @@ function BrandHeaderContent({
 } & BrandHeaderProps) {
   const colors = useColors();
   const { posts } = useStudio();
-  const { scopeReady } = useWorkspace();
+  const { activeWorkspaceId, scopeReady } = useWorkspace();
   const pendingReview = posts.filter((post) => post.status === "review").length;
   const failedPosts = posts.filter((post) => post.status === "failed").length;
   const orderSummaryQuery = useQuery({
-    queryKey: ["order-summary", userId ?? "local"],
+    queryKey: ["order-summary", userId ?? "local", activeWorkspaceId],
     queryFn: getOrderSummary,
     // The order summary is workspace-scoped, so it waits for the active workspace
     // like the dashboard's own queries do (`lib/workspace-queries.ts`); without the
@@ -235,6 +235,7 @@ function BrandHeaderContent({
     staleTime: 30_000,
     refetchInterval: POLL_AGGREGATE_MS,
     refetchOnWindowFocus: true,
+    meta: { suppressGlobalServerError: true },
   });
   const metaOrderDrafts = orderSummaryQuery.data?.metaDrafts ?? 0;
   const whatsappOrderDrafts = orderSummaryQuery.data?.whatsappDrafts ?? 0;

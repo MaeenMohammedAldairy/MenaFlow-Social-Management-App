@@ -27,6 +27,7 @@ import { LucideIcon as Icon } from "@/components/LucideIcon";
 import { formatUserErrorMessage } from "@/lib/user-error-message";
 import { ActionButton, EmptyState, IconButton, Page, Panel } from "@/components/Ui";
 import { useColors } from "@/hooks/useColors";
+import { useWorkspace } from "@/context/WorkspaceContext";
 import { formatArabicDate, formatArabicNumber } from "@/lib/formatting";
 import {
   whatsAppAutoReplyLimitFailureMessage,
@@ -120,6 +121,7 @@ function sendFailureMessage(message: WhatsAppDirectMessage): string | null {
 function WhatsAppDirectInboxContent({ userId }: { userId: string | null }) {
   const colors = useColors();
   const queryClient = useQueryClient();
+  const { activeWorkspaceId, scopeReady } = useWorkspace();
   const { remoteJid: routeRemoteJid } = useLocalSearchParams<{
     remoteJid?: string | string[];
   }>();
@@ -135,18 +137,24 @@ function WhatsAppDirectInboxContent({ userId }: { userId: string | null }) {
     setSelectedRemoteJid(initialRemoteJid ?? null);
     setDraft("");
     setRequestId(null);
-  }, [initialRemoteJid]);
-  const inboxKey = ["whatsapp-direct-inbox", userId ?? "local"] as const;
+  }, [initialRemoteJid, activeWorkspaceId]);
+  const inboxKey = [
+    "whatsapp-direct-inbox",
+    userId ?? "local",
+    activeWorkspaceId,
+  ] as const;
   const conversations = useQuery({
     queryKey: inboxKey,
     queryFn: getWhatsAppDirectConversations,
-    enabled: isLocalAuthDisabled || Boolean(userId),
+    enabled: scopeReady && (isLocalAuthDisabled || Boolean(userId)),
     refetchInterval: POLL_LIST_MS,
     refetchOnWindowFocus: true,
+    meta: { suppressGlobalServerError: true },
   });
   const messagesKey = [
     "whatsapp-direct-messages",
     userId ?? "local",
+    activeWorkspaceId,
     selectedRemoteJid,
   ] as const;
   const messages = useInfiniteQuery({
@@ -155,11 +163,15 @@ function WhatsAppDirectInboxContent({ userId }: { userId: string | null }) {
     queryFn: ({ pageParam }) =>
       getWhatsAppDirectMessages(selectedRemoteJid!, pageParam),
     getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
-    enabled: Boolean(selectedRemoteJid && (isLocalAuthDisabled || userId)),
+    enabled: Boolean(
+      scopeReady && selectedRemoteJid && (isLocalAuthDisabled || userId),
+    ),
     refetchInterval: POLL_ACTIVE_CONVERSATION_MS,
     refetchOnWindowFocus: true,
+    meta: { suppressGlobalServerError: true },
   });
   const reply = useMutation({
+    meta: { suppressGlobalServerError: true },
     mutationFn: sendWhatsAppDirectReply,
     onSuccess: async () => {
       setDraft("");
@@ -177,6 +189,7 @@ function WhatsAppDirectInboxContent({ userId }: { userId: string | null }) {
     },
   });
   const confirmNotSent = useMutation({
+    meta: { suppressGlobalServerError: true },
     mutationFn: confirmWhatsAppDirectReplyNotSent,
     onSuccess: async () => {
       setRequestId(null);
@@ -323,7 +336,7 @@ function WhatsAppDirectInboxContent({ userId }: { userId: string | null }) {
             />
           </View>
         ) : null}
-        {messages.isPending && orderedMessages.length === 0 ? (
+        {(!scopeReady || messages.isPending) && orderedMessages.length === 0 ? (
           <View
             accessible
             accessibilityLabel="جارٍ تحميل رسائل المحادثة"
@@ -527,9 +540,14 @@ function DirectMessageBubble({
           {formatArabicDate(message.occurredAt, { timeStyle: "short" }) ?? ""}
         </Text>
       </View>
-      <Text selectable style={{ color: colors.foreground, textAlign: "right", lineHeight: 22 }}>
-        {message.text || messageTypeLabel}
-      </Text>
+      {message.text || (message.attachments?.length ?? 0) === 0 ? (
+        <Text
+          selectable
+          style={{ color: colors.foreground, textAlign: "right", lineHeight: 22 }}
+        >
+          {message.text || messageTypeLabel}
+        </Text>
+      ) : null}
       <WhatsAppDirectMedia attachments={message.attachments ?? []} />
       {message.text && message.messageType !== "text" ? (
         <Text style={{ color: colors.mutedForeground, textAlign: "right", fontSize: 12 }}>

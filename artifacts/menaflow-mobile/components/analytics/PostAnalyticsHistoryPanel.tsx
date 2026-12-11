@@ -12,14 +12,17 @@ import { CairoText as Text } from "@/components/CairoTypography";
 import { LucideIcon as Icon } from "@/components/LucideIcon";
 import { EmptyState, Panel } from "@/components/Ui";
 import { isLocalAuthDisabled } from "@/constants/auth";
+import { useWorkspace } from "@/context/WorkspaceContext";
 import { useColors } from "@/hooks/useColors";
 import {
   formatArabicDate,
   formatArabicDateTime,
   formatArabicNumber,
 } from "@/lib/formatting";
+import { formatUserErrorMessage } from "@/lib/user-error-message";
 import { AnalyticsBarChart } from "./AnalyticsBarChart";
 import { DetailsSectionHeader } from "@/components/content/PostDetailSections";
+import { radius, spacing } from "@/constants/design";
 
 type MetricName = PostMetricHistoryPoint["name"];
 const METRICS: readonly { value: MetricName; label: string }[] = [
@@ -97,6 +100,7 @@ export function PostAnalyticsHistoryPanel({
   userId: string | null;
 }) {
   const colors = useColors();
+  const { activeWorkspaceId, scopeReady } = useWorkspace();
   const [days, setDays] = useState<"7" | "30" | "90">("30");
   const [channel, setChannel] = useState<"all" | "facebook" | "instagram">(
     "all",
@@ -124,10 +128,17 @@ export function PostAnalyticsHistoryPanel({
     queryKey: [
       ...getGetPostAnalyticsHistoryQueryKey(postId, params),
       userId ?? "local",
+      activeWorkspaceId,
     ],
     queryFn: () => getPostAnalyticsHistory(postId, params),
-    enabled: Boolean(postId) && (isLocalAuthDisabled || Boolean(userId)),
+    enabled:
+      scopeReady && Boolean(postId) && (isLocalAuthDisabled || Boolean(userId)),
     staleTime: 60_000,
+    refetchOnWindowFocus: false,
+    retry: 1,
+    // This panel renders its own Arabic error and retry button; raising the
+    // app-wide "server error" banner too would duplicate the same failure.
+    meta: { suppressGlobalApiError: true, suppressGlobalServerError: true },
   });
   const publications = query.data?.publications ?? [];
 
@@ -194,7 +205,11 @@ export function PostAnalyticsHistoryPanel({
               { borderColor: colors.border, backgroundColor: colors.secondary, opacity: query.isFetching ? 0.55 : pressed ? 0.8 : 1 },
             ]}
           >
-            <Icon name={query.isFetching ? "clock" : "refresh-cw"} size={14} color={colors.mutedForeground} />
+            {query.isFetching ? (
+              <ActivityIndicator size="small" color={colors.mutedForeground} />
+            ) : (
+              <Icon name="refresh-cw" size={16} color={colors.mutedForeground} />
+            )}
           </Pressable>
         </View>
         {chips(
@@ -236,7 +251,7 @@ export function PostAnalyticsHistoryPanel({
           : null}
         {chips(METRICS, metric, setMetric)}
 
-        {query.isLoading ? (
+        {!scopeReady || query.isLoading ? (
           <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 8 }}>
             <ActivityIndicator size="small" color={colors.primary} />
             <Text style={[styles.caption, { color: colors.mutedForeground }]}>
@@ -246,7 +261,10 @@ export function PostAnalyticsHistoryPanel({
         ) : query.isError ? (
           <View style={styles.errorBlock}>
             <Text style={[styles.caption, { color: colors.destructive }]}>
-              تعذّر تحميل السجل التاريخي.
+              {formatUserErrorMessage(
+                query.error,
+                "تعذّر تحميل السجل التاريخي. أعد المحاولة بعد التحقق من الاتصال.",
+              )}
             </Text>
             <Pressable
               onPress={() => void query.refetch()}
@@ -394,7 +412,7 @@ export function PostAnalyticsHistoryPanel({
                             ]}
                           >
                             {last
-                              ? AVAILABILITY_LABELS[last.availability]
+                              ? AVAILABILITY_LABELS[last.availability] ?? "حالة قراءة غير معروفة"
                               : "لا توجد لقطة"}
                           </Text>
                           {last ? (
@@ -424,60 +442,79 @@ export function PostAnalyticsHistoryPanel({
 }
 
 const styles = StyleSheet.create({
-  caption: { fontSize: 11, lineHeight: 17, textAlign: "right" },
+  caption: { fontSize: 12, lineHeight: 18, textAlign: "right" },
   headerRow: {
     flexDirection: "row",
-    alignItems: "flex-start",
-    gap: 10,
+    alignItems: "center",
+    gap: spacing.md,
   },
   refreshButton: {
-    width: 32,
-    height: 32,
-    borderRadius: 10,
+    width: 44,
+    height: 44,
+    borderRadius: radius.md,
     borderWidth: 1,
     alignItems: "center",
     justifyContent: "center",
   },
-  chips: { flexDirection: "row", flexWrap: "wrap", gap: 7, marginTop: 10 },
+  chips: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: spacing.sm,
+    marginTop: spacing.md,
+  },
   chip: {
     borderWidth: 1,
-    borderRadius: 16,
-    minHeight: 32,
-    paddingHorizontal: 10,
+    borderRadius: radius.pill,
+    minHeight: 40,
+    paddingHorizontal: spacing.md,
     justifyContent: "center",
   },
-  chipLabel: { fontSize: 11, fontWeight: "700", textAlign: "center" },
-  publication: { borderTopWidth: 1, marginTop: 16, paddingTop: 14 },
+  chipLabel: { fontSize: 12, fontWeight: "700", textAlign: "center" },
+  publication: {
+    borderTopWidth: 1,
+    marginTop: spacing.lg,
+    paddingTop: spacing.md,
+  },
   publicationHeading: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    gap: 10,
+    gap: spacing.md,
   },
-  title: { fontSize: 13, fontWeight: "800", textAlign: "right" },
-  metricGrid: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 12 },
+  title: { fontSize: 14, fontWeight: "800", textAlign: "right" },
+  metricGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: spacing.sm,
+    marginTop: spacing.md,
+  },
   metricCard: {
     flexGrow: 1,
     flexBasis: "30%",
     minWidth: 90,
     borderWidth: 1,
-    borderRadius: 13,
-    padding: 9,
+    borderRadius: radius.md,
+    padding: spacing.md,
   },
-  metricLabel: { fontSize: 10, textAlign: "right" },
+  metricLabel: { fontSize: 11, textAlign: "right" },
   metricValue: {
-    fontSize: 17,
+    fontSize: 18,
     fontWeight: "800",
-    marginTop: 6,
+    marginTop: spacing.sm,
     textAlign: "right",
   },
   metricState: {
-    fontSize: 9,
-    lineHeight: 14,
-    marginTop: 4,
+    fontSize: 10,
+    lineHeight: 15,
+    marginTop: spacing.xs,
     textAlign: "right",
   },
-  time: { fontSize: 9, lineHeight: 13, marginTop: 4, textAlign: "right" },
-  errorBlock: { gap: 8, paddingTop: 16 },
-  retry: { fontSize: 12, fontWeight: "800", textAlign: "right" },
+  time: {
+    fontSize: 10,
+    lineHeight: 14,
+    marginTop: spacing.xs,
+    textAlign: "right",
+  },
+  errorBlock: { gap: spacing.sm, paddingTop: spacing.lg },
+  retry: { fontSize: 13, fontWeight: "800", textAlign: "right" },
 });

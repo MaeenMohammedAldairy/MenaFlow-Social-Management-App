@@ -64,6 +64,40 @@ const db = installFakeDb({
     },
   ],
   menaWhatsAppGroupSelections: [],
+  menaPostActivityEvents: [
+    {
+      id: "event-a",
+      workspaceId: "ws-a",
+      postId: "post-a",
+      eventType: "post_edited",
+      channel: "facebook",
+      actorId: "owner-a",
+      occurredAt: new Date("2026-12-10T12:00:00.000Z"),
+      details: {
+        changes: [
+          { field: "body", before: "قديم", after: "جديد" },
+          {
+            field: "media",
+            before: ["private-media-id"],
+            after: ["new-media-id"],
+          },
+        ],
+        externalPostId: "private-platform-id",
+        url: "https://social.example/private",
+        reason: "internal-provider-error",
+      },
+    },
+    {
+      id: "event-b",
+      workspaceId: "ws-b",
+      postId: "post-b",
+      eventType: "post_edited",
+      channel: "facebook",
+      actorId: "owner-b",
+      occurredAt: new Date("2026-12-10T13:00:00.000Z"),
+      details: { secret: "other-workspace" },
+    },
+  ],
 });
 await installDrizzleMock();
 const moduleMocks = [
@@ -162,6 +196,31 @@ test("analytics history applies requested collection-time ranges", async () => {
   assert.equal(response.status, 200);
   const body = await response.json();
   assert.equal(body.publications[0].metrics.length, 0);
+});
+
+test("post change history returns workspace-scoped activity with bounded edit details", async () => {
+  const response = await fetch(`${baseUrl}/posts/post-a/history`);
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.postId, "post-a");
+  assert.equal(body.events.length, 1);
+  assert.equal(body.events[0].actorId, "owner-a");
+  assert.equal(body.events[0].occurredAt, "2026-12-10T12:00:00.000Z");
+  assert.equal(body.events[0].details.changes[0].after, "جديد");
+  assert.doesNotMatch(JSON.stringify(body), /other-workspace|owner-b/);
+});
+
+test("post change history returns 404 for a post from another workspace", async () => {
+  const response = await fetch(`${baseUrl}/posts/post-b/history`);
+  assert.equal(response.status, 404);
+  assert.deepEqual(await response.json(), {
+    error: "المنشور غير موجود في مساحة العمل الحالية.",
+  });
+});
+
+test("post change history rejects an invalid id", async () => {
+  const response = await fetch(`${baseUrl}/posts/%20/history`);
+  assert.equal(response.status, 400);
 });
 
 test("analytics history rejects malformed date ranges", async () => {
