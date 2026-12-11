@@ -65,11 +65,13 @@ import {
   formatArabicNumber,
 } from "@/lib/formatting";
 import {
+  canVerifyFacebookOutcome,
   displayPostTitle,
   hasPostTitle,
   platformLabel,
   postMediaType,
   postReadiness,
+  publishChannelOutcomeReason,
   publishReasonLabel,
   statusInfo,
 } from "@/lib/content-utils";
@@ -499,7 +501,8 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
     (result) => result.status === "published",
   );
   const hasUnsuccessfulChannel = results.some((result) =>
-    ["failed", "unknown", "skipped"].includes(result.status),
+    ["failed", "unknown", "skipped"].includes(result.status) ||
+    (post.status === "failed" && result.status === "publishing"),
   );
   const baseStatus = statusInfo(post.status, {
     autoPublish: autoPublishSettings.enabled,
@@ -521,7 +524,8 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
   const readiness = postReadiness(post);
   const readinessMessage = readinessMessageFor(post);
   const failures = results.filter((result) =>
-    ["failed", "unknown", "skipped"].includes(result.status),
+    ["failed", "unknown", "skipped"].includes(result.status) ||
+    (post.status === "failed" && result.status === "publishing"),
   );
   const hasOwnTitle = hasPostTitle(post);
   const mediaUrls = post.mediaUrls ?? [];
@@ -1133,7 +1137,7 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
                       }
                       icon={verifyingPostId === post.id ? "clock" : "shield"}
                       secondary
-                      disabled={verifyingPostId === post.id || actionBusy}
+                      disabled={verifyingPostId !== null || actionBusy}
                       style={{ flexGrow: 1, flexBasis: "42%" }}
                       onPress={() => void onVerifyFacebookStatus(post.id)}
                     />
@@ -1150,7 +1154,7 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
             ) : null}
             {verificationFeedback[post.id] ? (
               <Text
-                accessibilityRole="text"
+                accessibilityLiveRegion="polite"
                 style={[
                   styles.detailsCaption,
                   { color: colors.mutedForeground },
@@ -1262,7 +1266,11 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
               </Text>
             ) : (
               results.map((result) => {
-                const resultTone = publishResultTone(result.status, colors);
+                const interrupted =
+                  post.status === "failed" && result.status === "publishing";
+                const resultTone = publishResultTone(result.status, colors, {
+                  interrupted,
+                });
                 return (
                   <View
                     key={result.channel}
@@ -1299,20 +1307,36 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
                           color={resultTone.tone}
                         />
                         <Text
-                          style={[styles.readinessChipText, { color: resultTone.tone }]}
+                          style={[
+                            styles.readinessChipText,
+                            { color: resultTone.tone },
+                          ]}
                         >
-                          {publishStatusLabel(result.status)}
+                          {interrupted
+                            ? "غير مؤكد"
+                            : publishStatusLabel(result.status)}
                         </Text>
                       </View>
                     </View>
-                    {!resultTone.published && publishReasonLabel(result.reason) ? (
+                    {!resultTone.published &&
+                    publishChannelOutcomeReason(
+                      post.status,
+                      result.status,
+                      result.channel,
+                      result.reason,
+                    ) ? (
                       <Text
                         style={[
                           styles.detailsCaption,
                           { color: colors.mutedForeground },
                         ]}
                       >
-                        {publishReasonLabel(result.reason)}
+                        {publishChannelOutcomeReason(
+                          post.status,
+                          result.status,
+                          result.channel,
+                          result.reason,
+                        )}
                       </Text>
                     ) : null}
                     {result.url ? (
@@ -1422,7 +1446,7 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
                 <Text style={[styles.detailsCaption, { color: colors.foreground }]}>
                   {failures
                     .map((result) =>
-                      result.status === "unknown"
+                      result.status === "unknown" || result.status === "publishing"
                         ? `${platformLabel(result.channel)}: لم يتأكد النشر`
                         : `${platformLabel(result.channel)}: تعذّر النشر`,
                     )

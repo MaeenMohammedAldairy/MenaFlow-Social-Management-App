@@ -3,6 +3,8 @@ import test from "node:test";
 import {
   catalogCardCompletion,
   parseLastPublication,
+  canVerifyProductFacebookPublication,
+  publicationPollInterval,
   previousPublications,
   publicationProgress,
   publicationJobErrorLabel,
@@ -269,10 +271,12 @@ test("the last batch survives a restart, and only while it is still the last bat
   const now = Date.parse("2026-12-04T12:00:00Z");
   const raw = JSON.stringify({ requestKey: "req-1", at: "2026-12-04T09:00:00Z" });
   assert.deepEqual(parseLastPublication(raw, now), { requestKey: "req-1" });
-  // A day old is no longer news.
+  // Paused batches can survive a monthly renewal.
+  assert.deepEqual(parseLastPublication(JSON.stringify({ requestKey: "req-1", at: "2026-12-03T09:00:00Z" }), now), { requestKey: "req-1" });
+  // A batch older than 45 days is no longer news.
   assert.equal(
     parseLastPublication(
-      JSON.stringify({ requestKey: "req-1", at: "2026-12-03T09:00:00Z" }),
+      JSON.stringify({ requestKey: "req-1", at: "2026-10-01T09:00:00Z" }),
       now,
     ),
     null,
@@ -300,4 +304,38 @@ test("the last batch survives a restart, and only while it is still the last bat
   assert.equal(parseLastPublication(JSON.stringify({ at: "2026-12-04T09:00:00Z" }), now), null);
   assert.equal(parseLastPublication(JSON.stringify({ requestKey: "  ", at: "2026-12-04T09:00:00Z" }), now), null);
   assert.equal(parseLastPublication(JSON.stringify({ requestKey: "r", at: "not a date" }), now), null);
+});
+
+test("quota-paused publication is explained and polled less frequently", () => {
+  const error = "SUBSCRIPTION_LIMIT_REACHED:posts";
+  assert.match(publicationJobStatusLabel("queued", error), /تجدد/);
+  assert.match(publicationJobErrorLabel(error), /تلقائي/);
+  assert.equal(publicationPollInterval({summary: {inProgress: 1}, jobs: [{status: "queued", error}]}), 60000);
+  assert.equal(publicationPollInterval({summary: {inProgress: 1}, jobs: [{status: "processing"}]}), 2000);
+  assert.equal(publicationPollInterval({summary: {inProgress: 0}, jobs: []}), false);
+});
+
+test("a duplicate legacy publication explains why blind retry is blocked", () => {
+  assert.match(publicationJobErrorLabel("PRODUCT_PUBLICATION_DUPLICATE_IN_FLIGHT"), /تجنب تكرار النشر/);
+});
+
+test("only eligible uncertain Facebook jobs offer verification", () => {
+  const job = { channel: "facebook", status: "action_required", postId: "post", error: "PUBLISH_RESULT_UNCERTAIN" };
+  assert.equal(canVerifyProductFacebookPublication(job), true);
+  assert.equal(canVerifyProductFacebookPublication({ ...job, error: "META_GRAPH_NETWORK_FAILED:feed" }), true);
+  assert.equal(canVerifyProductFacebookPublication({ ...job, channel: "instagram" }), false);
+  assert.equal(canVerifyProductFacebookPublication({ ...job, postId: null }), false);
+  assert.equal(canVerifyProductFacebookPublication({ ...job, error: "META_ACCOUNT_NOT_CONNECTED" }), false);
+  assert.equal(canVerifyProductFacebookPublication({ ...job, status: "published" }), false);
+});
+
+test("Instagram uncertainty explicitly requires manual review", () => {
+  assert.match(publicationJobErrorLabel("PUBLISH_RESULT_UNCERTAIN", "instagram"), /لا يتوفر تحقق آلي/);
+  assert.doesNotMatch(publicationJobErrorLabel("PUBLISH_RESULT_UNCERTAIN", "facebook"), /إنستغرام/);
+});
+
+test("an uncertain Facebook network error never invites blind retry", () => {
+  const label = publicationJobErrorLabel("META_GRAPH_NETWORK_FAILED:media_creation", "facebook", true);
+  assert.match(label, /قبل إعادة المحاولة/);
+  assert.match(label, /مكرر/);
 });

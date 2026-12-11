@@ -1,3 +1,4 @@
+import { saveFacebookVerification } from "../lib/product-publication-verification.ts";
 import { and, eq, inArray } from "drizzle-orm";
 import {
   db,
@@ -13,7 +14,7 @@ import { requireWorkspace, requestWorkspaceId } from "../lib/workspace-context.t
 import { recordOrEmpty as safeRecord } from "../lib/value-utils.ts";
 import { verifyFacebookPublishStatus } from "../lib/meta-publishing.ts";
 
-import { parsePublishRequestBody } from "../lib/publish-retry.ts";
+import { canVerifyFacebookOutcome, parsePublishRequestBody } from "../lib/publish-retry.ts";
 import { postReadinessMessage } from "../lib/post-readiness.ts";
 
 import { notifyPostsChanged } from "../lib/post-events.ts";
@@ -71,7 +72,7 @@ router.post(
 
       const currentResults = safeRecord(row.publishResults);
       const facebookResult = safeRecord(currentResults.facebook);
-      if (facebookResult.status !== "unknown" || row.status !== "failed") {
+      if (!canVerifyFacebookOutcome(row.status, facebookResult.status)) {
         res
           .status(409)
           .json({ error: "لا توجد نتيجة نشر غير مؤكدة لفيسبوك للتحقق منها." });
@@ -90,52 +91,43 @@ router.post(
         // A post that carries no channel at all is not published by default.
         const fullyPublished = channels.length > 0 && summary.fullyPublished;
         const error = summary.error;
-        [updated] = await db
-          .update(posts)
-          .set({
-            publishResults,
-            status: fullyPublished ? "published" : "failed",
-            error,
-            updatedAt: new Date(),
-          })
-          .where(
-            and(
-              eq(posts.id, row.id),
-              eq(posts.workspaceId, workspaceId),
-              eq(posts.status, "failed"),
-            ),
-          )
-          .returning();
-        if (!updated) {
-          res.status(409).json({
-            error:
-              "تغيّرت حالة المنشور أثناء التحقق؛ حدّث الصفحة وحاول مجدداً.",
-          });
+        const saved = await saveFacebookVerification({
+          postId: row.id, workspaceId, previousUpdatedAt: row.updatedAt,
+          publishResults, postStatus: fullyPublished ? "published" : "failed",
+          postError: error, verification: "found", permalink: verification.result.url ?? null,
+        });
+        if (!saved) {
+          res.status(409).json({ error: "تغيّرت حالة المنشور أثناء التحقق؛ حدّث الصفحة وحاول مجدداً." });
           return;
         }
+        updated = saved;
         if (verification.result.status === "published") {
-          const [metaConnection] = await db
-            .select({ pageId: menaMetaConnections.pageId })
-            .from(menaMetaConnections)
-            .where(eq(menaMetaConnections.workspaceId, workspaceId))
-            .limit(1);
-          if (metaConnection) {
-            await db.insert(menaPostActivityEvents).values(
-              makePostActivityEvent({
-                ownerId,
-                workspaceId,
-                postId: row.id,
-                accountId: metaConnection.pageId,
-                channel: "facebook",
-                eventType: "publish_verified",
-                actorId: ownerId,
-                details: {
-                  status: "published",
-                  externalPostId: verification.result.postId,
-                  url: verification.result.url,
-                },
-              }),
-            );
+          try {
+            const [metaConnection] = await db
+              .select({ pageId: menaMetaConnections.pageId })
+              .from(menaMetaConnections)
+              .where(eq(menaMetaConnections.workspaceId, workspaceId))
+              .limit(1);
+            if (metaConnection) {
+              await db.insert(menaPostActivityEvents).values(
+                makePostActivityEvent({
+                  ownerId,
+                  workspaceId,
+                  postId: row.id,
+                  accountId: metaConnection.pageId,
+                  channel: "facebook",
+                  eventType: "publish_verified",
+                  actorId: ownerId,
+                  details: {
+                    status: "published",
+                    externalPostId: verification.result.postId,
+                    url: verification.result.url,
+                  },
+                }),
+              );
+            }
+          } catch (error) {
+            logger.warn({ error, postId: row.id, workspaceId }, "Could not record Facebook verification activity");
           }
         }
       } else if (verification.status === "not-found") {
@@ -149,29 +141,17 @@ router.post(
           },
         };
         const error = summarizePublishResults(channels, publishResults).error;
-        [updated] = await db
-          .update(posts)
-          .set({
-            publishResults,
-            error,
-            updatedAt: new Date(),
-          })
-          .where(
-            and(
-              eq(posts.id, row.id),
-              eq(posts.workspaceId, workspaceId),
-              eq(posts.status, "failed"),
-              eq(posts.updatedAt, row.updatedAt),
-            ),
-          )
-          .returning();
-        if (!updated) {
-          res.status(409).json({
-            error:
-              "تغيّرت حالة المنشور أثناء التحقق؛ حدّث الصفحة وحاول مجدداً.",
-          });
+        const saved = await saveFacebookVerification({
+          postId: row.id, workspaceId, previousUpdatedAt: row.updatedAt,
+          publishResults, postStatus: "failed", postError: error,
+          verification: "not-found", permalink: null,
+        });
+        if (!saved) {
+          res.status(409).json({ error: "تغيّرت حالة المنشور أثناء التحقق؛ حدّث الصفحة وحاول مجدداً." });
           return;
         }
+        updated = saved;
+
       }
 
       if (verification.status !== "unavailable") notifyPostsChanged(ownerId);

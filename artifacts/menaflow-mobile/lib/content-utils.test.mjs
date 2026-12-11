@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-const { publishReasonLabel } = await import("./content-utils.ts");
+const { publishReasonLabel, canVerifyFacebookOutcome, publishChannelOutcomeReason } = await import("./content-utils.ts");
 
 test("publishReasonLabel returns null for non-string reasons and passes through Arabic server messages", () => {
   assert.equal(publishReasonLabel(undefined), null);
@@ -58,4 +58,21 @@ test("publishReasonLabel distinguishes Meta reconnect, permission, and quota act
 test("publishReasonLabel explains public media URL requirements for Instagram", () => {
   assert.match(publishReasonLabel("PUBLIC_MEDIA_BASE_URL_REQUIRED"), /MENA_PUBLIC_MEDIA_BASE_URL/);
   assert.match(publishReasonLabel("PUBLIC_MEDIA_URL_MUST_USE_HTTPS"), /HTTPS/);
+});
+
+ test("Facebook verification is offered only for uncertain failed posts", () => {
+  for (const channel of ["unknown", "publishing"]) {
+    assert.equal(canVerifyFacebookOutcome("failed", channel), true);
+    assert.equal(canVerifyFacebookOutcome("publishing", channel), false);
+    assert.equal(canVerifyFacebookOutcome("published", channel), false);
+  }
+  assert.equal(canVerifyFacebookOutcome("failed", "published"), false);
+});
+
+test("uncertain outcomes never suggest a blind retry even for network errors", () => {
+  for (const marker of ["unknown", "publishing"]) {
+    assert.match(publishChannelOutcomeReason("failed", marker, "facebook", "META_GRAPH_NETWORK_FAILED:media_creation"), /قبل إعادة المحاولة لتجنب التكرار/);
+    assert.match(publishChannelOutcomeReason("failed", marker, "instagram", "META_GRAPH_NETWORK_FAILED:media_creation"), /يدويًا/);
+  }
+  assert.match(publishChannelOutcomeReason("failed", "failed", "facebook", "META_ACCOUNT_NOT_CONNECTED"), /اربط/);
 });

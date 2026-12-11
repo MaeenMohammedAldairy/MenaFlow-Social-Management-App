@@ -44,12 +44,14 @@ import {
 } from "@/lib/post-engagement";
 import type { Post, PostStatus } from "@/context/StudioContext";
 import {
+  canVerifyFacebookOutcome,
   displayPostTitle,
   hasPostTitle,
   mediaPreviewUrl,
   platformLabel,
   postMediaType,
   postReadiness,
+  publishChannelOutcomeReason,
   publishReasonLabel,
   signedMediaResourceKey,
   statusInfo,
@@ -688,11 +690,11 @@ const PostCard = memo(function PostCard({
               key={result.channel}
               style={[styles.sourceText, { color: colors.destructive }]}
             >
-              {result.status === "unknown"
+              {(result.status === "unknown" || result.status === "publishing")
                 ? `لم يتأكد النشر على ${platformLabel(result.channel)}: `
                 : `تعذّر النشر على ${platformLabel(result.channel)}: `}
-              {publishReasonLabel(result.reason) ??
-                (result.status === "unknown"
+              {publishChannelOutcomeReason(post.status, result.status, result.channel, result.reason) ??
+                ((result.status === "unknown" || result.status === "publishing")
                   ? "تحقق من المنصة قبل إعادة المحاولة لتجنب نشر نسخة مكررة."
                   : "تعذّر النشر على هذه المنصة. راجع إعدادات الحساب ثم أعد المحاولة.")}
             </Text>
@@ -767,11 +769,12 @@ const PostCard = memo(function PostCard({
           </Pressable>
         </View>
       ) : null}
-      {facebookStatus === "unknown" ? (
+      {canVerifyFacebookOutcome(post.status, facebookStatus) ? (
         <View style={{ gap: 6 }}>
           <Pressable
             accessibilityRole="button"
-            disabled={verifyingPostId === post.id}
+            disabled={verifyingPostId !== null}
+            accessibilityState={{ disabled: verifyingPostId !== null, busy: verifyingPostId === post.id }}
             onPress={() => void onVerifyFacebookStatus(post.id)}
             style={({ pressed }) => [
               styles.expandContentButton,
@@ -794,28 +797,14 @@ const PostCard = memo(function PostCard({
                 : "تحقق من حالة النشر على فيسبوك"}
             </Text>
           </Pressable>
-          {verificationFeedback[post.id] ? (
-            <Text
-              accessibilityRole="text"
-              style={[styles.publishMessage, { color: colors.mutedForeground }]}
-            >
-              {verificationFeedback[post.id]}
-            </Text>
-          ) : null}
-          {facebookResult &&
-          typeof facebookResult === "object" &&
-          typeof (facebookResult as Record<string, unknown>).reason ===
-            "string" ? (
-            <Text
-              accessibilityRole="text"
-              style={[styles.publishMessage, { color: colors.mutedForeground }]}
-            >
-              {publishReasonLabel(
-                (facebookResult as Record<string, unknown>).reason,
-              )}
-            </Text>
-          ) : null}
+
         </View>
+      ) : null}
+
+      {verificationFeedback[post.id] ? (
+        <Text accessibilityLiveRegion="polite" style={[styles.publishMessage, { color: colors.mutedForeground }]}>
+          {verificationFeedback[post.id]}
+        </Text>
       ) : null}
 
       {leadMetric && leadItems.length > 0 ? (

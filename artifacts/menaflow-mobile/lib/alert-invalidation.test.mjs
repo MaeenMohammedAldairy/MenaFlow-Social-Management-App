@@ -17,7 +17,7 @@ const pushMigration = join(
   repoRoot,
   "supabase",
   "migrations",
-  "20261122001000_push_notifications.sql",
+  "20261211021235_subscription_warning_notifications.sql",
 );
 
 /** Every `.ts`/`.tsx` source file of the mobile app, excluding dependencies. */
@@ -55,12 +55,13 @@ test("every mapped prefix is a query key the app really uses", () => {
   // A typo'd prefix invalidates nothing and fails silently: the alert arrives, the
   // screen stays stale, and nothing logs. Checked against the sources the same way
   // alert-routes.test.mjs checks routes against the router.
-  const sources = mobileSources().map((f) => readFileSync(f, "utf8")).join("\n");
+  const sources = mobileSources().map((f) => readFileSync(f, "utf8")).join("\n") +
+    readFileSync(join(repoRoot, "lib/api-client-react/src/generated/api.ts"), "utf8");
   for (const eventType of KNOWN_ALERT_EVENT_TYPES) {
     for (const prefix of queryPrefixesForAlertData({ eventType })) {
       assert.equal(prefix.length, 1, `البادئة يجب أن تكون عنصرًا واحدًا: ${prefix}`);
       assert.ok(
-        sources.includes(`["${prefix[0]}"`),
+        (sources.includes(`["${prefix[0]}"`) || sources.includes(`\`${prefix[0]}\``)),
         `مفتاح تخزين غير مستعمل في التطبيق: ${prefix[0]} (من ${eventType})`,
       );
     }
@@ -88,10 +89,12 @@ test("a new order refreshes the order list and the badge count", () => {
   ]);
 });
 
-test("quota exhaustion invalidates nothing, by decision", () => {
-  // No query caches usage or limits, so there is nothing to refresh. Asserted
-  // explicitly so that filling this in later is a deliberate act, not an accident.
-  assert.deepEqual(queryPrefixesForAlertData({ eventType: "quota_exhausted" }), []);
+test("quota exhaustion refreshes cached subscription usage", () => {
+  assert.deepEqual(queryPrefixesForAlertData({ eventType: "quota_exhausted" }), [["/api/subscription"]]);
+});
+
+test("subscription warning refreshes the subscription query", () => {
+  assert.deepEqual(queryPrefixesForAlertData({ eventType: "subscription_warning" }), [["/api/subscription"]]);
 });
 
 test("an event type this build does not know invalidates nothing", () => {

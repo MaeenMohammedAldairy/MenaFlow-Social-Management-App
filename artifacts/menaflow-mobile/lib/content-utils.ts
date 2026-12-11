@@ -186,10 +186,10 @@ export function publishReasonLabel(reason: unknown): string | null {
     return "المنشور قيد النشر أو سبق نشره؛ لا يمكن تعديل محتواه أو قنواته الآن.";
   }
   if (reason === "SUBSCRIPTION_LIMIT_REACHED:posts") {
-    return "وصلت إلى حد المنشورات الشهري في خطتك. انتظر بداية دورة الفوترة القادمة أو قم بترقية الخطة.";
+    return "وصلت إلى حد المنشورات الشهري في خطتك. انتظر بداية دورة الاستخدام القادمة.";
   }
   if (reason.startsWith("SUBSCRIPTION_LIMIT_REACHED:")) {
-    return "وصلت إلى الحد الشهري المتاح في خطتك. انتظر تجديد الدورة أو قم بترقية الخطة.";
+    return "وصلت إلى الحد الشهري المتاح في خطتك. انتظر تجديد دورة الاستخدام.";
   }
   if (reason === "META_ACCOUNT_NOT_CONNECTED") {
     return "اربط حساب فيسبوك أو إنستغرام من صفحة الحسابات قبل النشر.";
@@ -375,4 +375,19 @@ export function postMediaType(post: Post, mediaUrl: string): string {
     typeof metadata.mediaType === "string"
     ? metadata.mediaType
     : "image";
+}
+
+/** Match the server verification guard; never verify an actively publishing post. */
+export function canVerifyFacebookOutcome(postStatus: string, channelStatus: unknown): boolean {
+  return postStatus === "failed" && (channelStatus === "unknown" || channelStatus === "publishing");
+}
+
+/** An interrupted send is uncertain even if its technical error suggests retrying. */
+export function publishChannelOutcomeReason(postStatus: string, channelStatus: string, channel: string, reason: unknown): string | null {
+  if (postStatus === "failed" && (channelStatus === "unknown" || channelStatus === "publishing")) {
+    return channel === "instagram"
+      ? "لم نتأكد من النشر. راجع حساب إنستغرام يدويًا قبل إعادة المحاولة لتجنب التكرار؛ لا يتوفر تحقق آلي هنا."
+      : "لم نتأكد من النشر. تحقق من صفحة فيسبوك أو استخدم زر التحقق قبل إعادة المحاولة لتجنب التكرار.";
+  }
+  return publishReasonLabel(reason);
 }

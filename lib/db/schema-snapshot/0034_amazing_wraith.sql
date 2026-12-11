@@ -1,0 +1,2 @@
+ALTER TABLE "mena_push_notification_outbox" DROP CONSTRAINT "mena_push_notification_outbox_event_type_check";--> statement-breakpoint
+ALTER TABLE "mena_push_notification_outbox" ADD CONSTRAINT "mena_push_notification_outbox_event_type_check" CHECK ("mena_push_notification_outbox"."event_type" IN ('customer_message', 'publish_failure', 'new_order', 'quota_exhausted', 'subscription_warning'));

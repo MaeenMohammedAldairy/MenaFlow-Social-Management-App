@@ -6407,6 +6407,10 @@ components:
           type: boolean
         periodKey:
           type: string
+        periodEnd:
+          type: string
+          format: date-time
+          nullable: true
         usage:
           $ref: "#/components/schemas/SubscriptionUsage"
         plans:
@@ -6420,6 +6424,7 @@ components:
         - trialEndsAt
         - paymentAvailable
         - periodKey
+        - periodEnd
         - usage
         - plans
     OnboardingProgressInput:

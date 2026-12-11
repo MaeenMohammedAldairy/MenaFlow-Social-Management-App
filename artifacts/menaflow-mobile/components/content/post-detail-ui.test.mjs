@@ -21,7 +21,8 @@ test("post detail makes approval wording depend on automatic publishing", () => 
 
 test("post detail labels partial publication and delegates channel status tones to helpers", () => {
   assert.match(screen, /label: "نشر جزئي"/);
-  assert.match(screen, /publishResultTone\(result\.status, colors\)/);
+  assert.match(screen, /publishResultTone\(result\.status,\s*colors/);
+  assert.match(screen, /interrupted/);
   assert.match(helpers, /status === "publishing" \|\| status === "scheduled"/);
   assert.match(screen, /الصورة المصغرة للفيديو/);
   assert.match(screen, /لا تتوفر معاينة للفيديو/);

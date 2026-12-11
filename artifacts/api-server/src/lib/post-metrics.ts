@@ -314,8 +314,8 @@ export async function refreshPostMetricsPass(
   const lastRefreshed = db
     .select({
       postId: menaPostMetrics.postId,
-      refreshedAt: sql<Date | null>`max(${menaPostMetrics.fetchedAt})`.as(
-        "refreshed_at",
+      refreshedAt: sql<Date | null>`min(${menaPostMetrics.fetchedAt})`.as(
+        "oldest_refreshed_at",
       ),
     })
     .from(menaPostMetrics)
@@ -339,14 +339,53 @@ export async function refreshPostMetricsPass(
         ),
         lte(posts.updatedAt, now),
         sql`${posts.updatedAt} >= ${horizon.toISOString()}`,
-        // Never measured, or measured before the refresh window. The per-channel
-        // check below still decides per row; this only picks the batch, and the
-        // fix for the starvation above is that the nulls come first.
-        or(
-          sql`${lastRefreshed.refreshedAt} is null`,
-          sql`${lastRefreshed.refreshedAt} <= ${dueBefore.toISOString()}`,
-          sql`${lastRefreshed.refreshedAt} <= ${retryBefore.toISOString()}`,
-        ),
+        // Eligibility is per published channel/account. Aggregating only the
+        // newest metric row could hide a stale/failed Instagram row behind a
+        // newer Facebook success (or delay the first read of a newly published
+        // channel), so the selector mirrors the per-channel checks below.
+        sql`EXISTS (
+          SELECT 1
+          FROM public.mena_meta_connections c
+          WHERE c.workspace_id = ${posts.workspaceId}
+            AND (
+              (${posts.publishResults}->'facebook'->>'status' = 'published'
+                AND c.page_id IS NOT NULL
+                AND NOT EXISTS (
+                  SELECT 1 FROM public.mena_post_metrics m
+                  WHERE m.post_id = ${posts.id}
+                    AND m.channel = 'facebook'
+                    AND m.account_id = c.page_id
+                ))
+              OR
+              (${posts.publishResults}->'instagram'->>'status' = 'published'
+                AND c.instagram_user_id IS NOT NULL
+                AND NOT EXISTS (
+                  SELECT 1 FROM public.mena_post_metrics m
+                  WHERE m.post_id = ${posts.id}
+                    AND m.channel = 'instagram'
+                    AND m.account_id = c.instagram_user_id
+                ))
+            )
+        ) OR EXISTS (
+          SELECT 1
+          FROM public.mena_post_metrics m
+          JOIN public.mena_meta_connections c
+            ON c.workspace_id = ${posts.workspaceId}
+          WHERE m.post_id = ${posts.id}
+            AND (
+              (m.channel = 'facebook'
+                AND m.account_id = c.page_id
+                AND ${posts.publishResults}->'facebook'->>'status' = 'published'
+                AND ((m.error IS NULL AND m.fetched_at <= ${dueBefore.toISOString()})
+                  OR (m.error IS NOT NULL AND m.fetched_at <= ${retryBefore.toISOString()})))
+              OR
+              (m.channel = 'instagram'
+                AND m.account_id = c.instagram_user_id
+                AND ${posts.publishResults}->'instagram'->>'status' = 'published'
+                AND ((m.error IS NULL AND m.fetched_at <= ${dueBefore.toISOString()})
+                  OR (m.error IS NOT NULL AND m.fetched_at <= ${retryBefore.toISOString()})))
+            )
+        )`,
       ),
     )
     .orderBy(sql`${lastRefreshed.refreshedAt} asc nulls first`)

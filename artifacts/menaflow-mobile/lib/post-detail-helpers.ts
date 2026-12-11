@@ -19,6 +19,7 @@ type ThemeColors = {
   mutedForeground: string;
 };
 import {
+  canVerifyFacebookOutcome,
   mediaPreviewUrl,
   mediaUrlForApp,
   postMediaType,
@@ -169,10 +170,11 @@ export function importedPermalink(post: Post): string | null {
 
 export function isUnknownFacebook(post: Post): boolean {
   const result = post.publishResults?.facebook;
-  return (
-    Boolean(result) &&
-    typeof result === "object" &&
-    (result as Record<string, unknown>).status === "unknown"
+  return canVerifyFacebookOutcome(
+    post.status,
+    result && typeof result === "object"
+      ? (result as Record<string, unknown>).status
+      : null,
   );
 }
 
@@ -227,31 +229,33 @@ export function statusStripTheme(
 export function publishResultTone(
   status: string,
   colors: ThemeColors,
+  options?: { interrupted?: boolean },
 ) {
+  const interrupted = options?.interrupted === true;
   const published = status === "published";
-  const pending = status === "publishing" || status === "scheduled";
+  const pending = !interrupted && (status === "publishing" || status === "scheduled");
   const tone = published
     ? colors.green
     : pending
       ? colors.blue
-      : status === "unknown" || status === "skipped"
+      : status === "unknown" || status === "skipped" || interrupted
         ? colors.warning
         : colors.destructive;
   const backgroundColor = published
     ? colors.greenSoft
     : pending
       ? colors.blueSoft
-      : status === "unknown" || status === "skipped"
+      : status === "unknown" || status === "skipped" || interrupted
         ? colors.warningSoft
         : colors.destructiveSoft;
   const icon: LucideIconName = published
     ? "check"
     : pending
       ? "clock"
-      : status === "unknown" || status === "skipped"
+      : status === "unknown" || status === "skipped" || interrupted
         ? "help-circle"
         : "alert-circle";
-  return { tone, backgroundColor, icon, published, pending };
+  return { tone, backgroundColor, icon, published, pending, interrupted };
 }
 
 // A real thumbnail when one was already generated for a video. Falls back to

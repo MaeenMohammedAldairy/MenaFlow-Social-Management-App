@@ -49,6 +49,10 @@ const PUBLICATION_UNKNOWN_RESULT =
  * action is a mystery, not an explanation.
  */
 const publicationJobErrorLabels: Record<string, string> = {
+  PRODUCT_PUBLICATION_DUPLICATE_IN_FLIGHT:
+    "توجد عملية أخرى للمنتج والحساب نفسيهما. راجع نتيجة العملية الأخرى قبل إنشاء طلب جديد لتجنب تكرار النشر.",
+  "SUBSCRIPTION_LIMIT_REACHED:posts":
+    "توقّف النشر مؤقتًا لنفاد حصة المنشورات. ستُستأنف المهمة تلقائيًا بعد تجدد الحصة.",
   PRODUCT_NOT_AVAILABLE:
     "المنتج لم يعد معتمداً أو متاحاً للنشر. راجعه ثم أعد المحاولة.",
   PRODUCT_FIELDS_INCOMPLETE:
@@ -109,6 +113,8 @@ const publicationJobErrorLabels: Record<string, string> = {
     "النص يذكر سعراً لا يطابق سعر المنتج الحالي. صحّح السعر في النص ثم أعد المحاولة.",
   PRODUCT_POST_TEXT_AVAILABILITY_MISMATCH:
     "النص يذكر توفراً لا يطابق حالة المنتج. صحّح النص ثم أعد المحاولة.",
+  FACEBOOK_POST_NOT_FOUND_AFTER_VERIFICATION:
+    "لم يُعثر على المنشور أثناء التحقق. يمكنك إعادة المحاولة بعد مراجعة الصفحة.",
   PUBLISH_RESULT_UNCERTAIN: PUBLICATION_UNKNOWN_RESULT,
   PUBLISH_RESULT_PENDING:
     "النشر ما زال قيد المعالجة لدى المنصة. لا تعد المحاولة قبل ظهور النتيجة.",
@@ -141,7 +147,10 @@ const publicationJobStatusLabels: Record<string, string> = {
   action_required: "يحتاج إلى إجراء",
 };
 
-export function publicationJobStatusLabel(status: unknown): string {
+export function publicationJobStatusLabel(status: unknown, error?: unknown): string {
+  if (status === "queued" && error === "SUBSCRIPTION_LIMIT_REACHED:posts") {
+    return "متوقف حتى تجدد الحصة";
+  }
   return typeof status === "string"
     ? (publicationJobStatusLabels[status] ?? "حالة غير معروفة")
     : "حالة غير معروفة";
@@ -150,10 +159,14 @@ export function publicationJobStatusLabel(status: unknown): string {
 /** `INSTAGRAM_MEDIA_REQUIRED`, not `Application does not have permission`. */
 const PUBLICATION_CODE = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/;
 
-export function publicationJobErrorLabel(reason: unknown): string | null {
+export function publicationJobErrorLabel(reason: unknown, channel?: string, outcomeUncertain = false): string | null {
   if (typeof reason !== "string") return null;
   const text = reason.trim();
   if (!text) return null;
+  if (outcomeUncertain && channel === "facebook") return PUBLICATION_UNKNOWN_RESULT;
+  if (channel === "instagram" && /^(?:PUBLISH_RESULT_UNCERTAIN|PREVIOUS_RESULT_UNCERTAIN|PUBLISH_RESULT_PENDING|PUBLISH_INTERRUPTED|META_GRAPH_NETWORK_FAILED)(?::|$)/.test(text)) {
+    return "لا يتوفر تحقق آلي لإنستغرام هنا. راجع الحساب يدويًا؛ لا تُعِد النشر حتى تتأكد من النتيجة لتجنب التكرار.";
+  }
   const known = publicationJobErrorLabels[text];
   if (known) return known;
   // A code we do not know is still a code: it goes inside a sentence so the row
@@ -397,7 +410,7 @@ export function publicationProgress(summary: {
 }
 
 /** A day is long enough to answer «هل نُشرت دفعة الليلة؟», short enough not to nag. */
-export const LAST_PUBLICATION_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+export const LAST_PUBLICATION_MAX_AGE_MS = 45 * 24 * 60 * 60 * 1000;
 
 /**
  * The batch the merchant published last, read back from storage on the next
@@ -408,7 +421,7 @@ export const LAST_PUBLICATION_MAX_AGE_MS = 24 * 60 * 60 * 1000;
  * trace left was a line in each product's history — if he thought to look. The
  * key is a string; remembering it costs one row in storage.
  *
- * Anything unreadable, older than a day, or dated in the future (a changed
+ * Anything unreadable, older than 45 days, or dated in the future (a changed
  * device clock) is dropped rather than shown as «آخر دفعة» — a wrong guess here
  * would point the panel at someone else's jobs.
  */
@@ -435,4 +448,22 @@ export function parseLastPublication(
   // Five minutes of tolerance for a device clock that drifts while offline.
   if (age > LAST_PUBLICATION_MAX_AGE_MS || age < -5 * 60 * 1000) return null;
   return { requestKey: record.requestKey.trim() };
+}
+
+/** Quota-paused batches can wait weeks; do not poll them every two seconds. */
+export function publicationPollInterval(data: { jobs: readonly { status: string; error?: string | null }[]; summary: { inProgress: number } } | undefined): number | false {
+  if (!data?.summary.inProgress) return false;
+  const active = data.jobs.filter((job) => job.status === "queued" || job.status === "processing");
+  return active.length > 0 && active.every((job) => job.status === "queued" && job.error === "SUBSCRIPTION_LIMIT_REACHED:posts") ? 60_000 : 2_000;
+}
+
+/** Only Facebook jobs with a plausible uncertain send can be checked via Meta. */
+export function canVerifyProductFacebookPublication(job: {
+  channel: string;
+  status: string;
+  postId?: string | null;
+  error?: string | null;
+}): boolean {
+  if (job.channel !== "facebook" || !job.postId || !["failed", "action_required"].includes(job.status) || !job.error) return false;
+  return /^(?:PUBLISH_RESULT_UNCERTAIN|PUBLISH_RESULT_PENDING|PUBLISH_INTERRUPTED|PREVIOUS_RESULT_UNCERTAIN|META_PUBLISH_RESULT_MISSING|META_GRAPH_RESPONSE_MISSING|META_RESPONSE_MISSING_POST_ID|META_RESPONSE_MISSING_ALBUM_PHOTO_ID|META_GRAPH_NETWORK_FAILED)(?::|$)/.test(job.error);
 }

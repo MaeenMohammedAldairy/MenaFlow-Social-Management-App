@@ -15,10 +15,10 @@ export type DenialMeter = "postsCreated" | "aiGenerations" | "channels";
 
 const denialMessages: Record<DenialMeter, string> = {
   postsCreated:
-    "بلغت الحد الشهري للمنشورات في خطتك الحالية. تظهر خيارات الترقية قريبًا.",
+    "بلغت الحد الشهري للمنشورات في خطتك الحالية. انتظر تجدد الحصة.",
   aiGenerations: "بلغت الحد الشهري لتوليد المحتوى في خطتك الحالية.",
   channels:
-    "بلغت الحد الأقصى لقنوات خطتك الحالية. تظهر خيارات الترقية قريبًا.",
+    "بلغت الحد الأقصى لقنوات خطتك الحالية. افصل قناة قبل إضافة أخرى.",
 };
 
 export type ErrorPayload = {

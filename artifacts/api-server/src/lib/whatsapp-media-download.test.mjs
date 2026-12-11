@@ -2,10 +2,19 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { build } from "esbuild";
 
-async function loadMediaDownloadWorker({ pendingDirectMedia, messageRow, connectionRow, evolutionImpl, filterResult }) {
+async function loadMediaDownloadWorker({
+  pendingDirectMedia,
+  messageRow,
+  connectionRow,
+  evolutionImpl,
+  filterResult,
+}) {
   const ops = { stored: [], updates: [] };
   const table = (name) =>
-    new Proxy({ __table: name }, { get: (t, k) => t[k] ?? `${name}.${String(k)}` });
+    new Proxy(
+      { __table: name },
+      { get: (t, k) => t[k] ?? `${name}.${String(k)}` },
+    );
   const tables = Object.fromEntries(
     [
       "menaWhatsAppConnections",
@@ -20,18 +29,25 @@ async function loadMediaDownloadWorker({ pendingDirectMedia, messageRow, connect
     select: () => {
       let tbl = "";
       const chain = {
-        from: (t) => { tbl = t.__table; return chain; },
+        from: (t) => {
+          tbl = t.__table;
+          return chain;
+        },
         where: () => chain,
         orderBy: () => chain,
         limit: () => chain,
         then: (resolve) => {
           if (tbl === "menaWhatsAppDirectMessageMedia") {
             directSelectCalls += 1;
-            return resolve(directSelectCalls === 1 ? (pendingDirectMedia ?? []) : []);
+            return resolve(
+              directSelectCalls === 1 ? (pendingDirectMedia ?? []) : [],
+            );
           }
-          if (tbl === "menaWhatsAppMessages") return resolve(messageRow ? [messageRow] : []);
+          if (tbl === "menaWhatsAppMessages")
+            return resolve(messageRow ? [messageRow] : []);
           if (tbl === "menaWhatsAppMessageMedia") return resolve([]);
-          if (tbl === "menaWhatsAppConnections") return resolve(connectionRow ? [connectionRow] : []);
+          if (tbl === "menaWhatsAppConnections")
+            return resolve(connectionRow ? [connectionRow] : []);
           return resolve([]);
         },
       };
@@ -101,7 +117,9 @@ async function loadMediaDownloadWorker({ pendingDirectMedia, messageRow, connect
 
   try {
     const result = await build({
-      entryPoints: [new URL("./whatsapp-media-download.ts", import.meta.url).pathname],
+      entryPoints: [
+        new URL("./whatsapp-media-download.ts", import.meta.url).pathname,
+      ],
       bundle: true,
       platform: "node",
       format: "esm",
@@ -112,7 +130,11 @@ async function loadMediaDownloadWorker({ pendingDirectMedia, messageRow, connect
           setup(builder) {
             builder.onResolve({ filter: /.*/ }, (args) => {
               const tail = args.path.split("/").at(-1);
-              const hit = stubs[args.path] ? args.path : stubs[tail] ? tail : null;
+              const hit = stubs[args.path]
+                ? args.path
+                : stubs[tail]
+                  ? tail
+                  : null;
               return hit ? { path: hit, namespace: "wm-stub" } : undefined;
             });
             builder.onLoad({ filter: /.*/, namespace: "wm-stub" }, (args) => ({
@@ -158,34 +180,69 @@ test("whatsapp-media-download stores valid direct media and schedules retry on t
   // 1. Successful direct media download stores payload & marks stored
   const okWorker = await loadMediaDownloadWorker({
     pendingDirectMedia: [directMedia],
-    evolutionImpl: async () => ({ base64: Buffer.from("jpeg-bytes").toString("base64"), mimetype: "image/jpeg" }),
+    evolutionImpl: async () => ({
+      base64: Buffer.from("jpeg-bytes").toString("base64"),
+      mimetype: "image/jpeg",
+    }),
   });
   const okCount = await okWorker.mod.processWhatsAppDirectMediaDownloadQueue();
   assert.equal(okCount, 1);
   assert.equal(okWorker.ops.stored.length, 1);
   assert.ok(
     okWorker.ops.updates.some(
-      (u) => u.table === "menaWhatsAppDirectMessageMedia" && u.values.downloadStatus === "stored",
+      (u) =>
+        u.table === "menaWhatsAppDirectMessageMedia" &&
+        u.values.downloadStatus === "stored",
     ),
   );
 
   // 2. Transient timeout leaves status "pending" with a future nextAttemptAt
   const retryWorker = await loadMediaDownloadWorker({
     pendingDirectMedia: [directMedia],
-    evolutionImpl: async () => { throw new Error("EVOLUTION_API_TIMEOUT"); },
+    evolutionImpl: async () => {
+      throw new Error("EVOLUTION_API_TIMEOUT");
+    },
   });
-  const retryCount = await retryWorker.mod.processWhatsAppDirectMediaDownloadQueue();
+  const retryCount =
+    await retryWorker.mod.processWhatsAppDirectMediaDownloadQueue();
   assert.equal(retryCount, 0);
+  const claimUpdate = retryWorker.ops.updates.find(
+    (u) =>
+      u.table === "menaWhatsAppDirectMessageMedia" &&
+      u.values.downloadAttempts !== undefined,
+  );
+  assert.ok(claimUpdate);
+  assert.ok(claimUpdate.values.nextAttemptAt.getTime() > Date.now());
   const retryUpdate = retryWorker.ops.updates.find(
     (u) =>
       u.table === "menaWhatsAppDirectMessageMedia" &&
       u.values.downloadStatus === "pending" &&
+      u.values.lastError !== undefined &&
       u.values.nextAttemptAt instanceof Date,
   );
   assert.ok(retryUpdate);
   assert.ok(retryUpdate.values.nextAttemptAt.getTime() > Date.now());
 
-  // 3. Filtered-out group message media marks message "not_required"
+  // 3. An exhausted pending row becomes terminal instead of blocking the
+  // oldest-first queue forever after a worker crash.
+  const exhaustedWorker = await loadMediaDownloadWorker({
+    pendingDirectMedia: [{ ...directMedia, downloadAttempts: 5 }],
+    evolutionImpl: async () => ({}),
+  });
+  assert.equal(
+    await exhaustedWorker.mod.processWhatsAppDirectMediaDownloadQueue(),
+    0,
+  );
+  assert.ok(
+    exhaustedWorker.ops.updates.some(
+      (u) =>
+        u.table === "menaWhatsAppDirectMessageMedia" &&
+        u.values.downloadStatus === "failed" &&
+        u.values.lastError === "MEDIA_DOWNLOAD_ATTEMPTS_EXHAUSTED",
+    ),
+  );
+
+  // 4. Filtered-out group message media marks message "not_required"
   const filteredWorker = await loadMediaDownloadWorker({
     messageRow: {
       id: "msg-1",
@@ -197,7 +254,11 @@ test("whatsapp-media-download stores valid direct media and schedules retry on t
       mediaDownloadStatus: "pending",
       sourceMediaPayload: [{ mediaType: "video" }],
     },
-    connectionRow: { syncMessagesEnabled: true, syncImagesEnabled: true, syncVideosEnabled: false },
+    connectionRow: {
+      syncMessagesEnabled: true,
+      syncImagesEnabled: true,
+      syncVideosEnabled: false,
+    },
     filterResult: [],
     evolutionImpl: async () => ({}),
   });
@@ -211,7 +272,9 @@ test("whatsapp-media-download stores valid direct media and schedules retry on t
   assert.equal(resolved, true);
   assert.ok(
     filteredWorker.ops.updates.some(
-      (u) => u.table === "menaWhatsAppMessages" && u.values.mediaDownloadStatus === "not_required",
+      (u) =>
+        u.table === "menaWhatsAppMessages" &&
+        u.values.mediaDownloadStatus === "not_required",
     ),
   );
 });

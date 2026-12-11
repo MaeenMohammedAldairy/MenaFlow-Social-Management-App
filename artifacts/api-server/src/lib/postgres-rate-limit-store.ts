@@ -102,13 +102,9 @@ export class PostgresRateLimitStore implements Store {
   readonly localKeys = false;
   readonly prefix: string;
   private windowMs = 60_000;
-  private increments = 0;
   private readonly pool: RateLimitQueryable;
 
-  constructor(
-    pool: RateLimitQueryable,
-    namespace: string,
-  ) {
+  constructor(pool: RateLimitQueryable, namespace: string) {
     this.pool = pool;
     this.prefix = `menaflow:${namespace}:`;
   }
@@ -156,13 +152,6 @@ export class PostgresRateLimitStore implements Store {
       [this.key(value), this.windowMs],
     );
     const row = result.rows[0];
-    // Best-effort bounded cleanup; failures must not turn a valid count into a
-    // server error. Scheduled retention also runs via rate-limit-retention.
-    if (++this.increments % 1000 === 0) {
-      void purgeExpiredRateLimitCounters(this.pool, 1_000).catch(
-        () => undefined,
-      );
-    }
     return {
       totalHits: Number(row.hits),
       resetTime: new Date(row.reset_at as string | Date),
