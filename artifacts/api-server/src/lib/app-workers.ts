@@ -1,3 +1,4 @@
+import { processTrialExpirationWarnings } from "./subscription-warning-worker.ts";
 import {
   processWhatsAppWebhookInbox,
   purgeExpiredWhatsAppWebhookDeliveries,
@@ -8,7 +9,10 @@ import {
   purgeExpiredRateLimitCounters,
   resolveRateLimitStoreMode,
 } from "./postgres-rate-limit-store.ts";
-import { processPushReceiptQueue, purgeSettledPushReceipts } from "./push-receipts.ts";
+import {
+  processPushReceiptQueue,
+  purgeSettledPushReceipts,
+} from "./push-receipts.ts";
 import {
   startBackgroundWorkerLoop,
   type BackgroundWorkerLoopHandle,
@@ -77,7 +81,8 @@ type WorkerName =
   | "push-notifications"
   | "push-token-retention"
   | "push-notification-retention"
-  | "rate-limit-retention";
+  | "rate-limit-retention"
+  | "subscription-warning";
 
 type WorkerDefinition = {
   name: WorkerName;
@@ -93,6 +98,14 @@ export type AppWorkerLoops = {
 };
 
 const workers: WorkerDefinition[] = [
+  {
+    name: "subscription-warning",
+    intervalMs: 60 * 60_000,
+    enabled: () => true,
+    run: processTrialExpirationWarnings,
+    disabledMessage: "",
+    errorMessage: "Subscription warning scan failed",
+  },
   {
     name: "whatsapp-webhook-inbox",
     intervalMs: 2_000,

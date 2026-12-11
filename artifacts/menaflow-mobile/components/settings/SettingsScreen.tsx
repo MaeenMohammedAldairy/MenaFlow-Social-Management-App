@@ -32,6 +32,7 @@ import {
   type AppearanceMode,
 } from "@/lib/appearance";
 import { formatArabicNumber } from "@/lib/formatting";
+import { subscriptionStatusLabel } from "@/lib/subscription-display";
 
 /**
  * Whether a deletion-request response describes a live request.
@@ -213,7 +214,7 @@ function SettingsContent({
 }) {
   const colors = useColors();
   const { preferences, updatePreference } = useStudio();
-  const { workspaces, activeWorkspaceId, isLoading, isError, selectWorkspace } =
+  const { workspaces, activeWorkspaceId, scopeReady, isLoading, isError, selectWorkspace } =
     useWorkspace();
   const activeWorkspace = workspaces.find(
     (workspace) => workspace.id === activeWorkspaceId,
@@ -277,24 +278,16 @@ function SettingsContent({
   };
   const subscriptionQuery = useGetSubscription({
     query: {
-      queryKey: [...getGetSubscriptionQueryKey(), userId ?? "local"],
-      enabled: Boolean(onSignOut),
+      queryKey: [...getGetSubscriptionQueryKey(), userId ?? "local", activeWorkspaceId],
+      enabled: Boolean(onSignOut) && scopeReady,
       retry: false,
     },
+    request: activeWorkspaceId ? { headers: { "x-workspace-id": activeWorkspaceId } } : undefined,
   });
   const subscription = subscriptionQuery.data;
   const currentPlan = subscription?.plans.find(
     (plan) => plan.id === subscription.planId,
   );
-  const trialDaysLeft = subscription?.trialEndsAt
-    ? Math.max(
-        0,
-        Math.ceil(
-          (new Date(subscription.trialEndsAt).getTime() - Date.now()) /
-            (24 * 60 * 60 * 1000),
-        ),
-      )
-    : 0;
   const signOutInFlightRef = useRef(false);
   useEffect(() => {
     let active = true;
@@ -750,7 +743,7 @@ function SettingsContent({
       {onSignOut ? (
         <Panel style={styles.settingsPanel}>
           <SettingsSectionTitle icon="shopping-bag" title="الخطة والاشتراك" />
-          {subscriptionQuery.isLoading ? (
+          {!scopeReady || subscriptionQuery.isLoading ? (
             <ActivityIndicator
               accessibilityLabel="جارٍ تحميل الخطة والاستخدام"
               color={colors.primary}
@@ -803,13 +796,7 @@ function SettingsContent({
                       { color: colors.mutedForeground },
                     ]}
                   >
-                    {subscription.status === "trialing"
-                      ? `فترة تجريبية · ${formatArabicNumber(trialDaysLeft)} يوم متبقٍ`
-                      : subscription.planId === "free"
-                        ? "الخطة المجانية"
-                        : subscription.status === "active"
-                          ? "الخطة نشطة"
-                          : "الخطة المجانية"}
+                    {subscriptionStatusLabel(subscription.status, subscription.planId, subscription.trialEndsAt)}
                   </Text>
                 </View>
                 {currentPlan ? (
@@ -829,7 +816,7 @@ function SettingsContent({
                 <View style={styles.subscriptionUsage}>
                   {[
                     {
-                      label: "المنشورات هذا الشهر",
+                      label: "المنشورات خلال الفترة الحالية",
                       used: subscription.usage.postsCreated,
                       limit: currentPlan.limits.postsCreated,
                     },
@@ -862,14 +849,47 @@ function SettingsContent({
                       <Text
                         style={[
                           styles.settingSubtitle,
-                          { color: colors.foreground },
+                          {
+                            color:
+                              item.used >= item.limit
+                                ? colors.destructive
+                                : colors.foreground,
+                          },
                         ]}
                       >
                         {item.used} / {item.limit}
+                        {item.used >= item.limit
+                          ? " · بلغ الحد"
+                          : item.limit > 0 && item.used / item.limit >= 0.8
+                            ? " · اقترب من الحد"
+                            : ""}
                       </Text>
                     </View>
                   ))}
                 </View>
+              ) : null}
+              <Text
+                style={[
+                  styles.settingSubtitle,
+                  { color: colors.mutedForeground },
+                ]}
+              >
+                تُحتسب المنشورات عند إنشائها، بما في ذلك المسودات؛ لا يُخصم منها
+                مجددًا عند نشرها.
+              </Text>
+              {subscription.periodEnd ? (
+                <Text
+                  style={[
+                    styles.settingSubtitle,
+                    { color: colors.mutedForeground },
+                  ]}
+                >
+                  تتجدد حصة المنشورات والذكاء الاصطناعي في{" "}
+                  {new Date(subscription.periodEnd).toLocaleDateString("ar", {
+                    timeZone: "UTC",
+                  })}{" "}
+                  (UTC). القنوات تُحسب حسب الارتباط الحالي.
+                </Text>
               ) : null}
               <Text
                 style={[styles.plansHeading, { color: colors.mutedForeground }]}
@@ -890,7 +910,7 @@ function SettingsContent({
                   <Text
                     style={[styles.settingTitle, { color: colors.foreground }]}
                   >
-                    {plan.name}
+                    {plan.name}{plan.id === subscription.planId ? " · الخطة الحالية" : ""}
                   </Text>
                   <Text
                     style={[

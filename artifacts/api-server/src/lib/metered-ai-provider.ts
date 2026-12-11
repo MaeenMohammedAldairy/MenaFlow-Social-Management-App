@@ -1,3 +1,4 @@
+import { planQuotaApproaching } from "./quota-alert-policy.ts";
 import {
   callAiProvider,
   type AiProviderCallOptions,
@@ -36,15 +37,11 @@ export function textAiProviderOptions(input: {
   };
 }
 
-
 export class SubscriptionAiQuotaError extends Error {
   readonly used: number;
   readonly limit: number;
 
-  constructor(
-    used: number,
-    limit: number,
-  ) {
+  constructor(used: number, limit: number) {
     super("SUBSCRIPTION_LIMIT_REACHED:aiGenerations");
     this.name = "SubscriptionAiQuotaError";
     this.used = used;
@@ -83,9 +80,11 @@ export async function callMeteredAiProvider(
   guard?: AiProviderGuard,
   callMeta?: { purpose?: AiCallPurpose },
 ): Promise<AiProviderResult> {
-  const { consumeSubscriptionUsage, releaseSubscriptionUsage } = await import(
-    "./subscriptions.ts"
-  );
+  const {
+    consumeSubscriptionUsage,
+    releaseSubscriptionUsage,
+    notifyQuotaApproaching,
+  } = await import("./subscriptions.ts");
   const purpose = callMeta?.purpose ?? "core";
   const quota = await consumeSubscriptionUsage(
     workspaceId,
@@ -106,6 +105,9 @@ export async function callMeteredAiProvider(
     // same period the charge was taken from. Guarding outside this function
     // cannot do that: the period key is only known here.
     guard?.(result);
+    if (planQuotaApproaching(quota.used, quota.planLimit)) {
+      await notifyQuotaApproaching(workspaceId, "aiGenerations");
+    }
     return result;
   } catch (error) {
     await releaseSubscriptionUsage(

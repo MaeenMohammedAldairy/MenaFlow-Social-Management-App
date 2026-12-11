@@ -1,3 +1,4 @@
+import { allocateChannel } from "../lib/channel-allocation.ts";
 import { and, eq, inArray, sql } from "drizzle-orm";
 
 import {
@@ -37,11 +38,11 @@ import { connectedWhatsAppForWorkspace } from "./whatsapp-groups";
 import { evolutionErrorResponse } from "./whatsapp-route-errors";
 import { asRecord, queryString } from "../lib/value-utils.ts";
 
+import { pairingCodeFrom, pairingQrBase64From } from "../lib/whatsapp-pairing";
 import {
-  pairingCodeFrom,
-  pairingQrBase64From,
-} from "../lib/whatsapp-pairing";
-import { canConnectChannel } from "../lib/subscriptions";
+  canConnectChannel,
+  notifyQuotaApproaching,
+} from "../lib/subscriptions";
 import {
   ACTIVE_WHATSAPP_CONNECTION_STATUSES,
   decideWhatsAppPhoneOwnership,
@@ -69,10 +70,9 @@ async function findWhatsAppPhoneOwners(digits: string) {
     .where(
       and(
         sql`regexp_replace(regexp_replace(translate(coalesce(${menaWhatsAppConnections.phoneNumber}, ''), '٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹', '01234567890123456789'), '[^0-9]', '', 'g'), '^00(?=[1-9])', '', 'g') = ${digits}`,
-        inArray(
-          menaWhatsAppConnections.status,
-          [...ACTIVE_WHATSAPP_CONNECTION_STATUSES],
-        ),
+        inArray(menaWhatsAppConnections.status, [
+          ...ACTIVE_WHATSAPP_CONNECTION_STATUSES,
+        ]),
       ),
     );
 }
@@ -89,7 +89,9 @@ async function withWhatsAppPhoneLock<T>(
   const client = await pool.connect();
   const key = whatsappPhoneLockKey(digits);
   try {
-    await client.query("SELECT pg_advisory_lock(hashtextextended($1, 0))", [key]);
+    await client.query("SELECT pg_advisory_lock(hashtextextended($1, 0))", [
+      key,
+    ]);
     try {
       return await run();
     } finally {
@@ -117,7 +119,11 @@ router.get("/social/connections", requireWorkspace, async (req, res) => {
 
   const webhookSubscriptions = connection
     ? await db
-        .select({ platform: menaMetaWebhookSubscriptions.platform, accountId: menaMetaWebhookSubscriptions.accountId, lastErrorCode: menaMetaWebhookSubscriptions.lastErrorCode })
+        .select({
+          platform: menaMetaWebhookSubscriptions.platform,
+          accountId: menaMetaWebhookSubscriptions.accountId,
+          lastErrorCode: menaMetaWebhookSubscriptions.lastErrorCode,
+        })
         .from(menaMetaWebhookSubscriptions)
         .where(eq(menaMetaWebhookSubscriptions.workspaceId, workspaceId))
     : [];
@@ -403,17 +409,8 @@ router.post("/social/whatsapp/connect", requireWorkspace, async (req, res) => {
       existingConnection.status !== "connecting" ||
       evolutionState !== "connecting";
 
-    const finalChannelAccess = await canConnectChannel(
-      workspaceId,
-      "whatsapp",
-    );
-    if (!finalChannelAccess.allowed) {
-      const denial = subscriptionDenial("channels", finalChannelAccess);
-      res.status(denial.status).json(denial.body);
-      return;
-    }
-
-    await db
+    const allocation = await allocateChannel(workspaceId, { kind: "whatsapp" }, async (tx) => {
+      await tx
       .insert(menaWhatsAppConnections)
       .values({
         ownerId: existingConnection?.ownerId ?? ownerId,
@@ -431,8 +428,17 @@ router.post("/social/whatsapp/connect", requireWorkspace, async (req, res) => {
           status: "connecting",
         },
       });
+    });
+    if (!allocation.allowed) {
+      // Recheck through the ordinary path to enqueue the limit notification.
+      await canConnectChannel(workspaceId, "whatsapp");
+      const denial = subscriptionDenial("channels", allocation);
+      res.status(denial.status).json(denial.body);
+      return;
+    }
     pairingInstanceName = instanceName;
     pairingAttemptPersisted = true;
+    await notifyQuotaApproaching(workspaceId, "channels");
 
     if (recreateInstance) {
       if (existingConnection && !existingInstanceMissing) {
@@ -466,14 +472,11 @@ router.post("/social/whatsapp/connect", requireWorkspace, async (req, res) => {
     let pairingResponse: unknown = null;
     let pairingCode: string | null = null;
     let pairingQrBase64: string | null = null;
-    for (
-      let attempt = 0;
-      attempt < 3 &&
-      !pairingCode;
-      attempt += 1
-    ) {
+    for (let attempt = 0; attempt < 3 && !pairingCode; attempt += 1) {
       if (attempt > 0) {
-        await new Promise((resolve) => {setTimeout(resolve, 1_000)});
+        await new Promise((resolve) => {
+          setTimeout(resolve, 1_000);
+        });
       }
       pairingResponse = await evolutionRequest(pairingPath);
       pairingCode = pairingCodeFrom(pairingResponse);
@@ -528,10 +531,10 @@ router.post("/social/whatsapp/connect", requireWorkspace, async (req, res) => {
           { method: "DELETE" },
         );
       } catch (cleanupError) {
-        if (
-          !(cleanupError instanceof EvolutionApiError &&
-            cleanupError.statusCode === 404)
-        ) {
+        if (!(
+          cleanupError instanceof EvolutionApiError &&
+          cleanupError.statusCode === 404
+        )) {
           logger.error(
             {
               workspaceId,
@@ -589,7 +592,7 @@ router.get(
       return;
     }
 
-    let connection: (typeof menaWhatsAppConnections.$inferSelect) | undefined;
+    let connection: typeof menaWhatsAppConnections.$inferSelect | undefined;
     try {
       [connection] = await db
         .select()
@@ -630,13 +633,14 @@ router.get(
                   and(
                     eq(menaWhatsAppConnections.workspaceId, workspaceId),
                     eq(menaWhatsAppConnections.instanceName, instanceName),
-                    inArray(
-                      menaWhatsAppConnections.status,
-                      [...ACTIVE_WHATSAPP_CONNECTION_STATUSES],
-                    ),
+                    inArray(menaWhatsAppConnections.status, [
+                      ...ACTIVE_WHATSAPP_CONNECTION_STATUSES,
+                    ]),
                   ),
                 )
-                .returning({ instanceName: menaWhatsAppConnections.instanceName });
+                .returning({
+                  instanceName: menaWhatsAppConnections.instanceName,
+                });
               logger.warn(
                 {
                   workspaceId,
@@ -752,10 +756,7 @@ router.get(
           and(
             eq(menaWhatsAppGroups.id, menaWhatsAppGroupSelections.groupId),
             eq(menaWhatsAppGroups.workspaceId, workspaceId),
-            eq(
-              menaWhatsAppGroups.instanceName,
-              connection.instanceName,
-            ),
+            eq(menaWhatsAppGroups.instanceName, connection.instanceName),
           ),
         )
         .where(
@@ -810,11 +811,14 @@ router.put(
       return;
     }
     const autoJids: unknown = req.body?.productAutoExtractGroupJids;
-    if (autoJids !== undefined && (
-      !Array.isArray(autoJids) ||
-      autoJids.some((jid) => typeof jid !== "string" || !groupJids.includes(jid)) ||
-      new Set(autoJids).size !== autoJids.length
-    )) {
+    if (
+      autoJids !== undefined &&
+      (!Array.isArray(autoJids) ||
+        autoJids.some(
+          (jid) => typeof jid !== "string" || !groupJids.includes(jid),
+        ) ||
+        new Set(autoJids).size !== autoJids.length)
+    ) {
       res.status(400).json({ error: "إعداد التحليل التلقائي غير صالح." });
       return;
     }
@@ -875,7 +879,7 @@ router.put(
         instanceName: connection.instanceName,
         ownerId: connection.ownerId,
         groups: selectedInRequestOrder,
-        autoJids: Array.isArray(autoJids) ? autoJids as string[] : undefined,
+        autoJids: Array.isArray(autoJids) ? (autoJids as string[]) : undefined,
         verifiedAt,
       });
 

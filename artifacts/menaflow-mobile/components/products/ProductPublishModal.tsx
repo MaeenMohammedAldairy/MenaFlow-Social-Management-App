@@ -1,3 +1,4 @@
+import { PublicationVerificationButton } from "@/components/products/PublicationVerificationButton";
 import React, { useEffect, useMemo, useState } from "react";
 import { router } from "expo-router";
 import {
@@ -25,10 +26,12 @@ import { SocialPlatformIcon } from "@/components/SocialPlatformIcon";
 import { ActionButton, StatusPill } from "@/components/Ui";
 import { radius, spacing, typography } from "@/constants/design";
 import { useColors } from "@/hooks/useColors";
+import { useWorkspace } from "@/context/WorkspaceContext";
 import {
   INSTAGRAM_CAPTION_LIMIT,
   previousPublications,
   publicationBlockerNotice,
+  canVerifyProductFacebookPublication,
   publicationJobErrorLabel,
   publicationJobStatusLabel,
   publicationProgress,
@@ -354,7 +357,7 @@ function PublishProgress({
                 </Text>
               </View>
               <StatusPill
-                label={publicationJobStatusLabel(job.status)}
+                label={publicationJobStatusLabel(job.status, job.error)}
                 tone={statusTone}
               />
             </View>
@@ -380,9 +383,10 @@ function PublishProgress({
                 selectable
                 style={[styles.helper, { color: colors.destructive }]}
               >
-                {publicationJobErrorLabel(job.error) ?? job.error}
+                {publicationJobErrorLabel(job.error, job.channel, canVerifyProductFacebookPublication(job)) ?? job.error}
               </Text>
             ) : null}
+            <PublicationVerificationButton job={job} />
           </View>
         );
       })}
@@ -462,6 +466,7 @@ export const ProductPublishModal = React.memo(function ProductPublishModal({
 }) {
   const colors = useColors();
   const insets = useSafeAreaInsets();
+  const { activeWorkspaceId, scopeReady } = useWorkspace();
 
   // Which product's editor is open. A single product is always open — reviewing
   // it is the reason the dialog exists; a batch opens its first row only.
@@ -521,20 +526,15 @@ export const ProductPublishModal = React.memo(function ProductPublishModal({
 
   const subscriptionQuery = useGetSubscription({
     query: {
-      queryKey: [...getGetSubscriptionQueryKey(), userId ?? "local"],
-      enabled: visible,
+      queryKey: [...getGetSubscriptionQueryKey(), userId ?? "local", activeWorkspaceId],
+      enabled: visible && scopeReady,
       retry: false,
     },
+    request: activeWorkspaceId ? { headers: { "x-workspace-id": activeWorkspaceId } } : undefined,
   });
   const quota = publicationQuota(subscriptionQuery.data, requestedPosts);
-  // Blocking on a number read before the quota reset would refuse a merchant
-  // whose plan just renewed. The line is shown whatever its age; only a reading
-  // from this session is allowed to disable the button.
-  const quotaFresh =
-    subscriptionQuery.dataUpdatedAt > 0 &&
-    Date.now() - subscriptionQuery.dataUpdatedAt < 60_000;
-  const quotaBlocks = Boolean(quota?.exceeds) && quotaFresh;
-
+  // Cached quota is advisory: it may have changed in another session or renewed.
+  // The server checks the current usage when the merchant submits.
   // One sentence for «what will happen»: either why the tap cannot go, or the
   // size of what it starts. Never both, never neither.
   const blocker =
@@ -548,9 +548,7 @@ export const ProductPublishModal = React.memo(function ProductPublishModal({
                 ? ` و${formatArabicNumber(blockedNotice.others)} منتجات أخرى كذلك.`
                 : ""
             }`
-          : quotaBlocks && quota
-            ? `الحصة لا تكفي: المتبقي ${formatArabicNumber(quota.remaining)} من ${formatArabicNumber(quota.limit)}، والمطلوب ${formatArabicNumber(quota.requested)}. قلّل المنتجات أو الحسابات، أو ارتقِ بالخطة.`
-            : null;
+          : null;
   const needsAccountChoiceOnly =
     selectedProducts.length > 0 && targets.length === 0;
   // `arabicCountPhrase` answers «واحد» for zero, which would read as a promise
@@ -1488,40 +1486,29 @@ export const ProductPublishModal = React.memo(function ProductPublishModal({
                       </View>
                     )}
 
-                    {quota && !quotaBlocks ? (
-                      <View
-                        style={[
-                          styles.quotaRow,
-                          { borderTopColor: colors.border },
-                        ]}
+                    <View style={[styles.quotaRow, { borderTopColor: colors.border }]}>
+                      <Icon name="bar-chart-2" size={14} color={quota?.exceeds ? colors.warning : colors.mutedForeground} />
+                      <Text style={[styles.quotaText, { color: quota?.exceeds ? colors.warning : colors.mutedForeground }]}>
+                        {quota
+                          ? `آخر قراءة للحصة: المتبقي ${formatArabicNumber(quota.remaining)} من ${formatArabicNumber(quota.limit)}.${quota.exceeds ? ` قد لا تكفي العملية المطلوبة (${formatArabicNumber(quota.requested)}).` : ""} يتحقق الخادم من الحصة الحالية عند النشر.`
+                          : !scopeReady || subscriptionQuery.isLoading
+                            ? "جارٍ تحميل الحصة؛ يتحقق الخادم منها عند النشر."
+                            : "تعذّر عرض الحصة الآن؛ سيتحقق الخادم منها عند النشر."}
+                      </Text>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="تحديث قراءة الحصة"
+                        accessibilityState={{ disabled: !scopeReady || subscriptionQuery.isFetching, busy: subscriptionQuery.isFetching }}
+                        disabled={!scopeReady || subscriptionQuery.isFetching}
+                        onPress={() => void subscriptionQuery.refetch()}
+                        hitSlop={8}
+                        style={{ minHeight: 44, justifyContent: "center" }}
                       >
-                        <Icon
-                          name="bar-chart-2"
-                          size={14}
-                          color={
-                            quota.exceeds
-                              ? colors.warning
-                              : colors.mutedForeground
-                          }
-                        />
-                        <Text
-                          style={[
-                            styles.quotaText,
-                            {
-                              color: quota.exceeds
-                                ? colors.warning
-                                : colors.mutedForeground,
-                            },
-                          ]}
-                        >
-                          المتبقي في خطتك: {formatArabicNumber(quota.remaining)}{" "}
-                          من {formatArabicNumber(quota.limit)}
-                          {quota.exceeds
-                            ? " — قد لا تكفي هذه العملية، ويتحقق الخادم منها عند النشر."
-                            : "."}
+                        <Text style={[styles.link, { color: colors.primary }]}>
+                          {subscriptionQuery.isFetching ? "جارٍ التحديث…" : "تحديث"}
                         </Text>
-                      </View>
-                    ) : null}
+                      </Pressable>
+                    </View>
                   </View>
                 </>
               )}

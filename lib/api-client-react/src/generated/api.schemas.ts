@@ -1326,6 +1326,8 @@ export interface SubscriptionOverview {
   trialEndsAt: string | null;
   paymentAvailable: boolean;
   periodKey: string;
+  /** @nullable */
+  periodEnd: string | null;
   usage: SubscriptionUsage;
   plans: SubscriptionPlan[];
 }

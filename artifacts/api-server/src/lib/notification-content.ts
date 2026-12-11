@@ -15,6 +15,7 @@ export const NOTIFICATION_EVENT_TYPES = [
   "publish_failure",
   "new_order",
   "quota_exhausted",
+  "subscription_warning",
 ] as const;
 
 export type NotificationEventType = (typeof NOTIFICATION_EVENT_TYPES)[number];
@@ -83,6 +84,21 @@ export type NotificationDraft =
       /** Billing period the limit belongs to, e.g. `2026-11`. */
       periodKey: string;
       at: Date;
+    }
+  | {
+      eventType: "subscription_warning";
+      kind: "quota";
+      meter: SubscriptionMeterName;
+      used: number;
+      limit: number;
+      periodKey: string;
+      at: Date;
+    }
+  | {
+      eventType: "subscription_warning";
+      kind: "trial";
+      trialEndEpoch: number;
+      at: Date;
     };
 
 export type NotificationContent = {
@@ -100,11 +116,13 @@ export type NotificationContent = {
 
 const GENERIC_CUSTOMER = "عميل";
 
-export type SubscriptionMeterName = "aiGenerations" | "postsCreated";
+export type SubscriptionMeterName =
+  "aiGenerations" | "postsCreated" | "channels";
 
 const METER_LABELS: Record<SubscriptionMeterName, string> = {
   aiGenerations: "توليد المحتوى بالذكاء الاصطناعي",
   postsCreated: "إنشاء المنشورات",
+  channels: "القنوات المرتبطة",
 };
 
 /**
@@ -129,7 +147,8 @@ const PUBLISH_FAILURE_REASONS: Record<string, string> = {
   PRODUCT_EXTERNAL_MEDIA_NOT_SUPPORTED: "الوسائط الخارجية غير مدعومة",
   META_ACCOUNT_NOT_CONNECTED: "حساب التواصل غير متصل",
   INSTAGRAM_MEDIA_REQUIRED: "إنستغرام يتطلب صورة أو فيديو",
-  INSTAGRAM_CAROUSEL_REQUIRES_2_TO_10_ITEMS: "الألبوم في إنستغرام يتطلب من 2 إلى 10 عناصر",
+  INSTAGRAM_CAROUSEL_REQUIRES_2_TO_10_ITEMS:
+    "الألبوم في إنستغرام يتطلب من 2 إلى 10 عناصر",
   INSTAGRAM_MEDIA_TYPE_UNSUPPORTED: "نوع الوسائط غير مدعوم في إنستغرام",
   INSTAGRAM_IMAGE_JPEG_REQUIRED: "إنستغرام يتطلب صورة بصيغة JPEG",
   INSTAGRAM_VIDEO_MP4_REQUIRED: "إنستغرام يتطلب فيديو بصيغة MP4",
@@ -145,7 +164,9 @@ const PUBLISH_FAILURE_REASONS: Record<string, string> = {
  * Translates a publication failure reason for display, or returns null when the
  * reason is not one this server produced.
  */
-export function publishFailureLabel(reason: string | null | undefined): string | null {
+export function publishFailureLabel(
+  reason: string | null | undefined,
+): string | null {
   const key = reason?.trim();
   if (!key) return null;
   return PUBLISH_FAILURE_REASONS[key] ?? null;
@@ -233,7 +254,9 @@ function fitData(data: Record<string, string>): Record<string, string> {
 
   // `preview` is the only long free-text field; everything else is an id.
   const { preview: _preview, ...rest } = data;
-  return JSON.stringify(rest).length <= MAX_DATA_JSON_LENGTH ? rest : { route: data.route ?? "" };
+  return JSON.stringify(rest).length <= MAX_DATA_JSON_LENGTH
+    ? rest
+    : { route: data.route ?? "" };
 }
 
 export function buildNotificationContent(
@@ -267,7 +290,9 @@ export function buildNotificationContent(
           MAX_TITLE_LENGTH,
         ),
         body: truncateText(
-          draft.preview?.trim() ? `${who}: ${draft.preview.trim()}` : `${who} أرسل لك رسالة.`,
+          draft.preview?.trim()
+            ? `${who}: ${draft.preview.trim()}`
+            : `${who} أرسل لك رسالة.`,
           MAX_BODY_LENGTH,
         ),
         data: fitData(data),
@@ -285,7 +310,10 @@ export function buildNotificationContent(
         : "افتح المنتجات للمحاولة مجددًا.";
       return {
         eventType: draft.eventType,
-        title: truncateText(isPost ? "فشل نشر منشور" : "فشل نشر منتج", MAX_TITLE_LENGTH),
+        title: truncateText(
+          isPost ? "فشل نشر منشور" : "فشل نشر منتج",
+          MAX_TITLE_LENGTH,
+        ),
         body: truncateText(
           reason
             ? `«${draft.subjectName}» لم يُنشر: ${reason}`
@@ -310,7 +338,9 @@ export function buildNotificationContent(
         eventType: draft.eventType,
         title: truncateText("طلب جديد", MAX_TITLE_LENGTH),
         body: truncateText(
-          total ? `طلب من ${who} بقيمة ${total}` : `طلب جديد من ${who} بانتظار تأكيدك`,
+          total
+            ? `طلب من ${who} بقيمة ${total}`
+            : `طلب جديد من ${who} بانتظار تأكيدك`,
           MAX_BODY_LENGTH,
         ),
         data: fitData({
@@ -324,13 +354,36 @@ export function buildNotificationContent(
       };
     }
 
+    case "subscription_warning": {
+      const isTrial = draft.kind === "trial";
+      return {
+        eventType: draft.eventType,
+        title: isTrial ? "تقترب نهاية الفترة التجريبية" : "اقتربت من حد خطتك",
+        body: isTrial
+          ? "تنتهي الفترة التجريبية خلال يومين، ثم تُطبّق حدود الخطة المجانية. راجع اشتراكك في الإعدادات."
+          : truncateText(
+              `استخدمت ${draft.used} من ${draft.limit} من حصة ${METER_LABELS[draft.meter]}. راجع استخدامك في الإعدادات.`,
+              MAX_BODY_LENGTH,
+            ),
+        data: fitData({
+          route: "/(tabs)/more/settings",
+          eventType: draft.eventType,
+        }),
+        dedupeKey: isTrial
+          ? `trial:${draft.trialEndEpoch}`
+          : `quota:${draft.meter}:${draft.periodKey}`,
+      };
+    }
+
     case "quota_exhausted": {
       const meterLabel = METER_LABELS[draft.meter];
       return {
         eventType: draft.eventType,
         title: truncateText("انتهت حصتك", MAX_TITLE_LENGTH),
         body: truncateText(
-          `بلغت حدّ ${meterLabel} (${draft.used}/${draft.limit}) لهذه الفترة. رقِّ خطتك للمتابعة.`,
+          draft.meter === "channels"
+            ? `بلغت حدّ ${meterLabel} (${draft.used}/${draft.limit}). افصل قناة لإضافة أخرى.`
+            : `بلغت حدّ ${meterLabel} (${draft.used}/${draft.limit}) لهذه الفترة. راجع استخدامك في الإعدادات.`,
           MAX_BODY_LENGTH,
         ),
         data: fitData({

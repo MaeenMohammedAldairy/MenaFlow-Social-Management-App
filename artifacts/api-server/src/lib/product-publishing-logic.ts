@@ -248,6 +248,43 @@ export function isProductPublicationRetryable(job: {
   if (job.status !== "failed" && job.status !== "action_required") return false;
   return (
     job.lastError !== "PUBLISH_RESULT_UNCERTAIN" &&
+    job.lastError !== "PRODUCT_PUBLICATION_DUPLICATE_IN_FLIGHT" &&
     job.lastError !== "SUBSCRIPTION_LIMIT_REACHED:posts"
   );
+}
+
+/** An idempotency key identifies one exact product/account matrix, in any order. */
+export function samePublicationMatrix(
+  expected: readonly { productId: string; channel: string; accountId: string }[],
+  existing: readonly { productId: string; channel: string; accountId: string }[],
+): boolean {
+  const key = (item: { productId: string; channel: string; accountId: string }) =>
+    JSON.stringify([item.productId, item.channel, item.accountId]);
+  const left = new Set(expected.map(key));
+  const right = new Set(existing.map(key));
+  return left.size === expected.length && right.size === existing.length &&
+    left.size === right.size && [...left].every((item) => right.has(item));
+}
+
+/** Keep the durable job marker independent of a provider-specific failure reason. */
+export function publicationJobFailureReason(result: { status: string; reason?: string | null }): string {
+  return result.status === "unknown" || result.status === "publishing"
+    ? "PUBLISH_RESULT_UNCERTAIN"
+    : result.reason ?? result.status;
+}
+
+/** Legacy jobs retain provider-specific reasons; the stored channel status is authoritative. */
+export function publicationOutcomeUncertain(input: { lastError: string | null; channel: string; publishResults: unknown }): boolean {
+  const results = input.publishResults;
+  const record = results && typeof results === "object" && !Array.isArray(results) ? results as Record<string, unknown> : {};
+  const channel = record[input.channel];
+  const status = channel && typeof channel === "object" && !Array.isArray(channel) ? (channel as { status?: unknown }).status : undefined;
+  if (status === "unknown" || status === "publishing") return true;
+  if (status === "published" || status === "failed" || status === "skipped") return false;
+  // A deleted or missing post no longer carries channel status. These legacy
+  // codes are themselves evidence of an uncertain send; do not guess it failed.
+  return Boolean(input.lastError && (
+    /^(?:PUBLISH_RESULT_UNCERTAIN|PREVIOUS_RESULT_UNCERTAIN|PUBLISH_RESULT_PENDING|PUBLISH_INTERRUPTED|META_PUBLISH_RESULT_MISSING|META_GRAPH_RESPONSE_MISSING|META_RESPONSE_MISSING_POST_ID|META_RESPONSE_MISSING_CONTAINER_ID|META_RESPONSE_MISSING_ALBUM_PHOTO_ID|META_RESPONSE_MISSING_CAROUSEL_ITEM_ID|META_RESPONSE_MISSING_FEED_DATA)(?::|$)/.test(input.lastError) ||
+    /^META_GRAPH_NETWORK_FAILED(?::|$)/.test(input.lastError)
+  ));
 }

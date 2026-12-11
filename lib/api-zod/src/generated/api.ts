@@ -166,6 +166,7 @@ export const GetSubscriptionResponse = zod.object({
   "trialEndsAt": zod.string().datetime({"offset":true}).nullable(),
   "paymentAvailable": zod.boolean(),
   "periodKey": zod.string(),
+  "periodEnd": zod.string().datetime({"offset":true}).nullable(),
   "usage": zod.object({
   "postsCreated": zod.number().int(),
   "aiGenerations": zod.number().int(),

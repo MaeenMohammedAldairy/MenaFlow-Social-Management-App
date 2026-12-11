@@ -76,6 +76,7 @@ async function loadSubscriptions({ subscriptionRow, updateReturning, selectUsage
     notifyQuotaExhausted: async (p) => { notifyCalls.push(p); },
   };
   const stubs = {
+    "logger": `export const logger = { warn() {} };`,
     "drizzle-orm": `export const and=(...a)=>a, eq=(...a)=>a, gt=(...a)=>a, lt=(...a)=>a, sql=(s,...v)=>({s,v});`,
     "@workspace/db": `
       const f = globalThis.__subsTest;
@@ -83,7 +84,7 @@ async function loadSubscriptions({ subscriptionRow, updateReturning, selectUsage
       export const { menaMetaConnections, menaWhatsAppConnections, workspaceSubscriptionUsage, workspaceSubscriptions } = f.tables;
     `,
     "entitlement-store": `const __st = globalThis.__subsTest; export const ensureSubscription = async () => __st.subRow;`,
-    "push-notifications": `const __st = globalThis.__subsTest; export const notifyQuotaExhausted = (...a) => __st.notifyQuotaExhausted(...a);`,
+    "push-notifications": `const __st = globalThis.__subsTest; export const notifyQuotaExhausted = (...a) => __st.notifyQuotaExhausted(...a); export const notifySubscriptionWarning = async () => {};`,
     "plan-catalog.ts": `
       export const FREE_PLAN_ID = "free";
       export const TRIAL_PLAN_ID = "growth";

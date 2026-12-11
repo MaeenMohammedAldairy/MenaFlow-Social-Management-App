@@ -1,3 +1,4 @@
+import { PublicationVerificationButton } from "@/components/products/PublicationVerificationButton";
 import React, { useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import { CairoText as Text } from "@/components/CairoTypography";
@@ -7,6 +8,7 @@ import { ProductMediaThumbnail } from "@/components/products/ProductCatalogTabs"
 import { useColors } from "@/hooks/useColors";
 import {
   catalogCardCompletion,
+  canVerifyProductFacebookPublication,
   publicationJobErrorLabel,
   publicationJobStatusLabel,
   publicationProgress,
@@ -374,7 +376,8 @@ export function ProductPublicationStatus({
     snapshot?.jobs.filter((job) => job.status === "failed") ?? [];
   const attentionJobs =
     snapshot?.jobs.filter(
-      (job) => job.status === "failed" || job.status === "action_required",
+      (job) => job.status === "failed" || job.status === "action_required" ||
+        (job.status === "queued" && job.error === "SUBSCRIPTION_LIMIT_REACHED:posts"),
     ) ?? [];
   const visibleJobs = detailsOpen ? (snapshot?.jobs ?? []) : attentionJobs;
   return (
@@ -474,7 +477,7 @@ export function ProductPublicationStatus({
                     },
                   ]}
                 >
-                  {publicationJobStatusLabel(job.status)}
+                  {publicationJobStatusLabel(job.status, job.error)}
                 </Text>
               </View>
               {job.permalink ? (
@@ -490,9 +493,10 @@ export function ProductPublicationStatus({
                   selectable
                   style={[styles.helper, { color: colors.destructive }]}
                 >
-                  {publicationJobErrorLabel(job.error) ?? job.error}
+                  {publicationJobErrorLabel(job.error, job.channel, canVerifyProductFacebookPublication(job)) ?? job.error}
                 </Text>
               ) : null}
+              <PublicationVerificationButton job={job} />
             </View>
           ))}
           {failedJobs.length ? (

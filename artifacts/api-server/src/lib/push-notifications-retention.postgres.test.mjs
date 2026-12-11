@@ -30,6 +30,7 @@ test("quota alerts outlive the billing period they belong to", pgTestOptions({ t
       VALUES
         ('old-order', 'ws', 'new_order', 't', 'b', '{}', 'order-1', 'sent', 1, now(), 1, now() - interval '20 days', now()),
         ('old-quota', 'ws', 'quota_exhausted', 't', 'b', '{}', 'postsCreated:2026-11', 'sent', 1, now(), 1, now() - interval '20 days', now()),
+        ('old-warning', 'ws', 'subscription_warning', 't', 'b', '{}', 'quota:postsCreated:2026-11', 'sent', 1, now(), 1, now() - interval '20 days', now()),
         ('old-queued', 'ws', 'new_order', 't', 'b', '{}', 'order-2', 'queued', 0, now(), 0, now() - interval '20 days', now())
     `);
     mocks.push(mock.module("@workspace/db", { namedExports: { ...schema, db: drizzle(pool), pool } }));
@@ -42,12 +43,12 @@ test("quota alerts outlive the billing period they belong to", pgTestOptions({ t
     assert.equal(await purgeSettledPushNotifications(14), 1);
     assert.deepEqual(
       (await pool.query("SELECT id FROM mena_push_notification_outbox ORDER BY id")).rows.map((row) => row.id),
-      ["old-queued", "old-quota"],
+      ["old-queued", "old-quota", "old-warning"],
     );
 
     // Once the period is long over, the row is garbage like any other.
-    await pool.query(`UPDATE mena_push_notification_outbox SET created_at = now() - interval '100 days' WHERE id = 'old-quota'`);
-    assert.equal(await purgeSettledPushNotifications(14), 1);
+    await pool.query(`UPDATE mena_push_notification_outbox SET created_at = now() - interval '100 days' WHERE id IN ('old-quota', 'old-warning')`);
+    assert.equal(await purgeSettledPushNotifications(14), 2);
     assert.deepEqual(
       (await pool.query("SELECT id FROM mena_push_notification_outbox")).rows.map((row) => row.id),
       ["old-queued"],

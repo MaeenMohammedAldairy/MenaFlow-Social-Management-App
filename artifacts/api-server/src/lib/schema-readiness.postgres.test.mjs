@@ -118,6 +118,7 @@ test(
         // type that nothing ever read. Pinned for the same reason: the gate must
         // name a table this migration adds or widens.
         "20261210160000_extraction_album_orphan_reason.sql",
+        "20261211021235_subscription_warning_notifications.sql",
       ],
     );
     await applyFiles(admin, schemaName, pre56);
@@ -174,6 +175,7 @@ test(
       "mena_whatsapp_bundle_member_overrides.id",
       "mena_workspace_subscriptions.vision_quota_paused_until",
       "function:mena_enforce_post_subscription_limit(billing-period)",
+      "constraint:mena_push_notification_outbox_event_type_check(subscription_warning)",
     ]) {
       assert.ok(
         missingBefore.includes(expected),

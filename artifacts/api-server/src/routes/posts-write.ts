@@ -1,3 +1,7 @@
+import {
+  notifyPostQuotaDenial,
+  notifyQuotaApproaching,
+} from "../lib/subscriptions.ts";
 import { and, eq } from "drizzle-orm";
 import {
   db,
@@ -13,10 +17,16 @@ import {
 import { randomUUID } from "node:crypto";
 import { Router, type IRouter } from "express";
 import { requireOwnerId } from "../lib/owner-access.ts";
-import { requireWorkspace, requestWorkspaceId } from "../lib/workspace-context.ts";
+import {
+  requireWorkspace,
+  requestWorkspaceId,
+} from "../lib/workspace-context.ts";
 import { recordOrEmpty as safeRecord } from "../lib/value-utils.ts";
 
-import { instagramCaptionForPost, postReadinessMessage } from "../lib/post-readiness.ts";
+import {
+  instagramCaptionForPost,
+  postReadinessMessage,
+} from "../lib/post-readiness.ts";
 import {
   hasPublishedChannel,
   isPostContentEditRequested,
@@ -118,7 +128,9 @@ router.post("/posts", requireWorkspace, async (req, res) => {
       sourceMessageDate: null,
       sourceText: null,
       mediaUrls,
-      metadata: pickClientPostMetadata((payload as Record<string, unknown>).metadata),
+      metadata: pickClientPostMetadata(
+        (payload as Record<string, unknown>).metadata,
+      ),
       autoPublish: Boolean((payload as Record<string, unknown>).autoPublish),
       autoPublishChannels: normalizeChannels(
         (payload as Record<string, unknown>).autoPublishChannels,
@@ -140,9 +152,7 @@ router.post("/posts", requireWorkspace, async (req, res) => {
       .onConflictDoNothing()
       .returning();
     if (!saved) {
-      res
-        .status(409)
-        .json({ error: "تعذّر حفظ المنشور بسبب تعارض في المعرّف." });
+      res.status(409).json({ error: "تعذّر حفظ المنشور بسبب تعارض في المعرّف." });
       return;
     }
     const [metaConnection] = await db
@@ -168,6 +178,7 @@ router.post("/posts", requireWorkspace, async (req, res) => {
       await db.insert(menaPostActivityEvents).values(events);
     notifyPostsChanged(ownerId);
     notifyPostsChanged(workspaceId);
+    await notifyQuotaApproaching(workspaceId, "postsCreated");
     res
       .status(201)
       .json(
@@ -180,7 +191,10 @@ router.post("/posts", requireWorkspace, async (req, res) => {
         ),
       );
   } catch (error) {
-    if (sendPostQuotaError(res, error)) return;
+    if (sendPostQuotaError(res, error)) {
+      await notifyPostQuotaDenial(workspaceId);
+      return;
+    }
     logger.error({ error }, "Error creating post");
     res.status(500).json({ error: "تعذر حفظ المنشور في الخادم." });
   }
@@ -231,7 +245,10 @@ router.patch("/posts/:id", requireWorkspace, async (req, res) => {
     if (current.status === "publishing" && contentEditRequested) {
       res
         .status(409)
-        .json({ error: "لا يمكن تعديل محتوى المنشور أثناء إرساله.", code: "POST_CONTENT_LOCKED" });
+        .json({
+          error: "لا يمكن تعديل محتوى المنشور أثناء إرساله.",
+          code: "POST_CONTENT_LOCKED",
+        });
       return;
     }
     // Once any channel is live on Meta, editing the stored content would make
@@ -242,7 +259,8 @@ router.patch("/posts/:id", requireWorkspace, async (req, res) => {
       hasPublishedChannel(current.status, current.publishResults)
     ) {
       res.status(409).json({
-        error: "سبق نشر هذا المنشور على قناة واحدة على الأقل؛ لا يمكن تعديل نصه أو قنواته أو وسائطه. أنشئ منشوراً جديداً إذا أردت نشر نسخة معدّلة.",
+        error:
+          "سبق نشر هذا المنشور على قناة واحدة على الأقل؛ لا يمكن تعديل نصه أو قنواته أو وسائطه. أنشئ منشوراً جديداً إذا أردت نشر نسخة معدّلة.",
         code: "PUBLISHED_CONTENT_IMMUTABLE",
       });
       return;
@@ -322,9 +340,7 @@ router.patch("/posts/:id", requireWorkspace, async (req, res) => {
         updateValues.scheduledAt = parsed;
       }
     }
-    const resultingStatus = String(
-      updateValues.status ?? current.status,
-    );
+    const resultingStatus = String(updateValues.status ?? current.status);
     if (resultingStatus === "scheduled") {
       // updateValues is a loose record; both sources are Date | null.
       const due = (
