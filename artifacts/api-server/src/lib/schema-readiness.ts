@@ -232,6 +232,14 @@ export const REQUIRED_SCHEMA_FUNCTIONS: ReadonlyArray<{
   },
 ];
 
+/** CHECK changes have no new column, but new warning events require this value. */
+export const REQUIRED_SCHEMA_CONSTRAINTS = [{
+  table: "mena_push_notification_outbox",
+  name: "mena_push_notification_outbox_event_type_check",
+  marker: "subscription_warning",
+  label: "constraint:mena_push_notification_outbox_event_type_check(subscription_warning)",
+}] as const;
+
 export const MISSING_SCHEMA_HINT =
   "Apply pending migrations in supabase/migrations/ in filename order (npx supabase db push --linked). See docs/SUPABASE_DATABASE_SETUP.md.";
 
@@ -262,6 +270,10 @@ export function missingSchemaRequirementsSql(
     ),
     sql`, `,
   );
+  const constraintValues = sql.join(
+    REQUIRED_SCHEMA_CONSTRAINTS.map((item) => sql`(${item.table}, ${item.name}, ${item.marker}, ${item.label})`),
+    sql`, `,
+  );
   return sql`
     SELECT
       (
@@ -289,7 +301,21 @@ export function missingSchemaRequirementsSql(
         WHERE resolved.proc IS NULL
           OR pg_get_functiondef(resolved.proc)
              NOT LIKE '%' || required.marker || '%'
-      ) AS missing_functions
+      ) AS missing_functions,
+      (
+        SELECT COALESCE(array_agg(required.label), ARRAY[]::text[])
+        FROM (VALUES ${constraintValues}) AS required(table_name, constraint_name, marker, label)
+        WHERE NOT EXISTS (
+          SELECT 1 FROM pg_constraint AS c
+          JOIN pg_class AS t ON t.oid = c.conrelid
+          JOIN pg_namespace AS n ON n.oid = t.relnamespace
+          WHERE n.nspname = ANY (current_schemas(false))
+            AND t.relname = required.table_name
+            AND c.conname = required.constraint_name
+            AND c.contype = 'c' AND c.convalidated
+            AND pg_get_constraintdef(c.oid) LIKE '%' || required.marker || '%'
+        )
+      ) AS missing_constraints
   `;
 }
 
@@ -303,11 +329,12 @@ export async function findMissingSchemaRequirements(): Promise<string[]> {
   const { db } = await import("@workspace/db");
   const result = await db.execute(missingSchemaRequirementsSql());
   const row = result.rows[0] as
-    | { missing_columns?: unknown; missing_functions?: unknown }
+    | { missing_columns?: unknown; missing_functions?: unknown; missing_constraints?: unknown }
     | undefined;
   return [
     ...asStringArray(row?.missing_columns),
     ...asStringArray(row?.missing_functions),
+    ...asStringArray(row?.missing_constraints),
   ];
 }
 

@@ -1,5 +1,17 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, desc, eq, inArray, lt, lte, ne, or, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  inArray,
+  lt,
+  lte,
+  ne,
+  notInArray,
+  or,
+  sql,
+} from "drizzle-orm";
 import {
   db,
   pool,
@@ -442,6 +454,16 @@ export async function notifyQuotaExhausted(input: {
   );
 }
 
+export async function notifySubscriptionWarning(
+  workspaceId: string,
+  draft: Extract<NotificationDraft, { eventType: "subscription_warning" }>,
+): Promise<void> {
+  await enqueueNotificationSafely(
+    { workspaceId, draft },
+    "subscription_warning",
+  );
+}
+
 // ---------------------------------------------------------------------------
 // Delivery
 // ---------------------------------------------------------------------------
@@ -862,7 +884,10 @@ export async function purgeSettledPushNotifications(
       and(
         inArray(pushNotificationOutbox.status, ["sent", "failed", "unknown"]),
         lt(pushNotificationOutbox.createdAt, cutoff),
-        ne(pushNotificationOutbox.eventType, "quota_exhausted"),
+        notInArray(pushNotificationOutbox.eventType, [
+          "quota_exhausted",
+          "subscription_warning",
+        ]),
       ),
     )
     .returning({ id: pushNotificationOutbox.id });
@@ -875,7 +900,10 @@ export async function purgeSettledPushNotifications(
     .delete(pushNotificationOutbox)
     .where(
       and(
-        eq(pushNotificationOutbox.eventType, "quota_exhausted"),
+        inArray(pushNotificationOutbox.eventType, [
+          "quota_exhausted",
+          "subscription_warning",
+        ]),
         inArray(pushNotificationOutbox.status, ["sent", "failed", "unknown"]),
         lt(pushNotificationOutbox.createdAt, quotaCutoff),
       ),

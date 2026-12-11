@@ -8,6 +8,7 @@ import {
 } from "@workspace/db";
 
 import { recordOrEmpty as safeRecord } from "../lib/value-utils.ts";
+import { isPostQuotaError } from "../lib/post-quota-error.ts";
 import { subscriptionDenial } from "../lib/subscription-denial.ts";
 import { publishClaimedPost } from "../lib/post-publish.ts";
 import { publishableChannels } from "../lib/post-channels.ts";
@@ -44,8 +45,7 @@ export function sendPostQuotaError(
   error: unknown,
   quota?: { used: number; limit: number },
 ): boolean {
-  const message = error instanceof Error ? error.message : "";
-  if (!message.includes("SUBSCRIPTION_LIMIT_REACHED:posts")) return false;
+  if (!isPostQuotaError(error)) return false;
   const denial = subscriptionDenial("postsCreated", quota);
   res.status(denial.status).json(denial.body);
   return true;

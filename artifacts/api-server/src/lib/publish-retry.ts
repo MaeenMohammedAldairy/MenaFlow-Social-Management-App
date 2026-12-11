@@ -68,3 +68,8 @@ export async function decideUncertainFacebookRetry<T>(
   }
   return { action: "publish" };
 }
+
+/** A failed post with a pending channel marker is also an uncertain outcome. */
+export function canVerifyFacebookOutcome(postStatus: string, channelStatus: unknown): boolean {
+  return postStatus === "failed" && (channelStatus === "unknown" || channelStatus === "publishing");
+}

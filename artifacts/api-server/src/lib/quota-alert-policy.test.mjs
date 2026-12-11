@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-const { planQuotaExhaustedAlert } = await import("./quota-alert-policy.ts");
+const { planQuotaExhaustedAlert, planQuotaApproaching } = await import("./quota-alert-policy.ts");
 
 test("a spent plan is reported, with the plan's own numbers", () => {
   const decision = planQuotaExhaustedAlert({ used: 100, planLimit: 100 });
@@ -39,4 +39,12 @@ test("numbers that are not numbers cannot decide an alert", () => {
     planQuotaExhaustedAlert({ used: 10, planLimit: NaN }).notify,
     false,
   );
+});
+
+ test("near quota warns at 80%, but not on exhaustion or invalid data", () => {
+  assert.equal(planQuotaApproaching(7, 10), false);
+  assert.equal(planQuotaApproaching(8, 10), true);
+  assert.equal(planQuotaApproaching(10, 10), false);
+  assert.equal(planQuotaApproaching(0, 0), false);
+  assert.equal(planQuotaApproaching(NaN, 10), false);
 });

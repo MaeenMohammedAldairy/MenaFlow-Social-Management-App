@@ -47,3 +47,15 @@ export function planQuotaExhaustedAlert(input: {
   }
   return { notify: used >= limit, used, limit };
 }
+
+/** Warn before exhaustion, using the whole plan rather than any AI sub-budget. */
+export function planQuotaApproaching(used: number, limit: number): boolean {
+  return (
+    Number.isFinite(used) &&
+    Number.isFinite(limit) &&
+    limit > 0 &&
+    used >= 0 &&
+    used < limit &&
+    used / limit >= 0.8
+  );
+}

@@ -1,3 +1,4 @@
+import { allocateChannel } from "../lib/channel-allocation.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { request as httpsRequest } from "node:https";
 import { and, eq, gt, lte, ne } from "drizzle-orm";
@@ -56,6 +57,7 @@ import { activateMetaWebhookSubscriptionsForConnection } from "../lib/meta-webho
 import { logger } from "../lib/logger";
 import {
   canConnectChannel,
+  notifyQuotaApproaching,
   canConnectMetaAccounts,
 } from "../lib/subscriptions";
 
@@ -117,9 +119,9 @@ function metaWebReturnOrigin(req: Request): string | undefined {
     req.get("origin"),
     process.env.NODE_ENV === "production"
       ? []
-      : [
-          process.env.EXPO_PUBLIC_DOMAIN,
-        ].filter((domain): domain is string => Boolean(domain)),
+      : [process.env.EXPO_PUBLIC_DOMAIN].filter((domain): domain is string =>
+          Boolean(domain),
+        ),
     process.env.MENA_FACEBOOK_WEB_ORIGINS,
   );
 }
@@ -345,85 +347,92 @@ async function graphJson<T>(
   return payload as T;
 }
 
-router.post("/social/meta/connect", requireWorkspace, requireMetaConnectionManager, async (req, res) => {
-  const ownerId = requestOwnerId(req);
-  const workspaceId = requestWorkspaceId(req);
-  const parsedBody = PostMetaConnectBody.safeParse(req.body ?? {});
-  if (!parsedBody.success) {
-    res.status(400).json({ error: "حدد تكامل Facebook أو Instagram." });
-    return;
-  }
-  const requestedIntegration: MetaIntegration = parsedBody.data.integration;
-  const appId = process.env.FACEBOOK_APP_ID?.trim();
-  const appSecret = process.env.FACEBOOK_APP_SECRET?.trim();
-  if (!ownerId) {
-    res.status(401).json({ error: "سجّل الدخول أولاً." });
-    return;
-  }
-  if (!appId || !appSecret) {
-    res.status(503).json({
-      error:
-        "إعداد تطبيق Meta غير مكتمل. اضبط FACEBOOK_APP_ID وFACEBOOK_APP_SECRET.",
-    });
-    return;
-  }
-
-  try {
-    const channelAccess = await canConnectChannel(
-      workspaceId,
-      requestedIntegration,
-    );
-    if (!channelAccess.allowed) {
-      const denial = subscriptionDenial("channels", channelAccess);
-      res.status(denial.status).json(denial.body);
+router.post(
+  "/social/meta/connect",
+  requireWorkspace,
+  requireMetaConnectionManager,
+  async (req, res) => {
+    const ownerId = requestOwnerId(req);
+    const workspaceId = requestWorkspaceId(req);
+    const parsedBody = PostMetaConnectBody.safeParse(req.body ?? {});
+    if (!parsedBody.success) {
+      res.status(400).json({ error: "حدد تكامل Facebook أو Instagram." });
       return;
     }
-
-    const redirectUri = getMetaRedirectUri();
-    if (!redirectUri) {
+    const requestedIntegration: MetaIntegration = parsedBody.data.integration;
+    const appId = process.env.FACEBOOK_APP_ID?.trim();
+    const appSecret = process.env.FACEBOOK_APP_SECRET?.trim();
+    if (!ownerId) {
+      res.status(401).json({ error: "سجّل الدخول أولاً." });
+      return;
+    }
+    if (!appId || !appSecret) {
       res.status(503).json({
-        error: "إعداد عنوان العودة العام والآمن لـ Meta غير مكتمل.",
+        error:
+          "إعداد تطبيق Meta غير مكتمل. اضبط FACEBOOK_APP_ID وFACEBOOK_APP_SECRET.",
       });
       return;
     }
-    const returnOrigin = metaWebReturnOrigin(req);
-    const state = metaOAuthState(returnOrigin);
-    const now = new Date();
-    await db.delete(menaOAuthStates).where(lte(menaOAuthStates.expiresAt, now));
-    await db.insert(menaOAuthStates).values({
-      stateHash: makeStateHash(state),
-      ownerId,
-      workspaceId,
-      requestedIntegration,
-      expiresAt: new Date(now.getTime() + STATE_TTL_MS),
-    });
 
-    const authorizationUrl = new URL(
-      `https://www.facebook.com/${GRAPH_VERSION}/dialog/oauth`,
-    );
-    authorizationUrl.search = new URLSearchParams({
-      client_id: appId,
-      redirect_uri: redirectUri,
-      response_type: "code",
-      scope: metaOAuthScopes(requestedIntegration).join(","),
-      auth_type: "rerequest",
-      return_scopes: "true",
-      state,
-    }).toString();
+    try {
+      const channelAccess = await canConnectChannel(
+        workspaceId,
+        requestedIntegration,
+      );
+      if (!channelAccess.allowed) {
+        const denial = subscriptionDenial("channels", channelAccess);
+        res.status(denial.status).json(denial.body);
+        return;
+      }
 
-    res.json(
-      PostMetaConnectResponse.parse({
-        authorizationUrl: authorizationUrl.toString(),
-        callbackUri: redirectUri,
-      }),
-    );
-  } catch (err) {
-    logger.error({ err }, "Error setting up Meta connect");
-    res
-      .status(503)
-      .json({ error: "تعذر تجهيز ربط Meta. تحقق من إعداد عنوان العودة." });
-  }
-});
+      const redirectUri = getMetaRedirectUri();
+      if (!redirectUri) {
+        res.status(503).json({
+          error: "إعداد عنوان العودة العام والآمن لـ Meta غير مكتمل.",
+        });
+        return;
+      }
+      const returnOrigin = metaWebReturnOrigin(req);
+      const state = metaOAuthState(returnOrigin);
+      const now = new Date();
+      await db
+        .delete(menaOAuthStates)
+        .where(lte(menaOAuthStates.expiresAt, now));
+      await db.insert(menaOAuthStates).values({
+        stateHash: makeStateHash(state),
+        ownerId,
+        workspaceId,
+        requestedIntegration,
+        expiresAt: new Date(now.getTime() + STATE_TTL_MS),
+      });
+
+      const authorizationUrl = new URL(
+        `https://www.facebook.com/${GRAPH_VERSION}/dialog/oauth`,
+      );
+      authorizationUrl.search = new URLSearchParams({
+        client_id: appId,
+        redirect_uri: redirectUri,
+        response_type: "code",
+        scope: metaOAuthScopes(requestedIntegration).join(","),
+        auth_type: "rerequest",
+        return_scopes: "true",
+        state,
+      }).toString();
+
+      res.json(
+        PostMetaConnectResponse.parse({
+          authorizationUrl: authorizationUrl.toString(),
+          callbackUri: redirectUri,
+        }),
+      );
+    } catch (err) {
+      logger.error({ err }, "Error setting up Meta connect");
+      res
+        .status(503)
+        .json({ error: "تعذر تجهيز ربط Meta. تحقق من إعداد عنوان العودة." });
+    }
+  },
+);
 
 router.get("/social/meta/callback", async (req, res) => {
   const state = queryString(req.query.state);
@@ -709,9 +718,7 @@ router.get("/social/meta/callback", async (req, res) => {
       stateRow.requestedIntegration,
       grantedPermissions,
     );
-    let instagramAccountData:
-      | { id?: unknown; username?: unknown }
-      | undefined;
+    let instagramAccountData: { id?: unknown; username?: unknown } | undefined;
     try {
       const instagramUrl = new URL(
         `https://graph.facebook.com/${GRAPH_VERSION}/${encodeURIComponent(pageId)}`,
@@ -740,9 +747,7 @@ router.get("/social/meta/callback", async (req, res) => {
       );
     }
 
-    const instagramAccountId = normalizeMetaAccountId(
-      instagramAccountData?.id,
-    );
+    const instagramAccountId = normalizeMetaAccountId(instagramAccountData?.id);
     const instagramAccountUsername =
       typeof instagramAccountData?.username === "string"
         ? instagramAccountData.username
@@ -760,18 +765,13 @@ router.get("/social/meta/callback", async (req, res) => {
       existingConnection?.pageId === pageId
         ? normalizeMetaAccountId(existingConnection.instagramUserId)
         : null;
-    const instagramUserId =
-      instagramAccountId ??
-      existingInstagramUserId;
+    const instagramUserId = instagramAccountId ?? existingInstagramUserId;
     const instagramUsername = instagramAccountId
       ? instagramAccountUsername
       : existingInstagramUserId
-        ? existingConnection?.instagramUsername ?? null
+        ? (existingConnection?.instagramUsername ?? null)
         : null;
-    if (
-      stateRow.requestedIntegration === "instagram" &&
-      !instagramUserId
-    ) {
+    if (stateRow.requestedIntegration === "instagram" && !instagramUserId) {
       appRedirect(
         res,
         "error",
@@ -804,7 +804,7 @@ router.get("/social/meta/callback", async (req, res) => {
         "error",
         "subscription_limit",
         returnOrigin,
-        "بلغت الحد الأقصى لقنوات خطتك الحالية. تظهر خيارات الترقية قريبًا.",
+        "بلغت الحد الأقصى لقنوات خطتك الحالية. افصل قناة قبل إضافة أخرى.",
       );
       return;
     }
@@ -815,7 +815,8 @@ router.get("/social/meta/callback", async (req, res) => {
     );
 
     const encryptedPageAccessToken = encryptMetaToken(page.access_token);
-    await db
+    const allocation = await allocateChannel(stateRow.workspaceId, { kind: "meta", includesInstagram: Boolean(instagramUserId) }, async (tx) => {
+      await tx
       .insert(menaMetaConnections)
       .values({
         // ownerId records the user who initially connected this row; workspaceId controls access.
@@ -846,6 +847,15 @@ router.get("/social/meta/callback", async (req, res) => {
         },
       });
 
+    });
+    if (!allocation.allowed) {
+      await canConnectMetaAccounts(stateRow.workspaceId, Boolean(instagramUserId));
+      appRedirect(res, "error", "subscription_limit", returnOrigin,
+        "لا تكفي قنوات خطتك لربط هذه الحسابات. افصل قناة قبل إضافة أخرى.");
+      return;
+    }
+
+    await notifyQuotaApproaching(stateRow.workspaceId, "channels");
     try {
       const [savedConnection] = await db
         .select()
@@ -930,33 +940,26 @@ router.get("/social/meta/callback", async (req, res) => {
   }
 });
 
-router.delete("/social/meta", requireWorkspace, requireMetaConnectionManager, async (req, res) => {
-  const ownerId = requireOwnerId(req, res);
-  const workspaceId = requestWorkspaceId(req);
-  if (!ownerId) return;
-  const platform = req.query.platform ?? "facebook";
-  if (platform !== "facebook" && platform !== "instagram") {
-    res.status(400).json({ error: "حدد منصة Meta المراد فصلها." });
-    return;
-  }
+router.delete(
+  "/social/meta",
+  requireWorkspace,
+  requireMetaConnectionManager,
+  async (req, res) => {
+    const ownerId = requireOwnerId(req, res);
+    const workspaceId = requestWorkspaceId(req);
+    if (!ownerId) return;
+    const platform = req.query.platform ?? "facebook";
+    if (platform !== "facebook" && platform !== "instagram") {
+      res.status(400).json({ error: "حدد منصة Meta المراد فصلها." });
+      return;
+    }
 
-  const [connection] = await db
-    .select()
-    .from(menaMetaConnections)
-    .where(eq(menaMetaConnections.workspaceId, workspaceId))
-    .limit(1);
-  if (!connection) {
-    res.json({
-      disconnected: true,
-      alreadyDisconnected: true,
-      platform,
-      externalRevocation: "unavailable",
-    });
-    return;
-  }
-
-  if (platform === "instagram") {
-    if (!connection.instagramUserId) {
+    const [connection] = await db
+      .select()
+      .from(menaMetaConnections)
+      .where(eq(menaMetaConnections.workspaceId, workspaceId))
+      .limit(1);
+    if (!connection) {
       res.json({
         disconnected: true,
         alreadyDisconnected: true,
@@ -965,24 +968,72 @@ router.delete("/social/meta", requireWorkspace, requireMetaConnectionManager, as
       });
       return;
     }
-    const updated = await db
-      .update(menaMetaConnections)
-      .set({ instagramUserId: null, instagramUsername: null })
+
+    if (platform === "instagram") {
+      if (!connection.instagramUserId) {
+        res.json({
+          disconnected: true,
+          alreadyDisconnected: true,
+          platform,
+          externalRevocation: "unavailable",
+        });
+        return;
+      }
+      const updated = await db
+        .update(menaMetaConnections)
+        .set({ instagramUserId: null, instagramUsername: null })
+        .where(
+          and(
+            eq(menaMetaConnections.workspaceId, workspaceId),
+            eq(menaMetaConnections.pageId, connection.pageId),
+            eq(menaMetaConnections.instagramUserId, connection.instagramUserId),
+          ),
+        )
+        .returning({ ownerId: menaMetaConnections.ownerId });
+      if (updated.length === 0) {
+        const [latest] = await db
+          .select({ instagramUserId: menaMetaConnections.instagramUserId })
+          .from(menaMetaConnections)
+          .where(eq(menaMetaConnections.workspaceId, workspaceId))
+          .limit(1);
+        if (!latest || !latest.instagramUserId) {
+          res.json({
+            disconnected: true,
+            alreadyDisconnected: true,
+            platform,
+            externalRevocation: "unavailable",
+          });
+          return;
+        }
+        res
+          .status(409)
+          .json({ error: "تغير اتصال الحساب. حدّث الصفحة وحاول مجدداً." });
+        return;
+      }
+      res.json({
+        disconnected: true,
+        platform,
+        externalRevocation: "unavailable",
+      });
+      return;
+    }
+
+    const deleted = await db
+      .delete(menaMetaConnections)
       .where(
         and(
           eq(menaMetaConnections.workspaceId, workspaceId),
           eq(menaMetaConnections.pageId, connection.pageId),
-          eq(menaMetaConnections.instagramUserId, connection.instagramUserId),
         ),
       )
       .returning({ ownerId: menaMetaConnections.ownerId });
-    if (updated.length === 0) {
+    if (deleted.length === 0) {
       const [latest] = await db
-        .select({ instagramUserId: menaMetaConnections.instagramUserId })
+        .select({ pageId: menaMetaConnections.pageId })
         .from(menaMetaConnections)
         .where(eq(menaMetaConnections.workspaceId, workspaceId))
         .limit(1);
-      if (!latest || !latest.instagramUserId) {
+      if (!latest) {
         res.json({
           disconnected: true,
           alreadyDisconnected: true,
@@ -999,46 +1050,10 @@ router.delete("/social/meta", requireWorkspace, requireMetaConnectionManager, as
     res.json({
       disconnected: true,
       platform,
+      alsoDisconnectedInstagram: Boolean(connection.instagramUserId),
       externalRevocation: "unavailable",
     });
-    return;
-  }
-
-  const deleted = await db
-    .delete(menaMetaConnections)
-    .where(
-      and(
-        eq(menaMetaConnections.workspaceId, workspaceId),
-        eq(menaMetaConnections.pageId, connection.pageId),
-      ),
-    )
-    .returning({ ownerId: menaMetaConnections.ownerId });
-  if (deleted.length === 0) {
-    const [latest] = await db
-      .select({ pageId: menaMetaConnections.pageId })
-      .from(menaMetaConnections)
-      .where(eq(menaMetaConnections.workspaceId, workspaceId))
-      .limit(1);
-    if (!latest) {
-      res.json({
-        disconnected: true,
-        alreadyDisconnected: true,
-        platform,
-        externalRevocation: "unavailable",
-      });
-      return;
-    }
-    res
-      .status(409)
-      .json({ error: "تغير اتصال الحساب. حدّث الصفحة وحاول مجدداً." });
-    return;
-  }
-  res.json({
-    disconnected: true,
-    platform,
-    alsoDisconnectedInstagram: Boolean(connection.instagramUserId),
-    externalRevocation: "unavailable",
-  });
-});
+  },
+);
 
 export default router;

@@ -36,44 +36,43 @@ export type AlertEventType =
   | "customer_message"
   | "publish_failure"
   | "new_order"
-  | "quota_exhausted";
+  | "quota_exhausted"
+  | "subscription_warning";
 
 /** A React Query key prefix: `["meta-inbox"]` matches every key starting with it. */
 export type QueryKeyPrefix = readonly string[];
 
-const PREFIXES_BY_EVENT_TYPE: Record<AlertEventType, readonly QueryKeyPrefix[]> =
-  {
-    /**
-     * A customer wrote and nobody answered. Refreshes both inboxes because the
-     * alert does not say which channel it came from once the payload has been
-     * reduced to a route, and refreshing an unmounted query costs nothing — it is
-     * only marked stale. The per-thread message query is included so an open
-     * WhatsApp conversation shows the message that triggered the alert.
-     */
-    customer_message: [
-      ["meta-inbox"],
-      ["whatsapp-direct-inbox"],
-      ["whatsapp-direct-messages"],
-    ],
+const PREFIXES_BY_EVENT_TYPE: Record<
+  AlertEventType,
+  readonly QueryKeyPrefix[]
+> = {
+  /**
+   * A customer wrote and nobody answered. Refreshes both inboxes because the
+   * alert does not say which channel it came from once the payload has been
+   * reduced to a route, and refreshing an unmounted query costs nothing — it is
+   * only marked stale. The per-thread message query is included so an open
+   * WhatsApp conversation shows the message that triggered the alert.
+   */
+  customer_message: [
+    ["meta-inbox"],
+    ["whatsapp-direct-inbox"],
+    ["whatsapp-direct-messages"],
+  ],
 
-    /**
-     * A publication failed. The job list carries the failure reason, and the
-     * catalogue carries the product whose publication state the merchant will
-     * look at next.
-     */
-    publish_failure: [["product-publication-jobs"], ["product-catalog"]],
+  /**
+   * A publication failed. The job list carries the failure reason, and the
+   * catalogue carries the product whose publication state the merchant will
+   * look at next.
+   */
+  publish_failure: [["product-publication-jobs"], ["product-catalog"]],
 
-    /** A draft order was created from a conversation. */
-    new_order: [["orders"], ["order-summary"]],
+  /** A draft order was created from a conversation. */
+  new_order: [["orders"], ["order-summary"]],
 
-    /**
-     * Deliberately empty: no query in the mobile app caches subscription usage or
-     * plan limits, so there is nothing to invalidate. The alert still navigates to
-     * settings, which reads what it needs on mount. Adding a prefix here "just in
-     * case" would invalidate an unrelated cache on every quota alert.
-     */
-    quota_exhausted: [],
-  };
+  /** Subscription usage is cached by useGetSubscription in Settings. */
+  quota_exhausted: [["/api/subscription"]],
+  subscription_warning: [["/api/subscription"]],
+};
 
 /**
  * Which alerts must also refresh the post list, and therefore the dashboard hero
@@ -89,16 +88,19 @@ const PREFIXES_BY_EVENT_TYPE: Record<AlertEventType, readonly QueryKeyPrefix[]> 
  * and the bell's failed-post count are built from; leaving them stale meant the
  * alert announced a failure the screen then contradicted. The other three events
  * leave posts untouched: a customer message and a draft order change conversations
- * and orders, and `quota_exhausted` changes nothing cached (see its note above).
+ * and orders, and `quota_exhausted` only refreshes the subscription query.
  */
 const POSTS_SYNC_BY_EVENT_TYPE: Record<AlertEventType, boolean> = {
   customer_message: false,
   publish_failure: true,
   new_order: false,
   quota_exhausted: false,
+  subscription_warning: false,
 };
 
-const KNOWN_EVENT_TYPES: readonly string[] = Object.keys(PREFIXES_BY_EVENT_TYPE);
+const KNOWN_EVENT_TYPES: readonly string[] = Object.keys(
+  PREFIXES_BY_EVENT_TYPE,
+);
 
 /** Whether a payload's `eventType` is one this build knows how to react to. */
 export function isKnownAlertEventType(value: unknown): value is AlertEventType {

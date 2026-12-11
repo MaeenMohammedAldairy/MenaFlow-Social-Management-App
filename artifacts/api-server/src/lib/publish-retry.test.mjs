@@ -155,3 +155,11 @@ test("malformed retry confirmation is rejected instead of silently treated as tr
   assert.equal(parsePublishRequestBody({ channels: ["facebook"], retryUncertain: "true" }), null);
   assert.equal(parsePublishRequestBody(null), null);
 });
+
+test("Facebook verification accepts an interrupted publishing marker only on failed posts", async () => {
+  const { canVerifyFacebookOutcome } = await import("./publish-retry.ts");
+  assert.equal(canVerifyFacebookOutcome("failed", "unknown"), true);
+  assert.equal(canVerifyFacebookOutcome("failed", "publishing"), true);
+  assert.equal(canVerifyFacebookOutcome("publishing", "publishing"), false);
+  assert.equal(canVerifyFacebookOutcome("failed", "published"), false);
+});

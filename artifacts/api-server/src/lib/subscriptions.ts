@@ -20,8 +20,15 @@ import {
   type SubscriptionStatus,
 } from "./entitlements.ts";
 import { ensureSubscription } from "./entitlement-store.ts";
-import { notifyQuotaExhausted } from "./push-notifications";
-import { planQuotaExhaustedAlert } from "./quota-alert-policy.ts";
+import {
+  notifyQuotaExhausted,
+  notifySubscriptionWarning,
+} from "./push-notifications";
+import { logger } from "./logger.ts";
+import {
+  planQuotaApproaching,
+  planQuotaExhaustedAlert,
+} from "./quota-alert-policy.ts";
 
 export {
   subscriptionPlans,
@@ -90,6 +97,61 @@ export async function getSubscriptionOverview(workspaceId: string) {
     },
     plans: subscriptionPlans,
   };
+}
+
+/** Evaluate against committed usage, not a reservation which could be refunded. */
+export async function notifyQuotaApproaching(
+  workspaceId: string,
+  meter: "postsCreated" | "aiGenerations" | "channels",
+): Promise<void> {
+  try {
+    const overview = await getSubscriptionOverview(workspaceId);
+    const limit = overview.plans.find((plan) => plan.id === overview.planId)
+      ?.limits[meter];
+    const used = overview.usage[meter];
+    if (limit !== undefined && planQuotaApproaching(used, limit)) {
+      await notifySubscriptionWarning(workspaceId, {
+        eventType: "subscription_warning",
+        kind: "quota",
+        meter,
+        used,
+        limit,
+        periodKey: overview.periodKey,
+        at: new Date(),
+      });
+    }
+  } catch (error) {
+    logger.warn(
+      { err: error, workspaceId, meter },
+      "Could not notify about approaching quota",
+    );
+  }
+}
+
+/** Notify only after confirming the current plan, rather than guessing from a trigger error. */
+export async function notifyPostQuotaDenial(
+  workspaceId: string,
+): Promise<void> {
+  try {
+    const overview = await getSubscriptionOverview(workspaceId);
+    const limit = overview.plans.find((plan) => plan.id === overview.planId)
+      ?.limits.postsCreated;
+    if (limit !== undefined && overview.usage.postsCreated >= limit) {
+      await notifyQuotaExhausted({
+        workspaceId,
+        meter: "postsCreated",
+        used: overview.usage.postsCreated,
+        limit,
+        periodKey: overview.periodKey,
+      });
+    }
+  } catch (error) {
+    // Alerts must never change the result of the original write.
+    logger.warn(
+      { err: error, workspaceId },
+      "Could not notify about post quota denial",
+    );
+  }
 }
 
 export async function consumeSubscriptionUsage(
@@ -287,6 +349,15 @@ export async function canConnectChannel(
   }
 
   const used = Object.values(channels).filter(Boolean).length;
+  if (used >= plan.limits.channels) {
+    await notifyQuotaExhausted({
+      workspaceId,
+      meter: "channels",
+      used,
+      limit: plan.limits.channels,
+      periodKey: entitlementsForRow(subscription, new Date()).periodKey,
+    });
+  }
   return {
     allowed: used < plan.limits.channels,
     used,
@@ -303,6 +374,16 @@ export async function canConnectMetaAccounts(
 
   const channels = await channelUsage(workspaceId);
   const used = Number(channels.whatsapp) + 1 + Number(includesInstagram);
+  const currentUsed = Object.values(channels).filter(Boolean).length;
+  if (used > plan.limits.channels && currentUsed >= plan.limits.channels) {
+    await notifyQuotaExhausted({
+      workspaceId,
+      meter: "channels",
+      used: currentUsed,
+      limit: plan.limits.channels,
+      periodKey: entitlementsForRow(subscription, new Date()).periodKey,
+    });
+  }
   return {
     allowed: used <= plan.limits.channels,
     used,
