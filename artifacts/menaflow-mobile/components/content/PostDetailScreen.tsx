@@ -26,7 +26,7 @@ import {
 } from "react-native";
 import { Image } from "expo-image";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useLocalSearchParams } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import { useQuery } from "@tanstack/react-query";
 import { AppAlert as Alert, showAppNotice } from "@/components/AppFeedback";
 import { CairoText as Text } from "@/components/CairoTypography";
@@ -61,13 +61,16 @@ import { ContentPostDialogs } from "@/components/content/ContentPostDialogs";
 import { styles } from "@/components/content/content-styles";
 import { DetailsSectionHeader, EngagementCard, MetaRow } from "@/components/content/PostDetailSections";
 import { PostAnalyticsHistoryPanel } from "@/components/analytics/PostAnalyticsHistoryPanel";
+import { PostActivityHistoryPanel } from "@/components/content/PostActivityHistoryPanel";
 import {
   arabicCountPhrase,
   formatArabicDateTime,
   formatArabicNumber,
 } from "@/lib/formatting";
 import {
+  canEditPostContent,
   canVerifyFacebookOutcome,
+  hasPublishedPostContent,
   displayPostTitle,
   hasPostTitle,
   platformLabel,
@@ -199,8 +202,6 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
   const [deleting, setDeleting] = useState(false);
   const [statusAction, setStatusAction] = useState<"idle" | "saving_draft" | "sending_review">("idle");
   const [editingPostId, setEditingPostId] = useState<string | null>(null);
-  const [editingBody, setEditingBody] = useState("");
-  const [editingMediaUrls, setEditingMediaUrls] = useState<string[]>([]);
   const [failedMediaUrls, setFailedMediaUrls] = useState<Set<string>>(
     () => new Set(),
   );
@@ -286,8 +287,6 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
 
   const onEdit = (target: Post) => {
     setEditingPostId(target.id);
-    setEditingBody(target.body);
-    setEditingMediaUrls(target.mediaUrls ?? []);
   };
 
   const onDelete = (target: Post) => {
@@ -612,7 +611,8 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
     post.metadata?.externalPlatform === "instagram"
       ? post.metadata.externalPlatform
       : null;
-  const canEdit = post.status !== "publishing";
+  const canEdit = canEditPostContent(post);
+  const canCreateEditedCopy = hasPublishedPostContent(post);
   const canPublish =
     post.status === "review" ||
     post.status === "approved" ||
@@ -626,6 +626,7 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
     post.status !== "publishing";
   const showActions =
     canEdit ||
+    canCreateEditedCopy ||
     canPublish ||
     canApprove ||
     canSendToReview ||
@@ -1279,6 +1280,7 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
                 />
               ) : null}
               {canEdit ||
+              canCreateEditedCopy ||
               canSaveDraft ||
               (canPublish && (canApprove || canSendToReview)) ||
               isUnknownFacebook(post) ? (
@@ -1307,6 +1309,21 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
                       disabled={actionBusy}
                       style={[styles.detailsActionButton, { flexGrow: 1, flexBasis: "42%" }]}
                       onPress={() => onEdit(post)}
+                    />
+                  ) : null}
+                  {canCreateEditedCopy ? (
+                    <ActionButton
+                      label="إنشاء نسخة معدّلة"
+                      icon="copy"
+                      secondary
+                      disabled={actionBusy}
+                      style={[styles.detailsActionButton, { flexGrow: 1, flexBasis: "42%" }]}
+                      onPress={() =>
+                        router.push({
+                          pathname: "/compose",
+                          params: { duplicate: post.id },
+                        })
+                      }
                     />
                   ) : null}
                   {canSaveDraft ? (
@@ -1709,6 +1726,7 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
         </Panel>
 
         <PostAnalyticsHistoryPanel postId={post.id} userId={userId} />
+        <PostActivityHistoryPanel postId={post.id} userId={userId} />
 
         <Panel>
           <DetailsSectionHeader icon="info" title="بيانات المنشور" />
@@ -1850,10 +1868,6 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
         mediaPreviewUrls={mediaPreviewUrls}
         editingPostId={editingPostId}
         setEditingPostId={setEditingPostId}
-        editingBody={editingBody}
-        setEditingBody={setEditingBody}
-        editingMediaUrls={editingMediaUrls}
-        setEditingMediaUrls={setEditingMediaUrls}
         updatePost={updatePost}
         workflow={publishingWorkflow}
         connectedChannels={connectedChannels}

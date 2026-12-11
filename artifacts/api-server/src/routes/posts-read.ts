@@ -12,6 +12,7 @@ import {
 } from "drizzle-orm";
 import {
   db,
+  menaPostActivityEvents,
   menaPostMetricSnapshots,
   menaPostPublications,
   menaWhatsAppGroupSelections,
@@ -29,6 +30,7 @@ import { subscribeToPostChanges } from "../lib/post-events.ts";
 import { retainPostChangePoller } from "../lib/post-change-poller.ts";
 import { postMetricsForPostIds } from "../lib/post-metrics.ts";
 import { logger } from "../lib/logger.ts";
+import { safePostHistoryDetails } from "../lib/post-history.ts";
 import {
   normalizePostReportSummary,
   parsePostReportRange,
@@ -450,6 +452,62 @@ router.get("/posts/events", requireWorkspace, (req, res) => {
   });
 });
 
+router.get("/posts/:id/history", requireWorkspace, async (req, res) => {
+  const ownerId = requireOwnerId(req, res);
+  const workspaceId = requestWorkspaceId(req);
+  if (!ownerId) return;
+  const postId = typeof req.params.id === "string" ? req.params.id.trim() : "";
+  if (!postId || postId.length > 150) {
+    res.status(400).json({ error: "معرّف المنشور غير صالح." });
+    return;
+  }
+  try {
+    const [post] = await db
+      .select({ id: posts.id })
+      .from(posts)
+      .where(and(eq(posts.id, postId), eq(posts.workspaceId, workspaceId)))
+      .limit(1);
+    if (!post) {
+      res
+        .status(404)
+        .json({ error: "المنشور غير موجود في مساحة العمل الحالية." });
+      return;
+    }
+    const events = await db
+      .select({
+        id: menaPostActivityEvents.id,
+        eventType: menaPostActivityEvents.eventType,
+        channel: menaPostActivityEvents.channel,
+        actorId: menaPostActivityEvents.actorId,
+        occurredAt: menaPostActivityEvents.occurredAt,
+        details: menaPostActivityEvents.details,
+      })
+      .from(menaPostActivityEvents)
+      .where(
+        and(
+          eq(menaPostActivityEvents.workspaceId, workspaceId),
+          eq(menaPostActivityEvents.postId, postId),
+        ),
+      )
+      .orderBy(
+        desc(menaPostActivityEvents.occurredAt),
+        desc(menaPostActivityEvents.id),
+      )
+      .limit(100);
+    res.json({
+      postId,
+      events: events.map((event) => ({
+        ...event,
+        occurredAt: toIso(event.occurredAt),
+        details: safePostHistoryDetails(event.details),
+      })),
+    });
+  } catch (error) {
+    logger.error({ error, postId }, "Error fetching post history");
+    res.status(500).json({ error: "تعذّر تحميل سجل المنشور." });
+  }
+});
+
 router.get("/posts/:id", requireWorkspace, async (req, res) => {
   const ownerId = requireOwnerId(req, res);
   const workspaceId = requestWorkspaceId(req);
@@ -471,7 +529,9 @@ router.get("/posts/:id", requireWorkspace, async (req, res) => {
       .where(and(eq(posts.id, postId), eq(posts.workspaceId, workspaceId)))
       .limit(1);
     if (!row) {
-      res.status(404).json({ error: "المنشور غير موجود في مساحة العمل الحالية." });
+      res
+        .status(404)
+        .json({ error: "المنشور غير موجود في مساحة العمل الحالية." });
       return;
     }
 

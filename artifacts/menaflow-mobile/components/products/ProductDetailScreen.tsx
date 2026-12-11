@@ -32,7 +32,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { KeyboardStickyView } from "react-native-keyboard-controller";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { router, useLocalSearchParams, usePreventRemove } from "expo-router";
-import { showAppNotice } from "@/components/AppFeedback";
+import { AppAlert, showAppNotice } from "@/components/AppFeedback";
 import { CairoText as Text } from "@/components/CairoTypography";
 import {
   ActionButton,
@@ -85,6 +85,7 @@ import {
   diffProductDraft,
   draftStatusLabel,
   mergeDraftMedia,
+  postTextMismatchNotice,
   type ProductEditField,
 } from "@/lib/product-editor";
 import {
@@ -198,6 +199,24 @@ export function ProductDetailScreen({
 
   const [editing, setEditing] = useState(mode === "create");
   const [banner, setBanner] = useState<string | null>(null);
+  const requestProductSaveRef = useRef<() => void>(() => {});
+
+  useEffect(() => {
+    if (Platform.OS !== "web" || !editing) return;
+    const handleSaveShortcut = (event: KeyboardEvent) => {
+      if (
+        (event.ctrlKey || event.metaKey) &&
+        !event.altKey &&
+        !event.shiftKey &&
+        event.key.toLowerCase() === "s"
+      ) {
+        event.preventDefault();
+        requestProductSaveRef.current();
+      }
+    };
+    window.addEventListener("keydown", handleSaveShortcut);
+    return () => window.removeEventListener("keydown", handleSaveShortcut);
+  }, [editing]);
 
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const contentRef = useRef<React.ComponentRef<typeof View>>(null);
@@ -806,12 +825,22 @@ export function ProductDetailScreen({
           stockReserved,
         })
       : [];
+  const postTextMismatch = product
+    ? postTextMismatchNotice({
+        changes: diffChanges,
+        postTextSource: product.postTextSource,
+        publicationText: product.publicationText,
+      })
+    : null;
   const mergedMedia = mergeDraftMedia(
     viewDraft.mediaUrls,
     activeEdit ? activeEdit.mediaPreviews : (product?.mediaPreviews ?? []),
   );
   const publications = publicationRows(product?.publicationHistory);
-  const changes = changeRows(changesQuery.data ?? []);
+  const changes = changeRows(changesQuery.data ?? [], {
+    currentUserId: userId,
+    productOwnerId: product?.ownerId,
+  });
   const movements = movementRows(movementsQuery.data ?? []);
   const saveAction = workflow.saveAction;
   const canExplicitlyVerify = Boolean(
@@ -825,6 +854,25 @@ export function ProductDetailScreen({
     !workflow.busy &&
     (workflow.isDirty || !activeEdit.id || canExplicitlyVerify),
   );
+  const requestProductSave = () => {
+    if (!canSubmit) return;
+    if (postTextMismatch) {
+      AppAlert.alert(
+        "راجع نص المنشور قبل الحفظ",
+        `${postTextMismatch} سيُحفظ المنتج دون تغيير النص المخصص؛ راجعه وعدّله من نافذة النشر قبل النشر.`,
+        [
+          { text: "العودة للتعديل", style: "cancel" },
+          {
+            text: "حفظ رغم التنبيه",
+            onPress: () => void workflow.saveProduct(),
+          },
+        ],
+      );
+      return;
+    }
+    void workflow.saveProduct();
+  };
+  requestProductSaveRef.current = requestProductSave;
   // One fixed header for every product: the name and price now lead the page
   // right under the media, so repeating them (truncated) in the header only
   // competed with the back, bell and account controls for space.
@@ -857,6 +905,15 @@ export function ProductDetailScreen({
       ]}
     >
       <View style={styles.saveBarInner}>
+        {postTextMismatch ? (
+          <Text
+            accessibilityRole="alert"
+            accessibilityLiveRegion="assertive"
+            style={[styles.saveBarError, { color: colors.warning }]}
+          >
+            {postTextMismatch} سيُطلب تأكيد قبل حفظ المنتج.
+          </Text>
+        ) : null}
         {editorError ? (
           <View style={styles.saveBarErrorRow}>
             <Text
@@ -890,6 +947,7 @@ export function ProductDetailScreen({
               : !canSubmit && !workflow.busy
                 ? "عدّل حقلًا واحدًا على الأقل ليصبح الحفظ متاحًا."
                 : "المسودة المحلية على هذا الجهاز فقط حتى تضغط حفظ.")}
+          {Platform.OS === "web" ? " · Ctrl/⌘+S للحفظ" : ""}
         </Text>
         <View style={styles.saveBarActions}>
           <View style={styles.saveBarPrimary}>
@@ -901,7 +959,7 @@ export function ProductDetailScreen({
               }
               icon={saveAction?.resealsVerification ? "shield" : "save"}
               disabled={!canSubmit}
-              onPress={() => void workflow.saveProduct()}
+              onPress={requestProductSave}
             />
           </View>
           <ActionButton
