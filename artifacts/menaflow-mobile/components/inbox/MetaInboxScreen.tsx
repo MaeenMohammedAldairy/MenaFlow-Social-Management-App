@@ -27,8 +27,13 @@ import {
   Page,
   Panel,
 } from "@/components/Ui";
+import {
+  getGetSocialConnectionsQueryKey,
+  getSocialConnections,
+} from "@workspace/api-client-react";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useColors } from "@/hooks/useColors";
+import { useWorkspace } from "@/context/WorkspaceContext";
 import { SocialPlatformIcon } from "@/components/SocialPlatformIcon";
 import {
   FilterBar,
@@ -40,6 +45,10 @@ import {
   formatArabicNumber,
   normalizeArabicDigits,
 } from "@/lib/formatting";
+import {
+  countInboxFilterConversations,
+  isWhatsAppUnlinkedError,
+} from "@/lib/inbox-helpers";
 import {
   getMetaInbox,
   metaInboxPersonId,
@@ -139,6 +148,7 @@ function AuthenticatedMetaInbox() {
 function MetaInboxContent({ userId }: { userId: string | null }) {
   const colors = useColors();
   const insets = useSafeAreaInsets();
+  const { activeWorkspaceId, scopeReady } = useWorkspace();
   const { platform: routePlatform } = useLocalSearchParams<{
     platform?: string;
   }>();
@@ -164,23 +174,70 @@ function MetaInboxContent({ userId }: { userId: string | null }) {
   // Older pages load as the list is scrolled. The flag keeps the first render
   // from firing a request before the reader has touched the list at all.
   const olderAutoLoadArmed = useRef(false);
-  const queryKey = ["meta-inbox", userId ?? "local"] as const;
+  useEffect(() => {
+    setOlderPages([]);
+    setOlderError(null);
+    olderAutoLoadArmed.current = false;
+  }, [activeWorkspaceId]);
+
+  const connectionsQuery = useQuery({
+    queryKey: [
+      ...getGetSocialConnectionsQueryKey(),
+      userId ?? "local",
+      activeWorkspaceId,
+    ] as const,
+    queryFn: getSocialConnections,
+    enabled: scopeReady && (isLocalAuthDisabled || Boolean(userId)),
+    meta: { suppressGlobalServerError: true },
+  });
+  const whatsAppConnected =
+    connectionsQuery.data === undefined
+      ? null
+      : Boolean(connectionsQuery.data.whatsapp);
+
+  const queryKey = [
+    "meta-inbox",
+    userId ?? "local",
+    activeWorkspaceId,
+  ] as const;
   const inbox = useQuery({
     queryKey,
     queryFn: () => getMetaInbox(),
+    enabled: scopeReady && (isLocalAuthDisabled || Boolean(userId)),
     refetchInterval: POLL_LIST_MS,
     refetchOnWindowFocus: true,
+    meta: { suppressGlobalServerError: true },
   });
   const whatsappInbox = useQuery({
-    queryKey: ["whatsapp-direct-inbox", userId ?? "local"],
+    queryKey: ["whatsapp-direct-inbox", userId ?? "local", activeWorkspaceId],
     queryFn: getWhatsAppDirectConversations,
-    enabled: showsWhatsApp && (isLocalAuthDisabled || Boolean(userId)),
+    enabled:
+      scopeReady &&
+      showsWhatsApp &&
+      whatsAppConnected === true &&
+      (isLocalAuthDisabled || Boolean(userId)),
     refetchInterval: POLL_LIST_MS,
     refetchOnWindowFocus: true,
+    meta: { suppressGlobalServerError: true },
   });
+  const whatsappError =
+    showsWhatsApp &&
+    whatsappInbox.isError &&
+    !isWhatsAppUnlinkedError(whatsappInbox.error)
+      ? whatsappInbox.error
+      : showsWhatsApp && platform === "whatsapp" && connectionsQuery.isError
+        ? connectionsQuery.error
+        : null;
+  const whatsappLoading =
+    showsWhatsApp &&
+    ((whatsAppConnected === null && connectionsQuery.isPending) ||
+      (whatsAppConnected === true && whatsappInbox.isPending));
   const whatsappConversations = useMemo(
-    () => whatsappInbox.data?.conversations ?? [],
-    [whatsappInbox.data?.conversations],
+    () =>
+      whatsAppConnected === false
+        ? []
+        : (whatsappInbox.data?.conversations ?? []),
+    [whatsAppConnected, whatsappInbox.data?.conversations],
   );
   const loadedItems = useMemo(() => {
     const seen = new Set<string>();
@@ -224,8 +281,11 @@ function MetaInboxContent({ userId }: { userId: string | null }) {
   const refreshInbox = () => {
     setOlderPages([]);
     setOlderError(null);
-    void inbox.refetch();
-    if (showsWhatsApp) void whatsappInbox.refetch();
+    if (platform !== "whatsapp") void inbox.refetch();
+    if (showsWhatsApp) {
+      void connectionsQuery.refetch();
+      if (whatsAppConnected === true) void whatsappInbox.refetch();
+    }
   };
   const normalizedSearch = search.trim().toLocaleLowerCase();
   const asciiNormalizedSearch = normalizeArabicDigits(normalizedSearch);
@@ -290,18 +350,12 @@ function MetaInboxContent({ userId }: { userId: string | null }) {
   const [filtersOpen, setFiltersOpen] = useState(false);
   const filterCounts = useMemo(
     () =>
-      filters.reduce<Record<string, number>>((counts, option) => {
-        counts[option.key] =
-          loadedItems.filter(
-            (item) =>
-              (platform === "all" || item.platform === platform) &&
-              (option.key === "all" || item.kind === option.key),
-          ).length +
-          (showsWhatsApp && option.key !== "comment"
-            ? whatsappConversations.length
-            : 0);
-        return counts;
-      }, {}),
+      countInboxFilterConversations({
+        items: loadedItems,
+        platform,
+        showsWhatsApp,
+        whatsappConversationCount: whatsappConversations.length,
+      }),
     [loadedItems, platform, showsWhatsApp, whatsappConversations.length],
   );
   const activeFilterCount =
@@ -582,7 +636,7 @@ function MetaInboxContent({ userId }: { userId: string | null }) {
                 </Text>
               ) : null}
             </View>
-            {inbox.isError ? (
+            {platform !== "whatsapp" && inbox.isError ? (
               <Panel style={[styles.loadError, { borderColor: colors.border }]}>
                 <View
                   style={[
@@ -618,24 +672,35 @@ function MetaInboxContent({ userId }: { userId: string | null }) {
                 />
               </Panel>
             ) : null}
-            {platform === "all" && whatsappInbox.isError ? (
+            {whatsappError ? (
               <View style={{ gap: 8 }}>
                 <Text
                   accessibilityRole="alert"
                   style={{ color: colors.destructive }}
                 >
                   تعذر تحميل محادثات واتساب:{" "}
-                  {inboxErrorMessage(whatsappInbox.error)}
+                  {inboxErrorMessage(whatsappError)}
                 </Text>
                 <ActionButton
                   label={
-                    whatsappInbox.isFetching
+                    whatsappInbox.isFetching || connectionsQuery.isFetching
                       ? "جارٍ التحقق..."
                       : "إعادة تحميل واتساب"
                   }
-                  icon={whatsappInbox.isFetching ? "clock" : "refresh-cw"}
-                  disabled={whatsappInbox.isFetching}
-                  onPress={() => void whatsappInbox.refetch()}
+                  icon={
+                    whatsappInbox.isFetching || connectionsQuery.isFetching
+                      ? "clock"
+                      : "refresh-cw"
+                  }
+                  disabled={
+                    whatsappInbox.isFetching || connectionsQuery.isFetching
+                  }
+                  onPress={() => {
+                    void connectionsQuery.refetch();
+                    if (whatsAppConnected === true) {
+                      void whatsappInbox.refetch();
+                    }
+                  }}
                 />
               </View>
             ) : null}
@@ -644,8 +709,9 @@ function MetaInboxContent({ userId }: { userId: string | null }) {
         ListEmptyComponent={
           <>
             {rows.length === 0 &&
-            (inbox.isPending ||
-              (platform === "all" && whatsappInbox.isPending)) ? (
+            (!scopeReady ||
+              (platform !== "whatsapp" && inbox.isPending) ||
+              whatsappLoading) ? (
               <View
                 accessible
                 accessibilityLabel="جارٍ تحميل الرسائل والتعليقات"
@@ -675,9 +741,8 @@ function MetaInboxContent({ userId }: { userId: string | null }) {
                 ))}
               </View>
             ) : rows.length === 0 &&
-              (inbox.isError ||
-                (platform === "all" &&
-                  whatsappInbox.isError)) ? null : rows.length === 0 ? (
+              ((platform !== "whatsapp" && inbox.isError) ||
+                Boolean(whatsappError)) ? null : rows.length === 0 ? (
               <EmptyState
                 icon="message-square"
                 title={search ? "لا توجد نتائج" : "لا توجد محادثات بعد"}
@@ -735,7 +800,11 @@ function MetaInboxContent({ userId }: { userId: string | null }) {
         ]}
         refreshControl={
           <RefreshControl
-            refreshing={inbox.isRefetching || whatsappInbox.isRefetching}
+            refreshing={
+              inbox.isRefetching ||
+              whatsappInbox.isRefetching ||
+              connectionsQuery.isRefetching
+            }
             onRefresh={refreshInbox}
             tintColor={colors.primary}
           />

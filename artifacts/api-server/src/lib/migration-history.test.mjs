@@ -118,6 +118,9 @@ const LIVE_MIGRATION_HISTORY = [
   "20261211014712:clerk_account_deletion_jobs",
   "20261211021235:subscription_warning_notifications",
   "20261211031130:auto_reply_decision",
+  "20261211053614:inbox_and_auto_reply_query_indexes",
+  "20261211054627:restore_publication_publish_dates",
+  "20261211142532:guard_publication_publish_dates",
 ];
 
 /**

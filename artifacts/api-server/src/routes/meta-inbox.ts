@@ -20,6 +20,70 @@ import { logger } from "../lib/logger.ts";
 
 const router = Router();
 const MAX_PROFILE_LOOKUPS_PER_REQUEST = 10;
+const PROFILE_NOT_AVAILABLE_COOLDOWN_MS = 30 * 60_000;
+const PROFILE_TRANSIENT_FAILURE_COOLDOWN_MS = 2 * 60_000;
+const MAX_PROFILE_COOLDOWN_CACHE_ENTRIES = 2_000;
+
+const profileLookupCooldownUntil = new Map<string, number>();
+
+function profileLookupCacheKey(
+  workspaceId: string,
+  platform: "facebook" | "instagram",
+  actorId: string,
+): string {
+  return `${workspaceId}:${platform}:${actorId}`;
+}
+
+export function shouldSkipActorProfileLookup(
+  workspaceId: string,
+  platform: "facebook" | "instagram",
+  actorId: string,
+  now = Date.now(),
+): boolean {
+  const key = profileLookupCacheKey(workspaceId, platform, actorId);
+  const until = profileLookupCooldownUntil.get(key);
+  if (until === undefined) return false;
+  if (until <= now) {
+    profileLookupCooldownUntil.delete(key);
+    return false;
+  }
+  return true;
+}
+
+export function recordActorProfileLookupCooldown(
+  workspaceId: string,
+  platform: "facebook" | "instagram",
+  actorId: string,
+  cooldownMs: number,
+  now = Date.now(),
+): void {
+  const key = profileLookupCacheKey(workspaceId, platform, actorId);
+  profileLookupCooldownUntil.set(key, now + cooldownMs);
+  if (profileLookupCooldownUntil.size > MAX_PROFILE_COOLDOWN_CACHE_ENTRIES) {
+    for (const [entryKey, expiresAt] of profileLookupCooldownUntil) {
+      if (expiresAt <= now) {
+        profileLookupCooldownUntil.delete(entryKey);
+      }
+      if (
+        profileLookupCooldownUntil.size <=
+        MAX_PROFILE_COOLDOWN_CACHE_ENTRIES / 2
+      ) {
+        break;
+      }
+    }
+    while (
+      profileLookupCooldownUntil.size > MAX_PROFILE_COOLDOWN_CACHE_ENTRIES
+    ) {
+      const oldestKey = profileLookupCooldownUntil.keys().next().value;
+      if (oldestKey === undefined) break;
+      profileLookupCooldownUntil.delete(oldestKey);
+    }
+  }
+}
+
+export function clearActorProfileLookupCooldownForTest(): void {
+  profileLookupCooldownUntil.clear();
+}
 
 async function resolveMissingActorNames(
   items: Array<{ item: typeof menaMetaInboxItems.$inferSelect }>,
@@ -28,9 +92,22 @@ async function resolveMissingActorNames(
 ): Promise<void> {
   if (!connection) return;
 
-  const pending = new Map<string, { platform: "facebook" | "instagram"; actorId: string }>();
+  const now = Date.now();
+  const pending = new Map<
+    string,
+    { platform: "facebook" | "instagram"; actorId: string }
+  >();
   for (const { item } of items) {
-    if (!item.actorName && item.actorId) {
+    if (
+      !item.actorName &&
+      item.actorId &&
+      !shouldSkipActorProfileLookup(
+        workspaceId,
+        item.platform,
+        item.actorId,
+        now,
+      )
+    ) {
       pending.set(`${item.platform}:${item.actorId}`, {
         platform: item.platform,
         actorId: item.actorId,
@@ -71,10 +148,22 @@ async function resolveMissingActorNames(
             Accept: "application/json",
             Authorization: `Bearer ${accessToken}`,
           },
-          signal: AbortSignal.timeout(5_000),
+          signal: AbortSignal.timeout(3_000),
         });
         const profile: unknown = await response.json();
         if (!response.ok || !profile || typeof profile !== "object") {
+          const cooldownMs =
+            response.status === 400 ||
+            response.status === 403 ||
+            response.status === 404
+              ? PROFILE_NOT_AVAILABLE_COOLDOWN_MS
+              : PROFILE_TRANSIENT_FAILURE_COOLDOWN_MS;
+          recordActorProfileLookupCooldown(
+            workspaceId,
+            platform,
+            actorId,
+            cooldownMs,
+          );
           logger.warn(
             {
               platform,
@@ -92,7 +181,15 @@ async function resolveMissingActorNames(
                 .filter(Boolean)
                 .join(" ") || metaString(profileRecord.name)
             : metaString(profileRecord.name) ?? metaString(profileRecord.username);
-        if (!name) return;
+        if (!name) {
+          recordActorProfileLookupCooldown(
+            workspaceId,
+            platform,
+            actorId,
+            PROFILE_NOT_AVAILABLE_COOLDOWN_MS,
+          );
+          return;
+        }
 
         await db
           .update(menaMetaInboxItems)
@@ -111,6 +208,12 @@ async function resolveMissingActorNames(
           }
         }
       } catch (error) {
+        recordActorProfileLookupCooldown(
+          workspaceId,
+          platform,
+          actorId,
+          PROFILE_TRANSIENT_FAILURE_COOLDOWN_MS,
+        );
         logger.warn(
           {
             platform,
@@ -261,7 +364,7 @@ router.get("/social/meta-inbox", requireWorkspace, async (req, res) => {
       actorId: item.actorId,
       actorName: item.actorName,
       text: item.text,
-      media: Array.isArray(item.metadata.media) ? item.metadata.media : [],
+      media: Array.isArray(item.metadata?.media) ? item.metadata.media : [],
       occurredAt: item.occurredAt.toISOString(),
       replyText: item.replyText,
       repliedAt: item.repliedAt?.toISOString() ?? null,

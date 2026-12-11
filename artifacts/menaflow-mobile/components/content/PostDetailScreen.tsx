@@ -50,6 +50,7 @@ import {
   type MetaChannel,
 } from "@/hooks/use-content-publishing-workflow";
 import { mapApiPost, useStudio, type Channel, type Post } from "@/context/StudioContext";
+import { useWorkspace } from "@/context/WorkspaceContext";
 import {
   getGetSocialConnectionsQueryKey,
   getPost,
@@ -98,6 +99,7 @@ const POSTS_FALLBACK = "/(tabs)/content" as const;
 export function PostDetailScreen({ userId }: { userId: string | null }) {
   const colors = useColors();
   const insets = useSafeAreaInsets();
+  const { scopeReady } = useWorkspace();
   const params = useLocalSearchParams<{ id?: string }>();
   const routeId = (params.id ?? "").trim();
   const {
@@ -125,7 +127,7 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
   >("idle");
 
   React.useEffect(() => {
-    if (!ready || !routeId || postFromStore) return;
+    if (!scopeReady || !ready || !routeId || postFromStore) return;
     let active = true;
     setFetchingMissingPost(true);
     setMissingPostLookup("loading");
@@ -146,7 +148,7 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
     return () => {
       active = false;
     };
-  }, [ready, routeId, postFromStore, cachePost]);
+  }, [scopeReady, ready, routeId, postFromStore, cachePost]);
 
   const post = postFromStore;
   const relevantPosts = useMemo(() => (post ? [post] : []), [post]);
@@ -176,10 +178,11 @@ export function PostDetailScreen({ userId }: { userId: string | null }) {
       userId ?? "local",
     ] as const,
     queryFn: getSocialConnections,
-    enabled: isLocalAuthDisabled || Boolean(userId),
+    enabled: scopeReady && (isLocalAuthDisabled || Boolean(userId)),
     retry: 2,
     refetchOnReconnect: true,
     refetchOnWindowFocus: true,
+    meta: { suppressGlobalServerError: true },
   });
   const connectedChannels = useMemo<MetaChannel[]>(() => {
     const data = connectionsQuery.data;

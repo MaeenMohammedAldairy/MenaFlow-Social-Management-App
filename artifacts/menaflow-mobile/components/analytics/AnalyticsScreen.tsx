@@ -20,6 +20,7 @@ import {
   SectionTitle,
 } from "@/components/Ui";
 import { isLocalAuthDisabled } from "@/constants/auth";
+import { useWorkspace } from "@/context/WorkspaceContext";
 import { useColors } from "@/hooks/useColors";
 import { formatArabicDate, formatArabicNumber } from "@/lib/formatting";
 import { AnalyticsBarChart } from "./AnalyticsBarChart";
@@ -106,6 +107,7 @@ function AuthenticatedAnalyticsScreen() {
 
 function AnalyticsScreenContent({ userId }: { userId: string | null }) {
   const colors = useColors();
+  const { activeWorkspaceId, scopeReady } = useWorkspace();
   const [range, setRange] = useState<RangeKey>("30");
   const [customFrom, setCustomFrom] = useState("");
   const [customTo, setCustomTo] = useState("");
@@ -175,10 +177,16 @@ function AnalyticsScreenContent({ userId }: { userId: string | null }) {
     ],
   );
   const dashboardQuery = useQuery({
-    queryKey: [...getGetAnalyticsDashboardQueryKey(params), userId ?? "local"],
+    queryKey: [
+      ...getGetAnalyticsDashboardQueryKey(params),
+      userId ?? "local",
+      activeWorkspaceId,
+    ],
     queryFn: () => getAnalyticsDashboard(params),
-    enabled: period.valid && (isLocalAuthDisabled || Boolean(userId)),
+    enabled:
+      scopeReady && period.valid && (isLocalAuthDisabled || Boolean(userId)),
     staleTime: 60_000,
+    meta: { suppressGlobalServerError: true },
   });
   const previousParams = useMemo<GetAnalyticsDashboardParams>(() => {
     const duration = period.to.getTime() - period.from.getTime();
@@ -194,14 +202,17 @@ function AnalyticsScreenContent({ userId }: { userId: string | null }) {
     queryKey: [
       ...getGetAnalyticsDashboardQueryKey(previousParams),
       userId ?? "local",
+      activeWorkspaceId,
       "previous",
     ],
     queryFn: () => getAnalyticsDashboard(previousParams),
     enabled:
+      scopeReady &&
       period.valid &&
       comparePrevious &&
       (isLocalAuthDisabled || Boolean(userId)),
     staleTime: 60_000,
+    meta: { suppressGlobalServerError: true },
   });
   const data = dashboardQuery.data;
   const accounts = data?.accounts ?? [];
@@ -481,7 +492,7 @@ function AnalyticsScreenContent({ userId }: { userId: string | null }) {
             onPress={() => void dashboardQuery.refetch()}
           />
         </Panel>
-      ) : dashboardQuery.isLoading ? (
+      ) : !scopeReady || dashboardQuery.isLoading ? (
         <Panel>
           <Text style={{ color: colors.mutedForeground }}>
             جارٍ تحميل البيانات التاريخية…

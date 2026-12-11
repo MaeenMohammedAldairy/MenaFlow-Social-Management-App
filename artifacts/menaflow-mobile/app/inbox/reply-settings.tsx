@@ -9,6 +9,7 @@ import { CairoText as Text } from "@/components/CairoTypography";
 import { SocialPlatformIcon } from "@/components/SocialPlatformIcon";
 import { LucideIcon as Icon } from "@/components/LucideIcon";
 import { useColors } from "@/hooks/useColors";
+import { useWorkspace } from "@/context/WorkspaceContext";
 import { isLocalAuthDisabled } from "@/constants/auth";
 import {
   getMetaAutoReplySettings,
@@ -42,6 +43,7 @@ function AuthenticatedReplySettings() {
 
 function ReplySettingsContent({ userId }: { userId: string | null }) {
   const colors = useColors();
+  const { activeWorkspaceId, scopeReady } = useWorkspace();
   const params = useLocalSearchParams<{
     channel?: string;
     tab?: string;
@@ -72,14 +74,18 @@ function ReplySettingsContent({ userId }: { userId: string | null }) {
   }, [requested]);
 
   const metaSettings = useQuery({
-    queryKey: ["meta-auto-reply-settings", userId ?? "local"],
+    queryKey: ["meta-auto-reply-settings", userId ?? "local", activeWorkspaceId],
     queryFn: getMetaAutoReplySettings,
+    enabled: scopeReady && (isLocalAuthDisabled || Boolean(userId)),
     retry: false,
+    meta: { suppressGlobalServerError: true },
   });
   const whatsAppSettings = useQuery({
-    queryKey: ["whatsappAutoReplySettings", userId ?? "local"],
+    queryKey: ["whatsappAutoReplySettings", userId ?? "local", activeWorkspaceId],
     queryFn: getWhatsAppAutoReplySettings,
+    enabled: scopeReady && (isLocalAuthDisabled || Boolean(userId)),
     retry: false,
+    meta: { suppressGlobalServerError: true },
   });
 
   const metaCardState = (platform: MetaInboxPlatform): ChannelCardState => {

@@ -31,7 +31,6 @@ import { migrationFiles } from "./test-support/migration-checks.mjs";
  * constraint order; the list is ordered by table, then columns.
  */
 const UNINDEXED_FOREIGN_KEYS = [
-  "mena_meta_auto_reply_jobs inbox_item_id",
   "mena_oauth_states workspace_id",
   "mena_order_items product_id, workspace_id",
   "mena_post_activity_events post_id",

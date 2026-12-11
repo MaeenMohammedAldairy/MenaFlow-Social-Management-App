@@ -25,6 +25,8 @@ import {
   webhookAttemptHeadline,
 } from "@/lib/inbound-webhook-copy";
 import { useColors } from "@/hooks/useColors";
+import { useWorkspace } from "@/context/WorkspaceContext";
+import { isLocalAuthDisabled } from "@/constants/auth";
 import {
   activateMetaWebhookSubscriptions,
   getMetaAutoReplySettings,
@@ -117,11 +119,18 @@ export function MetaAutoReplySettingsPanel({
 }) {
   const colors = useColors();
   const queryClient = useQueryClient();
-  const queryKey = ["meta-auto-reply-settings", userId ?? "local"] as const;
+  const { activeWorkspaceId, scopeReady } = useWorkspace();
+  const queryKey = [
+    "meta-auto-reply-settings",
+    userId ?? "local",
+    activeWorkspaceId,
+  ] as const;
   const query = useQuery({
     queryKey,
     queryFn: getMetaAutoReplySettings,
+    enabled: scopeReady && (isLocalAuthDisabled || Boolean(userId)),
     retry: false,
+    meta: { suppressGlobalServerError: true },
   });
   const [settings, setSettings] =
     useState<MetaAutoReplySettings>(initialSettings);
@@ -150,21 +159,25 @@ export function MetaAutoReplySettingsPanel({
   const historicalQueryKey = [
     "meta-auto-reply-historical-comments",
     userId ?? "local",
+    activeWorkspaceId,
   ] as const;
   const historicalPosts = useQuery({
     queryKey: historicalQueryKey,
     queryFn: getMetaAutoReplyHistoricalPosts,
-    enabled: isHistoricalModalOpen,
+    enabled: scopeReady && isHistoricalModalOpen,
     retry: false,
+    meta: { suppressGlobalServerError: true },
   });
   const connections = useQuery({
     queryKey: [
       ...getGetSocialConnectionsQueryKey(),
       userId ?? "local",
+      activeWorkspaceId,
     ] as const,
     queryFn: getSocialConnections,
-    enabled: isHistoricalModalOpen,
+    enabled: scopeReady && isHistoricalModalOpen,
     retry: false,
+    meta: { suppressGlobalServerError: true },
   });
   const hasSelectedChannel = platforms.some(
     ({ messagesKey, commentsKey }) =>
@@ -179,6 +192,7 @@ export function MetaAutoReplySettingsPanel({
   }, [query.data]);
 
   const save = useMutation({
+    meta: { suppressGlobalServerError: true },
     mutationFn: saveMetaAutoReplySettings,
     onSuccess: async (saved) => {
       setSettings(saved);
@@ -191,6 +205,7 @@ export function MetaAutoReplySettingsPanel({
     },
   });
   const queueHistoricalComments = useMutation({
+    meta: { suppressGlobalServerError: true },
     mutationFn: queueMetaAutoReplyHistoricalComments,
     onSuccess: async ({ queuedCount, batchCount }) => {
       setIsHistoricalModalOpen(false);
@@ -221,6 +236,7 @@ export function MetaAutoReplySettingsPanel({
    * a merchant can take without touching the Meta dashboard.
    */
   const renewSubscriptions = useMutation({
+    meta: { suppressGlobalServerError: true },
     mutationFn: activateMetaWebhookSubscriptions,
     onSuccess: async () => {
       setError("");
