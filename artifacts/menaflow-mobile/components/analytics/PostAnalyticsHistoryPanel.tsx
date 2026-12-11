@@ -160,7 +160,9 @@ export function PostAnalyticsHistoryPanel({
               backgroundColor:
                 selected === option.value ? colors.primary : colors.secondary,
               borderColor:
-                selected === option.value ? colors.primary : colors.border,
+                selected === option.value
+                  ? colors.primary
+                  : colors.controlBorder,
             },
           ]}
         >
@@ -183,261 +185,285 @@ export function PostAnalyticsHistoryPanel({
   );
 
   return (
-      <Panel>
-        <View style={styles.headerRow}>
-          <View style={{ flex: 1, gap: 4 }}>
-            <DetailsSectionHeader icon="bar-chart-2" title="السجل التاريخي للأداء" />
-            <Text style={[styles.caption, { color: colors.mutedForeground }]}>
-              كل قراءة مرتبطة بحساب النشر الفعلي. المحور الزمني هو وقت الجمع؛ لا
-              تُنشأ نقاط قبل أول قراءة محفوظة.
-            </Text>
-          </View>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="تحديث نافذة السجل التاريخي"
-            accessibilityState={{ busy: query.isFetching, disabled: query.isFetching }}
-            disabled={query.isFetching}
-            onPress={() => {
-              setWindowEnd(new Date().toISOString());
-            }}
-            style={({ pressed }) => [
-              styles.refreshButton,
-              { borderColor: colors.border, backgroundColor: colors.secondary, opacity: query.isFetching ? 0.55 : pressed ? 0.8 : 1 },
-            ]}
-          >
-            {query.isFetching ? (
-              <ActivityIndicator size="small" color={colors.mutedForeground} />
-            ) : (
-              <Icon name="refresh-cw" size={16} color={colors.mutedForeground} />
+    <Panel>
+      <View style={styles.headerRow}>
+        <View style={{ flex: 1, gap: 4 }}>
+          <DetailsSectionHeader
+            icon="bar-chart-2"
+            title="السجل التاريخي للأداء"
+          />
+          <Text style={[styles.caption, { color: colors.mutedForeground }]}>
+            كل قراءة مرتبطة بحساب النشر الفعلي. المحور الزمني هو وقت الجمع؛ لا
+            تُنشأ نقاط قبل أول قراءة محفوظة.
+          </Text>
+        </View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="تحديث نافذة السجل التاريخي"
+          accessibilityState={{
+            busy: query.isFetching,
+            disabled: query.isFetching,
+          }}
+          disabled={query.isFetching}
+          onPress={() => {
+            setWindowEnd(new Date().toISOString());
+          }}
+          style={({ pressed }) => [
+            styles.refreshButton,
+            {
+              borderColor: colors.controlBorder,
+              backgroundColor: colors.secondary,
+              opacity: query.isFetching ? 0.55 : pressed ? 0.8 : 1,
+            },
+          ]}
+        >
+          {query.isFetching ? (
+            <ActivityIndicator size="small" color={colors.mutedForeground} />
+          ) : (
+            <Icon name="refresh-cw" size={16} color={colors.mutedForeground} />
+          )}
+        </Pressable>
+      </View>
+      {chips(
+        [
+          { value: "7" as const, label: "7 أيام" },
+          { value: "30" as const, label: "30 يوماً" },
+          { value: "90" as const, label: "90 يوماً" },
+        ],
+        days,
+        (value) => {
+          setDays(value);
+          setWindowEnd(new Date().toISOString());
+        },
+      )}
+      {chips(
+        [
+          { value: "all" as const, label: "كل المنصات" },
+          { value: "facebook" as const, label: "Facebook" },
+          { value: "instagram" as const, label: "Instagram" },
+        ],
+        channel,
+        (value) => {
+          setChannel(value);
+          setAccountId("all");
+        },
+      )}
+      {publications.length > 1
+        ? chips(
+            [
+              { value: "all", label: "كل الحسابات" },
+              ...publications.map((publication) => ({
+                value: publication.accountId,
+                label: `${PLATFORM_LABELS[publication.channel]} · ${publication.accountId}`,
+              })),
+            ],
+            accountId,
+            setAccountId,
+          )
+        : null}
+      {chips(METRICS, metric, setMetric)}
+
+      {!scopeReady || query.isLoading ? (
+        <View
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 8,
+            paddingVertical: 8,
+          }}
+        >
+          <ActivityIndicator size="small" color={colors.primary} />
+          <Text style={[styles.caption, { color: colors.mutedForeground }]}>
+            {!scopeReady ? "جارٍ تجهيز مساحة العمل…" : "جارٍ تحميل سجل اللقطات…"}
+          </Text>
+        </View>
+      ) : query.isError ? (
+        <View style={styles.errorBlock}>
+          <Text style={[styles.caption, { color: colors.destructive }]}>
+            {formatUserErrorMessage(
+              query.error,
+              "تعذّر تحميل السجل التاريخي. أعد المحاولة بعد التحقق من الاتصال.",
             )}
+          </Text>
+          <Pressable
+            onPress={() => void query.refetch()}
+            accessibilityRole="button"
+            accessibilityLabel="إعادة محاولة تحميل السجل التاريخي"
+            disabled={query.isFetching}
+            style={{
+              minHeight: 44,
+              justifyContent: "center",
+              alignSelf: "flex-start",
+              paddingHorizontal: 4,
+            }}
+          >
+            <Text
+              style={[
+                styles.retry,
+                { color: colors.primary, opacity: query.isFetching ? 0.6 : 1 },
+              ]}
+            >
+              {query.isFetching ? "جارٍ التحميل…" : "إعادة المحاولة"}
+            </Text>
           </Pressable>
         </View>
-        {chips(
-          [
-            { value: "7" as const, label: "7 أيام" },
-            { value: "30" as const, label: "30 يوماً" },
-            { value: "90" as const, label: "90 يوماً" },
-          ],
-          days,
-          (value) => {
-            setDays(value);
-            setWindowEnd(new Date().toISOString());
-          },
-        )}
-        {chips(
-          [
-            { value: "all" as const, label: "كل المنصات" },
-            { value: "facebook" as const, label: "Facebook" },
-            { value: "instagram" as const, label: "Instagram" },
-          ],
-          channel,
-          (value) => {
-            setChannel(value);
-            setAccountId("all");
-          },
-        )}
-        {publications.length > 1
-          ? chips(
-              [
-                { value: "all", label: "كل الحسابات" },
-                ...publications.map((publication) => ({
-                  value: publication.accountId,
-                  label: `${PLATFORM_LABELS[publication.channel]} · ${publication.accountId}`,
-                })),
-              ],
-              accountId,
-              setAccountId,
-            )
-          : null}
-        {chips(METRICS, metric, setMetric)}
-
-        {!scopeReady || query.isLoading ? (
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 8 }}>
-            <ActivityIndicator size="small" color={colors.primary} />
-            <Text style={[styles.caption, { color: colors.mutedForeground }]}>
-              جارٍ تحميل سجل اللقطات…
+      ) : publications.length === 0 ? (
+        <EmptyState
+          icon="bar-chart-2"
+          title="لا يوجد سجل تاريخي لهذه الفترة"
+          body="قد توجد قراءة حالية في بطاقة المنشور أعلاه، لكن لا توجد نقاط محفوظة في الفترة المحددة. لا نفترض تاريخاً سابقاً."
+        />
+      ) : (
+        <>
+          {query.data?.truncated ? (
+            <Text style={[styles.caption, { color: colors.warning }]}>
+              عُرض جزء من النقاط فقط بسبب حد الاستجابة. اختر فترة أقصر أو حساباً
+              محدداً.
             </Text>
-          </View>
-        ) : query.isError ? (
-          <View style={styles.errorBlock}>
-            <Text style={[styles.caption, { color: colors.destructive }]}>
-              {formatUserErrorMessage(
-                query.error,
-                "تعذّر تحميل السجل التاريخي. أعد المحاولة بعد التحقق من الاتصال.",
-              )}
-            </Text>
-            <Pressable
-              onPress={() => void query.refetch()}
-              accessibilityRole="button"
-              accessibilityLabel="إعادة محاولة تحميل السجل التاريخي"
-              disabled={query.isFetching}
-              style={{ minHeight: 44, justifyContent: "center", alignSelf: "flex-start", paddingHorizontal: 4 }}
-            >
-              <Text style={[styles.retry, { color: colors.primary, opacity: query.isFetching ? 0.6 : 1 }]}>
-                {query.isFetching ? "جارٍ التحميل…" : "إعادة المحاولة"}
-              </Text>
-            </Pressable>
-          </View>
-        ) : publications.length === 0 ? (
-          <EmptyState
-            icon="bar-chart-2"
-            title="لا يوجد سجل تاريخي لهذه الفترة"
-            body="قد توجد قراءة حالية في بطاقة المنشور أعلاه، لكن لا توجد نقاط محفوظة في الفترة المحددة. لا نفترض تاريخاً سابقاً."
-          />
-        ) : (
-          <>
-            {query.data?.truncated ? (
-              <Text style={[styles.caption, { color: colors.warning }]}>
-                عُرض جزء من النقاط فقط بسبب حد الاستجابة. اختر فترة أقصر أو حساباً
-                محدداً.
-              </Text>
-            ) : null}
-            {publications.map((publication) => {
-              const lastSuccess = latestSuccessTime(publication);
-              return (
-                <View
-                  key={publication.id}
-                  style={[styles.publication, { borderColor: colors.border }]}
+          ) : null}
+          {publications.map((publication) => {
+            const lastSuccess = latestSuccessTime(publication);
+            return (
+              <View
+                key={publication.id}
+                style={[styles.publication, { borderColor: colors.border }]}
+              >
+                <View style={styles.publicationHeading}>
+                  <View>
+                    <Text style={[styles.title, { color: colors.foreground }]}>
+                      {PLATFORM_LABELS[publication.channel]} ·{" "}
+                      {publication.accountId}
+                    </Text>
+                    <Text
+                      style={[
+                        styles.caption,
+                        { color: colors.mutedForeground },
+                      ]}
+                    >
+                      {publication.syncStatus === "failed"
+                        ? "آخر محاولة فشلت"
+                        : publication.syncStatus === "success"
+                          ? "آخر محاولة نجحت"
+                          : "لم تبدأ المزامنة"}
+                    </Text>
+                  </View>
+                  <Icon
+                    name={
+                      publication.syncStatus === "failed"
+                        ? "alert-circle"
+                        : "check-circle"
+                    }
+                    size={17}
+                    color={
+                      publication.syncStatus === "failed"
+                        ? colors.warning
+                        : colors.primary
+                    }
+                  />
+                </View>
+                <Text
+                  style={[styles.caption, { color: colors.mutedForeground }]}
                 >
-                  <View style={styles.publicationHeading}>
-                    <View>
-                      <Text
-                        style={[styles.title, { color: colors.foreground }]}
-                      >
-                        {PLATFORM_LABELS[publication.channel]} ·{" "}
-                        {publication.accountId}
-                      </Text>
-                      <Text
+                  آخر محاولة:{" "}
+                  {publication.lastSyncedAt
+                    ? formatArabicDateTime(publication.lastSyncedAt)
+                    : "لا توجد"}{" "}
+                  · آخر نجاح ضمن الفترة:{" "}
+                  {lastSuccess ? formatArabicDateTime(lastSuccess) : "لا توجد"}
+                </Text>
+                <Text
+                  style={[
+                    styles.caption,
+                    { color: colors.mutedForeground, marginTop: 12 },
+                  ]}
+                >
+                  اتجاه {METRICS.find((item) => item.value === metric)?.label} ·
+                  أحدث قراءة تراكمية لكل يوم، وليست مجموع snapshots.
+                </Text>
+                <AnalyticsBarChart
+                  values={dailyReadings(publication, metric)}
+                  caption="الفجوات والمحاولات الفاشلة لا تتحول إلى صفر ولا توصل خطاً وهمياً."
+                />
+                <View style={styles.metricGrid}>
+                  {METRICS.map((definition) => {
+                    const last = latestForMetric(
+                      publication.metrics,
+                      definition.value,
+                    );
+                    return (
+                      <View
+                        key={definition.value}
                         style={[
-                          styles.caption,
-                          { color: colors.mutedForeground },
+                          styles.metricCard,
+                          {
+                            backgroundColor: colors.background,
+                            borderColor: colors.border,
+                          },
                         ]}
                       >
-                        {publication.syncStatus === "failed"
-                          ? "آخر محاولة فشلت"
-                          : publication.syncStatus === "success"
-                            ? "آخر محاولة نجحت"
-                            : "لم تبدأ المزامنة"}
-                      </Text>
-                    </View>
-                    <Icon
-                      name={
-                        publication.syncStatus === "failed"
-                          ? "alert-circle"
-                          : "check-circle"
-                      }
-                      size={17}
-                      color={
-                        publication.syncStatus === "failed"
-                          ? colors.warning
-                          : colors.primary
-                      }
-                    />
-                  </View>
-                  <Text
-                    style={[styles.caption, { color: colors.mutedForeground }]}
-                  >
-                    آخر محاولة:{" "}
-                    {publication.lastSyncedAt
-                      ? formatArabicDateTime(publication.lastSyncedAt)
-                      : "لا توجد"}{" "}
-                    · آخر نجاح ضمن الفترة:{" "}
-                    {lastSuccess
-                      ? formatArabicDateTime(lastSuccess)
-                      : "لا توجد"}
-                  </Text>
-                  <Text
-                    style={[
-                      styles.caption,
-                      { color: colors.mutedForeground, marginTop: 12 },
-                    ]}
-                  >
-                    اتجاه {METRICS.find((item) => item.value === metric)?.label}{" "}
-                    · أحدث قراءة تراكمية لكل يوم، وليست مجموع snapshots.
-                  </Text>
-                  <AnalyticsBarChart
-                    values={dailyReadings(publication, metric)}
-                    caption="الفجوات والمحاولات الفاشلة لا تتحول إلى صفر ولا توصل خطاً وهمياً."
-                  />
-                  <View style={styles.metricGrid}>
-                    {METRICS.map((definition) => {
-                      const last = latestForMetric(
-                        publication.metrics,
-                        definition.value,
-                      );
-                      return (
-                        <View
-                          key={definition.value}
+                        <Text
                           style={[
-                            styles.metricCard,
+                            styles.metricLabel,
+                            { color: colors.mutedForeground },
+                          ]}
+                        >
+                          {definition.label}
+                        </Text>
+                        <Text
+                          style={[
+                            styles.metricValue,
                             {
-                              backgroundColor: colors.background,
-                              borderColor: colors.border,
+                              color:
+                                last?.availability === "available"
+                                  ? colors.foreground
+                                  : colors.mutedForeground,
                             },
                           ]}
                         >
+                          {last?.availability === "available" &&
+                          last.value !== null
+                            ? formatArabicNumber(last.value)
+                            : "—"}
+                        </Text>
+                        <Text
+                          style={[
+                            styles.metricState,
+                            {
+                              color:
+                                last?.availability === "unsupported"
+                                  ? colors.mutedForeground
+                                  : colors.warning,
+                            },
+                          ]}
+                        >
+                          {last
+                            ? (AVAILABILITY_LABELS[last.availability] ??
+                              "حالة قراءة غير معروفة")
+                            : "لا توجد لقطة"}
+                        </Text>
+                        {last ? (
                           <Text
                             style={[
-                              styles.metricLabel,
+                              styles.time,
                               { color: colors.mutedForeground },
                             ]}
                           >
-                            {definition.label}
+                            جُمعت {formatArabicDate(last.collectedAt) ?? "—"}
+                            {last.sourceAt
+                              ? ` · وقت المصدر ${formatArabicDate(last.sourceAt) ?? "—"}`
+                              : ""}
                           </Text>
-                          <Text
-                            style={[
-                              styles.metricValue,
-                              {
-                                color:
-                                  last?.availability === "available"
-                                    ? colors.foreground
-                                    : colors.mutedForeground,
-                              },
-                            ]}
-                          >
-                            {last?.availability === "available" &&
-                            last.value !== null
-                              ? formatArabicNumber(last.value)
-                              : "—"}
-                          </Text>
-                          <Text
-                            style={[
-                              styles.metricState,
-                              {
-                                color:
-                                  last?.availability === "unsupported"
-                                    ? colors.mutedForeground
-                                    : colors.warning,
-                              },
-                            ]}
-                          >
-                            {last
-                              ? AVAILABILITY_LABELS[last.availability] ?? "حالة قراءة غير معروفة"
-                              : "لا توجد لقطة"}
-                          </Text>
-                          {last ? (
-                            <Text
-                              style={[
-                                styles.time,
-                                { color: colors.mutedForeground },
-                              ]}
-                            >
-                              جُمعت {formatArabicDate(last.collectedAt) ?? "—"}
-                              {last.sourceAt
-                                ? ` · وقت المصدر ${formatArabicDate(last.sourceAt) ?? "—"}`
-                                : ""}
-                            </Text>
-                          ) : null}
-                        </View>
-                      );
-                    })}
-                  </View>
+                        ) : null}
+                      </View>
+                    );
+                  })}
                 </View>
-              );
-            })}
-          </>
-        )}
-      </Panel>
+              </View>
+            );
+          })}
+        </>
+      )}
+    </Panel>
   );
 }
 
@@ -465,7 +491,7 @@ const styles = StyleSheet.create({
   chip: {
     borderWidth: 1,
     borderRadius: radius.pill,
-    minHeight: 40,
+    minHeight: 44,
     paddingHorizontal: spacing.md,
     justifyContent: "center",
   },

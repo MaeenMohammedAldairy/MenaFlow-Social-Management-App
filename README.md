@@ -16,7 +16,7 @@ MenaFlow هو مساحة عمل عربية للتجّار تجمع **كتالو�
 | `lib/api-client-react` | `@workspace/api-client-react` | عميل HTTP مولّد + React Query + تقييد إرسال التوكن حسب الأصل (`custom-fetch.ts`) |
 | `lib/db` | `@workspace/db` | مخطط Drizzle (ESM أصيل) + اتصال `pg` + حارس مضيف قاعدة البيانات |
 | `lib/legal` | `@workspace/legal` | نصوص الخصوصية والشروط وحذف البيانات لصفحات `/legal*` |
-| `supabase/migrations/` | — | **73 ترحيل SQL** — المصدر الوحيد لتعريف قاعدة البيانات |
+| `supabase/migrations/` | — | ترحيلات SQL المتتبّعة — المصدر الوحيد لتعريف قاعدة البيانات |
 | `scripts/` | — | تشغيل محلي (`dev.mjs`)، نسخ احتياطي واستعادة، ترحيلات بيانات، وحراسات النشر والحصص والعقود |
 
 اتجاه التبعيات: `mobile → api-client-react → api-zod`، و`api-server → api-zod + db + legal`. التطبيق لا يستورد `lib/db` إطلاقاً.

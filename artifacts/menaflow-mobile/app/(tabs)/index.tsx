@@ -161,13 +161,9 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
   const { width } = useWindowDimensions();
   const isWideScreen = width >= 1024;
 
-  // All four queries below are workspace-scoped: the server answers from the
-  // workspace named in the `x-workspace-id` header. Gating them on the resolved
-  // workspace removes a duplicate round trip on every cold start (they used to
-  // fetch before the header existed and were then invalidated when it arrived), and
-  // it is what keeps them from being answered with a `409
-  // WORKSPACE_SELECTION_REQUIRED` once a merchant belongs to more than one
-  // workspace. See `lib/workspace-queries.ts`.
+  // Workspace-scoped queries wait for the resolved workspace so they do not
+  // issue a duplicate cold-start request before `x-workspace-id` is available.
+  // See `lib/workspace-queries.ts`.
   const connectionsQuery = useQuery({
     queryKey: [
       ...getGetSocialConnectionsQueryKey(),
@@ -232,11 +228,15 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
     inboxQuery.isError ||
     (Boolean(connections?.whatsapp) && whatsappInboxQuery.isError);
   const conversationCount =
-    !conversationsError && connections && inboxQuery.data &&
+    !conversationsError &&
+    connections &&
+    inboxQuery.data &&
     (!connections.whatsapp || whatsappInboxQuery.data)
       ? countLoadedConversations(
           inboxQuery.data.items,
-          connections.whatsapp ? whatsappInboxQuery.data!.conversations.length : 0,
+          connections.whatsapp
+            ? whatsappInboxQuery.data!.conversations.length
+            : 0,
         )
       : null;
   const conversationCountIsFloor =

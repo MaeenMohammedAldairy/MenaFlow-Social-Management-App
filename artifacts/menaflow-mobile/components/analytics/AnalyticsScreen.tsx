@@ -280,7 +280,9 @@ function AnalyticsScreenContent({ userId }: { userId: string | null }) {
               backgroundColor:
                 selected === choice.value ? colors.primary : colors.secondary,
               borderColor:
-                selected === choice.value ? colors.primary : colors.border,
+                selected === choice.value
+                  ? colors.primary
+                  : colors.controlBorder,
             },
           ]}
         >
@@ -400,7 +402,7 @@ function AnalyticsScreenContent({ userId }: { userId: string | null }) {
                 styles.dateInput,
                 {
                   color: colors.foreground,
-                  borderColor: colors.border,
+                  borderColor: colors.controlBorder,
                   backgroundColor: colors.background,
                 },
               ]}
@@ -415,7 +417,7 @@ function AnalyticsScreenContent({ userId }: { userId: string | null }) {
                 styles.dateInput,
                 {
                   color: colors.foreground,
-                  borderColor: colors.border,
+                  borderColor: colors.controlBorder,
                   backgroundColor: colors.background,
                 },
               ]}
@@ -534,7 +536,7 @@ function AnalyticsScreenContent({ userId }: { userId: string | null }) {
         )}
       </Panel>
 
-      {dashboardQuery.isError ? (
+      {dashboardQuery.isError && scopeReady ? (
         <Panel>
           <EmptyState
             icon="bar-chart-2"
@@ -554,7 +556,9 @@ function AnalyticsScreenContent({ userId }: { userId: string | null }) {
       ) : !scopeReady || dashboardQuery.isLoading ? (
         <Panel>
           <Text style={{ color: colors.mutedForeground }}>
-            جارٍ تحميل البيانات التاريخية…
+            {!scopeReady
+              ? "جارٍ تجهيز مساحة العمل…"
+              : "جارٍ تحميل البيانات التاريخية…"}
           </Text>
         </Panel>
       ) : data ? (
@@ -1002,7 +1006,7 @@ const styles = StyleSheet.create({
   chip: {
     borderWidth: 1,
     borderRadius: 18,
-    minHeight: 34,
+    minHeight: 44,
     paddingHorizontal: 12,
     paddingVertical: 7,
     justifyContent: "center",
@@ -1019,7 +1023,7 @@ const styles = StyleSheet.create({
     flex: 1,
     borderWidth: 1,
     borderRadius: 12,
-    minHeight: 42,
+    minHeight: 44,
     paddingHorizontal: 10,
     textAlign: "right",
     fontSize: 12,
@@ -1089,7 +1093,7 @@ const styles = StyleSheet.create({
   },
   pageButton: {
     borderRadius: 14,
-    minHeight: 36,
+    minHeight: 44,
     justifyContent: "center",
     paddingHorizontal: 14,
   },

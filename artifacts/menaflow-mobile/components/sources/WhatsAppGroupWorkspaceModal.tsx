@@ -22,14 +22,11 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   decideWhatsAppContentAssociation,
   decideWhatsAppContentAssociationsBatch,
-  listWhatsAppGroupSenders,
   listWhatsAppLinkReviews,
   undoWhatsAppContentAssociation,
   updateWhatsAppBundleMembers,
   updateWhatsAppGroupLinkAutomation,
-  updateWhatsAppSenderPolicy,
   type WhatsAppContentAssociationInput,
-  type WhatsAppGroupSender,
   type WhatsAppLinkReviewItem,
   type WhatsAppMessage,
 } from "@workspace/api-client-react";
@@ -38,7 +35,6 @@ import { CairoText as Text } from "@/components/CairoTypography";
 import { LucideIcon as Icon } from "@/components/LucideIcon";
 import { EmptyState, StatusPill } from "@/components/Ui";
 import { useColors } from "@/hooks/useColors";
-import { mediaUrlForApp } from "@/lib/content-utils";
 import { formatArabicNumber, formatArabicRelativeTime } from "@/lib/formatting";
 import {
   canConvertWhatsAppMessageGroup,
@@ -57,20 +53,21 @@ import {
   linkAutomationDescriptionAr,
   linkAutomationLabelAr,
   linkEvidenceChips,
-  senderRoleLabelAr,
   runLinkReviewDecisionBatches,
-  senderTrustLabelAr,
   undirectedMessagePairKey,
   undoSecondsRemaining,
   type LinkAutomationMode,
-  type SenderRole,
-  type SenderTrust,
 } from "@/lib/whatsapp-link-review-copy";
 import {
   WhatsAppMessageGroupCard,
   type InlineSuggestionDecisionInput,
   type LightboxMediaItem,
 } from "./WhatsAppMessageGroupCard";
+import {
+  WhatsAppMediaLightbox,
+  type WhatsAppLightboxState,
+} from "./WhatsAppMediaLightbox";
+import { WhatsAppGroupSettingsPanel } from "./WhatsAppGroupSettingsPanel";
 import { workspaceStyles as styles } from "./whatsapp-group-workspace-styles";
 
 export type GroupMessagesFilter =
@@ -114,14 +111,6 @@ type UndoState =
       messageId: string;
       acceptedAtMs: number;
     };
-
-const AUTOMATION_MODES: readonly LinkAutomationMode[] = [
-  "auto",
-  "suggest",
-  "manual",
-];
-const SENDER_ROLES: readonly SenderRole[] = ["supplier", "buyer", "unknown"];
-const SENDER_TRUSTS: readonly SenderTrust[] = ["trusted", "normal", "muted"];
 
 function isLinkReviewView(
   mode: WorkspaceViewMode,
@@ -273,13 +262,8 @@ export function WhatsAppGroupWorkspaceModal({
   const [groupPickerOpen, setGroupPickerOpen] = useState(false);
   const [senderMenuOpen, setSenderMenuOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsReloadKey, setSettingsReloadKey] = useState(0);
   const [automationSaving, setAutomationSaving] = useState(false);
-
-  // Senders state inside collapsible settings drawer
-  const [senders, setSenders] = useState<WhatsAppGroupSender[]>([]);
-  const [sendersLoading, setSendersLoading] = useState(false);
-  const [sendersError, setSendersError] = useState<string | null>(null);
-  const [savingSenderKey, setSavingSenderKey] = useState<string | null>(null);
 
   // Selection state (shared across message batch convert & link-review batch actions)
   const [selectionMode, setSelectionMode] = useState(false);
@@ -291,10 +275,7 @@ export function WhatsAppGroupWorkspaceModal({
   );
 
   // Embedded lightbox overlay (never nested <Modal>)
-  const [lightbox, setLightbox] = useState<{
-    items: LightboxMediaItem[];
-    index: number;
-  } | null>(null);
+  const [lightbox, setLightbox] = useState<WhatsAppLightboxState | null>(null);
 
   // Hydrated pending link suggestions (used inline inside message cards AND in `links_pending` view)
   const [pendingItems, setPendingItems] = useState<WhatsAppLinkReviewItem[]>(
@@ -508,25 +489,6 @@ export function WhatsAppGroupWorkspaceModal({
     [activeGroupId, visible],
   );
 
-  const loadSenders = useCallback(async () => {
-    if (!visible || !activeGroupId) return;
-    setSendersLoading(true);
-    setSendersError(null);
-    try {
-      const result = await listWhatsAppGroupSenders({
-        groupId: activeGroupId,
-        ...(instanceName ? { instanceName } : {}),
-      });
-      setSenders(result.senders);
-    } catch (err) {
-      setSendersError(
-        formatUserErrorMessage(err, "تعذر تحميل قائمة المُرسلين."),
-      );
-    } finally {
-      setSendersLoading(false);
-    }
-  }, [activeGroupId, instanceName, visible]);
-
   // Keep pending link suggestions hydrated whenever the unified screen opens or switches group
   useEffect(() => {
     if (!visible) return;
@@ -542,13 +504,6 @@ export function WhatsAppGroupWorkspaceModal({
       void loadHistoryReviews("dismissed");
     }
   }, [visible, viewMode, activeGroupId, loadHistoryReviews]);
-
-  // Load senders when expanding the inline settings drawer
-  useEffect(() => {
-    if (visible && settingsOpen && activeGroupId) {
-      void loadSenders();
-    }
-  }, [visible, settingsOpen, activeGroupId, loadSenders]);
 
   const groupedMessages = useMemo(
     () =>
@@ -822,7 +777,8 @@ export function WhatsAppGroupWorkspaceModal({
           // mistaken for a silent success.
           const batchOutcome = await runLinkReviewDecisionBatches(
             decisions,
-            (chunk) => decideWhatsAppContentAssociationsBatch({ decisions: chunk }),
+            (chunk) =>
+              decideWhatsAppContentAssociationsBatch({ decisions: chunk }),
           );
           for (const entry of batchOutcome.succeeded) {
             // An accept that folded another card into this one: counted here so
@@ -842,8 +798,7 @@ export function WhatsAppGroupWorkspaceModal({
             const excl = excludedByPairKey.get(pKey);
             const bundleId = entry.result?.contentBundleId ?? null;
             if (bundleId && excl && excl.length > 0) {
-              const set =
-                excludedByBundleId.get(bundleId) ?? new Set<string>();
+              const set = excludedByBundleId.get(bundleId) ?? new Set<string>();
               excl.forEach((id) => set.add(id));
               excludedByBundleId.set(bundleId, set);
             }
@@ -902,10 +857,7 @@ export function WhatsAppGroupWorkspaceModal({
         });
         if (partialMessage) {
           haptic("warning");
-          showToast(
-            savedCount > 0 ? "warning" : "error",
-            partialMessage,
-          );
+          showToast(savedCount > 0 ? "warning" : "error", partialMessage);
         } else if (decision === "accepted" && acceptedPairs.length > 0) {
           haptic("success");
           setUndoState({
@@ -913,7 +865,9 @@ export function WhatsAppGroupWorkspaceModal({
             pairs: acceptedPairs,
             acceptedAtMs: Date.now(),
           });
-          const mergeNotice = describeLinkReviewMergeNotice(mergedCardsByThisAction);
+          const mergeNotice = describeLinkReviewMergeNotice(
+            mergedCardsByThisAction,
+          );
           showToast(
             "success",
             mergeNotice ??
@@ -1183,64 +1137,6 @@ export function WhatsAppGroupWorkspaceModal({
     ],
   );
 
-  const handleSenderPolicyUpdate = useCallback(
-    async (
-      sender: WhatsAppGroupSender,
-      patch: { role?: SenderRole; trust?: SenderTrust },
-    ) => {
-      if (!activeGroupId || savingSenderKey) return;
-      setSavingSenderKey(sender.senderKey);
-      try {
-        const result = await updateWhatsAppSenderPolicy({
-          groupId: activeGroupId,
-          senderId: sender.senderKey,
-          ...(instanceName ? { instanceName } : {}),
-          ...patch,
-        });
-        setSenders((curr) =>
-          curr.map((entry) =>
-            entry.senderKey === sender.senderKey
-              ? {
-                  ...entry,
-                  role: result.sender.role,
-                  trust: result.sender.trust,
-                }
-              : entry,
-          ),
-        );
-        haptic("light");
-        showToast("success", "تم تحديث صلاحية المُرسل.");
-        await Promise.all([
-          Promise.resolve(
-            onWorkflowMutated({
-              reloadMessages: Boolean(groupJid),
-              includeSenders: true,
-              includeSyncStatus: false,
-              includeProducts: false,
-            }),
-          ),
-          refreshActiveReviewsSilently(),
-        ]);
-      } catch (err) {
-        showToast(
-          "error",
-          formatUserErrorMessage(err, "تعذر حفظ صلاحية المُرسل."),
-        );
-      } finally {
-        setSavingSenderKey(null);
-      }
-    },
-    [
-      activeGroupId,
-      groupJid,
-      instanceName,
-      onWorkflowMutated,
-      refreshActiveReviewsSilently,
-      savingSenderKey,
-      showToast,
-    ],
-  );
-
   const handleChipPress = useCallback(
     (nextMode: WorkspaceViewMode) => {
       if (!isLinkReviewView(nextMode) && !groupJid) {
@@ -1273,14 +1169,13 @@ export function WhatsAppGroupWorkspaceModal({
       void loadHistoryReviews("dismissed");
     }
     if (settingsOpen && activeGroupId) {
-      void loadSenders();
+      setSettingsReloadKey((current) => current + 1);
     }
   }, [
     activeGroupId,
     groupJid,
     loadHistoryReviews,
     loadPendingReviews,
-    loadSenders,
     onRefresh,
     settingsOpen,
     viewMode,
@@ -2401,272 +2296,20 @@ export function WhatsAppGroupWorkspaceModal({
           </View>
         ) : null}
 
-        {/* Inline Collapsible Automation & Senders Settings Drawer */}
-        {settingsOpen && activeGroupId ? (
-          <View
-            style={[
-              styles.settingsDrawer,
-              {
-                backgroundColor: colors.card,
-                borderBottomColor: colors.border,
-              },
-            ]}
-          >
-            <ScrollView
-              style={styles.settingsScroll}
-              contentContainerStyle={styles.settingsContent}
-            >
-              <View style={styles.settingsSection}>
-                <View style={styles.settingsHeaderRow}>
-                  <Text
-                    style={[styles.settingsTitle, { color: colors.foreground }]}
-                  >
-                    وضع ربط الرسائل
-                  </Text>
-                  {automationSaving ? (
-                    <ActivityIndicator size="small" color={colors.primary} />
-                  ) : null}
-                </View>
-                <View style={styles.segmentRow}>
-                  {AUTOMATION_MODES.map((mode) => {
-                    const active = effectiveAutomation === mode;
-                    return (
-                      <Pressable
-                        key={mode}
-                        accessibilityRole="button"
-                        disabled={automationSaving}
-                        onPress={() => void handleAutomationChange(mode)}
-                        style={[
-                          styles.segmentBtn,
-                          {
-                            backgroundColor: active
-                              ? colors.primary
-                              : colors.background,
-                            borderColor: active
-                              ? colors.primary
-                              : colors.controlBorder,
-                          },
-                        ]}
-                      >
-                        <Text
-                          style={[
-                            styles.segmentLabel,
-                            {
-                              color: active
-                                ? colors.primaryForeground
-                                : colors.foreground,
-                            },
-                          ]}
-                        >
-                          {linkAutomationLabelAr(mode)}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-                <Text
-                  style={[
-                    styles.settingsHint,
-                    { color: colors.mutedForeground },
-                  ]}
-                >
-                  {linkAutomationDescriptionAr(effectiveAutomation)}
-                </Text>
-              </View>
-
-              <View
-                style={[
-                  styles.settingsSection,
-                  {
-                    borderTopWidth: StyleSheet.hairlineWidth,
-                    borderTopColor: colors.border,
-                    paddingTop: 10,
-                  },
-                ]}
-              >
-                <View style={styles.settingsHeaderRow}>
-                  <View style={styles.reviewTitleRow}>
-                    <Icon name="users" size={14} color={colors.primary} />
-                    <Text
-                      style={[
-                        styles.settingsTitle,
-                        { color: colors.foreground },
-                      ]}
-                    >
-                      صلاحيات المُرسلين
-                    </Text>
-                  </View>
-                  {autoUndone24h > 0 ? (
-                    <Text
-                      style={[styles.settingsHint, { color: colors.warning }]}
-                    >
-                      فصل تلقائي (٢٤ س): {formatArabicNumber(autoUndone24h)}
-                    </Text>
-                  ) : null}
-                </View>
-                {sendersLoading && senders.length === 0 ? (
-                  <ActivityIndicator size="small" color={colors.primary} />
-                ) : sendersError ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="إعادة محاولة تحميل المرسلين"
-                    onPress={() => void loadSenders()}
-                  >
-                    <Text
-                      style={[
-                        styles.settingsHint,
-                        { color: colors.destructive },
-                      ]}
-                    >
-                      {sendersError} · اضغط لإعادة المحاولة
-                    </Text>
-                  </Pressable>
-                ) : senders.length === 0 ? (
-                  <Text
-                    style={[
-                      styles.settingsHint,
-                      { color: colors.mutedForeground },
-                    ]}
-                  >
-                    لا يوجد مُرسلون مسجّلون لهذه المجموعة بعد.
-                  </Text>
-                ) : (
-                  senders.slice(0, 12).map((sender) => {
-                    const busy = savingSenderKey === sender.senderKey;
-                    const display = formatSenderIdentity({
-                      displayName: sender.displayName,
-                      phoneDigits: sender.phoneDigits,
-                      lidId: sender.lidId,
-                      senderKey: sender.senderKey,
-                    });
-                    return (
-                      <View
-                        key={sender.senderKey}
-                        style={[
-                          styles.senderRow,
-                          {
-                            backgroundColor: colors.background,
-                            borderColor: colors.border,
-                            opacity: busy ? 0.6 : 1,
-                          },
-                        ]}
-                      >
-                        <View style={styles.senderTopRow}>
-                          <Text
-                            style={[
-                              styles.senderName,
-                              { color: colors.foreground },
-                            ]}
-                            numberOfLines={1}
-                          >
-                            {display}
-                          </Text>
-                          <Text
-                            style={[
-                              styles.reviewTimeText,
-                              { color: colors.mutedForeground },
-                            ]}
-                          >
-                            {formatArabicNumber(sender.productMessageCount)} عرض
-                          </Text>
-                        </View>
-                        <View style={styles.senderChipsRow}>
-                          {SENDER_ROLES.map((role) => {
-                            const active = sender.role === role;
-                            return (
-                              <Pressable
-                                key={role}
-                                accessibilityRole="radio"
-                                accessibilityState={{ checked: active }}
-                                disabled={Boolean(savingSenderKey)}
-                                onPress={() =>
-                                  void handleSenderPolicyUpdate(sender, {
-                                    role,
-                                  })
-                                }
-                                style={[
-                                  styles.miniPill,
-                                  {
-                                    backgroundColor: active
-                                      ? colors.primary
-                                      : colors.card,
-                                    borderColor: active
-                                      ? colors.primary
-                                      : colors.controlBorder,
-                                  },
-                                ]}
-                              >
-                                <Text
-                                  style={[
-                                    styles.miniPillText,
-                                    {
-                                      color: active
-                                        ? colors.primaryForeground
-                                        : colors.foreground,
-                                    },
-                                  ]}
-                                >
-                                  {senderRoleLabelAr(role)}
-                                </Text>
-                              </Pressable>
-                            );
-                          })}
-                          <View style={styles.miniDivider} />
-                          {SENDER_TRUSTS.map((trust) => {
-                            const active = sender.trust === trust;
-                            return (
-                              <Pressable
-                                key={trust}
-                                accessibilityRole="radio"
-                                accessibilityState={{ checked: active }}
-                                disabled={Boolean(savingSenderKey)}
-                                onPress={() =>
-                                  void handleSenderPolicyUpdate(sender, {
-                                    trust,
-                                  })
-                                }
-                                style={[
-                                  styles.miniPill,
-                                  {
-                                    backgroundColor: active
-                                      ? trust === "muted"
-                                        ? colors.destructive
-                                        : colors.accent
-                                      : colors.card,
-                                    borderColor: active
-                                      ? trust === "muted"
-                                        ? colors.destructive
-                                        : colors.primary
-                                      : colors.controlBorder,
-                                  },
-                                ]}
-                              >
-                                <Text
-                                  style={[
-                                    styles.miniPillText,
-                                    {
-                                      color: active
-                                        ? trust === "muted"
-                                          ? colors.primaryForeground
-                                          : colors.accentForeground
-                                        : colors.foreground,
-                                    },
-                                  ]}
-                                >
-                                  {senderTrustLabelAr(trust)}
-                                </Text>
-                              </Pressable>
-                            );
-                          })}
-                        </View>
-                      </View>
-                    );
-                  })
-                )}
-              </View>
-            </ScrollView>
-          </View>
-        ) : null}
+        <WhatsAppGroupSettingsPanel
+          visible={settingsOpen && Boolean(activeGroupId)}
+          reloadKey={settingsReloadKey}
+          groupId={activeGroupId}
+          groupJid={groupJid}
+          instanceName={instanceName}
+          automation={effectiveAutomation}
+          automationSaving={automationSaving}
+          autoUndone24h={autoUndone24h}
+          onAutomationChange={(mode) => void handleAutomationChange(mode)}
+          onWorkflowMutated={onWorkflowMutated}
+          onRefreshReviews={refreshActiveReviewsSilently}
+          onNotice={showToast}
+        />
 
         {/* Single Unified Toolbar: Search + One Horizontal Chip Bar */}
         <View
@@ -3451,111 +3094,13 @@ export function WhatsAppGroupWorkspaceModal({
           </View>
         ) : null}
 
-        {/* Embedded Multi-Media Lightbox (absolute View — avoids nested iOS Modal bugs) */}
-        {lightbox ? (
-          <View style={styles.lightboxBackdrop}>
-            <View
-              style={[
-                styles.lightboxTopBar,
-                { paddingTop: Math.max(insets.top, 14) },
-              ]}
-            >
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="إغلاق المعاينة"
-                onPress={() => setLightbox(null)}
-                style={styles.lightboxCloseBtn}
-              >
-                <Icon
-                  name="x"
-                  size={20}
-                  color={colors.mediaOverlayForeground}
-                />
-              </Pressable>
-              {lightbox.items.length > 1 ? (
-                <Text
-                  style={[
-                    styles.lightboxCounter,
-                    { color: colors.mediaOverlayForeground },
-                  ]}
-                >
-                  {formatArabicNumber(lightbox.index + 1)} /{" "}
-                  {formatArabicNumber(lightbox.items.length)}
-                </Text>
-              ) : null}
-            </View>
-            <View style={styles.lightboxBody}>
-              <Image
-                source={{
-                  uri: mediaUrlForApp(
-                    lightbox.items[lightbox.index]?.url ||
-                      lightbox.items[lightbox.index]?.thumbnailUrl ||
-                      "",
-                  ),
-                }}
-                style={styles.lightboxImage}
-                contentFit="contain"
-                cachePolicy="memory-disk"
-              />
-            </View>
-            {lightbox.items.length > 1 ? (
-              <View
-                style={[
-                  styles.lightboxNavRow,
-                  { paddingBottom: Math.max(insets.bottom, 16) },
-                ]}
-              >
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="الصورة السابقة"
-                  accessibilityState={{ disabled: lightbox.index <= 0 }}
-                  disabled={lightbox.index <= 0}
-                  onPress={() =>
-                    setLightbox((curr) =>
-                      curr && curr.index > 0
-                        ? { ...curr, index: curr.index - 1 }
-                        : curr,
-                    )
-                  }
-                  style={[
-                    styles.lightboxNavBtn,
-                    { opacity: lightbox.index <= 0 ? 0.35 : 1 },
-                  ]}
-                >
-                  <Text style={{ color: colors.mediaOverlayForeground }}>
-                    السابق
-                  </Text>
-                </Pressable>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="الصورة التالية"
-                  accessibilityState={{
-                    disabled: lightbox.index >= lightbox.items.length - 1,
-                  }}
-                  disabled={lightbox.index >= lightbox.items.length - 1}
-                  onPress={() =>
-                    setLightbox((curr) =>
-                      curr && curr.index < curr.items.length - 1
-                        ? { ...curr, index: curr.index + 1 }
-                        : curr,
-                    )
-                  }
-                  style={[
-                    styles.lightboxNavBtn,
-                    {
-                      opacity:
-                        lightbox.index >= lightbox.items.length - 1 ? 0.35 : 1,
-                    },
-                  ]}
-                >
-                  <Text style={{ color: colors.mediaOverlayForeground }}>
-                    التالي
-                  </Text>
-                </Pressable>
-              </View>
-            ) : null}
-          </View>
-        ) : null}
+        {/* Embedded lightbox remains inside the group modal to avoid nested iOS modals. */}
+        <WhatsAppMediaLightbox
+          lightbox={lightbox}
+          setLightbox={setLightbox}
+          topInset={insets.top}
+          bottomInset={insets.bottom}
+        />
       </View>
     </Modal>
   );
