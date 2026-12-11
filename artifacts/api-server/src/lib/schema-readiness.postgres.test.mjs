@@ -98,6 +98,11 @@ test(
         "20261208220000_shared_rate_limit_counters.sql",
         "20261208221000_expo_push_receipts.sql",
         "20261208230000_vision_grouping_quota_pause.sql",
+        // Three FK indexes that were applied to the live project out of band and
+        // had no file in this repository. The file reuses the live version
+        // prefix, so it sorts here. Listed for the same reason as the rest: a
+        // post-cutoff migration the gate does not name could slip past it.
+        "20261209223347_performance_and_fk_indexes.sql",
         // Crash reporting and post analytics also add post-cutoff migrations.
         // Pin the current crash-reporting filename after its rename so this
         // assertion tracks the files applied by the recovery step.
@@ -141,9 +146,8 @@ test(
       processSchemaGate,
     } = await import("./schema-readiness.ts");
     const { runAppWorkersOnce } = await import("./app-workers.ts");
-    const { startBackgroundWorkerLoop } = await import(
-      "./background-worker-loop.ts"
-    );
+    const { startBackgroundWorkerLoop } =
+      await import("./background-worker-loop.ts");
     const { default: healthRouter } = await import("../routes/health.ts");
 
     const app = express();
@@ -189,7 +193,11 @@ test(
     assert.equal(notReadyAgain.status, 503);
     const notReadyBody = await notReady.json();
     assert.equal(notReadyBody.status, "error");
-    assert.ok(notReadyBody.missingSchema.includes("mena_whatsapp_webhook_inbox.dead_lettered_at"));
+    assert.ok(
+      notReadyBody.missingSchema.includes(
+        "mena_whatsapp_webhook_inbox.dead_lettered_at",
+      ),
+    );
     assert.match(notReadyBody.action, /supabase db push/);
 
     let clock = Date.now();
@@ -206,24 +214,27 @@ test(
       logInfo: (fields) => gateInfos.push(fields),
     });
 
-    const loops = ["whatsapp-webhook-inbox", "media-thumbnails", "order-buyer-notifications"].map(
-      (name) =>
-        startBackgroundWorkerLoop(
-          `gate-pg-${name}`,
-          async () => {
-            runCount += 1;
-            return 0;
-          },
-          () => {
-            workerErrorLogs += 1;
-          },
-          20,
-          false,
-          {
-            beforeRun: () => gate.shouldRun(),
-            holdRetryMs: 20,
-          },
-        ),
+    const loops = [
+      "whatsapp-webhook-inbox",
+      "media-thumbnails",
+      "order-buyer-notifications",
+    ].map((name) =>
+      startBackgroundWorkerLoop(
+        `gate-pg-${name}`,
+        async () => {
+          runCount += 1;
+          return 0;
+        },
+        () => {
+          workerErrorLogs += 1;
+        },
+        20,
+        false,
+        {
+          beforeRun: () => gate.shouldRun(),
+          holdRetryMs: 20,
+        },
+      ),
     );
     t.after(async () => {
       await Promise.all(loops.map((loop) => loop.stop()));
@@ -233,12 +244,26 @@ test(
     const heldPass = await runAppWorkersOnce({ only: ["scheduled-posts"] });
     assert.deepEqual(heldPass.ran, []);
     assert.deepEqual(heldPass.failed, []);
-    assert.ok(heldPass.schemaBehind.includes("mena_whatsapp_webhook_inbox.dead_lettered_at"));
+    assert.ok(
+      heldPass.schemaBehind.includes(
+        "mena_whatsapp_webhook_inbox.dead_lettered_at",
+      ),
+    );
 
-    await new Promise((resolve) => { setTimeout(resolve, 120); });
-    assert.equal(runCount, 0, "no queue pass may run while migrations are missing");
+    await new Promise((resolve) => {
+      setTimeout(resolve, 120);
+    });
+    assert.equal(
+      runCount,
+      0,
+      "no queue pass may run while migrations are missing",
+    );
     assert.equal(workerErrorLogs, 0, "no per-worker Failed query logs");
-    assert.equal(gateErrors.length, 1, "one shared SCHEMA_BEHIND_MIGRATIONS log");
+    assert.equal(
+      gateErrors.length,
+      1,
+      "one shared SCHEMA_BEHIND_MIGRATIONS log",
+    );
     assert.equal(gateErrors[0].event, "SCHEMA_BEHIND_MIGRATIONS");
 
     // --- Phase 2: DBA applies the remaining migrations while the process stays up ---
@@ -246,7 +271,9 @@ test(
     await applyFiles(admin, schemaName, post55);
     await admin.query("SET search_path TO public");
     clock += 60;
-    await new Promise((resolve) => { setTimeout(resolve, 100); });
+    await new Promise((resolve) => {
+      setTimeout(resolve, 100);
+    });
     assert.ok(runCount >= 3, "all three loops resumed without restart");
     assert.equal(gateInfos.length, 1);
     assert.equal(gateInfos[0].event, "SCHEMA_READY_RESUMING_WORKERS");
