@@ -113,20 +113,31 @@ export type WhatsAppGroupJobDisplay = {
  * so an earlier failed/no-text member doesn't mask a later successful reading. */
 export function whatsappGroupJobDisplay(
   members: readonly string[],
-  jobs: readonly { messageId: string; status: string; lastError: string | null; updatedAt: Date; }[],
+  jobs: readonly {
+    messageId: string;
+    status: string;
+    reasonCode?: string | null;
+    lastError: string | null;
+    updatedAt: Date;
+  }[],
 ): WhatsAppGroupJobDisplay {
   const ids = new Set(members);
   const relevant = jobs.filter((job) => ids.has(job.messageId));
-  const active = (["processing", "pending", "waiting_media", "waiting_association"] as const)
-    .find((status) =>
-      relevant.some(
-        (job) =>
-          job.status === status &&
-          !(status === "pending" && job.lastError === "PAUSED_AI_QUOTA"),
-      ),
-    );
+  const isQuotaPaused = (job: (typeof relevant)[number]) =>
+    job.status === "pending" &&
+    (job.reasonCode === "PAUSED_AI_QUOTA" ||
+      job.lastError === "PAUSED_AI_QUOTA" ||
+      job.lastError?.startsWith("SUBSCRIPTION_LIMIT_REACHED") === true);
+  const active = (
+    ["processing", "pending", "waiting_media", "waiting_association"] as const
+  ).find((status) =>
+    relevant.some(
+      (job) =>
+        job.status === status && !(status === "pending" && isQuotaPaused(job)),
+    ),
+  );
   if (active) return { status: active, outcome: null };
-  if (relevant.some((job) => job.status === "pending" && job.lastError === "PAUSED_AI_QUOTA")) {
+  if (relevant.some(isQuotaPaused)) {
     return { status: null, outcome: "quota_paused" };
   }
   const latest = relevant.filter((job) => job.status === "complete" || job.status === "failed")

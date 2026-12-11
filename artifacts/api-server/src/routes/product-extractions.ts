@@ -1,6 +1,20 @@
 import { createHash, randomUUID } from "node:crypto";
 
-import { and, asc, desc, eq, exists, gt, gte, inArray, isNotNull, ne, notInArray, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  exists,
+  gt,
+  gte,
+  inArray,
+  isNotNull,
+  ne,
+  notInArray,
+  or,
+  sql,
+} from "drizzle-orm";
 import { Router } from "express";
 import {
   db,
@@ -411,7 +425,11 @@ router.get(
       .where(and(
         eq(whatsappProductExtractionJobs.workspaceId, workspaceId),
         eq(whatsappProductExtractionJobs.status, "pending"),
-        sql`${whatsappProductExtractionJobs.lastError} like ${`${QUOTA_EXHAUSTED_REASON_PREFIX}%`}`,
+        or(
+          eq(whatsappProductExtractionJobs.reasonCode, "PAUSED_AI_QUOTA"),
+          eq(whatsappProductExtractionJobs.lastError, "PAUSED_AI_QUOTA"),
+          sql`${whatsappProductExtractionJobs.lastError} like ${`${QUOTA_EXHAUSTED_REASON_PREFIX}%`}`,
+        ),
       ));
     // Messages that were read and held nothing readable: a photo with no
     // caption, a sticker, a voice note. Their jobs are `complete`, so they are

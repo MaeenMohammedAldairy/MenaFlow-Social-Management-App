@@ -23,6 +23,7 @@ const op = {
   gt: (field, value) => (row) => field(row) > value,
   inArray: (field, values) => (row) => values.includes(field(row)),
   and: (...values) => (row) => values.filter(Boolean).every((item) => item(row)),
+  or: (...values) => (row) => values.filter(Boolean).some((item) => item(row)),
 };
 const sql = (_strings, ...values) => (row) => typeof values[0] === "function" ? values[0](row) : true;
 class Query {
@@ -76,7 +77,7 @@ const mockedDb = {
   } }) }),
 };
 const stubs = {
-  "drizzle-orm": `const x=globalThis.__productRouteFixture.op; export const {and,eq,ne,gt,inArray,sql}=x; export const exists=()=>()=>true,isNotNull=()=>()=>true,asc=()=>{},desc=()=>{},gte=()=>()=>true,notInArray=(field,values)=>row=>!values.includes(field(row));`,
+  "drizzle-orm": `const x=globalThis.__productRouteFixture.op; export const {and,or,eq,ne,gt,inArray,sql}=x; export const exists=()=>()=>true,isNotNull=()=>()=>true,asc=()=>{},desc=()=>{},gte=()=>()=>true,notInArray=(field,values)=>row=>!values.includes(field(row));`,
   "@workspace/db": `const x=globalThis.__productRouteFixture; export const db=x.db; export const {${names.join(",")}}=x.tables;`,
   "meta-inbox-utils": `export const metaString=x=>typeof x==='string'?x.trim():'';`,
   "product-source-media": `export const resolveWhatsAppSourceMediaIds=async input=>{const x=globalThis.__productRouteFixture; x.sourceInput=input; return x.sources.filter(id=>!input.candidateMediaIds || input.candidateMediaIds.includes(id));};`,
