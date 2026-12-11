@@ -51,6 +51,7 @@ import type {
   GetPostReportSummaryParams,
   GetPostsPage200,
   GetPostsPageParams,
+  GetProductMediaUrlParams,
   GetProductPublicMediaParams,
   GetProductPublicationJobsParams,
   GetWhatsAppConnectionStatusParams,
@@ -96,6 +97,7 @@ import type {
   PlansResponse,
   PostAnalyticsHistory,
   PostDeleteResult,
+  PostHistoryResponse,
   PostItem,
   PostPublishFailure,
   PostPublishResponse,
@@ -116,6 +118,7 @@ import type {
   ProductExtractionReviewResponse,
   ProductInput,
   ProductMediaUploadResponse,
+  ProductMediaUrlResponse,
   ProductPostTextResult,
   ProductPublicationConflict,
   ProductPublicationRetryInput,
@@ -3965,6 +3968,120 @@ export function useGetPostsPage<TData = Awaited<ReturnType<typeof getPostsPage>>
 
 
 
+export const getGetPostHistoryUrl = (id: string,) => {
+
+
+
+
+  return `/api/posts/${id}/history`
+}
+
+/**
+ * Returns the newest 100 activity records. Edit events contain a bounded field diff; media history reports counts. Provider identifiers, URLs, and raw publishing errors are omitted from event details.
+ * @summary Get the workspace-scoped change and lifecycle history for a post
+ */
+export const getPostHistory = async (id: string, options?: Parameters<typeof customFetch>[1]): Promise<PostHistoryResponse> => {
+
+  return customFetch<PostHistoryResponse>(getGetPostHistoryUrl(id),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetPostHistoryQueryKey = (id: string,) => {
+    return [
+    `/api/posts/${id}/history`
+    ] as const;
+    }
+
+
+export const getGetPostHistoryQueryOptions = <TData = Awaited<ReturnType<typeof getPostHistory>>, TError = ErrorType<ApiError>>(id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPostHistory>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetPostHistoryQueryKey(id);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getPostHistory>>> = ({ signal }) => getPostHistory(id, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getPostHistory>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetPostHistoryQueryResult = NonNullable<Awaited<ReturnType<typeof getPostHistory>>>
+export type GetPostHistoryQueryError = ErrorType<ApiError>
+
+
+/**
+ * Returns the newest 100 activity records. Edit events contain a bounded field diff; media history reports counts. Provider identifiers, URLs, and raw publishing errors are omitted from event details.
+ * @summary Get the workspace-scoped change and lifecycle history for a post
+ */
+export function useGetPostHistory<TData = Awaited<ReturnType<typeof getPostHistory>>, TError = ErrorType<ApiError>>(
+ id: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPostHistory>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getPostHistory>>,
+          TError,
+          Awaited<ReturnType<typeof getPostHistory>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Returns the newest 100 activity records. Edit events contain a bounded field diff; media history reports counts. Provider identifiers, URLs, and raw publishing errors are omitted from event details.
+ * @summary Get the workspace-scoped change and lifecycle history for a post
+ */
+export function useGetPostHistory<TData = Awaited<ReturnType<typeof getPostHistory>>, TError = ErrorType<ApiError>>(
+ id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPostHistory>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getPostHistory>>,
+          TError,
+          Awaited<ReturnType<typeof getPostHistory>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Returns the newest 100 activity records. Edit events contain a bounded field diff; media history reports counts. Provider identifiers, URLs, and raw publishing errors are omitted from event details.
+ * @summary Get the workspace-scoped change and lifecycle history for a post
+ */
+export function useGetPostHistory<TData = Awaited<ReturnType<typeof getPostHistory>>, TError = ErrorType<ApiError>>(
+ id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPostHistory>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Returns the newest 100 activity records. Edit events contain a bounded field diff; media history reports counts. Provider identifiers, URLs, and raw publishing errors are omitted from event details.
+ * @summary Get the workspace-scoped change and lifecycle history for a post
+ */
+export function useGetPostHistory<TData = Awaited<ReturnType<typeof getPostHistory>>, TError = ErrorType<ApiError>>(
+ id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPostHistory>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetPostHistoryQueryOptions(id,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
 export const getGetPostAnalyticsHistoryUrl = (id: string,
     params?: GetPostAnalyticsHistoryParams,) => {
   const normalizedParams = new URLSearchParams();
@@ -6015,6 +6132,135 @@ export const useUploadProductMedia = <TError = ErrorType<ApiError>,
       > => {
       return useMutation(getUploadProductMediaMutationOptions(options), queryClient);
     }
+
+export const getGetProductMediaUrlUrl = (mediaId: string,
+    params?: GetProductMediaUrlParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/social/products/media/${mediaId}/url?${stringifiedParams}` : `/api/social/products/media/${mediaId}/url`
+}
+
+/**
+ * Product media previews are capability URLs and expire. This authenticated endpoint checks the media id against the current workspace before issuing a fresh URL. The original file is never returned by this route.
+ * @summary Mint a fresh signed URL for workspace-owned product media
+ */
+export const getProductMediaUrl = async (mediaId: string,
+    params?: GetProductMediaUrlParams, options?: Parameters<typeof customFetch>[1]): Promise<ProductMediaUrlResponse> => {
+
+  return customFetch<ProductMediaUrlResponse>(getGetProductMediaUrlUrl(mediaId,params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetProductMediaUrlQueryKey = (mediaId: string,
+    params?: GetProductMediaUrlParams,) => {
+    return [
+    `/api/social/products/media/${mediaId}/url`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getGetProductMediaUrlQueryOptions = <TData = Awaited<ReturnType<typeof getProductMediaUrl>>, TError = ErrorType<ApiError>>(mediaId: string,
+    params?: GetProductMediaUrlParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getProductMediaUrl>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetProductMediaUrlQueryKey(mediaId,params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getProductMediaUrl>>> = ({ signal }) => getProductMediaUrl(mediaId,params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: mediaId !== null && mediaId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getProductMediaUrl>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetProductMediaUrlQueryResult = NonNullable<Awaited<ReturnType<typeof getProductMediaUrl>>>
+export type GetProductMediaUrlQueryError = ErrorType<ApiError>
+
+
+/**
+ * Product media previews are capability URLs and expire. This authenticated endpoint checks the media id against the current workspace before issuing a fresh URL. The original file is never returned by this route.
+ * @summary Mint a fresh signed URL for workspace-owned product media
+ */
+export function useGetProductMediaUrl<TData = Awaited<ReturnType<typeof getProductMediaUrl>>, TError = ErrorType<ApiError>>(
+ mediaId: string,
+    params: undefined |  GetProductMediaUrlParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getProductMediaUrl>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getProductMediaUrl>>,
+          TError,
+          Awaited<ReturnType<typeof getProductMediaUrl>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Product media previews are capability URLs and expire. This authenticated endpoint checks the media id against the current workspace before issuing a fresh URL. The original file is never returned by this route.
+ * @summary Mint a fresh signed URL for workspace-owned product media
+ */
+export function useGetProductMediaUrl<TData = Awaited<ReturnType<typeof getProductMediaUrl>>, TError = ErrorType<ApiError>>(
+ mediaId: string,
+    params?: GetProductMediaUrlParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getProductMediaUrl>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getProductMediaUrl>>,
+          TError,
+          Awaited<ReturnType<typeof getProductMediaUrl>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Product media previews are capability URLs and expire. This authenticated endpoint checks the media id against the current workspace before issuing a fresh URL. The original file is never returned by this route.
+ * @summary Mint a fresh signed URL for workspace-owned product media
+ */
+export function useGetProductMediaUrl<TData = Awaited<ReturnType<typeof getProductMediaUrl>>, TError = ErrorType<ApiError>>(
+ mediaId: string,
+    params?: GetProductMediaUrlParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getProductMediaUrl>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Product media previews are capability URLs and expire. This authenticated endpoint checks the media id against the current workspace before issuing a fresh URL. The original file is never returned by this route.
+ * @summary Mint a fresh signed URL for workspace-owned product media
+ */
+export function useGetProductMediaUrl<TData = Awaited<ReturnType<typeof getProductMediaUrl>>, TError = ErrorType<ApiError>>(
+ mediaId: string,
+    params?: GetProductMediaUrlParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getProductMediaUrl>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetProductMediaUrlQueryOptions(mediaId,params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
 
 export const getGetProductPublicMediaUrl = (mediaId: string,
     params: GetProductPublicMediaParams,) => {

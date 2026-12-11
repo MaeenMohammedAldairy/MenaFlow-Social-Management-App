@@ -1,6 +1,13 @@
 export type ComposeTone = "professional" | "friendly" | "promotional" | "concise";
 export type ComposeChannel = "facebook" | "instagram" | "whatsapp";
 
+export type SavedComposeMedia = {
+  id: string;
+  /** Short-lived preview URL; the stable id is what gets submitted. */
+  url: string;
+  mediaType: string;
+};
+
 export type SavedComposeDraft = {
   title: string;
   body: string;
@@ -8,6 +15,10 @@ export type SavedComposeDraft = {
   businessContext: string;
   tone: ComposeTone;
   selected: ComposeChannel[];
+  media?: SavedComposeMedia[];
+  scheduleOpen?: boolean;
+  scheduleDate?: string;
+  scheduleTime?: string;
   savedAt: string;
 };
 
@@ -21,18 +32,26 @@ const VALID_CHANNELS = new Set<ComposeChannel>(["facebook", "instagram"]);
 
 export function composeDraftStorageKey(
   workspaceId: string | null | undefined,
+  scope?: string,
 ): string {
-  return `menaflow:compose-draft:${workspaceId?.trim() || "default"}`;
+  const workspace = workspaceId?.trim() || "default";
+  const suffix = scope?.trim();
+  return `menaflow:compose-draft:${workspace}${suffix ? `:${suffix}` : ""}`;
 }
 
 export function hasMeaningfulComposeDraft(
-  draft: Pick<SavedComposeDraft, "title" | "body" | "idea" | "businessContext">,
+  draft: Pick<SavedComposeDraft, "title" | "body" | "idea" | "businessContext"> &
+    Partial<Pick<SavedComposeDraft, "media" | "scheduleOpen" | "scheduleDate" | "scheduleTime">>,
 ): boolean {
   return Boolean(
     draft.title.trim() ||
       draft.body.trim() ||
       draft.idea.trim() ||
-      draft.businessContext.trim(),
+      draft.businessContext.trim() ||
+      draft.media?.length ||
+      draft.scheduleOpen ||
+      draft.scheduleDate?.trim() ||
+      draft.scheduleTime?.trim(),
   );
 }
 
@@ -60,6 +79,28 @@ export function parseSavedComposeDraft(raw: string | null): SavedComposeDraft | 
             VALID_CHANNELS.has(ch as ComposeChannel),
         )
       : [];
+    const media = Array.isArray(obj.media)
+      ? obj.media.flatMap((item) => {
+          if (!item || typeof item !== "object" || Array.isArray(item)) return [];
+          const value = item as Record<string, unknown>;
+          if (
+            typeof value.id !== "string" ||
+            !value.id.trim() ||
+            typeof value.url !== "string" ||
+            typeof value.mediaType !== "string"
+          ) {
+            return [];
+          }
+          return [{
+            id: value.id.trim(),
+            url: value.url,
+            mediaType: value.mediaType.trim() || "image",
+          }];
+        })
+      : [];
+    const scheduleOpen = obj.scheduleOpen === true;
+    const scheduleDate = typeof obj.scheduleDate === "string" ? obj.scheduleDate : "";
+    const scheduleTime = typeof obj.scheduleTime === "string" ? obj.scheduleTime : "";
     const savedAt =
       typeof obj.savedAt === "string" ? obj.savedAt : new Date().toISOString();
     const candidate: SavedComposeDraft = {
@@ -69,6 +110,10 @@ export function parseSavedComposeDraft(raw: string | null): SavedComposeDraft | 
       businessContext,
       tone,
       selected: selected.length > 0 ? selected : ["instagram", "facebook"],
+      media,
+      scheduleOpen,
+      scheduleDate,
+      scheduleTime,
       savedAt,
     };
     return hasMeaningfulComposeDraft(candidate) ? candidate : null;

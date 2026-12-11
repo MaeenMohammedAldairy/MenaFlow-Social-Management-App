@@ -132,8 +132,6 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
   );
   const [search, setSearch] = useState("");
   const [editingPostId, setEditingPostId] = useState<string | null>(null);
-  const [editingBody, setEditingBody] = useState("");
-  const [editingMediaUrls, setEditingMediaUrls] = useState<string[]>([]);
   const [refreshing, setRefreshing] = useState(false);
   const [loadMoreError, setLoadMoreError] = useState<string | null>(null);
   const [connectedChannels, setConnectedChannels] = useState<
@@ -446,8 +444,6 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
 
   const onEdit = (post: Post) => {
     setEditingPostId(post.id);
-    setEditingBody(post.body);
-    setEditingMediaUrls(post.mediaUrls ?? []);
   };
 
   // Review round: the queue of posts that are actually decidable right now.
@@ -1294,10 +1290,6 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
         mediaPreviewUrls={mediaPreviewUrls}
         editingPostId={editingPostId}
         setEditingPostId={setEditingPostId}
-        editingBody={editingBody}
-        setEditingBody={setEditingBody}
-        editingMediaUrls={editingMediaUrls}
-        setEditingMediaUrls={setEditingMediaUrls}
         updatePost={updatePost}
         workflow={publishingWorkflow}
         connectedChannels={connectedChannels}

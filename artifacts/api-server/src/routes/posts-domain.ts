@@ -279,6 +279,8 @@ export function postActivityEvents(
   post: { id: string; title: string; channels: string[] },
   eventTypes: PostActivityEventType[],
   metaConnection: typeof menaMetaConnections.$inferSelect | undefined,
+  extraDetails: Record<string, unknown> = {},
+  occurredAt = new Date(),
 ) {
   return post.channels.flatMap((channel) => {
     if (channel !== "facebook" && channel !== "instagram") return [];
@@ -295,7 +297,8 @@ export function postActivityEvents(
         channel,
         eventType,
         actorId: ownerId,
-        details: { title: post.title },
+        occurredAt,
+        details: { title: post.title, ...extraDetails },
       }),
     );
   });

@@ -83,7 +83,7 @@ export type ChangeRow = {
   /** `ai`, `customer`, `merchant`, or whatever the server recorded. */
   source: string;
   sourceLabel: string;
-  actorId: string | null;
+  actorLabel: string;
   at: string;
   /** True when the change has no readable before/after, e.g. a media list. */
   opaque: boolean;
@@ -167,13 +167,31 @@ export function beforeAfterText(before: string, after: string): string {
 
 const SOURCE_LABELS: Readonly<Record<string, string>> = {
   ai: "الذكاء الاصطناعي",
-  extraction: "الذكاء الاصطناعي",
+  extraction: "استخراج آلي",
   customer: "رسالة زبون",
-  merchant: "أنت",
-  manual: "أنت",
+  merchant: "تعديل يدوي",
+  manual: "تعديل يدوي",
+  order: "تحديث من طلب",
+  publication: "تحديث من النشر",
   system: "النظام",
   import: "منشور مستورد",
 };
+
+export function auditActorLabel(
+  actorId: string | null | undefined,
+  context: {
+    currentUserId?: string | null;
+    productOwnerId?: string | null;
+  } = {},
+): string {
+  if (!actorId) return "غير معروف";
+  if (actorId.startsWith("system:") || actorId === "system") return "النظام";
+  if (context.currentUserId && actorId === context.currentUserId) return "أنت";
+  if (context.productOwnerId && actorId === context.productOwnerId) {
+    return "منشئ المنتج";
+  }
+  return "عضو مساحة العمل";
+}
 
 /**
  * A field's value as a merchant reads it.
@@ -252,6 +270,10 @@ export function changeRows(
     actorId?: string | null;
     createdAt: string;
   }>,
+  context: {
+    currentUserId?: string | null;
+    productOwnerId?: string | null;
+  } = {},
 ): ChangeRow[] {
   return [...changes]
     .sort((left, right) => {
@@ -272,7 +294,7 @@ export function changeRows(
         transition: beforeAfterText(before.text, after.text),
         source,
         sourceLabel: SOURCE_LABELS[source] ?? source,
-        actorId: change.actorId ?? null,
+        actorLabel: auditActorLabel(change.actorId, context),
         at: change.createdAt,
         opaque: before.opaque || after.opaque,
       };

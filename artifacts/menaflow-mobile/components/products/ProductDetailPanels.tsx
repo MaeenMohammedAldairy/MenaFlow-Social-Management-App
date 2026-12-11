@@ -1498,7 +1498,7 @@ export function ProductHistoryPanels({
                 <Text
                   style={[styles.helper, { color: colors.mutedForeground }]}
                 >
-                  {change.sourceLabel} ·{" "}
+                  {change.sourceLabel} · المنفّذ: {change.actorLabel} ·{" "}
                   {formatArabicDateTime(change.at) ?? change.at}
                 </Text>
               </View>

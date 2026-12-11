@@ -2,14 +2,13 @@ import { extractionEditorPrice } from "@/lib/product-review-editor-price";
 import { restoreReviewMedia } from "@/lib/product-review-editor-media";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import * as ImagePicker from "expo-image-picker";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { pickAndUploadMedia } from "@/lib/media-library-upload";
 import { confirmDiscardChanges } from "@/components/Ui";
 import {
   createExtractionProductDraft,
   createCatalogProduct,
   updateCatalogProduct,
-  uploadProductMedia,
   type CatalogProduct,
   type ProductInput,
   type ProductExtractionSuggestion,
@@ -17,7 +16,6 @@ import {
 import { normalizeArabicDigits } from "@/lib/formatting";
 import { formatUserErrorMessage } from "@/lib/user-error-message";
 import {
-  PRODUCT_MEDIA_FILE_MAX_BYTES,
   PRODUCT_MEDIA_LIMIT,
   changedDraftFacts,
   moveDraftMedia,
@@ -459,62 +457,28 @@ export function useProductEditorWorkflow({
   const addProductMedia = async () => {
     if (!editor || mediaUploading || save.isPending) return;
     setEditorError("");
+    setMediaUploading(true);
     try {
-      const selection = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ["images", "videos"],
-        allowsMultipleSelection: true,
-        quality: 0.9,
+      const result = await pickAndUploadMedia({
+        currentCount: editor.value.mediaUrls.length,
+        maxItems: PRODUCT_MEDIA_LIMIT,
+        onUploaded: ({ id, preview }) => {
+          setIssueField((current) => (current === "media" ? null : current));
+          setEditor((current) =>
+            current
+              ? {
+                  ...current,
+                  value: {
+                    ...current.value,
+                    mediaUrls: [...current.value.mediaUrls, id],
+                  },
+                  mediaPreviews: [...current.mediaPreviews, preview],
+                }
+              : current,
+          );
+        },
       });
-      if (selection.canceled) return;
-      const availableSlots =
-        PRODUCT_MEDIA_LIMIT - editor.value.mediaUrls.length;
-      if (availableSlots <= 0) {
-        setEditorError(
-          `يمكن إرفاق ${PRODUCT_MEDIA_LIMIT} وسيطًا كحد أقصى للمنتج.`,
-        );
-        return;
-      }
-      if (selection.assets.length > availableSlots) {
-        setEditorError(
-          `يمكن إضافة ${availableSlots} وسيطًا إضافيًا فقط؛ الحد الأقصى ${PRODUCT_MEDIA_LIMIT}.`,
-        );
-      }
-      setMediaUploading(true);
-      for (const asset of selection.assets.slice(0, availableSlots)) {
-        if (asset.fileSize && asset.fileSize > PRODUCT_MEDIA_FILE_MAX_BYTES) {
-          setEditorError("حجم كل ملف يجب ألا يتجاوز 20 ميغابايت.");
-          continue;
-        }
-        const mimeType =
-          asset.mimeType ??
-          (asset.type === "video"
-            ? "video/mp4"
-            : asset.type === "image"
-              ? "image/jpeg"
-              : null);
-        if (!mimeType) {
-          setEditorError("تعذّر تحديد نوع أحد الملفات المختارة.");
-          continue;
-        }
-        const uploaded = await uploadProductMedia({ uri: asset.uri, mimeType });
-        const mediaPreview = uploaded.mediaPreview;
-        if (!mediaPreview) {
-          throw new Error("تم رفع الوسيط لكن تعذّر إنشاء معاينته.");
-        }
-        setIssueField((current) => (current === "media" ? null : current));
-        setEditor((current) =>
-          current
-            ? {
-                ...current,
-                value: {
-                  ...current.value,
-                  mediaUrls: [...current.value.mediaUrls, uploaded.id],
-                },
-                mediaPreviews: [...current.mediaPreviews, mediaPreview],
-              }
-            : current,
-        );
-      }
+      if (result.errors.length) setEditorError(result.errors.join(" "));
     } catch (cause) {
       setEditorError(
         formatUserErrorMessage(cause, "تعذّر رفع الوسائط المحددة."),

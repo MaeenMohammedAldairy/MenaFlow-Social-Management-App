@@ -9,8 +9,13 @@
  * `PUT /social/products/:id` and the publish queue actually do.
  */
 
-export const PRODUCT_MEDIA_LIMIT = 20;
-export const PRODUCT_MEDIA_FILE_MAX_BYTES = 20 * 1024 * 1024;
+import {
+  MEDIA_ATTACHMENT_LIMIT,
+  MEDIA_FILE_MAX_BYTES,
+} from "./media-upload-policy.ts";
+
+export const PRODUCT_MEDIA_LIMIT = MEDIA_ATTACHMENT_LIMIT;
+export const PRODUCT_MEDIA_FILE_MAX_BYTES = MEDIA_FILE_MAX_BYTES;
 export const PRODUCT_STOCK_MAX = 2_000_000_000;
 export const PRODUCT_ALIAS_LIMIT = 20;
 export const PRODUCT_ALIAS_MAX_LENGTH = 80;

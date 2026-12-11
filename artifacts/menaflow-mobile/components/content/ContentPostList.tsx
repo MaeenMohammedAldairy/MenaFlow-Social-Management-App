@@ -44,6 +44,7 @@ import {
 } from "@/lib/post-engagement";
 import type { Post, PostStatus } from "@/context/StudioContext";
 import {
+  canEditPostContent,
   canVerifyFacebookOutcome,
   displayPostTitle,
   hasPostTitle,
@@ -703,7 +704,7 @@ const PostCard = memo(function PostCard({
       ) : null}
       {readinessMessage &&
       post.status !== "published" &&
-      post.status !== "publishing" ? (
+      canEditPostContent(post) ? (
         <View style={styles.readinessRow}>
           {(
             [

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  auditActorLabel,
   beforeAfterText,
   changeRows,
   detailNotes,
@@ -33,7 +34,11 @@ test("a customer-supplied price is flagged for review, never as a blocker", () =
 
 test("merchant-supplied data is not flagged", () => {
   for (const sourceTrust of ["merchant", "unknown", null, undefined]) {
-    assert.deepEqual(detailNotes({ sourceTrust }).review, [], String(sourceTrust));
+    assert.deepEqual(
+      detailNotes({ sourceTrust }).review,
+      [],
+      String(sourceTrust),
+    );
   }
 });
 
@@ -65,8 +70,32 @@ test("change rows are newest first and name their fields", () => {
   );
   assert.equal(rows[0].label, "الاسم");
   assert.equal(rows[1].label, "السعر");
-  assert.equal(rows[0].sourceLabel, "أنت");
+  assert.equal(rows[0].sourceLabel, "تعديل يدوي");
   assert.equal(rows[1].sourceLabel, "الذكاء الاصطناعي");
+  assert.equal(rows[0].actorLabel, "عضو مساحة العمل");
+  assert.equal(rows[1].actorLabel, "عضو مساحة العمل");
+});
+
+test("audit actors are named by role without exposing internal user ids", () => {
+  assert.equal(auditActorLabel("user-1", { currentUserId: "user-1" }), "أنت");
+  assert.equal(
+    auditActorLabel("owner-1", { productOwnerId: "owner-1" }),
+    "منشئ المنتج",
+  );
+  assert.equal(auditActorLabel("system:auto-publish"), "النظام");
+  assert.equal(auditActorLabel(null), "غير معروف");
+  const [row] = changeRows([
+    {
+      id: "change-1",
+      field: "price",
+      beforeValue: "10",
+      afterValue: "12",
+      actorId: "secret-clerk-user-id",
+      createdAt: "2026-12-01T00:00:00.000Z",
+    },
+  ]);
+  assert.equal(row.actorLabel, "عضو مساحة العمل");
+  assert.doesNotMatch(JSON.stringify(row), /secret-clerk-user-id/);
 });
 
 test("an unknown field falls back to its key rather than disappearing", () => {
@@ -93,7 +122,11 @@ test("a cleared value reads as an em dash, not as null", () => {
       createdAt: "2026-12-01T00:00:00.000Z",
     },
   ]);
-  assert.equal(rows[0].before, "9,000", "amounts are grouped like the price label");
+  assert.equal(
+    rows[0].before,
+    "9,000",
+    "amounts are grouped like the price label",
+  );
   assert.equal(rows[0].after, "—");
   assert.equal(rows[0].opaque, false, "clearing a field is readable");
 });
@@ -306,12 +339,48 @@ test("a cached product for another id is rejected", () => {
 
 test("change values are shown in Arabic, never as stored enums", () => {
   const rows = changeRows([
-    { id: "s", field: "status", beforeValue: "draft", afterValue: "active", createdAt: "2026-12-06T23:29:00.000Z" },
-    { id: "v", field: "availability", beforeValue: "unknown", afterValue: "in_stock", createdAt: "2026-12-06T23:28:00.000Z" },
-    { id: "p", field: "price", beforeValue: "2500.00", afterValue: "3500", createdAt: "2026-12-06T23:27:00.000Z" },
-    { id: "a", field: "aliases", beforeValue: [], afterValue: ["نسائي"], createdAt: "2026-12-06T23:26:00.000Z" },
-    { id: "t", field: "inventoryTracked", beforeValue: false, afterValue: true, createdAt: "2026-12-06T23:25:00.000Z" },
-    { id: "f", field: "verifiedAt", beforeValue: null, afterValue: "2026-12-06T23:24:00.000Z", createdAt: "2026-12-06T23:24:00.000Z" },
+    {
+      id: "s",
+      field: "status",
+      beforeValue: "draft",
+      afterValue: "active",
+      createdAt: "2026-12-06T23:29:00.000Z",
+    },
+    {
+      id: "v",
+      field: "availability",
+      beforeValue: "unknown",
+      afterValue: "in_stock",
+      createdAt: "2026-12-06T23:28:00.000Z",
+    },
+    {
+      id: "p",
+      field: "price",
+      beforeValue: "2500.00",
+      afterValue: "3500",
+      createdAt: "2026-12-06T23:27:00.000Z",
+    },
+    {
+      id: "a",
+      field: "aliases",
+      beforeValue: [],
+      afterValue: ["نسائي"],
+      createdAt: "2026-12-06T23:26:00.000Z",
+    },
+    {
+      id: "t",
+      field: "inventoryTracked",
+      beforeValue: false,
+      afterValue: true,
+      createdAt: "2026-12-06T23:25:00.000Z",
+    },
+    {
+      id: "f",
+      field: "verifiedAt",
+      beforeValue: null,
+      afterValue: "2026-12-06T23:24:00.000Z",
+      createdAt: "2026-12-06T23:24:00.000Z",
+    },
   ]);
   const byId = Object.fromEntries(rows.map((row) => [row.id, row]));
   assert.equal(byId.s.label, "حالة السجل");
@@ -324,7 +393,10 @@ test("change values are shown in Arabic, never as stored enums", () => {
   assert.equal(byId.f.label, "الاعتماد");
   assert.deepEqual([byId.f.before, byId.f.after], ["غير معتمد", "معتمد"]);
   for (const row of rows) {
-    assert.doesNotMatch(row.transition, /draft|active|in_stock|unknown|true|false/);
+    assert.doesNotMatch(
+      row.transition,
+      /draft|active|in_stock|unknown|true|false/,
+    );
   }
 });
 

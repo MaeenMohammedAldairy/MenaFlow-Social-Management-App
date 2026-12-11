@@ -20,14 +20,51 @@ test("posts-read exposes a single-post GET endpoint after static routes", () => 
   );
 });
 
+test("post history reads activity events only after matching post and workspace", () => {
+  const historyIndex = route.indexOf('router.get("/posts/:id/history"');
+  const singleIndex = route.indexOf('router.get("/posts/:id"');
+  assert.ok(historyIndex > -1 && singleIndex > -1);
+  assert.ok(
+    historyIndex < singleIndex,
+    "history endpoint must precede the detail route",
+  );
+  const historyRoute = route.slice(historyIndex, singleIndex);
+  assert.match(historyRoute, /eq\(posts\.workspaceId, workspaceId\)/);
+  assert.match(
+    historyRoute,
+    /eq\(menaPostActivityEvents\.workspaceId, workspaceId\)/,
+  );
+  assert.match(historyRoute, /eq\(menaPostActivityEvents\.postId, postId\)/);
+  assert.match(historyRoute, /\.limit\(100\)/);
+});
+
 test("openapi declares GET /posts/{id}", () => {
   assert.match(spec, /\/posts\/\{id\}:\n\s+get:\n\s+operationId: getPost/);
   assert.match(spec, /operationId: getPost[\s\S]*?operationId: updatePost/);
 });
 
+test("generated API contract exposes post history types and client operation", () => {
+  assert.match(
+    spec,
+    /\/posts\/\{id\}\/history:[\s\S]*?operationId: getPostHistory/,
+  );
+  assert.match(spec, /PostHistoryResponse:[\s\S]*?PostHistoryEvent/);
+  const client = readFileSync(
+    new URL(
+      "../../../../lib/api-client-react/src/generated/api.ts",
+      import.meta.url,
+    ),
+    "utf8",
+  );
+  assert.match(client, /export const getPostHistory = async \(id: string/);
+});
+
 test("generated api client exposes getPost()", () => {
   const client = readFileSync(
-    new URL("../../../../lib/api-client-react/src/generated/api.ts", import.meta.url),
+    new URL(
+      "../../../../lib/api-client-react/src/generated/api.ts",
+      import.meta.url,
+    ),
     "utf8",
   );
   assert.match(client, /export const getPost = async \(id: string/);

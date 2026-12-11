@@ -173,7 +173,10 @@ export function publishReasonLabel(reason: unknown): string | null {
   if (reason === "POST_TEXT_REQUIRED") {
     return "أضف نصاً للمنشور قبل اعتماده أو نشره.";
   }
-  if (reason === "POST_TEXT_TOO_LONG_FOR_INSTAGRAM" || reason === "INSTAGRAM_CAPTION_TOO_LONG") {
+  if (
+    reason === "POST_TEXT_TOO_LONG_FOR_INSTAGRAM" ||
+    reason === "INSTAGRAM_CAPTION_TOO_LONG"
+  ) {
     return "نص المنشور يتجاوز حد إنستغرام (2200 حرف). اختصر النص أو أزل إنستغرام من القنوات المختارة.";
   }
   if (reason === "POST_NOT_APPROVED") {
@@ -265,10 +268,18 @@ export function publishReasonLabel(reason: unknown): string | null {
     return "يجب أن يستخدم عنوان الخادم العام HTTPS حتى يتمكن إنستغرام من جلب الوسائط. حدّث MENA_PUBLIC_MEDIA_BASE_URL ثم أعد النشر.";
   }
   if (/[\u0600-\u06FF]/.test(reason)) return reason;
-  if (/permission|not authorized|OAuthException|access token|expired/i.test(reason)) {
+  if (
+    /permission|not authorized|OAuthException|access token|expired/i.test(
+      reason,
+    )
+  ) {
     return "تعذّر النشر بسبب صلاحيات الحساب أو انتهاء الربط. أعد ربط الحساب ثم حاول مجددًا.";
   }
-  if (/^#?\d+$|^[A-Z0-9_:-]+$|Graph API|HTTP \d{3}|Unsupported post request/i.test(reason)) {
+  if (
+    /^#?\d+$|^[A-Z0-9_:-]+$|Graph API|HTTP \d{3}|Unsupported post request/i.test(
+      reason,
+    )
+  ) {
     return "تعذّر النشر على هذه المنصة. تحقق من اتصال الحساب وصلاحياته ثم أعد المحاولة.";
   }
   return "تعذّر النشر على هذه المنصة. راجع إعدادات الحساب ثم أعد المحاولة.";
@@ -353,16 +364,19 @@ export function mediaPreviewUrl(
   previewUrls: Record<string, string>,
 ): string {
   const mediaId = whatsappMediaIdFromUrl(mediaUrl);
-  const previewUrl = (
+  const previewUrl =
     (mediaId ? previewUrls[`${mediaId}:thumbnail`] : undefined) ??
     thumbnailUrl ??
-    mediaUrl
-  );
+    mediaUrl;
   return mediaUrlForApp(previewUrl);
 }
 
 export function postMediaType(post: Post, mediaUrl: string): string {
-  const mediaId = whatsappMediaIdFromUrl(mediaUrl);
+  const productMediaType = /product-media-(image|video)-/.exec(mediaUrl)?.[1];
+  if (productMediaType) return productMediaType;
+  const mediaId =
+    whatsappMediaIdFromUrl(mediaUrl) ??
+    (!/^https?:\/\//i.test(mediaUrl) ? mediaUrl : null);
   const sourceMedia = post.metadata?.sourceMedia;
   if (!mediaId || !Array.isArray(sourceMedia)) return "image";
   const metadata = sourceMedia.find(
@@ -378,13 +392,32 @@ export function postMediaType(post: Post, mediaUrl: string): string {
 }
 
 /** Match the server verification guard; never verify an actively publishing post. */
-export function canVerifyFacebookOutcome(postStatus: string, channelStatus: unknown): boolean {
-  return postStatus === "failed" && (channelStatus === "unknown" || channelStatus === "publishing");
+export {
+  canEditPostContent,
+  hasPublishedPostContent,
+} from "./post-content-policy.ts";
+
+export function canVerifyFacebookOutcome(
+  postStatus: string,
+  channelStatus: unknown,
+): boolean {
+  return (
+    postStatus === "failed" &&
+    (channelStatus === "unknown" || channelStatus === "publishing")
+  );
 }
 
 /** An interrupted send is uncertain even if its technical error suggests retrying. */
-export function publishChannelOutcomeReason(postStatus: string, channelStatus: string, channel: string, reason: unknown): string | null {
-  if (postStatus === "failed" && (channelStatus === "unknown" || channelStatus === "publishing")) {
+export function publishChannelOutcomeReason(
+  postStatus: string,
+  channelStatus: string,
+  channel: string,
+  reason: unknown,
+): string | null {
+  if (
+    postStatus === "failed" &&
+    (channelStatus === "unknown" || channelStatus === "publishing")
+  ) {
     return channel === "instagram"
       ? "لم نتأكد من النشر. راجع حساب إنستغرام يدويًا قبل إعادة المحاولة لتجنب التكرار؛ لا يتوفر تحقق آلي هنا."
       : "لم نتأكد من النشر. تحقق من صفحة فيسبوك أو استخدم زر التحقق قبل إعادة المحاولة لتجنب التكرار.";
