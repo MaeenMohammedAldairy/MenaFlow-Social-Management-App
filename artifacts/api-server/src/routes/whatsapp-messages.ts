@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, ilike, inArray, notInArray, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, ilike, inArray, like, notInArray, or, sql } from "drizzle-orm";
 import { readFile, stat } from "node:fs/promises";
 import { createReadStream } from "node:fs";
 import { Readable } from "node:stream";
@@ -511,7 +511,14 @@ router.get(
                 ]),
                 and(
                   eq(whatsappProductExtractionJobs.status, "pending"),
-                  eq(whatsappProductExtractionJobs.lastError, "PAUSED_AI_QUOTA"),
+                  or(
+                    eq(whatsappProductExtractionJobs.reasonCode, "PAUSED_AI_QUOTA"),
+                    eq(whatsappProductExtractionJobs.lastError, "PAUSED_AI_QUOTA"),
+                    like(
+                      whatsappProductExtractionJobs.lastError,
+                      "SUBSCRIPTION_LIMIT_REACHED%",
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -923,6 +930,7 @@ router.get(
       const coverageJobs = coverageMemberIds.length ? await db.select({
         messageId: whatsappProductExtractionJobs.messageId,
         status: whatsappProductExtractionJobs.status,
+        reasonCode: whatsappProductExtractionJobs.reasonCode,
         lastError: whatsappProductExtractionJobs.lastError,
         updatedAt: whatsappProductExtractionJobs.updatedAt,
       }).from(whatsappProductExtractionJobs).where(and(
