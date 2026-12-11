@@ -71,19 +71,37 @@ function parseAutoReplySettings(value: unknown): {
   };
 }
 
-async function connectionForRequest(
-  ownerId: string,
-  workspaceId: string,
-) {
+async function connectionForRequest(workspaceId: string) {
   const [connection] = await db
     .select()
     .from(menaWhatsAppConnections)
-    .where(and(
-      eq(menaWhatsAppConnections.ownerId, ownerId),
-      eq(menaWhatsAppConnections.workspaceId, workspaceId),
-    ))
+    .where(eq(menaWhatsAppConnections.workspaceId, workspaceId))
     .limit(1);
   return connection ?? null;
+}
+
+async function readOnlyConnectionState(
+  workspaceId: string,
+  connection: typeof menaWhatsAppConnections.$inferSelect,
+): Promise<boolean> {
+  try {
+    const providerState = await evolutionConnectionState(
+      connection.instanceName,
+    );
+    return providerState === "open";
+  } catch (error) {
+    if (error instanceof EvolutionApiError && error.statusCode === 404) {
+      return false;
+    }
+    logger.warn(
+      {
+        workspaceId,
+        statusCode: error instanceof EvolutionApiError ? error.statusCode : null,
+      },
+      "Unable to verify live WhatsApp state for auto-reply settings; falling back to stored status",
+    );
+    return connection.status === "connected";
+  }
 }
 
 async function liveConnectionState(
@@ -236,19 +254,17 @@ router.get(
     const ownerId = requireOwnerId(req, res);
     const workspaceId = requestWorkspaceId(req);
     if (!ownerId) return;
-    const connection = await connectionForRequest(ownerId, workspaceId);
+    const connection = await connectionForRequest(workspaceId);
     if (!connection) {
       res.status(404).json({ error: "لا يوجد حساب واتساب مربوط بهذه المساحة." });
       return;
     }
-    const state = await liveConnectionState(
-      res,
-      connection.instanceName,
-      "Error checking WhatsApp auto-reply settings",
-    );
-    if (state === null) return;
+    const [connected, inbound] = await Promise.all([
+      readOnlyConnectionState(workspaceId, connection),
+      whatsAppInboundForWorkspace(workspaceId, [connection.instanceName]),
+    ]);
     res.json({
-      connected: state === "open",
+      connected,
       phoneNumber: connection.phoneNumber,
       settings: {
         enabled: connection.autoReplyEnabled,
@@ -256,9 +272,7 @@ router.get(
         tone: connection.autoReplyTone,
         instructions: connection.autoReplyInstructions ?? "",
       },
-      inbound: await whatsAppInboundForWorkspace(workspaceId, [
-        connection.instanceName,
-      ]),
+      inbound,
     });
   },
 );
@@ -277,7 +291,7 @@ router.put(
       });
       return;
     }
-    const connection = await connectionForRequest(ownerId, workspaceId);
+    const connection = await connectionForRequest(workspaceId);
     if (!connection) {
       res.status(404).json({ error: "لا يوجد حساب واتساب مربوط بهذه المساحة." });
       return;
@@ -328,10 +342,7 @@ router.put(
           ? { autoReplyTestedHash: null }
           : {}),
       })
-      .where(and(
-        eq(menaWhatsAppConnections.ownerId, ownerId),
-        eq(menaWhatsAppConnections.workspaceId, workspaceId),
-      ))
+      .where(eq(menaWhatsAppConnections.workspaceId, workspaceId))
       .returning({
         autoReplyEnabled: menaWhatsAppConnections.autoReplyEnabled,
         autoReplyLanguage: menaWhatsAppConnections.autoReplyLanguage,
@@ -396,7 +407,7 @@ router.post(
       });
       return;
     }
-    const connection = await connectionForRequest(ownerId, workspaceId);
+    const connection = await connectionForRequest(workspaceId);
     if (!connection) {
       res.status(404).json({ error: "لا يوجد حساب واتساب مربوط بهذه المساحة." });
       return;
@@ -459,10 +470,7 @@ router.post(
       await db
         .update(menaWhatsAppConnections)
         .set({ autoReplyTestedHash: autoReplySettingsHash(settings) })
-        .where(and(
-          eq(menaWhatsAppConnections.ownerId, ownerId),
-          eq(menaWhatsAppConnections.workspaceId, workspaceId),
-        ));
+        .where(eq(menaWhatsAppConnections.workspaceId, workspaceId));
       res.json({ reply });
     } catch (error) {
       aiErrorResponse(res, error);

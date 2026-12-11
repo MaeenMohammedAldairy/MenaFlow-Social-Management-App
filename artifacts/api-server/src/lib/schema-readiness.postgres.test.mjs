@@ -200,6 +200,7 @@ test(
       "mena_whatsapp_bundle_member_overrides.id",
       "mena_workspace_subscriptions.vision_quota_paused_until",
       "function:mena_enforce_post_subscription_limit(billing-period)",
+      "function:mena_post_publications_keep_published_at",
       "constraint:mena_push_notification_outbox_event_type_check(subscription_warning)",
     ]) {
       assert.ok(

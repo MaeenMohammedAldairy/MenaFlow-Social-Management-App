@@ -49,16 +49,11 @@ function parseReplyText(value: unknown): string | null {
   return text.length > 0 && text.length <= 2000 ? text : null;
 }
 
-async function connectionForRequest(ownerId: string, workspaceId: string) {
+async function connectionForRequest(workspaceId: string) {
   const [connection] = await db
     .select()
     .from(menaWhatsAppConnections)
-    .where(
-      and(
-        eq(menaWhatsAppConnections.ownerId, ownerId),
-        eq(menaWhatsAppConnections.workspaceId, workspaceId),
-      ),
-    )
+    .where(eq(menaWhatsAppConnections.workspaceId, workspaceId))
     .limit(1);
   return connection ?? null;
 }
@@ -99,6 +94,29 @@ function attachmentResponse(
   );
 }
 
+function directMediaPreviewLabel(mediaType: string | undefined): string {
+  switch (mediaType) {
+    case "image":
+      return "صورة مرفقة";
+    case "video":
+      return "مقطع فيديو مرفق";
+    case "audio":
+      return "رسالة صوتية";
+    case "document":
+      return "ملف مرفق";
+    case "sticker":
+      return "ملصق";
+    case "album":
+      return "ألبوم وسائط";
+    case "location":
+      return "موقع جغرافي";
+    case "contact":
+      return "جهة اتصال";
+    default:
+      return whatsappDirectMessagePlaceholder("unknown");
+  }
+}
+
 function messageResponse(
   message: typeof menaWhatsAppDirectMessages.$inferSelect,
   autoReplyStatus: string | null = null,
@@ -132,7 +150,7 @@ router.get(
     const ownerId = requireOwnerId(req, res);
     if (!ownerId) return;
     const workspaceId = requestWorkspaceId(req);
-    const connection = await connectionForRequest(ownerId, workspaceId);
+    const connection = await connectionForRequest(workspaceId);
     if (!connection) {
       res.status(404).json({ error: "لا يوجد حساب واتساب مرتبط بهذه المساحة." });
       return;
@@ -156,7 +174,12 @@ router.get(
 
     const latestByConversation = new Map<
       string,
-      { message: typeof rows[number]; text: string; senderName: string | null }
+      {
+        remoteJid: string;
+        message: (typeof rows)[number];
+        text: string;
+        senderName: string | null;
+      }
     >();
     let skippedEncryptedMessages = 0;
     for (const row of rows) {
@@ -168,6 +191,7 @@ router.get(
         const existing = latestByConversation.get(remoteJid);
         if (!existing) {
           latestByConversation.set(remoteJid, {
+            remoteJid,
             message: row,
             text: decryptWhatsAppDirectMessageValue(row.encryptedTextBody),
             senderName,
@@ -193,24 +217,58 @@ router.get(
         "Skipped WhatsApp messages with unreadable encrypted content",
       );
     }
-    const conversations = [...latestByConversation.values()]
-      .slice(0, conversationPageSize)
-      .map(({ message, text, senderName }) => {
-        const remoteJid = decryptWhatsAppDirectMessageValue(
-          message.encryptedRemoteJid,
-        );
+    const entries = [...latestByConversation.values()].slice(
+      0,
+      conversationPageSize,
+    );
+    const latestMessageIds = entries.map((entry) => entry.message.id);
+    const mediaRows = latestMessageIds.length
+      ? await db
+          .select({
+            directMessageId: menaWhatsAppDirectMessageMedia.directMessageId,
+            mediaType: menaWhatsAppDirectMessageMedia.mediaType,
+          })
+          .from(menaWhatsAppDirectMessageMedia)
+          .where(
+            and(
+              eq(menaWhatsAppDirectMessageMedia.workspaceId, workspaceId),
+              eq(
+                menaWhatsAppDirectMessageMedia.instanceName,
+                connection.instanceName,
+              ),
+              inArray(
+                menaWhatsAppDirectMessageMedia.directMessageId,
+                latestMessageIds,
+              ),
+            ),
+          )
+          .orderBy(
+            menaWhatsAppDirectMessageMedia.directMessageId,
+            menaWhatsAppDirectMessageMedia.mediaIndex,
+          )
+      : [];
+    const primaryMediaTypeByMessage = new Map<string, string>();
+    for (const media of mediaRows) {
+      if (!primaryMediaTypeByMessage.has(media.directMessageId)) {
+        primaryMediaTypeByMessage.set(media.directMessageId, media.mediaType);
+      }
+    }
+    const conversations = entries.map(
+      ({ remoteJid, message, text, senderName }) => {
+        const mediaType = primaryMediaTypeByMessage.get(message.id);
         return {
           remoteJid,
           senderName,
           customerNumber: remoteJid.endsWith("@s.whatsapp.net")
             ? remoteJid.replace(/@s\.whatsapp\.net$/, "")
             : `معرّف ${remoteJid.replace(/@lid$/, "")}`,
-          preview: text || whatsappDirectMessagePlaceholder("unknown"),
+          preview: text || directMediaPreviewLabel(mediaType),
           lastDirection: message.direction,
           lastStatus: message.status,
           lastMessageAt: message.messageTimestamp,
         };
-      });
+      },
+    );
 
     res.json({ conversations });
   },
@@ -228,7 +286,7 @@ router.get(
       return;
     }
     const workspaceId = requestWorkspaceId(req);
-    const connection = await connectionForRequest(ownerId, workspaceId);
+    const connection = await connectionForRequest(workspaceId);
     if (!connection) {
       res.status(404).json({ error: "لا يوجد حساب واتساب مرتبط بهذه المساحة." });
       return;
@@ -421,7 +479,7 @@ router.post(
       return;
     }
     const workspaceId = requestWorkspaceId(req);
-    const connection = await connectionForRequest(ownerId, workspaceId);
+    const connection = await connectionForRequest(workspaceId);
     if (!connection) {
       res.status(404).json({ error: "لا يوجد حساب واتساب مرتبط بهذه المساحة." });
       return;

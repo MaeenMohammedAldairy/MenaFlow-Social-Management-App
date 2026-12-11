@@ -104,7 +104,7 @@ function AuthenticatedActivitiesScreen() {
 function ActivitiesContent({ userId }: { userId: string | null }) {
   const colors = useColors();
   const { posts, refreshPosts, ready, storageError } = useStudio();
-  const { scopeReady } = useWorkspace();
+  const { activeWorkspaceId, scopeReady } = useWorkspace();
   const [refreshing, setRefreshing] = useState(false);
   const [typeFilter, setTypeFilter] = useState<ActivityTypeFilter>("all");
   const [platformFilter, setPlatformFilter] =
@@ -113,12 +113,13 @@ function ActivitiesContent({ userId }: { userId: string | null }) {
   const [advancedFiltersOpen, setAdvancedFiltersOpen] = useState(false);
   const [visibleCount, setVisibleCount] = useState(20);
   const inboxQuery = useQuery({
-    queryKey: ["meta-inbox", userId ?? "local"],
+    queryKey: ["meta-inbox", userId ?? "local", activeWorkspaceId],
     queryFn: () => getMetaInbox(),
     enabled: scopeReady,
     retry: false,
     refetchInterval: POLL_LIST_MS,
     refetchOnWindowFocus: true,
+    meta: { suppressGlobalServerError: true },
   });
   const catalogQuery = useQuery({
     queryKey: ["product-catalog", userId ?? "local"],

@@ -102,7 +102,13 @@ export async function activateMetaWebhookSubscriptions(): Promise<{
 export async function sendMetaInboxReply(
   itemId: string,
   text: string,
-): Promise<{ sent: boolean }> {
+): Promise<{
+  sent: boolean;
+  itemId?: string;
+  replyText?: string;
+  replyExternalId?: string | null;
+  repliedAt?: string;
+}> {
   return generatedSendMetaInboxReply(itemId, { text });
 }
 

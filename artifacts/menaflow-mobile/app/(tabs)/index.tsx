@@ -172,6 +172,7 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
     queryKey: [
       ...getGetSocialConnectionsQueryKey(),
       userId ?? "local",
+      activeWorkspaceId,
     ] as const,
     queryFn: getSocialConnections,
     enabled: scopeReady,
@@ -190,20 +191,22 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
   });
 
   const inboxQuery = useQuery({
-    queryKey: ["meta-inbox", userId ?? "local"],
+    queryKey: ["meta-inbox", userId ?? "local", activeWorkspaceId],
     queryFn: () => getMetaInbox(),
     enabled: scopeReady,
     retry: false,
     refetchInterval: POLL_LIST_MS,
     refetchOnWindowFocus: true,
+    meta: { suppressGlobalServerError: true },
   });
   const whatsappInboxQuery = useQuery({
-    queryKey: ["whatsapp-direct-inbox", userId ?? "local"],
+    queryKey: ["whatsapp-direct-inbox", userId ?? "local", activeWorkspaceId],
     queryFn: getWhatsAppDirectConversations,
     enabled: scopeReady && Boolean(connections?.whatsapp),
     retry: false,
     refetchInterval: POLL_LIST_MS,
     refetchOnWindowFocus: true,
+    meta: { suppressGlobalServerError: true },
   });
   const catalogQuery = useQuery({
     queryKey: ["product-catalog", userId ?? "local"],
@@ -214,12 +217,13 @@ function HomeScreenContent({ userId }: { userId: string | null }) {
     refetchOnWindowFocus: true,
   });
   const orderSummaryQuery = useQuery({
-    queryKey: ["order-summary", userId ?? "local"],
+    queryKey: ["order-summary", userId ?? "local", activeWorkspaceId],
     queryFn: getOrderSummary,
     enabled: scopeReady,
     staleTime: 30_000,
     refetchInterval: POLL_AGGREGATE_MS,
     refetchOnWindowFocus: true,
+    meta: { suppressGlobalServerError: true },
   });
   // Match the unfiltered inbox: Meta groups people per platform, while each
   // WhatsApp direct conversation is a separate row. Meta may have older pages.

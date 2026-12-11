@@ -21,6 +21,7 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "@clerk/expo";
 import { isLocalAuthDisabled } from "@/constants/auth";
+import { useWorkspace } from "@/context/WorkspaceContext";
 import { formatArabicNumber } from "@/lib/formatting";
 import {
   getProductExtractionMetrics,
@@ -39,12 +40,21 @@ function AuthenticatedReportsScreen() {
 
 function ReportsScreenContent({ userId }: { userId: string | null }) {
   const colors = useColors();
+  const { activeWorkspaceId, scopeReady } = useWorkspace();
   const [refreshing, setRefreshing] = useState(false);
   const [dateRange, setDateRange] = useState<"all" | "7" | "30">("30");
 
   const reportSummaryQuery = useQuery({
-    queryKey: ["posts", "report-summary", userId ?? "local", dateRange],
+    queryKey: [
+      "posts",
+      "report-summary",
+      userId ?? "local",
+      activeWorkspaceId,
+      dateRange,
+    ],
     queryFn: () => getPostReportSummary({ range: dateRange }),
+    enabled: scopeReady && (isLocalAuthDisabled || Boolean(userId)),
+    meta: { suppressGlobalServerError: true },
   });
   const connectionsQuery = useQuery({
     queryKey: [
@@ -52,10 +62,18 @@ function ReportsScreenContent({ userId }: { userId: string | null }) {
       userId ?? "local",
     ] as const,
     queryFn: getSocialConnections,
+    enabled: scopeReady && (isLocalAuthDisabled || Boolean(userId)),
+    meta: { suppressGlobalServerError: true },
   });
   const extractionMetricsQuery = useQuery({
-    queryKey: ["product-extraction-metrics", userId ?? "local"],
+    queryKey: [
+      "product-extraction-metrics",
+      userId ?? "local",
+      activeWorkspaceId,
+    ],
     queryFn: getProductExtractionMetrics,
+    enabled: scopeReady && (isLocalAuthDisabled || Boolean(userId)),
+    meta: { suppressGlobalServerError: true },
   });
   const connections = connectionsQuery.data;
 
@@ -114,7 +132,7 @@ function ReportsScreenContent({ userId }: { userId: string | null }) {
       <SectionTitle title="استخراج المنتجات من الرسائل" />
       <ExtractionMetricsPanel
         metrics={extractionMetricsQuery.data}
-        loading={extractionMetricsQuery.isLoading}
+        loading={!scopeReady || extractionMetricsQuery.isLoading}
         error={extractionMetricsQuery.isError}
         onRetry={() => void extractionMetricsQuery.refetch()}
       />
@@ -139,7 +157,7 @@ function ReportsScreenContent({ userId }: { userId: string | null }) {
             onPress={() => void reportSummaryQuery.refetch()}
           />
         </Panel>
-      ) : reportSummaryQuery.isLoading ? (
+      ) : !scopeReady || reportSummaryQuery.isLoading ? (
         <Text style={[styles.rangeHint, { color: colors.mutedForeground }]}>
           جارٍ تحميل ملخص جميع المنشورات…
         </Text>
