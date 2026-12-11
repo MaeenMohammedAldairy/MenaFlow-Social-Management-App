@@ -13,6 +13,10 @@ export type PublishChannelResult = {
   reason?: string;
 };
 
+// Session-scoped cache so verification feedback survives navigation away from
+// the post details screen and back.
+const verificationFeedbackCache = new Map<string, string>();
+
 export function useContentPublishingWorkflow({
   autoPublish,
   autoPublishChannels,
@@ -64,7 +68,7 @@ export function useContentPublishingWorkflow({
   const [verifyingPostId, setVerifyingPostId] = useState<string | null>(null);
   const [verificationFeedback, setVerificationFeedback] = useState<
     Record<string, string>
-  >({});
+  >(() => Object.fromEntries(verificationFeedbackCache.entries()));
 
   const onPublish = async (post: Post) => {
     setPublishMessage(null);
@@ -151,6 +155,7 @@ export function useContentPublishingWorkflow({
 
   const onVerifyFacebookStatus = async (postId: string) => {
     setVerifyingPostId(postId);
+    verificationFeedbackCache.delete(postId);
     setVerificationFeedback((current) => ({ ...current, [postId]: "" }));
     try {
       const result = await verifyFacebookPost(postId);
@@ -168,18 +173,18 @@ export function useContentPublishingWorkflow({
             : (publishReasonLabel(result.reason) ??
               "تعذّر التحقق من فيسبوك. لم تتم إعادة إرسال المنشور. تحقق من اتصال Meta وصلاحيات الصفحة ثم أعد الفحص.");
       const feedback = refreshFailed ? `${message} تعذر تحديث القائمة؛ حدّثها يدويًا.` : message;
+      verificationFeedbackCache.set(postId, feedback);
       setVerificationFeedback((current) => ({ ...current, [postId]: feedback }));
       // The post may disappear from a filtered list after its status changes.
       showAppNotice({ title: "التحقق من فيسبوك", message: feedback, tone: result.status === "found" ? "success" : "info" });
     } catch (error) {
-      setVerificationFeedback((current) => ({
-        ...current,
-        [postId]:
-          error instanceof Error
-            ? publishReasonLabel(error.message) ??
-              "تعذّر التحقق من حالة المنشور على فيسبوك."
-            : "تعذّر التحقق من حالة المنشور على فيسبوك.",
-      }));
+      const message =
+        error instanceof Error
+          ? publishReasonLabel(error.message) ??
+            "تعذّر التحقق من حالة المنشور على فيسبوك."
+          : "تعذّر التحقق من حالة المنشور على فيسبوك.";
+      verificationFeedbackCache.set(postId, message);
+      setVerificationFeedback((current) => ({ ...current, [postId]: message }));
     } finally {
       setVerifyingPostId(null);
     }

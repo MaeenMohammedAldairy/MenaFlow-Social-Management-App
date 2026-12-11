@@ -7,6 +7,7 @@ import {
   engagementRateByReach,
   engagementItems,
   engagementSummary,
+  metricErrorLabel,
   metricsFreshness,
   primaryMetric,
 } from "./post-engagement.ts";
@@ -168,6 +169,31 @@ test("a failed refresh says the numbers could not be updated and hides the time"
 
 test("an unparseable timestamp is stale rather than trusted", () => {
   const freshness = metricsFreshness(metric({ fetchedAt: "not a date" }));
+  assert.equal(freshness.stale, true);
+});
+
+test("metricErrorLabel maps raw errors to safe Arabic messages", () => {
+  assert.equal(
+    metricErrorLabel("(#100) The value must be a valid insights metric"),
+    "بعض مقاييس المنصة غير مدعومة أو غير متاحة حالياً لهذا المنشور.",
+  );
+  assert.equal(
+    metricErrorLabel("OAuthException permission denied"),
+    "تعذّر تحديث الأرقام بسبب صلاحيات الحساب. أعد ربط الحساب ثم حاول لاحقاً.",
+  );
+  assert.equal(
+    metricErrorLabel("random failure"),
+    "تعذّر تحديث أرقام هذه المنصة.",
+  );
+});
+
+test("a partial error with values is marked partial, not total failure", () => {
+  const freshness = metricsFreshness(
+    metric({ error: "تعذّر تحميل بعض مقاييس Facebook: post_impressions" }),
+    Date.now(),
+    { hasValues: true },
+  );
+  assert.equal(freshness.label, "قراءة جزئية — بعض المقاييس غير متاحة");
   assert.equal(freshness.stale, true);
 });
 

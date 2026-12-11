@@ -150,29 +150,12 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
     posts,
   });
   const {
-    publishDialogPostId,
-    setPublishDialogPostId,
     publishing,
-    publishMessage,
-    setPublishMessage,
-    publishOutcome,
-    setPublishOutcome,
-    publishChannelResults,
-    setPublishChannelResults,
-    selectedPublishChannels,
-    setSelectedPublishChannels,
-    resumingPartial,
-    retryChannels,
-    setRetryChannels,
-    retryConfirmationVisible,
-    setRetryConfirmationVisible,
     verifyingPostId,
     verificationFeedback,
     onPublish,
-    togglePublishChannel,
     onApprove,
     onVerifyFacebookStatus,
-    publishAndShowResult,
   } = publishingWorkflow;
   const reportSummaryQuery = useQuery({
     queryKey: ["posts", "report-summary", userId ?? "local", "all"],
@@ -1305,30 +1288,9 @@ function ContentScreenContent({ userId }: { userId: string | null }) {
         editingMediaUrls={editingMediaUrls}
         setEditingMediaUrls={setEditingMediaUrls}
         updatePost={updatePost}
-        publishDialogPostId={publishDialogPostId}
-        setPublishDialogPostId={setPublishDialogPostId}
-        publishMessage={publishMessage}
-        setPublishMessage={setPublishMessage}
-        publishOutcome={publishOutcome}
-        setPublishOutcome={setPublishOutcome}
-        publishChannelResults={publishChannelResults}
-        setPublishChannelResults={setPublishChannelResults}
-        onRetryFailedChannel={(failedChannel) => {
-          if (!publishDialogPostId) return;
-          void publishAndShowResult(publishDialogPostId, [failedChannel]);
-        }}
-        selectedPublishChannels={selectedPublishChannels}
-        setSelectedPublishChannels={setSelectedPublishChannels}
-        resumingPartial={resumingPartial}
-        onTogglePublishChannel={togglePublishChannel}
+        workflow={publishingWorkflow}
         connectedChannels={connectedChannels}
         connectionsLoaded={connectionsLoaded}
-        publishing={publishing}
-        publishAndShowResult={publishAndShowResult}
-        retryChannels={retryChannels}
-        setRetryChannels={setRetryChannels}
-        retryConfirmationVisible={retryConfirmationVisible}
-        setRetryConfirmationVisible={setRetryConfirmationVisible}
       />
       <FilterSheet
         visible={filtersOpen}

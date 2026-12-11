@@ -85,10 +85,80 @@ async function graphGet(
   return body ?? {};
 }
 
+function isInvalidMetricError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error ?? "");
+  return /valid insights metric|invalid metric|(#100)/i.test(message);
+}
+
+async function fetchInsightsWithFallback(
+  endpoint: string,
+  accessToken: string,
+  metricNames: string[],
+): Promise<{ insight: Record<string, unknown>; failedMetrics: string[] }> {
+  try {
+    const insight = await graphGet(`${endpoint}/insights`, accessToken, {
+      metric: metricNames.join(","),
+    });
+    return { insight, failedMetrics: [] };
+  } catch (error) {
+    // Invalid-metric errors can be caused by one bad metric name; retry
+    // individually so valid metrics still land. Transient errors are rethrown.
+    if (!isInvalidMetricError(error)) throw error;
+
+    const mergedData: Record<string, unknown>[] = [];
+    const failedMetrics: string[] = [];
+    for (const metric of metricNames) {
+      try {
+        const single = await graphGet(`${endpoint}/insights`, accessToken, {
+          metric,
+        });
+        const data = single.data;
+        if (Array.isArray(data)) {
+          for (const item of data) {
+            if (item && typeof item === "object") {
+              mergedData.push(item as Record<string, unknown>);
+            }
+          }
+        } else if (data && typeof data === "object") {
+          mergedData.push(data as Record<string, unknown>);
+        } else if (single && typeof single === "object") {
+          mergedData.push({ name: metric, value: (single as Record<string, unknown>).value });
+        }
+      } catch {
+        failedMetrics.push(metric);
+      }
+    }
+
+    if (mergedData.length === 0) {
+      // Every metric failed individually; keep the failure details but let the
+      // caller salvage any counters it already fetched.
+      return { insight: { data: [] }, failedMetrics: [...metricNames] };
+    }
+    return { insight: { data: mergedData }, failedMetrics };
+  }
+}
+
+export function isPermanentMetricError(error: string | null | undefined): boolean {
+  if (!error) return false;
+  return /missing permission|insufficient permission|not authorized|permission denied|requires?[^.]{0,80}permission/i.test(
+    error,
+  );
+}
+
+function partialMetricError(prefix: string, failedMetrics: string[], error?: unknown): string {
+  if (failedMetrics.length > 0) {
+    return `${prefix}: ${failedMetrics.join(",")}`;
+  }
+  if (error instanceof Error && error.message) return error.message;
+  return prefix;
+}
+
 /**
- * Read one post's engagement. Pure enough to test by injecting `fetch`? No:
- * the tests here cover the parsing, and this function's job is only the two
- * calls, so it is left thin.
+ * Read one post's engagement.
+ *
+ * Counters (likes/comments/shares) and insights are fetched independently so a
+ * broken/unsupported insights metric does not discard counters that were read
+ * successfully. Partial outcomes return ok:true with fields + error.
  */
 export async function fetchPostMetrics(input: {
   channel: "facebook" | "instagram";
@@ -97,36 +167,89 @@ export async function fetchPostMetrics(input: {
 }): Promise<PostMetricFetch> {
   try {
     if (input.channel === "instagram") {
-      const media = await graphGet(input.platformPostId, input.accessToken, {
-        fields: "like_count,comments_count",
-      });
-      const insight = await graphGet(
-        `${input.platformPostId}/insights`,
-        input.accessToken,
-        { metric: "views,reach,shares,saved" },
-      );
+      let media: Record<string, unknown> = {};
+      let mediaError: string | null = null;
+      try {
+        media = await graphGet(input.platformPostId, input.accessToken, {
+          fields: "like_count,comments_count",
+        });
+      } catch (error) {
+        mediaError = error instanceof Error ? error.message : "تعذّر تحميل التفاعل.";
+      }
+
+      let insight: Record<string, unknown> = {};
+      let insightError: string | null = null;
+      try {
+        const result = await fetchInsightsWithFallback(
+          input.platformPostId,
+          input.accessToken,
+          ["views", "reach", "shares", "saved"],
+        );
+        insight = result.insight;
+        if (result.failedMetrics.length > 0) {
+          insightError = partialMetricError(
+            "تعذّر تحميل بعض مقاييس Instagram",
+            result.failedMetrics,
+          );
+        }
+      } catch (error) {
+        insightError = error instanceof Error ? error.message : "تعذّر تحميل التفاعل.";
+      }
+
+      if (mediaError && insightError) {
+        return { ok: false, error: mediaError };
+      }
+
       return {
         ok: true,
         fields: parseInstagramInsights(
-          (insight.data as Record<string, unknown>) ?? insight,
+          (insight.data as unknown as Record<string, unknown>) ?? insight,
           media,
         ),
+        error: insightError ?? mediaError,
       };
     }
-    const post = await graphGet(input.platformPostId, input.accessToken, {
-      fields: "likes.summary(true),comments.summary(true),shares",
-    });
-    const insight = await graphGet(
-      `${input.platformPostId}/insights`,
-      input.accessToken,
-      { metric: "post_impressions,post_impressions_unique,post_clicks" },
-    );
+
+    let post: Record<string, unknown> = {};
+    let postError: string | null = null;
+    try {
+      post = await graphGet(input.platformPostId, input.accessToken, {
+        fields: "likes.summary(true),comments.summary(true),shares",
+      });
+    } catch (error) {
+      postError = error instanceof Error ? error.message : "تعذّر تحميل التفاعل.";
+    }
+
+    let insight: Record<string, unknown> = {};
+    let insightError: string | null = null;
+    try {
+      const result = await fetchInsightsWithFallback(
+        input.platformPostId,
+        input.accessToken,
+        ["post_impressions", "post_impressions_unique", "post_clicks"],
+      );
+      insight = result.insight;
+      if (result.failedMetrics.length > 0) {
+        insightError = partialMetricError(
+          "تعذّر تحميل بعض مقاييس Facebook",
+          result.failedMetrics,
+        );
+      }
+    } catch (error) {
+      insightError = error instanceof Error ? error.message : "تعذّر تحميل التفاعل.";
+    }
+
+    if (postError && insightError) {
+      return { ok: false, error: postError };
+    }
+
     return {
       ok: true,
       fields: parseFacebookInsights(
-        (insight.data as Record<string, unknown>) ?? insight,
+        (insight.data as unknown as Record<string, unknown>) ?? insight,
         post,
       ),
+      error: insightError ?? postError,
     };
   } catch (error) {
     return {
@@ -337,11 +460,12 @@ export async function refreshPostMetricsPass(
 
       const previous = byKey.get(`${row.postId}:${channel}:${accountId}`);
       const fetchedAt = previous?.fetchedAt ?? null;
+      const permanentError = isPermanentMetricError(previous?.error);
       const isDue =
         previous === undefined ||
         fetchedAt === null ||
         (previous.error === null && fetchedAt <= dueBefore) ||
-        (previous.error !== null && fetchedAt <= retryBefore);
+        (previous.error !== null && !permanentError && fetchedAt <= retryBefore);
       if (!isDue) continue;
 
       const outcome: PostMetricFetch = accessToken
@@ -363,7 +487,7 @@ export async function refreshPostMetricsPass(
             platformPostId,
             ...legacyMetricFields(outcome.fields),
             fetchedAt: now,
-            error: null,
+            error: outcome.error ? outcome.error.slice(0, 500) : null,
           })
           .onConflictDoUpdate({
             target: [
@@ -375,7 +499,7 @@ export async function refreshPostMetricsPass(
               platformPostId,
               ...legacyMetricFields(outcome.fields),
               fetchedAt: now,
-              error: null,
+              error: outcome.error ? outcome.error.slice(0, 500) : null,
               updatedAt: now,
             },
           });
@@ -459,6 +583,14 @@ export async function postMetricsForPostIds(
   const byPost = new Map<string, PostMetricsView[]>();
   for (const row of rows) {
     const list = byPost.get(row.postId) ?? [];
+    const hasAnyMetric =
+      row.impressions !== null ||
+      row.reach !== null ||
+      row.likes !== null ||
+      row.comments !== null ||
+      row.shares !== null ||
+      row.saves !== null ||
+      row.clicks !== null;
     list.push({
       channel: row.channel === "instagram" ? "instagram" : "facebook",
       impressions: row.impressions,
@@ -468,9 +600,10 @@ export async function postMetricsForPostIds(
       shares: row.shares,
       saves: row.saves,
       clicks: row.clicks,
-      // A failed refresh keeps the old numbers but no honest "as of": showing the
-      // timestamp of a read that failed would date numbers it never refreshed.
-      fetchedAt: row.error ? null : (row.fetchedAt?.toISOString() ?? null),
+      // A total failed refresh keeps old numbers but no honest "as of".
+      // A partial refresh (some counters fetched, insights failed) keeps the
+      // timestamp because the available numbers were actually read now.
+      fetchedAt: row.error && !hasAnyMetric ? null : (row.fetchedAt?.toISOString() ?? null),
       error: row.error,
     });
     byPost.set(row.postId, list);

@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from "react";
-import { Pressable, StyleSheet, View } from "react-native";
+import { ActivityIndicator, Pressable, StyleSheet, View } from "react-native";
 import { useQuery } from "@tanstack/react-query";
 import {
   getGetPostAnalyticsHistoryQueryKey,
@@ -10,7 +10,7 @@ import {
 } from "@workspace/api-client-react";
 import { CairoText as Text } from "@/components/CairoTypography";
 import { LucideIcon as Icon } from "@/components/LucideIcon";
-import { EmptyState, Panel, SectionTitle } from "@/components/Ui";
+import { EmptyState, Panel } from "@/components/Ui";
 import { isLocalAuthDisabled } from "@/constants/auth";
 import { useColors } from "@/hooks/useColors";
 import {
@@ -19,6 +19,7 @@ import {
   formatArabicNumber,
 } from "@/lib/formatting";
 import { AnalyticsBarChart } from "./AnalyticsBarChart";
+import { DetailsSectionHeader } from "@/components/content/PostDetailSections";
 
 type MetricName = PostMetricHistoryPoint["name"];
 const METRICS: readonly { value: MetricName; label: string }[] = [
@@ -102,18 +103,22 @@ export function PostAnalyticsHistoryPanel({
   );
   const [accountId, setAccountId] = useState("all");
   const [metric, setMetric] = useState<MetricName>("reach");
+  const [windowEnd, setWindowEnd] = useState(() => new Date().toISOString());
   const from = useMemo(
-    () => new Date(Date.now() - Number(days) * 86_400_000).toISOString(),
-    [days],
+    () =>
+      new Date(
+        new Date(windowEnd).getTime() - Number(days) * 86_400_000,
+      ).toISOString(),
+    [days, windowEnd],
   );
   const params = useMemo<GetPostAnalyticsHistoryParams>(
     () => ({
       from,
-      to: new Date().toISOString(),
+      to: windowEnd,
       ...(channel === "all" ? {} : { channel }),
       ...(accountId === "all" ? {} : { accountId }),
     }),
-    [from, channel, accountId],
+    [from, windowEnd, channel, accountId],
   );
   const query = useQuery({
     queryKey: [
@@ -167,13 +172,31 @@ export function PostAnalyticsHistoryPanel({
   );
 
   return (
-    <>
-      <SectionTitle title="السجل التاريخي للأداء" />
       <Panel>
-        <Text style={[styles.caption, { color: colors.mutedForeground }]}>
-          كل قراءة مرتبطة بحساب النشر الفعلي. المحور الزمني هو وقت الجمع؛ لا
-          تُنشأ نقاط قبل أول قراءة محفوظة.
-        </Text>
+        <View style={styles.headerRow}>
+          <View style={{ flex: 1, gap: 4 }}>
+            <DetailsSectionHeader icon="bar-chart-2" title="السجل التاريخي للأداء" />
+            <Text style={[styles.caption, { color: colors.mutedForeground }]}>
+              كل قراءة مرتبطة بحساب النشر الفعلي. المحور الزمني هو وقت الجمع؛ لا
+              تُنشأ نقاط قبل أول قراءة محفوظة.
+            </Text>
+          </View>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="تحديث نافذة السجل التاريخي"
+            accessibilityState={{ busy: query.isFetching, disabled: query.isFetching }}
+            disabled={query.isFetching}
+            onPress={() => {
+              setWindowEnd(new Date().toISOString());
+            }}
+            style={({ pressed }) => [
+              styles.refreshButton,
+              { borderColor: colors.border, backgroundColor: colors.secondary, opacity: query.isFetching ? 0.55 : pressed ? 0.8 : 1 },
+            ]}
+          >
+            <Icon name={query.isFetching ? "clock" : "refresh-cw"} size={14} color={colors.mutedForeground} />
+          </Pressable>
+        </View>
         {chips(
           [
             { value: "7" as const, label: "7 أيام" },
@@ -181,7 +204,10 @@ export function PostAnalyticsHistoryPanel({
             { value: "90" as const, label: "90 يوماً" },
           ],
           days,
-          setDays,
+          (value) => {
+            setDays(value);
+            setWindowEnd(new Date().toISOString());
+          },
         )}
         {chips(
           [
@@ -211,9 +237,12 @@ export function PostAnalyticsHistoryPanel({
         {chips(METRICS, metric, setMetric)}
 
         {query.isLoading ? (
-          <Text style={[styles.caption, { color: colors.mutedForeground }]}>
-            جارٍ تحميل سجل اللقطات…
-          </Text>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 8 }}>
+            <ActivityIndicator size="small" color={colors.primary} />
+            <Text style={[styles.caption, { color: colors.mutedForeground }]}>
+              جارٍ تحميل سجل اللقطات…
+            </Text>
+          </View>
         ) : query.isError ? (
           <View style={styles.errorBlock}>
             <Text style={[styles.caption, { color: colors.destructive }]}>
@@ -222,9 +251,12 @@ export function PostAnalyticsHistoryPanel({
             <Pressable
               onPress={() => void query.refetch()}
               accessibilityRole="button"
+              accessibilityLabel="إعادة محاولة تحميل السجل التاريخي"
+              disabled={query.isFetching}
+              style={{ minHeight: 44, justifyContent: "center", alignSelf: "flex-start", paddingHorizontal: 4 }}
             >
-              <Text style={[styles.retry, { color: colors.primary }]}>
-                إعادة المحاولة
+              <Text style={[styles.retry, { color: colors.primary, opacity: query.isFetching ? 0.6 : 1 }]}>
+                {query.isFetching ? "جارٍ التحميل…" : "إعادة المحاولة"}
               </Text>
             </Pressable>
           </View>
@@ -388,12 +420,24 @@ export function PostAnalyticsHistoryPanel({
           </>
         )}
       </Panel>
-    </>
   );
 }
 
 const styles = StyleSheet.create({
   caption: { fontSize: 11, lineHeight: 17, textAlign: "right" },
+  headerRow: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 10,
+  },
+  refreshButton: {
+    width: 32,
+    height: 32,
+    borderRadius: 10,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   chips: { flexDirection: "row", flexWrap: "wrap", gap: 7, marginTop: 10 },
   chip: {
     borderWidth: 1,
