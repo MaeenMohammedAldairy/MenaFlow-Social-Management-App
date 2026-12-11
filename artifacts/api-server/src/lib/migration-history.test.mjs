@@ -28,8 +28,9 @@ import { migrationFiles } from "./test-support/migration-checks.mjs";
 /**
  * Every row of `supabase_migrations.schema_migrations` on the live project, in
  * application order, as `version:name`. Read on 2026-12-10, plus
- * `20261211003654_operator_audit_events` and the subsequent account-deletion
- * and subscription-warning migrations confirmed against production on 2026-12-11.
+ * `20261211003654_operator_audit_events` and the subsequent account-deletion,
+ * subscription-warning, and auto-reply-decision migrations confirmed against
+ * production on 2026-12-11.
  */
 const LIVE_MIGRATION_HISTORY = [
   "20261019000000:initial_schema",
@@ -116,6 +117,7 @@ const LIVE_MIGRATION_HISTORY = [
   "20261211003654:operator_audit_events",
   "20261211014712:clerk_account_deletion_jobs",
   "20261211021235:subscription_warning_notifications",
+  "20261211031130:auto_reply_decision",
 ];
 
 /**
