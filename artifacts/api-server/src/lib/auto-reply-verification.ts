@@ -40,6 +40,17 @@ const AVAILABLE_CLAIM =
   /(?:متوفر|متاحة|متاح|متوفّر|موجود|in\s*stock|available)/iu;
 const UNAVAILABLE_CLAIM =
   /(?:غير\s*متوفر|غير\s*متاحة|غير\s*متاح|نفد|غير\s*موجود|out\s*of\s*stock|unavailable|sold\s*out)/iu;
+/**
+ * Claims that a customer's order exists, is confirmed, is being prepared or
+ * ships on a given day.
+ *
+ * The deterministic order path writes those messages from stored state; an AI
+ * draft never has that state, so any such sentence is invented. This is the one
+ * claim class where the harm is not a wrong price but a promise the merchant
+ * cannot keep — a customer who is told "order confirmed" stops looking.
+ */
+const ORDER_CLAIM =
+  /(?:تم\s*(?:تأكيد|تسجيل|استلام|شحن|تجهيز)\s*(?:طلبك|الطلب|طلبكم)|طلبك\s*(?:مؤكد|مسجل|قيد\s*(?:التجهيز|المعالجة|التحضير))|(?:سيصل|يصل|وصول|التوصيل)\s*(?:طلبك\s*)?(?:غداً|غدا|اليوم|بعد\s*\d+\s*(?:يوم|أيام))\s*(?:بالتأكيد|مضمون|حتماً|إن\s*شاء\s*الله)?|order\s*(?:is\s*)?(?:confirmed|placed|shipped)|(?:delivery|arrival)\s*(?:tomorrow|today))/iu;
 
 export type AutoReplyFactProduct = {
   sku?: string | null;
@@ -81,7 +92,8 @@ export type AutoReplyFactCheckResult =
         | "UNGROUNDED_PRICE"
         | "PRICE_NOT_IN_CATALOG"
         | "QUANTITY_MISMATCH"
-        | "AVAILABILITY_CONTRADICTION";
+        | "AVAILABILITY_CONTRADICTION"
+        | "ORDER_CLAIM";
       /**
        * Human-readable Arabic descriptions of what failed — written to be
        * fed straight back into the model as correction instructions.
@@ -239,6 +251,18 @@ export function verifyAutoReplyFacts(
   const reply = input.reply ?? "";
   const ascii = normalizeAutoReplyDigits(reply);
   if (!ascii.trim()) return { ok: true, violations: [] };
+
+  // Order-status claims are checked first: they are independent of the
+  // catalog, and the sentence that carries one usually carries no number.
+  if (ORDER_CLAIM.test(ascii)) {
+    return {
+      ok: false,
+      code: "ORDER_CLAIM",
+      violations: [
+        "ادّعيت أن الطلب تأكد أو سُجّل أو أن موعد التوصيل محدد. لا تملك حالة الطلب؛ لا تؤكد شيئًا لم يسجله مسار الطلبات. اطلب من العميل إكمال بياناته أو أخبره أن المتجر سيؤكد الطلب بعد المراجعة.",
+      ],
+    };
+  }
 
   const allowed = collectAllowedNumbers(input);
   const matches: RegExpExecArray[] = [];

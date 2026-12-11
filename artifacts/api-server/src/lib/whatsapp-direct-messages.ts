@@ -216,8 +216,35 @@ function countDigits(value: string): number {
 const CURRENCY_CONTEXT =
   /(?:ريال|ر\s*\.\s*س|ر\s*\.\s*ي|سعودي|يمني|جنيه|درهم|دينار|دولار|sar|yer|aed|egp|usd|﷼|\$)/iu;
 
-function isPriceWithCurrency(context: string): boolean {
-  return CURRENCY_CONTEXT.test(context);
+/**
+ * Whether a digit run that survived the phone patterns is a price rather than a
+ * number worth removing.
+ *
+ * A currency word within a couple of tokens is what makes a number a price. A
+ * fixed character window is not enough: «سعر الباب 250 ريال، رقمي 967777123456»
+ * would hand the phone number the price exemption and send it to the provider,
+ * which is precisely the leak this function exists to prevent. So the currency
+ * word must be adjacent to the number — Arabic and English put it either side —
+ * and the number itself must not be a phone shape (a leading `+`, or 9+ digits
+ * with no decimal part).
+ */
+const PRICE_TOKEN_MAX_ADJACENT_CHARS = 12;
+function isPriceWithCurrency(
+  before: string,
+  candidate: string,
+  after: string,
+): boolean {
+  const ascii = normalizeAutoReplyDigits(candidate);
+  const digits = countDigits(candidate);
+  if (ascii.startsWith("+")) return false;
+  const hasFraction = /[.,٫٬]/u.test(ascii);
+  // A phone number written next to a price is still a phone number.
+  if (digits > 8 && !hasFraction) return false;
+  const windowBefore = before.slice(-PRICE_TOKEN_MAX_ADJACENT_CHARS);
+  const windowAfter = after.slice(0, PRICE_TOKEN_MAX_ADJACENT_CHARS);
+  return (
+    CURRENCY_CONTEXT.test(windowBefore) || CURRENCY_CONTEXT.test(windowAfter)
+  );
 }
 
 const PHONE_CANDIDATE = new RegExp(
@@ -263,15 +290,14 @@ export function redactWhatsAppPrivateData(value: string): string {
     .replace(URL_PATTERN, "[رابط محذوف]")
     .replace(WHATSAPP_JID_PATTERN, "[رقم محذوف]")
     .replace(PHONE_CANDIDATE, (candidate, offset, whole) => {
+      const digits = countDigits(candidate);
+      if (digits < 7 || digits > 15) return candidate;
       // A price written next to a currency word is catalog information the
       // reply needs — redacting it would teach the model the wrong price.
-      const context = whole.slice(
-        Math.max(0, offset - 24),
-        offset + candidate.length + 24,
-      );
-      if (isPriceWithCurrency(context)) return candidate;
-      const digits = countDigits(candidate);
-      return digits >= 7 && digits <= 15 ? "[رقم محذوف]" : candidate;
+      const before = whole.slice(Math.max(0, offset - 24), offset);
+      const after = whole.slice(offset + candidate.length);
+      if (isPriceWithCurrency(before, candidate, after)) return candidate;
+      return "[رقم محذوف]";
     });
 }
 

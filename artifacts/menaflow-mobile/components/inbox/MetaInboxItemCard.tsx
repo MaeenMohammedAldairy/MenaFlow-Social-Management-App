@@ -161,11 +161,15 @@ export function MetaInboxItemCard({
                 },
               ]}
             >
+              {/* Sits on `secondary`, where `primary` is 4.38:1 in light and
+                  fails AA for text; `accentForeground` clears it. */}
               <Icon
                 name="refresh-cw"
                 size={13}
                 color={
-                  retryingAutoReply ? colors.disabledForeground : colors.primary
+                  retryingAutoReply
+                    ? colors.disabledForeground
+                    : colors.accentForeground
                 }
               />
               <Text
@@ -174,7 +178,7 @@ export function MetaInboxItemCard({
                   {
                     color: retryingAutoReply
                       ? colors.disabledForeground
-                      : colors.primary,
+                      : colors.accentForeground,
                   },
                 ]}
               >

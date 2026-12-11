@@ -545,12 +545,17 @@ const styles = StyleSheet.create({
     paddingVertical: 14,
   },
   loadOlderLoadingText: { fontSize: 13, fontWeight: "700" },
-  loadOlderRetry: { minHeight: 44, justifyContent: "center", alignItems: "center", paddingVertical: 14 },
-  loadOlderRetryText: { fontSize: 13.5, fontWeight: "700", textAlign: "center" },
+  loadOlderRetry: {
+    minHeight: 44,
+    justifyContent: "center",
+    alignItems: "center",
+    paddingVertical: 14,
+  },
+  loadOlderRetryText: { fontSize: 14, fontWeight: "700", textAlign: "center" },
   summary: { gap: 10, padding: 14 },
   summaryTop: { flexDirection: "row", alignItems: "center", gap: 10 },
   summaryCopy: { flex: 1, gap: 3 },
-  summaryName: { fontSize: 14.5, fontWeight: "700", textAlign: "right" },
+  summaryName: { fontSize: 15, fontWeight: "700", textAlign: "right" },
   summaryMeta: { fontSize: 13, textAlign: "right" },
   counts: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   countBadge: {
@@ -563,10 +568,16 @@ const styles = StyleSheet.create({
   },
   count: { fontSize: 12, textAlign: "right", fontWeight: "700" },
   timeline: { gap: 0 },
-  timelineItem: { position: "relative", paddingLeft: 12, paddingBottom: 14 },
+  /*
+   * The timeline rail is interleaved RTL content, so its gutter must be
+   * logical: `paddingLeft`/`left` are physical, and under the app's forced RTL
+   * they put the coloured dot and connector on the *end* side of the card, where
+   * they overlapped nothing and read as a stray dot floating between cards.
+   */
+  timelineItem: { position: "relative", paddingStart: 12, paddingBottom: 14 },
   timelineMarker: {
     position: "absolute",
-    left: 0,
+    start: 0,
     top: 17,
     width: 7,
     height: 7,
@@ -575,7 +586,7 @@ const styles = StyleSheet.create({
   },
   timelineConnector: {
     position: "absolute",
-    left: 3,
+    start: 3,
     top: 27,
     bottom: 0,
     width: 1,

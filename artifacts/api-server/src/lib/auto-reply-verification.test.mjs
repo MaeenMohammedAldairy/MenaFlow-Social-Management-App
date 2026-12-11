@@ -164,3 +164,35 @@ test("extracting instruction numbers is bounded and deduplicated", () => {
   assert.ok(values.length <= 500);
   assert.equal(new Set(values).size, values.length);
 });
+
+test("an order-status claim is withheld even when every number is grounded", () => {
+  // The deterministic order path owns order confirmations and delivery dates;
+  // an AI draft has no order state, so these sentences are invented promises.
+  for (const reply of [
+    "تم تأكيد طلبك وسيصل غداً",
+    "طلبك مؤكد",
+    "تم تسجيل طلبك",
+    "التوصيل غداً",
+    "طلبك قيد التجهيز",
+    "your order is confirmed",
+  ]) {
+    const result = verifyAutoReplyFacts({ reply, matchingProduct: product });
+    assert.equal(result.ok, false, `expected a violation for: ${reply}`);
+    assert.equal(result.code, "ORDER_CLAIM");
+  }
+});
+
+test("asking for order details is not an order claim", () => {
+  for (const reply of [
+    "يسعدنا تجهيز طلبك، أرسل لنا اسمك وعنوانك",
+    "ما نأكد الطلب إلا بعد المراجعة",
+    "أهلاً بك، كيف أساعدك؟",
+    "السعر 6500 ريال وهي متوفرة.",
+  ]) {
+    assert.equal(
+      verifyAutoReplyFacts({ reply, matchingProduct: product }).ok,
+      true,
+      `expected no violation for: ${reply}`,
+    );
+  }
+});

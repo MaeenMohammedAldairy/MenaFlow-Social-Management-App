@@ -319,6 +319,33 @@ test("keeps prices written next to a currency word while redacting phone-shaped 
   assert.equal(redacted.includes("967777123456"), false);
 });
 
+test("a phone number beside a price is still redacted, while prices survive", () => {
+  // The price exemption is what keeps catalog facts in the prompt; it must not
+  // hand a phone number a free pass just because a currency word is nearby.
+  const mixed = redactWhatsAppPrivateData("سعر الباب 250 ريال، رقمي 967777123456");
+  assert.match(mixed, /250 ريال/);
+  assert.equal(mixed.includes("967777123456"), false);
+
+  // Arabic-Indic digits get the same treatment.
+  const arabicIndic = redactWhatsAppPrivateData(
+    "عطني سعرها ٦٥٠٠ ريال ورقه ٧٧٧١٢٣٤٥٦",
+  );
+  assert.match(arabicIndic, /٦٥٠٠ ريال/);
+  assert.equal(arabicIndic.includes("٧٧٧١٢٣٤٥٦"), false);
+
+  // A bare phone number with no currency word was always redacted.
+  assert.equal(
+    redactWhatsAppPrivateData("هاتفي 777123456").includes("777123456"),
+    false,
+  );
+
+  // A long number next to a currency word is a price, not a phone: it stays.
+  assert.match(
+    redactWhatsAppPrivateData("السيارة بسعر 1250000 ريال فقط"),
+    /1250000 ريال/,
+  );
+});
+
 test("redactPrivateDataTurns scrubs every turn including business replies", async () => {
   const { redactPrivateDataTurns } = await import("./whatsapp-direct-messages.ts");
   const turns = redactPrivateDataTurns([

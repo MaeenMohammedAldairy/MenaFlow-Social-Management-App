@@ -73,8 +73,10 @@ export type AutoRepliesResponse = {
     topErrors: ErrorCount[];
     withheld: number;
     /**
-     * Pipeline decision telemetry. `null` until the
-     * `auto_reply_decision` migration lands; the page hides the row then.
+     * Pipeline decision telemetry for this window. The route answers `null`
+     * only when the telemetry query itself fails (a database that has not had
+     * `20261211031130_auto_reply_decision.sql` applied yet); the page hides the
+     * row then rather than showing four zeroes as if nothing happened.
      */
     decisions?: AutoReplyDecisions | null;
     backlog: number;
