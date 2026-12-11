@@ -1,5 +1,15 @@
 -- Query and foreign-key indexes for the unified inbox (Meta + WhatsApp direct)
 -- and auto-reply diagnostics/cascade paths.
+--
+-- Provenance: this migration was applied to the live MenaFlow project
+-- (qznbujvanjvkfxpehcbq) out of band as version
+-- `20261211053614_inbox_and_auto_reply_query_indexes` before a repository file
+-- existed. The filename reuses that exact version so
+-- `supabase_migrations.schema_migrations` and this directory stay in step;
+-- `IF NOT EXISTS` makes the live project a no-op. The statements below are the
+-- ones recorded on the live project. Index-only migrations are invisible to the
+-- Drizzle snapshot/column drift gate, which is why the explicit history test in
+-- `migration-history.test.mjs` exists.
 
 -- Serves GET /social/whatsapp/direct-conversations:
 -- WHERE workspace_id = $1 AND instance_name = $2 AND expires_at > now()

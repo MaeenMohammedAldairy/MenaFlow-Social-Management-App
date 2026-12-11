@@ -180,6 +180,28 @@ test("the same account and external post can have isolated publication identitie
   );
 });
 
+test("a publish result without a date keeps the already known publish date", async () => {
+  const withDate = input({
+    publishResults: {
+      facebook: {
+        status: "published",
+        postId: "external-a",
+        publishedAt: "2026-12-01T10:00:00.000Z",
+      },
+    },
+  });
+  await persistPublicationMetricSnapshot(withDate);
+  const known = state.publications[0].publishedAt;
+  assert.ok(known instanceof Date);
+
+  // Legacy publish_results have no publishedAt; the refresh must not erase the
+  // date the migration backfilled from the publish_succeeded event.
+  await persistPublicationMetricSnapshot(
+    input({ collectedAt: new Date("2026-12-09T15:00:00.000Z") }),
+  );
+  assert.equal(state.publications[0].publishedAt.getTime(), known.getTime());
+});
+
 test("failed synchronization records failure state without overwriting success with zero", async () => {
   await persistPublicationMetricSnapshot(input());
   const failed = await persistPublicationMetricSnapshot(

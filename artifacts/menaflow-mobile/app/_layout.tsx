@@ -156,10 +156,23 @@ queryClient = new QueryClient({
       clearRecoveredServerNotice();
     },
     onError: (error, query) => {
-      const suppressServerError = Boolean(
-        (query.meta as { suppressGlobalServerError?: boolean } | undefined)
-          ?.suppressGlobalServerError,
-      );
+      const meta = query.meta as
+        | {
+            suppressGlobalApiError?: boolean;
+            suppressGlobalServerError?: boolean;
+          }
+        | undefined;
+      // Screens that render their own contextual error state opt out of the
+      // app-wide banner here. Without this, an optional background comparison
+      // query could raise "حدث خطأ في الخادم" over a perfectly usable screen,
+      // and a screen with an inline retry showed the same error twice.
+      if (meta?.suppressGlobalApiError === true) {
+        if (apiErrorStatus(error) === null && error instanceof TypeError) {
+          markNetworkUnavailable();
+        }
+        return;
+      }
+      const suppressServerError = Boolean(meta?.suppressGlobalServerError);
       reportApiError(error, {
         queryKeyHash: query.queryHash,
         suppressServerError,

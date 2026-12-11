@@ -30,7 +30,9 @@ import { migrationFiles } from "./test-support/migration-checks.mjs";
  * application order, as `version:name`. Read on 2026-12-10, plus
  * `20261211003654_operator_audit_events` and the subsequent account-deletion,
  * subscription-warning, and auto-reply-decision migrations confirmed against
- * production on 2026-12-11.
+ * production on 2026-12-11. The out-of-band inbox/auto-reply index migration,
+ * the analytics publication-date repair and its durability guard were verified
+ * against `supabase_migrations.schema_migrations` on 2026-12-11 as well.
  */
 const LIVE_MIGRATION_HISTORY = [
   "20261019000000:initial_schema",

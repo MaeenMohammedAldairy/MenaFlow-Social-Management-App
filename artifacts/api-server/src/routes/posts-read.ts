@@ -29,6 +29,7 @@ import { subscribeToPostChanges } from "../lib/post-events.ts";
 import { retainPostChangePoller } from "../lib/post-change-poller.ts";
 import { postMetricsForPostIds } from "../lib/post-metrics.ts";
 import { logger } from "../lib/logger.ts";
+import { isoOrNull } from "../lib/date-values.ts";
 import {
   normalizePostReportSummary,
   parsePostReportRange,
@@ -238,18 +239,24 @@ router.get("/posts/:id/analytics", requireWorkspace, async (req, res) => {
         accountId: publication.accountId,
         platformPostId: publication.platformPostId,
         permalinkUrl: publication.permalinkUrl,
-        publishedAt: publication.publishedAt?.toISOString() ?? null,
-        lastSyncedAt: publication.lastSyncedAt?.toISOString() ?? null,
+        publishedAt: isoOrNull(publication.publishedAt),
+        lastSyncedAt: isoOrNull(publication.lastSyncedAt),
         syncStatus: publication.syncStatus,
-        metrics: (byPublication.get(publication.id) ?? []).map((snapshot) => ({
-          name: snapshot.metricName,
-          value: snapshot.metricValue,
-          availability: snapshot.availability,
-          collectedAt: snapshot.collectedAt.toISOString(),
-          sourceAt: snapshot.sourceAt?.toISOString() ?? null,
-          sourceMetricName: snapshot.sourceMetricName,
-          sourceMetadata: snapshot.sourceMetadata,
-        })),
+        // `collected_at` is NOT NULL, but a driver returning an unparseable
+        // value must not crash the whole history response. Drop that single
+        // point instead of serializing an invalid timestamp.
+        metrics: (byPublication.get(publication.id) ?? []).flatMap((snapshot) => {
+          const collectedAt = isoOrNull(snapshot.collectedAt);
+          return collectedAt === null ? [] : [{
+            name: snapshot.metricName,
+            value: snapshot.metricValue,
+            availability: snapshot.availability,
+            collectedAt,
+            sourceAt: isoOrNull(snapshot.sourceAt),
+            sourceMetricName: snapshot.sourceMetricName,
+            sourceMetadata: snapshot.sourceMetadata,
+          }];
+        }),
       })),
     });
   } catch (error) {

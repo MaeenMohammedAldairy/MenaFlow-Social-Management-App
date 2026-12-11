@@ -17,8 +17,11 @@ import {
   type AnalyticsSnapshot,
   type PublicationAnalytics,
 } from "../lib/post-analytics-aggregation.ts";
+import { dateValue, isoOrNull } from "../lib/date-values.ts";
 import { logger } from "../lib/logger.ts";
 import { requireOwnerId } from "../lib/owner-access.ts";
+import { isTransientDatabaseUnavailableError } from "../lib/postgres-rate-limit-store.ts";
+import { isMissingSchemaError } from "../lib/schema-readiness.ts";
 import {
   requireWorkspace,
   requestWorkspaceId,
@@ -46,6 +49,28 @@ const POST_STATUSES = new Set([
 ]);
 const MAX_PUBLICATIONS = 20_000;
 const MAX_SERIES_ROWS = 500_000;
+// An unbounded custom range makes `safeBatchSize` collapse towards one
+// publication per SQL batch (20,000 sequential queries for one screen).
+// 366 days covers a leap year and every range the UI can produce.
+const MAX_PERIOD_DAYS = 366;
+const MAX_SERIES_BATCHES = 64;
+const SERIES_BATCH_CONCURRENCY = 4;
+
+type AnalyticsStatusRow = {
+  id: string;
+  status: string;
+  scheduledAt: Date | null;
+  updatedAt: Date | null;
+  mediaUrls: unknown;
+  metadata: unknown;
+};
+
+class AnalyticsRangeTooWideError extends Error {
+  constructor() {
+    super("ANALYTICS_RANGE_TOO_WIDE");
+    this.name = "AnalyticsRangeTooWideError";
+  }
+}
 
 function queryString(value: unknown): string | null | "invalid" {
   if (value === undefined) return null;
@@ -58,10 +83,6 @@ function dateParam(value: unknown): Date | null | "invalid" {
   if (raw === "invalid") return raw;
   const date = new Date(raw);
   return Number.isNaN(date.getTime()) ? "invalid" : date;
-}
-
-function intValue(value: unknown): number {
-  return typeof value === "number" && Number.isFinite(value) ? value : 0;
 }
 
 function groupBy<T, K>(rows: readonly T[], key: (row: T) => K): Map<K, T[]> {
@@ -108,20 +129,51 @@ async function loadSeriesInPublicationBatches(input: {
       Math.floor(MAX_SERIES_ROWS / rowsPerPublication),
     ),
   );
-  const batches = [];
+  const batchCount = Math.ceil(input.publications.length / safeBatchSize);
+  if (batchCount > MAX_SERIES_BATCHES) {
+    throw new AnalyticsRangeTooWideError();
+  }
   const fromWithPreviousBucket = new Date(
     input.from.getTime() - (input.granularity === "week" ? 7 : 1) * 86_400_000,
   );
 
+  const publicationBatches = [];
   for (
     let start = 0;
     start < input.publications.length;
     start += safeBatchSize
   ) {
-    const publicationBatch = input.publications.slice(
-      start,
-      start + safeBatchSize,
+    publicationBatches.push(
+      input.publications.slice(start, start + safeBatchSize),
     );
+  }
+
+  const batches: Awaited<ReturnType<typeof runSeriesBatch>>[] = new Array(
+    publicationBatches.length,
+  );
+  // Bounded parallelism: one workspace can need dozens of batches, and running
+  // them strictly one after another made wide ranges time out on the shared
+  // five-connection pool. Four at a time keeps a single request from starving
+  // every other API call. Results are stored by index so merge order is stable.
+  for (
+    let start = 0;
+    start < publicationBatches.length;
+    start += SERIES_BATCH_CONCURRENCY
+  ) {
+    await Promise.all(
+      publicationBatches
+        .slice(start, start + SERIES_BATCH_CONCURRENCY)
+        .map(async (batch, offset) => {
+          batches[start + offset] = await runSeriesBatch(batch);
+        }),
+    );
+  }
+
+  return mergeAnalyticsSeriesBatches(batches, input.publications.length);
+
+  async function runSeriesBatch(
+    publicationBatch: readonly AnalyticsPublication[],
+  ) {
     const unit = sql.raw(`'${input.granularity}'`);
     const bucket = sql`date_trunc(${unit}, ${menaPostMetricSnapshots.collectedAt} AT TIME ZONE 'UTC')`;
     const interval = sql.raw(
@@ -218,28 +270,24 @@ async function loadSeriesInPublicationBatches(input: {
       delta_publications: number | string;
       reset_count: number | string;
     }[];
-    batches.push(
-      rows.map((row) => {
-        const availablePublications = Number(row.available_publications);
-        const deltaPublications = Number(row.delta_publications);
-        return {
-          bucket: row.bucket,
-          metricName: row.metric_name as AnalyticsMetricName,
-          value: row.value === null ? null : Number(row.value),
-          delta:
-            row.delta === null || deltaPublications === 0
-              ? null
-              : Number(row.delta),
-          availablePublications,
-          expectedPublications: publicationBatch.length,
-          incomplete: availablePublications !== publicationBatch.length,
-          resetCount: Number(row.reset_count),
-        };
-      }),
-    );
+    return rows.map((row) => {
+      const availablePublications = Number(row.available_publications);
+      const deltaPublications = Number(row.delta_publications);
+      return {
+        bucket: row.bucket,
+        metricName: row.metric_name as AnalyticsMetricName,
+        value: row.value === null ? null : Number(row.value),
+        delta:
+          row.delta === null || deltaPublications === 0
+            ? null
+            : Number(row.delta),
+        availablePublications,
+        expectedPublications: publicationBatch.length,
+        incomplete: availablePublications !== publicationBatch.length,
+        resetCount: Number(row.reset_count),
+      };
+    });
   }
-
-  return mergeAnalyticsSeriesBatches(batches, input.publications.length);
 }
 
 function mean(values: readonly (number | null)[]): number | null {
@@ -250,6 +298,7 @@ function mean(values: readonly (number | null)[]): number | null {
 }
 
 router.get("/analytics/dashboard", requireWorkspace, async (req, res) => {
+  const startedAt = Date.now();
   const ownerId = requireOwnerId(req, res);
   const workspaceId = requestWorkspaceId(req);
   if (!ownerId) return;
@@ -290,9 +339,23 @@ router.get("/analytics/dashboard", requireWorkspace, async (req, res) => {
     return;
   }
 
-  const to = requestedTo ?? new Date();
+  // Never ask the database for future rows: a custom range ending today is
+  // sent as end-of-day, and a `to` beyond `now` used to make `collectedFrom`
+  // later than `collectedTo` while still querying the whole range.
+  const now = new Date();
+  const to = requestedTo && requestedTo < now ? requestedTo : now;
   const from = requestedFrom ?? new Date(to.getTime() - 30 * 86_400_000);
-  const asOf = to > new Date() ? new Date() : to;
+  if (from > to) {
+    res.status(400).json({ error: "بداية الفترة يجب أن تسبق نهايتها." });
+    return;
+  }
+  if (to.getTime() - from.getTime() > MAX_PERIOD_DAYS * 86_400_000) {
+    res.status(400).json({
+      error: `فترة التحليلات طويلة جداً. الحد الأقصى ${MAX_PERIOD_DAYS} يوماً.`,
+    });
+    return;
+  }
+  const asOf = to;
   const publishedAt = sql<Date | null>`COALESCE(
     ${menaPostPublications.publishedAt},
     (SELECT max(${menaPostActivityEvents.occurredAt})
@@ -358,6 +421,7 @@ router.get("/analytics/dashboard", requireWorkspace, async (req, res) => {
     const publicationsAll: AnalyticsPublication[] = rawPublications.map(
       (row) => ({
         ...row,
+        publishedAt: dateValue(row.publishedAt),
         channel: row.channel === "instagram" ? "instagram" : "facebook",
         syncStatus:
           row.syncStatus === "success" || row.syncStatus === "failed"
@@ -386,6 +450,14 @@ router.get("/analytics/dashboard", requireWorkspace, async (req, res) => {
       : publicationsAll;
     const publicationIds = publications.map((publication) => publication.id);
 
+    // The scheduled/failed counts are explicitly unavailable with an account
+    // filter, and a `published` filter cannot match the pending/failed states
+    // this query looks for. Skip the extra full-range scan in both cases.
+    const needsStatusRows =
+      accountId === null &&
+      status !== "published" &&
+      status !== "draft" &&
+      status !== "review";
     const [latestRows, series, statusRows] = await Promise.all([
       publicationIds.length
         ? db
@@ -428,30 +500,34 @@ router.get("/analytics/dashboard", requireWorkspace, async (req, res) => {
             granularity: granularity === "week" ? "week" : "day",
           })
         : Promise.resolve([]),
-      db
-        .select({
-          id: posts.id,
-          status: posts.status,
-          scheduledAt: posts.scheduledAt,
-          updatedAt: posts.updatedAt,
-          mediaUrls: posts.mediaUrls,
-          metadata: posts.metadata,
-        })
-        .from(posts)
-        .where(
-          and(
-            eq(posts.workspaceId, workspaceId),
-            sql`(
-              (${posts.status} IN ('scheduled', 'approved') AND ${posts.scheduledAt} >= ${from} AND ${posts.scheduledAt} <= ${to})
-              OR (${posts.status} IN ('failed', 'publishing') AND ${posts.updatedAt} >= ${from} AND ${posts.updatedAt} <= ${to})
-            )`,
-            typeof status === "string" ? eq(posts.status, status) : undefined,
-            channel === "facebook" || channel === "instagram"
-              ? sql`${posts.channels} ? ${channel}`
-              : undefined,
-          ),
-        )
-        .limit(MAX_PUBLICATIONS + 1),
+      needsStatusRows
+        ? db
+            .select({
+              id: posts.id,
+              status: posts.status,
+              scheduledAt: posts.scheduledAt,
+              updatedAt: posts.updatedAt,
+              mediaUrls: posts.mediaUrls,
+              metadata: posts.metadata,
+            })
+            .from(posts)
+            .where(
+              and(
+                eq(posts.workspaceId, workspaceId),
+                sql`(
+                  (${posts.status} IN ('scheduled', 'approved') AND ${posts.scheduledAt} >= ${from} AND ${posts.scheduledAt} <= ${to})
+                  OR (${posts.status} IN ('failed', 'publishing') AND ${posts.updatedAt} >= ${from} AND ${posts.updatedAt} <= ${to})
+                )`,
+                typeof status === "string"
+                  ? eq(posts.status, status)
+                  : undefined,
+                channel === "facebook" || channel === "instagram"
+                  ? sql`${posts.channels} ? ${channel}`
+                  : undefined,
+              ),
+            )
+            .limit(MAX_PUBLICATIONS + 1)
+        : Promise.resolve<AnalyticsStatusRow[]>([]),
     ]);
     if (statusRows.length > MAX_PUBLICATIONS) {
       res.status(422).json({
@@ -503,7 +579,7 @@ router.get("/analytics/dashboard", requireWorkspace, async (req, res) => {
           title: post.title,
           bodyExcerpt: post.body.slice(0, 180),
           contentType: postContentType(post),
-          publishedAt: post.publishedAt?.toISOString() ?? null,
+          publishedAt: isoOrNull(post.publishedAt),
           rankingBasis: "single_publication_reach",
           rankedPublication: {
             channel: best.publication.channel,
@@ -600,8 +676,14 @@ router.get("/analytics/dashboard", requireWorkspace, async (req, res) => {
       },
       platforms: byChannel,
       accounts: byAccount.map((row) => {
-        const [platform, id] = row.key.split(":");
-        return { ...row, platform, accountId: id };
+        // Account ids come from the platform and may contain a colon; splitting
+        // on every colon used to truncate them and mislabel the whole group.
+        const separator = row.key.indexOf(":");
+        return {
+          ...row,
+          platform: row.key.slice(0, separator),
+          accountId: row.key.slice(separator + 1),
+        };
       }),
       contentTypes: byContentType,
       timeseries: series,
@@ -619,20 +701,60 @@ router.get("/analytics/dashboard", requireWorkspace, async (req, res) => {
       },
       lastAttemptAt:
         publications
-          .map((row) => row.lastAttemptAt?.toISOString() ?? null)
+          .map((row) => isoOrNull(row.lastAttemptAt))
           .filter((value): value is string => value !== null)
           .sort()
           .at(-1) ?? null,
       lastSuccessfulAt:
         publicationAnalytics
-          .map((row) => row.lastSuccessfulAt?.toISOString() ?? null)
+          .map((row) => isoOrNull(row.lastSuccessfulAt))
           .filter((value): value is string => value !== null)
           .sort()
           .at(-1) ?? null,
     });
   } catch (error) {
-    logger.error({ error, workspaceId }, "Error loading analytics dashboard");
-    res.status(500).json({ error: "تعذّر تحميل مركز التحليلات." });
+    logger.error(
+      {
+        error,
+        workspaceId,
+        durationMs: Date.now() - startedAt,
+        range: { from: from.toISOString(), to: to.toISOString(), granularity },
+        filters: {
+          channel,
+          accountId: accountId !== null,
+          contentType,
+          status,
+        },
+      },
+      "Error loading analytics dashboard",
+    );
+    if (error instanceof AnalyticsRangeTooWideError) {
+      res.status(422).json({
+        error: "نطاق التحليلات واسع جداً. ضيّق الفترة أو الحساب ثم أعد المحاولة.",
+      });
+      return;
+    }
+    // Keep the same retryable contract as the global API error handler instead
+    // of masking an unmigrated database or a dropped connection as a generic
+    // 500; the client can then back off rather than blame its own filters.
+    if (isMissingSchemaError(error)) {
+      res.status(503).json({
+        error: "يجري تحديث قاعدة البيانات حاليًا. حاول مرة أخرى بعد قليل.",
+        code: "SCHEMA_BEHIND_MIGRATIONS",
+      });
+      return;
+    }
+    if (isTransientDatabaseUnavailableError(error)) {
+      res.status(503).json({
+        error: "الخدمة غير متاحة مؤقتًا. حاول مرة أخرى بعد قليل.",
+        code: "SERVICE_UNAVAILABLE",
+      });
+      return;
+    }
+    res.status(500).json({
+      error: "تعذّر تحميل مركز التحليلات.",
+      code: "ANALYTICS_DASHBOARD_FAILED",
+    });
   }
 });
 

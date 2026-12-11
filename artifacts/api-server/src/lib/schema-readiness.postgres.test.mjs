@@ -136,14 +136,14 @@ test(
         // Adds the auto-reply decision telemetry columns and allows the
         // auto_reply_draft event in the push outbox.
         "20261211031130_auto_reply_decision.sql",
-        // Composite query and FK indexes for the unified inbox and auto-reply
-        // diagnostics paths. Applied to the live project as `20261211053614`.
+        // Adds the inbox/auto-reply query indexes that were applied to the
+        // live project out of band and checked into the repository with the
+        // analytics publish-date repair. Pinned for the same reason: the gate
+        // must name every post-cutoff file the recovery step applies.
         "20261211053614_inbox_and_auto_reply_query_indexes.sql",
-        // Backfills missing `published_at` timestamps on `mena_post_publications`
-        // from `publish_succeeded` events and adds a partial expression index.
+        // Restores NULL publication dates from publish_succeeded events.
         "20261211054627_restore_publication_publish_dates.sql",
-        // Trigger guarding `mena_post_publications.published_at` from being
-        // cleared once recorded (`mena_post_publications_keep_published_at`).
+        // Prevents an UPDATE from erasing a known publication date.
         "20261211142532_guard_publication_publish_dates.sql",
       ],
     );

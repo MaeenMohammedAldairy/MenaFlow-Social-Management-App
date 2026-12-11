@@ -185,6 +185,32 @@ test("merged publication batches preserve summed deltas and use workspace comple
   );
 });
 
+test("merging two empty batches never fabricates a zero reading", () => {
+  const point = (value) => ({
+    bucket: "2026-12-01T00:00:00.000Z",
+    metricName: "reach",
+    value,
+    delta: null,
+    availablePublications: 0,
+    expectedPublications: 1,
+    incomplete: true,
+    resetCount: 0,
+  });
+  const [merged] = mergeAnalyticsSeriesBatches(
+    [[point(null)], [point(null)]],
+    2,
+  );
+  assert.equal(merged.value, null);
+  assert.equal(merged.delta, null);
+  assert.equal(merged.incomplete, true);
+
+  const [withReading] = mergeAnalyticsSeriesBatches(
+    [[point(null)], [point(7)]],
+    2,
+  );
+  assert.equal(withReading.value, 7);
+});
+
 test("a missing publication bucket does not bridge a delta to a later reading", () => {
   const pubs = [publication("a"), publication("b")];
   const rows = [

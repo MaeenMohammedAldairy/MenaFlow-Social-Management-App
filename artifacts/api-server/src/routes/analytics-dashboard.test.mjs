@@ -23,6 +23,7 @@ const collected = {
   distinct: 0,
   seriesQueries: 0,
   seriesBatchSizes: [1],
+  seriesError: null,
   workspaces: [],
 };
 const publicationRows = [
@@ -188,6 +189,7 @@ const db = {
   execute() {
     const batchSize =
       collected.seriesBatchSizes[collected.seriesQueries++] ?? 1;
+    if (collected.seriesError) return Promise.reject(collected.seriesError);
     return Promise.resolve({
       rows: [
         {
@@ -275,6 +277,29 @@ test("workspace dashboard returns per-account aggregates and cumulative trend ch
   );
 });
 
+test("workspace dashboard accepts a string timestamp from the published-at fallback", async () => {
+  const original = publicationRows[0].publishedAt;
+  // The COALESCE(...) expression is raw SQL with no column decoder, so a driver
+  // may hand back a timestamp string instead of a Date. Top posts serialize it
+  // with toISOString(); that used to throw and answer 500 for legacy publications
+  // whose date only exists as a publish_succeeded event.
+  publicationRows[0].publishedAt = original.toISOString();
+  collected.distinct = 0;
+  collected.seriesQueries = 0;
+  collected.seriesBatchSizes = [1];
+  try {
+    const response = await fetch(
+      `${url}?from=2026-12-01T00%3A00%3A00.000Z&to=2026-12-09T23%3A59%3A59.000Z`,
+    );
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.summary.publicationCount, 1);
+    assert.equal(body.topPosts[0].publishedAt, original.toISOString());
+  } finally {
+    publicationRows[0].publishedAt = original;
+  }
+});
+
 test("workspace dashboard paginates ranked posts and applies valid dashboard filters", async () => {
   collected.distinct = 0;
   collected.seriesQueries = 0;
@@ -339,4 +364,152 @@ test("workspace dashboard rejects invalid query filters before touching data", a
   const invalidPage = await fetch(`${url}?topPostsOffset=-1`);
   assert.equal(invalidPage.status, 400);
   assert.equal(collected.selects.length, previousQueries);
+});
+
+test("a wide but valid period with many publications is rejected before thousands of SQL batches", async () => {
+  const saved = publicationRows.splice(0);
+  const template = saved[0];
+  const from = new Date(Date.now() - 365 * 86_400_000).toISOString();
+  for (let index = 0; index < 12_000; index += 1) {
+    publicationRows.push({ ...template, id: `pub-${index}` });
+  }
+  const before = collected.seriesQueries;
+  collected.distinct = 0;
+  try {
+    const response = await fetch(
+      `${url}?from=${encodeURIComponent(from)}&granularity=day`,
+    );
+    assert.equal(response.status, 422);
+    assert.equal(collected.seriesQueries, before, "no batch query was issued");
+  } finally {
+    publicationRows.splice(0);
+    publicationRows.push(...saved);
+  }
+});
+
+test("workspace dashboard bounds the requested period", async () => {
+  const previousQueries = collected.selects.length;
+  const response = await fetch(
+    `${url}?from=2020-01-01T00%3A00%3A00.000Z&to=2026-12-09T00%3A00%3A00.000Z`,
+  );
+  assert.equal(response.status, 400);
+  assert.match((await response.json()).error, /366/);
+  const reversed = await fetch(
+    `${url}?from=2026-12-09T00%3A00%3A00.000Z&to=2026-12-01T00%3A00%3A00.000Z`,
+  );
+  assert.equal(reversed.status, 400);
+  assert.equal(collected.selects.length, previousQueries);
+});
+
+test("a future range end is clamped so collection bounds stay ordered", async () => {
+  collected.distinct = 0;
+  collected.seriesQueries = 0;
+  collected.seriesBatchSizes = [1];
+  const future = new Date(Date.now() + 7 * 86_400_000).toISOString();
+  const from = new Date(Date.now() - 86_400_000).toISOString();
+  const before = Date.now();
+  const response = await fetch(
+    `${url}?from=${encodeURIComponent(from)}&to=${encodeURIComponent(future)}`,
+  );
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.ok(Date.parse(body.period.collectedTo) <= before + 1_000);
+  assert.equal(body.period.publishedTo, body.period.collectedTo);
+  assert.ok(body.period.collectedFrom <= body.period.collectedTo);
+});
+
+test("an account filter skips the status-count scan entirely", async () => {
+  collected.distinct = 0;
+  collected.seriesQueries = 0;
+  collected.seriesBatchSizes = [1];
+  const before = collected.selects.filter(
+    (name) => name === "mena_posts",
+  ).length;
+  const response = await fetch(
+    `${url}?from=2026-12-01T00%3A00%3A00.000Z&to=2026-12-09T00%3A00%3A00.000Z&accountId=ig-a`,
+  );
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.summary.scheduledPostCount, null);
+  assert.equal(body.summary.failedPostCount, null);
+  assert.equal(
+    collected.selects.filter((name) => name === "mena_posts").length,
+    before,
+    "no status query is issued for an unusable count",
+  );
+});
+
+test("account ids containing a colon survive the group key split", async () => {
+  const original = publicationRows[0].accountId;
+  publicationRows[0].accountId = "actor:123:456";
+  collected.distinct = 0;
+  collected.seriesQueries = 0;
+  collected.seriesBatchSizes = [1];
+  try {
+    const response = await fetch(
+      `${url}?from=2026-12-01T00%3A00%3A00.000Z&to=2026-12-09T00%3A00%3A00.000Z`,
+    );
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.accounts[0].platform, "instagram");
+    assert.equal(body.accounts[0].accountId, "actor:123:456");
+  } finally {
+    publicationRows[0].accountId = original;
+  }
+});
+
+test("a driver string in lastAttemptAt cannot crash the response", async () => {
+  const original = publicationRows[0].lastAttemptAt;
+  publicationRows[0].lastAttemptAt = original.toISOString();
+  collected.distinct = 0;
+  collected.seriesQueries = 0;
+  collected.seriesBatchSizes = [1];
+  try {
+    const response = await fetch(
+      `${url}?from=2026-12-01T00%3A00%3A00.000Z&to=2026-12-09T00%3A00%3A00.000Z`,
+    );
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).lastAttemptAt, original.toISOString());
+  } finally {
+    publicationRows[0].lastAttemptAt = original;
+  }
+});
+
+test("transient database failures are retryable 503s, not generic 500s", async () => {
+  collected.distinct = 0;
+  collected.seriesQueries = 0;
+  collected.seriesBatchSizes = [1];
+  collected.seriesError = Object.assign(new Error("connection terminated"), {
+    code: "08006",
+  });
+  try {
+    const response = await fetch(
+      `${url}?from=2026-12-01T00%3A00%3A00.000Z&to=2026-12-09T00%3A00%3A00.000Z`,
+    );
+    assert.equal(response.status, 503);
+    assert.equal((await response.json()).code, "SERVICE_UNAVAILABLE");
+  } finally {
+    collected.seriesError = null;
+  }
+});
+
+test("unmigrated schema errors are surfaced as SCHEMA_BEHIND_MIGRATIONS", async () => {
+  collected.distinct = 0;
+  collected.seriesQueries = 0;
+  collected.seriesBatchSizes = [1];
+  collected.seriesError = Object.assign(
+    new Error(
+      'column "published_at" of relation "mena_post_publications" does not exist',
+    ),
+    { code: "42703" },
+  );
+  try {
+    const response = await fetch(
+      `${url}?from=2026-12-01T00%3A00%3A00.000Z&to=2026-12-09T00%3A00%3A00.000Z`,
+    );
+    assert.equal(response.status, 503);
+    assert.equal((await response.json()).code, "SCHEMA_BEHIND_MIGRATIONS");
+  } finally {
+    collected.seriesError = null;
+  }
 });
