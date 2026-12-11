@@ -128,3 +128,16 @@ test("the tone vocabulary is the one the settings screens offer", () => {
     "friendly_professional",
   ]);
 });
+
+test("truncateAutoReplyText caps at the last sentence break instead of failing", async () => {
+  const { truncateAutoReplyText, autoReplyMaxReplyLength } = await import(
+    "./auto-reply-policy.ts"
+  );
+  assert.equal(truncateAutoReplyText("قصير"), "قصير");
+  const long = "جملة أولى. " + "كلمة ".repeat(700) + "نهاية.";
+  const truncated = truncateAutoReplyText(long);
+  assert.ok(truncated.length <= autoReplyMaxReplyLength);
+  assert.equal(truncated.endsWith("نهاية."), false);
+  const hardSlice = truncateAutoReplyText("x".repeat(2500));
+  assert.equal(hardSlice.length, autoReplyMaxReplyLength);
+});

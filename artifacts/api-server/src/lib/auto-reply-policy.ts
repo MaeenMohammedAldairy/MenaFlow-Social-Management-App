@@ -26,6 +26,32 @@
  */
 
 // ---------------------------------------------------------------------------
+// Reply length
+// ---------------------------------------------------------------------------
+
+/** Hard cap for one automatic reply bubble. */
+export const autoReplyMaxReplyLength = 2000;
+
+/**
+ * Shrinks an over-long reply instead of dropping it.
+ *
+ * Meta used to throw `META_AUTO_REPLY_INVALID_RESPONSE` past 2000 characters,
+ * which burned attempts on a reply that would never fit and ended with the
+ * customer getting nothing; WhatsApp already truncated at the last line or
+ * space. Same rule for both: keep everything up to the last sentence break
+ * before the cap (or hard-slice as a last resort).
+ */
+export function truncateAutoReplyText(
+  text: string,
+  limit: number = autoReplyMaxReplyLength,
+): string {
+  if (text.length <= limit) return text;
+  const sliced = text.slice(0, limit);
+  const lastBreak = Math.max(sliced.lastIndexOf("\n"), sliced.lastIndexOf(" "));
+  return (lastBreak > limit - 200 ? sliced.slice(0, lastBreak) : sliced).trim();
+}
+
+// ---------------------------------------------------------------------------
 // Pause on a limit that lifts by itself
 // ---------------------------------------------------------------------------
 

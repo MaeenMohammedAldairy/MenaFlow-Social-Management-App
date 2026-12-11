@@ -25,6 +25,7 @@ import { formatArabicDateTime, formatArabicNumber } from "@/lib/formatting";
 import { formatUserErrorMessage } from "@/lib/user-error-message";
 import {
   confirmMetaInboxReplyNotSent,
+  dismissMetaAutoReplyDraft,
   getMetaInbox,
   retryMetaAutoReply,
   sendMetaInboxReply,
@@ -111,6 +112,17 @@ function InboxConversationContent({ userId }: { userId: string | null }) {
       queryClient.invalidateQueries({ queryKey: inboxListQueryKey }),
   });
 
+  const dismissAutoReplyDraft = useMutation({
+    mutationFn: (item: MetaInboxItem) => dismissMetaAutoReplyDraft(item.id),
+    onSuccess: () => setActionError(null),
+    onError: (error) =>
+      setActionError(
+        formatUserErrorMessage(error, "تعذر تجاهل الاقتراح."),
+      ),
+    onSettled: () =>
+      queryClient.invalidateQueries({ queryKey: inboxListQueryKey }),
+  });
+
   const retryAutoReply = useMutation({
     mutationFn: (item: MetaInboxItem) => retryMetaAutoReply(item.id),
     onSuccess: () => setActionError(null),
@@ -129,10 +141,14 @@ function InboxConversationContent({ userId }: { userId: string | null }) {
     (item, index, items) =>
       items.findIndex((candidate) => candidate.id === item.id) === index,
   );
-  const items = loadedItems.sort((first, second) => {
-    const byDate = Date.parse(second.occurredAt) - Date.parse(first.occurredAt);
-    return byDate || second.id.localeCompare(first.id);
-  });
+  const items = loadedItems
+    .sort(
+      (first, second) => {
+        const byDate =
+          Date.parse(second.occurredAt) - Date.parse(first.occurredAt);
+        return byDate || second.id.localeCompare(first.id);
+      },
+    );
   const lastPage = olderPages.at(-1);
   const hasMore = lastPage?.hasMore ?? inbox.data?.hasMore ?? false;
   const nextCursor = lastPage?.nextCursor ?? inbox.data?.nextCursor ?? null;
@@ -156,9 +172,7 @@ function InboxConversationContent({ userId }: { userId: string | null }) {
           : { ...page, hasMore: false, nextCursor: null },
       ]);
     } catch (error) {
-      setOlderError(
-        formatUserErrorMessage(error, "تعذر تحميل العناصر الأقدم."),
-      );
+      setOlderError(formatUserErrorMessage(error, "تعذر تحميل العناصر الأقدم."));
     } finally {
       setLoadingOlder(false);
     }
@@ -293,7 +307,9 @@ function InboxConversationContent({ userId }: { userId: string | null }) {
                 name="message-circle"
                 size={21}
                 color={
-                  platform === "instagram" ? colors.instagram : colors.facebook
+                  platform === "instagram"
+                    ? colors.instagram
+                    : colors.facebook
                 }
               />
             </View>
@@ -304,7 +320,11 @@ function InboxConversationContent({ userId }: { userId: string | null }) {
                   { backgroundColor: colors.secondary },
                 ]}
               >
-                <Icon name="message-circle" size={14} color={colors.primary} />
+                <Icon
+                  name="message-circle"
+                  size={14}
+                  color={colors.primary}
+                />
                 <Text style={[styles.count, { color: colors.foreground }]}>
                   {formatArabicNumber(messageCount)} رسالة محمّلة
                 </Text>
@@ -315,7 +335,11 @@ function InboxConversationContent({ userId }: { userId: string | null }) {
                   { backgroundColor: colors.secondary },
                 ]}
               >
-                <Icon name="message-square" size={14} color={colors.primary} />
+                <Icon
+                  name="message-square"
+                  size={14}
+                  color={colors.primary}
+                />
                 <Text style={[styles.count, { color: colors.foreground }]}>
                   {formatArabicNumber(commentCount)} تعليق محمّل
                 </Text>
@@ -366,6 +390,18 @@ function InboxConversationContent({ userId }: { userId: string | null }) {
                     setActionError(null);
                     reply.mutate({ item, text: drafts[item.id]?.trim() ?? "" });
                   }}
+                  onSendAutoReplyDraft={(text) => {
+                    setActionError(null);
+                    reply.mutate({ item, text });
+                  }}
+                  onDismissAutoReplyDraft={() => {
+                    setActionError(null);
+                    dismissAutoReplyDraft.mutate(item);
+                  }}
+                  dismissingAutoReplyDraft={
+                    dismissAutoReplyDraft.isPending &&
+                    dismissAutoReplyDraft.variables?.id === item.id
+                  }
                   onConfirmUnknown={() => {
                     setActionError(null);
                     confirmRetry.mutate(item);
@@ -450,17 +486,12 @@ const styles = StyleSheet.create({
     paddingVertical: 14,
   },
   loadOlderLoadingText: { fontSize: 13, fontWeight: "700" },
-  loadOlderRetry: {
-    minHeight: 44,
-    justifyContent: "center",
-    alignItems: "center",
-    paddingVertical: 14,
-  },
-  loadOlderRetryText: { fontSize: 14, fontWeight: "700", textAlign: "center" },
+  loadOlderRetry: { minHeight: 44, justifyContent: "center", alignItems: "center", paddingVertical: 14 },
+  loadOlderRetryText: { fontSize: 13.5, fontWeight: "700", textAlign: "center" },
   summary: { gap: 10, padding: 14 },
   summaryTop: { flexDirection: "row", alignItems: "center", gap: 10 },
   summaryCopy: { flex: 1, gap: 3 },
-  summaryName: { fontSize: 15, fontWeight: "700", textAlign: "right" },
+  summaryName: { fontSize: 14.5, fontWeight: "700", textAlign: "right" },
   summaryMeta: { fontSize: 13, textAlign: "right" },
   counts: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   countBadge: {
@@ -473,16 +504,10 @@ const styles = StyleSheet.create({
   },
   count: { fontSize: 12, textAlign: "right", fontWeight: "700" },
   timeline: { gap: 0 },
-  /*
-   * The timeline rail is interleaved RTL content, so its gutter must be
-   * logical: `paddingLeft`/`left` are physical, and under the app's forced RTL
-   * they put the coloured dot and connector on the *end* side of the card, where
-   * they overlapped nothing and read as a stray dot floating between cards.
-   */
-  timelineItem: { position: "relative", paddingStart: 12, paddingBottom: 14 },
+  timelineItem: { position: "relative", paddingLeft: 12, paddingBottom: 14 },
   timelineMarker: {
     position: "absolute",
-    start: 0,
+    left: 0,
     top: 17,
     width: 7,
     height: 7,
@@ -491,7 +516,7 @@ const styles = StyleSheet.create({
   },
   timelineConnector: {
     position: "absolute",
-    start: 3,
+    left: 3,
     top: 27,
     bottom: 0,
     width: 1,

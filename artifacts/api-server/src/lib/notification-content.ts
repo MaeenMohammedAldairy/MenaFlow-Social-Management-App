@@ -16,6 +16,7 @@ export const NOTIFICATION_EVENT_TYPES = [
   "new_order",
   "quota_exhausted",
   "subscription_warning",
+  "auto_reply_draft",
 ] as const;
 
 export type NotificationEventType = (typeof NOTIFICATION_EVENT_TYPES)[number];
@@ -74,6 +75,22 @@ export type NotificationDraft =
       customerName?: string | null;
       /** Pre-formatted for display, including its currency symbol. */
       totalLabel?: string | null;
+      at: Date;
+    }
+  | {
+      /**
+       * The automatic reply was generated but failed the deterministic fact
+       * check even after one self-correction pass. It was NOT sent; the
+       * suggestion is parked for the merchant to review, edit and send by
+       * hand. One alert per conversation per hour.
+       */
+      eventType: "auto_reply_draft";
+      /** "facebook" | "instagram" | "whatsapp". */
+      channel: "facebook" | "instagram" | "whatsapp";
+      /** Meta person id for the deep link; absent for WhatsApp. */
+      conversationId?: string | null;
+      /** `facebook` or `instagram`; only meaningful with a conversationId. */
+      platform?: string | null;
       at: Date;
     }
   | {
@@ -351,6 +368,33 @@ export function buildNotificationContent(
         // No time bucket: an order id is already unique, and this is what makes
         // a retried enqueue idempotent instead of announcing the order twice.
         dedupeKey: draft.orderId,
+      };
+    }
+
+    case "auto_reply_draft": {
+      const route =
+        draft.channel !== "whatsapp" && draft.conversationId
+          ? `/inbox/${encodeURIComponent(draft.conversationId)}?platform=${encodeURIComponent(draft.platform ?? "facebook")}`
+          : "/inbox/whatsapp";
+      return {
+        eventType: draft.eventType,
+        title: truncateText("رد يحتاج اعتمادك", MAX_TITLE_LENGTH),
+        body: truncateText(
+          "أوقف الرد الآلي قبل الإرسال لعدم مطابقته الكتالوج — افتح المحادثة واعتمده.",
+          MAX_BODY_LENGTH,
+        ),
+        data: fitData({
+          route,
+          eventType: draft.eventType,
+          channel: draft.channel,
+          ...(draft.conversationId
+            ? { conversationId: draft.conversationId }
+            : {}),
+          ...(draft.platform ? { platform: draft.platform } : {}),
+        }),
+        // One alert per conversation per hour — the same bound the hourly
+        // ceiling uses, so a chatty customer does not flood the lock screen.
+        dedupeKey: `auto_reply_draft:${draft.channel}:${draft.conversationId ?? "chat"}:${hourBucket(draft.at)}`,
       };
     }
 

@@ -370,6 +370,7 @@ function WhatsAppDirectInboxContent({ userId }: { userId: string | null }) {
                 key={message.id}
                 message={message}
                 onConfirmNotSent={() => confirmNotSent.mutate(message.id)}
+                onUseSuggestion={(text) => setDraft(text)}
                 confirming={
                   confirmNotSent.isPending &&
                   confirmNotSent.variables === message.id
@@ -485,16 +486,22 @@ function DirectMessageBubble({
   message,
   onConfirmNotSent,
   confirming,
+  onUseSuggestion,
 }: {
   message: WhatsAppDirectMessage;
   onConfirmNotSent: () => void;
   confirming: boolean;
+  onUseSuggestion?: (text: string) => void;
 }) {
   const colors = useColors();
+  const isSuggestion =
+    message.direction === "outbound" &&
+    message.status === "failed" &&
+    message.errorCode === "AUTO_REPLY_FACTS_UNVERIFIED";
   const isBusiness = message.direction === "outbound";
   const isUnknown =
     message.status === "unknown" || message.autoReplyStatus === "unknown";
-  const failureMessage = sendFailureMessage(message);
+  const failureMessage = isSuggestion ? null : sendFailureMessage(message);
   const suppressedMessage = suppressedAutoReplyMessage(message);
   const pausedReplyMessage = whatsAppAutoReplyPausedMessage(
     message.autoReplyErrorCode,
@@ -528,6 +535,21 @@ function DirectMessageBubble({
         <Text style={{ color: colors.mutedForeground, textAlign: "right", fontSize: 12 }}>
           {messageTypeLabel}
         </Text>
+      ) : null}
+      {isSuggestion ? (
+        <View style={styles.suggestionBlock}>
+          <Text
+            accessibilityRole="alert"
+            style={{ color: colors.warning, textAlign: "right", fontSize: 12 }}
+          >
+            اقتراح رد آلي — لم يُرسل لعدم مطابقته الكتالوج
+          </Text>
+          <ActionButton
+            label="استخدم هذا الاقتراح في الرد"
+            icon="sparkles"
+            onPress={() => onUseSuggestion?.(message.text ?? "")}
+          />
+        </View>
       ) : null}
       {isUnknown ? (
         <View style={styles.unknownBlock}>
@@ -587,6 +609,7 @@ const styles = StyleSheet.create({
   messageList: { gap: 10 },
   messageBubble: { maxWidth: "80%", gap: 6, borderWidth: 1, borderRadius: 12, padding: 10 },
   messageHeader: { flexDirection: "row", justifyContent: "space-between", gap: 8 },
+  suggestionBlock: { gap: 8 },
   unknownBlock: { gap: 8 },
   composer: { flexDirection: "row", alignItems: "flex-end", gap: 8 },
   input: {

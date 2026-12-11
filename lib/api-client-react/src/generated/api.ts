@@ -40,6 +40,7 @@ import type {
   CurrentWorkspace,
   DeleteMetaConnectionParams,
   DeleteWhatsAppConnectionParams,
+  DismissMetaAutoReplyDraft200,
   ExtractWhatsAppProductsInput,
   ExtractWhatsAppProductsResponse,
   FacebookPostVerification,
@@ -7708,6 +7709,82 @@ export function useListMetaInbox<TData = Awaited<ReturnType<typeof listMetaInbox
 
 
 
+
+export const getDismissMetaAutoReplyDraftUrl = (id: string,) => {
+
+
+
+
+  return `/api/social/meta-inbox/items/${id}/draft/dismiss`
+}
+
+/**
+ * Removes the saved suggestion without sending it. The next automatic reply for this conversation is not affected.
+ * @summary Dismiss the withheld automatic reply suggestion
+ */
+export const dismissMetaAutoReplyDraft = async (id: string, options?: Parameters<typeof customFetch>[1]): Promise<DismissMetaAutoReplyDraft200> => {
+
+  return customFetch<DismissMetaAutoReplyDraft200>(getDismissMetaAutoReplyDraftUrl(id),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getDismissMetaAutoReplyDraftMutationKey = () => ['dismissMetaAutoReplyDraft'] as const;
+
+export const getDismissMetaAutoReplyDraftMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof dismissMetaAutoReplyDraft>>, TError,DismissMetaAutoReplyDraftMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof dismissMetaAutoReplyDraft>>, TError,DismissMetaAutoReplyDraftMutationVariables, TContext> => {
+
+const mutationKey = getDismissMetaAutoReplyDraftMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof dismissMetaAutoReplyDraft>>, DismissMetaAutoReplyDraftMutationVariables> = (props) => {
+          const {id} = props ?? {};
+
+          return  dismissMetaAutoReplyDraft(id,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DismissMetaAutoReplyDraftMutationResult = NonNullable<Awaited<ReturnType<typeof dismissMetaAutoReplyDraft>>>
+
+    export type DismissMetaAutoReplyDraftMutationError = ErrorType<ApiError>
+    export type DismissMetaAutoReplyDraftMutationVariables = {id: string}
+
+    /**
+ * Removes the saved suggestion without sending it. The next automatic reply for this conversation is not affected.
+ * @summary Dismiss the withheld automatic reply suggestion
+ */
+export const useDismissMetaAutoReplyDraft = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof dismissMetaAutoReplyDraft>>, TError,DismissMetaAutoReplyDraftMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof dismissMetaAutoReplyDraft>>,
+        TError,
+        DismissMetaAutoReplyDraftMutationVariables,
+        TContext
+      > => {
+      return useMutation(getDismissMetaAutoReplyDraftMutationOptions(options), queryClient);
+    }
 
 export const getSendMetaInboxReplyUrl = (id: string,) => {
 

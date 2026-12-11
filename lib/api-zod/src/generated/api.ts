@@ -3414,8 +3414,31 @@ export const ListMetaInboxResponse = zod.object({
   "repliedAt": zod.string().datetime({"offset":true}).nullable(),
   "replyStatus": zod.union([zod.literal('sending'),zod.literal('unknown'),zod.literal('null'),zod.literal(null)]).nullable(),
   "autoReplyStatus": zod.union([zod.literal('queued'),zod.literal('processing'),zod.literal('sending'),zod.literal('sent'),zod.literal('failed'),zod.literal('skipped'),zod.literal('unknown'),zod.literal('null'),zod.literal(null)]).nullable(),
-  "autoReplyErrorCode": zod.string().nullable()
+  "autoReplyErrorCode": zod.string().nullable(),
+  "autoReplyDraft": zod.object({
+  "text": zod.string(),
+  "code": zod.string().nullish(),
+  "at": zod.string().datetime({"offset":true}).nullish()
+}).nullable().describe('A reply that failed the automatic fact check and was saved for the merchant to review instead of being sent. Null once the merchant sends any reply or dismisses the suggestion.')
 }).describe('One message or comment from Facebook or Instagram. `autoReplyStatus` and `autoReplyErrorCode` come from the job that acted on the item, so a screen can explain why no reply went out instead of showing a generic failure.'))
+})
+
+
+/**
+ * Removes the saved suggestion without sending it. The next automatic reply for this conversation is not affected.
+ * @summary Dismiss the withheld automatic reply suggestion
+ */
+export const dismissMetaAutoReplyDraftPathIdMin = 1;
+
+
+
+export const DismissMetaAutoReplyDraftParams = zod.object({
+  "id": zod.coerce.string().min(dismissMetaAutoReplyDraftPathIdMin).describe('Identifier of an inbox item — a message or a comment')
+})
+
+export const DismissMetaAutoReplyDraftResponse = zod.object({
+  "dismissed": zod.literal(true),
+  "itemId": zod.string()
 })
 
 

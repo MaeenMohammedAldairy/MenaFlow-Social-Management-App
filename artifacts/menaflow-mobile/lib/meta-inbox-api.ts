@@ -14,6 +14,7 @@
 import {
   listMetaInbox as generatedListMetaInbox,
   sendMetaInboxReply as generatedSendMetaInboxReply,
+  dismissMetaAutoReplyDraft as generatedDismissMetaAutoReplyDraft,
   retryMetaInboxAutoReply as generatedRetryMetaInboxAutoReply,
   confirmMetaInboxReplyNotSent as generatedConfirmMetaInboxReplyNotSent,
   getMetaAutoReplySettings as generatedGetMetaAutoReplySettings,
@@ -54,7 +55,14 @@ export type InboundDiagnosticIssue = DiagnosticIssue;
 /** The "all" tab is a client-side union; the wire only knows the two platforms. */
 export type InboxPlatform = "all" | MetaInboxPlatform | "whatsapp";
 
-export { metaInboxPersonId } from "./inbox-count";
+export function metaInboxPersonId(item: MetaInboxItem): string {
+  return (
+    item.actorId ||
+    (item.kind === "message"
+      ? item.conversationId || item.externalId
+      : item.externalId)
+  );
+}
 
 export type MetaInboxQuery = {
   cursor?: string;
@@ -104,6 +112,12 @@ export async function sendMetaInboxReply(
   text: string,
 ): Promise<{ sent: boolean }> {
   return generatedSendMetaInboxReply(itemId, { text });
+}
+
+export async function dismissMetaAutoReplyDraft(
+  itemId: string,
+): Promise<{ dismissed: true }> {
+  return generatedDismissMetaAutoReplyDraft(itemId);
 }
 
 export async function retryMetaAutoReply(itemId: string): Promise<{

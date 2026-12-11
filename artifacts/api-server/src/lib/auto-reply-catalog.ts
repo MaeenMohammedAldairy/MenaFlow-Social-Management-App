@@ -74,7 +74,7 @@ export function toCatalogSummaryItems(
       name: row.name,
       price: formatMetaAutoReplyPrice(row.price),
       currency: row.currency,
-      availability: row.availability,
+      availability: effectiveProductAvailability(row),
       ...(availableQuantity !== null ? { availableQuantity } : {}),
     });
     if (items.length >= limit) break;
@@ -108,7 +108,7 @@ export function toMetaAutoReplyProductContext(
     ...(accessories.length > 0 ? { accessories } : {}),
     price: formatMetaAutoReplyPrice(product.price),
     currency: product.currency,
-    availability: product.availability,
+    availability: effectiveProductAvailability(product),
     ...(availableQuantity !== null ? { availableQuantity } : {}),
     verifiedAt: product.verifiedAt?.toISOString() ?? "",
   };
@@ -136,7 +136,7 @@ export function toWhatsAppAutoReplyProductContext(
     aliases: product.aliases,
     price: formatMetaAutoReplyPrice(product.price),
     currency: product.currency,
-    availability: product.availability,
+    availability: effectiveProductAvailability(product),
     ...(availableQuantity !== null ? { availableQuantity } : {}),
     description: product.description,
     ...(features.length > 0 ? { features } : {}),
@@ -245,6 +245,25 @@ export async function loadAutoReplyProductCandidates(input: {
     .where(and(baseWhere, termPredicate))
     .orderBy(desc(products.updatedAt))
     .limit(FUZZY_CANDIDATE_CAP);
+}
+
+export function effectiveProductAvailability(
+  product: Pick<
+    AutoReplyCatalogRow,
+    "availability" | "inventoryTracked" | "stockOnHand" | "stockReserved"
+  >,
+): AutoReplyCatalogRow["availability"] {
+  // A merchant may have flipped to in_stock while the stock was zeroed since
+  // (reservation, write-off, sync drift). If the product is tracked and there
+  // is nothing available, the truthful display — and the facts handed to the
+  // model — say out_of_stock, not in_stock.
+  if (
+    product.availability === "in_stock" &&
+    availableProductQuantity(product) === 0
+  ) {
+    return "out_of_stock";
+  }
+  return product.availability;
 }
 
 export type ResolvedAutoReplyCatalogContext = {

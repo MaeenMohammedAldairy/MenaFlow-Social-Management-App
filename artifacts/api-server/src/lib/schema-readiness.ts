@@ -255,10 +255,17 @@ export const REQUIRED_SCHEMA_COLUMNS: Readonly<
     "workspace_id",
     "created_at",
   ],
+  mena_meta_auto_reply_jobs: [
+    "auto_reply_decision",
+  ],
+  mena_meta_auto_reply_settings: [
+    "auto_reply_tested_hash",
+  ],
   mena_whatsapp_auto_reply_events: [
     "attempts",
     "next_run_at",
     "lease_expires_at",
+    "auto_reply_decision",
   ],
   mena_whatsapp_bundle_member_overrides: [
     "id",

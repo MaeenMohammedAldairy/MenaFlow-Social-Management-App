@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
@@ -13,12 +13,31 @@ import {
 const here = dirname(fileURLToPath(import.meta.url));
 const mobileDir = resolve(here, "..");
 const repoRoot = resolve(here, "..", "..", "..");
-const pushMigration = join(
-  repoRoot,
-  "supabase",
-  "migrations",
-  "20261211021235_subscription_warning_notifications.sql",
-);
+const migrationsDir = join(repoRoot, "supabase", "migrations");
+
+/**
+ * The constraint that defines which event types the outbox may hold, as of the
+ * newest migration that redefines it. Read from the directory rather than from
+ * the migration that introduced the table: later migrations widened the check
+ * to add `subscription_warning` and `auto_reply_draft`, and pinning this test to
+ * the original file would reconcile against a frozen past.
+ */
+function latestEventTypeConstraint() {
+  const files = readdirSync(migrationsDir)
+    .filter((name) => name.endsWith(".sql"))
+    .sort();
+  let block = null;
+  let file = null;
+  for (const name of files) {
+    const sql = readFileSync(join(migrationsDir, name), "utf8");
+    const match = /event_type IN \(([^)]*)\)/s.exec(sql);
+    if (match) {
+      block = match;
+      file = name;
+    }
+  }
+  return { block, file };
+}
 
 /** Every `.ts`/`.tsx` source file of the mobile app, excluding dependencies. */
 function mobileSources(dir = mobileDir, found = []) {
@@ -34,16 +53,16 @@ function mobileSources(dir = mobileDir, found = []) {
 test("the known event types are exactly the ones the database allows", () => {
   // The server's outbox cannot hold an event type outside this constraint, so a
   // client union that drifts from it either invents a type that can never arrive
-  // or misses one that can. Reconciled against the migration rather than against
-  // a copy, because the migration is what actually runs.
-  assert.ok(existsSync(pushMigration), `الترحيل غير موجود: ${pushMigration}`);
-  const sql = readFileSync(pushMigration, "utf8");
-  const block = /event_type IN \(([^)]*)\)/s.exec(sql);
+  // or misses one that can. Reconciled against the newest migration that defines
+  // the constraint, because that is what actually runs.
+  const { block, file } = latestEventTypeConstraint();
   assert.ok(block, "لم يُعثر على قيد event_type في الترحيل");
   const fromDatabase = [...block[1].matchAll(/'([^']+)'/g)]
     .map((m) => m[1])
     .sort();
 
+  // `file` names the migration the constraint was taken from.
+  assert.ok(file, "no migration defines the event_type constraint");
   assert.deepEqual(
     [...KNOWN_ALERT_EVENT_TYPES].sort(),
     fromDatabase,
@@ -131,6 +150,8 @@ test("a publication failure asks for a post sync, and only it does", () => {
   assert.equal(postsSyncForAlertData({ eventType: "customer_message" }), false);
   assert.equal(postsSyncForAlertData({ eventType: "new_order" }), false);
   assert.equal(postsSyncForAlertData({ eventType: "quota_exhausted" }), false);
+  assert.equal(postsSyncForAlertData({ eventType: "subscription_warning" }), false);
+  assert.equal(postsSyncForAlertData({ eventType: "auto_reply_draft" }), false);
 });
 
 test("every event type this build knows has an explicit posts decision", () => {
@@ -158,4 +179,12 @@ test("malformed payloads ask for no post sync rather than crashing", () => {
       `كان يجب رفض: ${JSON.stringify(payload) ?? String(payload)}`,
     );
   }
+});
+
+test("a withheld auto-reply draft refreshes both inboxes and any open thread", () => {
+  assert.deepEqual(
+    queryPrefixesForAlertData({ eventType: "auto_reply_draft" }),
+    [["meta-inbox"], ["whatsapp-direct-inbox"], ["whatsapp-direct-messages"]],
+  );
+  assert.equal(postsSyncForAlertData({ eventType: "auto_reply_draft" }), false);
 });

@@ -504,3 +504,56 @@ test("subscription warnings are distinct per threshold, meter, period and trial"
   assert.equal(trial.data.route, "/(tabs)/more/settings");
   assert.match(buildNotificationContent({ eventType: "quota_exhausted", meter: "channels", used: 2, limit: 2, periodKey: "2026-12", at }).body, /افصل قناة/);
 });
+
+test("auto_reply_draft: Meta conversation routes to the thread, WhatsApp lands on the inbox", () => {
+  const meta = buildNotificationContent({
+    eventType: "auto_reply_draft",
+    channel: "facebook",
+    conversationId: "1234567890",
+    platform: "facebook",
+    at: new Date("2026-12-07T10:00:00Z"),
+  });
+  assert.equal(meta.data.route, "/inbox/1234567890?platform=facebook");
+  assert.equal(meta.eventType, "auto_reply_draft");
+  assert.match(meta.title, /اعتماد/);
+  assert.ok(meta.body.length <= 140);
+  assert.match(meta.dedupeKey, /^auto_reply_draft:facebook:1234567890:/);
+
+  const instagram = buildNotificationContent({
+    eventType: "auto_reply_draft",
+    channel: "instagram",
+    conversationId: "987654321",
+    platform: "instagram",
+    at: new Date("2026-12-07T10:30:00Z"),
+  });
+  assert.equal(instagram.data.route, "/inbox/987654321?platform=instagram");
+
+  const whatsapp = buildNotificationContent({
+    eventType: "auto_reply_draft",
+    channel: "whatsapp",
+    at: new Date("2026-12-07T11:00:00Z"),
+  });
+  assert.equal(whatsapp.data.route, "/inbox/whatsapp");
+  assert.match(whatsapp.dedupeKey, /^auto_reply_draft:whatsapp:chat:/);
+  assert.ok(whatsapp.data.route.length <= 60);
+});
+
+test("auto_reply_draft: two withheld replies in the same conversation share one hourly alert", () => {
+  const at = new Date("2026-12-07T10:05:00Z");
+  const later = new Date("2026-12-07T10:25:00Z");
+  const first = buildNotificationContent({
+    eventType: "auto_reply_draft",
+    channel: "facebook",
+    conversationId: "1234567890",
+    platform: "facebook",
+    at,
+  });
+  const second = buildNotificationContent({
+    eventType: "auto_reply_draft",
+    channel: "facebook",
+    conversationId: "1234567890",
+    platform: "facebook",
+    at: later,
+  });
+  assert.equal(first.dedupeKey, second.dedupeKey);
+});

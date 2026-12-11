@@ -128,6 +128,7 @@ export const menaMetaAutoReplySettings = pgTable(
       .notNull()
       .default("friendly_professional"),
     instructions: text("instructions").notNull().default(""),
+    autoReplyTestedHash: text("auto_reply_tested_hash"),
     updatedAt: timestamp("updated_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -180,6 +181,11 @@ export const menaMetaAutoReplyJobs = pgTable(
       .defaultNow(),
     leaseExpiresAt: timestamp("lease_expires_at", { withTimezone: true }),
     errorCode: text("error_code"),
+    /** How the reply pipeline decided: grounded/corrected/clarification/withheld.
+     *  Null on rows recorded before the decision telemetry existed. */
+    autoReplyDecision: text("auto_reply_decision").$type<
+      "grounded" | "corrected" | "clarification" | "withheld"
+    >(),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
