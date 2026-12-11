@@ -12,6 +12,7 @@ import { CairoText as Text } from "@/components/CairoTypography";
 import { LucideIcon as Icon } from "@/components/LucideIcon";
 import { EmptyState, Panel } from "@/components/Ui";
 import { isLocalAuthDisabled } from "@/constants/auth";
+import { useWorkspace } from "@/context/WorkspaceContext";
 import { useColors } from "@/hooks/useColors";
 import {
   formatArabicDate,
@@ -99,6 +100,7 @@ export function PostAnalyticsHistoryPanel({
   userId: string | null;
 }) {
   const colors = useColors();
+  const { activeWorkspaceId, scopeReady } = useWorkspace();
   const [days, setDays] = useState<"7" | "30" | "90">("30");
   const [channel, setChannel] = useState<"all" | "facebook" | "instagram">(
     "all",
@@ -126,15 +128,17 @@ export function PostAnalyticsHistoryPanel({
     queryKey: [
       ...getGetPostAnalyticsHistoryQueryKey(postId, params),
       userId ?? "local",
+      activeWorkspaceId,
     ],
     queryFn: () => getPostAnalyticsHistory(postId, params),
-    enabled: Boolean(postId) && (isLocalAuthDisabled || Boolean(userId)),
+    enabled:
+      scopeReady && Boolean(postId) && (isLocalAuthDisabled || Boolean(userId)),
     staleTime: 60_000,
     refetchOnWindowFocus: false,
     retry: 1,
     // This panel renders its own Arabic error and retry button; raising the
     // app-wide "server error" banner too would duplicate the same failure.
-    meta: { suppressGlobalApiError: true },
+    meta: { suppressGlobalApiError: true, suppressGlobalServerError: true },
   });
   const publications = query.data?.publications ?? [];
 
@@ -247,7 +251,7 @@ export function PostAnalyticsHistoryPanel({
           : null}
         {chips(METRICS, metric, setMetric)}
 
-        {query.isLoading ? (
+        {!scopeReady || query.isLoading ? (
           <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 8 }}>
             <ActivityIndicator size="small" color={colors.primary} />
             <Text style={[styles.caption, { color: colors.mutedForeground }]}>

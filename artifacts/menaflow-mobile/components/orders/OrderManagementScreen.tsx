@@ -41,6 +41,7 @@ import {
   FilterSheet,
 } from "@/components/FilterBar";
 import { isLocalAuthDisabled } from "@/constants/auth";
+import { useWorkspace } from "@/context/WorkspaceContext";
 import { useColors } from "@/hooks/useColors";
 import {
   formatArabicCurrency,
@@ -222,6 +223,7 @@ function OrderManagementContent({
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const queryClient = useQueryClient();
+  const { activeWorkspaceId, scopeReady } = useWorkspace();
   const params = useLocalSearchParams<{
     sourceMetaInboxItemId?: string | string[];
     customerName?: string | string[];
@@ -261,6 +263,20 @@ function OrderManagementContent({
   const [sourceMetaInboxItemId, setSourceMetaInboxItemId] = useState(
     initialSourceId ?? "",
   );
+  useEffect(() => {
+    if (!initialSourceId && !initialCustomerName && !initialCustomerPhone) {
+      return;
+    }
+    setShowForm(true);
+    setSourceMetaInboxItemId(initialSourceId ?? "");
+    if (initialCustomerName !== undefined) {
+      setCustomerName(initialCustomerName);
+    }
+    if (initialCustomerPhone !== undefined) {
+      setCustomerPhone(initialCustomerPhone);
+    }
+    setClientRequestId(null);
+  }, [initialCustomerName, initialCustomerPhone, initialSourceId]);
   const [clientRequestId, setClientRequestId] = useState<string | null>(null);
   const [quantities, setQuantities] = useState<Record<string, number>>({});
   const [productSearch, setProductSearch] = useState("");
@@ -283,6 +299,7 @@ function OrderManagementContent({
   const queryKey = [
     "orders",
     userId ?? "local",
+    activeWorkspaceId,
     statusFilter,
     debouncedSearch,
   ] as const;
@@ -319,12 +336,15 @@ function OrderManagementContent({
       )
         ? 5_000
         : false,
-    enabled: isLocalAuthDisabled || Boolean(userId),
+    enabled: scopeReady && (isLocalAuthDisabled || Boolean(userId)),
+    meta: { suppressGlobalServerError: true },
   });
   const products = useQuery({
-    queryKey: ["order-products", userId ?? "local"],
+    queryKey: ["order-products", userId ?? "local", activeWorkspaceId],
     queryFn: () => getProductCatalog(),
-    enabled: (isLocalAuthDisabled || Boolean(userId)) && showForm,
+    enabled:
+      scopeReady && (isLocalAuthDisabled || Boolean(userId)) && showForm,
+    meta: { suppressGlobalServerError: true },
   });
   const createMutation = useMutation({
     mutationFn: createOrder,
@@ -1205,7 +1225,7 @@ function OrderManagementContent({
                     </Pressable>
                   ) : null}
                 </View>
-                {products.isPending ? (
+                {!scopeReady || products.isPending ? (
                   <Text
                     style={[
                       styles.inlineNotice,
@@ -1484,7 +1504,7 @@ function OrderManagementContent({
           </View>
         }
         ListEmptyComponent={
-          orders.isPending ? (
+          !scopeReady || orders.isPending ? (
             <View
               accessible
               accessibilityLabel="جارٍ تحميل الطلبات"
