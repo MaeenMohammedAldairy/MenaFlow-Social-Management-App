@@ -1,3 +1,6 @@
+-- Applied on the live project as 20261211031130_auto_reply_decision
+-- (see APPLIED_UNDER_ANOTHER_VERSION in migration-history.test.mjs).
+--
 -- Telemetry for the self-correcting auto-reply pipeline: how the pipeline
 -- decided for each job/event. Null on rows recorded before this column
 -- existed; the owner console reads it to show "نجح من أول محاولة / صُحّح ذاتيًا /

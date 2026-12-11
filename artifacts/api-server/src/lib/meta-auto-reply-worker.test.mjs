@@ -18,6 +18,10 @@ async function loadMetaWorker({ item, connection, settings, sendReply, generateR
       "products",
       "menaWhatsAppMessageMedia",
       "posts",
+      "menaWhatsAppAutoReplyEvents",
+      "pushNotificationOutbox",
+      "pushNotificationTokens",
+      "workspaceMembers",
     ].map((n) => [n, table(n)]),
   );
 
@@ -34,17 +38,22 @@ async function loadMetaWorker({ item, connection, settings, sendReply, generateR
     select: () => {
       let tbl = "";
       const chain = {
+        _forUpdate: false,
         from: (t) => { tbl = t.__table; return chain; },
         innerJoin: () => chain,
         where: () => chain,
         orderBy: () => chain,
         limit: () => chain,
-        for: () => chain,
+        for: () => { chain._forUpdate = true; return chain; },
         then: (resolve) => {
           if (tbl === "menaMetaInboxItems") return resolve([item]);
           if (tbl === "menaMetaConnections") return resolve([connection]);
           if (tbl === "menaMetaAutoReplySettings") return resolve([settings]);
-          if (tbl === "menaMetaAutoReplyJobs") return resolve([{ total: 0 }]);
+          if (tbl === "menaMetaAutoReplyJobs") {
+            // The claim query uses SELECT ... FOR UPDATE; count/superseded checks do not.
+            if (chain._forUpdate) return resolve([jobRow]);
+            return resolve([]);
+          }
           return resolve([]);
         },
       };
@@ -81,20 +90,28 @@ async function loadMetaWorker({ item, connection, settings, sendReply, generateR
     generateReply,
   };
   const stubs = {
-    "drizzle-orm": `const op=(...a)=>a; export const and=op,asc=op,desc=op,eq=op,gt=op,inArray=op,isNotNull=op,lt=op,lte=op,or=op,sql=op;`,
+    "drizzle-orm": `const op=(...a)=>a; export const and=op,asc=op,desc=op,eq=op,gt=op,inArray=op,isNotNull=op,lt=op,lte=op,or=op,sql=op,notInArray=op,isNull=op,gte=op,ne=op;`,
     "@workspace/db": `
       const __mw = globalThis.__metaWorkerTest;
       export const db = __mw.db;
+      export const pool = { query: async () => ({ rows: [] }) };
       export const {
         menaMetaAutoReplyJobs, menaMetaAutoReplySettings, menaMetaConnections,
         menaMetaInboxItems, productPosts, productPublicationJobs, products,
-        menaWhatsAppMessageMedia, posts,
+        menaWhatsAppMessageMedia, posts, menaWhatsAppAutoReplyEvents,
+        pushNotificationOutbox, pushNotificationTokens, workspaceMembers,
       } = __mw.tables;
     `,
     "meta-inbound-recovery.ts": `export const recoverMetaInboundScheduling = async () => {};`,
     "meta-auto-reply": `
       const __mw = globalThis.__metaWorkerTest;
       export const generateMetaAutoReply = (...a) => __mw.generateReply(...a);
+      export const generateMetaAutoReplyDecision = async (...a) => {
+        const r = await __mw.generateReply(...a);
+        if (r && typeof r === 'object' && 'decision' in r) return r;
+        const text = typeof r === 'string' ? r : (r?.reply ?? r?.text ?? '');
+        return { text, decision: 'grounded', verification: { safe: true, reason: null, code: null } };
+      };
       export const metaPostSearchTerms = () => [];
       export const metaAutoReplyEnabled = () => true;
       export const metaBusinessInfoRequested = () => false;
@@ -118,6 +135,8 @@ async function loadMetaWorker({ item, connection, settings, sendReply, generateR
       export const toMetaAutoReplyProductContext = () => null;
     `,
     "auto-reply-policy": `export const autoReplyLoopGuardCode = "LOOP_GUARD"; export const autoReplySupersededCode = "SUPERSEDED";`,
+    "auto-reply-decision": `export const recordAutoReplyDecision = async () => {};`,
+    "push-notifications": `export const notifyAutoReplyDraft = async () => {}; export const notifyCustomerMessage = async () => {};`,
     "auto-reply-failure": `export const planAutoReplyFailure = (_e, attempts, max) => ({ kind: attempts >= max ? "fail" : "retry", status: "failed", errorCode: "REPLY_ERROR", nextRunAt: new Date() });`,
     "meta-order-messages": `export const formatMetaOrderDraftReply = () => "draft";`,
     "meta-order-intake": `export const processMetaOrderIntake = async () => ({ matched: false });`,

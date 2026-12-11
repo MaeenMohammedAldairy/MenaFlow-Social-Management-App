@@ -116,6 +116,7 @@ const LIVE_MIGRATION_HISTORY = [
   "20261211003654:operator_audit_events",
   "20261211014712:clerk_account_deletion_jobs",
   "20261211021235:subscription_warning_notifications",
+  "20261211031130:auto_reply_decision",
 ];
 
 /**
@@ -130,6 +131,7 @@ const APPLIED_UNDER_ANOTHER_VERSION = {
   "20261210120000_extraction_album_member_deleted_reason": "20261209213944",
   "20261210140000_extraction_album_media_unknown_reason": "20261209214235",
   "20261210160000_extraction_album_orphan_reason": "20261209221926",
+  "20261207240000_auto_reply_decision": "20261211031130",
 };
 
 const liveByVersion = new Map(
