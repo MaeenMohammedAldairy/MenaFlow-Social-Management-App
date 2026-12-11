@@ -4,6 +4,20 @@
 في 2026-11-30 وسجل تاريخي فقط — تُقرأ عند الحاجة للتفاصيل، لكن هذه الصفحة هي
 المرجع المعتمد للحالة.
 
+**آخر إصلاح انحراف (2026-12-10):** قاعدة الإنتاج كانت تحمل نسخة هجرة
+`20261209223347_performance_and_fk_indexes` **بلا ملف في المستودع** — ثلاثة فهارس
+على مفاتيح أجنبية (`mena_whatsapp_bundle_member_overrides.message_id`،
+`mena_whatsapp_image_fingerprints.media_id`،
+`mena_whatsapp_product_extraction_jobs.message_id`) موجودة حيّاً ولا ينتجها أي
+مشروع جديد يُبنى من `supabase/migrations/`. أُضيف الملف بنفس بادئة النسخة الحيّة
+(فالنسخة مُسجَّلة سلفاً ⇒ `IF NOT EXISTS` يجعلها no-op على الإنتاج، وتُطبَّق على
+قاعدة جديدة)، وأُضيف حارسان: `migration-history.test.mjs` يقارن تاريخ
+`supabase_migrations.schema_migrations` الحيّ بالدليل ويكشف أي هجرة تُطبَّق خارجه،
+و`migration-index-coverage.test.mjs` يثبّت الفهارس الثلاثة. قياس على سلسلة
+الهجرات كاملة (PGlite): **96 مفتاحاً أجنبياً، 19 منها بلا فهرس صالح** — ثلاثة منها
+كانت بسبب هذا الانحراف، و19 سُجّلت كفجوة معروفة تحتاج قراراً لكل جدول (فهرس مركّب
+يبدأ بالعمود الخطأ لا يخدم القيد).
+
 **آخر إصلاح واجهة (2026-12-08):** جولة إصلاح UI/UX شاملة (53 ملفاً) — إغلاق
 بقايا نمط `primary` على `accent` في الشرائح المختارة (13 موضعاً)، نص أبيض على
 `warningSoft` (1.08:1)، ثلاث توكنات دون AA (`mutedForeground` 4.39–4.44،
@@ -12,7 +26,28 @@
 مستخدماً)، إزالة الحشو الميت أسفل صفحات الويب العريض، اختبار حارس للتباين.
 التفاصيل: `menaflow-ui-fixes-2026-12-08.md`.
 
-**آخر تحقق:** 2026-12-09 (`pnpm verify`: `eslint .` + `typecheck` + **2228** اختباراً ناجحاً / **0** فاشل / **20** متخطّى بلا خادم PG؛ بناء كامل `pnpm build` للخادم ولوحة المالك وتصدير Expo ويب؛ فحص انحراف Drizzle — 56 جدولاً و76 ملف هجرة SQL — وOrval بلا فرق؛ وبوابة CI تفرض تشغيل ملفات PG الـ17 كلها بلا تخطّي PG على `postgres:16-alpine`).
+**آخر تحقق:** 2026-12-10 (إضافي): `node --test` على `migration-history.test.mjs` و`migration-index-coverage.test.mjs` — 7 اختبارات ناجحة؛ إعادة تشغيل سلسلة الهجرات كاملة على PGlite (PostgreSQL 17) لتأكيد أن الملف الجديد يُطبَّق بلا خطأ وأن القياسات أعلاه صحيحة. التحقق الكامل `pnpm verify` على هذه الدفعة يبقى على CI.
+
+**آخر تحقق كامل (2026-12-10، بنفس خطوات `ci.yml` محلياً على PostgreSQL 16):**
+`eslint .` نظيف · `verify-migrations` طُبِّق **82/82** هجرة على قاعدة فارغة
+(**61** جدولاً) · الاختبارات **2316 ناجح / 0 فاشل / 1 متخطّى** مع
+`MENAFLOW_REQUIRE_PG=true` · `verify-pg-tap` أكّد تشغيل **20** ملف PG بلا تخطّي ·
+بوابتا الانحراف (Drizzle + Orval) بلا فرق · typecheck 0 أخطاء · بناء الخادم ولوحة
+المالك و`expo export` ناجحة. **وشُغِّل خط CI نفسه بعد إصلاح ترتيب قائمة الهجرات،
+فصار `verify` أخضر على PR #197.**
+
+**آخر تحقق كامل قبل ذلك:** 2026-12-09 (`pnpm verify`: **2228** اختباراً ناجحاً /
+**0** فاشل / **20** متخطّى بلا خادم PG؛ فحص انحراف Drizzle — 56 جدولاً و76 ملف
+هجرة SQL — وOrval بلا فرق؛ وبوابة CI تفرض تشغيل ملفات PG الـ17 كلها بلا تخطّي PG
+على `postgres:16-alpine`).
+
+**درس من إخفاق CI يوم 2026-12-10:** الملف `schema-readiness.postgres.test.mjs`
+يثبّت قائمة «الهجرات بعد القطع» **بترتيب اسم الملف في المستودع** لا بترتيب النسخة
+الحيّة على Supabase؛ فإدراج `20261209223347_performance_and_fk_indexes.sql`
+بموضع نسخته الحيّة جعل القائمة تخالف المصفوفة ويسقط الاختبار قبل أن يطبّق هجرة
+واحدة. لا يظهر هذا محلياً بلا `MENAFLOW_TEST_DATABASE_URL` لأن الملف يُتخطّى
+كلياً. لذلك صار `ci.yml` يرفع ملف TAP الكامل كـartifact عند فشل خطوة الاختبار،
+لأن سجل المهمة قد لا يكون قابلاً للقراءة من الـAPI.
 
 **آخر تنفيذ (فرع `arena/c8c8110f-menaflow-social-management-app`):** تدقيق وإصلاح شامل عبر الخادم والواجهة والسكربتات (مع دمج `main` #185 و#186): عزل Clerk hooks خلف `isLocalAuthDisabled` في `menaflow-mobile` ودعم `PROVISIONAL` وإعادة تسجيل التوكن عند الإطلاق في `push-notifications.ts`، استعادة حالة `StudioContext` عند تلف التخزين، تطهير ترويسات ومسارات `server/serve.js` وfallback التطوير، بث وسائط المنتجات عبر `stream/promises` `pipeline`، حراسة إعدادات الإنتاج والتنبيهات في `owner-alerts`/`owner-access`، السماح لـEvolution بـ`http:` الداخلي في الإنتاج لمضيفات loopback ومضيف Compose `evolution` فقط، تمرير توكن إلغاء اشتراك Meta عبر `Authorization: Bearer` في `workspace-deletion.ts`، تحصين نبضة SSE في `posts-read.ts` بـ`.unref?.()`، تحسين `expo-push-client.ts`/`push-receipts.ts`/`push-notifications.ts` (دفع وإيصالات حتى 100/1000، احترام `429 Retry-After`، تسوية `unnest` دفعة واحدة، والاحتفاظ بتقارير الحصة 90 يوماً وتنظيف الإيصالات القديمة)، تحويل `PostgresRateLimitStore` للإغلاق الآمن (`503 SERVICE_UNAVAILABLE`) عند تعذر PostgreSQL، استثناء `/api/owner` من `apiRateLimit`، إضافة ترويسات `RateLimit` على `/api/ai/content`، وإضافة العامل رقم 29 `rate-limit-retention` إلى جانب `push-token-retention` في `app-workers.ts`؛ إضافة مقاييس الدفع والإيصالات إلى `GET /api/owner/overview` وبطاقتها في `owner-console`؛ توحيد `periodKey` في `/api/owner`، تمرير `PGPASSWORD` عبر البيئة وتثبيت `--schema=public` في `scripts/db-backup.mjs`، مواءمة `Dockerfile`/`compose.yml`/`ci.yml`/`package.json` (`engines`) والوثائق (73 هجرة، **19** ملف PG، **29** عاملاً في `app-workers.ts`)، وإضافة وتحديث اختبارات الانحدار.
 
@@ -23,9 +58,9 @@
 | فحص الأنواع الكامل (`pnpm run typecheck`) | 0 أخطاء (`lib/*` + `api-server` + `menaflow-mobile` + `owner-console`) |
 | `pnpm lint` | نظيف (يشمل السكربتات والجوال ولوحة المالك + `react-hooks/rules-of-hooks` + `exhaustive-deps`) |
 | `pnpm test` (بلا خادم PG) | **2238 ناجح / 0 فاشل / 21 متخطّى** (من 2259 اختباراً) — ومع `MENAFLOW_REQUIRE_PG=true` على PG حقيقي: **2270 ناجح / 0 فاشل / 1 متخطّى** (من 2271) |
-| بوابة اختبارات PG (`verify-pg-tap.mjs`) | **مُشغَّلة على PostgreSQL 19 حقيقي محلياً**: `Verified 20 PostgreSQL test files ran with 0 failures (2270 passed, 1 non-PG skips)`؛ و`verify-migrations.mjs` طابق **79 هجرة** على قاعدة صفرية (58 جدولاً) |
+| بوابة اختبارات PG (`verify-pg-tap.mjs`) | **مُشغَّلة على PostgreSQL 19 حقيقي محلياً**: `Verified 20 PostgreSQL test files ran with 0 failures (2270 passed, 1 non-PG skips)`؛ و`verify-migrations.mjs` يطابق سلسلة الهجرات كاملة على قاعدة صفرية |
 | هجرات PostgreSQL — الحالة الحيّة | **مُطبَّقة** على مشروع MenaFlow (`qznbujvanjvkfxpehcbq`): `20261209211208_extraction_album_completion_reasons` ثم `20261209213944_extraction_album_member_deleted_reason` ثم `20261209214235_extraction_album_media_unknown_reason` ثم `20261209221926_extraction_album_orphan_reason` (2026-12-09). القيد `mena_whatsapp_product_extraction_job_reason_check` = **18 كوداً** و`convalidated = true` على 576 وظيفة، وكل كود جديد مُختبر بالقبول ثم التراجع (0 تسرّب) |
-| هجرات PostgreSQL (`supabase/migrations/`) | **79 ملف هجرة SQL** متتبّع؛ `verify-migrations.mjs` طبّقها كلها بالترتيب على قاعدة صفرية (58 جدولاً)، وCI يعيد الفحص |
+| هجرات PostgreSQL (`supabase/migrations/`) | **82 ملف هجرة SQL** متتبّع (السجل الحيّ على المشروع = **82 نسخة**؛ كل نسخة لها ملف، وخمسة ملفات تحمل بادئة مختلفة عن نسختها الحيّة لأن Supabase يبصم بوقت الإنشاء — مذكورة صراحة في ترويسة كل ملف وفي `APPLIED_UNDER_ANOTHER_VERSION`)؛ `migration-history.test.mjs` يمنع أي انحراف جديد بين السجل والدليل |
 | انحراف المخطط (`drizzle generate`) | بلا تغيير («No schema changes, nothing to migrate» — 56 جدولاً) |
 | انحراف العقد (`orval codegen`) | مطابق ومتكرر بلا فرق (`indexFiles: false` يحمي ملفات `index.ts` اليدوية) |
 | البناء الكامل (`pnpm build`) | ناجح: خادم esbuild (`api-server`) + لوحة مالك Vite (`owner-console`) + تصدير Expo ويب غير هدّام إلى `dist/` |

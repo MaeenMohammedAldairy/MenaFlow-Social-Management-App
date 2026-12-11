@@ -11,6 +11,7 @@ import {
   menaMetaWebhookSubscriptions,
   menaOAuthStates,
   menaOrderDeliveryEvents,
+  menaOperatorAuditEvents,
   menaOrderEvents,
   menaOrderItems,
   menaOrders,
@@ -251,6 +252,10 @@ async function deleteWorkspaceRows(
       menaMetaWebhookSubscriptions,
       pushNotificationOutbox,
       workspaceSubscriptionUsage,
+      // The operator's record of what was done to this workspace. Erased
+      // explicitly rather than relying on the cascade, because the same code
+      // path is what a GDPR deletion promise rests on.
+      menaOperatorAuditEvents,
       workspaceSubscriptions,
       // Restrict-FK child of the direct message: erase the attachments before
       // the message rows they belong to (and before the workspace itself).
