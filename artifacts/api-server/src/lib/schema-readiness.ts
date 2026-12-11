@@ -449,6 +449,11 @@ export const REQUIRED_SCHEMA_FUNCTIONS: ReadonlyArray<{
     marker: "billing:",
     label: "function:mena_enforce_post_subscription_limit(billing-period)",
   },
+  {
+    signature: "public.mena_post_publications_keep_published_at()",
+    marker: "OLD.published_at",
+    label: "function:mena_post_publications_keep_published_at",
+  },
 ];
 
 /** CHECK changes have no new column, but new warning events require this value. */
