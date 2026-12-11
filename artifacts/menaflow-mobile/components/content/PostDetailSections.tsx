@@ -48,7 +48,7 @@ export function DetailsSectionHeader({
       >
         <Icon
           name={icon}
-          size={17}
+          size={18}
           color={destructive ? colors.destructive : colors.primary}
         />
       </View>
