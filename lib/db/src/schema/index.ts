@@ -27,6 +27,7 @@ export * from "./meta-order-intake.ts";
 export * from "./workspaces.ts";
 export * from "./products.ts";
 export * from "./subscriptions.ts";
+export * from "./operator-audit.ts";
 export * from "./orders.ts";
 export * from "./whatsapp-orders.ts";
 export * from "./client-error-reports.ts";

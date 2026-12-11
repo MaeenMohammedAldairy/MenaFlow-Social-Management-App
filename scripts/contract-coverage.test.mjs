@@ -53,8 +53,20 @@ const MINIMUM_COVERED = 99;
  * grow it. It rose 5 → 6 on 2026-11-30 for `GET /owner/alerts`, the owner
  * console's red-banner endpoint: the console is internal, token-guarded, and not
  * part of the mobile client's contract, exactly like the other five.
+ *
+ * It rose 6 → 7 on 2026-12-10 for the console's first write,
+ * `POST /owner/workspaces/:id/subscription` (manual plan activation). Documenting
+ * it in `openapi.yaml` would put an operator-only, owner-token route into the
+ * contract the mobile app is generated from, which is worse than counting it
+ * here.
+ *
+ * Note for whoever fixes this properly: `OUT_OF_CONTRACT` below tries to exclude
+ * `/owner/*`, but the scanner stores paths as they are registered — `/session`,
+ * `/workspaces/:id` — so the pattern has never matched and the owner console's
+ * reads are what this constant is actually counting. Fixing that is a contract
+ * decision of its own, not a comment to change.
  */
-const MAX_UNDOCUMENTED = 6;
+const MAX_UNDOCUMENTED = 7;
 
 /**
  * Paths excluded from the count. The owner console is an internal read-only SPA
@@ -84,6 +96,9 @@ const UNDOCUMENTED = [
   ["owner", "GET /alerts"],
   ["owner", "GET /workers"],
   ["owner", "GET /workspaces/:id"],
+  // The console's first write: manual plan activation. Listed so the gate can
+  // see it; the owner console stays outside the merchant-facing contract.
+  ["owner", "POST /workspaces/:id/subscription"],
 ];
 
 // Express path params (`:id`) and OpenAPI path params (`{id}`) name the same

@@ -298,6 +298,14 @@ const EXEMPT = new Map([
   ["routes/owner.ts GET /workers", "owner console token"],
   ["routes/owner.ts GET /workspaces", "owner console token"],
   ["routes/owner.ts GET /workspaces/:id", "owner console token"],
+  // The one write on this surface: manual plan activation. The workspace comes
+  // from the path because the operator acts on a merchant's workspace on
+  // purpose — that is the console's job — and the change is recorded in
+  // `mena_operator_audit_events` in the same transaction.
+  [
+    "routes/owner.ts POST /workspaces/:id/subscription",
+    "owner console token; audited manual plan activation",
+  ],
 
   // Public catalogue: no tenant data at all.
   ["routes/plans.ts GET /plans", "public plan catalogue"],
@@ -360,6 +368,10 @@ const SANCTIONED_WRITERS = new Set([
   "routes/worker-tick.ts GET /internal/worker-tick",
   "routes/push-notifications.ts POST /notifications/push-token",
   "routes/push-notifications.ts DELETE /notifications/push-token",
+  // Privileged operator write, authenticated by the console token (or the
+  // owner's Clerk id) and recorded in mena_operator_audit_events with the
+  // previous row values. It is the sanctioned way to change a plan by hand.
+  "routes/owner.ts POST /workspaces/:id/subscription",
 ]);
 
 const registrations = collectRegistrations();

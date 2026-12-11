@@ -123,6 +123,10 @@ test(
         // type that nothing ever read. Pinned for the same reason: the gate must
         // name a table this migration adds or widens.
         "20261210160000_extraction_album_orphan_reason.sql",
+        // The operator audit ledger written by the manual plan-activation route.
+        // Applied to the live project as version `20261211003654`, so the file
+        // carries that prefix and sorts last.
+        "20261211003654_operator_audit_events.sql",
       ],
     );
     await applyFiles(admin, schemaName, pre56);

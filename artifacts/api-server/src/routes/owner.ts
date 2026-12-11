@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { Router, type IRouter, type Request } from "express";
 import {
   and,
@@ -16,6 +17,7 @@ import {
 } from "drizzle-orm";
 import {
   db,
+  menaOperatorAuditEvents,
   menaMetaAutoReplyJobs,
   menaMetaConnections,
   menaMetaInboxItems,
@@ -49,15 +51,25 @@ import {
   workspaceUsagePeriodKeyForSubscription,
 } from "../lib/owner-console.ts";
 import { isLocalAuthDisabled } from "../lib/owner-access";
+import {
+  describePlanActivation,
+  parsePlanActivation,
+} from "../lib/plan-activation.ts";
 import { logger } from "../lib/logger";
 
 /**
- * Owner console API — internal, read-only.
+ * Owner console API — internal, with one deliberate write.
  *
- * Every route here answers aggregate numbers and identifiers only: no customer
- * messages, no phone numbers, no encrypted bodies. Write actions are
- * deliberately absent: this surface exists to observe the platform, so a
- * leaked console session cannot change a workspace.
+ * Every read route answers aggregate numbers and identifiers only: no customer
+ * messages, no phone numbers, no encrypted bodies.
+ *
+ * The single write is `POST /workspaces/:id/subscription` (manual plan
+ * activation). Merchants pay by transfer, so the operator has to flip the plan
+ * by hand; doing that in a SQL editor left no record of who acted or why. The
+ * route writes the subscription and its `mena_operator_audit_events` row in one
+ * transaction, requires a payment reference, and never touches usage counters.
+ * Nothing else here writes: a leaked read session still cannot change a
+ * workspace.
  */
 const router: IRouter = Router();
 
@@ -754,6 +766,152 @@ router.get("/workspaces", async (req, res) => {
       };
     }),
   });
+});
+
+/**
+ * Manual plan activation — the only write on this surface.
+ *
+ * Why it exists: there is no payment provider here. The merchant pays by
+ * transfer or a local wallet and the operator records it. Before this route the
+ * operator edited `mena_workspace_subscriptions` directly, which is why
+ * activation left no answer to "who changed this, when, and on what receipt".
+ *
+ * The transaction does three things and nothing else:
+ *  1. lock the subscription row (create the free one if the workspace has none),
+ *  2. write `plan_id`, `active`, and the paid period the operator chose,
+ *  3. append the audit row with the previous values.
+ *
+ * It does not reset usage counters: the paid period gets its own
+ * `billing:<periodStart>` bucket, so the month a merchant already used on the
+ * free plan is not granted again.
+ */
+router.post("/workspaces/:id/subscription", async (req, res, next) => {
+  try {
+    const workspaceId = req.params["id"] ?? "";
+    const parsed = parsePlanActivation({
+      planId: req.body?.planId,
+      months: req.body?.months,
+      reference: req.body?.reference,
+    });
+    if (!parsed.ok) {
+      res.status(422).json({ error: parsed.message, code: parsed.code });
+      return;
+    }
+    const { request } = parsed;
+    const actor = `operator:${String(res.locals["ownerMode"] ?? "unknown")}`;
+    const now = request.periodStart;
+
+    const outcome = await db.transaction(async (transaction) => {
+      const [workspace] = await transaction
+        .select({ id: workspaces.id, name: workspaces.name })
+        .from(workspaces)
+        .where(eq(workspaces.id, workspaceId))
+        .limit(1);
+      if (!workspace) return { kind: "missing" as const };
+
+      // A workspace that never called the billing endpoints has no row; the app
+      // creates one on first use, but the operator may get there first.
+      await transaction
+        .insert(workspaceSubscriptions)
+        .values({
+          id: `subscription:${workspaceId}`,
+          workspaceId,
+          planId: "free",
+          status: "active",
+          createdAt: now,
+          updatedAt: now,
+        })
+        .onConflictDoNothing();
+
+      const [before] = await transaction
+        .select()
+        .from(workspaceSubscriptions)
+        .where(eq(workspaceSubscriptions.workspaceId, workspaceId))
+        .for("update")
+        .limit(1);
+      if (!before) return { kind: "missing" as const };
+
+      // Activating over a paid period that still runs must not shorten it. A
+      // merchant who paid until March and gets a one-month starter period has
+      // lost paid time, and no later read would show it — this is the cheapest
+      // place to refuse it.
+      const existingPeriodEnd = before.currentPeriodEnd;
+      if (
+        before.status === "active" &&
+        existingPeriodEnd !== null &&
+        existingPeriodEnd > now &&
+        request.periodEnd <= existingPeriodEnd
+      ) {
+        return { kind: "shorter-period" as const, currentPeriodEnd: existingPeriodEnd };
+      }
+
+      const [after] = await transaction
+        .update(workspaceSubscriptions)
+        .set({
+          planId: request.planId,
+          status: "active",
+          currentPeriodStart: request.periodStart,
+          currentPeriodEnd: request.periodEnd,
+          // Kept until a provider exists; the audit row holds the reference.
+          paymentProvider: "manual",
+          providerSubscriptionId: request.reference,
+          updatedAt: now,
+        })
+        .where(eq(workspaceSubscriptions.workspaceId, workspaceId))
+        .returning();
+
+      await transaction.insert(menaOperatorAuditEvents).values({
+        // Random suffix: two activations in the same millisecond would collide
+        // on the primary key and turn a retry into a 500.
+        id: `audit:${workspaceId}:${randomUUID()}`,
+        actor,
+        action: "plan.activate",
+        workspaceId,
+        before,
+        after,
+        reference: request.reference,
+        createdAt: now,
+      });
+      return { kind: "ok" as const, workspace, before, after };
+    });
+
+    if (outcome.kind === "missing") {
+      res.status(404).json({ error: "المساحة غير موجودة." });
+      return;
+    }
+    if (outcome.kind === "shorter-period") {
+      res.status(409).json({
+        error:
+          "الاشتراك المدفوع ساري حتى تاريخ أبعد من الفترة المطلوبة. اختر مدة لا تنتهي قبل ذلك.",
+        code: "PAID_PERIOD_WOULD_SHRINK",
+        currentPeriodEnd: outcome.currentPeriodEnd,
+      });
+      return;
+    }
+    logger.info(
+      {
+        event: "owner.plan_activated",
+        workspaceId,
+        planId: request.planId,
+        months: request.months,
+      },
+      "Operator activated a plan manually",
+    );
+    res.json({
+      subscription: outcome.after,
+      summary: {
+        ...describePlanActivation({
+          planId: request.planId,
+          months: request.months,
+          periodStart: request.periodStart,
+        }),
+        periodStart: request.periodStart,
+        periodEnd: request.periodEnd,
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
 });
 
 router.get("/workspaces/:id", async (req, res) => {
