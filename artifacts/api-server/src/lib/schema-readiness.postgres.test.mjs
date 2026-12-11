@@ -98,16 +98,18 @@ test(
         "20261208220000_shared_rate_limit_counters.sql",
         "20261208221000_expo_push_receipts.sql",
         "20261208230000_vision_grouping_quota_pause.sql",
-        // Three FK indexes that were applied to the live project out of band and
-        // had no file in this repository. The file reuses the live version
-        // prefix, so it sorts here. Listed for the same reason as the rest: a
-        // post-cutoff migration the gate does not name could slip past it.
-        "20261209223347_performance_and_fk_indexes.sql",
         // Crash reporting and post analytics also add post-cutoff migrations.
         // Pin the current crash-reporting filename after its rename so this
         // assertion tracks the files applied by the recovery step.
         "20261209183347_client_error_reports.sql",
         "20261209201727_post_analytics_history.sql",
+        // Three FK indexes that were applied to the live project out of band and
+        // had no file in this repository. This list is ordered by REPOSITORY FILE
+        // NAME, not by live version, so the file sits here even though the live
+        // project records it after the two above. Listed for the same reason as
+        // the rest: a post-cutoff migration the gate does not name could slip
+        // past it.
+        "20261209223347_performance_and_fk_indexes.sql",
         // Widens the extraction reason CHECK. Listed for the same reason as the
         // rest: a migration added past the cutoff without a sentinel would
         // otherwise slip past the gate unnoticed.
