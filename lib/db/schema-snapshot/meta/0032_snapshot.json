@@ -1,5 +1,5 @@
 {
-  "id": "9db01a0d-3e54-4036-8c82-b8618fd83a39",
+  "id": "a8f28425-12ad-4294-a99e-74acf26db216",
   "prevId": "dd7fa4ca-743a-4038-ac9c-1b5c0bf5e719",
   "version": "7",
   "dialect": "postgresql",
@@ -9314,6 +9314,130 @@
       },
       "isRLSEnabled": false
     },
+    "public.mena_operator_audit_events": {
+      "name": "mena_operator_audit_events",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "actor": {
+          "name": "actor",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "action": {
+          "name": "action",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "before": {
+          "name": "before",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "after": {
+          "name": "after",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "reference": {
+          "name": "reference",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "mena_operator_audit_events_workspace_time_idx": {
+          "name": "mena_operator_audit_events_workspace_time_idx",
+          "columns": [
+            {
+              "expression": "workspace_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "mena_operator_audit_events_actor_time_idx": {
+          "name": "mena_operator_audit_events_actor_time_idx",
+          "columns": [
+            {
+              "expression": "actor",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "mena_operator_audit_events_workspace_id_mena_workspaces_id_fk": {
+          "name": "mena_operator_audit_events_workspace_id_mena_workspaces_id_fk",
+          "tableFrom": "mena_operator_audit_events",
+          "tableTo": "mena_workspaces",
+          "columnsFrom": [
+            "workspace_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "mena_operator_audit_events_action_check": {
+          "name": "mena_operator_audit_events_action_check",
+          "value": "\"mena_operator_audit_events\".\"action\" IN ('plan.activate')"
+        }
+      },
+      "isRLSEnabled": false
+    },
     "public.mena_order_delivery_events": {
       "name": "mena_order_delivery_events",
       "schema": "",
@@ -10703,7 +10827,7 @@
       "checkConstraints": {
         "mena_push_notification_outbox_event_type_check": {
           "name": "mena_push_notification_outbox_event_type_check",
-          "value": "\"mena_push_notification_outbox\".\"event_type\" IN ('customer_message', 'publish_failure', 'new_order', 'quota_exhausted', 'subscription_warning')"
+          "value": "\"mena_push_notification_outbox\".\"event_type\" IN ('customer_message', 'publish_failure', 'new_order', 'quota_exhausted')"
         },
         "mena_push_notification_outbox_status_check": {
           "name": "mena_push_notification_outbox_status_check",
