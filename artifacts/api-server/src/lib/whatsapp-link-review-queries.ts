@@ -374,7 +374,10 @@ export async function listWhatsAppLinkReviews(input: {
       groupSubject: row.groupSubject ?? null,
       sourceMessage: {
         id: row.sourceMessage.id,
-        text: messagePreviewText(row.sourceMessage),
+        // The product review card expands the full source without another fetch.
+        text: status === "pending"
+          ? row.sourceMessage.textBody?.trim() || row.sourceMessage.caption?.trim() || null
+          : messagePreviewText(row.sourceMessage),
         senderId: row.sourceMessage.senderId,
         senderName: row.sourceMessage.senderName,
         timestamp: (row.sourceMessage.messageTimestamp ?? row.sourceMessage.createdAt)?.toISOString() ?? null,

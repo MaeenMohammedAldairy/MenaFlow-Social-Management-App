@@ -7,10 +7,12 @@ import {
   translateLinkedPostStatusAr,
   whatsAppGroupConversionBlocker,
   groupSavedWhatsAppAssociations,
+  groupBundleMediaByOwner,
   groupWhatsAppMessages,
   mergeLoadedWhatsAppMessages,
   resolveWhatsAppMediaOwnerMessageId,
   sortDisplayedWhatsAppMessageGroupsByRecency,
+  splitWhatsAppPriceLine,
 } from "./source-message-groups.ts";
 
 function message(overrides = {}) {
@@ -1169,3 +1171,39 @@ test("groupSavedWhatsAppAssociations numbers multiple loose photos and normalize
   assert.equal(offerCard?.associationSuggestions[0]?.candidateMedia[0]?.item.id, "m-alb");
 });
 
+
+test("promotes a single explicit price without duplicating it or changing its currency", () => {
+  for (const line of ["السعر: 12,500 ريال يمني", "سعر ١٢٬٥٠٠ ر.ي", "*السعر: ٣٥ ريال سعودي*", "السعر: $25"]) {
+    assert.deepEqual(splitWhatsAppPriceLine(`ساعة\r\n${line}\r\nجديدة`), {
+      priceLine: line,
+      description: "ساعة\nجديدة",
+    });
+  }
+});
+
+test("keeps ambiguous, conditional and multi-offer messages intact", () => {
+  for (const text of ["كم السعر؟", "للتواصل: ٧٧٧٧٧٧٧٧٧", "السعر ٥٠ عند شراء قطعتين", "السعر: 30\nالسعر: 50", "السعر: 20\nسعر الجملة: 10", ""]) {
+    assert.deepEqual(splitWhatsAppPriceLine(text), { priceLine: null, description: text });
+  }
+});
+
+
+test("compact conversations do not hide prices, short offers or change manual eligibility", () => {
+  const group = groupWhatsAppMessages([message({ id: "chat", senderId: "customer", textBody: "متوفر؟" })])[0];
+  for (const text of ["متوفر؟", "بكم", "كم السعر؟", "صباح الخير", "تم الحجز"]) {
+    assert.equal(isShortTextInquiry({ ...group, text }), true, text);
+    assert.equal(canConvertWhatsAppMessageGroup({ ...group, text }), true);
+  }
+  for (const text of ["السعر: 250 ريال", "١٢٥٠", "متوفر بالجملة", "ساعة جلد", "بكم ٣ قطع؟", "عرض\nمتوفر؟"]) {
+    assert.equal(isShortTextInquiry({ ...group, text }), false, text);
+  }
+});
+
+test("bundle editor groups all attachments by their real message owner in display order", () => {
+  const wrapper = message({ id: "container" });
+  const files = [{ id: "a", messageId: "other" }, { id: "b" }, { id: "c", messageId: "other" }];
+  assert.deepEqual(groupBundleMediaByOwner(files.map((item) => ({ message: wrapper, item }))), [
+    { messageId: "other", files: [files[0], files[2]] },
+    { messageId: "container", files: [files[1]] },
+  ]);
+});

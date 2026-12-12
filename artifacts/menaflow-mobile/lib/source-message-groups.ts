@@ -303,7 +303,12 @@ export function isShortTextInquiry(
   if (group.postId || group.contentBundleId || group.mediaGroupId) return false;
   if (group.associationSuggestions.length > 0) return false;
   const trimmed = group.text.trim();
-  return trimmed.length > 0 && trimmed.length <= 120;
+  // A short caption or price is not necessarily a conversation. Prefer leaving
+  // unknown text expanded to hiding an offer. This never changes eligibility.
+  if (!trimmed || trimmed.length > 120 || /[\n\r\p{N}]/u.test(trimmed)) return false;
+  return /[؟?]$/.test(trimmed) ||
+    /^(?:بكم|كم السعر|كم سعره|هل متوفر|كيف اطلب|وين الموقع)(?:\s|$)/.test(trimmed) ||
+    /^(?:متوفر[ةه]?|صباح (?:الخير|النور)|مساء (?:الخير|النور)|السلام عليكم(?: ورحمة الله وبركاته)?|وعليكم السلام|مرحبا|شكرا|شكرًا|تمام|تم|تم الحجز|تم الاستلام|نعم|لا)[!.،\s]*$/.test(trimmed);
 }
 
 const LINKED_POST_STATUS_AR: Record<string, string> = {
@@ -333,6 +338,18 @@ export function resolveWhatsAppMediaOwnerMessageId(entry: {
   item: WhatsAppMessageMedia;
 }): string {
   return entry.item.messageId ?? entry.message.id;
+}
+
+/** A bundle mutation moves whole messages, not individual attachment IDs. */
+export function groupBundleMediaByOwner(entries: DisplayedWhatsAppMessageGroup["media"]) {
+  const owners = new Map<string, { messageId: string; files: WhatsAppMessageMedia[] }>();
+  for (const entry of entries) {
+    const messageId = resolveWhatsAppMediaOwnerMessageId(entry);
+    const owner = owners.get(messageId) ?? { messageId, files: [] };
+    owner.files.push(entry.item);
+    owners.set(messageId, owner);
+  }
+  return [...owners.values()];
 }
 
 /** Replace stale cross-page membership after a decision; normal paging merges. */
@@ -882,4 +899,30 @@ export function groupSavedWhatsAppAssociations(
   }
 
   return results;
+}
+
+// Promote only a single, self-contained price line. Never infer an amount
+// from phone numbers or separate several offers from their descriptions.
+export function splitWhatsAppPriceLine(text: string) {
+  const lines = text.split(/\r?\n/);
+  const prices = lines.filter((line) => /^\s*\*?(?:ال)?سعر(?=\s|:)/.test(line));
+  const priceLine = prices[0]?.trim();
+  if (prices.length !== 1 || !priceLine || priceLine.length > 64) {
+    return { priceLine: null, description: text };
+  }
+  // Normalize only for matching; render the original digits and currency.
+  const amount = priceLine
+    .replace(/\*/g, "")
+    .replace(/^(?:ال)?سعر\s*:?/, "")
+    .trim()
+    .replace(/[٠-٩۰-۹]/g, "0");
+  if (
+    !/^[$€£]?\s*\d+(?:[.,٬٫،]\d+)*(?:\s*(?:ريال(?: يمني| سعودي)?|دولار|ر\.ي|ر\.س|درهم|جنيه|USD|YER|SAR|[$€£]))?$/i.test(amount)
+  ) {
+    return { priceLine: null, description: text };
+  }
+  return {
+    priceLine,
+    description: lines.filter((line) => line !== prices[0]).join("\n").trim(),
+  };
 }

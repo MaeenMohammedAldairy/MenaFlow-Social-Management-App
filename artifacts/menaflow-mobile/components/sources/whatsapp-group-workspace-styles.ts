@@ -74,6 +74,8 @@ export const workspaceStyles = StyleSheet.create({
   headerTitlePressable: {
     flex: 1,
     minWidth: 0,
+    minHeight: 44,
+    justifyContent: "center",
     alignItems: "flex-start",
     gap: 1,
   },
@@ -89,7 +91,7 @@ export const workspaceStyles = StyleSheet.create({
     flexShrink: 1,
   },
   headerSubtitle: {
-    fontSize: 12,
+    fontSize: 13,
     lineHeight: 16,
   },
   headerActions: {
@@ -231,8 +233,27 @@ export const workspaceStyles = StyleSheet.create({
   },
   searchInput: {
     flex: 1,
+    minWidth: 0,
     fontSize: 13,
     paddingVertical: 6,
+  },
+  clearSearch: {
+    width: 44,
+    height: 44,
+    alignItems: "center",
+    justifyContent: "center",
+    marginLeft: -10,
+  },
+  viewToggle: {
+    minHeight: 44,
+    minWidth: 44,
+    paddingHorizontal: 9,
+    flexDirection: "row",
+    gap: 5,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: 10,
+    borderWidth: 1,
   },
   senderMenuRow: {
     flexDirection: "row",
@@ -266,12 +287,12 @@ export const workspaceStyles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   syncStripText: {
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: "700",
   },
   listContent: {
     paddingHorizontal: 14,
-    paddingTop: 12,
+    paddingTop: 4,
     gap: 12,
   },
   emptyWrap: {
@@ -438,32 +459,32 @@ export const workspaceStyles = StyleSheet.create({
     justifyContent: "center",
   },
   toastBanner: {
-    position: "absolute",
-    left: 14,
-    right: 14,
+    marginHorizontal: 12,
     borderWidth: 1,
     borderRadius: 12,
     paddingHorizontal: 12,
-    paddingVertical: 9,
+    paddingVertical: 3,
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
   },
+  dismissNotice: {
+    width: 44,
+    height: 44,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   toastText: {
     flex: 1,
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: "700",
     textAlign: "right",
   },
   toastAction: {
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: "800",
   },
   bottomBar: {
-    position: "absolute",
-    left: 0,
-    right: 0,
-    bottom: 0,
     paddingHorizontal: 12,
     paddingTop: 8,
     gap: 4,
@@ -480,7 +501,7 @@ export const workspaceStyles = StyleSheet.create({
     justifyContent: "center",
   },
   undoBtnLabel: {
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: "800",
   },
   selectAllLink: {

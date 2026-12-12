@@ -3,7 +3,9 @@ import {
   ActivityIndicator,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
+  useWindowDimensions,
   View,
 } from "react-native";
 import * as Haptics from "expo-haptics";
@@ -24,8 +26,9 @@ import type { WhatsAppLinkReviewItem } from "@workspace/api-client-react";
 import {
   canConvertWhatsAppMessageGroup,
   groupSavedWhatsAppAssociations,
+  splitWhatsAppPriceLine,
   isShortTextInquiry,
-  resolveWhatsAppMediaOwnerMessageId,
+  groupBundleMediaByOwner,
   translateLinkedPostStatusAr,
   whatsAppGroupConversionBlocker,
   type DisplayedWhatsAppMessageGroup,
@@ -35,6 +38,7 @@ import {
   absoluteLinkReviewMediaUrl,
   describeLinkRuleAr,
   linkEvidenceChips,
+  reviewPhotoSelection,
   undirectedMessagePairKey,
 } from "@/lib/whatsapp-link-review-copy";
 
@@ -60,6 +64,7 @@ export type LightboxMediaItem = {
 type Props = {
   compact?: boolean;
   forceDetails?: boolean;
+  shortDetail?: boolean;
   focused?: boolean;
   onInspect?: () => void;
   search?: string;
@@ -187,7 +192,7 @@ export function LinkEvidence({
           accessibilityRole="button"
           accessibilityState={{ expanded }}
           onPress={() => setExpanded((v) => !v)}
-          style={{ minHeight: 44, justifyContent: "center" }}
+          style={{ minHeight: 44, minWidth: 44, justifyContent: "center" }}
         >
           <Text
             style={{ fontSize: 14, color: colors.primary, fontWeight: "700" }}
@@ -205,10 +210,57 @@ export function LinkEvidence({
   );
 }
 
+function isStoredVisual(
+  item: DisplayedWhatsAppMessageGroup["media"][number]["item"],
+) {
+  return (
+    item.downloadStatus === "stored" &&
+    Boolean(item.url) &&
+    (item.mediaType === "image" || item.mediaType === "video")
+  );
+}
+
+// Measure the untruncated text, including wrapped lines on narrow screens.
+function MessageBody({ children }: { children: React.ReactNode }) {
+  const colors = useColors();
+  const { fontScale } = useWindowDimensions();
+  const [expanded, setExpanded] = useState(false);
+  const [overflow, setOverflow] = useState(false);
+  const limit =
+    4 * styles.bodyText.lineHeight * (Platform.OS === "web" ? 1 : fontScale);
+  return (
+    <View>
+      <View
+        style={!expanded ? { maxHeight: limit, overflow: "hidden" } : undefined}
+      >
+        <Text
+          onLayout={(e) => setOverflow(e.nativeEvent.layout.height > limit + 1)}
+          style={[styles.bodyText, { color: colors.foreground, flexShrink: 0 }]}
+        >
+          {children}
+        </Text>
+      </View>
+      {overflow ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ expanded }}
+          onPress={() => setExpanded((v) => !v)}
+          style={styles.expandToggle}
+        >
+          <Text style={[styles.actionText, { color: colors.primary }]}>
+            {expanded ? "عرض أقل" : "عرض المزيد"}
+          </Text>
+        </Pressable>
+      ) : null}
+    </View>
+  );
+}
+
 export function WhatsAppMessageGroupCard({
   group,
   compact = false,
   forceDetails = false,
+  shortDetail = false,
   focused = false,
   onInspect,
   search = "",
@@ -231,11 +283,13 @@ export function WhatsAppMessageGroupCard({
   onUndoAssociationPairs,
 }: Props) {
   const colors = useColors();
-  const [textExpanded, setTextExpanded] = useState(false);
+  const { width, height } = useWindowDimensions();
+  const landscape = height < 500 && width > height;
+  const [showSender, setShowSender] = useState(false);
   const [savedAssociationsExpanded, setSavedAssociationsExpanded] =
     useState(false);
   const [allSuggestionsExpanded, setAllSuggestionsExpanded] = useState(false);
-  const [editingBundlePhotos, setEditingBundlePhotos] = useState(false);
+  const [editingBundle, setEditingBundle] = useState(false);
   const [uncheckedPhotosByPair, setUncheckedPhotosByPair] = useState<
     Record<string, Record<string, true>>
   >({});
@@ -243,8 +297,7 @@ export function WhatsAppMessageGroupCard({
     () => groupSavedWhatsAppAssociations(group),
     [group],
   );
-  const showSavedAssociationItems =
-    savedAssociationsExpanded && !editingBundlePhotos;
+  const showSavedAssociationItems = savedAssociationsExpanded && !editingBundle;
   const [excluded, setExcluded] = useState<string[]>([]);
   const highlight = (value: string) => {
     const term = search.trim();
@@ -352,53 +405,42 @@ export function WhatsAppMessageGroupCard({
 
   // Visual items (stored photos + videos) vs attachments (docs/audio/unavailable)
   const visualMedia = useMemo(
-    () =>
-      group.media.filter(
-        ({ item }) =>
-          item.downloadStatus === "stored" &&
-          Boolean(item.url) &&
-          (item.mediaType === "image" || item.mediaType === "video"),
-      ),
+    () => group.media.filter(({ item }) => isStoredVisual(item)),
     [group.media],
   );
   const otherMedia = useMemo(
-    () =>
-      group.media.filter(
-        ({ item }) =>
-          !(
-            item.downloadStatus === "stored" &&
-            Boolean(item.url) &&
-            (item.mediaType === "image" || item.mediaType === "video")
-          ),
-      ),
+    () => group.media.filter(({ item }) => !isStoredVisual(item)),
     [group.media],
   );
-  const bundlePhotoMembers = useMemo(() => {
-    if (!group.contentBundleId) return [];
-    const byOwner = new Map<
-      string,
-      { messageId: string; mediaId: string; uri: string; isVideo: boolean }
-    >();
-    for (const entry of visualMedia) {
-      const ownerId = resolveWhatsAppMediaOwnerMessageId(entry);
-      if (byOwner.has(ownerId)) continue;
-      const rawUri = entry.item.thumbnailUrl || entry.item.url || "";
-      if (!rawUri) continue;
-      byOwner.set(ownerId, {
-        messageId: ownerId,
-        mediaId: entry.item.id,
-        uri: mediaUrlForApp(rawUri),
-        isVideo: entry.item.mediaType === "video",
-      });
-    }
-    return [...byOwner.values()];
-  }, [group.contentBundleId, visualMedia]);
-  const canEditBundlePhotos = Boolean(
+  const bundleMembers = useMemo(
+    () =>
+      group.contentBundleId
+        ? groupBundleMediaByOwner(group.media).filter((member) =>
+            member.files.some(isStoredVisual),
+          )
+        : [],
+    [group.contentBundleId, group.media],
+  );
+  // A cross-page bundle may carry attachments from owners outside group.messages.
+  const bundleMessageCount = group.contentBundleId
+    ? new Set([
+        ...group.messages.map((message) => message.id),
+        ...bundleMembers.map((member) => member.messageId),
+      ]).size
+    : group.messages.length;
+  const detachedMembers = bundleMembers.filter((member) =>
+    excluded.includes(member.messageId),
+  );
+  const detachedCount = detachedMembers.reduce(
+    (sum, m) => sum + m.files.length,
+    0,
+  );
+  const canEditBundle = Boolean(
     group.contentBundleId &&
     onToggleBundleMember &&
-    (bundlePhotoMembers.length >= 2 ||
-      (bundlePhotoMembers.length === 1 &&
-        bundlePhotoMembers[0].messageId !== sourceMessageId)),
+    (bundleMembers.length >= 2 ||
+      (bundleMembers.length === 1 &&
+        bundleMembers[0].messageId !== sourceMessageId)),
   );
   const toggleInlineSuggestionPhoto = (
     pairKey: string,
@@ -415,8 +457,11 @@ export function WhatsAppMessageGroupCard({
     });
   };
 
-  const compactInquiry =
-    !forceDetails && (compact || isShortTextInquiry(group));
+  const inquiry = isShortTextInquiry(group);
+  const compactInquiry = !forceDetails && (compact || inquiry);
+  const conversationLabel = /[؟?]|^(بكم|كم |متوفر|هل )/.test(group.text.trim())
+    ? "استفسار"
+    : "رسالة نصية";
   const timeLabel =
     formatArabicRelativeTime(group.messageTimestamp) ??
     formatArabicDateTime(group.messageTimestamp) ??
@@ -472,49 +517,129 @@ export function WhatsAppMessageGroupCard({
         tone: "blue",
       };
     }
+
+    if (inquiry) return { label: conversationLabel, tone: "muted" };
     if (canConvert) return { label: "جاهز للتحليل", tone: "blue" };
     if (coverage === "not_analyzed")
       return { label: "لم يُحلّل بعد", tone: "muted" };
     return null;
   })();
+  const limitedMedia =
+    group.mediaFailed || group.mediaExpired || group.mediaPending;
   const secondaryAction =
+    (inquiry && jobStatus !== "failed") ||
     coverage === "current" ||
     quotaPaused ||
     pendingSuggestionCount > 0 ||
-    group.mediaPending ||
-    group.mediaFailed ||
-    group.mediaExpired;
+    limitedMedia;
+  const reviewLabel = () => {
+    if (converting) return "جارٍ الإضافة للمراجعة…";
+    if (jobStatus === "failed") return "إعادة محاولة التحليل";
+    if (quotaPaused) return "إضافة للمراجعة لاحقًا";
+    if (pendingSuggestionCount) return "إضافة للمراجعة دون ربط";
+    if (limitedMedia) {
+      if (!group.text.trim() && !visualMedia.length)
+        return "إضافة بانتظار الوسائط";
+      if (!visualMedia.length) return "مراجعة النص المتاح";
+      return group.text.trim()
+        ? "مراجعة النص والوسائط المحفوظة"
+        : "مراجعة الوسائط المحفوظة";
+    }
+    if (inquiry) return "إضافة يدويًا للمراجعة";
+    if (coverage && coverage !== "not_analyzed") return "تحديث التحليل";
+    return "إضافة للمراجعة";
+  };
+  const { priceLine, description } = useMemo(
+    () => splitWhatsAppPriceLine(group.text),
+    [group.text],
+  );
   const thumb = visualMedia[0]?.item;
+  const [firstLine, ...otherLines] = description.split("\n");
+  const headline =
+    thumb && firstLine && firstLine.length <= 64 && otherLines.length
+      ? firstLine
+      : "";
+  const bodyText = headline ? otherLines.join("\n").trim() : description;
+  const singleFallback =
+    thumb &&
+    (brokenImageIds[thumb.id] ||
+      (thumb.mediaType === "video" && !thumb.thumbnailUrl));
+  const selectable = selectionMode && canConvert && Boolean(sourceMessageId);
+  const handleSelectPress = () => {
+    if (selectable && sourceMessageId) {
+      if (Platform.OS !== "web") {
+        void Haptics.selectionAsync().catch(() => {});
+      }
+      onToggleSelect?.(sourceMessageId);
+    }
+  };
+
   const showCompactStatus =
     primaryStatus &&
     (compact ||
+      selectionMode ||
       jobStatus ||
       quotaPaused ||
       coverage === "changed" ||
       coverage === "current");
-  if (compactInquiry && !inquiryExpanded && !selectionMode) {
+  if (selectionMode || (compactInquiry && !inquiryExpanded)) {
     return (
       <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={`${group.senderName}: ${group.text} · ${primaryStatus?.label ?? ""}`}
-        onPress={onInspect ?? (() => setInquiryExpanded(true))}
+        accessibilityRole={selectionMode ? "checkbox" : "button"}
+        accessibilityState={
+          selectionMode
+            ? { checked: selected, disabled: !selectable }
+            : { expanded: false }
+        }
+        aria-checked={selectionMode ? selected : undefined}
+        accessibilityLabel={`${selectionMode ? "تحديد رسالة " : ""}${group.senderName}: ${group.text || "وسائط"} · ${primaryStatus?.label ?? ""}`}
+        disabled={selectionMode && !selectable}
+        onPress={
+          selectionMode
+            ? handleSelectPress
+            : (onInspect ?? (() => setInquiryExpanded(true)))
+        }
         style={({ pressed }) => [
           styles.compactCard,
           {
-            backgroundColor: focused ? colors.accent : colors.card,
-            borderColor: focused ? colors.primary : colors.border,
-            opacity: pressed ? 0.85 : 1,
+            backgroundColor: focused || selected ? colors.accent : colors.card,
+            borderColor: focused || selected ? colors.primary : colors.border,
+            opacity: selectionMode && !selectable ? 0.6 : pressed ? 0.85 : 1,
           },
         ]}
       >
         <View style={styles.compactTop}>
           <View style={styles.compactSenderRow}>
-            <View
-              style={[
-                styles.compactDot,
-                { backgroundColor: colors.mutedForeground },
-              ]}
-            />
+            {selectionMode ? (
+              <View
+                style={[
+                  styles.selectCheckbox,
+                  {
+                    borderColor: selected
+                      ? colors.primary
+                      : colors.controlBorder,
+                    backgroundColor: selected
+                      ? colors.primary
+                      : colors.background,
+                  },
+                ]}
+              >
+                {selected && (
+                  <Icon
+                    name="check"
+                    size={15}
+                    color={colors.primaryForeground}
+                  />
+                )}
+              </View>
+            ) : (
+              <View
+                style={[
+                  styles.compactDot,
+                  { backgroundColor: colors.mutedForeground },
+                ]}
+              />
+            )}
             <Text
               numberOfLines={1}
               style={[styles.compactSender, { color: colors.foreground }]}
@@ -525,20 +650,33 @@ export function WhatsAppMessageGroupCard({
               · {timeLabel}
             </Text>
           </View>
-          <Text style={[styles.expandHint, { color: colors.primary }]}>
-            {onInspect ? (focused ? "مفتوحة" : "فتح") : "توسيع"}
-          </Text>
+          {!selectionMode ? (
+            <Text style={[styles.expandHint, { color: colors.primary }]}>
+              {onInspect ? (focused ? "مفتوحة" : "فتح") : "توسيع"}
+            </Text>
+          ) : !selectable ? (
+            <Text style={[styles.metaMuted, { color: colors.mutedForeground }]}>
+              غير مؤهلة
+            </Text>
+          ) : null}
         </View>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
           {thumb ? (
             <View>
-              {thumb.mediaType === "video" && !thumb.thumbnailUrl ? (
+              {brokenImageIds[thumb.id] ? (
+                <Icon
+                  name="wifi-off"
+                  size={24}
+                  color={colors.mutedForeground}
+                />
+              ) : thumb.mediaType === "video" && !thumb.thumbnailUrl ? (
                 <Icon name="play" size={28} color={colors.primary} />
               ) : (
                 <Image
                   source={{
                     uri: mediaUrlForApp(thumb.thumbnailUrl || thumb.url || ""),
                   }}
+                  onError={() => markImageBroken(thumb.id)}
                   style={{ width: 66, height: 66, borderRadius: 10 }}
                   contentFit="contain"
                 />
@@ -557,12 +695,22 @@ export function WhatsAppMessageGroupCard({
             </View>
           ) : null}
           <View style={{ flex: 1, gap: 4 }}>
-            <Text
-              numberOfLines={2}
-              style={[styles.compactBody, { color: colors.mutedForeground }]}
-            >
-              {highlight(group.text || "رسالة وسائط")}
-            </Text>
+            {priceLine ? (
+              <Text
+                numberOfLines={1}
+                style={[styles.price, { color: colors.primary }]}
+              >
+                {highlight(priceLine)}
+              </Text>
+            ) : null}
+            {description || !priceLine ? (
+              <Text
+                numberOfLines={priceLine ? 1 : 2}
+                style={[styles.compactBody, { color: colors.foreground }]}
+              >
+                {highlight(description || "رسالة وسائط")}
+              </Text>
+            ) : null}
             {showCompactStatus && primaryStatus ? (
               <StatusPill
                 label={primaryStatus.label}
@@ -575,78 +723,21 @@ export function WhatsAppMessageGroupCard({
     );
   }
 
-  const isLongText =
-    group.text.length > 170 || group.text.split("\n").length > 4;
   const isJobActive =
     jobStatus === "processing" ||
     jobStatus === "pending" ||
     jobStatus === "waiting_media";
-  const selectable = selectionMode && canConvert && Boolean(sourceMessageId);
-  const handleSelectPress = () => {
-    if (selectable && sourceMessageId) {
-      if (Platform.OS !== "web") {
-        void Haptics.selectionAsync().catch(() => {});
-      }
-      onToggleSelect?.(sourceMessageId);
-    }
-  };
 
-  return (
-    <Pressable
-      accessibilityRole={selectionMode ? "checkbox" : undefined}
-      accessibilityState={
-        selectionMode ? { checked: selected, disabled: !selectable } : undefined
-      }
-      disabled={selectionMode && !selectable}
-      accessible={selectionMode}
-      focusable={selectionMode}
-      onPress={selectionMode ? handleSelectPress : undefined}
-      style={({ pressed }) => [
-        styles.card,
-        {
-          backgroundColor: colors.card,
-          borderColor: selected
-            ? colors.primary
-            : group.mediaFailed || jobStatus === "failed"
-              ? colors.destructive
-              : group.mediaExpired ||
-                  group.mediaPending ||
-                  group.associationSuggestions.length > 0
-                ? colors.warning
-                : colors.border,
-          borderWidth: selected ? 1.5 : 1,
-          opacity: selectionMode && selectable && pressed ? 0.88 : 1,
-        },
-      ]}
-    >
-      {/* Layer 1: Clean Header (Sender + Neutral Badge + Time + Max 1 Status Pill) */}
+  const body = (
+    <>
       <View style={styles.headerRow}>
-        <View style={styles.headerStart}>
-          {selectionMode ? (
-            <Pressable
-              accessibilityRole="checkbox"
-              accessibilityLabel={`تحديد رسالة ${group.senderName}`}
-              accessibilityState={{ checked: selected, disabled: !selectable }}
-              disabled={!selectable}
-              hitSlop={12}
-              onPress={handleSelectPress}
-              style={[
-                styles.selectCheckbox,
-                {
-                  borderColor: selected ? colors.primary : colors.controlBorder,
-                  backgroundColor: selected
-                    ? colors.primary
-                    : colors.background,
-                  opacity: selectable ? 1 : 0.35,
-                },
-              ]}
-            >
-              {selected ? (
-                <Icon name="check" size={13} color={colors.primaryForeground} />
-              ) : null}
-            </Pressable>
-          ) : null}
-
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={group.senderName}
+          accessibilityState={{ expanded: showSender }}
+          onPress={() => setShowSender((v) => !v)}
+          style={styles.headerStart}
+        >
           <View
             style={[
               styles.avatar,
@@ -670,88 +761,72 @@ export function WhatsAppMessageGroupCard({
           </View>
 
           <View style={styles.senderMeta}>
-            <View style={styles.senderLine}>
-              <Text
-                numberOfLines={1}
-                style={[styles.senderName, { color: colors.foreground }]}
-              >
-                {highlight(group.senderName)}
-              </Text>
-              {senderBadgeLabel ? (
-                <View
-                  style={[
-                    styles.rolePill,
-                    {
-                      backgroundColor:
-                        group.senderRole === "merchant"
-                          ? colors.accent
-                          : colors.secondary,
-                    },
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.rolePillText,
-                      {
-                        color:
-                          group.senderRole === "merchant"
-                            ? colors.accentForeground
-                            : colors.mutedForeground,
-                      },
-                    ]}
-                  >
-                    {senderBadgeLabel}
-                  </Text>
-                </View>
-              ) : null}
-            </View>
+            <Text
+              numberOfLines={showSender ? undefined : 1}
+              style={[styles.senderName, { color: colors.foreground }]}
+            >
+              {highlight(group.senderName)}
+            </Text>
             <Text style={[styles.timeText, { color: colors.mutedForeground }]}>
-              {timeLabel}
-              {group.messages.length > 1
-                ? ` · ${formatArabicNumber(group.messages.length)} رسائل مجمّعة`
-                : ""}
+              {[senderBadgeLabel, timeLabel].filter(Boolean).join(" · ")}
             </Text>
           </View>
-        </View>
-
-        <View style={styles.headerEnd}>
+        </Pressable>
+        {compactInquiry && inquiryExpanded ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="طيّ الرسالة"
+            style={styles.collapse}
+            onPress={() => setInquiryExpanded(false)}
+          >
+            <Icon name="chevron-up" size={16} color={colors.primary} />
+            <Text style={[styles.expandHint, { color: colors.primary }]}>
+              طيّ
+            </Text>
+          </Pressable>
+        ) : !priceLine && primaryStatus ? (
+          <StatusPill label={primaryStatus.label} tone={primaryStatus.tone} />
+        ) : null}
+      </View>
+      {headline ? (
+        <Text style={[styles.headline, { color: colors.foreground }]}>
+          {highlight(headline)}
+        </Text>
+      ) : null}
+      {priceLine ? (
+        <View style={styles.priceRow}>
+          <Text style={[styles.price, { color: colors.accentForeground }]}>
+            {highlight(priceLine)}
+          </Text>
           {primaryStatus ? (
             <StatusPill label={primaryStatus.label} tone={primaryStatus.tone} />
           ) : null}
-          {compactInquiry && inquiryExpanded ? (
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => setInquiryExpanded(false)}
-              hitSlop={6}
-            >
-              <Text
-                style={[styles.expandHint, { color: colors.mutedForeground }]}
-              >
-                طيّ
-              </Text>
-            </Pressable>
-          ) : null}
         </View>
-      </View>
-
+      ) : null}
+      {!priceLine && compactInquiry && inquiryExpanded && primaryStatus ? (
+        <StatusPill label={primaryStatus.label} tone={primaryStatus.tone} />
+      ) : null}
       {/* Layer 2: Adaptive Visual Media Grid (Photos + Videos) */}
+
       {visualMedia.length === 1 ? (
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={
-            selectionMode
-              ? `تحديد رسالة ${group.senderName}`
-              : visualMedia[0].item.mediaType === "video"
-                ? "معاينة الفيديو"
-                : "معاينة الصورة"
+            visualMedia[0].item.mediaType === "video"
+              ? "معاينة الفيديو"
+              : "معاينة الصورة"
           }
           onPress={() =>
-            selectionMode
-              ? handleSelectPress()
-              : openLightboxAt(visualMedia[0].item.id, visualMedia[0].item.url)
+            openLightboxAt(visualMedia[0].item.id, visualMedia[0].item.url)
           }
           style={[
             styles.singleMediaFrame,
+            shortDetail && { maxHeight: 230 },
+            landscape && { maxHeight: 122 },
+            singleFallback && {
+              height: 92,
+              maxHeight: 92,
+            },
             { backgroundColor: colors.secondary, borderColor: colors.border },
           ]}
         >
@@ -788,7 +863,7 @@ export function WhatsAppMessageGroupCard({
               </Text>
             </View>
           )}
-          {visualMedia[0].item.mediaType === "video" ? (
+          {visualMedia[0].item.mediaType === "video" && !singleFallback ? (
             <View style={styles.playBadgeOverlay}>
               <View style={styles.playBadgeCircle}>
                 <Icon
@@ -806,7 +881,6 @@ export function WhatsAppMessageGroupCard({
           const renderGridTile = (
             entry: (typeof tiles)[number],
             index: number,
-            fullWidth: boolean,
           ) => {
             const { item } = entry;
             const extraCount =
@@ -818,21 +892,16 @@ export function WhatsAppMessageGroupCard({
                 key={item.id}
                 accessibilityRole="button"
                 accessibilityLabel={
-                  selectionMode
-                    ? `تحديد رسالة ${group.senderName}`
-                    : item.mediaType === "video"
-                      ? `معاينة الفيديو ${index + 1}`
-                      : `معاينة الصورة ${index + 1}`
+                  item.mediaType === "video"
+                    ? `معاينة الفيديو ${index + 1}`
+                    : `معاينة الصورة ${index + 1}`
                 }
-                onPress={() =>
-                  selectionMode
-                    ? handleSelectPress()
-                    : openLightboxAt(item.id, item.url)
-                }
+                onPress={() => openLightboxAt(item.id, item.url)}
                 style={[
                   styles.gridTile,
-                  fullWidth ? styles.gridTileFull : styles.gridTileFlex,
-                  forceDetails && { maxHeight: fullWidth ? 190 : 155 },
+                  tiles.length === 3 && { aspectRatio: 0.92 },
+                  forceDetails && { maxHeight: shortDetail ? 134 : 190 },
+                  landscape && { maxHeight: tiles.length === 4 ? 88 : 122 },
                   { backgroundColor: colors.secondary },
                 ]}
               >
@@ -876,7 +945,10 @@ export function WhatsAppMessageGroupCard({
                     </Text>
                   </View>
                 )}
-                {item.mediaType === "video" && extraCount === 0 ? (
+                {item.mediaType === "video" &&
+                item.thumbnailUrl &&
+                !brokenImageIds[item.id] &&
+                extraCount === 0 ? (
                   <View style={styles.playBadgeOverlay}>
                     <View style={styles.playBadgeCircleSmall}>
                       <Icon
@@ -903,39 +975,18 @@ export function WhatsAppMessageGroupCard({
             );
           };
 
-          if (tiles.length === 2) {
-            return (
-              <View style={styles.mediaGridColumn}>
-                <View style={styles.mediaGridRow}>
-                  {renderGridTile(tiles[0], 0, false)}
-                  {renderGridTile(tiles[1], 1, false)}
-                </View>
-              </View>
-            );
-          }
-
-          if (tiles.length === 3) {
-            return (
-              <View style={styles.mediaGridColumn}>
-                {renderGridTile(tiles[0], 0, true)}
-                <View style={styles.mediaGridRow}>
-                  {renderGridTile(tiles[1], 1, false)}
-                  {renderGridTile(tiles[2], 2, false)}
-                </View>
-              </View>
-            );
-          }
-
+          const columns = tiles.length === 4 && !landscape ? 2 : tiles.length;
           return (
             <View style={styles.mediaGridColumn}>
-              <View style={styles.mediaGridRow}>
-                {renderGridTile(tiles[0], 0, false)}
-                {renderGridTile(tiles[1], 1, false)}
-              </View>
-              <View style={styles.mediaGridRow}>
-                {renderGridTile(tiles[2], 2, false)}
-                {renderGridTile(tiles[3], 3, false)}
-              </View>
+              {tiles.map((entry, i) =>
+                i % columns === 0 ? (
+                  <View key={entry.item.id} style={styles.mediaGridRow}>
+                    {tiles
+                      .slice(i, i + columns)
+                      .map((tile, j) => renderGridTile(tile, i + j))}
+                  </View>
+                ) : null,
+              )}
             </View>
           );
         })()
@@ -1004,10 +1055,9 @@ export function WhatsAppMessageGroupCard({
           style={[styles.inlineNotice, { backgroundColor: colors.warningSoft }]}
         >
           <Icon name="clock" size={15} color={colors.warning} />
-          <Text style={[styles.inlineNoticeText, { color: colors.warning }]}>
-            انتهت صلاحية {formatArabicNumber(group.expiredMediaCount)} من
-            الوسائط. اطلب إعادة إرسالها؛ المتاح للمراجعة فقط هو النص أو الوسائط
-            المحفوظة.
+          <Text style={[styles.inlineNoticeText, { color: colors.foreground }]}>
+            انتهت صلاحية بعض الوسائط (
+            {formatArabicNumber(group.expiredMediaCount)}). اطلب إعادة إرسالها.
           </Text>
         </View>
       ) : null}
@@ -1015,29 +1065,34 @@ export function WhatsAppMessageGroupCard({
         <View
           style={[styles.inlineNotice, { backgroundColor: colors.warningSoft }]}
         >
-          <Icon name="clock" size={15} color={colors.warning} />
-          <Text style={[styles.inlineNoticeText, { color: colors.warning }]}>
-            تُراجع اقتراحات الربط بعد اكتمال التنزيل.
+          <ActivityIndicator size="small" color={colors.warning} />
+          <Text style={[styles.inlineNoticeText, { color: colors.foreground }]}>
+            تُفحص الوسائط للربط بعد اكتمال التنزيل.
           </Text>
         </View>
       ) : null}
       {group.mediaFailed ? (
         <View
-          style={[
-            styles.inlineNotice,
-            { backgroundColor: colors.destructiveSoft },
-          ]}
+          style={[styles.recovery, { backgroundColor: colors.destructiveSoft }]}
         >
-          <Icon name="wifi-off" size={15} color={colors.destructive} />
-          <Text
-            style={[styles.inlineNoticeText, { color: colors.destructive }]}
-          >
-            لن يُستخدم الملف المفقود في الربط حتى يُحفظ.
-          </Text>
+          <View style={styles.recoveryLine}>
+            <Icon name="wifi-off" size={18} color={colors.destructive} />
+            <Text
+              style={[styles.inlineNoticeText, { color: colors.foreground }]}
+            >
+              تعذّر تنزيل بعض الوسائط. أعد المزامنة لاستعادتها إن كانت متاحة.
+            </Text>
+          </View>
           {onRetryMedia ? (
             <Pressable
               accessibilityRole="button"
-              style={{ minHeight: 44, justifyContent: "center" }}
+              style={[
+                styles.recoveryButton,
+                {
+                  backgroundColor: colors.card,
+                  borderColor: colors.controlBorder,
+                },
+              ]}
               onPress={() =>
                 AppAlert.alert(
                   "مزامنة المجموعة؟",
@@ -1049,88 +1104,45 @@ export function WhatsAppMessageGroupCard({
                 )
               }
             >
-              <Text style={{ color: colors.foreground }}>إعادة المزامنة</Text>
+              <Icon name="refresh-cw" size={16} color={colors.primary} />
+              <Text style={[styles.actionText, { color: colors.primary }]}>
+                إعادة المزامنة
+              </Text>
             </Pressable>
           ) : null}
         </View>
       ) : null}
 
-      {/* Layer 3: Text Body (4-line clamp with smooth Expand / Collapse) */}
-      {group.text ? (
-        <View style={styles.bodyWrap}>
-          <Text
-            numberOfLines={isLongText && !textExpanded ? 4 : undefined}
-            style={[styles.bodyText, { color: colors.foreground }]}
-          >
-            {highlight(group.text)}
-          </Text>
-          {isLongText ? (
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => setTextExpanded((v) => !v)}
-              hitSlop={6}
-              style={styles.expandToggle}
-            >
-              <Text style={[styles.expandHint, { color: colors.primary }]}>
-                {textExpanded ? "عرض أقل" : "عرض المزيد"}
-              </Text>
-            </Pressable>
-          ) : null}
-        </View>
-      ) : visualMedia.length === 0 && otherMedia.length === 0 ? (
+      {bodyText ? (
+        <MessageBody>{highlight(bodyText)}</MessageBody>
+      ) : !headline &&
+        !priceLine &&
+        visualMedia.length === 0 &&
+        otherMedia.length === 0 ? (
         <Text style={[styles.emptyText, { color: colors.mutedForeground }]}>
           لا يوجد نص في هذه الرسالة
         </Text>
       ) : null}
 
       {/* Layer 4A: Inline Link Suggestions (single-screen review & photo split) */}
-      {!selectionMode && pendingSuggestionCount > 0 && onDecideSuggestion ? (
+      {pendingSuggestionCount > 0 && onDecideSuggestion ? (
         <View
-          style={[
-            styles.associationCard,
-            {
-              backgroundColor: colors.warningSoft,
-              borderColor: colors.warning,
-            },
-          ]}
+          style={[styles.associationCard, { borderTopColor: colors.border }]}
         >
-          <View
-            style={[
-              styles.associationHeader,
-              { justifyContent: "space-between" },
-            ]}
-          >
-            <View style={styles.inlineHeaderTitleRow}>
-              <Icon name="link-2" size={14} color={colors.warning} />
-              <Text
-                style={[styles.associationTitle, { color: colors.foreground }]}
-                numberOfLines={1}
-              >
-                {pendingSuggestionCount === 1
-                  ? "اقتراح ربط"
-                  : pendingSuggestionCount === 2
-                    ? "اقتراحا ربط"
-                    : `${formatArabicNumber(pendingSuggestionCount)} اقتراحات ربط`}
+          {pendingSuggestionCount > 1 ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{ expanded: allSuggestionsExpanded }}
+              onPress={() => setAllSuggestionsExpanded((v) => !v)}
+              style={styles.expandToggle}
+            >
+              <Text style={[styles.actionText, { color: colors.primary }]}>
+                {allSuggestionsExpanded
+                  ? "عرض الأول فقط"
+                  : `عرض كل الاقتراحات (${formatArabicNumber(pendingSuggestionCount)})`}
               </Text>
-            </View>
-            {pendingSuggestionCount > 1 ? (
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => setAllSuggestionsExpanded((curr) => !curr)}
-              >
-                <Text
-                  style={[
-                    styles.associationHandoffLink,
-                    { color: colors.primary },
-                  ]}
-                >
-                  {allSuggestionsExpanded
-                    ? "عرض الأول فقط"
-                    : `عرض الكل (${formatArabicNumber(pendingSuggestionCount)})`}
-                </Text>
-              </Pressable>
-            ) : null}
-          </View>
+            </Pressable>
+          ) : null}
 
           {(allSuggestionsExpanded
             ? group.associationSuggestions
@@ -1150,40 +1162,56 @@ export function WhatsAppMessageGroupCard({
                 })
               : [describeLinkRuleAr(null, suggestion.reason)];
             const hydratedCandidate = hydrated?.candidateMessage ?? null;
+            const peer = hydrated
+              ? suggestion.previewSide === "source"
+                ? hydrated.sourceMessage
+                : hydratedCandidate
+              : null;
             const previewText =
-              (hydrated
-                ? hydrated.sourceMessage.id === sourceMessageId
-                  ? hydratedCandidate?.text
-                  : (hydrated.sourceMessage.text ?? hydratedCandidate?.text)
-                : suggestion.previewText
-              )?.trim() ?? "";
+              (peer?.text ?? suggestion.previewText)?.trim() ?? "";
             const hydratedPhotos = hydratedCandidate?.media ?? [];
-            const distinctCandidatePhotoIds = hydrated
-              ? hydrated.candidateMessageIds.length > 0
-                ? hydrated.candidateMessageIds
-                : [...new Set(hydratedPhotos.map((m) => m.messageId))]
-              : [];
             const uncheckedMap = uncheckedPhotosByPair[pairKey] ?? {};
-            const checkedPhotoIds = distinctCandidatePhotoIds.filter(
-              (id) => !uncheckedMap[id],
-            );
+            const selection = hydrated
+              ? reviewPhotoSelection(hydrated, uncheckedMap)
+              : null;
+            const distinctCandidatePhotoIds = selection?.ids ?? [];
+            const checkedPhotoIds = selection?.checked ?? [];
             const hasMultiPhotoSelect = distinctCandidatePhotoIds.length >= 2;
-            const fallbackPreviewMedia =
-              hydratedPhotos.length === 0
-                ? suggestion.previewMedia.filter(
-                    ({ item }) =>
-                      item.downloadStatus === "stored" &&
-                      Boolean(item.thumbnailUrl || item.url),
-                  )
-                : [];
+            const tiles: Array<LightboxMediaItem & { messageId: string }> =
+              hydratedPhotos.length
+                ? hydratedPhotos.map((photo) => ({
+                    ...photo,
+                    url: absoluteLinkReviewMediaUrl(photo.url),
+                    mediaType: photo.mimeType?.startsWith("video/")
+                      ? "video"
+                      : "image",
+                  }))
+                : suggestion.previewMedia.flatMap(({ item, message }) =>
+                    item.downloadStatus === "stored" &&
+                    (item.url || item.thumbnailUrl)
+                      ? [
+                          {
+                            ...item,
+                            mediaType: item.mediaType || "image",
+                            url: mediaUrlForApp(
+                              item.url || item.thumbnailUrl || "",
+                            ),
+                            messageId: item.messageId ?? message.id,
+                          },
+                        ]
+                      : [],
+                  );
+            const unavailable = hasMultiPhotoSelect
+              ? distinctCandidatePhotoIds.filter(
+                  (id) => !tiles.some((t) => t.messageId === id),
+                )
+              : [];
             const pendingThis =
               associationDecisionPending === `decide:${pairKey}` ||
               associationDecisionPending ===
                 `decide:${suggestion.sourceMessageId}:${suggestion.candidateMessageId}`;
             const disableActions = Boolean(associationDecisionPending);
-            const canAccept =
-              !hasMultiPhotoSelect || checkedPhotoIds.length > 0;
-
+            const canAccept = selection?.valid ?? true;
             return (
               <View
                 key={`${pairKey}:${index}`}
@@ -1201,18 +1229,8 @@ export function WhatsAppMessageGroupCard({
                 <LinkEvidence chips={chips} evidence={hydrated?.evidence} />
 
                 {previewText ? (
-                  <Text
-                    style={[
-                      styles.inlineSuggestionQuote,
-                      { color: colors.foreground },
-                    ]}
-                    numberOfLines={2}
-                  >
-                    «{previewText}»
-                  </Text>
-                ) : suggestion.candidateMediaCount > 0 &&
-                  hydratedPhotos.length === 0 &&
-                  fallbackPreviewMedia.length === 0 ? (
+                  <MessageBody>{highlight(previewText)}</MessageBody>
+                ) : suggestion.candidateMediaCount > 0 && !tiles.length ? (
                   <Text
                     style={[
                       styles.associationSubtitle,
@@ -1225,133 +1243,139 @@ export function WhatsAppMessageGroupCard({
                   </Text>
                 ) : null}
 
-                {hydratedPhotos.length > 0 ? (
+                {tiles.length > 0 ? (
                   <View style={styles.inlinePhotoStrip}>
-                    {hydratedPhotos.slice(0, 6).map((photo) => {
-                      const isChecked = !uncheckedMap[photo.messageId];
-                      const uri = absoluteLinkReviewMediaUrl(photo.url);
+                    {tiles.map((tile, i) => {
+                      const checked = !uncheckedMap[tile.messageId];
                       return (
-                        <Pressable
-                          key={`${photo.messageId}:${photo.id}`}
-                          accessibilityRole={
-                            hasMultiPhotoSelect ? "checkbox" : "button"
-                          }
-                          accessibilityState={
-                            hasMultiPhotoSelect
-                              ? { checked: isChecked }
-                              : undefined
-                          }
-                          accessibilityLabel={
-                            hasMultiPhotoSelect
-                              ? `تحديد الصورة في اقتراح الربط${isChecked ? " (محددة)" : ""}`
-                              : "معاينة الصورة في اقتراح الربط"
-                          }
-                          onPress={() => {
-                            if (hasMultiPhotoSelect) {
-                              toggleInlineSuggestionPhoto(
-                                pairKey,
-                                photo.messageId,
-                              );
-                            } else {
-                              onPreview(absoluteLinkReviewMediaUrl(photo.url));
-                            }
-                          }}
+                        <View
+                          key={tile.id}
                           style={[
                             styles.inlineThumbWrap,
+                            hasMultiPhotoSelect && { minWidth: 98 },
                             {
+                              backgroundColor: colors.secondary,
                               borderColor:
-                                hasMultiPhotoSelect && isChecked
+                                hasMultiPhotoSelect && checked
                                   ? colors.primary
                                   : colors.border,
-                              opacity:
-                                hasMultiPhotoSelect && !isChecked ? 0.42 : 1,
                             },
                           ]}
                         >
-                          <Image
-                            source={{ uri }}
-                            style={styles.inlineThumbImg}
-                            contentFit="contain"
-                            cachePolicy="memory-disk"
-                          />
-                          {hasMultiPhotoSelect ? (
-                            <View
-                              style={[
-                                styles.inlineThumbCheck,
-                                {
-                                  backgroundColor: isChecked
-                                    ? colors.primary
-                                    : colors.card,
-                                  borderColor: isChecked
-                                    ? colors.primary
-                                    : colors.border,
-                                },
-                              ]}
+                          <Pressable
+                            style={[
+                              StyleSheet.absoluteFill,
+                              styles.center,
+                              { opacity: checked ? 1 : 0.45 },
+                            ]}
+                            accessibilityRole="button"
+                            accessibilityLabel={`معاينة وسيط الاقتراح ${i + 1}`}
+                            onPress={() =>
+                              onOpenMedia
+                                ? onOpenMedia(tiles, i)
+                                : onPreview(tile.url)
+                            }
+                          >
+                            {brokenImageIds[tile.id] ||
+                            tile.mediaType === "video" ? (
+                              <Icon
+                                name={
+                                  tile.mediaType === "video"
+                                    ? "play"
+                                    : "wifi-off"
+                                }
+                                size={24}
+                                color={colors.primary}
+                              />
+                            ) : (
+                              <Image
+                                source={{
+                                  uri: mediaUrlForApp(
+                                    tile.thumbnailUrl || tile.url,
+                                  ),
+                                }}
+                                onError={() => markImageBroken(tile.id)}
+                                style={styles.inlineThumbImg}
+                                contentFit="contain"
+                                cachePolicy="memory-disk"
+                              />
+                            )}
+                          </Pressable>
+                          {hasMultiPhotoSelect &&
+                          distinctCandidatePhotoIds.includes(tile.messageId) ? (
+                            <Pressable
+                              accessibilityRole="checkbox"
+                              accessibilityState={{ checked }}
+                              aria-checked={checked}
+                              accessibilityLabel={`تحديد وسيط الاقتراح ${i + 1}`}
+                              disabled={disableActions}
+                              onPress={() =>
+                                toggleInlineSuggestionPhoto(
+                                  pairKey,
+                                  tile.messageId,
+                                )
+                              }
+                              style={styles.corner}
                             >
-                              {isChecked ? (
-                                <Icon
-                                  name="check"
-                                  size={10}
-                                  color={colors.primaryForeground}
-                                />
-                              ) : null}
-                            </View>
+                              <View
+                                style={[
+                                  styles.inlineThumbCheck,
+                                  {
+                                    backgroundColor: checked
+                                      ? colors.primary
+                                      : colors.card,
+                                    borderColor: checked
+                                      ? colors.card
+                                      : colors.controlBorder,
+                                  },
+                                ]}
+                              >
+                                {checked && (
+                                  <Icon
+                                    name="check"
+                                    size={14}
+                                    color={colors.primaryForeground}
+                                  />
+                                )}
+                              </View>
+                            </Pressable>
                           ) : null}
-                        </Pressable>
-                      );
-                    })}
-                    {hydratedPhotos.length > 6 ? (
-                      <View
-                        style={[
-                          styles.inlineThumbMore,
-                          {
-                            backgroundColor: colors.card,
-                            borderColor: colors.border,
-                          },
-                        ]}
-                      >
-                        <Text
-                          style={[
-                            styles.inlineThumbMoreText,
-                            { color: colors.foreground },
-                          ]}
-                        >
-                          +{formatArabicNumber(hydratedPhotos.length - 6)}
-                        </Text>
-                      </View>
-                    ) : null}
-                  </View>
-                ) : fallbackPreviewMedia.length > 0 ? (
-                  <View style={styles.inlinePhotoStrip}>
-                    {fallbackPreviewMedia.slice(0, 4).map(({ item }, index) => {
-                      const uri = mediaUrlForApp(
-                        item.thumbnailUrl || item.url || "",
-                      );
-                      return (
-                        <Pressable
-                          key={item.id}
-                          accessibilityRole="button"
-                          accessibilityLabel={`فتح معاينة الصورة ${index + 1}`}
-                          onPress={() =>
-                            item.url
-                              ? onPreview(mediaUrlForApp(item.url))
-                              : undefined
-                          }
-                          style={[
-                            styles.inlineThumbWrap,
-                            { borderColor: colors.border },
-                          ]}
-                        >
-                          <Image
-                            source={{ uri }}
-                            style={styles.inlineThumbImg}
-                            contentFit="contain"
-                            cachePolicy="memory-disk"
-                          />
-                        </Pressable>
+                        </View>
                       );
                     })}
                   </View>
+                ) : null}
+                {unavailable.map((id) => (
+                  <Pressable
+                    key={id}
+                    accessibilityRole="checkbox"
+                    accessibilityState={{ checked: !uncheckedMap[id] }}
+                    disabled={disableActions}
+                    onPress={() => toggleInlineSuggestionPhoto(pairKey, id)}
+                    style={styles.expandToggle}
+                  >
+                    <Text style={{ color: colors.primary }}>
+                      {uncheckedMap[id] ? "تضمين" : "استثناء"} المرفق{" "}
+                      {distinctCandidatePhotoIds.indexOf(id) + 1} بلا معاينة
+                    </Text>
+                  </Pressable>
+                ))}
+                {hasMultiPhotoSelect ? (
+                  <Text
+                    accessibilityLiveRegion="polite"
+                    style={[
+                      styles.hintText,
+                      {
+                        color: canAccept
+                          ? colors.mutedForeground
+                          : colors.destructive,
+                      },
+                    ]}
+                  >
+                    {canAccept
+                      ? `الرسائل المحددة للربط: ${checkedPhotoIds.length} من ${distinctCandidatePhotoIds.length}`
+                      : "اختر مرفقًا واحدًا على الأقل للربط."}
+                  </Text>
                 ) : null}
 
                 <View style={styles.inlineActionsRow}>
@@ -1411,11 +1435,7 @@ export function WhatsAppMessageGroupCard({
                             { color: colors.warningForeground },
                           ]}
                         >
-                          {hasMultiPhotoSelect &&
-                          checkedPhotoIds.length <
-                            distinctCandidatePhotoIds.length
-                            ? `ربط (${formatArabicNumber(checkedPhotoIds.length)}/${formatArabicNumber(distinctCandidatePhotoIds.length)})`
-                            : "ربط"}
+                          {hasMultiPhotoSelect ? "ربط المحدّد" : "ربط الرسالتين"}
                         </Text>
                       </>
                     )}
@@ -1494,9 +1514,8 @@ export function WhatsAppMessageGroupCard({
         </View>
       ) : null}
 
-      {/* Re-include button for a photo explicitly detached from a bundle */}
-      {!selectionMode &&
-      !group.contentBundleId &&
+      {/* Re-include button for a message explicitly detached from a bundle */}
+      {!group.contentBundleId &&
       group.detachedFromBundleId &&
       sourceMessageId &&
       onToggleBundleMember ? (
@@ -1520,7 +1539,7 @@ export function WhatsAppMessageGroupCard({
           </View>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="إعادة تضمين الصورة في الحزمة"
+            accessibilityLabel="إعادة تضمين الرسالة ومرفقاتها في الحزمة"
             disabled={Boolean(bundleMemberPendingKey)}
             onPress={() => {
               const targetBundleId = group.detachedFromBundleId;
@@ -1554,8 +1573,7 @@ export function WhatsAppMessageGroupCard({
         </View>
       ) : null}
 
-      {!selectionMode &&
-      (savedAssociations.length > 0 || canEditBundlePhotos) ? (
+      {savedAssociations.length > 0 || canEditBundle ? (
         <View
           style={[
             styles.savedAssociationsCard,
@@ -1568,42 +1586,29 @@ export function WhatsAppMessageGroupCard({
               { justifyContent: "space-between" },
             ]}
           >
-            <Pressable
-              accessibilityRole="button"
-              disabled={savedAssociations.length === 0 || editingBundlePhotos}
-              onPress={() =>
-                setSavedAssociationsExpanded((current) => !current)
-              }
-              style={styles.inlineHeaderTitleRow}
-            >
-              <Icon name="link-2" size={15} color={colors.primary} />
+            <View style={styles.inlineHeaderTitleRow}>
+              <Icon name="link-2" size={16} color={colors.primary} />
               <Text
                 style={[styles.associationTitle, { color: colors.foreground }]}
-              >
-                {savedAssociations.length > 0
-                  ? savedAssociations.length === 1
-                    ? `رابط محفوظ (${formatArabicNumber(1)})`
-                    : `روابط محفوظة (${formatArabicNumber(savedAssociations.length)})`
-                  : "صور الحزمة المرتبطة"}
-              </Text>
-            </Pressable>
+              >{`الرسائل: ${bundleMessageCount} · المرفقات: ${group.media.length}`}</Text>
+            </View>
             <View style={styles.savedHeaderControls}>
-              {canEditBundlePhotos ? (
+              {canEditBundle ? (
                 <Pressable
                   accessibilityRole="button"
                   disabled={Boolean(bundleMemberPendingKey)}
                   onPress={() => {
                     setExcluded([]);
-                    setEditingBundlePhotos((v) => !v);
+                    setEditingBundle((v) => !v);
                     setSavedAssociationsExpanded(false);
                   }}
                   style={[
                     styles.editPhotosChip,
                     {
-                      backgroundColor: editingBundlePhotos
+                      backgroundColor: editingBundle
                         ? colors.primary
                         : colors.card,
-                      borderColor: editingBundlePhotos
+                      borderColor: editingBundle
                         ? colors.primary
                         : colors.border,
                     },
@@ -1613,21 +1618,25 @@ export function WhatsAppMessageGroupCard({
                     style={[
                       styles.editPhotosChipText,
                       {
-                        color: editingBundlePhotos
+                        color: editingBundle
                           ? colors.primaryForeground
                           : colors.foreground,
                       },
                     ]}
                   >
-                    {editingBundlePhotos ? "إلغاء" : "تعديل الصور"}
+                    {editingBundle ? "إلغاء" : "تعديل الحزمة"}
                   </Text>
                 </Pressable>
               ) : null}
-              {savedAssociations.length > 0 && !editingBundlePhotos ? (
+              {savedAssociations.length > 0 && !editingBundle ? (
                 <Pressable
                   accessibilityRole="button"
                   hitSlop={10}
-                  style={{ minHeight: 44, justifyContent: "center" }}
+                  style={{
+                    minHeight: 44,
+                    minWidth: 44,
+                    justifyContent: "center",
+                  }}
                   onPress={() =>
                     setSavedAssociationsExpanded((current) => !current)
                   }
@@ -1644,113 +1653,207 @@ export function WhatsAppMessageGroupCard({
               ) : null}
             </View>
           </View>
-          {editingBundlePhotos &&
-          group.contentBundleId &&
-          onToggleBundleMember ? (
+          {editingBundle && group.contentBundleId && onToggleBundleMember ? (
             <View
               style={[
                 styles.bundlePhotosEditor,
                 { borderTopColor: colors.border },
               ]}
             >
-              <Text
-                style={[
-                  styles.associationSubtitle,
-                  { color: colors.mutedForeground },
-                ]}
-              >
-                المحدّد للبقاء: {bundlePhotoMembers.length - excluded.length} من{" "}
-                {bundlePhotoMembers.length} · أزل التحديد لفصل الوسيط في بطاقة
-                مستقلة.
+              <Text style={[styles.hintText, { color: colors.foreground }]}>
+                اختر الرسائل لفصلها. كل رسالة تنتقل مع جميع مرفقاتها دون حذفها.
               </Text>
-              <View style={styles.inlinePhotoStrip}>
-                {bundlePhotoMembers.map((member) => {
-                  const checked = !excluded.includes(member.messageId);
-                  const busy = Boolean(bundleMemberPendingKey);
-                  return (
+              {bundleMembers.map((member, i) => {
+                const detach = excluded.includes(member.messageId);
+                const busy = Boolean(bundleMemberPendingKey);
+                const message = group.messages.find(
+                  (m) => m.id === member.messageId,
+                );
+                const messageText =
+                  message?.textBody?.trim() || message?.caption?.trim();
+                return (
+                  <View
+                    key={member.messageId}
+                    style={[
+                      styles.bundleMember,
+                      {
+                        backgroundColor: colors.card,
+                        borderColor: detach ? colors.warning : colors.border,
+                      },
+                    ]}
+                  >
                     <Pressable
-                      key={member.messageId}
                       accessibilityRole="checkbox"
-                      accessibilityLabel={`تضمين الوسيط ${bundlePhotoMembers.indexOf(member) + 1}`}
-                      accessibilityState={{ checked }}
-                      disabled={busy || (checked && excluded.length >= 50)}
+                      accessibilityLabel={`فصل الرسالة ${i + 1} مع ${member.files.length} من الوسائط`}
+                      accessibilityState={{ checked: detach }}
+                      aria-checked={detach}
+                      disabled={busy || (!detach && excluded.length >= 50)}
+                      style={styles.memberHeading}
                       onPress={() =>
                         setExcluded((ids) =>
-                          checked
-                            ? [...ids, member.messageId]
-                            : ids.filter((id) => id !== member.messageId),
+                          detach
+                            ? ids.filter((id) => id !== member.messageId)
+                            : [...ids, member.messageId],
                         )
                       }
-                      style={[
-                        styles.inlineThumbWrap,
-                        {
-                          borderColor: checked
-                            ? colors.primary
-                            : colors.destructive,
-                          opacity: busy || !checked ? 0.5 : 1,
-                        },
-                      ]}
                     >
-                      <Image
-                        source={{ uri: member.uri }}
-                        style={styles.inlineThumbImg}
-                        contentFit="contain"
-                        cachePolicy="memory-disk"
-                      />
                       <View
                         style={[
-                          styles.detachPhotoBadge,
+                          styles.selectCheckbox,
                           {
-                            backgroundColor: checked
-                              ? colors.primary
-                              : colors.destructive,
+                            backgroundColor: detach
+                              ? colors.warning
+                              : colors.card,
+                            borderColor: detach
+                              ? colors.warning
+                              : colors.controlBorder,
                           },
                         ]}
                       >
-                        {busy ? (
-                          <ActivityIndicator
-                            size="small"
-                            color={colors.destructiveForeground}
-                          />
-                        ) : (
+                        {detach && (
                           <Icon
-                            name={checked ? "check" : "minus"}
-                            size={11}
-                            color={colors.destructiveForeground}
+                            name="check"
+                            size={15}
+                            color={colors.warningForeground}
                           />
                         )}
                       </View>
+                      <Text
+                        style={[
+                          styles.actionText,
+                          { color: colors.foreground, flex: 1 },
+                        ]}
+                      >{`رسالة ${i + 1} · المرفقات: ${member.files.length}`}</Text>
+                      <Text
+                        style={[
+                          styles.actionText,
+                          { color: detach ? colors.warning : colors.primary },
+                        ]}
+                      >
+                        {detach ? "ستُفصل" : "فصل"}
+                      </Text>
                     </Pressable>
-                  );
-                })}
-              </View>
+
+                    {messageText ? (
+                      <Text
+                        numberOfLines={2}
+                        style={[
+                          styles.hintText,
+                          { color: colors.mutedForeground },
+                        ]}
+                      >
+                        {messageText}
+                      </Text>
+                    ) : null}
+                    <View style={styles.inlinePhotoStrip}>
+                      {member.files.map((item, j) =>
+                        item.downloadStatus !== "stored" || !item.url ? (
+                          <View
+                            key={item.id}
+                            style={[
+                              styles.memberThumb,
+                              { backgroundColor: colors.secondary },
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.hintText,
+                                { color: colors.mutedForeground },
+                              ]}
+                            >
+                              غير متاح
+                            </Text>
+                          </View>
+                        ) : (
+                          <Pressable
+                            key={item.id}
+                            accessibilityRole="button"
+                            accessibilityLabel={`معاينة مرفق ${j + 1} من الرسالة ${i + 1}`}
+                            onPress={() => openLightboxAt(item.id, item.url)}
+                            style={[
+                              styles.memberThumb,
+                              { backgroundColor: colors.secondary },
+                            ]}
+                          >
+                            {item.mediaType !== "image" &&
+                            item.mediaType !== "video" ? (
+                              <Icon
+                                name={
+                                  item.mediaType === "audio"
+                                    ? "volume-2"
+                                    : "file-text"
+                                }
+                                size={20}
+                                color={colors.primary}
+                              />
+                            ) : item.mediaType === "video" ||
+                              brokenImageIds[item.id] ? (
+                              <Icon
+                                name={
+                                  item.mediaType === "video"
+                                    ? "play"
+                                    : "wifi-off"
+                                }
+                                size={20}
+                                color={colors.primary}
+                              />
+                            ) : (
+                              <Image
+                                source={{
+                                  uri: mediaUrlForApp(
+                                    item.thumbnailUrl || item.url || "",
+                                  ),
+                                }}
+                                style={styles.inlineThumbImg}
+                                onError={() => markImageBroken(item.id)}
+                                contentFit="contain"
+                              />
+                            )}
+                          </Pressable>
+                        ),
+                      )}
+                    </View>
+                  </View>
+                );
+              })}
+              {detachedCount > 0 ? (
+                <Text
+                  accessibilityLiveRegion="polite"
+                  style={[styles.hintText, { color: colors.foreground }]}
+                >{`سيُفصل عند الحفظ: ${detachedMembers.length} من الرسائل · ${detachedCount} من المرفقات.`}</Text>
+              ) : null}
+              {excluded.length >= 50 ? (
+                <Text style={{ color: colors.warning }}>
+                  الحد الأقصى 50 رسالة في العملية الواحدة.
+                </Text>
+              ) : null}
               <Pressable
                 accessibilityRole="button"
-                disabled={!excluded.length || Boolean(bundleMemberPendingKey)}
+                disabled={!detachedCount || Boolean(bundleMemberPendingKey)}
                 style={{
                   borderRadius: 12,
                   minHeight: 44,
                   justifyContent: "center",
                   alignItems: "center",
                   backgroundColor: colors.primary,
-                  opacity: excluded.length ? 1 : 0.5,
+                  opacity: detachedCount && !bundleMemberPendingKey ? 1 : 0.5,
                 }}
                 onPress={async () => {
                   if (
                     group.contentBundleId &&
                     (await onToggleBundleMember(
                       group.contentBundleId,
-                      excluded,
+                      detachedMembers.map((member) => member.messageId),
                       false,
                     ))
                   ) {
-                    setEditingBundlePhotos(false);
+                    setEditingBundle(false);
                     setExcluded([]);
                   }
                 }}
               >
                 <Text style={{ color: colors.primaryForeground }}>
-                  حفظ وفصل ({excluded.length})
+                  {bundleMemberPendingKey ? "جارٍ الفصل…" : "حفظ وفصل الرسائل"}
                 </Text>
               </Pressable>
             </View>
@@ -1825,7 +1928,7 @@ export function WhatsAppMessageGroupCard({
                         >
                           <Text
                             style={[
-                              styles.inlineThumbMoreText,
+                              styles.actionText,
                               { color: colors.foreground },
                             ]}
                           >
@@ -1932,20 +2035,36 @@ export function WhatsAppMessageGroupCard({
 
       {/* Needs-Text / Quota-Paused Warning */}
       {failureHint ? (
-        <Text style={[styles.hintText, { color: colors.destructive }]}>
+        <Text
+          accessibilityRole="alert"
+          style={[
+            styles.warningBox,
+            {
+              color: colors.foreground,
+              backgroundColor: colors.destructiveSoft,
+            },
+          ]}
+        >
           {failureHint}
         </Text>
       ) : null}
       {quotaPaused ? (
-        <View>
-          <Text style={[styles.hintText, { color: colors.warning }]}>
-            يُستأنف التحليل تلقائيًا عند تجدد الحصة. الإضافة للمراجعة لا تتجاوز حدّ
-            الذكاء الاصطناعي.
+        <View
+          style={[styles.recovery, { backgroundColor: colors.warningSoft }]}
+        >
+          <Text style={[styles.hintText, { color: colors.foreground }]}>
+            يُستأنف التحليل عند تجدد الحصة. الإضافة للمراجعة لا تتجاوز الحد.
           </Text>
           {onShowQuota ? (
             <Pressable
               accessibilityRole="button"
-              style={{ minHeight: 44, justifyContent: "center" }}
+              style={[
+                styles.recoveryButton,
+                {
+                  backgroundColor: colors.card,
+                  borderColor: colors.controlBorder,
+                },
+              ]}
               disabled={quotaLoading}
               onPress={async () => {
                 setQuotaLoading(true);
@@ -1956,21 +2075,47 @@ export function WhatsAppMessageGroupCard({
                 }
               }}
             >
-              <Text style={{ color: colors.primary }}>
+              <Text style={[styles.actionText, { color: colors.primary }]}>
                 {quotaLoading ? "جارٍ تحميل الحصة…" : "عرض تفاصيل الحصة"}
               </Text>
             </Pressable>
           ) : null}
         </View>
       ) : needsText ? (
-        <Text style={[styles.hintText, { color: colors.warning }]}>
+        <Text style={[styles.hintText, { color: colors.foreground }]}>
           لم يُعثر على وصف واضح أو صورة مقروءة. راجع الصورة أو أعد المحاولة بعد
           التحقق من تفعيل قراءة الصور.
         </Text>
       ) : null}
-
-      {/* Layer 4B: Clean Footer Action Bar */}
-      {!selectionMode && !editingBundlePhotos ? (
+    </>
+  );
+  return (
+    <View
+      style={[
+        styles.card,
+        forceDetails && { flex: 1, minHeight: 0 },
+        {
+          backgroundColor: colors.card,
+          borderColor:
+            group.mediaFailed || jobStatus === "failed"
+              ? colors.destructive
+              : colors.border,
+          borderWidth: 1,
+        },
+      ]}
+    >
+      {forceDetails ? (
+        <ScrollView
+          style={{ flex: 1 }}
+          contentContainerStyle={{ gap: 7, paddingBottom: 4 }}
+        >
+          {body}
+        </ScrollView>
+      ) : (
+        body
+      )}
+      {/* Keep the review action outside the independently scrolling detail pane. */}
+      {!editingBundle ? (
         <View style={[styles.footerRow, { borderTopColor: colors.border }]}>
           {isJobActive ? (
             <View style={styles.activeJobRow}>
@@ -2064,6 +2209,13 @@ export function WhatsAppMessageGroupCard({
                   borderWidth: secondaryAction ? 1 : 0,
                   opacity: !converting && pressed ? 0.85 : 1,
                 },
+                inquiry &&
+                  jobStatus !== "failed" && {
+                    alignSelf: "flex-start",
+                    backgroundColor: "transparent",
+                    borderWidth: 0,
+                    paddingHorizontal: 4,
+                  },
               ]}
             >
               {converting ? (
@@ -2079,7 +2231,9 @@ export function WhatsAppMessageGroupCard({
                     coverage === "unknown" ||
                     jobStatus === "failed"
                       ? "refresh-cw"
-                      : "sparkles"
+                      : inquiry
+                        ? "plus"
+                        : "sparkles"
                   }
                   size={15}
                   color={
@@ -2099,15 +2253,7 @@ export function WhatsAppMessageGroupCard({
                   },
                 ]}
               >
-                {converting
-                  ? "جارٍ الإضافة للمراجعة…"
-                  : jobStatus === "failed"
-                    ? "إعادة محاولة التحليل"
-                    : coverage === "changed" ||
-                        coverage === "current" ||
-                        coverage === "unknown"
-                      ? "تحديث التحليل"
-                      : "إضافة للمراجعة"}
+                {reviewLabel()}
               </Text>
             </Pressable>
           ) : (
@@ -2120,7 +2266,7 @@ export function WhatsAppMessageGroupCard({
           )}
         </View>
       ) : null}
-    </Pressable>
+    </View>
   );
 }
 
@@ -2152,7 +2298,7 @@ const styles = StyleSheet.create({
     flexShrink: 0,
   },
   compactSender: {
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: "700",
     flexShrink: 1,
   },
@@ -2169,14 +2315,31 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: "800",
   },
+  priceRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 6,
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  headline: { fontSize: 15, fontWeight: "700", textAlign: "right" },
+  collapse: {
+    minHeight: 44,
+    minWidth: 50,
+    alignItems: "center",
+    justifyContent: "center",
+    flexDirection: "row",
+    gap: 4,
+  },
+  price: { fontSize: 15, fontWeight: "800", textAlign: "right" },
   card: {
     borderRadius: 16,
-    padding: 12,
-    gap: 10,
+    padding: 10,
+    gap: 7,
   },
   headerRow: {
     flexDirection: "row",
-    alignItems: "flex-start",
+    alignItems: "center",
     justifyContent: "space-between",
     gap: 8,
   },
@@ -2185,13 +2348,10 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 8,
     flex: 1,
+    minHeight: 44,
     minWidth: 0,
   },
-  headerEnd: {
-    alignItems: "flex-end",
-    gap: 4,
-    flexShrink: 0,
-  },
+
   selectCheckbox: {
     width: 22,
     height: 22,
@@ -2213,35 +2373,22 @@ const styles = StyleSheet.create({
     minWidth: 0,
     gap: 2,
   },
-  senderLine: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    flexWrap: "wrap",
-  },
+
   senderName: {
     fontSize: 14,
     fontWeight: "800",
     textAlign: "right",
     flexShrink: 1,
   },
-  rolePill: {
-    borderRadius: 999,
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-  },
-  rolePillText: {
-    fontSize: 12,
-    fontWeight: "700",
-  },
+
   timeText: {
-    fontSize: 12,
+    fontSize: 13,
     textAlign: "right",
   },
   singleMediaFrame: {
     width: "100%",
-    aspectRatio: 1.4,
-    maxHeight: 340,
+    aspectRatio: 1.72,
+    maxHeight: 270,
     borderRadius: 12,
     borderWidth: StyleSheet.hairlineWidth,
     overflow: "hidden",
@@ -2259,21 +2406,15 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   gridTile: {
+    flex: 1,
+    minWidth: 0,
     aspectRatio: 1.24,
-    maxHeight: 225,
+    maxHeight: 190,
     borderRadius: 11,
     overflow: "hidden",
     position: "relative",
   },
-  gridTileFull: {
-    width: "100%",
-    aspectRatio: 1.95,
-    maxHeight: 265,
-  },
-  gridTileFlex: {
-    flex: 1,
-    minWidth: 0,
-  },
+
   gridTileImage: {
     width: "100%",
     height: "100%",
@@ -2283,7 +2424,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     gap: 6,
-    padding: 12,
+    padding: 8,
   },
   videoLabel: {
     fontSize: 12,
@@ -2371,29 +2512,40 @@ const styles = StyleSheet.create({
     fontWeight: "600",
     textAlign: "right",
   },
-  bodyWrap: {
-    gap: 4,
+  center: { alignItems: "center", justifyContent: "center" },
+  actionText: { fontSize: 13, fontWeight: "700", flexShrink: 1 },
+  recovery: { borderRadius: 12, padding: 10, gap: 8 },
+  recoveryLine: { flexDirection: "row", alignItems: "center", gap: 8 },
+  recoveryButton: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: 10,
+    minHeight: 44,
+    borderWidth: 1,
+    gap: 6,
   },
+  warningBox: { padding: 10, borderRadius: 10, fontSize: 13, lineHeight: 20 },
   bodyText: {
     fontSize: 15,
     lineHeight: 24,
     textAlign: "right",
   },
   expandToggle: {
+    minWidth: 44,
     minHeight: 44,
     justifyContent: "center",
     alignSelf: "flex-start",
     paddingVertical: 2,
   },
   emptyText: {
-    fontSize: 12,
+    fontSize: 13,
     textAlign: "right",
   },
   associationCard: {
-    borderWidth: 1,
-    borderRadius: 13,
-    padding: 10,
-    gap: 8,
+    borderTopWidth: 1,
+    paddingTop: 6,
+    gap: 4,
   },
   savedAssociationsCard: {
     borderWidth: 1,
@@ -2407,7 +2559,7 @@ const styles = StyleSheet.create({
     gap: 7,
   },
   savedAssociationPreview: {
-    fontSize: 12,
+    fontSize: 13,
     lineHeight: 18,
     textAlign: "right",
   },
@@ -2459,13 +2611,7 @@ const styles = StyleSheet.create({
     minWidth: 0,
   },
   inlineSuggestionBody: {
-    gap: 8,
-    marginTop: 6,
-  },
-  inlineSuggestionQuote: {
-    fontSize: 12,
-    lineHeight: 18,
-    textAlign: "right",
+    gap: 6,
   },
   inlinePhotoStrip: {
     flexDirection: "row",
@@ -2473,8 +2619,9 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   inlineThumbWrap: {
-    width: 54,
-    height: 54,
+    width: "31.5%",
+    aspectRatio: 1,
+    maxHeight: 145,
     borderRadius: 9,
     borderWidth: 1.5,
     overflow: "hidden",
@@ -2485,27 +2632,21 @@ const styles = StyleSheet.create({
     height: "100%",
   },
   inlineThumbCheck: {
-    position: "absolute",
-    top: 3,
-    end: 3,
-    width: 17,
-    height: 17,
+    width: 22,
+    height: 22,
     borderRadius: 999,
     borderWidth: 1,
     alignItems: "center",
     justifyContent: "center",
   },
-  inlineThumbMore: {
+  corner: {
+    position: "absolute",
+    top: 0,
+    left: 0,
     width: 44,
-    height: 54,
-    borderRadius: 9,
-    borderWidth: 1,
+    height: 44,
     alignItems: "center",
     justifyContent: "center",
-  },
-  inlineThumbMoreText: {
-    fontSize: 12,
-    fontWeight: "800",
   },
   inlineActionsRow: {
     flexDirection: "row",
@@ -2523,6 +2664,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
   },
   inlineAcceptLabel: {
+    flexShrink: 1,
+    textAlign: "center",
     fontSize: 12,
     fontWeight: "800",
   },
@@ -2594,18 +2737,29 @@ const styles = StyleSheet.create({
     paddingTop: 8,
     gap: 7,
   },
-  detachPhotoBadge: {
-    position: "absolute",
-    top: 3,
-    start: 3,
-    width: 19,
-    height: 19,
-    borderRadius: 999,
+  bundleMember: {
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 8,
+    paddingBottom: 8,
+    gap: 5,
+  },
+  memberHeading: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+    minHeight: 44,
+  },
+  memberThumb: {
+    width: 68,
+    height: 68,
+    borderRadius: 9,
+    overflow: "hidden",
     alignItems: "center",
     justifyContent: "center",
   },
   associationSubtitle: {
-    fontSize: 12,
+    fontSize: 13,
     lineHeight: 16,
     textAlign: "right",
   },
@@ -2614,13 +2768,13 @@ const styles = StyleSheet.create({
     fontWeight: "800",
   },
   hintText: {
-    fontSize: 12,
+    fontSize: 13,
     lineHeight: 18,
     textAlign: "right",
   },
   footerRow: {
     borderTopWidth: StyleSheet.hairlineWidth,
-    paddingTop: 10,
+    paddingTop: 7,
   },
   activeJobRow: {
     minHeight: 44,
@@ -2629,10 +2783,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     gap: 8,
   },
-  activeJobLabel: {
-    fontSize: 12,
-    fontWeight: "700",
-  },
+  activeJobLabel: { flexShrink: 1, fontSize: 13, fontWeight: "700" },
   linkedFooterRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -2674,11 +2825,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
   },
   primaryCtaLabel: {
+    flexShrink: 1,
+    textAlign: "center",
     fontSize: 14,
     fontWeight: "800",
   },
   blockerText: {
-    fontSize: 12,
+    fontSize: 13,
     lineHeight: 18,
     textAlign: "right",
   },

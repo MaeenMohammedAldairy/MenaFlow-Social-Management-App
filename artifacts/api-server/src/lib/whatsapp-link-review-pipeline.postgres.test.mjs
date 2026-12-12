@@ -135,6 +135,14 @@ test("link-review pipeline persists aliases, candidates, photo splits and 24h un
       assert.equal(inbox.items[0].candidateMessage.media.length, 1);
       assert.ok(inbox.items[0].evidence.rule, "structured evidence rule persisted");
 
+      // The expandable product description must not stop at the preview limit.
+      const original = inbox.items[0].sourceMessage.text;
+      const fullOffer = `${original}\n${"تفاصيل المقاسات والألوان. ".repeat(25)}\nالسعر: 15000 ريال`;
+      await pool.query("UPDATE mena_whatsapp_messages SET text_body=$1 WHERE id='lid-text'", [fullOffer]);
+      const expanded = await listWhatsAppLinkReviews({ workspaceId: "ws", status: "pending" });
+      assert.equal(expanded.items[0].sourceMessage.text, fullOffer);
+      await pool.query("UPDATE mena_whatsapp_messages SET text_body=$1 WHERE id='lid-text'", [original]);
+
       // Accepting from the inbox reconciles the candidate status.
       await decideWhatsAppContentAssociation({
         workspaceId: "ws",

@@ -121,6 +121,7 @@ import {
   whatsappGroupMessagesQueryFamilyKey,
   whatsappGroupMessagesQueryKey,
   WHATSAPP_GROUP_MESSAGES_CACHE_STALE_MS,
+  WHATSAPP_GROUP_MESSAGES_PAGE_SIZE,
 } from "@/lib/whatsapp-group-messages-cache";
 import {
   CountryPickerModal,
@@ -1800,7 +1801,7 @@ function SourcesContent({
               page,
               cursor,
               ...bounds,
-              limit: 20,
+              limit: WHATSAPP_GROUP_MESSAGES_PAGE_SIZE,
               sort: "desc",
               ...(q ? { q } : {}),
               ...(filter !== "all" ? { filter } : {}),

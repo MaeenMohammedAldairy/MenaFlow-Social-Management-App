@@ -1,3 +1,4 @@
+export const WHATSAPP_GROUP_MESSAGES_PAGE_SIZE = 20;
 export const WHATSAPP_GROUP_MESSAGES_CACHE_STALE_MS = 60_000;
 
 export type WhatsAppGroupMessagesCacheScope = {
