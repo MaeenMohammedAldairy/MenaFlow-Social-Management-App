@@ -636,7 +636,7 @@ export async function attemptAutoReplyFollowUpUnderstanding(input: {
     const provider =
       input.provider ??
       (async (options: AiProviderOptions) => {
-        const result = await callMeteredAiProvider(workspaceId, options);
+        const result = await callMeteredAiProvider(workspaceId, options, undefined, { purpose: "auto_reply" });
         return result;
       });
     return await analyzeMetaAutoReplyUnderstanding(turns, provider);
@@ -1498,7 +1498,7 @@ input: {
   };
   const result = input.aiProvider
     ? await input.aiProvider(replyOptions)
-    : await callMeteredAiProvider(input.workspaceId, replyOptions);
+    : await callMeteredAiProvider(input.workspaceId, replyOptions, undefined, { purpose: "auto_reply" });
   const reply = result.content.trim();
   if (!reply) {
     throw new Error("META_AUTO_REPLY_INVALID_RESPONSE");
@@ -1550,7 +1550,7 @@ input: {
     if (correctionOptions) {
       const correction = input.correctionProvider
         ? await input.correctionProvider(correctionOptions)
-        : await callMeteredAiProvider(input.workspaceId, correctionOptions);
+        : await callMeteredAiProvider(input.workspaceId, correctionOptions, undefined, { purpose: "auto_reply" });
       corrected = truncateAutoReplyText(
         finalizeMetaAutoReplyText(
           correction.content.trim(),

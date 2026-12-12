@@ -24,6 +24,8 @@ export {
 export {
   WhatsAppGroupWorkspaceModal,
   type GroupMessagesFilter,
+  type HistoryImport,
+  type MessageRange,
   type GroupMessagesInlineNotice,
   type GroupMessagesSenderFilter,
   type SwitchableWhatsAppGroup,

@@ -161,8 +161,9 @@ type Reading = {
 const readingCache = new Map<string, Reading>();
 const lastLoggedByGroup = new Map<string, { signature: string; at: number }>();
 const fingerprintCallBlockedUntil = new Map<string, number>();
-/** Workspaces whose stored pause this process has already read. */
-const visionPauseHydratedAt = new Map<string, number>();
+/** Recheck paused quotas without shortening an unrelated provider backoff. */
+const QUOTA_RECHECK_MS = 5 * 60_000;
+const visionQuotaRecheckAt = new Map<string, number>();
 /** Unreadable photos: reported once per media per interval, not once per pass. */
 const imageReadFailureThrottle = createLogThrottle(LOG_REPEAT_INTERVAL_MS);
 
@@ -171,7 +172,7 @@ export function resetWhatsAppVisionGroupingState(): void {
   readingCache.clear();
   lastLoggedByGroup.clear();
   fingerprintCallBlockedUntil.clear();
-  visionPauseHydratedAt.clear();
+  visionQuotaRecheckAt.clear();
   imageReadFailureThrottle.clear();
 }
 
@@ -577,6 +578,11 @@ export async function runWhatsAppVisionGroupingForGroup(input: {
         input.workspaceId,
         pausedUntil.getTime(),
       );
+      remember(
+        visionQuotaRecheckAt,
+        input.workspaceId,
+        Date.now() + QUOTA_RECHECK_MS,
+      );
       // Kept next to the subscription so the next process inherits the pause
       // instead of discovering it by being refused once more.
       try {
@@ -598,9 +604,7 @@ export async function runWhatsAppVisionGroupingForGroup(input: {
           // Every photo still waiting to be read, not just the chunk that
           // was refused: this is what the pause is holding back.
           images,
-          // `used` counts every purpose; `visionShareLimit` is the ceiling
-          // that refused, a fraction of the plan. Named separately because
-          // a share refusal is not a spent plan.
+          // The rejected counter and its matching ceiling, not always the total.
           aiGenerationsUsed: quota?.used,
           visionShareLimit: quota?.shareLimit,
           visionShare: resolveVisionGroupingMaxQuotaShare(),
@@ -612,15 +616,15 @@ export async function runWhatsAppVisionGroupingForGroup(input: {
         "WHATSAPP_VISION_GROUPING_FINGERPRINT_QUOTA_PAUSED",
       );
     };
-    // A pause recorded by an earlier process is honoured before this one asks
-    // the meter: the refusal would be identical, and every deploy used to pay
-    // for it with one refused call per workspace. Read once per process. The
-    // same read looks at the counters, so a share that was spent without a
-    // refusal ever being recorded — spent by the buyer-facing features since,
-    // or before the column existed — pauses the pass here, before the photos
-    // it cannot send are read.
-    if (!visionPauseHydratedAt.has(input.workspaceId)) {
-      remember(visionPauseHydratedAt, input.workspaceId, Date.now());
+    // Recheck a quota pause after refunds, upgrades and period changes. The
+    // normal pre-call read below handles active workspaces without a timer.
+    const recheckAt = visionQuotaRecheckAt.get(input.workspaceId);
+    if (recheckAt === undefined || Date.now() >= recheckAt) {
+      remember(
+        visionQuotaRecheckAt,
+        input.workspaceId,
+        Date.now() + QUOTA_RECHECK_MS,
+      );
       try {
         const state = await readVisionGroupingQuotaState(
           input.workspaceId,
@@ -633,6 +637,14 @@ export async function runWhatsAppVisionGroupingForGroup(input: {
             state.pausedUntil.getTime(),
           );
         } else {
+          remember(visionQuotaRecheckAt, input.workspaceId, Infinity);
+          if (
+            recheckAt !== undefined &&
+            state.headroom &&
+            !isVisionGroupingShareSpent(state.headroom)
+          ) {
+            fingerprintCallBlockedUntil.delete(input.workspaceId);
+          }
           const unread = unreadCount();
           if (unread > 0 && isVisionGroupingShareSpent(state.headroom)) {
             await pauseForQuota(
@@ -770,7 +782,15 @@ export async function runWhatsAppVisionGroupingForGroup(input: {
         const response = await callMeteredAiProvider(
           input.workspaceId,
           providerOptions,
-          undefined,
+          ({ content }) => {
+            if (
+              !normalizeWhatsAppImageFingerprints(content, chunk.length).some(
+                Boolean,
+              )
+            ) {
+              throw new Error("WHATSAPP_VISION_EMPTY_FINGERPRINT_RESPONSE");
+            }
+          },
           { purpose: "vision_grouping" },
         );
         const parsed = normalizeWhatsAppImageFingerprints(
@@ -806,6 +826,7 @@ export async function runWhatsAppVisionGroupingForGroup(input: {
             "meter",
           );
         } else {
+          remember(visionQuotaRecheckAt, input.workspaceId, Infinity);
           remember(
             fingerprintCallBlockedUntil,
             input.workspaceId,
@@ -925,7 +946,7 @@ export async function runWhatsAppVisionGroupingForGroup(input: {
           .limit(240);
         const olderTextMessages: WhatsAppSuggestionMessage[] = [];
         for (const row of olderRows) {
-          if (messageById.has(row.id)) continue;
+          if (row.source === "archive" || messageById.has(row.id)) continue;
           if (
             !orphanSenderIds.some((senderId) =>
               sameWhatsAppSender(senderId, row.senderId, senderAliases),

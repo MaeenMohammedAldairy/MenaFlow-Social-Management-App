@@ -14,16 +14,19 @@ import {
   type SubscriptionMeter,
 } from "./plan-catalog.ts";
 import {
+  aiUsageBreakdown,
+  resolveVisionGroupingMaxQuotaShare,
   entitlementsForRow,
   resolveEntitlements,
   resolveMeteredShareLimit,
   type SubscriptionStatus,
 } from "./entitlements.ts";
+import type { AiCallPurpose } from "./metered-ai-provider.ts";
 import { ensureSubscription } from "./entitlement-store.ts";
 import {
   notifyQuotaExhausted,
   notifySubscriptionWarning,
-} from "./push-notifications";
+} from "./push-notifications.ts";
 import { logger } from "./logger.ts";
 import {
   planQuotaApproaching,
@@ -93,6 +96,7 @@ export async function getSubscriptionOverview(workspaceId: string) {
     usage: {
       postsCreated: usage?.postsCreated ?? 0,
       aiGenerations: usage?.aiGenerations ?? 0,
+      aiBreakdown: aiUsageBreakdown(usage, plan.limits.aiGenerations),
       channels: Object.values(channels).filter(Boolean).length,
     },
     plans: subscriptionPlans,
@@ -154,17 +158,17 @@ export async function notifyPostQuotaDenial(
   }
 }
 
+const purposeCounters = {
+  vision_grouping: "aiVisionGrouping",
+  product_extraction: "aiProductExtraction",
+  auto_reply: "aiAutoReply",
+  content: "aiContent",
+} as const satisfies Record<AiCallPurpose, keyof typeof workspaceSubscriptionUsage>;
+
 export async function consumeSubscriptionUsage(
   workspaceId: string,
   meter: SubscriptionMeter,
-  options?: {
-    /**
-     * Optional sub-budget share (0..1) of the plan limit for optional background
-     * work (e.g. vision grouping), reserving the rest for buyer-facing replies
-     * and product extraction. Enforced atomically in the same UPDATE.
-     */
-    maxShare?: number;
-  },
+  options?: { purpose?: AiCallPurpose },
 ): Promise<{
   allowed: boolean;
   used: number;
@@ -199,7 +203,12 @@ export async function consumeSubscriptionUsage(
     );
     const periodKey = entitlements.periodKey;
     const planLimit = entitlements.plan.limits[meter];
-    const limit = resolveMeteredShareLimit(planLimit, options?.maxShare);
+    const purpose = options?.purpose ?? "content";
+    const counter = purposeCounters[purpose];
+    const vision = meter === "aiGenerations" && purpose === "vision_grouping";
+    const limit = vision
+      ? resolveMeteredShareLimit(planLimit, resolveVisionGroupingMaxQuotaShare())
+      : planLimit;
 
     await transaction
       .insert(workspaceSubscriptionUsage)
@@ -212,13 +221,15 @@ export async function consumeSubscriptionUsage(
             .update(workspaceSubscriptionUsage)
             .set({
               aiGenerations: sql`${workspaceSubscriptionUsage.aiGenerations} + 1`,
+              [counter]: sql`${workspaceSubscriptionUsage[counter]} + 1`,
               updatedAt: now,
             })
             .where(
               and(
                 eq(workspaceSubscriptionUsage.workspaceId, workspaceId),
                 eq(workspaceSubscriptionUsage.periodKey, periodKey),
-                lt(workspaceSubscriptionUsage.aiGenerations, limit),
+                lt(workspaceSubscriptionUsage.aiGenerations, planLimit),
+                vision ? lt(workspaceSubscriptionUsage.aiVisionGrouping, limit) : undefined,
               ),
             )
             .returning({ used: workspaceSubscriptionUsage.aiGenerations })
@@ -241,6 +252,7 @@ export async function consumeSubscriptionUsage(
       const [current] = await transaction
         .select({
           aiGenerations: workspaceSubscriptionUsage.aiGenerations,
+          aiVisionGrouping: workspaceSubscriptionUsage.aiVisionGrouping,
           postsCreated: workspaceSubscriptionUsage.postsCreated,
         })
         .from(workspaceSubscriptionUsage)
@@ -251,16 +263,19 @@ export async function consumeSubscriptionUsage(
           ),
         )
         .limit(1);
+      const total = current?.[meter] ?? 0;
+      const shareOnly = vision && total < planLimit;
       return {
         allowed: false,
-        used: current?.[meter] ?? 0,
-        limit,
+        used: shareOnly ? current?.aiVisionGrouping ?? 0 : total,
+        limit: shareOnly ? limit : planLimit,
         planLimit,
         periodKey,
       };
     }
 
-    return { allowed: true, used: usage.used, limit, planLimit, periodKey };
+    // Successful calls drive plan-wide alerts, so both values are plan-wide.
+    return { allowed: true, used: usage.used, limit: planLimit, planLimit, periodKey };
   });
 
   if (!outcome.allowed) {
@@ -299,13 +314,16 @@ export async function releaseSubscriptionUsage(
   workspaceId: string,
   meter: SubscriptionMeter,
   periodKey: string,
+  purpose: AiCallPurpose = "content",
 ): Promise<void> {
   const now = new Date();
   if (meter === "aiGenerations") {
+    const counter = purposeCounters[purpose];
     await db
       .update(workspaceSubscriptionUsage)
       .set({
-        aiGenerations: sql`greatest(${workspaceSubscriptionUsage.aiGenerations} - 1, 0)`,
+        aiGenerations: sql`${workspaceSubscriptionUsage.aiGenerations} - 1`,
+        [counter]: sql`${workspaceSubscriptionUsage[counter]} - 1`,
         updatedAt: now,
       })
       .where(
@@ -313,6 +331,7 @@ export async function releaseSubscriptionUsage(
           eq(workspaceSubscriptionUsage.workspaceId, workspaceId),
           eq(workspaceSubscriptionUsage.periodKey, periodKey),
           gt(workspaceSubscriptionUsage.aiGenerations, 0),
+          gt(workspaceSubscriptionUsage[counter], 0),
         ),
       );
     return;

@@ -170,6 +170,15 @@ export const GetSubscriptionResponse = zod.object({
   "usage": zod.object({
   "postsCreated": zod.number().int(),
   "aiGenerations": zod.number().int(),
+  "aiBreakdown": zod.object({
+  "visionGrouping": zod.number().int(),
+  "visionLimit": zod.number().int(),
+  "productExtraction": zod.number().int(),
+  "autoReply": zod.number().int(),
+  "content": zod.number().int(),
+  "unclassified": zod.number().int(),
+  "remaining": zod.number().int()
+}).optional().describe('Included in aiGenerations, not additional credits. Legacy usage is not attributed to any feature.'),
   "channels": zod.number().int()
 }),
   "plans": zod.array(zod.object({
@@ -3280,6 +3289,14 @@ export const UpdateWhatsAppSyncSettingsResponse = zod.object({
 }).describe('Which WhatsApp content types are synced automatically')
 
 
+export const CancelWhatsAppGroupSyncBody = zod.object({
+  "groupId": zod.string(),
+  "startedAt": zod.string()
+})
+
+export const CancelWhatsAppGroupSyncResponse = zod.void()
+
+
 /**
  * 202 means the work is queued; poll sync-status for progress. A 200 with a status other than "started" explains why nothing was queued.
  * @summary Start a sync of the selected WhatsApp groups
@@ -3292,6 +3309,9 @@ export const triggerWhatsAppSyncBodyGroupJidMin = 1;
 
 export const TriggerWhatsAppSyncBody = zod.object({
   "includeHistory": zod.boolean().optional().describe('Defaults to true'),
+  "historyDays": zod.union([zod.literal(1),zod.literal(3),zod.literal(7),zod.literal(30)]).optional().describe('Single selected group archive import; defaults to no automation'),
+  "historyMedia": zod.boolean().optional(),
+  "historyAutomation": zod.boolean().optional(),
   "historyLimit": zod.number().int().min(triggerWhatsAppSyncBodyHistoryLimitMin).optional().describe('Only read when includeHistory is true'),
   "groupJid": zod.string().min(triggerWhatsAppSyncBodyGroupJidMin).optional().describe('Optional target group JID to sync only one selected group instead of all selected groups')
 })
@@ -3329,11 +3349,16 @@ export const listWhatsAppGroupMessagesQueryLimitMin = 1;
 
 
 export const ListWhatsAppGroupMessagesQueryParams = zod.object({
+  "cursor": zod.string().optional(),
+  "from": zod.string().optional(),
+  "until": zod.string().optional(),
+  "senderId": zod.string().optional(),
+  "messageIds": zod.string().optional(),
   "page": zod.coerce.number().int().min(listWhatsAppGroupMessagesQueryPageMin).optional(),
   "limit": zod.coerce.number().int().min(listWhatsAppGroupMessagesQueryLimitMin).optional(),
   "sort": zod.enum(['asc', 'desc']).optional(),
   "q": zod.string().optional().describe('Optional case-insensitive text search across message body, caption, and sender name'),
-  "filter": zod.enum(['all', 'actionable', 'media', 'processed', 'issues']).optional().describe('Optional message category filter applied before pagination'),
+  "filter": zod.enum(['all', 'actionable', 'media', 'processed', 'issues', 'offers', 'unlinked', 'text_only', 'extracted', 'unanalyzed', 'failed', 'paused', 'waiting']).optional().describe('Optional message category filter applied before pagination'),
   "sender": zod.enum(['all', 'merchant', 'customer']).optional().describe('Optional sender origin filter (merchant = fromMe true, customer = fromMe false)')
 })
 
@@ -3342,6 +3367,22 @@ export const listWhatsAppGroupMessagesResponsePageMin = 1;
 export const listWhatsAppGroupMessagesResponseLimitMin = 1;
 
 export const listWhatsAppGroupMessagesResponseTotalCountMin = 0;
+
+export const listWhatsAppGroupMessagesResponseContextMessagesItemMediaGroupMemberCountMin = 1;
+
+export const listWhatsAppGroupMessagesResponseContextMessagesItemContentBundleMediaItemMediaIndexMin = 0;
+
+export const listWhatsAppGroupMessagesResponseContextMessagesItemContentBundleMediaItemSizeBytesMin = 0;
+
+export const listWhatsAppGroupMessagesResponseContextMessagesItemMediaGroupIndexMin = 0;
+
+export const listWhatsAppGroupMessagesResponseContextMessagesItemMediaGroupExpectedCountMin = 0;
+
+export const listWhatsAppGroupMessagesResponseContextMessagesItemMediaItemMediaIndexMin = 0;
+
+export const listWhatsAppGroupMessagesResponseContextMessagesItemMediaItemSizeBytesMin = 0;
+
+export const listWhatsAppGroupMessagesResponseContextMessagesItemAssociationSuggestionsItemCandidateMediaCountMin = 0;
 
 export const listWhatsAppGroupMessagesResponseMessagesItemMediaGroupMemberCountMin = 1;
 
@@ -3367,6 +3408,91 @@ export const ListWhatsAppGroupMessagesResponse = zod.object({
   "page": zod.number().int().min(listWhatsAppGroupMessagesResponsePageMin),
   "limit": zod.number().int().min(listWhatsAppGroupMessagesResponseLimitMin),
   "totalCount": zod.number().int().min(listWhatsAppGroupMessagesResponseTotalCountMin),
+  "nextCursor": zod.string().nullish(),
+  "historyImportAvailable": zod.boolean().optional(),
+  "contextMessages": zod.array(zod.object({
+  "id": zod.string(),
+  "remoteMessageId": zod.string(),
+  "senderId": zod.string().nullish(),
+  "senderName": zod.string().nullish(),
+  "fromMe": zod.boolean().describe('Whether this WhatsApp message was sent from the merchant\'s account.'),
+  "messageType": zod.string(),
+  "textBody": zod.string().nullish(),
+  "caption": zod.string().nullish(),
+  "mediaAvailable": zod.boolean(),
+  "mediaGroupId": zod.string().nullish(),
+  "mediaGroupSource": zod.union([zod.literal('protocol_association'),zod.literal('provider_album_container'),zod.literal(null)]).nullish(),
+  "mediaGroupMemberCount": zod.number().int().min(listWhatsAppGroupMessagesResponseContextMessagesItemMediaGroupMemberCountMin).nullable().describe('Number of confirmed messages in this album, scoped to the WhatsApp group; null when the message is not in a confirmed album.'),
+  "contentBundleId": zod.string().nullish(),
+  "detachedFromBundleId": zod.string().nullish().describe('Accepted bundle id this message was explicitly detached from via per-photo override, enabling in-place re-inclusion.'),
+  "extractionCoverage": zod.enum(['not_analyzed', 'current', 'changed', 'unknown']).optional().describe('Membership coverage of the latest successful analysis; unknown for legacy snapshots or conflicting albums.'),
+  "extractionJobStatus": zod.union([zod.literal('processing'),zod.literal('pending'),zod.literal('waiting_media'),zod.literal('waiting_association'),zod.literal('failed'),zod.literal(null)]).nullish(),
+  "extractionJobOutcome": zod.union([zod.literal('needs_text'),zod.literal(null)]).nullish().describe('Latest settled group job could not find readable text or a usable image.'),
+  "contentBundleMedia": zod.array(zod.object({
+  "id": zod.string(),
+  "messageId": zod.string().optional(),
+  "mediaIndex": zod.number().int().min(listWhatsAppGroupMessagesResponseContextMessagesItemContentBundleMediaItemMediaIndexMin).optional(),
+  "mediaType": zod.string(),
+  "fileName": zod.string().nullish(),
+  "mimeType": zod.string().nullish(),
+  "sizeBytes": zod.number().int().min(listWhatsAppGroupMessagesResponseContextMessagesItemContentBundleMediaItemSizeBytesMin).nullish(),
+  "downloadStatus": zod.string().nullish(),
+  "failureReason": zod.string().nullish(),
+  "accessError": zod.string().nullish(),
+  "url": zod.string().nullish(),
+  "thumbnailUrl": zod.string().nullish(),
+  "storageKey": zod.string().nullish(),
+  "createdAt": zod.string().datetime({"offset":true}).nullish()
+})).optional(),
+  "mediaGroupIndex": zod.number().int().min(listWhatsAppGroupMessagesResponseContextMessagesItemMediaGroupIndexMin).nullish(),
+  "mediaGroupExpectedCount": zod.number().int().min(listWhatsAppGroupMessagesResponseContextMessagesItemMediaGroupExpectedCountMin).nullish(),
+  "mediaDownloadStatus": zod.string().nullish(),
+  "mediaDownloadError": zod.string().nullish(),
+  "messageStatus": zod.string().nullish(),
+  "source": zod.string().nullish(),
+  "messageTimestamp": zod.string().datetime({"offset":true}).nullish(),
+  "createdAt": zod.string().datetime({"offset":true}).nullish(),
+  "replyToRemoteId": zod.string().nullish(),
+  "linkedPostId": zod.string().nullish(),
+  "linkedPostStatus": zod.string().nullish(),
+  "media": zod.array(zod.object({
+  "id": zod.string(),
+  "messageId": zod.string().optional(),
+  "mediaIndex": zod.number().int().min(listWhatsAppGroupMessagesResponseContextMessagesItemMediaItemMediaIndexMin).optional(),
+  "mediaType": zod.string(),
+  "fileName": zod.string().nullish(),
+  "mimeType": zod.string().nullish(),
+  "sizeBytes": zod.number().int().min(listWhatsAppGroupMessagesResponseContextMessagesItemMediaItemSizeBytesMin).nullish(),
+  "downloadStatus": zod.string().nullish(),
+  "failureReason": zod.string().nullish(),
+  "accessError": zod.string().nullish(),
+  "url": zod.string().nullish(),
+  "thumbnailUrl": zod.string().nullish(),
+  "storageKey": zod.string().nullish(),
+  "createdAt": zod.string().datetime({"offset":true}).nullish()
+})),
+  "associationSuggestions": zod.array(zod.object({
+  "sourceMessageId": zod.string(),
+  "candidateMessageId": zod.string(),
+  "candidateGroupKey": zod.string(),
+  "sourceText": zod.string().nullish().describe('Text from the source side of the pair, included so a cross-page suggestion can preview the other message rather than itself.'),
+  "candidateMediaGroupId": zod.string().nullable(),
+  "candidateText": zod.string().nullable(),
+  "candidateMediaCount": zod.number().int().min(listWhatsAppGroupMessagesResponseContextMessagesItemAssociationSuggestionsItemCandidateMediaCountMin).describe('Number of stored candidate media items available for preview; pending and failed attachments are excluded.'),
+  "reason": zod.enum(['WHATSAPP_REPLY_REFERENCE', 'WHATSAPP_ALBUM_REFERENCE', 'WHATSAPP_UNAMBIGUOUS_PRODUCT_ALBUM', 'WHATSAPP_PRODUCT_NAME_REFERENCE', 'WHATSAPP_PRODUCT_CONTINUATION', 'WHATSAPP_MEDIA_FOLLOWS_PRODUCT_ANCHOR', 'WHATSAPP_MEDIA_SEQUENCE_REQUIRES_REVIEW', 'WHATSAPP_PRODUCT_NAME_REQUIRES_REVIEW', 'WHATSAPP_REPLY_REFERENCE_REQUIRES_REVIEW', 'SAME_GROUP_SENDER_AND_TIME_ONLY_REQUIRES_REVIEW', 'WHATSAPP_VISION_MATCH_REQUIRES_REVIEW']),
+  "decision": zod.union([zod.literal('accepted'),zod.literal('rejected'),zod.literal(null)]).nullable()
+}).describe('A proposed link between an inbound message and a content bundle')).optional(),
+  "acceptedContentAssociations": zod.array(zod.object({
+  "firstMessageId": zod.string(),
+  "secondMessageId": zod.string(),
+  "firstText": zod.string().nullable(),
+  "secondText": zod.string().nullable(),
+  "firstHasMedia": zod.boolean(),
+  "secondHasMedia": zod.boolean(),
+  "firstTimestamp": zod.string().datetime({"offset":true}).nullable(),
+  "secondTimestamp": zod.string().datetime({"offset":true}).nullable()
+}).describe('A saved accepted pair that can be explicitly unlinked by the merchant')).optional().describe('Saved accepted pairs relevant to this message\'s visible bundle')
+})).optional(),
   "hasNextPage": zod.boolean(),
   "messages": zod.array(zod.object({
   "id": zod.string(),

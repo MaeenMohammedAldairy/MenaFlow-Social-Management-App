@@ -32,6 +32,7 @@ import type {
   AuthAccessResponse,
   AutoPublishSettings,
   AutoPublishSettingsInput,
+  CancelWhatsAppGroupSyncBody,
   CatalogProductListResponse,
   CreateCatalogProductInput,
   CreateOrderRequest,
@@ -7742,6 +7743,74 @@ export const useUpdateWhatsAppSyncSettings = <TError = ErrorType<ApiError>,
         TContext
       > => {
       return useMutation(getUpdateWhatsAppSyncSettingsMutationOptions(options), queryClient);
+    }
+
+export const getCancelWhatsAppGroupSyncUrl = () => {
+
+
+
+
+  return `/api/social/whatsapp/sync-cancel`
+}
+
+export const cancelWhatsAppGroupSync = async (cancelWhatsAppGroupSyncBody: CancelWhatsAppGroupSyncBody, options?: Parameters<typeof customFetch>[1]): Promise<void> => {
+
+  return customFetch<void>(getCancelWhatsAppGroupSyncUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(cancelWhatsAppGroupSyncBody)
+  }
+);}
+
+
+
+
+
+export const getCancelWhatsAppGroupSyncMutationKey = () => ['cancelWhatsAppGroupSync'] as const;
+
+export const getCancelWhatsAppGroupSyncMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof cancelWhatsAppGroupSync>>, TError,CancelWhatsAppGroupSyncMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof cancelWhatsAppGroupSync>>, TError,CancelWhatsAppGroupSyncMutationVariables, TContext> => {
+
+const mutationKey = getCancelWhatsAppGroupSyncMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof cancelWhatsAppGroupSync>>, CancelWhatsAppGroupSyncMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  cancelWhatsAppGroupSync(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CancelWhatsAppGroupSyncMutationResult = NonNullable<Awaited<ReturnType<typeof cancelWhatsAppGroupSync>>>
+    export type CancelWhatsAppGroupSyncMutationBody = BodyType<CancelWhatsAppGroupSyncBody>
+    export type CancelWhatsAppGroupSyncMutationError = ErrorType<void>
+    export type CancelWhatsAppGroupSyncMutationVariables = {data: BodyType<CancelWhatsAppGroupSyncBody>}
+
+    export const useCancelWhatsAppGroupSync = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof cancelWhatsAppGroupSync>>, TError,CancelWhatsAppGroupSyncMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof cancelWhatsAppGroupSync>>,
+        TError,
+        CancelWhatsAppGroupSyncMutationVariables,
+        TContext
+      > => {
+      return useMutation(getCancelWhatsAppGroupSyncMutationOptions(options), queryClient);
     }
 
 export const getTriggerWhatsAppSyncUrl = () => {

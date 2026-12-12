@@ -408,3 +408,13 @@ test('a busy page recovers older supplier context without buying extra image cal
   assert.ok(!pass.ids.includes('busy-0'));
   assert.ok(visionCalls.find((entry) => entry.groupId === groupId).cacheOnlyIds.has('busy-1'));
 });
+
+test("opt-out imported photos stay out of the paid vision queue", async () => {
+  seed("archive-scope", 1);
+  const photo = rows.messages.find(m => m.workspaceId === "archive-scope");
+  photo.source = "archive";
+  photo.mediaAvailable = true;
+  await autoAcceptWhatsAppAssociationsForWorkspace("archive-scope");
+  assert.equal(visionCalls.some(v => v.workspaceId === "archive-scope"), false);
+  assert.equal(visited.includes("archive-scope:group-000"), false);
+});

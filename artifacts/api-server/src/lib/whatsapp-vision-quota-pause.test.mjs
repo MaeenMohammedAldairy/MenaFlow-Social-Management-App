@@ -122,17 +122,17 @@ test("the headroom is the usage of the plan's own period against vision's share 
   // Two rows for the workspace: the billing period's, which an active
   // subscription resolves to, and the calendar month's.
   rows.usage = [
-    { workspaceId, periodKey: "billing:2026-12-01", aiGenerations: 210 },
-    { workspaceId, periodKey: "2026-12", aiGenerations: 3 },
+    { workspaceId, periodKey: "billing:2026-12-01", aiGenerations: 210, aiVisionGrouping: 12 },
+    { workspaceId, periodKey: "2026-12", aiGenerations: 7, aiVisionGrouping: 3 },
   ];
 
   const quotaState = await readVisionGroupingQuotaState(workspaceId, 0.2, now);
   assert.equal(quotaState.pausedUntil, null);
-  assert.deepEqual(quotaState.headroom, { used: 210, shareLimit: 100 });
+  assert.deepEqual(quotaState.headroom, { used: 12, shareLimit: 100 });
   assert.deepEqual(
     await readVisionGroupingQuotaHeadroom(workspaceId, 0.2, now),
     {
-      used: 210,
+      used: 12,
       shareLimit: 100,
     },
   );
@@ -147,8 +147,8 @@ test("a trial reads the calendar month against the trial plan", async () => {
     }),
   ];
   rows.usage = [
-    { workspaceId, periodKey: "billing:2026-12-01", aiGenerations: 210 },
-    { workspaceId, periodKey: "2026-12", aiGenerations: 3 },
+    { workspaceId, periodKey: "billing:2026-12-01", aiGenerations: 210, aiVisionGrouping: 12 },
+    { workspaceId, periodKey: "2026-12", aiGenerations: 7, aiVisionGrouping: 3 },
   ];
 
   assert.deepEqual(
@@ -163,7 +163,7 @@ test("a trial reads the calendar month against the trial plan", async () => {
 
 test("a canceled subscription has the free plan's share, however it was paid", async () => {
   rows.subscriptions = [subscription({ status: "canceled" })];
-  rows.usage = [{ workspaceId, periodKey: "2026-12", aiGenerations: 3 }];
+  rows.usage = [{ workspaceId, periodKey: "2026-12", aiGenerations: 7, aiVisionGrouping: 3 }];
 
   assert.deepEqual(
     await readVisionGroupingQuotaHeadroom(workspaceId, 0.2, now),
@@ -217,8 +217,11 @@ test("no subscription row yet is not a reading: the meter creates it", async () 
 test("a stored pause counts until it is in the past", async () => {
   const later = new Date(now.getTime() + hourMs);
   rows.subscriptions = [subscription({ visionQuotaPausedUntil: later })];
-  rows.usage = [];
-
+  rows.usage = [{ workspaceId, periodKey: "billing:2026-12-01", aiGenerations: 137 }];
+  const legacy = await readVisionGroupingQuotaState(workspaceId, 0.2, now);
+  assert.equal(legacy.pausedUntil, null);
+  assert.deepEqual(legacy.headroom, {used: 0, shareLimit: 100});
+  rows.usage[0].aiVisionGrouping = 100;
   assert.equal(
     (await readVisionGroupingQuotaState(workspaceId, 0.2, now)).pausedUntil,
     later,
@@ -242,4 +245,11 @@ test("the pause is written next to the subscription it belongs to", async () => 
   assert.equal(updates[0].table, "subscriptions");
   assert.equal(updates[0].values.visionQuotaPausedUntil, until);
   assert.ok(updates[0].values.updatedAt instanceof Date);
+});
+
+
+test("a spent overall plan still blocks vision even without a single vision call", async () => {
+  rows.subscriptions = [subscription()];
+  rows.usage = [{workspaceId, periodKey:"billing:2026-12-01", aiGenerations:500, aiVisionGrouping:0}];
+  assert.deepEqual(await readVisionGroupingQuotaHeadroom(workspaceId,0.2,now), {used:500,shareLimit:500});
 });

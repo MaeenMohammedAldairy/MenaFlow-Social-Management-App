@@ -405,6 +405,8 @@ export function WhatsAppMessageGroupCard({
         tone: "blue",
       };
     }
+    if (canConvert) return { label: "جاهز للتحليل", tone: "blue" };
+    if (coverage === "not_analyzed") return { label: "لم يُحلّل بعد", tone: "muted" };
     return null;
   })();
 

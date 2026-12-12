@@ -313,7 +313,7 @@ export async function autoAcceptWhatsAppAssociationsForWorkspace(
         ),
         getWhatsAppSenderPolicies(workspaceId, selection.instanceName, groupId),
       ]);
-      const windowMessages = rows.map((message) =>
+      const windowMessages = rows.filter(row => row.source !== "archive").map((message) =>
         toWhatsAppSuggestionMessage(
           {
             ...message,

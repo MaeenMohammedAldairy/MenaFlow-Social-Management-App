@@ -1,0 +1,5 @@
+ALTER TABLE "mena_workspace_subscription_usage" ADD COLUMN "ai_vision_grouping" integer DEFAULT 0 NOT NULL;--> statement-breakpoint
+ALTER TABLE "mena_workspace_subscription_usage" ADD COLUMN "ai_product_extraction" integer DEFAULT 0 NOT NULL;--> statement-breakpoint
+ALTER TABLE "mena_workspace_subscription_usage" ADD COLUMN "ai_auto_reply" integer DEFAULT 0 NOT NULL;--> statement-breakpoint
+ALTER TABLE "mena_workspace_subscription_usage" ADD COLUMN "ai_content" integer DEFAULT 0 NOT NULL;--> statement-breakpoint
+ALTER TABLE "mena_workspace_subscription_usage" ADD CONSTRAINT "mena_workspace_subscription_usage_ai_breakdown_check" CHECK ("mena_workspace_subscription_usage"."ai_vision_grouping" >= 0 AND "mena_workspace_subscription_usage"."ai_product_extraction" >= 0 AND "mena_workspace_subscription_usage"."ai_auto_reply" >= 0 AND "mena_workspace_subscription_usage"."ai_content" >= 0 AND "mena_workspace_subscription_usage"."ai_vision_grouping" + "mena_workspace_subscription_usage"."ai_product_extraction" + "mena_workspace_subscription_usage"."ai_auto_reply" + "mena_workspace_subscription_usage"."ai_content" <= "mena_workspace_subscription_usage"."ai_generations");

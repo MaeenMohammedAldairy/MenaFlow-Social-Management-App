@@ -241,7 +241,10 @@ export async function reopenWhatsAppProductExtractionGroup(input: {
     const version = Math.max(reachedVersion, ...jobs.map((job) => groupVersionFrom(job.rulesetVersion))) + 1;
     const rulesetVersion = `v${version}`;
     const activeStatus = input.skipActive
-      ? ACTIVE_GROUP_REPROCESS_STATUSES.find((status) => jobs.some((job) => job.status === status))
+      ? ACTIVE_GROUP_REPROCESS_STATUSES.find((status) => jobs.some((job) =>
+          job.status === status && !(status === "waiting_association" &&
+            input.reason === "manual_reprocess" && job.lastError === "ARCHIVE_REQUIRES_MANUAL_REVIEW"),
+        ))
       : undefined;
     if (activeStatus) {
       return { reopened: 0, deferred: 0, rulesetVersion, activeStatus };
@@ -294,6 +297,7 @@ export async function reopenWhatsAppProductExtractionGroup(input: {
       .select({
         id: menaWhatsAppMessages.id,
         ownerId: menaWhatsAppMessages.ownerId,
+        source: menaWhatsAppMessages.source,
         workspaceId: menaWhatsAppMessages.workspaceId,
       })
       .from(menaWhatsAppMessages)
@@ -303,6 +307,7 @@ export async function reopenWhatsAppProductExtractionGroup(input: {
       ))
       .then((rows) => rows.filter((row) => !hasJob.has(row.id)));
     for (const message of withoutJob) {
+      if (message.source === "archive" && input.reason !== "manual_reprocess") continue;
       const jobId = whatsappProductExtractionJobId(message.workspaceId, message.id);
       const inserted = await transaction
         .insert(whatsappProductExtractionJobs)

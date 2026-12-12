@@ -63,11 +63,35 @@ const syncSettingKeys = [
   "syncVideosEnabled",
 ] as const;
 
+// Keep the run claimed until the worker acknowledges the request. A late
+// cancel for a previous run must not stop its replacement.
+router.post("/social/whatsapp/sync-cancel", requireWorkspace, async (req, res) => {
+  if (!requireOwnerId(req, res)) return;
+  const { groupId, startedAt } = req.body ?? {};
+  if (typeof groupId !== "string" || !groupId || typeof startedAt !== "string" || !Number.isFinite(Date.parse(startedAt))) {
+    res.status(400).json({error: "بيانات المزامنة غير صالحة."});
+    return;
+  }
+  const states = menaWhatsAppSyncStates;
+  const [run] = await db.update(states).set({lastError: "CANCEL_REQUESTED"}).where(and(
+    eq(states.workspaceId, requestWorkspaceId(req)), eq(states.groupId, groupId),
+    eq(states.status, "running"), eq(states.startedAt, new Date(startedAt)),
+  )).returning({id: states.id});
+  if (!run) res.status(409).json({error: "انتهت هذه المزامنة بالفعل."});
+  else res.status(204).end();
+});
+
 router.post("/social/whatsapp/sync-now", requireWorkspace, async (req, res) => {
   const ownerId = requireOwnerId(req, res);
   const workspaceId = requestWorkspaceId(req);
   if (!ownerId) return;
   const includeHistory = req.body?.includeHistory !== false;
+  const historyDays = req.body?.historyDays;
+  if (historyDays !== undefined && (!includeHistory || ![1,3,7,30].includes(historyDays) ||
+      typeof req.body?.groupJid !== "string" || !req.body.groupJid.trim())) {
+    res.status(400).json({error: "حدّد مجموعة واحدة وفترة استيراد صالحة."});
+    return;
+  }
   const requestedHistoryLimit = req.body?.historyLimit;
   const requestedGroupJid =
     typeof req.body?.groupJid === "string" && req.body.groupJid.trim()
@@ -108,7 +132,7 @@ router.post("/social/whatsapp/sync-now", requireWorkspace, async (req, res) => {
       });
       return;
     }
-    if (!hasEnabledWhatsAppSyncType(connection)) {
+    if (!hasEnabledWhatsAppSyncType(connection) || (historyDays && req.body.historyMedia === false && !connection.syncMessagesEnabled)) {
       res.status(200).json({ status: "no_sync_options", groups: [] });
       return;
     }
@@ -232,7 +256,7 @@ router.post("/social/whatsapp/sync-now", requireWorkspace, async (req, res) => {
             Boolean(requestedGroupIds?.has(group.id)),
         )
       : allSyncGroups;
-    if (requestedGroupJid && syncGroups.length === 0) {
+    if (requestedGroupJid && syncGroups.length !== 1) {
       res.status(404).json({
         error: "المجموعة المطلوبة غير موجودة ضمن المجموعات المحددة للمزامنة.",
       });
@@ -329,7 +353,15 @@ router.post("/social/whatsapp/sync-now", requireWorkspace, async (req, res) => {
             includeHistory,
             false,
             historyLimit,
-            { sharedScanCache },
+            {
+              sharedScanCache,
+              ...(historyDays ? { archive: {
+                since: new Date(syncStartedAt.getTime() - historyDays * 86400000),
+                until: syncStartedAt,
+                media: req.body.historyMedia !== false,
+                automation: req.body.historyAutomation === true,
+              } } : {}),
+            },
           );
         } catch (error) {
           const reason =

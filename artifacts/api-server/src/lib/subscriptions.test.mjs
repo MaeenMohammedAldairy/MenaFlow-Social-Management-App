@@ -93,6 +93,8 @@ async function loadSubscriptions({ subscriptionRow, updateReturning, selectUsage
       export const paymentsEnabled = () => false;
     `,
     "entitlements.ts": `
+      export const aiUsageBreakdown = () => ({});
+      export const resolveVisionGroupingMaxQuotaShare = () => 0.5;
       export const calendarPeriodKey = () => "2026-12";
       export const trialHasExpired = () => false;
       export const entitlementsForRow = (row) => ({
@@ -172,35 +174,35 @@ test("consumeSubscriptionUsage grants under limit, notifies when exhausted, and 
     notifyCalls: allowedNotify,
   });
   const grant = await allowed.mod.consumeSubscriptionUsage("ws1", "aiGenerations", {
-    maxShare: 0.5,
+    purpose: "vision_grouping",
   });
   assert.deepEqual(grant, {
     allowed: true,
     used: 4,
-    limit: 5,
+    limit: 10,
     planLimit: 10,
     periodKey: "2026-12",
   });
   assert.equal(allowedNotify.length, 0);
 
-  // A share refusal is not a spent plan: 6 of vision's 5 is refused, but the
+  // A share refusal is not a spent plan: 5 of vision's 5 is refused, but the
   // plan still has 4 left, so the merchant is not told his quota is exhausted —
   // and the period's one `aiGenerations` alert is kept for the real exhaustion.
   const shareNotify = [];
   const shareDenied = await loadSubscriptions({
     subscriptionRow: freeSub,
     updateReturning: [],
-    selectUsage: { aiGenerations: 6, postsCreated: 0 },
+    selectUsage: { aiGenerations: 6, aiVisionGrouping: 5, postsCreated: 0 },
     notifyCalls: shareNotify,
   });
   const shareOutcome = await shareDenied.mod.consumeSubscriptionUsage(
     "ws1",
     "aiGenerations",
-    { maxShare: 0.5 },
+    { purpose: "vision_grouping" },
   );
   assert.deepEqual(shareOutcome, {
     allowed: false,
-    used: 6,
+    used: 5,
     limit: 5,
     planLimit: 10,
     periodKey: "2026-12",

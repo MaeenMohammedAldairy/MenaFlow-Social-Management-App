@@ -69,6 +69,10 @@ export const workspaceSubscriptionUsage = pgTable(
       .references(() => workspaces.id, { onDelete: "cascade" }),
     periodKey: text("period_key").notNull(),
     aiGenerations: integer("ai_generations").notNull().default(0),
+    aiVisionGrouping: integer("ai_vision_grouping").notNull().default(0),
+    aiProductExtraction: integer("ai_product_extraction").notNull().default(0),
+    aiAutoReply: integer("ai_auto_reply").notNull().default(0),
+    aiContent: integer("ai_content").notNull().default(0),
     postsCreated: integer("posts_created").notNull().default(0),
     updatedAt: timestamp("updated_at", { withTimezone: true })
       .notNull()
@@ -78,6 +82,10 @@ export const workspaceSubscriptionUsage = pgTable(
     uniqueIndex("mena_workspace_subscription_usage_period_key").on(
       table.workspaceId,
       table.periodKey,
+    ),
+    check(
+      "mena_workspace_subscription_usage_ai_breakdown_check",
+      sql`${table.aiVisionGrouping} >= 0 AND ${table.aiProductExtraction} >= 0 AND ${table.aiAutoReply} >= 0 AND ${table.aiContent} >= 0 AND ${table.aiVisionGrouping} + ${table.aiProductExtraction} + ${table.aiAutoReply} + ${table.aiContent} <= ${table.aiGenerations}`,
     ),
     check(
       "mena_workspace_subscription_usage_nonnegative_check",
