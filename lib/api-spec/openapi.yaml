@@ -3565,7 +3565,7 @@ paths:
           description: Optional message category filter applied before pagination
           schema:
             type: string
-            enum: [all, actionable, media, processed, issues, offers, unlinked, text_only, extracted, unanalyzed, failed, paused, waiting]
+            enum: [all, actionable, media, image, video, album, text, processing, processed, issues, offers, unlinked, text_only, extracted, unanalyzed, failed, paused, waiting]
         - name: sender
           in: query
           required: false
@@ -5923,9 +5923,12 @@ components:
           nullable: true
         extractionJobOutcome:
           type: string
-          enum: [needs_text]
+          enum: [needs_text, quota_paused]
           nullable: true
-          description: Latest settled group job could not find readable text or a usable image.
+          description: Latest readable outcome or pause pending quota renewal.
+        extractionFailureHint:
+          type: [string, "null"]
+          description: Localized actionable explanation, never the raw job error.
         contentBundleMedia:
           type: array
           items:
@@ -8514,6 +8517,9 @@ components:
         trust:
           type: string
           enum: [trusted, normal, muted]
+        messageCount:
+          type: integer
+          description: Saved group messages across the known sender aliases.
         productMessageCount:
           type: integer
         lastSeenAt:
@@ -9699,7 +9705,7 @@ components:
                 ]
             outcome:
               type: [string, "null"]
-              enum: [needs_text, null]
+              enum: [needs_text, quota_paused, null]
           required: [status, outcome]
         pendingJobs:
           $ref: "#/components/schemas/ProductExtractionQueueCounts"

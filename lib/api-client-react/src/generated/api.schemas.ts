@@ -601,7 +601,7 @@ export const WhatsAppMessageExtractionJobStatus = {
 } as const;
 
 /**
- * Latest settled group job could not find readable text or a usable image.
+ * Latest readable outcome or pause pending quota renewal.
  * @nullable
  */
 export type WhatsAppMessageExtractionJobOutcome = typeof WhatsAppMessageExtractionJobOutcome[keyof typeof WhatsAppMessageExtractionJobOutcome] | null;
@@ -609,6 +609,7 @@ export type WhatsAppMessageExtractionJobOutcome = typeof WhatsAppMessageExtracti
 
 export const WhatsAppMessageExtractionJobOutcome = {
   needs_text: 'needs_text',
+  quota_paused: 'quota_paused',
 } as const;
 
 export interface WhatsAppMessage {
@@ -648,10 +649,15 @@ export interface WhatsAppMessage {
   /** @nullable */
   extractionJobStatus?: WhatsAppMessageExtractionJobStatus;
   /**
-     * Latest settled group job could not find readable text or a usable image.
+     * Latest readable outcome or pause pending quota renewal.
      * @nullable
      */
   extractionJobOutcome?: WhatsAppMessageExtractionJobOutcome;
+  /**
+     * Localized actionable explanation, never the raw job error.
+     * @nullable
+     */
+  extractionFailureHint?: string | null;
   contentBundleMedia?: WhatsAppMessageMedia[];
   /**
      * @minimum 0
@@ -2775,6 +2781,8 @@ export interface WhatsAppGroupSender {
   displayName: string | null;
   role: WhatsAppGroupSenderRole;
   trust: WhatsAppGroupSenderTrust;
+  /** Saved group messages across the known sender aliases. */
+  messageCount?: number;
   productMessageCount: number;
   /** @nullable */
   lastSeenAt: string | null;
@@ -3758,6 +3766,7 @@ export type ProductExtractionListResponseSourceJobOutcome = typeof ProductExtrac
 
 export const ProductExtractionListResponseSourceJobOutcome = {
   needs_text: 'needs_text',
+  quota_paused: 'quota_paused',
 } as const;
 
 export type ProductExtractionListResponseSourceJob = {
@@ -4880,6 +4889,11 @@ export const ListWhatsAppGroupMessagesFilter = {
   all: 'all',
   actionable: 'actionable',
   media: 'media',
+  image: 'image',
+  video: 'video',
+  album: 'album',
+  text: 'text',
+  processing: 'processing',
   processed: 'processed',
   issues: 'issues',
   offers: 'offers',

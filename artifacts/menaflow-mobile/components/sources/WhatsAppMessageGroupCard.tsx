@@ -19,10 +19,7 @@ import {
   formatArabicRelativeTime,
 } from "@/lib/formatting";
 import { mediaUrlForApp } from "@/lib/content-utils";
-import {
-  describeMediaDownloadFailure,
-  isExpiredWhatsAppMediaFailure,
-} from "@/lib/whatsapp-media-failure-copy";
+
 import type { WhatsAppLinkReviewItem } from "@workspace/api-client-react";
 import {
   canConvertWhatsAppMessageGroup,
@@ -61,6 +58,13 @@ export type LightboxMediaItem = {
 };
 
 type Props = {
+  compact?: boolean;
+  forceDetails?: boolean;
+  focused?: boolean;
+  onInspect?: () => void;
+  search?: string;
+  onShowQuota?: () => Promise<void>;
+  onRetryMedia?: () => void;
   group: DisplayedWhatsAppMessageGroup;
   convertingMessageIds: Record<string, boolean>;
   selectionMode?: boolean;
@@ -75,9 +79,9 @@ type Props = {
   onDecideSuggestion?: (input: InlineSuggestionDecisionInput) => void;
   onToggleBundleMember?: (
     bundleId: string,
-    messageId: string,
+    messageId: string[],
     included: boolean,
-  ) => void;
+  ) => Promise<boolean>;
   bundleMemberPendingKey?: string | null;
   onUndoAssociation: (firstMessageId: string, secondMessageId: string) => void;
   onUndoAssociationPairs?: (
@@ -127,9 +131,89 @@ function describeSavedAssociationEndpoint(
     formatArabicDateTime(endpoint.timestamp);
   return time ? `${content} · ${time}` : content;
 }
+export function confirmLinkRejection(onReject: () => void) {
+  AppAlert.alert(
+    "مزيد من خيارات الربط",
+    "الإخفاء يبقي الاقتراح في «مُخفاة» لإعادة الربط. الاستبعاد النهائي يمنع اقتراح هذا الربط مجددًا ولا يحذف الرسائل.",
+    [
+      { text: "إلغاء", style: "cancel" },
+      { text: "استبعاد نهائي", style: "destructive", onPress: onReject },
+    ],
+  );
+}
+
+export function LinkEvidence({
+  chips,
+  evidence,
+}: {
+  chips: string[];
+  evidence?: Record<string, unknown> | null;
+}) {
+  const colors = useColors();
+  const [expanded, setExpanded] = useState(false);
+  const incomplete =
+    typeof evidence?.analyzedImages === "number" &&
+    typeof evidence.expectedImages === "number" &&
+    evidence.analyzedImages < evidence.expectedImages;
+  const warning = Boolean(
+    evidence?.note || evidence?.analysisPaused || incomplete,
+  );
+  const summary = chips.filter(
+    (chip, i) =>
+      chip.startsWith("ثقة ") ||
+      chip.startsWith("الصور المحللة") ||
+      chip.startsWith("التحليل متوقف") ||
+      (i === 0 && warning),
+  );
+  const details = chips.filter((c) => !summary.includes(c));
+  return (
+    <View style={{ gap: 4 }}>
+      {summary.length ? (
+        <View
+          style={{
+            borderRadius: 10,
+            padding: 9,
+            backgroundColor: warning ? colors.warningSoft : colors.secondary,
+          }}
+        >
+          <Text style={{ fontSize: 13, color: colors.foreground }}>
+            {warning ? "تنبيه · " : ""}
+            {summary.join(" · ")}
+          </Text>
+        </View>
+      ) : null}
+      {details.length ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ expanded }}
+          onPress={() => setExpanded((v) => !v)}
+          style={{ minHeight: 44, justifyContent: "center" }}
+        >
+          <Text
+            style={{ fontSize: 14, color: colors.primary, fontWeight: "700" }}
+          >
+            {expanded ? "إخفاء سبب الاقتراح ▴" : "سبب الاقتراح ▾"}
+          </Text>
+          {expanded ? (
+            <Text style={{ color: colors.foreground }}>
+              {details.join(" · ")}
+            </Text>
+          ) : null}
+        </Pressable>
+      ) : null}
+    </View>
+  );
+}
 
 export function WhatsAppMessageGroupCard({
   group,
+  compact = false,
+  forceDetails = false,
+  focused = false,
+  onInspect,
+  search = "",
+  onShowQuota,
+  onRetryMedia,
   convertingMessageIds,
   selectionMode = false,
   selected = false,
@@ -160,7 +244,35 @@ export function WhatsAppMessageGroupCard({
     [group],
   );
   const showSavedAssociationItems =
-    savedAssociations.length <= 1 || savedAssociationsExpanded;
+    savedAssociationsExpanded && !editingBundlePhotos;
+  const [excluded, setExcluded] = useState<string[]>([]);
+  const highlight = (value: string) => {
+    const term = search.trim();
+    if (!term) return value;
+    const lower = value.toLowerCase();
+    const query = term.toLowerCase();
+    const parts: React.ReactNode[] = [];
+    let start = 0;
+    let index = lower.indexOf(query);
+    while (index >= 0) {
+      parts.push(
+        value.slice(start, index),
+        <Text
+          key={index}
+          style={{
+            backgroundColor: colors.accent,
+            color: colors.accentForeground,
+            fontWeight: "800",
+          }}
+        >
+          {value.slice(index, index + term.length)}
+        </Text>,
+      );
+      start = index + term.length;
+      index = lower.indexOf(query, start);
+    }
+    return [...parts, value.slice(start)];
+  };
   const pendingSuggestionCount = group.associationSuggestions.length;
   const [inquiryExpanded, setInquiryExpanded] = useState(false);
   const [brokenImageIds, setBrokenImageIds] = useState<Record<string, boolean>>(
@@ -203,11 +315,13 @@ export function WhatsAppMessageGroupCard({
   const quotaPaused =
     !jobStatus &&
     group.messages.some(
-      (message) =>
-        (message.extractionJobOutcome as string | null | undefined) ===
-        "quota_paused",
+      (message) => message.extractionJobOutcome === "quota_paused",
     );
-
+  const failureHint =
+    jobStatus === "failed" &&
+    group.messages.find((message) => message.extractionFailureHint)
+      ?.extractionFailureHint;
+  const [quotaLoading, setQuotaLoading] = useState(false);
   // Build ordered tappable media list for the multi-media lightbox
   const lightboxItems = useMemo<LightboxMediaItem[]>(
     () =>
@@ -301,7 +415,8 @@ export function WhatsAppMessageGroupCard({
     });
   };
 
-  const compactInquiry = isShortTextInquiry(group);
+  const compactInquiry =
+    !forceDetails && (compact || isShortTextInquiry(group));
   const timeLabel =
     formatArabicRelativeTime(group.messageTimestamp) ??
     formatArabicDateTime(group.messageTimestamp) ??
@@ -312,54 +427,6 @@ export function WhatsAppMessageGroupCard({
       : group.senderRole === "customer"
         ? "مشارك آخر"
         : null;
-
-  // Compact row for short text-only chat inquiries (never affects wholesale offers with photos or long specs)
-  if (compactInquiry && !inquiryExpanded && !selectionMode) {
-    return (
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={`رسالة نصية قصيرة من ${group.senderName}: ${group.text}`}
-        onPress={() => setInquiryExpanded(true)}
-        style={({ pressed }) => [
-          styles.compactCard,
-          {
-            backgroundColor: colors.card,
-            borderColor: colors.border,
-            opacity: pressed ? 0.85 : 1,
-          },
-        ]}
-      >
-        <View style={styles.compactTop}>
-          <View style={styles.compactSenderRow}>
-            <View
-              style={[
-                styles.compactDot,
-                { backgroundColor: colors.mutedForeground },
-              ]}
-            />
-            <Text
-              numberOfLines={1}
-              style={[styles.compactSender, { color: colors.foreground }]}
-            >
-              {group.senderName}
-            </Text>
-            <Text style={[styles.metaMuted, { color: colors.mutedForeground }]}>
-              · {timeLabel}
-            </Text>
-          </View>
-          <Text style={[styles.expandHint, { color: colors.primary }]}>
-            توسيع
-          </Text>
-        </View>
-        <Text
-          numberOfLines={2}
-          style={[styles.compactBody, { color: colors.mutedForeground }]}
-        >
-          {group.text}
-        </Text>
-      </Pressable>
-    );
-  }
 
   // Decide at most ONE primary status pill (zero pill clutter!)
   const primaryStatus: {
@@ -406,9 +473,107 @@ export function WhatsAppMessageGroupCard({
       };
     }
     if (canConvert) return { label: "جاهز للتحليل", tone: "blue" };
-    if (coverage === "not_analyzed") return { label: "لم يُحلّل بعد", tone: "muted" };
+    if (coverage === "not_analyzed")
+      return { label: "لم يُحلّل بعد", tone: "muted" };
     return null;
   })();
+  const secondaryAction =
+    coverage === "current" ||
+    quotaPaused ||
+    pendingSuggestionCount > 0 ||
+    group.mediaPending ||
+    group.mediaFailed ||
+    group.mediaExpired;
+  const thumb = visualMedia[0]?.item;
+  const showCompactStatus =
+    primaryStatus &&
+    (compact ||
+      jobStatus ||
+      quotaPaused ||
+      coverage === "changed" ||
+      coverage === "current");
+  if (compactInquiry && !inquiryExpanded && !selectionMode) {
+    return (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`${group.senderName}: ${group.text} · ${primaryStatus?.label ?? ""}`}
+        onPress={onInspect ?? (() => setInquiryExpanded(true))}
+        style={({ pressed }) => [
+          styles.compactCard,
+          {
+            backgroundColor: focused ? colors.accent : colors.card,
+            borderColor: focused ? colors.primary : colors.border,
+            opacity: pressed ? 0.85 : 1,
+          },
+        ]}
+      >
+        <View style={styles.compactTop}>
+          <View style={styles.compactSenderRow}>
+            <View
+              style={[
+                styles.compactDot,
+                { backgroundColor: colors.mutedForeground },
+              ]}
+            />
+            <Text
+              numberOfLines={1}
+              style={[styles.compactSender, { color: colors.foreground }]}
+            >
+              {highlight(group.senderName)}
+            </Text>
+            <Text style={[styles.metaMuted, { color: colors.mutedForeground }]}>
+              · {timeLabel}
+            </Text>
+          </View>
+          <Text style={[styles.expandHint, { color: colors.primary }]}>
+            {onInspect ? (focused ? "مفتوحة" : "فتح") : "توسيع"}
+          </Text>
+        </View>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+          {thumb ? (
+            <View>
+              {thumb.mediaType === "video" && !thumb.thumbnailUrl ? (
+                <Icon name="play" size={28} color={colors.primary} />
+              ) : (
+                <Image
+                  source={{
+                    uri: mediaUrlForApp(thumb.thumbnailUrl || thumb.url || ""),
+                  }}
+                  style={{ width: 66, height: 66, borderRadius: 10 }}
+                  contentFit="contain"
+                />
+              )}
+              {visualMedia.length > 1 ? (
+                <Text
+                  style={{
+                    color: colors.foreground,
+                    textAlign: "center",
+                    fontSize: 12,
+                  }}
+                >
+                  {visualMedia.length} وسائط
+                </Text>
+              ) : null}
+            </View>
+          ) : null}
+          <View style={{ flex: 1, gap: 4 }}>
+            <Text
+              numberOfLines={2}
+              style={[styles.compactBody, { color: colors.mutedForeground }]}
+            >
+              {highlight(group.text || "رسالة وسائط")}
+            </Text>
+            {showCompactStatus && primaryStatus ? (
+              <StatusPill
+                label={primaryStatus.label}
+                tone={primaryStatus.tone}
+              />
+            ) : null}
+          </View>
+        </View>
+      </Pressable>
+    );
+  }
 
   const isLongText =
     group.text.length > 170 || group.text.split("\n").length > 4;
@@ -432,7 +597,9 @@ export function WhatsAppMessageGroupCard({
       accessibilityState={
         selectionMode ? { checked: selected, disabled: !selectable } : undefined
       }
-      disabled={!selectionMode || !selectable}
+      disabled={selectionMode && !selectable}
+      accessible={selectionMode}
+      focusable={selectionMode}
       onPress={selectionMode ? handleSelectPress : undefined}
       style={({ pressed }) => [
         styles.card,
@@ -508,7 +675,7 @@ export function WhatsAppMessageGroupCard({
                 numberOfLines={1}
                 style={[styles.senderName, { color: colors.foreground }]}
               >
-                {group.senderName}
+                {highlight(group.senderName)}
               </Text>
               {senderBadgeLabel ? (
                 <View
@@ -594,7 +761,7 @@ export function WhatsAppMessageGroupCard({
               <Text
                 style={[styles.videoLabel, { color: colors.mutedForeground }]}
               >
-                تعذّر تحميل معاينة الصورة
+                تعذّرت المعاينة · اضغط لفتح الأصل
               </Text>
             </View>
           ) : visualMedia[0].item.mediaType === "image" ||
@@ -609,7 +776,7 @@ export function WhatsAppMessageGroupCard({
               }}
               onError={() => markImageBroken(visualMedia[0].item.id)}
               style={styles.singleMediaImage}
-              contentFit="cover"
+              contentFit="contain"
               cachePolicy="memory-disk"
               transition={160}
             />
@@ -665,6 +832,7 @@ export function WhatsAppMessageGroupCard({
                 style={[
                   styles.gridTile,
                   fullWidth ? styles.gridTileFull : styles.gridTileFlex,
+                  forceDetails && { maxHeight: fullWidth ? 190 : 155 },
                   { backgroundColor: colors.secondary },
                 ]}
               >
@@ -681,7 +849,7 @@ export function WhatsAppMessageGroupCard({
                         { color: colors.mutedForeground },
                       ]}
                     >
-                      تعذّر العرض
+                      فتح الأصل
                     </Text>
                   </View>
                 ) : item.mediaType === "image" || item.thumbnailUrl ? (
@@ -691,7 +859,7 @@ export function WhatsAppMessageGroupCard({
                     }}
                     onError={() => markImageBroken(item.id)}
                     style={styles.gridTileImage}
-                    contentFit="cover"
+                    contentFit="contain"
                     cachePolicy="memory-disk"
                     transition={160}
                   />
@@ -774,95 +942,59 @@ export function WhatsAppMessageGroupCard({
       ) : null}
 
       {/* Non-visual Attachments (Documents, Audio, or Failed/Pending media) */}
-      {otherMedia.length > 0 ? (
+      {otherMedia.some(({ item }) => item.downloadStatus === "stored") ? (
         <View style={styles.attachmentsList}>
-          {otherMedia.map(({ item, message }) => {
-            const isStored =
-              item.downloadStatus === "stored" && Boolean(item.url);
-            const isExpired =
-              item.downloadStatus === "failed" &&
-              isExpiredWhatsAppMediaFailure({
-                failureReason: item.failureReason ?? message.mediaDownloadError,
-                messageTimestamp: message.messageTimestamp,
-              });
-            const isPending =
-              item.downloadStatus !== "failed" &&
-              item.downloadStatus !== "stored";
-            const unavailableColor =
-              isExpired || isPending ? colors.warning : colors.destructive;
-            const unavailableBackground =
-              isExpired || isPending
-                ? colors.warningSoft
-                : colors.destructiveSoft;
-            const isDoc = item.mediaType === "document";
-            const isAudio = item.mediaType === "audio";
-            const iconName = !isStored
-              ? isExpired || isPending
-                ? "clock"
-                : "wifi-off"
-              : isDoc
-                ? "file-text"
-                : isAudio
-                  ? "volume-2"
-                  : "image";
-            const label = !isStored
-              ? item.downloadStatus === "stored"
-                ? "الرابط غير متاح"
-                : describeMediaDownloadFailure({
-                    downloadStatus: item.downloadStatus,
-                    failureReason:
-                      item.failureReason ?? message.mediaDownloadError,
-                    messageTimestamp: message.messageTimestamp,
-                  })
-              : item.fileName ||
-                (isDoc
-                  ? "مستند مرفق"
-                  : isAudio
-                    ? "رسالة صوتية"
-                    : item.accessError
-                      ? "الرابط غير متاح"
-                      : item.mediaType);
+          {otherMedia
+            .filter(({ item }) => item.downloadStatus === "stored")
+            .map(({ item }) => {
+              const isStored = Boolean(item.url);
+              const iconName =
+                item.mediaType === "document"
+                  ? "file-text"
+                  : item.mediaType === "audio"
+                    ? "volume-2"
+                    : "image";
+              const label = isStored
+                ? item.fileName || "مرفق"
+                : "الرابط غير متاح";
 
-            return (
-              <Pressable
-                key={item.id}
-                accessibilityRole={isStored ? "button" : "text"}
-                disabled={!isStored}
-                onPress={() => isStored && openLightboxAt(item.id, item.url)}
-                style={[
-                  styles.attachmentRow,
-                  {
-                    backgroundColor: !isStored
-                      ? unavailableBackground
-                      : colors.background,
-                    borderColor: !isStored ? unavailableColor : colors.border,
-                  },
-                ]}
-              >
-                <Icon
-                  name={iconName}
-                  size={16}
-                  color={!isStored ? unavailableColor : colors.primary}
-                />
-                <Text
-                  numberOfLines={1}
+              return (
+                <Pressable
+                  key={item.id}
+                  accessibilityRole={isStored ? "button" : "text"}
+                  disabled={!isStored}
+                  onPress={() => isStored && openLightboxAt(item.id, item.url)}
                   style={[
-                    styles.attachmentLabel,
-                    { color: !isStored ? unavailableColor : colors.foreground },
+                    styles.attachmentRow,
+                    {
+                      backgroundColor: colors.background,
+                      borderColor: colors.border,
+                    },
                   ]}
                 >
-                  {label}
-                </Text>
-                {isStored ? (
+                  <Icon name={iconName} size={16} color={colors.primary} />
                   <Text
-                    style={[styles.attachmentAction, { color: colors.primary }]}
+                    numberOfLines={1}
+                    style={[
+                      styles.attachmentLabel,
+                      { color: colors.foreground },
+                    ]}
                   >
-                    معاينة
+                    {label}
                   </Text>
-                ) : null}
-              </Pressable>
-            );
-          })}
+                  {isStored ? (
+                    <Text
+                      style={[
+                        styles.attachmentAction,
+                        { color: colors.primary },
+                      ]}
+                    >
+                      معاينة
+                    </Text>
+                  ) : null}
+                </Pressable>
+              );
+            })}
         </View>
       ) : null}
 
@@ -873,11 +1005,9 @@ export function WhatsAppMessageGroupCard({
         >
           <Icon name="clock" size={15} color={colors.warning} />
           <Text style={[styles.inlineNoticeText, { color: colors.warning }]}>
-            {`انتهت صلاحية ${formatArabicNumber(group.expiredMediaCount)} من وسائط واتساب؛ لن تدخل الوسائط المنتهية في اقتراح الربط.`}
-            {group.text.trim() ||
-            group.media.some(({ item }) => item.downloadStatus === "stored")
-              ? " النص والوسائط المخزنة الأخرى ما زالت متاحة للمراجعة."
-              : " لا يوجد نص أو وسيط مخزّن متاح في هذه الرسالة."}
+            انتهت صلاحية {formatArabicNumber(group.expiredMediaCount)} من
+            الوسائط. اطلب إعادة إرسالها؛ المتاح للمراجعة فقط هو النص أو الوسائط
+            المحفوظة.
           </Text>
         </View>
       ) : null}
@@ -887,8 +1017,7 @@ export function WhatsAppMessageGroupCard({
         >
           <Icon name="clock" size={15} color={colors.warning} />
           <Text style={[styles.inlineNoticeText, { color: colors.warning }]}>
-            جارٍ تنزيل بعض الوسائط؛ لن تُستخدم كمرشح للربط حتى تُحفظ، وستُعاد مراجعة
-            الاقتراحات بعد اكتمال التنزيل.
+            تُراجع اقتراحات الربط بعد اكتمال التنزيل.
           </Text>
         </View>
       ) : null}
@@ -903,9 +1032,26 @@ export function WhatsAppMessageGroupCard({
           <Text
             style={[styles.inlineNoticeText, { color: colors.destructive }]}
           >
-            تعذّر تحميل بعض الوسائط غير المنتهية؛ لا تدخل اقتراحات الربط حتى
-            تُحفظ، ويمكن إعادة محاولة المزامنة إذا ظل مصدرها متاحًا.
+            لن يُستخدم الملف المفقود في الربط حتى يُحفظ.
           </Text>
+          {onRetryMedia ? (
+            <Pressable
+              accessibilityRole="button"
+              style={{ minHeight: 44, justifyContent: "center" }}
+              onPress={() =>
+                AppAlert.alert(
+                  "مزامنة المجموعة؟",
+                  "سنحاول جلب الوسائط المتاحة وفق إعدادات المجموعة، وقد تعمل الأتمتة المفعّلة.",
+                  [
+                    { text: "إلغاء", style: "cancel" },
+                    { text: "مزامنة", onPress: onRetryMedia },
+                  ],
+                )
+              }
+            >
+              <Text style={{ color: colors.foreground }}>إعادة المزامنة</Text>
+            </Pressable>
+          ) : null}
         </View>
       ) : null}
 
@@ -916,7 +1062,7 @@ export function WhatsAppMessageGroupCard({
             numberOfLines={isLongText && !textExpanded ? 4 : undefined}
             style={[styles.bodyText, { color: colors.foreground }]}
           >
-            {group.text}
+            {highlight(group.text)}
           </Text>
           {isLongText ? (
             <Pressable
@@ -1052,29 +1198,7 @@ export function WhatsAppMessageGroupCard({
                     : null,
                 ]}
               >
-                <View style={styles.inlineEvidenceRow}>
-                  {chips.map((chip) => (
-                    <View
-                      key={chip}
-                      style={[
-                        styles.inlineEvidenceChip,
-                        {
-                          backgroundColor: colors.card,
-                          borderColor: colors.border,
-                        },
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          styles.inlineEvidenceChipText,
-                          { color: colors.foreground },
-                        ]}
-                      >
-                        {chip}
-                      </Text>
-                    </View>
-                  ))}
-                </View>
+                <LinkEvidence chips={chips} evidence={hydrated?.evidence} />
 
                 {previewText ? (
                   <Text
@@ -1147,7 +1271,7 @@ export function WhatsAppMessageGroupCard({
                           <Image
                             source={{ uri }}
                             style={styles.inlineThumbImg}
-                            contentFit="cover"
+                            contentFit="contain"
                             cachePolicy="memory-disk"
                           />
                           {hasMultiPhotoSelect ? (
@@ -1221,7 +1345,7 @@ export function WhatsAppMessageGroupCard({
                           <Image
                             source={{ uri }}
                             style={styles.inlineThumbImg}
-                            contentFit="cover"
+                            contentFit="contain"
                             cachePolicy="memory-disk"
                           />
                         </Pressable>
@@ -1332,19 +1456,21 @@ export function WhatsAppMessageGroupCard({
                   </Pressable>
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel="استبعاد اقتراح الربط نهائياً"
+                    accessibilityLabel="مزيد من خيارات الربط"
                     disabled={disableActions}
                     onPress={() =>
-                      onDecideSuggestion({
-                        sourceMessageId: hydrated
-                          ? hydrated.sourceMessage.id
-                          : suggestion.sourceMessageId,
-                        candidateMessageId:
-                          hydratedCandidate?.id ??
-                          suggestion.candidateMessageId,
-                        decision: "rejected",
-                        hydratedItem: hydrated,
-                      })
+                      confirmLinkRejection(() =>
+                        onDecideSuggestion({
+                          sourceMessageId: hydrated
+                            ? hydrated.sourceMessage.id
+                            : suggestion.sourceMessageId,
+                          candidateMessageId:
+                            hydratedCandidate?.id ??
+                            suggestion.candidateMessageId,
+                          decision: "rejected",
+                          hydratedItem: hydrated,
+                        }),
+                      )
                     }
                     style={({ pressed }) => [
                       styles.inlineRejectBtn,
@@ -1355,7 +1481,11 @@ export function WhatsAppMessageGroupCard({
                       },
                     ]}
                   >
-                    <Icon name="x" size={14} color={colors.destructive} />
+                    <Icon
+                      name="more-horizontal"
+                      size={19}
+                      color={colors.foreground}
+                    />
                   </Pressable>
                 </View>
               </View>
@@ -1395,7 +1525,7 @@ export function WhatsAppMessageGroupCard({
             onPress={() => {
               const targetBundleId = group.detachedFromBundleId;
               if (targetBundleId) {
-                onToggleBundleMember(targetBundleId, sourceMessageId, true);
+                onToggleBundleMember(targetBundleId, [sourceMessageId], true);
               }
             }}
             style={({ pressed }) => [
@@ -1440,7 +1570,7 @@ export function WhatsAppMessageGroupCard({
           >
             <Pressable
               accessibilityRole="button"
-              disabled={savedAssociations.length <= 1}
+              disabled={savedAssociations.length === 0 || editingBundlePhotos}
               onPress={() =>
                 setSavedAssociationsExpanded((current) => !current)
               }
@@ -1461,7 +1591,12 @@ export function WhatsAppMessageGroupCard({
               {canEditBundlePhotos ? (
                 <Pressable
                   accessibilityRole="button"
-                  onPress={() => setEditingBundlePhotos((curr) => !curr)}
+                  disabled={Boolean(bundleMemberPendingKey)}
+                  onPress={() => {
+                    setExcluded([]);
+                    setEditingBundlePhotos((v) => !v);
+                    setSavedAssociationsExpanded(false);
+                  }}
                   style={[
                     styles.editPhotosChip,
                     {
@@ -1484,13 +1619,15 @@ export function WhatsAppMessageGroupCard({
                       },
                     ]}
                   >
-                    {editingBundlePhotos ? "تم" : "تعديل الصور"}
+                    {editingBundlePhotos ? "إلغاء" : "تعديل الصور"}
                   </Text>
                 </Pressable>
               ) : null}
-              {savedAssociations.length > 1 ? (
+              {savedAssociations.length > 0 && !editingBundlePhotos ? (
                 <Pressable
                   accessibilityRole="button"
+                  hitSlop={10}
+                  style={{ minHeight: 44, justifyContent: "center" }}
                   onPress={() =>
                     setSavedAssociationsExpanded((current) => !current)
                   }
@@ -1501,7 +1638,7 @@ export function WhatsAppMessageGroupCard({
                       { color: colors.accentForeground },
                     ]}
                   >
-                    {showSavedAssociationItems ? "إخفاء" : "عرض"}
+                    {showSavedAssociationItems ? "إخفاء" : "التفاصيل"}
                   </Text>
                 </Pressable>
               ) : null}
@@ -1522,46 +1659,52 @@ export function WhatsAppMessageGroupCard({
                   { color: colors.mutedForeground },
                 ]}
               >
-                اضغط لفصل أي صورة لا تخص هذا المنتج إلى بطاقة مستقلة:
+                المحدّد للبقاء: {bundlePhotoMembers.length - excluded.length} من{" "}
+                {bundlePhotoMembers.length} · أزل التحديد لفصل الوسيط في بطاقة
+                مستقلة.
               </Text>
               <View style={styles.inlinePhotoStrip}>
                 {bundlePhotoMembers.map((member) => {
-                  const key = `${group.contentBundleId}:${member.messageId}`;
-                  const busy = bundleMemberPendingKey === key;
+                  const checked = !excluded.includes(member.messageId);
+                  const busy = Boolean(bundleMemberPendingKey);
                   return (
                     <Pressable
                       key={member.messageId}
-                      accessibilityRole="button"
-                      accessibilityLabel="فصل هذه الصورة من الحزمة"
-                      disabled={Boolean(bundleMemberPendingKey)}
-                      onPress={() => {
-                        const activeBundleId = group.contentBundleId;
-                        if (activeBundleId) {
-                          onToggleBundleMember(
-                            activeBundleId,
-                            member.messageId,
-                            false,
-                          );
-                        }
-                      }}
+                      accessibilityRole="checkbox"
+                      accessibilityLabel={`تضمين الوسيط ${bundlePhotoMembers.indexOf(member) + 1}`}
+                      accessibilityState={{ checked }}
+                      disabled={busy || (checked && excluded.length >= 50)}
+                      onPress={() =>
+                        setExcluded((ids) =>
+                          checked
+                            ? [...ids, member.messageId]
+                            : ids.filter((id) => id !== member.messageId),
+                        )
+                      }
                       style={[
                         styles.inlineThumbWrap,
                         {
-                          borderColor: colors.border,
-                          opacity: busy ? 0.5 : 1,
+                          borderColor: checked
+                            ? colors.primary
+                            : colors.destructive,
+                          opacity: busy || !checked ? 0.5 : 1,
                         },
                       ]}
                     >
                       <Image
                         source={{ uri: member.uri }}
                         style={styles.inlineThumbImg}
-                        contentFit="cover"
+                        contentFit="contain"
                         cachePolicy="memory-disk"
                       />
                       <View
                         style={[
                           styles.detachPhotoBadge,
-                          { backgroundColor: colors.destructive },
+                          {
+                            backgroundColor: checked
+                              ? colors.primary
+                              : colors.destructive,
+                          },
                         ]}
                       >
                         {busy ? (
@@ -1571,7 +1714,7 @@ export function WhatsAppMessageGroupCard({
                           />
                         ) : (
                           <Icon
-                            name="minus"
+                            name={checked ? "check" : "minus"}
                             size={11}
                             color={colors.destructiveForeground}
                           />
@@ -1581,6 +1724,35 @@ export function WhatsAppMessageGroupCard({
                   );
                 })}
               </View>
+              <Pressable
+                accessibilityRole="button"
+                disabled={!excluded.length || Boolean(bundleMemberPendingKey)}
+                style={{
+                  borderRadius: 12,
+                  minHeight: 44,
+                  justifyContent: "center",
+                  alignItems: "center",
+                  backgroundColor: colors.primary,
+                  opacity: excluded.length ? 1 : 0.5,
+                }}
+                onPress={async () => {
+                  if (
+                    group.contentBundleId &&
+                    (await onToggleBundleMember(
+                      group.contentBundleId,
+                      excluded,
+                      false,
+                    ))
+                  ) {
+                    setEditingBundlePhotos(false);
+                    setExcluded([]);
+                  }
+                }}
+              >
+                <Text style={{ color: colors.primaryForeground }}>
+                  حفظ وفصل ({excluded.length})
+                </Text>
+              </Pressable>
             </View>
           ) : null}
           {showSavedAssociationItems
@@ -1635,7 +1807,7 @@ export function WhatsAppMessageGroupCard({
                             <Image
                               source={{ uri: thumbUri }}
                               style={styles.inlineThumbImg}
-                              contentFit="cover"
+                              contentFit="contain"
                               cachePolicy="memory-disk"
                             />
                           </Pressable>
@@ -1759,11 +1931,37 @@ export function WhatsAppMessageGroupCard({
       ) : null}
 
       {/* Needs-Text / Quota-Paused Warning */}
-      {quotaPaused ? (
-        <Text style={[styles.hintText, { color: colors.warning }]}>
-          توقّف التحليل مؤقتًا لانتهاء حصة الذكاء الاصطناعي لهذا الشهر، ويُستأنف
-          تلقائيًا.
+      {failureHint ? (
+        <Text style={[styles.hintText, { color: colors.destructive }]}>
+          {failureHint}
         </Text>
+      ) : null}
+      {quotaPaused ? (
+        <View>
+          <Text style={[styles.hintText, { color: colors.warning }]}>
+            يُستأنف التحليل تلقائيًا عند تجدد الحصة. الإضافة للمراجعة لا تتجاوز حدّ
+            الذكاء الاصطناعي.
+          </Text>
+          {onShowQuota ? (
+            <Pressable
+              accessibilityRole="button"
+              style={{ minHeight: 44, justifyContent: "center" }}
+              disabled={quotaLoading}
+              onPress={async () => {
+                setQuotaLoading(true);
+                try {
+                  await onShowQuota();
+                } finally {
+                  setQuotaLoading(false);
+                }
+              }}
+            >
+              <Text style={{ color: colors.primary }}>
+                {quotaLoading ? "جارٍ تحميل الحصة…" : "عرض تفاصيل الحصة"}
+              </Text>
+            </Pressable>
+          ) : null}
+        </View>
       ) : needsText ? (
         <Text style={[styles.hintText, { color: colors.warning }]}>
           لم يُعثر على وصف واضح أو صورة مقروءة. راجع الصورة أو أعد المحاولة بعد
@@ -1772,7 +1970,7 @@ export function WhatsAppMessageGroupCard({
       ) : null}
 
       {/* Layer 4B: Clean Footer Action Bar */}
-      {!selectionMode ? (
+      {!selectionMode && !editingBundlePhotos ? (
         <View style={[styles.footerRow, { borderTopColor: colors.border }]}>
           {isJobActive ? (
             <View style={styles.activeJobRow}>
@@ -1810,7 +2008,7 @@ export function WhatsAppMessageGroupCard({
                     { color: colors.accentForeground },
                   ]}
                 >
-                  {group.postId ? "عرض في المنتجات" : "عرض في المراجعة"}
+                  {group.postId ? "فتح المنتج" : "مراجعة المنتج"}
                 </Text>
               </Pressable>
 
@@ -1857,14 +2055,13 @@ export function WhatsAppMessageGroupCard({
                 {
                   backgroundColor: converting
                     ? colors.disabled
-                    : coverage === "current"
+                    : secondaryAction
                       ? colors.background
                       : colors.primary,
-                  borderColor:
-                    coverage === "current"
-                      ? colors.controlBorder
-                      : "transparent",
-                  borderWidth: coverage === "current" ? 1 : 0,
+                  borderColor: secondaryAction
+                    ? colors.controlBorder
+                    : "transparent",
+                  borderWidth: secondaryAction ? 1 : 0,
                   opacity: !converting && pressed ? 0.85 : 1,
                 },
               ]}
@@ -1886,9 +2083,7 @@ export function WhatsAppMessageGroupCard({
                   }
                   size={15}
                   color={
-                    coverage === "current"
-                      ? colors.primary
-                      : colors.primaryForeground
+                    secondaryAction ? colors.primary : colors.primaryForeground
                   }
                 />
               )}
@@ -1898,7 +2093,7 @@ export function WhatsAppMessageGroupCard({
                   {
                     color: converting
                       ? colors.disabledForeground
-                      : coverage === "current"
+                      : secondaryAction
                         ? colors.primary
                         : colors.primaryForeground,
                   },
@@ -1911,8 +2106,8 @@ export function WhatsAppMessageGroupCard({
                     : coverage === "changed" ||
                         coverage === "current" ||
                         coverage === "unknown"
-                      ? "إعادة تحليل المنتج"
-                      : "إضافة لمراجعة المنتجات"}
+                      ? "تحديث التحليل"
+                      : "إضافة للمراجعة"}
               </Text>
             </Pressable>
           ) : (
@@ -1962,8 +2157,8 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   compactBody: {
-    fontSize: 12,
-    lineHeight: 19,
+    fontSize: 14,
+    lineHeight: 22,
     textAlign: "right",
   },
   metaMuted: {
@@ -2045,7 +2240,8 @@ const styles = StyleSheet.create({
   },
   singleMediaFrame: {
     width: "100%",
-    height: 196,
+    aspectRatio: 1.4,
+    maxHeight: 340,
     borderRadius: 12,
     borderWidth: StyleSheet.hairlineWidth,
     overflow: "hidden",
@@ -2063,14 +2259,16 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   gridTile: {
-    height: 124,
+    aspectRatio: 1.24,
+    maxHeight: 225,
     borderRadius: 11,
     overflow: "hidden",
     position: "relative",
   },
   gridTileFull: {
     width: "100%",
-    height: 148,
+    aspectRatio: 1.95,
+    maxHeight: 265,
   },
   gridTileFlex: {
     flex: 1,
@@ -2168,7 +2366,7 @@ const styles = StyleSheet.create({
   },
   inlineNoticeText: {
     flex: 1,
-    fontSize: 12,
+    fontSize: 13,
     lineHeight: 18,
     fontWeight: "600",
     textAlign: "right",
@@ -2177,11 +2375,13 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   bodyText: {
-    fontSize: 14,
-    lineHeight: 22,
+    fontSize: 15,
+    lineHeight: 24,
     textAlign: "right",
   },
   expandToggle: {
+    minHeight: 44,
+    justifyContent: "center",
     alignSelf: "flex-start",
     paddingVertical: 2,
   },
@@ -2240,6 +2440,7 @@ const styles = StyleSheet.create({
     fontWeight: "800",
   },
   associationHeader: {
+    flexWrap: "wrap",
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
@@ -2260,21 +2461,6 @@ const styles = StyleSheet.create({
   inlineSuggestionBody: {
     gap: 8,
     marginTop: 6,
-  },
-  inlineEvidenceRow: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 5,
-  },
-  inlineEvidenceChip: {
-    borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: 999,
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-  },
-  inlineEvidenceChipText: {
-    fontSize: 10,
-    fontWeight: "700",
   },
   inlineSuggestionQuote: {
     fontSize: 12,
@@ -2399,7 +2585,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 9,
   },
   editPhotosChipText: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: "700",
   },
   bundlePhotosEditor: {
@@ -2437,7 +2623,7 @@ const styles = StyleSheet.create({
     paddingTop: 10,
   },
   activeJobRow: {
-    minHeight: 38,
+    minHeight: 44,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
@@ -2488,7 +2674,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
   },
   primaryCtaLabel: {
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: "800",
   },
   blockerText: {

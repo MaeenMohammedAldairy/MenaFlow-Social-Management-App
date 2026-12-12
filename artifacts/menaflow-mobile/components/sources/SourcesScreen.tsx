@@ -5,6 +5,7 @@ import {
   confirmSocialAccountsSetup,
   saveOnboardingProgress,
   fetchApiResponse,
+  getSubscription,
   getWhatsAppGroupMessages,
   getWhatsAppGroupSelections,
   getWhatsAppGroups,
@@ -71,7 +72,7 @@ import {
   View,
   useWindowDimensions,
 } from "react-native";
-import { showAppNotice } from "@/components/AppFeedback";
+import { AppAlert, showAppNotice } from "@/components/AppFeedback";
 import { CairoText as Text } from "@/components/CairoTypography";
 import { OnboardingStepper } from "@/components/OnboardingStepper";
 import { BrandMark } from "@/components/BrandMark";
@@ -3447,6 +3448,31 @@ function SourcesContent({
           setRestoreOffset(0);
           scrollOffset.current = 0;
           void loadGroupMessages(activeGroupJid, 1, { replaceCached: true });
+        }}
+        onResync={
+          activeGroupJid && !syncInProgress
+            ? () => void runWhatsAppSync(activeGroupJid, { inMessagesModal: true })
+            : undefined
+        }
+        onShowQuota={async () => {
+          if (!scopeReady || !activeWorkspaceId) return;
+          const session = groupMessagesSessionRef.current;
+          try {
+            const subscription = await getSubscription({
+              headers: { "x-workspace-id": activeWorkspaceId },
+            });
+            if (session !== groupMessagesSessionRef.current) return;
+            const ai = subscription.usage.aiBreakdown;
+            AppAlert.alert("حصة الذكاء الاصطناعي", [
+              `الاستخدام المشترك: ${subscription.usage.aiGenerations} عملية`,
+              ai && `المتبقي: ${ai.remaining} · ربط الصور: ${ai.visionGrouping} من ${ai.visionLimit}`,
+              subscription.periodEnd && `التجدد: ${new Date(subscription.periodEnd).toLocaleDateString("ar", { timeZone: "UTC" })} (UTC)`,
+            ].filter(Boolean).join("\n"));
+          } catch {
+            if (session === groupMessagesSessionRef.current) {
+              AppAlert.alert("تعذّر عرض الحصة", "تحقّق من الاتصال وحاول مجددًا.");
+            }
+          }
         }}
         onImport={
           groupMessagesData?.historyImportAvailable &&

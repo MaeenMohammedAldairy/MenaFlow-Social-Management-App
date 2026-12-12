@@ -27,7 +27,7 @@ mock.module("@workspace/db", {
   },
 });
 mock.module("@workspace/db/schema", {
-  namedExports: { menaWhatsAppSenders: { __table: "menaWhatsAppSenders" } },
+  namedExports: { menaWhatsAppMessages: {}, menaWhatsAppSenders: { __table: "menaWhatsAppSenders" } },
 });
 
 const { isActivePendingLinkCandidate, LINK_REVIEW_PAGE_MAX } = await import(

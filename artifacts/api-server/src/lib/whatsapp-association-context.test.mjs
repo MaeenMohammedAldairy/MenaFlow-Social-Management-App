@@ -20,7 +20,7 @@ mock.module("@workspace/db", {
   },
 });
 mock.module("@workspace/db/schema", {
-  namedExports: { menaWhatsAppSenders: table("menaWhatsAppSenders") },
+  namedExports: { menaWhatsAppMessages: {}, menaWhatsAppSenders: table("menaWhatsAppSenders") },
 });
 mock.module("drizzle-orm", {
   namedExports: {

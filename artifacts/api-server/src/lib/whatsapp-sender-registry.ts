@@ -15,6 +15,7 @@ import { randomUUID } from "node:crypto";
 import { and, asc, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { db } from "@workspace/db";
 import {
+  menaWhatsAppMessages,
   menaWhatsAppSenders,
   type WhatsAppSenderRole,
   type WhatsAppSenderTrust,
@@ -340,7 +341,7 @@ export async function listWhatsAppGroupSenders(input: {
   workspaceId: string;
   instanceName: string;
   groupId: string;
-}): Promise<(typeof menaWhatsAppSenders.$inferSelect)[]> {
+}) {
   const rows = await db
     .select()
     .from(menaWhatsAppSenders)
@@ -350,7 +351,29 @@ export async function listWhatsAppGroupSenders(input: {
       eq(menaWhatsAppSenders.groupId, input.groupId),
     ))
     .orderBy(asc(menaWhatsAppSenders.senderKey));
-  return dedupeWhatsAppSenderRows(rows);
+  const senders = dedupeWhatsAppSenderRows(rows);
+  if (!senders.length) return [];
+  const m = menaWhatsAppMessages;
+  const counts = await db.select({ sender: m.senderId, total: sql<number>`count(*)::int` })
+    .from(m).where(and(
+      eq(m.workspaceId, input.workspaceId), eq(m.instanceName, input.instanceName),
+      eq(m.groupId, input.groupId), isNotNull(m.senderId),
+    )).groupBy(m.senderId);
+  // Resolve aliases before summing; the registry may contain both phone and LID rows.
+  const aliases = new Map<string, string>(rows.flatMap(row => row.lidId && row.phoneDigits
+    ? [[`lid:${row.lidId}`, `phone:${row.phoneDigits}`] as const] : []));
+  const totals = new Map<string, number>();
+  for (const { sender, total } of counts) {
+    const id = canonicalWhatsAppSenderId(sender);
+    if (!id) continue;
+    const key = aliases.get(id) ?? id;
+    totals.set(key, (totals.get(key) ?? 0) + total);
+  }
+  return senders.map(sender => ({
+    ...sender,
+    messageCount: totals.get(sender.phoneDigits ? `phone:${sender.phoneDigits}`
+      : sender.lidId ? `lid:${sender.lidId}` : sender.senderKey) ?? 0,
+  }));
 }
 
 export async function updateWhatsAppSenderPolicy(input: {

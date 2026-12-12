@@ -67,6 +67,7 @@ test("link-review pipeline persists aliases, candidates, photo splits and 24h un
 
     const {
       recordWhatsAppSenderObservation,
+      listWhatsAppGroupSenders,
       getWhatsAppSenderAliasMap,
       updateWhatsAppSenderPolicy,
     } = await import("./whatsapp-sender-registry.ts");
@@ -104,6 +105,9 @@ test("link-review pipeline persists aliases, candidates, photo splits and 24h un
         participantAlt: "967777187184@s.whatsapp.net",
         displayName: "مورد الأحذية",
       });
+      const senders = await listWhatsAppGroupSenders({ workspaceId: "ws", instanceName: "inst", groupId: "g1" });
+      assert.equal(senders.length, 1);
+      assert.equal(senders[0].messageCount, 2, "phone and LID messages counted once");
       const aliases = await getWhatsAppSenderAliasMap("ws", "inst", "g1");
       assert.equal(aliases.get("lid:184920173645"), "phone:967777187184");
       assert.ok(sameWhatsAppSender("lid:184920173645", "phone:967777187184", aliases));
