@@ -177,6 +177,7 @@ function localPriceLabel(before: string, after: string, value: string): string |
   if (prefix && (/(?:قديم|جديد|لون|حجم|مقاس|عادي|اصلي|أصلي)/u.test(prefix)
     ? /(?:[:ب]|السعر)\s*[*_]*\s*$/u.test(before) || /العمل[ةه]|السعر/u.test(lead) : true)) return prefix;
   if (/(?:^|\s)ب?(?:ال)?سعر(?:\s+فقط)?$/u.test(lead)) return "السعر";
+  return undefined;
 }
 
 /**
