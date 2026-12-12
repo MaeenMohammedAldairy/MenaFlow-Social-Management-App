@@ -1,5 +1,12 @@
-import React, { useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, Pressable, StyleSheet, View } from "react-native";
+import React, { useRef, useEffect, useMemo, useState } from "react";
+import {
+  AccessibilityInfo,
+  useWindowDimensions,
+  ActivityIndicator,
+  Pressable,
+  StyleSheet,
+  View,
+} from "react-native";
 import {
   type WhatsAppSyncStatusEntry,
   type WhatsAppSyncStatusResponse,
@@ -16,9 +23,11 @@ import {
   Panel,
   StatusPill,
 } from "@/components/Ui";
+import { AppAlert } from "@/components/AppFeedback";
 import { useColors } from "@/hooks/useColors";
 import {
   describeWhatsAppSyncFailure,
+  validSyncHistoryLimit,
   describeWhatsAppSyncStatus,
 } from "@/lib/whatsapp-sync-copy";
 import {
@@ -38,6 +47,9 @@ export type WhatsAppSyncSettingKey =
   | "syncVideosEnabled";
 
 interface WhatsAppSyncStatusPanelProps {
+  onScrollTo: (node: React.ComponentRef<typeof View> | null) => void;
+  lastUpdated: number;
+  connectionUnknown: boolean;
   status?: WhatsAppSyncStatusResponse;
   groups: WhatsAppSyncStatusEntry[];
   hasGroups: boolean;
@@ -75,6 +87,9 @@ const syncSettings = [
 
 export function WhatsAppSyncStatusPanel({
   status,
+  onScrollTo,
+  lastUpdated,
+  connectionUnknown,
   groups,
   hasGroups,
   accountName,
@@ -101,7 +116,64 @@ export function WhatsAppSyncStatusPanel({
   const colors = useColors();
   const [settingsExpanded, setSettingsExpanded] = useState(false);
   const [groupPageIndex, setGroupPageIndex] = useState(0);
-  const groupPage = whatsappSyncGroupPage(groups, groupPageIndex);
+  const { width, fontScale } = useWindowDimensions();
+  const narrow = width < 560 || fontScale > 1.2;
+  const [search, setSearch] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
+  const needle = search.trim().toLocaleLowerCase("ar");
+  const matches = needle
+    ? groups.filter((group) =>
+        (group.groupName || group.groupJid)
+          .toLocaleLowerCase("ar")
+          .includes(needle),
+      )
+    : groups;
+  const groupPage = whatsappSyncGroupPage(matches, groupPageIndex);
+  const listStart = useRef<React.ComponentRef<typeof View>>(null);
+  const settingsStart = useRef<React.ComponentRef<typeof View>>(null);
+  const limitStart = useRef<React.ComponentRef<typeof View>>(null);
+  const invalidLimit =
+    syncPreviousMessages && !validSyncHistoryLimit(Number(historyMessageLimit));
+  const noContent =
+    !!status &&
+    !status.syncMessagesEnabled &&
+    !status.syncImagesEnabled &&
+    !status.syncVideosEnabled;
+  const unavailable = hasError || loading || !status || connectionUnknown;
+  const blocked =
+    unavailable || syncing || Object.values(autoSyncSaving).some(Boolean);
+  const changePage = (index: number) => {
+    const next = whatsappSyncGroupPage(matches, index);
+    setGroupPageIndex(next.page);
+    AccessibilityInfo.announceForAccessibility(
+      `المجموعات من ${next.startIndex + 1} إلى ${next.endIndex} من ${matches.length}`,
+    );
+    requestAnimationFrame(() => onScrollTo(listStart.current));
+  };
+  const runSync = (jid?: string) => {
+    if (blocked) return;
+    if (noContent || invalidLimit) {
+      setSettingsExpanded(true);
+      requestAnimationFrame(() =>
+        onScrollTo(noContent ? settingsStart.current : limitStart.current),
+      );
+      return;
+    }
+    if (!jid && (syncPreviousMessages || needle)) {
+      AppAlert.alert(
+        syncPreviousMessages
+          ? "استيراد السجل لكل المجموعات؟"
+          : "مزامنة كل المجموعات؟",
+        `يشمل هذا الإجراء جميع المجموعات (${formatArabicNumber(groups.length)})${needle ? " وليس نتائج البحث فقط" : ""}.${syncPreviousMessages ? ` الحد الأقصى لكل مجموعة: ${formatArabicNumber(Number(historyMessageLimit))} رسالة.` : ""}`,
+        [
+          { text: "إلغاء", style: "cancel" },
+          { text: "بدء المزامنة", onPress: () => onRunSync() },
+        ],
+      );
+      return;
+    }
+    onRunSync(jid);
+  };
   useEffect(() => {
     if (groupPage.page !== groupPageIndex) setGroupPageIndex(groupPage.page);
   }, [groupPage.page, groupPageIndex]);
@@ -139,11 +211,20 @@ export function WhatsAppSyncStatusPanel({
     if (types.length > 0) parts.push(types.join(" و"));
     parts.push(
       syncPreviousMessages
-        ? `سجل سابق (${historyMessageLimit || "500"})`
+        ? invalidLimit
+          ? "راجع حد الاستيراد"
+          : `سجل سابق (${historyMessageLimit})`
         : "الرسائل الجديدة فقط",
     );
     return parts.join(" · ");
-  }, [hasError, historyMessageLimit, loading, status, syncPreviousMessages]);
+  }, [
+    hasError,
+    historyMessageLimit,
+    invalidLimit,
+    loading,
+    status,
+    syncPreviousMessages,
+  ]);
 
   const renderSettingRow = (
     setting: WhatsAppSyncSettingKey,
@@ -151,12 +232,17 @@ export function WhatsAppSyncStatusPanel({
     value: boolean | undefined,
     isLast = false,
   ) => {
-    const unavailable = value === undefined;
+    const missing = value === undefined;
     const disabled =
-      loading || hasError || unavailable || syncing || autoSyncSaving[setting];
+      loading ||
+      hasError ||
+      connectionUnknown ||
+      missing ||
+      syncing ||
+      autoSyncSaving[setting];
     const stateLabel = loading
       ? "جارٍ التحميل"
-      : hasError || unavailable
+      : hasError || connectionUnknown || missing
         ? "غير متاح"
         : null;
     return (
@@ -193,7 +279,7 @@ export function WhatsAppSyncStatusPanel({
   return (
     <View style={styles.container}>
       {/* Unified WhatsApp Connection Status + Compact 3-Metric Card */}
-      <Panel>
+      <Panel style={narrow && { padding: 10, gap: 8 }}>
         <View style={styles.topRow}>
           <Pressable
             accessibilityRole={onOpenConnectionSheet ? "button" : "summary"}
@@ -207,40 +293,39 @@ export function WhatsAppSyncStatusPanel({
           >
             <View style={styles.connectionTitleRow}>
               <View
-                style={[styles.statusDot, { backgroundColor: colors.primary }]}
+                style={[
+                  styles.statusDot,
+                  {
+                    backgroundColor: connectionUnknown
+                      ? colors.warning
+                      : colors.primary,
+                  },
+                ]}
               />
               <Text
-                style={[styles.connectionTitle, { color: colors.foreground }]}
+                style={[
+                  styles.connectionTitle,
+                  { flexShrink: 1, color: colors.foreground },
+                ]}
               >
-                واتساب متصل
+                {connectionUnknown ? "تعذّر التحقق" : "واتساب متصل"}
               </Text>
               {onOpenConnectionSheet ? (
                 <Icon name="chevron-down" size={15} color={colors.primary} />
               ) : null}
             </View>
-            <Text
-              style={[styles.connectionMeta, { color: colors.mutedForeground }]}
-              numberOfLines={1}
-            >
-              {accountName?.trim()
-                ? `${accountName.trim()} · آخر مزامنة: ${latestSyncLabel}`
-                : `آخر مزامنة: ${latestSyncLabel}`}
-            </Text>
           </Pressable>
 
           <Pressable
             accessibilityRole="button"
-            disabled={syncing || loading || !hasGroups}
-            onPress={() => onRunSync()}
+            disabled={blocked || !hasGroups}
+            onPress={() => runSync()}
             style={({ pressed }) => [
               styles.syncAllButton,
               {
                 backgroundColor:
-                  syncing || loading || !hasGroups
-                    ? colors.disabled
-                    : colors.primary,
-                opacity:
-                  !(syncing || loading || !hasGroups) && pressed ? 0.86 : 1,
+                  blocked || !hasGroups ? colors.disabled : colors.primary,
+                opacity: !(blocked || !hasGroups) && pressed ? 0.86 : 1,
               },
             ]}
           >
@@ -254,7 +339,7 @@ export function WhatsAppSyncStatusPanel({
                 name="refresh-cw"
                 size={14}
                 color={
-                  !hasGroups || loading
+                  blocked || !hasGroups
                     ? colors.disabledForeground
                     : colors.primaryForeground
                 }
@@ -265,7 +350,7 @@ export function WhatsAppSyncStatusPanel({
                 styles.syncAllLabel,
                 {
                   color:
-                    syncing || loading || !hasGroups
+                    blocked || !hasGroups
                       ? colors.disabledForeground
                       : colors.primaryForeground,
                 },
@@ -276,6 +361,21 @@ export function WhatsAppSyncStatusPanel({
           </Pressable>
         </View>
 
+        <View style={{ gap: 3 }}>
+          {!!accountName?.trim() && (
+            <Text
+              numberOfLines={2}
+              style={[styles.groupName, { color: colors.foreground }]}
+            >
+              {accountName.trim()}
+            </Text>
+          )}
+          {!loading && !hasError && status && (
+            <Text
+              style={[styles.connectionMeta, { color: colors.mutedForeground }]}
+            >{`آخر مزامنة: ${latestSyncLabel}`}</Text>
+          )}
+        </View>
         {syncNotice ? (
           <View
             style={[
@@ -296,10 +396,15 @@ export function WhatsAppSyncStatusPanel({
           </View>
         ) : null}
 
-        {hasError ? (
+        {hasError || connectionUnknown ? (
           <View style={styles.errorState}>
             <Text style={[styles.error, { color: colors.destructive }]}>
-              تعذّر تحميل حالة المزامنة من الخادم.
+              {connectionUnknown
+                ? "تعذّر التحقق من اتصال واتساب."
+                : "تعذّر تحميل حالة المزامنة من الخادم."}
+              {status && lastUpdated
+                ? ` آخر تحديث: ${formatArabicRelativeTime(new Date(lastUpdated).toISOString()) || "الآن"}.`
+                : ""}
             </Text>
             <ActionButton
               label="إعادة تحميل الحالة"
@@ -405,17 +510,259 @@ export function WhatsAppSyncStatusPanel({
             </View>
           </View>
         )}
+        {!!status && (
+          <View
+            ref={settingsStart}
+            collapsable={false}
+            style={{
+              borderTopWidth: 1,
+              borderTopColor: colors.border,
+              gap: 8,
+              paddingTop: 6,
+            }}
+          >
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{ expanded: settingsExpanded }}
+              onPress={() => setSettingsExpanded((current) => !current)}
+              style={({ pressed }) => [
+                styles.collapsibleTrigger,
+                { opacity: pressed ? 0.82 : 1 },
+              ]}
+            >
+              <View style={styles.collapsibleCopy}>
+                <Text
+                  style={[styles.settingsTitle, { color: colors.foreground }]}
+                >
+                  إعدادات المزامنة والاستيراد
+                </Text>
+                <Text
+                  style={[
+                    styles.settingsSummary,
+                    { color: colors.mutedForeground },
+                  ]}
+                  numberOfLines={2}
+                >
+                  {settingsSummary}
+                </Text>
+              </View>
+              <Icon
+                name={settingsExpanded ? "chevron-up" : "chevron-down"}
+                size={18}
+                color={colors.mutedForeground}
+              />
+            </Pressable>
+            {settingsExpanded ? (
+              <View
+                style={[styles.settingsBody, { borderTopColor: colors.border }]}
+              >
+                <Text style={[styles.groupMeta, { color: colors.primary }]}>
+                  تُحفظ تغييرات المزامنة تلقائيًا
+                </Text>
+                {noContent && (
+                  <Text
+                    accessibilityRole="alert"
+                    style={[styles.error, { color: colors.destructive }]}
+                  >
+                    فعّل نوع محتوى واحدًا على الأقل لبدء المزامنة.
+                  </Text>
+                )}
+                {renderSettingRow(
+                  "autoSyncEnabled",
+                  "المزامنة التلقائية",
+                  status?.autoSyncEnabled,
+                )}
+                {syncSettings.map(([setting, label]) =>
+                  renderSettingRow(setting, label, status?.[setting]),
+                )}
+                <View
+                  style={[
+                    styles.settingRow,
+                    syncPreviousMessages && {
+                      borderBottomWidth: StyleSheet.hairlineWidth,
+                      borderBottomColor: colors.border,
+                    },
+                  ]}
+                >
+                  <View style={styles.historyCopy}>
+                    <Text
+                      style={[
+                        styles.settingLabel,
+                        { color: colors.foreground },
+                      ]}
+                    >
+                      استيراد الرسائل السابقة
+                    </Text>
+                    <Text
+                      style={[
+                        styles.historyHint,
+                        { color: colors.mutedForeground },
+                      ]}
+                    >
+                      {syncPreviousMessages
+                        ? "لهذه الجلسة فقط · يشمل السجل عند المزامنة"
+                        : "لهذه الجلسة فقط · الرسائل الجديدة فقط"}
+                    </Text>
+                  </View>
+                  <AppSwitch
+                    accessibilityLabel="استيراد الرسائل السابقة"
+                    value={syncPreviousMessages}
+                    disabled={blocked}
+                    onValueChange={onSyncPreviousMessagesChange}
+                  />
+                </View>
+                {syncPreviousMessages ? (
+                  <View
+                    ref={limitStart}
+                    collapsable={false}
+                    style={styles.historyLimitContainer}
+                  >
+                    <Text
+                      style={[
+                        styles.settingLabel,
+                        { color: colors.foreground },
+                      ]}
+                    >
+                      الحد الأقصى للرسائل السابقة لكل مجموعة
+                    </Text>
+                    <CairoTextInput
+                      accessibilityLabel="عدد الرسائل السابقة لكل مجموعة"
+                      accessibilityHint="أدخل عدداً من 1 إلى 10000"
+                      editable={!blocked}
+                      keyboardType="number-pad"
+                      maxLength={5}
+                      onChangeText={(value) =>
+                        onHistoryMessageLimitChange(
+                          normalizeArabicDigits(value).replace(/\D/g, ""),
+                        )
+                      }
+                      selectTextOnFocus
+                      style={[
+                        styles.historyLimitInput,
+                        {
+                          color: colors.foreground,
+                          borderColor: invalidLimit
+                            ? colors.destructive
+                            : colors.controlBorder,
+                          backgroundColor: colors.background,
+                        },
+                      ]}
+                      value={historyMessageLimit}
+                    />
+                    <Text
+                      accessibilityLiveRegion="polite"
+                      style={[
+                        styles.historyHint,
+                        {
+                          color: invalidLimit
+                            ? colors.destructive
+                            : colors.mutedForeground,
+                        },
+                      ]}
+                    >
+                      {invalidLimit
+                        ? "أدخل عددًا من 1 إلى 10000 لكل مجموعة."
+                        : `الحد الأقصى 10000 لكل مجموعة · عدد المجموعات: ${formatArabicNumber(groups.length)}`}
+                    </Text>
+                  </View>
+                ) : null}
+                {onRepairWebhook ? (
+                  <View
+                    style={[
+                      styles.settingRow,
+                      {
+                        borderTopWidth: StyleSheet.hairlineWidth,
+                        borderTopColor: colors.border,
+                        paddingTop: 12,
+                        marginTop: 4,
+                      },
+                    ]}
+                  >
+                    <View style={styles.historyCopy}>
+                      <Text
+                        style={[
+                          styles.settingLabel,
+                          { color: colors.foreground },
+                        ]}
+                      >
+                        إصلاح استقبال الرسائل الفورية
+                      </Text>
+                      <Text
+                        style={[
+                          styles.historyHint,
+                          { color: colors.mutedForeground },
+                        ]}
+                      >
+                        يعيد ربط قناة الاستقبال وينظّف الجلسات القديمة العالقة
+                        إذا توقّف وصول الرسائل الجديدة.
+                      </Text>
+                    </View>
+                    <ActionButton
+                      label={repairingWebhook ? "جارٍ الإصلاح…" : "إصلاح"}
+                      icon="refresh-cw"
+                      secondary
+                      compact
+                      disabled={repairingWebhook || blocked}
+                      onPress={onRepairWebhook}
+                    />
+                  </View>
+                ) : null}
+              </View>
+            ) : null}
+          </View>
+        )}
       </Panel>
 
-      {/* GROUPS FIRST — Immediately visible above the fold (including idle, partial, failed!) */}
-      <Panel>
-        <View style={styles.groupsHeader}>
-          <Text style={[styles.groupsTitle, { color: colors.foreground }]}>
-            {loading
-              ? "المجموعات المتزامنة"
-              : `المجموعات المتزامنة (${formatArabicNumber(groups.length)})`}
-          </Text>
-          <View style={styles.groupsHeaderActions}>
+      <Panel style={narrow && { padding: 10, gap: 8 }}>
+        <View
+          ref={listStart}
+          collapsable={false}
+          style={[
+            styles.groupsHeader,
+            narrow && { flexDirection: "column", alignItems: "stretch" },
+          ]}
+        >
+          <View style={[styles.topRow, !narrow && { flex: 1 }]}>
+            <Text style={[styles.groupsTitle, { color: colors.foreground }]}>
+              {loading || (unavailable && !groups.length)
+                ? "المجموعات المتزامنة"
+                : `المجموعات المتزامنة (${formatArabicNumber(groups.length)})`}
+            </Text>
+            {groups.length > 0 && (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={
+                  searchOpen
+                    ? "إغلاق بحث المجموعات"
+                    : "بحث في المجموعات المتزامنة"
+                }
+                accessibilityState={{ expanded: searchOpen }}
+                onPress={() => {
+                  setSearchOpen(!searchOpen);
+                  if (searchOpen) {
+                    setSearch("");
+                    setGroupPageIndex(0);
+                  }
+                }}
+                style={[
+                  styles.searchButton,
+                  { backgroundColor: colors.accent },
+                ]}
+              >
+                <Icon
+                  name={searchOpen ? "x" : "search"}
+                  color={colors.accentForeground}
+                  size={18}
+                />
+              </Pressable>
+            )}
+          </View>
+          <View
+            style={[
+              styles.groupsHeaderActions,
+              narrow && { justifyContent: "space-between" },
+            ]}
+          >
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={`مراجعة الربط${pendingLinkReviewCount > 0 ? `، ${pendingLinkReviewCount} بانتظار المراجعة` : ""}`}
@@ -481,6 +828,50 @@ export function WhatsAppSyncStatusPanel({
           </View>
         </View>
 
+        {searchOpen && groups.length > 0 && (
+          <View
+            style={[
+              styles.searchField,
+              {
+                borderColor: colors.controlBorder,
+                backgroundColor: colors.background,
+              },
+            ]}
+          >
+            <Icon name="search" color={colors.mutedForeground} size={17} />
+            <CairoTextInput
+              autoFocus
+              accessibilityLabel="البحث في المجموعات المتزامنة"
+              placeholder="ابحث باسم المجموعة…"
+              placeholderTextColor={colors.mutedForeground}
+              style={{
+                flex: 1,
+                minWidth: 0,
+                minHeight: 44,
+                textAlign: "right",
+                color: colors.foreground,
+              }}
+              value={search}
+              onChangeText={(value) => {
+                setSearch(value);
+                setGroupPageIndex(0);
+              }}
+            />
+            {search.length > 0 && (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="مسح بحث المجموعات"
+                style={styles.searchButton}
+                onPress={() => {
+                  setSearch("");
+                  setGroupPageIndex(0);
+                }}
+              >
+                <Icon name="x" size={17} color={colors.primary} />
+              </Pressable>
+            )}
+          </View>
+        )}
         {loading ? (
           <View
             style={styles.groupList}
@@ -521,7 +912,7 @@ export function WhatsAppSyncStatusPanel({
               </View>
             ))}
           </View>
-        ) : groups.length === 0 ? (
+        ) : unavailable && !groups.length ? null : groups.length === 0 ? (
           <View style={styles.emptySyncState}>
             <EmptyState
               icon="whatsapp"
@@ -536,6 +927,16 @@ export function WhatsAppSyncStatusPanel({
           </View>
         ) : (
           <View style={styles.groupList}>
+            {!!needle && (
+              <Text
+                accessibilityLiveRegion="polite"
+                style={[styles.groupMeta, { color: colors.mutedForeground }]}
+              >
+                {matches.length
+                  ? `نتائج البحث: ${formatArabicNumber(matches.length)}`
+                  : "لا توجد مجموعة مطابقة للبحث"}
+              </Text>
+            )}
             {groupPage.items.map((group) => {
               const groupName = group.groupName || group.groupJid;
               const isRunning = group.status === "running";
@@ -585,13 +986,23 @@ export function WhatsAppSyncStatusPanel({
                       />
                     </View>
                     <View style={styles.groupCopy}>
-                      <View style={styles.groupNameRow}>
+                      <View
+                        style={[
+                          styles.groupNameRow,
+                          narrow && {
+                            flexDirection: "column",
+                            alignItems: "flex-start",
+                            gap: 4,
+                          },
+                        ]}
+                      >
                         <Text
                           style={[
                             styles.groupName,
+                            narrow ? { alignSelf: "stretch" } : { flex: 1 },
                             { color: colors.foreground },
                           ]}
-                          numberOfLines={1}
+                          numberOfLines={2}
                         >
                           {groupName}
                         </Text>
@@ -605,7 +1016,7 @@ export function WhatsAppSyncStatusPanel({
                           styles.groupMeta,
                           { color: colors.mutedForeground },
                         ]}
-                        numberOfLines={1}
+                        numberOfLines={2}
                       >
                         {[
                           formatArabicMessagesCount(group.savedMessageCount),
@@ -649,6 +1060,9 @@ export function WhatsAppSyncStatusPanel({
                           ]}
                         >
                           جارٍ مزامنة الرسائل والوسائط…
+                          {group.importedCount > 0
+                            ? ` (${formatArabicMessagesCount(group.importedCount)})`
+                            : ""}
                         </Text>
                       </View>
                     </View>
@@ -673,13 +1087,13 @@ export function WhatsAppSyncStatusPanel({
                       </Text>
                       <Pressable
                         accessibilityRole="button"
-                        disabled={syncing}
-                        onPress={() => onRunSync(group.groupJid)}
+                        disabled={blocked}
+                        onPress={() => runSync(group.groupJid)}
                         style={({ pressed }) => [
                           styles.inlineCta,
                           {
                             backgroundColor: colors.destructive,
-                            opacity: syncing ? 0.55 : pressed ? 0.85 : 1,
+                            opacity: blocked ? 0.55 : pressed ? 0.85 : 1,
                           },
                         ]}
                       >
@@ -712,13 +1126,13 @@ export function WhatsAppSyncStatusPanel({
                       </Text>
                       <Pressable
                         accessibilityRole="button"
-                        disabled={syncing}
-                        onPress={() => onRunSync(group.groupJid)}
+                        disabled={blocked}
+                        onPress={() => runSync(group.groupJid)}
                         style={({ pressed }) => [
                           styles.inlineCta,
                           {
                             backgroundColor: colors.warning,
-                            opacity: syncing ? 0.55 : pressed ? 0.85 : 1,
+                            opacity: blocked ? 0.55 : pressed ? 0.85 : 1,
                           },
                         ]}
                       >
@@ -751,13 +1165,13 @@ export function WhatsAppSyncStatusPanel({
                       </Text>
                       <Pressable
                         accessibilityRole="button"
-                        disabled={syncing}
-                        onPress={() => onRunSync(group.groupJid)}
+                        disabled={blocked}
+                        onPress={() => runSync(group.groupJid)}
                         style={({ pressed }) => [
                           styles.inlineCta,
                           {
                             backgroundColor: colors.accent,
-                            opacity: syncing ? 0.55 : pressed ? 0.85 : 1,
+                            opacity: blocked ? 0.55 : pressed ? 0.85 : 1,
                           },
                         ]}
                       >
@@ -848,7 +1262,7 @@ export function WhatsAppSyncStatusPanel({
               accessibilityRole="button"
               accessibilityLabel="عرض المجموعات السابقة"
               disabled={groupPage.page === 0}
-              onPress={() => setGroupPageIndex((page) => Math.max(0, page - 1))}
+              onPress={() => changePage(groupPage.page - 1)}
               style={({ pressed }) => [
                 styles.groupPaginationButton,
                 {
@@ -870,22 +1284,19 @@ export function WhatsAppSyncStatusPanel({
             </Pressable>
             <Text
               accessibilityRole="text"
+              accessibilityLiveRegion="polite"
               style={[
                 styles.groupPaginationLabel,
                 { color: colors.mutedForeground },
               ]}
             >
-              {`${formatArabicNumber(groupPage.startIndex + 1)}–${formatArabicNumber(groupPage.endIndex)} من ${formatArabicNumber(groups.length)}`}
+              {`${formatArabicNumber(groupPage.startIndex + 1)}–${formatArabicNumber(groupPage.endIndex)} من ${formatArabicNumber(matches.length)}`}
             </Text>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="عرض المجموعات التالية"
               disabled={groupPage.page >= groupPage.pageCount - 1}
-              onPress={() =>
-                setGroupPageIndex((page) =>
-                  Math.min(groupPage.pageCount - 1, page + 1),
-                )
-              }
+              onPress={() => changePage(groupPage.page + 1)}
               style={({ pressed }) => [
                 styles.groupPaginationButton,
                 {
@@ -913,164 +1324,6 @@ export function WhatsAppSyncStatusPanel({
           </View>
         ) : null}
       </Panel>
-
-      {/* Collapsible Import Settings tucked neatly BELOW groups with RTL-safe AppSwitch */}
-      <Panel>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityState={{ expanded: settingsExpanded }}
-          onPress={() => setSettingsExpanded((current) => !current)}
-          style={({ pressed }) => [
-            styles.collapsibleTrigger,
-            { opacity: pressed ? 0.82 : 1 },
-          ]}
-        >
-          <View style={styles.collapsibleCopy}>
-            <Text style={[styles.settingsTitle, { color: colors.foreground }]}>
-              إعدادات المزامنة والاستيراد
-            </Text>
-            <Text
-              style={[
-                styles.settingsSummary,
-                { color: colors.mutedForeground },
-              ]}
-              numberOfLines={2}
-            >
-              {settingsSummary}
-            </Text>
-          </View>
-          <Icon
-            name={settingsExpanded ? "chevron-up" : "chevron-down"}
-            size={18}
-            color={colors.mutedForeground}
-          />
-        </Pressable>
-
-        {settingsExpanded ? (
-          <View
-            style={[styles.settingsBody, { borderTopColor: colors.border }]}
-          >
-            {renderSettingRow(
-              "autoSyncEnabled",
-              "المزامنة التلقائية",
-              status?.autoSyncEnabled,
-            )}
-            {syncSettings.map(([setting, label]) =>
-              renderSettingRow(setting, label, status?.[setting]),
-            )}
-            <View
-              style={[
-                styles.settingRow,
-                syncPreviousMessages && {
-                  borderBottomWidth: StyleSheet.hairlineWidth,
-                  borderBottomColor: colors.border,
-                },
-              ]}
-            >
-              <View style={styles.historyCopy}>
-                <Text
-                  style={[styles.settingLabel, { color: colors.foreground }]}
-                >
-                  استيراد الرسائل السابقة
-                </Text>
-                <Text
-                  style={[
-                    styles.historyHint,
-                    { color: colors.mutedForeground },
-                  ]}
-                >
-                  {syncPreviousMessages
-                    ? "يستورد رسائل أقدم حتى الحد المحدد عند المزامنة"
-                    : "يقتصر على الرسائل الجديدة فقط"}
-                </Text>
-              </View>
-              <AppSwitch
-                accessibilityLabel="استيراد الرسائل السابقة"
-                value={syncPreviousMessages}
-                disabled={syncing}
-                onValueChange={onSyncPreviousMessagesChange}
-              />
-            </View>
-            {syncPreviousMessages ? (
-              <View style={styles.historyLimitContainer}>
-                <Text
-                  style={[styles.settingLabel, { color: colors.foreground }]}
-                >
-                  الحد الأقصى للرسائل السابقة لكل مجموعة
-                </Text>
-                <CairoTextInput
-                  accessibilityLabel="عدد الرسائل السابقة لكل مجموعة"
-                  accessibilityHint="أدخل عدداً من 1 إلى 10000"
-                  editable={!syncing}
-                  keyboardType="number-pad"
-                  maxLength={5}
-                  onChangeText={(value) =>
-                    onHistoryMessageLimitChange(
-                      normalizeArabicDigits(value).replace(/\D/g, ""),
-                    )
-                  }
-                  selectTextOnFocus
-                  style={[
-                    styles.historyLimitInput,
-                    {
-                      color: colors.foreground,
-                      borderColor: colors.controlBorder,
-                      backgroundColor: colors.background,
-                    },
-                  ]}
-                  value={historyMessageLimit}
-                />
-                <Text
-                  style={[
-                    styles.historyHint,
-                    { color: colors.mutedForeground },
-                  ]}
-                >
-                  القيمة الافتراضية 500، والحد الأقصى 10000 لكل مجموعة.
-                </Text>
-              </View>
-            ) : null}
-            {onRepairWebhook ? (
-              <View
-                style={[
-                  styles.settingRow,
-                  {
-                    borderTopWidth: StyleSheet.hairlineWidth,
-                    borderTopColor: colors.border,
-                    paddingTop: 12,
-                    marginTop: 4,
-                  },
-                ]}
-              >
-                <View style={styles.historyCopy}>
-                  <Text
-                    style={[styles.settingLabel, { color: colors.foreground }]}
-                  >
-                    إصلاح استقبال الرسائل الفورية
-                  </Text>
-                  <Text
-                    style={[
-                      styles.historyHint,
-                      { color: colors.mutedForeground },
-                    ]}
-                  >
-                    يعيد ربط قناة الاستقبال وينظّف الجلسات القديمة العالقة إذا
-                    توقّف وصول الرسائل الجديدة.
-                  </Text>
-                </View>
-                <ActionButton
-                  label={repairingWebhook ? "جارٍ الإصلاح…" : "إصلاح"}
-                  icon="refresh-cw"
-                  secondary
-                  compact
-                  disabled={repairingWebhook || syncing}
-                  onPress={onRepairWebhook}
-                />
-              </View>
-            ) : null}
-          </View>
-        ) : null}
-      </Panel>
     </View>
   );
 }
@@ -1086,6 +1339,21 @@ function syncGroupStatusTone(
 }
 
 const styles = StyleSheet.create({
+  searchButton: {
+    minWidth: 44,
+    minHeight: 44,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: 12,
+  },
+  searchField: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 8,
+    borderWidth: 1,
+    borderRadius: 12,
+  },
   container: {
     gap: 14,
   },
@@ -1105,7 +1373,7 @@ const styles = StyleSheet.create({
   connectionTitleRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
+    gap: 4,
   },
   statusDot: {
     width: 8,
@@ -1125,7 +1393,7 @@ const styles = StyleSheet.create({
   syncAllButton: {
     minHeight: 44,
     borderRadius: 12,
-    paddingHorizontal: 14,
+    paddingHorizontal: 8,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
@@ -1145,7 +1413,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderRadius: 13,
     paddingVertical: 10,
-    paddingHorizontal: 8,
+    paddingHorizontal: 3,
     alignItems: "center",
     justifyContent: "center",
     gap: 2,
@@ -1215,7 +1483,7 @@ const styles = StyleSheet.create({
     minHeight: 44,
     borderWidth: 1,
     borderRadius: 11,
-    paddingHorizontal: 12,
+    paddingHorizontal: 6,
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
@@ -1287,7 +1555,6 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   groupName: {
-    flex: 1,
     fontSize: 14,
     fontWeight: "800",
     textAlign: "right",
@@ -1306,11 +1573,7 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     gap: 10,
   },
-  runningCopy: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-  },
+  runningCopy: { flex: 1, flexDirection: "row", alignItems: "center", gap: 8 },
   footerNoticeText: {
     flex: 1,
     fontSize: 12,

@@ -3346,6 +3346,8 @@ export const listWhatsAppGroupMessagesQueryPageMin = 1;
 
 export const listWhatsAppGroupMessagesQueryLimitMin = 1;
 
+export const listWhatsAppGroupMessagesQueryAdditionalFiltersMax = 40;
+
 
 
 export const ListWhatsAppGroupMessagesQueryParams = zod.object({
@@ -3359,6 +3361,7 @@ export const ListWhatsAppGroupMessagesQueryParams = zod.object({
   "sort": zod.enum(['asc', 'desc']).optional(),
   "q": zod.string().optional().describe('Optional case-insensitive text search across message body, caption, and sender name'),
   "filter": zod.enum(['all', 'actionable', 'media', 'image', 'video', 'album', 'text', 'processing', 'processed', 'issues', 'offers', 'unlinked', 'text_only', 'extracted', 'unanalyzed', 'failed', 'paused', 'waiting']).optional().describe('Optional message category filter applied before pagination'),
+  "additionalFilters": zod.string().max(listWhatsAppGroupMessagesQueryAdditionalFiltersMax).optional().describe('Up to two comma-separated message filter keys, intersected with filter before counting and pagination.'),
   "sender": zod.enum(['all', 'merchant', 'customer']).optional().describe('Optional sender origin filter (merchant = fromMe true, customer = fromMe false)')
 })
 

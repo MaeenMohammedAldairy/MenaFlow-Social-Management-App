@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
+  useWindowDimensions,
   Modal,
   Platform,
   Pressable,
@@ -69,7 +70,12 @@ export function WhatsAppGroupsManagerModal({
   const [searchQuery, setSearchQuery] = useState("");
   const [showSelectedOnly, setShowSelectedOnly] = useState(false);
   const [aiNoteExpanded, setAiNoteExpanded] = useState(false);
-  const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
+  const [confirmation, setConfirmation] = useState<"discard" | "clear" | null>(
+    null,
+  );
+  const { width, height } = useWindowDimensions();
+  const compact = height < 500 && width >= 680;
+  const clearing = confirmation === "clear";
 
   // Draft map: groupJid -> productAutoExtract
   const [draftMap, setDraftMap] = useState<Map<string, boolean>>(
@@ -87,7 +93,7 @@ export function WhatsAppGroupsManagerModal({
   useEffect(() => {
     if (!visible) {
       initializedForOpenRef.current = false;
-      setConfirmDiscardOpen(false);
+      setConfirmation(null);
       return;
     }
     if (selectionsLoading || initializedForOpenRef.current) return;
@@ -205,15 +211,15 @@ export function WhatsAppGroupsManagerModal({
 
   const handleRequestClose = () => {
     if (saving) return;
-    if (confirmDiscardOpen) {
-      setConfirmDiscardOpen(false);
+    if (confirmation) {
+      setConfirmation(null);
       return;
     }
     if (!hasChanges) {
       onClose();
       return;
     }
-    setConfirmDiscardOpen(true);
+    setConfirmation("discard");
   };
 
   const handleSubmit = () => {
@@ -317,12 +323,18 @@ export function WhatsAppGroupsManagerModal({
         <View
           style={[
             styles.controlsBar,
+            compact && {
+              flexDirection: "row",
+              alignItems: "center",
+              paddingVertical: 4,
+            },
             { backgroundColor: colors.card, borderBottomColor: colors.border },
           ]}
         >
           <View
             style={[
               styles.searchWrap,
+              compact && { flex: 1, width: undefined },
               {
                 backgroundColor: colors.background,
                 borderColor: colors.controlBorder,
@@ -351,7 +363,7 @@ export function WhatsAppGroupsManagerModal({
             ) : null}
           </View>
 
-          <View style={styles.filterRow}>
+          <View style={[styles.filterRow, compact && { width: "auto" }]}>
             <Pressable
               accessibilityRole="button"
               accessibilityState={{ selected: showSelectedOnly }}
@@ -422,7 +434,11 @@ export function WhatsAppGroupsManagerModal({
               <Text
                 style={[styles.filterPillLabel, { color: colors.foreground }]}
               >
-                {allFilteredSelected ? "إلغاء الكل" : "تحديد الكل"}
+                {searchQuery.trim() || showSelectedOnly
+                  ? `${allFilteredSelected ? "إلغاء تحديد النتائج" : "تحديد النتائج"} (${formatArabicNumber(filteredGroups.length)})`
+                  : allFilteredSelected
+                    ? "إلغاء الكل"
+                    : "تحديد الكل"}
               </Text>
             </Pressable>
           </View>
@@ -778,6 +794,11 @@ export function WhatsAppGroupsManagerModal({
         <View
           style={[
             styles.footer,
+            compact && {
+              flexDirection: "row",
+              alignItems: "center",
+              paddingTop: 4,
+            },
             {
               backgroundColor: colors.card,
               borderTopColor: colors.border,
@@ -789,7 +810,10 @@ export function WhatsAppGroupsManagerModal({
             accessibilityRole="button"
             accessibilityState={{ expanded: aiNoteExpanded }}
             onPress={() => setAiNoteExpanded((v) => !v)}
-            style={styles.aiFootnoteTrigger}
+            style={[
+              styles.aiFootnoteTrigger,
+              compact && { flex: 1, width: undefined },
+            ]}
           >
             <Icon name="info" size={14} color={colors.mutedForeground} />
             <Text
@@ -798,7 +822,7 @@ export function WhatsAppGroupsManagerModal({
             >
               {aiNoteExpanded
                 ? "قد يستهلك التحليل التلقائي رصيد الذكاء الاصطناعي. إيقافه يمنع جدولة رسائل جديدة بعد الحفظ، ولا يلغي الطلبات الجارية."
-                : "التحليل التلقائي يستهلك رصيد الذكاء الاصطناعي · تفاصيل"}
+                : "تكلفة التحليل التلقائي · تفاصيل"}
             </Text>
             <Icon
               name={aiNoteExpanded ? "chevron-up" : "chevron-down"}
@@ -810,7 +834,11 @@ export function WhatsAppGroupsManagerModal({
           {saveError ? (
             <Text
               accessibilityRole="alert"
-              style={[styles.saveErrorText, { color: colors.destructive }]}
+              style={[
+                styles.saveErrorText,
+                compact && { flex: 1 },
+                { color: colors.destructive },
+              ]}
             >
               {saveError}
             </Text>
@@ -819,9 +847,12 @@ export function WhatsAppGroupsManagerModal({
           <Pressable
             accessibilityRole="button"
             disabled={saving || !hasChanges}
-            onPress={handleSubmit}
+            onPress={() =>
+              draftMap.size ? handleSubmit() : setConfirmation("clear")
+            }
             style={({ pressed }) => [
               styles.saveButton,
+              compact && { width: "auto", paddingHorizontal: 16 },
               {
                 backgroundColor:
                   saving || !hasChanges ? colors.disabled : colors.primary,
@@ -868,14 +899,14 @@ export function WhatsAppGroupsManagerModal({
         </View>
 
         {/* In-modal discard guard (zero nested <Modal> conflict on iOS!) */}
-        {confirmDiscardOpen ? (
+        {confirmation ? (
           <View
             style={[styles.discardOverlay, { backgroundColor: colors.overlay }]}
           >
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="إغلاق التأكيد"
-              onPress={() => setConfirmDiscardOpen(false)}
+              onPress={() => setConfirmation(null)}
               style={styles.discardBackdropHit}
             />
             <View
@@ -887,7 +918,7 @@ export function WhatsAppGroupsManagerModal({
               ]}
             >
               <Text style={[styles.discardTitle, { color: colors.foreground }]}>
-                تجاهل التعديلات؟
+                {clearing ? "إيقاف مزامنة كل المجموعات؟" : "تجاهل التعديلات؟"}
               </Text>
               <Text
                 style={[
@@ -895,13 +926,14 @@ export function WhatsAppGroupsManagerModal({
                   { color: colors.mutedForeground },
                 ]}
               >
-                لديك تغييرات غير محفوظة في قائمة المجموعات أو خيار التحليل
-                التلقائي.
+                {clearing
+                  ? "لن تُزامَن رسائل جديدة حتى تختار مجموعات مجددًا. ستبقى الرسائل المحفوظة دون حذف."
+                  : "لديك تغييرات غير محفوظة في قائمة المجموعات أو خيار التحليل التلقائي."}
               </Text>
               <View style={styles.discardActions}>
                 <Pressable
                   accessibilityRole="button"
-                  onPress={() => setConfirmDiscardOpen(false)}
+                  onPress={() => setConfirmation(null)}
                   style={({ pressed }) => [
                     styles.discardBtn,
                     {
@@ -924,8 +956,9 @@ export function WhatsAppGroupsManagerModal({
                 <Pressable
                   accessibilityRole="button"
                   onPress={() => {
-                    setConfirmDiscardOpen(false);
-                    onClose();
+                    setConfirmation(null);
+                    if (clearing) handleSubmit();
+                    else onClose();
                   }}
                   style={({ pressed }) => [
                     styles.discardBtn,
@@ -941,7 +974,7 @@ export function WhatsAppGroupsManagerModal({
                       { color: colors.destructiveForeground },
                     ]}
                   >
-                    تجاهل والرجوع
+                    {clearing ? "تأكيد الإيقاف" : "تجاهل والرجوع"}
                   </Text>
                 </Pressable>
               </View>
@@ -1030,18 +1063,20 @@ const styles = StyleSheet.create({
     alignSelf: "center",
   },
   searchInput: {
+    minWidth: 0,
     flex: 1,
     fontSize: 14,
     textAlign: "right",
     minHeight: 40,
   },
   clearSearchBtn: {
-    width: 32,
-    height: 32,
+    width: 44,
+    height: 44,
     alignItems: "center",
     justifyContent: "center",
   },
   filterRow: {
+    flexWrap: "wrap",
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
@@ -1240,6 +1275,7 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   aiFootnoteTrigger: {
+    minHeight: 44,
     flexDirection: "row",
     alignItems: "center",
     gap: 6,

@@ -38,6 +38,8 @@ import {
   absoluteLinkReviewMediaUrl,
   describeLinkRuleAr,
   linkEvidenceChips,
+  linkActionLabel,
+  linkRejectionSummary,
   reviewPhotoSelection,
   undirectedMessagePairKey,
 } from "@/lib/whatsapp-link-review-copy";
@@ -82,6 +84,7 @@ type Props = {
   associationDecisionPending: string | null;
   hydratedLinkReviewsByPair?: ReadonlyMap<string, WhatsAppLinkReviewItem>;
   onDecideSuggestion?: (input: InlineSuggestionDecisionInput) => void;
+  onEditBundle: (id: string) => void;
   onToggleBundleMember?: (
     bundleId: string,
     messageId: string[],
@@ -136,14 +139,53 @@ function describeSavedAssociationEndpoint(
     formatArabicDateTime(endpoint.timestamp);
   return time ? `${content} · ${time}` : content;
 }
-export function confirmLinkRejection(onReject: () => void) {
-  AppAlert.alert(
-    "مزيد من خيارات الربط",
-    "الإخفاء يبقي الاقتراح في «مُخفاة» لإعادة الربط. الاستبعاد النهائي يمنع اقتراح هذا الربط مجددًا ولا يحذف الرسائل.",
-    [
-      { text: "إلغاء", style: "cancel" },
-      { text: "استبعاد نهائي", style: "destructive", onPress: onReject },
-    ],
+export function RejectLinkButton({
+  source,
+  candidate,
+  number,
+  disabled,
+  onReject,
+}: {
+  source: string;
+  candidate: string;
+  number?: string;
+  disabled: boolean;
+  onReject: () => void;
+}) {
+  const colors = useColors();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={
+        number ? `استبعاد الاقتراح ${number}` : "استبعاد الربط"
+      }
+      accessibilityHint="يفتح تأكيد الاستبعاد النهائي دون حذف الرسائل"
+      disabled={disabled}
+      onPress={() =>
+        AppAlert.alert(
+          "استبعاد هذا الربط نهائيًا؟",
+          `${linkRejectionSummary(source, candidate, number)}\nلن نقترح ربط هاتين الرسالتين مرة أخرى. لن تُحذف أي رسالة أو مرفق.`,
+          [
+            { text: "إلغاء", style: "cancel" },
+            { text: "استبعاد نهائي", style: "destructive", onPress: onReject },
+          ],
+        )
+      }
+      style={({ pressed }) => [
+        styles.inlineRejectBtn,
+        {
+          borderColor: colors.border,
+          backgroundColor: colors.card,
+          opacity: disabled ? 0.5 : pressed ? 0.75 : 1,
+        },
+      ]}
+    >
+      <Text
+        style={[styles.inlineSecondaryLabel, { color: colors.destructive }]}
+      >
+        استبعاد
+      </Text>
+    </Pressable>
   );
 }
 
@@ -160,52 +202,86 @@ export function LinkEvidence({
     typeof evidence?.analyzedImages === "number" &&
     typeof evidence.expectedImages === "number" &&
     evidence.analyzedImages < evidence.expectedImages;
-  const warning = Boolean(
-    evidence?.note || evidence?.analysisPaused || incomplete,
-  );
-  const summary = chips.filter(
+  const confidence = chips.find((chip) => chip.startsWith("ثقة "));
+  const warnings = chips.filter(
     (chip, i) =>
-      chip.startsWith("ثقة ") ||
-      chip.startsWith("الصور المحللة") ||
+      (i === 0 && evidence?.note) ||
       chip.startsWith("التحليل متوقف") ||
-      (i === 0 && warning),
+      (incomplete && chip.startsWith("الصور المحللة")),
   );
-  const details = chips.filter((c) => !summary.includes(c));
+  const details = chips.filter(
+    (chip) => chip !== confidence && !warnings.includes(chip),
+  );
   return (
     <View style={{ gap: 4 }}>
-      {summary.length ? (
-        <View
+      {warnings.length > 0 && (
+        <Text
           style={{
             borderRadius: 10,
-            padding: 9,
-            backgroundColor: warning ? colors.warningSoft : colors.secondary,
+            padding: 8,
+            backgroundColor: colors.warningSoft,
+            fontSize: 13,
+            color: colors.foreground,
           }}
         >
-          <Text style={{ fontSize: 13, color: colors.foreground }}>
-            {warning ? "تنبيه · " : ""}
-            {summary.join(" · ")}
-          </Text>
-        </View>
-      ) : null}
-      {details.length ? (
+          تنبيه · {warnings.join(" · ")}
+        </Text>
+      )}
+      {details.length > 0 ? (
         <Pressable
           accessibilityRole="button"
           accessibilityState={{ expanded }}
           onPress={() => setExpanded((v) => !v)}
-          style={{ minHeight: 44, minWidth: 44, justifyContent: "center" }}
+          style={({ pressed }) => ({
+            flexDirection: "row",
+            gap: 6,
+            minHeight: 44,
+            paddingHorizontal: 10,
+            borderRadius: 10,
+            backgroundColor: colors.secondary,
+            alignItems: "center",
+            opacity: pressed ? 0.65 : 1,
+          })}
         >
+          <Icon name="bar-chart-2" size={16} color={colors.primary} />
           <Text
-            style={{ fontSize: 14, color: colors.primary, fontWeight: "700" }}
+            style={{
+              fontSize: 13,
+              flexShrink: 1,
+              color: colors.primary,
+              fontWeight: "700",
+            }}
           >
-            {expanded ? "إخفاء سبب الاقتراح ▴" : "سبب الاقتراح ▾"}
+            سبب الاقتراح
           </Text>
-          {expanded ? (
-            <Text style={{ color: colors.foreground }}>
-              {details.join(" · ")}
+          <Icon
+            name={expanded ? "chevron-up" : "chevron-down"}
+            size={16}
+            color={colors.primary}
+          />
+          {confidence && (
+            <Text
+              style={{
+                fontSize: 13,
+                marginStart: "auto",
+                fontWeight: "700",
+                color: colors.foreground,
+              }}
+            >
+              {confidence}
             </Text>
-          ) : null}
+          )}
         </Pressable>
+      ) : confidence ? (
+        <Text style={{ color: colors.foreground }}>{confidence}</Text>
       ) : null}
+      {expanded && (
+        <Text
+          style={{ color: colors.foreground, fontSize: 14, lineHeight: 22 }}
+        >
+          {details.join(" · ")}
+        </Text>
+      )}
     </View>
   );
 }
@@ -277,6 +353,7 @@ export function WhatsAppMessageGroupCard({
   associationDecisionPending,
   hydratedLinkReviewsByPair,
   onDecideSuggestion,
+  onEditBundle,
   onToggleBundleMember,
   bundleMemberPendingKey,
   onUndoAssociation,
@@ -289,7 +366,6 @@ export function WhatsAppMessageGroupCard({
   const [savedAssociationsExpanded, setSavedAssociationsExpanded] =
     useState(false);
   const [allSuggestionsExpanded, setAllSuggestionsExpanded] = useState(false);
-  const [editingBundle, setEditingBundle] = useState(false);
   const [uncheckedPhotosByPair, setUncheckedPhotosByPair] = useState<
     Record<string, Record<string, true>>
   >({});
@@ -297,8 +373,7 @@ export function WhatsAppMessageGroupCard({
     () => groupSavedWhatsAppAssociations(group),
     [group],
   );
-  const showSavedAssociationItems = savedAssociationsExpanded && !editingBundle;
-  const [excluded, setExcluded] = useState<string[]>([]);
+
   const highlight = (value: string) => {
     const term = search.trim();
     if (!term) return value;
@@ -375,25 +450,7 @@ export function WhatsAppMessageGroupCard({
     group.messages.find((message) => message.extractionFailureHint)
       ?.extractionFailureHint;
   const [quotaLoading, setQuotaLoading] = useState(false);
-  // Build ordered tappable media list for the multi-media lightbox
-  const lightboxItems = useMemo<LightboxMediaItem[]>(
-    () =>
-      group.media
-        .filter(
-          ({ item }) => item.downloadStatus === "stored" && Boolean(item.url),
-        )
-        .map(({ item }) => ({
-          id: item.id,
-          mediaType: item.mediaType,
-          url: item.url!,
-          thumbnailUrl: item.thumbnailUrl,
-          caption: group.text || null,
-          fileName: item.fileName,
-          mimeType: item.mimeType,
-        })),
-    [group.media, group.text],
-  );
-
+  const lightboxItems = useGroupLightboxItems(group);
   const openLightboxAt = (mediaId: string, fallbackUrl?: string | null) => {
     const idx = lightboxItems.findIndex((entry) => entry.id === mediaId);
     if (onOpenMedia && idx >= 0) {
@@ -412,15 +469,7 @@ export function WhatsAppMessageGroupCard({
     () => group.media.filter(({ item }) => !isStoredVisual(item)),
     [group.media],
   );
-  const bundleMembers = useMemo(
-    () =>
-      group.contentBundleId
-        ? groupBundleMediaByOwner(group.media).filter((member) =>
-            member.files.some(isStoredVisual),
-          )
-        : [],
-    [group.contentBundleId, group.media],
-  );
+  const bundleMembers = useBundleMembers(group);
   // A cross-page bundle may carry attachments from owners outside group.messages.
   const bundleMessageCount = group.contentBundleId
     ? new Set([
@@ -428,13 +477,6 @@ export function WhatsAppMessageGroupCard({
         ...bundleMembers.map((member) => member.messageId),
       ]).size
     : group.messages.length;
-  const detachedMembers = bundleMembers.filter((member) =>
-    excluded.includes(member.messageId),
-  );
-  const detachedCount = detachedMembers.reduce(
-    (sum, m) => sum + m.files.length,
-    0,
-  );
   const canEditBundle = Boolean(
     group.contentBundleId &&
     onToggleBundleMember &&
@@ -1381,7 +1423,10 @@ export function WhatsAppMessageGroupCard({
                 <View style={styles.inlineActionsRow}>
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel="قبول اقتراح الربط"
+                    accessibilityLabel={linkActionLabel(
+                      checkedPhotoIds.length,
+                      distinctCandidatePhotoIds.length,
+                    )}
                     disabled={disableActions || !canAccept}
                     onPress={() =>
                       onDecideSuggestion({
@@ -1404,10 +1449,7 @@ export function WhatsAppMessageGroupCard({
                     style={({ pressed }) => [
                       styles.inlineAcceptBtn,
                       {
-                        // Solid amber with warningForeground (5.47:1) — the
-                        // action is a cautionary "link these two photos", and
-                        // the white-on-amberSoft fill it used to draw was 1.08:1.
-                        backgroundColor: colors.warning,
+                        backgroundColor: colors.primary,
                         opacity:
                           disableActions || !canAccept
                             ? 0.5
@@ -1420,22 +1462,25 @@ export function WhatsAppMessageGroupCard({
                     {pendingThis ? (
                       <ActivityIndicator
                         size="small"
-                        color={colors.warningForeground}
+                        color={colors.primaryForeground}
                       />
                     ) : (
                       <>
                         <Icon
-                          name="check"
+                          name="link-2"
                           size={14}
-                          color={colors.warningForeground}
+                          color={colors.primaryForeground}
                         />
                         <Text
                           style={[
                             styles.inlineAcceptLabel,
-                            { color: colors.warningForeground },
+                            { color: colors.primaryForeground },
                           ]}
                         >
-                          {hasMultiPhotoSelect ? "ربط المحدّد" : "ربط الرسالتين"}
+                          {linkActionLabel(
+                            checkedPhotoIds.length,
+                            distinctCandidatePhotoIds.length,
+                          )}
                         </Text>
                       </>
                     )}
@@ -1443,6 +1488,7 @@ export function WhatsAppMessageGroupCard({
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel="إخفاء اقتراح الربط"
+                    accessibilityHint="يمكن إعادة الربط من مُخفاة"
                     disabled={disableActions}
                     onPress={() =>
                       onDecideSuggestion({
@@ -1474,39 +1520,31 @@ export function WhatsAppMessageGroupCard({
                       إخفاء
                     </Text>
                   </Pressable>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="مزيد من خيارات الربط"
+                  <RejectLinkButton
                     disabled={disableActions}
-                    onPress={() =>
-                      confirmLinkRejection(() =>
-                        onDecideSuggestion({
-                          sourceMessageId: hydrated
-                            ? hydrated.sourceMessage.id
-                            : suggestion.sourceMessageId,
-                          candidateMessageId:
-                            hydratedCandidate?.id ??
-                            suggestion.candidateMessageId,
-                          decision: "rejected",
-                          hydratedItem: hydrated,
-                        }),
-                      )
+                    source={group.text || group.senderName || "رسالة"}
+                    candidate={
+                      previewText ||
+                      `المرفقات: ${formatArabicNumber(tiles.length || suggestion.candidateMediaCount)}`
                     }
-                    style={({ pressed }) => [
-                      styles.inlineRejectBtn,
-                      {
-                        backgroundColor: colors.card,
-                        borderColor: colors.border,
-                        opacity: disableActions ? 0.5 : pressed ? 0.8 : 1,
-                      },
-                    ]}
-                  >
-                    <Icon
-                      name="more-horizontal"
-                      size={19}
-                      color={colors.foreground}
-                    />
-                  </Pressable>
+                    number={
+                      pendingSuggestionCount > 1
+                        ? formatArabicNumber(index + 1)
+                        : undefined
+                    }
+                    onReject={() =>
+                      onDecideSuggestion({
+                        sourceMessageId: hydrated
+                          ? hydrated.sourceMessage.id
+                          : suggestion.sourceMessageId,
+                        candidateMessageId:
+                          hydratedCandidate?.id ??
+                          suggestion.candidateMessageId,
+                        decision: "rejected",
+                        hydratedItem: hydrated,
+                      })
+                    }
+                  />
                 </View>
               </View>
             );
@@ -1580,58 +1618,57 @@ export function WhatsAppMessageGroupCard({
             { backgroundColor: colors.secondary, borderColor: colors.border },
           ]}
         >
-          <View
-            style={[
-              styles.associationHeader,
-              { justifyContent: "space-between" },
-            ]}
-          >
-            <View style={styles.inlineHeaderTitleRow}>
-              <Icon name="link-2" size={16} color={colors.primary} />
+          <View style={styles.bundleHeader}>
+            <View style={styles.bundleCount}>
+              {width >= 400 ? (
+                <Icon name="link-2" size={16} color={colors.primary} />
+              ) : null}
               <Text
                 style={[styles.associationTitle, { color: colors.foreground }]}
-              >{`الرسائل: ${bundleMessageCount} · المرفقات: ${group.media.length}`}</Text>
+              >{`الرسائل: ${bundleMessageCount}${width < 440 ? "\n" : " · "}المرفقات: ${group.media.length}`}</Text>
             </View>
             <View style={styles.savedHeaderControls}>
               {canEditBundle ? (
                 <Pressable
                   accessibilityRole="button"
+                  accessibilityLabel="تعديل الحزمة"
+                  accessibilityHint="فتح قائمة الرسائل لاختيار ما يُفصل من الحزمة"
                   disabled={Boolean(bundleMemberPendingKey)}
-                  onPress={() => {
-                    setExcluded([]);
-                    setEditingBundle((v) => !v);
-                    setSavedAssociationsExpanded(false);
-                  }}
-                  style={[
-                    styles.editPhotosChip,
+                  onPress={() =>
+                    group.contentBundleId && onEditBundle(group.contentBundleId)
+                  }
+                  style={({ pressed }) => [
+                    styles.editBundleButton,
                     {
-                      backgroundColor: editingBundle
-                        ? colors.primary
-                        : colors.card,
-                      borderColor: editingBundle
-                        ? colors.primary
-                        : colors.border,
+                      backgroundColor: colors.accent,
+                      borderColor: colors.primary,
+                      opacity: bundleMemberPendingKey
+                        ? 0.55
+                        : pressed
+                          ? 0.78
+                          : 1,
                     },
                   ]}
                 >
+                  <Icon
+                    name="edit-3"
+                    size={16}
+                    color={colors.accentForeground}
+                  />
                   <Text
                     style={[
-                      styles.editPhotosChipText,
-                      {
-                        color: editingBundle
-                          ? colors.primaryForeground
-                          : colors.foreground,
-                      },
+                      styles.actionText,
+                      { color: colors.accentForeground },
                     ]}
                   >
-                    {editingBundle ? "إلغاء" : "تعديل الحزمة"}
+                    تعديل الحزمة
                   </Text>
                 </Pressable>
               ) : null}
-              {savedAssociations.length > 0 && !editingBundle ? (
+              {savedAssociations.length > 0 ? (
                 <Pressable
                   accessibilityRole="button"
-                  hitSlop={10}
+                  accessibilityState={{ expanded: savedAssociationsExpanded }}
                   style={{
                     minHeight: 44,
                     minWidth: 44,
@@ -1647,218 +1684,13 @@ export function WhatsAppMessageGroupCard({
                       { color: colors.accentForeground },
                     ]}
                   >
-                    {showSavedAssociationItems ? "إخفاء" : "التفاصيل"}
+                    {savedAssociationsExpanded ? "إخفاء" : "التفاصيل"}
                   </Text>
                 </Pressable>
               ) : null}
             </View>
           </View>
-          {editingBundle && group.contentBundleId && onToggleBundleMember ? (
-            <View
-              style={[
-                styles.bundlePhotosEditor,
-                { borderTopColor: colors.border },
-              ]}
-            >
-              <Text style={[styles.hintText, { color: colors.foreground }]}>
-                اختر الرسائل لفصلها. كل رسالة تنتقل مع جميع مرفقاتها دون حذفها.
-              </Text>
-              {bundleMembers.map((member, i) => {
-                const detach = excluded.includes(member.messageId);
-                const busy = Boolean(bundleMemberPendingKey);
-                const message = group.messages.find(
-                  (m) => m.id === member.messageId,
-                );
-                const messageText =
-                  message?.textBody?.trim() || message?.caption?.trim();
-                return (
-                  <View
-                    key={member.messageId}
-                    style={[
-                      styles.bundleMember,
-                      {
-                        backgroundColor: colors.card,
-                        borderColor: detach ? colors.warning : colors.border,
-                      },
-                    ]}
-                  >
-                    <Pressable
-                      accessibilityRole="checkbox"
-                      accessibilityLabel={`فصل الرسالة ${i + 1} مع ${member.files.length} من الوسائط`}
-                      accessibilityState={{ checked: detach }}
-                      aria-checked={detach}
-                      disabled={busy || (!detach && excluded.length >= 50)}
-                      style={styles.memberHeading}
-                      onPress={() =>
-                        setExcluded((ids) =>
-                          detach
-                            ? ids.filter((id) => id !== member.messageId)
-                            : [...ids, member.messageId],
-                        )
-                      }
-                    >
-                      <View
-                        style={[
-                          styles.selectCheckbox,
-                          {
-                            backgroundColor: detach
-                              ? colors.warning
-                              : colors.card,
-                            borderColor: detach
-                              ? colors.warning
-                              : colors.controlBorder,
-                          },
-                        ]}
-                      >
-                        {detach && (
-                          <Icon
-                            name="check"
-                            size={15}
-                            color={colors.warningForeground}
-                          />
-                        )}
-                      </View>
-                      <Text
-                        style={[
-                          styles.actionText,
-                          { color: colors.foreground, flex: 1 },
-                        ]}
-                      >{`رسالة ${i + 1} · المرفقات: ${member.files.length}`}</Text>
-                      <Text
-                        style={[
-                          styles.actionText,
-                          { color: detach ? colors.warning : colors.primary },
-                        ]}
-                      >
-                        {detach ? "ستُفصل" : "فصل"}
-                      </Text>
-                    </Pressable>
-
-                    {messageText ? (
-                      <Text
-                        numberOfLines={2}
-                        style={[
-                          styles.hintText,
-                          { color: colors.mutedForeground },
-                        ]}
-                      >
-                        {messageText}
-                      </Text>
-                    ) : null}
-                    <View style={styles.inlinePhotoStrip}>
-                      {member.files.map((item, j) =>
-                        item.downloadStatus !== "stored" || !item.url ? (
-                          <View
-                            key={item.id}
-                            style={[
-                              styles.memberThumb,
-                              { backgroundColor: colors.secondary },
-                            ]}
-                          >
-                            <Text
-                              style={[
-                                styles.hintText,
-                                { color: colors.mutedForeground },
-                              ]}
-                            >
-                              غير متاح
-                            </Text>
-                          </View>
-                        ) : (
-                          <Pressable
-                            key={item.id}
-                            accessibilityRole="button"
-                            accessibilityLabel={`معاينة مرفق ${j + 1} من الرسالة ${i + 1}`}
-                            onPress={() => openLightboxAt(item.id, item.url)}
-                            style={[
-                              styles.memberThumb,
-                              { backgroundColor: colors.secondary },
-                            ]}
-                          >
-                            {item.mediaType !== "image" &&
-                            item.mediaType !== "video" ? (
-                              <Icon
-                                name={
-                                  item.mediaType === "audio"
-                                    ? "volume-2"
-                                    : "file-text"
-                                }
-                                size={20}
-                                color={colors.primary}
-                              />
-                            ) : item.mediaType === "video" ||
-                              brokenImageIds[item.id] ? (
-                              <Icon
-                                name={
-                                  item.mediaType === "video"
-                                    ? "play"
-                                    : "wifi-off"
-                                }
-                                size={20}
-                                color={colors.primary}
-                              />
-                            ) : (
-                              <Image
-                                source={{
-                                  uri: mediaUrlForApp(
-                                    item.thumbnailUrl || item.url || "",
-                                  ),
-                                }}
-                                style={styles.inlineThumbImg}
-                                onError={() => markImageBroken(item.id)}
-                                contentFit="contain"
-                              />
-                            )}
-                          </Pressable>
-                        ),
-                      )}
-                    </View>
-                  </View>
-                );
-              })}
-              {detachedCount > 0 ? (
-                <Text
-                  accessibilityLiveRegion="polite"
-                  style={[styles.hintText, { color: colors.foreground }]}
-                >{`سيُفصل عند الحفظ: ${detachedMembers.length} من الرسائل · ${detachedCount} من المرفقات.`}</Text>
-              ) : null}
-              {excluded.length >= 50 ? (
-                <Text style={{ color: colors.warning }}>
-                  الحد الأقصى 50 رسالة في العملية الواحدة.
-                </Text>
-              ) : null}
-              <Pressable
-                accessibilityRole="button"
-                disabled={!detachedCount || Boolean(bundleMemberPendingKey)}
-                style={{
-                  borderRadius: 12,
-                  minHeight: 44,
-                  justifyContent: "center",
-                  alignItems: "center",
-                  backgroundColor: colors.primary,
-                  opacity: detachedCount && !bundleMemberPendingKey ? 1 : 0.5,
-                }}
-                onPress={async () => {
-                  if (
-                    group.contentBundleId &&
-                    (await onToggleBundleMember(
-                      group.contentBundleId,
-                      detachedMembers.map((member) => member.messageId),
-                      false,
-                    ))
-                  ) {
-                    setEditingBundle(false);
-                    setExcluded([]);
-                  }
-                }}
-              >
-                <Text style={{ color: colors.primaryForeground }}>
-                  {bundleMemberPendingKey ? "جارٍ الفصل…" : "حفظ وفصل الرسائل"}
-                </Text>
-              </Pressable>
-            </View>
-          ) : null}
-          {showSavedAssociationItems
+          {savedAssociationsExpanded
             ? savedAssociations.map((association) => {
                 const firstPair = association.pairs[0];
                 const actionKey =
@@ -2115,161 +1947,481 @@ export function WhatsAppMessageGroupCard({
         body
       )}
       {/* Keep the review action outside the independently scrolling detail pane. */}
-      {!editingBundle ? (
-        <View style={[styles.footerRow, { borderTopColor: colors.border }]}>
-          {isJobActive ? (
-            <View style={styles.activeJobRow}>
-              <ActivityIndicator size="small" color={colors.primary} />
-              <Text style={[styles.activeJobLabel, { color: colors.primary }]}>
-                {jobStatus === "waiting_media"
-                  ? "بانتظار اكتمال تحميل الوسائط للتحليل…"
-                  : "جارٍ تحليل الرسالة لاستخراج المنتج…"}
-              </Text>
-            </View>
-          ) : group.postId ||
-            (coverage === "current" && Boolean(onOpenLinkedProducts)) ? (
-            <View style={styles.linkedFooterRow}>
-              <Pressable
-                accessibilityRole="button"
-                onPress={() =>
-                  sourceMessageId && onOpenLinkedProducts?.(sourceMessageId)
-                }
-                style={({ pressed }) => [
-                  styles.linkedActionBtn,
-                  {
-                    backgroundColor: colors.accent,
-                    opacity: pressed ? 0.82 : 1,
-                  },
-                ]}
-              >
-                <Icon
-                  name="external-link"
-                  size={14}
-                  color={colors.accentForeground}
-                />
-                <Text
-                  style={[
-                    styles.linkedActionLabel,
-                    { color: colors.accentForeground },
-                  ]}
-                >
-                  {group.postId ? "فتح المنتج" : "مراجعة المنتج"}
-                </Text>
-              </Pressable>
-
-              {canConvert ? (
-                <Pressable
-                  accessibilityRole="button"
-                  disabled={converting}
-                  onPress={() =>
-                    sourceMessageId && onAddToProductReview(sourceMessageId)
-                  }
-                  style={({ pressed }) => [
-                    styles.reanalyzeBtn,
-                    {
-                      backgroundColor: colors.background,
-                      borderColor: colors.controlBorder,
-                      opacity: converting ? 0.55 : pressed ? 0.82 : 1,
-                    },
-                  ]}
-                >
-                  {converting ? (
-                    <ActivityIndicator size="small" color={colors.primary} />
-                  ) : (
-                    <Text
-                      style={[
-                        styles.reanalyzeLabel,
-                        { color: colors.foreground },
-                      ]}
-                    >
-                      إعادة التحليل
-                    </Text>
-                  )}
-                </Pressable>
-              ) : null}
-            </View>
-          ) : canConvert ? (
+      <View style={[styles.footerRow, { borderTopColor: colors.border }]}>
+        {isJobActive ? (
+          <View style={styles.activeJobRow}>
+            <ActivityIndicator size="small" color={colors.primary} />
+            <Text style={[styles.activeJobLabel, { color: colors.primary }]}>
+              {jobStatus === "waiting_media"
+                ? "بانتظار اكتمال تحميل الوسائط للتحليل…"
+                : "جارٍ تحليل الرسالة لاستخراج المنتج…"}
+            </Text>
+          </View>
+        ) : group.postId ||
+          (coverage === "current" && Boolean(onOpenLinkedProducts)) ? (
+          <View style={styles.linkedFooterRow}>
             <Pressable
               accessibilityRole="button"
-              disabled={converting}
               onPress={() =>
-                sourceMessageId && onAddToProductReview(sourceMessageId)
+                sourceMessageId && onOpenLinkedProducts?.(sourceMessageId)
               }
               style={({ pressed }) => [
-                styles.primaryCta,
+                styles.linkedActionBtn,
                 {
-                  backgroundColor: converting
-                    ? colors.disabled
-                    : secondaryAction
-                      ? colors.background
-                      : colors.primary,
-                  borderColor: secondaryAction
-                    ? colors.controlBorder
-                    : "transparent",
-                  borderWidth: secondaryAction ? 1 : 0,
-                  opacity: !converting && pressed ? 0.85 : 1,
+                  backgroundColor: colors.accent,
+                  opacity: pressed ? 0.82 : 1,
                 },
-                inquiry &&
-                  jobStatus !== "failed" && {
-                    alignSelf: "flex-start",
-                    backgroundColor: "transparent",
-                    borderWidth: 0,
-                    paddingHorizontal: 4,
-                  },
               ]}
             >
-              {converting ? (
-                <ActivityIndicator
-                  size="small"
-                  color={colors.disabledForeground}
-                />
-              ) : (
-                <Icon
-                  name={
-                    coverage === "changed" ||
-                    coverage === "current" ||
-                    coverage === "unknown" ||
-                    jobStatus === "failed"
-                      ? "refresh-cw"
-                      : inquiry
-                        ? "plus"
-                        : "sparkles"
-                  }
-                  size={15}
-                  color={
-                    secondaryAction ? colors.primary : colors.primaryForeground
-                  }
-                />
-              )}
+              <Icon
+                name="external-link"
+                size={14}
+                color={colors.accentForeground}
+              />
               <Text
                 style={[
-                  styles.primaryCtaLabel,
+                  styles.linkedActionLabel,
+                  { color: colors.accentForeground },
+                ]}
+              >
+                {group.postId ? "فتح المنتج" : "مراجعة المنتج"}
+              </Text>
+            </Pressable>
+
+            {canConvert ? (
+              <Pressable
+                accessibilityRole="button"
+                disabled={converting}
+                onPress={() =>
+                  sourceMessageId && onAddToProductReview(sourceMessageId)
+                }
+                style={({ pressed }) => [
+                  styles.reanalyzeBtn,
                   {
-                    color: converting
-                      ? colors.disabledForeground
-                      : secondaryAction
-                        ? colors.primary
-                        : colors.primaryForeground,
+                    backgroundColor: colors.background,
+                    borderColor: colors.controlBorder,
+                    opacity: converting ? 0.55 : pressed ? 0.82 : 1,
                   },
                 ]}
               >
-                {reviewLabel()}
-              </Text>
-            </Pressable>
-          ) : (
+                {converting ? (
+                  <ActivityIndicator size="small" color={colors.primary} />
+                ) : (
+                  <Text
+                    style={[
+                      styles.reanalyzeLabel,
+                      { color: colors.foreground },
+                    ]}
+                  >
+                    إعادة التحليل
+                  </Text>
+                )}
+              </Pressable>
+            ) : null}
+          </View>
+        ) : canConvert ? (
+          <Pressable
+            accessibilityRole="button"
+            disabled={converting}
+            onPress={() =>
+              sourceMessageId && onAddToProductReview(sourceMessageId)
+            }
+            style={({ pressed }) => [
+              styles.primaryCta,
+              {
+                backgroundColor: converting
+                  ? colors.disabled
+                  : secondaryAction
+                    ? colors.background
+                    : colors.primary,
+                borderColor: secondaryAction
+                  ? colors.controlBorder
+                  : "transparent",
+                borderWidth: secondaryAction ? 1 : 0,
+                opacity: !converting && pressed ? 0.85 : 1,
+              },
+              inquiry &&
+                jobStatus !== "failed" && {
+                  alignSelf: "flex-start",
+                  backgroundColor: "transparent",
+                  borderWidth: 0,
+                  paddingHorizontal: 4,
+                },
+            ]}
+          >
+            {converting ? (
+              <ActivityIndicator
+                size="small"
+                color={colors.disabledForeground}
+              />
+            ) : (
+              <Icon
+                name={
+                  coverage === "changed" ||
+                  coverage === "current" ||
+                  coverage === "unknown" ||
+                  jobStatus === "failed"
+                    ? "refresh-cw"
+                    : inquiry
+                      ? "plus"
+                      : "sparkles"
+                }
+                size={15}
+                color={
+                  secondaryAction ? colors.primary : colors.primaryForeground
+                }
+              />
+            )}
             <Text
-              style={[styles.blockerText, { color: colors.mutedForeground }]}
+              style={[
+                styles.primaryCtaLabel,
+                {
+                  color: converting
+                    ? colors.disabledForeground
+                    : secondaryAction
+                      ? colors.primary
+                      : colors.primaryForeground,
+                },
+              ]}
             >
-              {whatsAppGroupConversionBlocker(group) ??
-                "هذه الرسالة غير مؤهلة للمراجعة الآن."}
+              {reviewLabel()}
             </Text>
-          )}
-        </View>
-      ) : null}
+          </Pressable>
+        ) : (
+          <Text style={[styles.blockerText, { color: colors.mutedForeground }]}>
+            {whatsAppGroupConversionBlocker(group) ??
+              "هذه الرسالة غير مؤهلة للمراجعة الآن."}
+          </Text>
+        )}
+      </View>
     </View>
   );
 }
 
+function useGroupLightboxItems(group: DisplayedWhatsAppMessageGroup) {
+  // Build ordered tappable media list for the multi-media lightbox
+  return useMemo<LightboxMediaItem[]>(
+    () =>
+      group.media
+        .filter(
+          ({ item }) => item.downloadStatus === "stored" && Boolean(item.url),
+        )
+        .map(({ item }) => ({
+          id: item.id,
+          mediaType: item.mediaType,
+          url: item.url!,
+          thumbnailUrl: item.thumbnailUrl,
+          caption: group.text || null,
+          fileName: item.fileName,
+          mimeType: item.mimeType,
+        })),
+    [group.media, group.text],
+  );
+}
+function useBundleMembers(group: DisplayedWhatsAppMessageGroup) {
+  return useMemo(
+    () =>
+      group.contentBundleId
+        ? groupBundleMediaByOwner(group.media).filter((member) =>
+            member.files.some(isStoredVisual),
+          )
+        : [],
+    [group.contentBundleId, group.media],
+  );
+}
+
+// Keep the draft outside the virtualized message list; only the member list scrolls.
+export function WhatsAppBundleEditor({
+  group,
+  onOpenMedia,
+  onSave,
+  busy,
+  onCancel,
+}: {
+  group: DisplayedWhatsAppMessageGroup;
+  onOpenMedia: NonNullable<Props["onOpenMedia"]>;
+  onSave: (ids: string[]) => Promise<boolean>;
+  busy: boolean;
+  onCancel: () => void;
+}) {
+  const colors = useColors();
+  const [excluded, setExcluded] = useState<string[]>([]);
+  const [failed, setFailed] = useState(false);
+  const lightboxItems = useGroupLightboxItems(group);
+  const bundleMembers = useBundleMembers(group);
+  const [brokenImageIds, setBrokenImageIds] = useState<Record<string, boolean>>(
+    {},
+  );
+  const markImageBroken = (id: string) =>
+    setBrokenImageIds((curr) => (curr[id] ? curr : { ...curr, [id]: true }));
+
+  const detachedMembers = bundleMembers.filter((member) =>
+    excluded.includes(member.messageId),
+  );
+  const detachedCount = detachedMembers.reduce(
+    (sum, m) => sum + m.files.length,
+    0,
+  );
+
+  const disabled = busy || !detachedCount;
+  return (
+    <>
+      <View
+        style={[styles.editorHeading, { borderBottomColor: colors.border }]}
+      >
+        <Icon name="edit-3" size={19} color={colors.primary} />
+        <Text
+          accessibilityRole="header"
+          style={{
+            color: colors.foreground,
+            fontSize: 17,
+            fontWeight: "800",
+            flex: 1,
+          }}
+        >
+          تعديل الحزمة
+        </Text>
+        <Text style={[styles.hintText, { color: colors.mutedForeground }]}>
+          المرفقات: {group.media.length}
+        </Text>
+      </View>
+      <ScrollView contentContainerStyle={{ padding: 14, gap: 10 }}>
+        <Text style={[styles.hintText, { color: colors.foreground }]}>
+          اختر الرسائل لفصلها مع جميع مرفقاتها دون حذفها.
+        </Text>
+        {bundleMembers.map((member, i) => {
+          const detach = excluded.includes(member.messageId);
+
+          const message = group.messages.find((m) => m.id === member.messageId);
+          const messageText =
+            message?.textBody?.trim() || message?.caption?.trim();
+          return (
+            <View
+              key={member.messageId}
+              style={[
+                styles.bundleMember,
+                {
+                  backgroundColor: colors.card,
+                  borderColor: detach ? colors.warning : colors.border,
+                },
+              ]}
+            >
+              <Pressable
+                accessibilityRole="checkbox"
+                accessibilityLabel={`فصل الرسالة ${i + 1} مع ${member.files.length} من الوسائط`}
+                accessibilityState={{ checked: detach }}
+                aria-checked={detach}
+                disabled={busy || (!detach && excluded.length >= 50)}
+                style={styles.memberHeading}
+                onPress={() => {
+                  setFailed(false);
+                  setExcluded((ids) =>
+                    detach
+                      ? ids.filter((id) => id !== member.messageId)
+                      : [...ids, member.messageId],
+                  );
+                }}
+              >
+                <View
+                  style={[
+                    styles.selectCheckbox,
+                    {
+                      backgroundColor: detach ? colors.warning : colors.card,
+                      borderColor: detach
+                        ? colors.warning
+                        : colors.controlBorder,
+                    },
+                  ]}
+                >
+                  {detach && (
+                    <Icon
+                      name="check"
+                      size={15}
+                      color={colors.warningForeground}
+                    />
+                  )}
+                </View>
+                <Text
+                  style={[
+                    styles.actionText,
+                    { color: colors.foreground, flex: 1 },
+                  ]}
+                >{`رسالة ${i + 1} · المرفقات: ${member.files.length}`}</Text>
+                <Text
+                  style={[
+                    styles.actionText,
+                    { color: detach ? colors.warning : colors.primary },
+                  ]}
+                >
+                  {detach ? "ستُفصل" : "فصل"}
+                </Text>
+              </Pressable>
+
+              {messageText ? (
+                <Text
+                  numberOfLines={2}
+                  style={[styles.hintText, { color: colors.mutedForeground }]}
+                >
+                  {messageText}
+                </Text>
+              ) : null}
+              <View style={styles.inlinePhotoStrip}>
+                {member.files.map((item, j) =>
+                  item.downloadStatus !== "stored" || !item.url ? (
+                    <View
+                      key={item.id}
+                      style={[
+                        styles.memberThumb,
+                        { backgroundColor: colors.secondary },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.hintText,
+                          { color: colors.mutedForeground },
+                        ]}
+                      >
+                        غير متاح
+                      </Text>
+                    </View>
+                  ) : (
+                    <Pressable
+                      key={item.id}
+                      accessibilityRole="button"
+                      accessibilityLabel={`معاينة مرفق ${j + 1} من الرسالة ${i + 1}`}
+                      onPress={() =>
+                        onOpenMedia(
+                          lightboxItems,
+                          lightboxItems.findIndex(
+                            (media) => media.id === item.id,
+                          ),
+                        )
+                      }
+                      style={[
+                        styles.memberThumb,
+                        { backgroundColor: colors.secondary },
+                      ]}
+                    >
+                      {item.mediaType !== "image" &&
+                      item.mediaType !== "video" ? (
+                        <Icon
+                          name={
+                            item.mediaType === "audio"
+                              ? "volume-2"
+                              : "file-text"
+                          }
+                          size={20}
+                          color={colors.primary}
+                        />
+                      ) : item.mediaType === "video" ||
+                        brokenImageIds[item.id] ? (
+                        <Icon
+                          name={
+                            item.mediaType === "video" ? "play" : "wifi-off"
+                          }
+                          size={20}
+                          color={colors.primary}
+                        />
+                      ) : (
+                        <Image
+                          source={{
+                            uri: mediaUrlForApp(
+                              item.thumbnailUrl || item.url || "",
+                            ),
+                          }}
+                          style={styles.inlineThumbImg}
+                          onError={() => markImageBroken(item.id)}
+                          contentFit="contain"
+                        />
+                      )}
+                    </Pressable>
+                  ),
+                )}
+              </View>
+            </View>
+          );
+        })}
+      </ScrollView>
+      <View style={[styles.editorFooter, { borderTopColor: colors.border }]}>
+        <Text
+          accessibilityLiveRegion="polite"
+          style={[
+            styles.hintText,
+            { color: failed ? colors.destructive : colors.foreground },
+          ]}
+        >
+          {failed
+            ? "تعذّر الفصل. بقي تحديدك محفوظًا، أعد المحاولة."
+            : detachedCount
+              ? `سيُفصل عند الحفظ: ${detachedMembers.length} من الرسائل · ${detachedCount} من المرفقات${excluded.length >= 50 ? " (الحد الأقصى)" : ""}`
+              : "لم تُحدّد رسائل للفصل"}
+        </Text>
+        <View style={styles.editorActions}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="حفظ وفصل الرسائل"
+            accessibilityState={{ disabled, busy }}
+            disabled={disabled}
+            onPress={async () => {
+              setFailed(false);
+              if (
+                !(await onSave(
+                  detachedMembers.map((member) => member.messageId),
+                ))
+              )
+                setFailed(true);
+            }}
+            style={({ pressed }) => [
+              styles.editorButton,
+              {
+                flex: 1,
+                backgroundColor: disabled ? colors.disabled : colors.primary,
+                opacity: pressed ? 0.8 : 1,
+              },
+            ]}
+          >
+            {busy ? (
+              <ActivityIndicator
+                size="small"
+                color={colors.disabledForeground}
+              />
+            ) : null}
+            <Text
+              style={[
+                styles.actionText,
+                {
+                  color: disabled
+                    ? colors.disabledForeground
+                    : colors.primaryForeground,
+                },
+              ]}
+            >
+              {busy ? "جارٍ الفصل…" : "حفظ وفصل الرسائل"}
+            </Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            disabled={busy}
+            onPress={onCancel}
+            style={({ pressed }) => [
+              styles.editorButton,
+              {
+                backgroundColor: colors.background,
+                borderColor: colors.controlBorder,
+                borderWidth: 1,
+                opacity: busy || pressed ? 0.6 : 1,
+              },
+            ]}
+          >
+            <Text style={[styles.actionText, { color: colors.foreground }]}>
+              إلغاء التعديل
+            </Text>
+          </Pressable>
+        </View>
+      </View>
+    </>
+  );
+}
 const styles = StyleSheet.create({
   compactCard: {
     borderWidth: 1,
@@ -2550,7 +2702,7 @@ const styles = StyleSheet.create({
   savedAssociationsCard: {
     borderWidth: 1,
     borderRadius: 13,
-    padding: 10,
+    padding: 6,
     gap: 8,
   },
   savedAssociationItem: {
@@ -2591,14 +2743,17 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: "800",
   },
-  associationHeader: {
-    flexWrap: "wrap",
+  bundleHeader: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
-    gap: 6,
+    gap: 8,
+    justifyContent: "space-between",
   },
+  bundleCount: { flexDirection: "row", alignItems: "center", gap: 6 },
   associationTitle: {
     fontSize: 12,
+    lineHeight: 18,
     fontWeight: "800",
     textAlign: "right",
     flexShrink: 1,
@@ -2682,8 +2837,9 @@ const styles = StyleSheet.create({
     fontWeight: "700",
   },
   inlineRejectBtn: {
-    width: 44,
-    height: 44,
+    minWidth: 44,
+    minHeight: 44,
+    paddingHorizontal: 9,
     borderRadius: 9,
     borderWidth: 1,
     alignItems: "center",
@@ -2717,25 +2873,41 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
-    flexShrink: 0,
+    flexWrap: "wrap",
   },
-  editPhotosChip: {
-    minHeight: 44,
-    borderRadius: 999,
-    borderWidth: 1,
+  editBundleButton: {
+    flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    paddingHorizontal: 9,
+    paddingHorizontal: 8,
+    borderRadius: 12,
+    minHeight: 44,
+    borderWidth: 1,
+    gap: 6,
   },
-  editPhotosChipText: {
-    fontSize: 12,
-    fontWeight: "700",
+  editorHeading: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    gap: 8,
+    borderBottomWidth: 1,
   },
-  bundlePhotosEditor: {
-    borderTopWidth: StyleSheet.hairlineWidth,
-    marginTop: 8,
-    paddingTop: 8,
-    gap: 7,
+  editorFooter: {
+    borderTopWidth: 1,
+    paddingHorizontal: 14,
+    paddingTop: 10,
+    gap: 8,
+  },
+  editorActions: { flexDirection: "row", gap: 8 },
+  editorButton: {
+    minHeight: 46,
+    borderRadius: 12,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    paddingHorizontal: 12,
   },
   bundleMember: {
     borderWidth: 1,

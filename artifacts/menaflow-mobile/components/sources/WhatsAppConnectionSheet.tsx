@@ -1,7 +1,9 @@
 import React from "react";
+import { whatsAppSessionState } from "@/lib/sources-status";
 import {
   ActivityIndicator,
   Modal,
+  ScrollView,
   Platform,
   Pressable,
   StyleSheet,
@@ -22,9 +24,11 @@ export type WhatsAppConnectionCheckResult = {
 interface WhatsAppConnectionSheetProps {
   visible: boolean;
   accountName?: string | null;
-  groupCount: number;
+  groupCount?: number;
+  connectionState?: string | null;
+  unavailable: boolean;
   checking: boolean;
-  checkResult?: WhatsAppConnectionCheckResult | null;
+  checked: boolean;
   onCheckConnection: () => void;
   onReconnect: () => void;
   onDisconnect: () => void;
@@ -35,8 +39,10 @@ export function WhatsAppConnectionSheet({
   visible,
   accountName,
   groupCount,
+  connectionState,
+  unavailable,
   checking,
-  checkResult = null,
+  checked,
   onCheckConnection,
   onReconnect,
   onDisconnect,
@@ -48,7 +54,21 @@ export function WhatsAppConnectionSheet({
   const looksLikePhone = /^\+?[\d\s\-()]{6,}$/.test(displayIdentity);
 
   if (!visible) return null;
-
+  const state = whatsAppSessionState(connectionState, checking, unavailable);
+  const result: WhatsAppConnectionCheckResult | null =
+    state === "unknown"
+      ? {
+          tone: "error",
+          message: "تعذّر التحقق من الجلسة. تحقق من الاتصال ثم أعد الفحص.",
+        }
+      : state === "inactive"
+        ? {
+            tone: "error",
+            message: "جلسة واتساب غير نشطة حاليًا وتحتاج إلى إعادة ربط.",
+          }
+        : state === "connected" && checked
+          ? { tone: "success", message: "تم التحقق من اتصال الجلسة." }
+          : null;
   return (
     <Modal
       visible={visible}
@@ -56,7 +76,15 @@ export function WhatsAppConnectionSheet({
       animationType="slide"
       onRequestClose={onClose}
     >
-      <View style={styles.root}>
+      <View
+        style={[
+          styles.root,
+          {
+            paddingTop: insets.top + 6,
+            paddingHorizontal: Math.max(insets.left, insets.right),
+          },
+        ]}
+      >
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="إغلاق إدارة اتصال واتساب"
@@ -96,182 +124,223 @@ export function WhatsAppConnectionSheet({
             </Pressable>
           </View>
 
-          <View
-            style={[
-              styles.identityCard,
-              {
-                backgroundColor: colors.background,
-                borderColor: colors.border,
-              },
-            ]}
-          >
-            <View style={styles.identityMain}>
-              <View
-                style={[styles.phoneBadge, { backgroundColor: colors.accent }]}
-              >
-                <Icon name="phone" size={18} color={colors.accentForeground} />
-              </View>
-              <View style={styles.identityCopy}>
-                <Text
-                  style={[styles.identityTitle, { color: colors.foreground }]}
-                >
-                  حساب واتساب للأعمال
-                </Text>
-                <Text
-                  style={[
-                    styles.identitySubtitle,
-                    {
-                      color: colors.mutedForeground,
-                      writingDirection: looksLikePhone ? "ltr" : "rtl",
-                    },
-                  ]}
-                  numberOfLines={1}
-                >
-                  {displayIdentity}
-                </Text>
-              </View>
-            </View>
-            <StatusPill label="متصل" tone="green" />
-          </View>
-
-          <Text style={[styles.helperText, { color: colors.mutedForeground }]}>
-            {groupCount > 0
-              ? `الجلسة نشطة ومرتبطة حاليًا بـ ${formatArabicGroupsGenitive(groupCount)}. يمكنك فحص الجلسة أو تغيير الرقم أو إلغاء الربط في أي وقت.`
-              : "الجلسة نشطة ولم يتم اختيار مجموعات بعد. يمكنك فحص الجلسة أو تغيير الرقم أو إلغاء الربط في أي وقت."}
-          </Text>
-
-          {checkResult ? (
+          <ScrollView contentContainerStyle={{ gap: 14 }}>
             <View
-              accessibilityRole={
-                checkResult.tone === "error" ? "alert" : "text"
-              }
-              accessibilityLiveRegion={
-                checkResult.tone === "success" ? "polite" : undefined
-              }
               style={[
-                styles.checkBanner,
+                styles.identityCard,
                 {
-                  backgroundColor:
-                    checkResult.tone === "error"
-                      ? colors.destructiveSoft
-                      : colors.accent,
-                  borderColor:
-                    checkResult.tone === "error"
-                      ? colors.destructive
-                      : colors.primary,
+                  backgroundColor: colors.background,
+                  borderColor: colors.border,
                 },
               ]}
             >
-              <Icon
-                name={
-                  checkResult.tone === "error" ? "alert-circle" : "check-circle"
+              <View style={styles.identityMain}>
+                <View
+                  style={[
+                    styles.phoneBadge,
+                    { backgroundColor: colors.accent },
+                  ]}
+                >
+                  <Icon
+                    name="phone"
+                    size={18}
+                    color={colors.accentForeground}
+                  />
+                </View>
+                <View style={styles.identityCopy}>
+                  <Text
+                    style={[styles.identityTitle, { color: colors.foreground }]}
+                  >
+                    حساب واتساب للأعمال
+                  </Text>
+                  <Text
+                    style={[
+                      styles.identitySubtitle,
+                      {
+                        color: colors.mutedForeground,
+                        writingDirection: looksLikePhone ? "ltr" : "rtl",
+                      },
+                    ]}
+                    numberOfLines={2}
+                  >
+                    {displayIdentity}
+                  </Text>
+                </View>
+              </View>
+              <StatusPill
+                label={
+                  state === "connected"
+                    ? "متصل"
+                    : state === "inactive"
+                      ? "غير متصل"
+                      : checking
+                        ? "جارٍ الفحص"
+                        : state === "connecting"
+                          ? "بانتظار الربط"
+                          : "غير مؤكّد"
                 }
-                size={16}
-                color={
-                  checkResult.tone === "error"
-                    ? colors.destructive
-                    : colors.accentForeground
+                tone={
+                  state === "connected"
+                    ? "green"
+                    : state === "inactive"
+                      ? "red"
+                      : "amber"
                 }
               />
+            </View>
+
+            {state === "connected" ? (
               <Text
+                style={[styles.helperText, { color: colors.mutedForeground }]}
+              >
+                {groupCount === undefined
+                  ? "الجلسة نشطة. حالة المجموعات غير متاحة حاليًا."
+                  : groupCount
+                    ? `الجلسة نشطة ومرتبطة بـ ${formatArabicGroupsGenitive(groupCount)}.`
+                    : "الجلسة نشطة ولم يتم اختيار مجموعات بعد."}
+              </Text>
+            ) : null}
+            {result ? (
+              <View
+                accessibilityRole={result.tone === "error" ? "alert" : "text"}
+                accessibilityLiveRegion={
+                  result.tone === "success" ? "polite" : undefined
+                }
                 style={[
-                  styles.checkBannerText,
+                  styles.checkBanner,
                   {
-                    color:
-                      checkResult.tone === "error"
+                    backgroundColor:
+                      result.tone === "error"
+                        ? colors.destructiveSoft
+                        : colors.accent,
+                    borderColor:
+                      result.tone === "error"
                         ? colors.destructive
-                        : colors.accentForeground,
+                        : colors.primary,
                   },
                 ]}
               >
-                {checkResult.message}
-              </Text>
+                <Icon
+                  name={
+                    result.tone === "error" ? "alert-circle" : "check-circle"
+                  }
+                  size={16}
+                  color={
+                    result.tone === "error"
+                      ? colors.destructive
+                      : colors.accentForeground
+                  }
+                />
+                <Text
+                  style={[
+                    styles.checkBannerText,
+                    {
+                      color:
+                        result.tone === "error"
+                          ? colors.destructive
+                          : colors.accentForeground,
+                    },
+                  ]}
+                >
+                  {result.message}
+                </Text>
+              </View>
+            ) : null}
+
+            <View style={styles.actions}>
+              <Pressable
+                accessibilityRole="button"
+                disabled={checking}
+                onPress={onCheckConnection}
+                style={({ pressed }) => [
+                  styles.actionRow,
+                  {
+                    backgroundColor: colors.background,
+                    borderColor: colors.controlBorder,
+                    opacity: checking ? 0.6 : pressed ? 0.84 : 1,
+                  },
+                ]}
+              >
+                <View style={styles.actionRowStart}>
+                  {checking ? (
+                    <ActivityIndicator size="small" color={colors.primary} />
+                  ) : (
+                    <Icon name="refresh-cw" size={16} color={colors.primary} />
+                  )}
+                  <Text
+                    style={[styles.actionLabel, { color: colors.foreground }]}
+                  >
+                    {checking ? "جارٍ فحص حالة الاتصال…" : "فحص حالة الاتصال"}
+                  </Text>
+                </View>
+                <Icon
+                  name="chevron-left"
+                  size={16}
+                  color={colors.mutedForeground}
+                />
+              </Pressable>
+
+              <Pressable
+                accessibilityRole="button"
+                disabled={checking}
+                onPress={onReconnect}
+                style={({ pressed }) => [
+                  styles.actionRow,
+                  {
+                    backgroundColor: colors.background,
+                    borderColor: colors.controlBorder,
+                    opacity: pressed ? 0.84 : 1,
+                  },
+                ]}
+              >
+                <View style={styles.actionRowStart}>
+                  <Icon name="link-2" size={16} color={colors.blue} />
+                  <Text
+                    style={[styles.actionLabel, { color: colors.foreground }]}
+                  >
+                    {state === "inactive"
+                      ? "إعادة ربط واتساب"
+                      : state === "connecting"
+                        ? "متابعة ربط واتساب"
+                        : "إعادة الربط أو تغيير الرقم"}
+                  </Text>
+                </View>
+                <Icon
+                  name="chevron-left"
+                  size={16}
+                  color={colors.mutedForeground}
+                />
+              </Pressable>
+
+              <Pressable
+                accessibilityRole="button"
+                disabled={checking}
+                onPress={onDisconnect}
+                style={({ pressed }) => [
+                  styles.actionRow,
+                  {
+                    backgroundColor: colors.destructiveSoft,
+                    borderColor: colors.destructive,
+                    opacity: pressed ? 0.84 : 1,
+                  },
+                ]}
+              >
+                <View style={styles.actionRowStart}>
+                  <Icon name="log-out" size={16} color={colors.destructive} />
+                  <Text
+                    style={[styles.actionLabel, { color: colors.destructive }]}
+                  >
+                    إلغاء ربط واتساب
+                  </Text>
+                </View>
+                <Icon
+                  name="chevron-left"
+                  size={16}
+                  color={colors.destructive}
+                />
+              </Pressable>
             </View>
-          ) : null}
-
-          <View style={styles.actions}>
-            <Pressable
-              accessibilityRole="button"
-              disabled={checking}
-              onPress={onCheckConnection}
-              style={({ pressed }) => [
-                styles.actionRow,
-                {
-                  backgroundColor: colors.background,
-                  borderColor: colors.controlBorder,
-                  opacity: checking ? 0.6 : pressed ? 0.84 : 1,
-                },
-              ]}
-            >
-              <View style={styles.actionRowStart}>
-                {checking ? (
-                  <ActivityIndicator size="small" color={colors.primary} />
-                ) : (
-                  <Icon name="refresh-cw" size={16} color={colors.primary} />
-                )}
-                <Text
-                  style={[styles.actionLabel, { color: colors.foreground }]}
-                >
-                  {checking ? "جارٍ فحص حالة الاتصال…" : "فحص حالة الاتصال"}
-                </Text>
-              </View>
-              <Icon
-                name="chevron-left"
-                size={16}
-                color={colors.mutedForeground}
-              />
-            </Pressable>
-
-            <Pressable
-              accessibilityRole="button"
-              onPress={onReconnect}
-              style={({ pressed }) => [
-                styles.actionRow,
-                {
-                  backgroundColor: colors.background,
-                  borderColor: colors.controlBorder,
-                  opacity: pressed ? 0.84 : 1,
-                },
-              ]}
-            >
-              <View style={styles.actionRowStart}>
-                <Icon name="link-2" size={16} color={colors.blue} />
-                <Text
-                  style={[styles.actionLabel, { color: colors.foreground }]}
-                >
-                  إعادة الربط أو تغيير الرقم
-                </Text>
-              </View>
-              <Icon
-                name="chevron-left"
-                size={16}
-                color={colors.mutedForeground}
-              />
-            </Pressable>
-
-            <Pressable
-              accessibilityRole="button"
-              onPress={onDisconnect}
-              style={({ pressed }) => [
-                styles.actionRow,
-                {
-                  backgroundColor: colors.destructiveSoft,
-                  borderColor: colors.destructive,
-                  opacity: pressed ? 0.84 : 1,
-                },
-              ]}
-            >
-              <View style={styles.actionRowStart}>
-                <Icon name="log-out" size={16} color={colors.destructive} />
-                <Text
-                  style={[styles.actionLabel, { color: colors.destructive }]}
-                >
-                  إلغاء ربط واتساب
-                </Text>
-              </View>
-              <Icon name="chevron-left" size={16} color={colors.destructive} />
-            </Pressable>
-          </View>
+          </ScrollView>
         </View>
       </View>
     </Modal>
@@ -293,6 +362,8 @@ const styles = StyleSheet.create({
     left: 0,
   },
   sheet: {
+    maxHeight: "100%",
+    flexShrink: 1,
     width: "100%",
     maxWidth: 520,
     alignSelf: "center",
@@ -322,8 +393,8 @@ const styles = StyleSheet.create({
     textAlign: "right",
   },
   closeButton: {
-    width: 40,
-    height: 40,
+    width: 44,
+    height: 44,
     borderRadius: 12,
     alignItems: "center",
     justifyContent: "center",

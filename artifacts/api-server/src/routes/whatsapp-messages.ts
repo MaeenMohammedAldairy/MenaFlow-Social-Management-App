@@ -480,16 +480,20 @@ router.get(
       const sort = rawSort === "asc" ? "asc" : "desc";
       const searchQuery =
         typeof rawQuery === "string" ? rawQuery.trim().slice(0, 120) : "";
-      const filter =
-        rawFilter === "actionable" ||
-        rawFilter === "media" ||
-        rawFilter === "image" || rawFilter === "video" || rawFilter === "album" || rawFilter === "text" || rawFilter === "processing" ||
-        rawFilter === "processed" ||
-        rawFilter === "offers" || rawFilter === "unlinked" || rawFilter === "text_only" ||
-        rawFilter === "extracted" || rawFilter === "unanalyzed" || rawFilter === "failed" ||
-        rawFilter === "paused" || rawFilter === "waiting" || rawFilter === "issues"
-          ? rawFilter
-          : "all";
+      const allowedFilters = new Set([
+        "actionable", "media", "image", "video", "album", "text", "processing",
+        "processed", "offers", "unlinked", "text_only", "extracted", "unanalyzed",
+        "failed", "paused", "waiting", "issues",
+      ]);
+      const primaryFilter = typeof rawFilter === "string" && allowedFilters.has(rawFilter) ? rawFilter : "all";
+      const extra = req.query.additionalFilters;
+      const additional = typeof extra === "string" && extra.length <= 40 ? extra.split(",") : [];
+      if (extra !== undefined && (!additional.length || additional.length > 2 ||
+          additional.some(key => !allowedFilters.has(key)))) {
+        res.status(400).json({ error: "خيارات التصفية غير صالحة." });
+        return;
+      }
+      const filters = new Set([primaryFilter, ...additional]);
       const sender =
         rawSender === "merchant" || rawSender === "customer"
           ? rawSender
@@ -514,7 +518,7 @@ router.get(
       const timeKey = cursor ? sql<Date>`date_trunc('milliseconds', ${effectiveTimestamp})` : effectiveTimestamp;
       const createdKey = cursor ? sql<Date>`date_trunc('milliseconds', ${m.createdAt})` : m.createdAt;
       const scope = createHash("sha256").update(JSON.stringify([
-        workspaceId, connection.instanceName, groupJid, sort, searchQuery, filter, sender, from, until, senderId,
+        workspaceId, connection.instanceName, groupJid, sort, searchQuery, primaryFilter, sender, from, until, senderId, ...additional,
       ])).digest("base64url");
       let seek;
       if (cursor !== undefined && cursor !== "start") {
@@ -555,141 +559,144 @@ router.get(
       } else if (sender === "customer") {
         messagePredicates.push(eq(menaWhatsAppMessages.fromMe, false));
       }
-      if (filter === "paused" || filter === "failed" || filter === "waiting" || filter === "unanalyzed") {
-        const job = whatsappProductExtractionJobs;
-        const state = filter === "paused" ? sql`${job.status} = 'pending' and (${job.reasonCode} = 'PAUSED_AI_QUOTA' or ${job.lastError} = 'PAUSED_AI_QUOTA' or ${job.lastError} like 'SUBSCRIPTION_LIMIT_REACHED%')`
-          : filter === "failed" ? eq(job.status, "failed") : filter === "waiting" ? eq(job.status, "waiting_association") : sql`true`;
-        const match = sql`exists (select 1 from ${job} where ${job.workspaceId} = ${workspaceId} and ${job.messageId} = ${m.id} and ${state})`;
-        messagePredicates.push(filter === "unanalyzed" ? sql`not ${match}` : match);
-      }
-      if (filter === "extracted" || filter === "unanalyzed") {
-        const source = productExtractionSources;
-        const match = sql`exists (select 1 from ${source} where ${source.workspaceId} = ${workspaceId} and ${source.messageId} = ${m.id})`;
-        messagePredicates.push(filter === "extracted" ? match : sql`not ${match}`);
-      }
-      if (["offers", "unlinked", "text_only", "unanalyzed"].includes(filter)) {
-        messagePredicates.push(eq(m.messageStatus, "received"));
-        const text = sql`trim(concat_ws(' ', ${m.textBody}, ${m.caption}))`;
-        if (filter === "unlinked" || filter === "text_only") {
-          messagePredicates.push(sql`not exists (select 1 from mena_whatsapp_content_associations a
-            where a.workspace_id = ${workspaceId} and a.instance_name = ${connection.instanceName}
-            and a.group_id = ${m.groupId} and a.decision = 'accepted'
-            and (${m.id} = a.left_message_id or ${m.id} = a.right_message_id))`);
-          messagePredicates.push(sql`${m.mediaGroupSource} is null`);
+      // Intersect on the message row, before counting, seeking and expanding card context.
+      for (const filter of filters) {
+        if (filter === "paused" || filter === "failed" || filter === "waiting" || filter === "unanalyzed") {
+          const job = whatsappProductExtractionJobs;
+          const state = filter === "paused" ? sql`${job.status} = 'pending' and (${job.reasonCode} = 'PAUSED_AI_QUOTA' or ${job.lastError} = 'PAUSED_AI_QUOTA' or ${job.lastError} like 'SUBSCRIPTION_LIMIT_REACHED%')`
+            : filter === "failed" ? eq(job.status, "failed") : filter === "waiting" ? eq(job.status, "waiting_association") : sql`true`;
+          const match = sql`exists (select 1 from ${job} where ${job.workspaceId} = ${workspaceId} and ${job.messageId} = ${m.id} and ${state})`;
+          messagePredicates.push(filter === "unanalyzed" ? sql`not ${match}` : match);
         }
-        if (filter === "unlinked") messagePredicates.push(sql`${m.mediaAvailable} and lower(${m.messageType}) like 'image%' and ${text} = ''`);
-        else if (filter === "unanalyzed") messagePredicates.push(sql`(${m.mediaAvailable} or length(${text}) >= 8)`);
-        else {
-          if (filter === "text_only") messagePredicates.push(eq(m.mediaAvailable, false));
-          messagePredicates.push(sql`length(${text}) >= 8 and ${text} ~* '(سعر|عرض|ريال|ر.س|دولار|درهم|متوفر|[0-9٠-٩]{3,})'`);
+        if (filter === "extracted" || filter === "unanalyzed") {
+          const source = productExtractionSources;
+          const match = sql`exists (select 1 from ${source} where ${source.workspaceId} = ${workspaceId} and ${source.messageId} = ${m.id})`;
+          messagePredicates.push(filter === "extracted" ? match : sql`not ${match}`);
         }
-      }
-      if (filter === "album") {
-        messagePredicates.push(sql`${m.mediaGroupId} is not null`, inArray(m.mediaGroupSource, [...WHATSAPP_MEDIA_GROUP_SOURCES]));
-      } else if (filter === "image" || filter === "video") {
-        messagePredicates.push(ilike(m.messageType, `${filter}%`));
-      } else if (filter === "text") {
-        messagePredicates.push(eq(m.mediaAvailable, false), sql`length(trim(concat_ws(' ', ${m.textBody}, ${m.caption}))) > 0`);
-      } else if (filter === "processing") {
-        const job = whatsappProductExtractionJobs;
-        messagePredicates.push(sql`exists (select 1 from ${job} where ${job.workspaceId} = ${workspaceId} and ${job.messageId} = ${m.id} and ${job.status} = 'processing')`);
-      }
-      if (filter === "media") {
-        messagePredicates.push(eq(menaWhatsAppMessages.mediaAvailable, true));
-      } else if (filter === "issues") {
-        const attentionJobs = await db
-          .select({ messageId: whatsappProductExtractionJobs.messageId })
-          .from(whatsappProductExtractionJobs)
-          .where(
-            and(
-              eq(whatsappProductExtractionJobs.workspaceId, workspaceId),
-              or(
-                inArray(whatsappProductExtractionJobs.status, [
-                  "failed",
-                  "waiting_association",
-                ]),
-                and(
-                  eq(whatsappProductExtractionJobs.status, "pending"),
-                  or(
-                    eq(whatsappProductExtractionJobs.reasonCode, "PAUSED_AI_QUOTA"),
-                    eq(whatsappProductExtractionJobs.lastError, "PAUSED_AI_QUOTA"),
-                    like(
-                      whatsappProductExtractionJobs.lastError,
-                      "SUBSCRIPTION_LIMIT_REACHED%",
+        if (["offers", "unlinked", "text_only", "unanalyzed"].includes(filter)) {
+          messagePredicates.push(eq(m.messageStatus, "received"));
+          const text = sql`trim(concat_ws(' ', ${m.textBody}, ${m.caption}))`;
+          if (filter === "unlinked" || filter === "text_only") {
+            messagePredicates.push(sql`not exists (select 1 from mena_whatsapp_content_associations a
+              where a.workspace_id = ${workspaceId} and a.instance_name = ${connection.instanceName}
+              and a.group_id = ${m.groupId} and a.decision = 'accepted'
+              and (${m.id} = a.left_message_id or ${m.id} = a.right_message_id))`);
+            messagePredicates.push(sql`${m.mediaGroupSource} is null`);
+          }
+          if (filter === "unlinked") messagePredicates.push(sql`${m.mediaAvailable} and lower(${m.messageType}) like 'image%' and ${text} = ''`);
+          else if (filter === "unanalyzed") messagePredicates.push(sql`(${m.mediaAvailable} or length(${text}) >= 8)`);
+          else {
+            if (filter === "text_only") messagePredicates.push(eq(m.mediaAvailable, false));
+            messagePredicates.push(sql`length(${text}) >= 8 and ${text} ~* '(سعر|عرض|ريال|ر.س|دولار|درهم|متوفر|[0-9٠-٩]{3,})'`);
+          }
+        }
+        if (filter === "album") {
+          messagePredicates.push(sql`${m.mediaGroupId} is not null`, inArray(m.mediaGroupSource, [...WHATSAPP_MEDIA_GROUP_SOURCES]));
+        } else if (filter === "image" || filter === "video") {
+          messagePredicates.push(ilike(m.messageType, `${filter}%`));
+        } else if (filter === "text") {
+          messagePredicates.push(eq(m.mediaAvailable, false), sql`length(trim(concat_ws(' ', ${m.textBody}, ${m.caption}))) > 0`);
+        } else if (filter === "processing") {
+          const job = whatsappProductExtractionJobs;
+          messagePredicates.push(sql`exists (select 1 from ${job} where ${job.workspaceId} = ${workspaceId} and ${job.messageId} = ${m.id} and ${job.status} = 'processing')`);
+        }
+        if (filter === "media") {
+          messagePredicates.push(eq(menaWhatsAppMessages.mediaAvailable, true));
+        } else if (filter === "issues") {
+          const attentionJobs = await db
+            .select({ messageId: whatsappProductExtractionJobs.messageId })
+            .from(whatsappProductExtractionJobs)
+            .where(
+              and(
+                eq(whatsappProductExtractionJobs.workspaceId, workspaceId),
+                or(
+                  inArray(whatsappProductExtractionJobs.status, [
+                    "failed",
+                    "waiting_association",
+                  ]),
+                  and(
+                    eq(whatsappProductExtractionJobs.status, "pending"),
+                    or(
+                      eq(whatsappProductExtractionJobs.reasonCode, "PAUSED_AI_QUOTA"),
+                      eq(whatsappProductExtractionJobs.lastError, "PAUSED_AI_QUOTA"),
+                      like(
+                        whatsappProductExtractionJobs.lastError,
+                        "SUBSCRIPTION_LIMIT_REACHED%",
+                      ),
                     ),
                   ),
                 ),
               ),
+            );
+          const attentionJobMessageIds = [
+            ...new Set(
+              attentionJobs.flatMap((row) =>
+                row.messageId ? [row.messageId] : [],
+              ),
             ),
-          );
-        const attentionJobMessageIds = [
-          ...new Set(
-            attentionJobs.flatMap((row) =>
-              row.messageId ? [row.messageId] : [],
-            ),
-          ),
-        ];
-        const issueMatch =
-          attentionJobMessageIds.length > 0
-            ? or(
-                inArray(menaWhatsAppMessages.mediaDownloadStatus, [
+          ];
+          const issueMatch =
+            attentionJobMessageIds.length > 0
+              ? or(
+                  inArray(menaWhatsAppMessages.mediaDownloadStatus, [
+                    "failed",
+                    "pending",
+                    "expired",
+                  ]),
+                  inArray(menaWhatsAppMessages.id, attentionJobMessageIds),
+                )
+              : inArray(menaWhatsAppMessages.mediaDownloadStatus, [
                   "failed",
                   "pending",
                   "expired",
-                ]),
-                inArray(menaWhatsAppMessages.id, attentionJobMessageIds),
-              )
-            : inArray(menaWhatsAppMessages.mediaDownloadStatus, [
-                "failed",
-                "pending",
-                "expired",
-              ]);
-        if (issueMatch) messagePredicates.push(issueMatch);
-      } else if (filter === "processed" || filter === "actionable") {
-        const [linkedGroupPosts, extractedMessageSources] = await Promise.all([
-          db
-            .select({ sourceMessageId: posts.sourceMessageId })
-            .from(posts)
-            .where(
-              and(
-                eq(posts.workspaceId, workspaceId),
-                eq(posts.sourceType, "whatsapp"),
-                eq(posts.sourceGroupJid, groupJid),
+                ]);
+          if (issueMatch) messagePredicates.push(issueMatch);
+        } else if (filter === "processed" || filter === "actionable") {
+          const [linkedGroupPosts, extractedMessageSources] = await Promise.all([
+            db
+              .select({ sourceMessageId: posts.sourceMessageId })
+              .from(posts)
+              .where(
+                and(
+                  eq(posts.workspaceId, workspaceId),
+                  eq(posts.sourceType, "whatsapp"),
+                  eq(posts.sourceGroupJid, groupJid),
+                ),
               ),
-            ),
-          db
-            .select({ messageId: productExtractionSources.messageId })
-            .from(productExtractionSources)
-            .where(eq(productExtractionSources.workspaceId, workspaceId)),
-        ]);
-        const processedIds = [
-          ...new Set([
-            ...linkedGroupPosts.flatMap((row) =>
-              row.sourceMessageId ? [row.sourceMessageId] : [],
-            ),
-            ...extractedMessageSources.flatMap((row) =>
-              row.messageId ? [row.messageId] : [],
-            ),
-          ]),
-        ];
-        if (filter === "processed") {
-          if (processedIds.length === 0) {
-            res.json({
-              groupJid,
-              groupName: selection.groupName,
-              page,
-              limit,
-              totalCount: 0,
-              hasNextPage: false,
-              messages: [],
-            });
-            return;
+            db
+              .select({ messageId: productExtractionSources.messageId })
+              .from(productExtractionSources)
+              .where(eq(productExtractionSources.workspaceId, workspaceId)),
+          ]);
+          const processedIds = [
+            ...new Set([
+              ...linkedGroupPosts.flatMap((row) =>
+                row.sourceMessageId ? [row.sourceMessageId] : [],
+              ),
+              ...extractedMessageSources.flatMap((row) =>
+                row.messageId ? [row.messageId] : [],
+              ),
+            ]),
+          ];
+          if (filter === "processed") {
+            if (processedIds.length === 0) {
+              res.json({
+                groupJid,
+                groupName: selection.groupName,
+                page,
+                limit,
+                totalCount: 0,
+                hasNextPage: false,
+                messages: [],
+              });
+              return;
+            }
+            messagePredicates.push(inArray(menaWhatsAppMessages.id, processedIds));
+          } else if (processedIds.length > 0) {
+            messagePredicates.push(
+              notInArray(menaWhatsAppMessages.id, processedIds),
+            );
           }
-          messagePredicates.push(inArray(menaWhatsAppMessages.id, processedIds));
-        } else if (processedIds.length > 0) {
-          messagePredicates.push(
-            notInArray(menaWhatsAppMessages.id, processedIds),
-          );
         }
       }
 

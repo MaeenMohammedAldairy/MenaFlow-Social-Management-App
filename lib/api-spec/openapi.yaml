@@ -3566,6 +3566,13 @@ paths:
           schema:
             type: string
             enum: [all, actionable, media, image, video, album, text, processing, processed, issues, offers, unlinked, text_only, extracted, unanalyzed, failed, paused, waiting]
+        - name: additionalFilters
+          in: query
+          required: false
+          description: Up to two comma-separated message filter keys, intersected with filter before counting and pagination.
+          schema:
+            type: string
+            maxLength: 40
         - name: sender
           in: query
           required: false

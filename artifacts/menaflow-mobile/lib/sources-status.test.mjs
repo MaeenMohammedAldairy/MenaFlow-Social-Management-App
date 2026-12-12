@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   attentionSourceCount,
+  whatsAppSessionState,
   connectedSourceCount,
   formatInstagramHandle,
   isSourceConnected,
@@ -300,4 +301,13 @@ test("only a saved-but-broken source counts as needing attention", () => {
     connectedSourceCount({ whatsapp: { connectionState: "failed" } }),
     0,
   );
+});
+
+test("WhatsApp sheet ignores stale session claims during checks and transport failures", () => {
+  assert.equal(whatsAppSessionState("connected", true, true), "checking");
+  assert.equal(whatsAppSessionState("connected", false, true), "unknown");
+  assert.equal(whatsAppSessionState("disconnected", false, true), "unknown");
+  assert.equal(whatsAppSessionState("connecting", false, false), "connecting");
+  assert.equal(whatsAppSessionState("disconnected", false, false), "inactive");
+  assert.equal(whatsAppSessionState("connected", false, false), "connected");
 });

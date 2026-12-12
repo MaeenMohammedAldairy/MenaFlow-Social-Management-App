@@ -1209,6 +1209,10 @@ test("cursor pages keep confirmed card context separate and survive insertions a
     assert.equal(last.nextCursor, null);
     assert.equal(last.hasNextPage, false);
     assert.equal((await get(first.nextCursor,"&senderId=seller")).status, 400);
+    assert.equal((await get(first.nextCursor,"&additionalFilters=image,failed")).status,400);
+    for (const invalid of ["links_pending", "failed,text,offers", "bogus", "image&additionalFilters=video"]) {
+      assert.equal((await get("start", "&additionalFilters=" + invalid)).status, 400);
+    }
     assert.equal((await get("invalid")).status,400);
     assert.equal((await get("start","&until=invalid")).status,400);
     assert.equal(db.writes,0);

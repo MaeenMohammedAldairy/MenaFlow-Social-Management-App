@@ -1,5 +1,11 @@
 import React, { useState } from "react";
-import { Pressable, StyleSheet, View, useWindowDimensions } from "react-native";
+import {
+  ScrollView,
+  Pressable,
+  StyleSheet,
+  View,
+  useWindowDimensions,
+} from "react-native";
 import { Image } from "expo-image";
 import type {
   WhatsAppLinkReviewItem as Review,
@@ -21,13 +27,16 @@ import {
   reviewPhotoSelection,
 } from "@/lib/whatsapp-link-review-copy";
 import {
-  confirmLinkRejection,
+  RejectLinkButton,
   type LightboxMediaItem,
 } from "./WhatsAppMessageGroupCard";
 
 type Flags = Record<string, true>;
 type Props = {
   items: Review[];
+  details: boolean;
+  onDetails: () => void;
+  onClose: () => void;
   selected: Flags | null;
   excluded: Flags;
   unchecked: Record<string, Flags>;
@@ -81,6 +90,9 @@ function preview(media: Media): LightboxMediaItem {
 
 export function WhatsAppProductReviewCard({
   items,
+  details,
+  onDetails,
+  onClose,
   selected,
   excluded,
   unchecked,
@@ -95,7 +107,7 @@ export function WhatsAppProductReviewCard({
   const c = useColors();
   const { fontScale, width: screenWidth } = useWindowDimensions();
   const [width, setWidth] = useState(0);
-  const [details, setDetails] = useState(false);
+
   const [broken, setBroken] = useState<Flags>({});
   const wide = width >= 640 && fontScale <= 1.35;
   const first = items[0];
@@ -223,6 +235,161 @@ export function WhatsAppProductReviewCard({
       </Pressable>
     );
   }
+  const approval = (
+    <Pressable
+      accessibilityRole="button"
+      disabled={!valid || busy}
+      accessibilityState={{ disabled: !valid || busy }}
+      onPress={() => onDecision("accepted", chosen)}
+      style={[
+        s.accept,
+        {
+          backgroundColor: c.primary,
+          opacity: valid && !busy ? 1 : 0.5,
+        },
+      ]}
+    >
+      <Icon name="check" size={18} color={c.primaryForeground} />
+      <Text style={[s.acceptLabel, { color: c.primaryForeground }]}>
+        {details
+          ? `اعتماد المحدّد (${num(chosen.length)})`
+          : `اعتماد تجميع المنتج (${num(chosen.length)})`}
+      </Text>
+    </Pressable>
+  );
+  if (details)
+    return (
+      <>
+        <View
+          style={[
+            s.row,
+            s.between,
+            border,
+            { borderBottomWidth: 1, paddingHorizontal: 14, paddingVertical: 6 },
+          ]}
+        >
+          <Text accessibilityRole="header" style={[s.title, fg]}>
+            تحليل الاقتراحات ({num(items.length)})
+          </Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="إغلاق تفاصيل الاقتراحات"
+            onPress={onClose}
+            style={[s.checkTarget, s.center]}
+          >
+            <Icon name="x" size={21} color={c.foreground} />
+          </Pressable>
+        </View>
+        <ScrollView contentContainerStyle={{ padding: 12, gap: 10 }}>
+          {rows.map(
+            ({
+              item,
+              n,
+              media,
+              chips,
+              included,
+              valid: ready,
+              ids,
+              checked,
+            }) => (
+              <View
+                key={item.id}
+                style={[
+                  s.detail,
+                  {
+                    backgroundColor: c.secondary,
+                    borderColor: included ? c.primary : c.border,
+                  },
+                ]}
+              >
+                <View style={s.row}>
+                  {check(`تضمين الاقتراح ${n}`, included, () =>
+                    onToggle(item.id),
+                  )}
+                  <View style={{ flex: 1 }}>
+                    <Text style={[s.label, fg]}>اقتراح {n}</Text>
+                    {ids.length > 1 && (
+                      <Text
+                        style={[s.small, muted]}
+                      >{`المحدّد: ${num(checked.length)} من ${num(ids.length)}`}</Text>
+                    )}
+                  </View>
+                  {media.length > 0 && (
+                    <View style={s.detailThumb}>
+                      {thumb(media[0], 0, media, `معاينة الاقتراح ${n}`)}
+                    </View>
+                  )}
+                </View>
+                {item.candidateMessage?.text && (
+                  <Text numberOfLines={2} style={[s.small, fg]}>
+                    {item.candidateMessage.text}
+                  </Text>
+                )}
+                <Text style={[s.small, fg]}>{chips.join(" · ")}</Text>
+                {included && !ready && (
+                  <Text style={[s.small, { color: c.destructive }]}>
+                    اختر صورة من البطاقة أو ألغِ تحديد الاقتراح.
+                  </Text>
+                )}
+                {!selected && (
+                  <View style={[s.detailActions, border]}>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`ربط الاقتراح ${n} فقط`}
+                      disabled={!included || !ready || busy}
+                      onPress={() => onDecision("accepted", [item])}
+                      style={[
+                        s.detailAction,
+                        { opacity: included && ready && !busy ? 1 : 0.45 },
+                      ]}
+                    >
+                      <Text style={[s.label, primary]}>ربط هذا فقط</Text>
+                    </Pressable>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`إخفاء الاقتراح ${n}`}
+                      accessibilityHint="يمكن إعادة الربط من مُخفاة"
+                      disabled={busy}
+                      onPress={() => onDecision("dismissed", [item])}
+                      style={s.detailAction}
+                    >
+                      <Text style={[s.label, fg]}>إخفاء</Text>
+                    </Pressable>
+                    <RejectLinkButton
+                      source={source.text || sender}
+                      candidate={
+                        item.candidateMessage?.text ||
+                        `المرفقات: ${num(media.length)}`
+                      }
+                      number={n}
+                      disabled={busy}
+                      onReject={() => onDecision("rejected", [item])}
+                    />
+                  </View>
+                )}
+              </View>
+            ),
+          )}
+        </ScrollView>
+        <View
+          style={[s.footer, border, { paddingHorizontal: 12, paddingTop: 10 }]}
+        >
+          {selected ? (
+            <Pressable
+              accessibilityRole="button"
+              style={s.detailsButton}
+              onPress={onClose}
+            >
+              <Text style={[s.label, primary]}>
+                متابعة التحديد ({num(chosen.length)})
+              </Text>
+            </Pressable>
+          ) : (
+            approval
+          )}
+        </View>
+      </>
+    );
   return (
     <View
       style={[
@@ -421,87 +588,23 @@ export function WhatsAppProductReviewCard({
       <View style={[s.footer, border]}>
         <Pressable
           accessibilityRole="button"
-          accessibilityState={{ expanded: details }}
-          onPress={() => setDetails(!details)}
-          style={[s.row, s.link, { justifyContent: "space-between" }]}
+          accessibilityLabel={`تفاصيل الاقتراحات (${num(items.length)})`}
+          accessibilityHint="عرض التحليل وخيارات الربط لكل اقتراح"
+          onPress={onDetails}
+          style={({ pressed }) => [
+            s.detailsButton,
+            { backgroundColor: c.accent, opacity: pressed ? 0.7 : 1 },
+          ]}
         >
-          <Text style={[s.label, primary]}>تفاصيل التحليل وخيارات الربط</Text>
-          <Icon
-            name={details ? "chevron-up" : "chevron-down"}
-            color={c.primary}
-            size={18}
-          />
+          <Icon name="bar-chart-2" size={17} color={c.accentForeground} />
+          <Text style={[s.label, { color: c.accentForeground }]}>
+            تفاصيل الاقتراحات ({num(items.length)})
+          </Text>
+          <Icon name="chevron-left" size={16} color={c.accentForeground} />
         </Pressable>
-        {details &&
-          rows.map(({ item, n, chips, valid: ready, included }) => (
-            <View
-              key={item.id}
-              style={[s.detail, { backgroundColor: c.secondary }]}
-            >
-              <View style={s.row}>
-                {check(`تضمين الاقتراح ${n}`, included, () =>
-                  onToggle(item.id),
-                )}
-                <Text style={[s.label, fg]}>اقتراح {n}</Text>
-              </View>
-              <Text style={[s.small, fg]}>{chips.join(" · ")}</Text>
-              {!selected && (
-                <View style={s.wrap}>
-                  <Pressable
-                    accessibilityRole="button"
-                    disabled={!included || !ready || busy}
-                    onPress={() => onDecision("accepted", [item])}
-                    style={[
-                      s.link,
-                      { opacity: included && ready && !busy ? 1 : 0.45 },
-                    ]}
-                  >
-                    <Text style={[s.label, primary]}>ربط هذا فقط</Text>
-                  </Pressable>
-                  <Pressable
-                    accessibilityRole="button"
-                    disabled={busy}
-                    onPress={() => onDecision("dismissed", [item])}
-                    style={s.link}
-                  >
-                    <Text style={[s.label, fg]}>إخفاء</Text>
-                  </Pressable>
-                  <Pressable
-                    accessibilityRole="button"
-                    disabled={busy}
-                    onPress={() =>
-                      confirmLinkRejection(() => onDecision("rejected", [item]))
-                    }
-                    style={s.link}
-                  >
-                    <Text style={[s.label, { color: c.destructive }]}>
-                      استبعاد
-                    </Text>
-                  </Pressable>
-                </View>
-              )}
-            </View>
-          ))}
         {!selected && (
           <>
-            <Pressable
-              accessibilityRole="button"
-              disabled={!valid || busy}
-              accessibilityState={{ disabled: !valid || busy }}
-              onPress={() => onDecision("accepted", chosen)}
-              style={[
-                s.accept,
-                {
-                  backgroundColor: c.primary,
-                  opacity: valid && !busy ? 1 : 0.5,
-                },
-              ]}
-            >
-              <Icon name="check" size={18} color={c.primaryForeground} />
-              <Text
-                style={[s.acceptLabel, { color: c.primaryForeground }]}
-              >{`اعتماد تجميع المنتج (${num(chosen.length)})`}</Text>
-            </Pressable>
+            {approval}{" "}
             <View style={s.row}>
               <Pressable
                 accessibilityRole="button"
@@ -559,7 +662,32 @@ const s = StyleSheet.create({
   small: { fontSize: 13, lineHeight: 21 },
   label: { fontSize: 13, fontWeight: "700", flexShrink: 1 },
   link: { minHeight: 44, justifyContent: "center" },
+  detailsButton: {
+    minHeight: 46,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 7,
+    borderRadius: 12,
+    marginVertical: 8,
+  },
+  detailThumb: { width: 52, height: 52, overflow: "hidden", borderRadius: 10 },
+  detailAction: {
+    minWidth: 50,
+    minHeight: 44,
+    justifyContent: "center",
+    alignItems: "center",
+    paddingHorizontal: 4,
+  },
   wrap: { flexDirection: "row", gap: 14, flexWrap: "wrap" },
+  detailActions: {
+    flexDirection: "row",
+    gap: 8,
+    flexWrap: "wrap",
+    justifyContent: "space-between",
+    borderTopWidth: 1,
+    paddingTop: 6,
+  },
   source: { width: 85, height: 85, overflow: "hidden", borderRadius: 10 },
   grid: { flexDirection: "row", flexWrap: "wrap", marginHorizontal: -3 },
   tile: {
@@ -600,8 +728,9 @@ const s = StyleSheet.create({
   detail: {
     borderRadius: 12,
     paddingHorizontal: 12,
-    marginBottom: 8,
-    paddingBottom: 6,
+    gap: 6,
+    paddingVertical: 8,
+    borderWidth: 1,
   },
   warning: { borderRadius: 10, padding: 10, fontSize: 13, lineHeight: 21 },
   accept: {

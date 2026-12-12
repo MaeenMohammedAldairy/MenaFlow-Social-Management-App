@@ -44,6 +44,7 @@ import {
   sourceStatus as sourceStatusFor,
   summarizeSourceConnections,
 } from "@/lib/sources-status";
+import { validSyncHistoryLimit } from "@/lib/whatsapp-sync-copy";
 import { deviceCountry, parseWhatsAppPhoneNumber } from "@/lib/whatsapp-phone";
 import { POLL_AGGREGATE_MS } from "@/lib/poll-intervals";
 import {
@@ -68,6 +69,7 @@ import {
   Platform,
   Pressable,
   RefreshControl,
+  ScrollView,
   StyleSheet,
   View,
   useWindowDimensions,
@@ -139,7 +141,6 @@ import {
   type GroupMessagesSenderFilter,
   type ManagedWhatsAppGroupDraft,
   type SourceKey,
-  type WhatsAppConnectionCheckResult,
   type WhatsAppSyncSettingKey,
   type WorkspaceViewMode,
 } from "@/components/sources";
@@ -254,6 +255,14 @@ function SourcesContent({
   const colors = useColors();
   const { width } = useWindowDimensions();
   const compactLayout = width < 560;
+  const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const contentRef = useRef<React.ComponentRef<typeof View>>(null);
+  const scrollToSection = (node: React.ComponentRef<typeof View> | null) => {
+    if (!node || !contentRef.current) return;
+    node.measureLayout(contentRef.current, (_, y) =>
+      scrollRef.current?.scrollTo({ y: Math.max(0, y - 10), animated: false }),
+    );
+  };
   const isFocused = useIsFocused();
   const queryClient = useQueryClient();
   const connectionsQueryKey = [
@@ -353,8 +362,7 @@ function SourcesContent({
   });
   const [whatsappConnectionSheetOpen, setWhatsappConnectionSheetOpen] =
     useState(false);
-  const [connectionCheckResult, setConnectionCheckResult] =
-    useState<WhatsAppConnectionCheckResult | null>(null);
+  const [connectionChecked, setConnectionChecked] = useState(false);
   const sheetHandoffTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
     null,
   );
@@ -666,7 +674,7 @@ function SourcesContent({
   };
 
   const scheduleAfterConnectionSheetClose = (action: () => void) => {
-    setConnectionCheckResult(null);
+    setConnectionChecked(false);
     setWhatsappConnectionSheetOpen(false);
     scheduleModalHandoff(action);
   };
@@ -702,30 +710,18 @@ function SourcesContent({
 
   const checkWhatsAppConnection = async () => {
     if (refreshing) return;
-    setConnectionCheckResult(null);
+    setConnectionChecked(false);
     setRefreshing(true);
     try {
       const result = await connectionsQuery.refetch();
-      if (isFocused && result.data?.whatsapp) {
+      if (
+        isFocused &&
+        !result.isError &&
+        result.data?.whatsapp?.connectionState === "connected"
+      ) {
         await syncStatusQuery.refetch();
       }
-      if (result.isError) {
-        setConnectionCheckResult({
-          tone: "error",
-          message:
-            "تعذّر الوصول للخادم للتحقق من الجلسة. تحقق من الاتصال ثم حاول مجددًا.",
-        });
-      } else if (result.data?.whatsapp?.connectionState === "connected") {
-        setConnectionCheckResult({
-          tone: "success",
-          message: "الجلسة متصلة وتعمل بشكل سليم · تم الفحص الآن.",
-        });
-      } else {
-        setConnectionCheckResult({
-          tone: "error",
-          message: "جلسة واتساب غير نشطة حاليًا وتحتاج إلى إعادة ربط.",
-        });
-      }
+      setConnectionChecked(true);
     } finally {
       setRefreshing(false);
     }
@@ -866,7 +862,8 @@ function SourcesContent({
     if (savedPhone?.country) setWhatsappPhoneCountry(savedPhone.country);
     setWhatsappInput({
       instanceName: connections?.whatsapp?.instanceName,
-      phoneNumber: connections?.whatsapp?.phoneNumber ?? "",
+      phoneNumber:
+        savedPhone?.nationalNumber ?? connections?.whatsapp?.phoneNumber ?? "",
     });
   };
 
@@ -1384,12 +1381,7 @@ function SourcesContent({
     }
     const includeHistory = Boolean(archive || syncPreviousMessages);
     const parsedHistoryLimit = archive?.limit ?? Number(historyMessageLimit);
-    if (
-      includeHistory &&
-      (!Number.isInteger(parsedHistoryLimit) ||
-        parsedHistoryLimit < 1 ||
-        parsedHistoryLimit > 10_000)
-    ) {
+    if (includeHistory && !validSyncHistoryLimit(parsedHistoryLimit)) {
       const msg = "أدخل عدداً صحيحاً من 1 إلى 10000 لكل مجموعة.";
       setSyncNotice(msg);
       if (inModal) {
@@ -2843,6 +2835,8 @@ function SourcesContent({
 
   return (
     <Page
+      scrollRef={scrollRef}
+      contentRef={contentRef}
       stickyFooter={setupFooter}
       contentMaxWidth={
         !isPublishingAccounts ? 680 : includeWhatsApp ? 600 : undefined
@@ -3200,7 +3194,10 @@ function SourcesContent({
               connections.whatsapp.phoneNumber ||
               undefined
             }
+            onScrollTo={scrollToSection}
             status={syncStatusQuery.data}
+            lastUpdated={syncStatusQuery.dataUpdatedAt}
+            connectionUnknown={connectionsQuery.isError}
             groups={allSyncGroups}
             hasGroups={hasSyncGroups}
             loading={syncStatusQuery.isLoading}
@@ -3209,9 +3206,15 @@ function SourcesContent({
             syncing={syncInProgress}
             syncNotice={syncNotice}
             syncPreviousMessages={syncPreviousMessages}
-            onSyncPreviousMessagesChange={setSyncPreviousMessages}
+            onSyncPreviousMessagesChange={(enabled) => {
+              setSyncNotice(null);
+              setSyncPreviousMessages(enabled);
+            }}
             historyMessageLimit={historyMessageLimit}
-            onHistoryMessageLimitChange={setHistoryMessageLimit}
+            onHistoryMessageLimitChange={(value) => {
+              setSyncNotice(null);
+              setHistoryMessageLimit(value);
+            }}
             onUpdateSetting={(setting, enabled) =>
               void updateSyncSetting(setting, enabled)
             }
@@ -3219,7 +3222,7 @@ function SourcesContent({
             pendingLinkReviewCount={pendingLinkReviewCount}
             onOpenLinkReviews={(groupId) => openUnifiedLinkReviews(groupId)}
             onOpenConnectionSheet={() => {
-              setConnectionCheckResult(null);
+              setConnectionChecked(false);
               setWhatsappConnectionSheetOpen(true);
             }}
             onRefresh={() => void refreshSources()}
@@ -3298,16 +3301,20 @@ function SourcesContent({
           connections?.whatsapp?.phoneNumber ||
           null
         }
-        groupCount={allSyncGroups.length}
+        groupCount={
+          syncStatusQuery.isSuccess ? allSyncGroups.length : undefined
+        }
+        connectionState={connections?.whatsapp?.connectionState}
+        unavailable={connectionsQuery.isError}
         checking={refreshing}
-        checkResult={connectionCheckResult}
+        checked={connectionChecked}
         onCheckConnection={() => void checkWhatsAppConnection()}
         onReconnect={() => scheduleAfterConnectionSheetClose(connectWhatsApp)}
         onDisconnect={() =>
           scheduleAfterConnectionSheetClose(disconnectWhatsApp)
         }
         onClose={() => {
-          setConnectionCheckResult(null);
+          setConnectionChecked(false);
           setWhatsappConnectionSheetOpen(false);
         }}
       />
@@ -3336,7 +3343,10 @@ function SourcesContent({
             ? `+${parsed.countryCallingCode}`
             : undefined;
         })()}
-        onChangeInput={setWhatsappInput}
+        onChangeInput={(next) => {
+          setWhatsappError("");
+          setWhatsappInput(next);
+        }}
         onOpenCountryPicker={() => setCountryPickerOpen(true)}
         onSubmit={(requestNewCode) => {
           setWhatsappError("");
@@ -3353,7 +3363,10 @@ function SourcesContent({
       <CountryPickerModal
         visible={countryPickerOpen}
         selectedCountry={whatsappPhoneCountry}
-        onSelectCountry={(country) => setWhatsappPhoneCountry(country)}
+        onSelectCountry={(country) => {
+          setWhatsappError("");
+          setWhatsappPhoneCountry(country);
+        }}
         onClose={() => setCountryPickerOpen(false)}
       />
 
@@ -3426,6 +3439,7 @@ function SourcesContent({
           openUnifiedLinkReviews(null);
         }}
         viewMode={workspaceViewMode}
+        messageMode={groupMessagesFilter}
         onViewModeChange={(nextMode) => {
           setWorkspaceViewMode(nextMode);
           if (
@@ -3452,7 +3466,8 @@ function SourcesContent({
         }}
         onResync={
           activeGroupJid && !syncInProgress
-            ? () => void runWhatsAppSync(activeGroupJid, { inMessagesModal: true })
+            ? () =>
+                void runWhatsAppSync(activeGroupJid, { inMessagesModal: true })
             : undefined
         }
         onShowQuota={async () => {
@@ -3464,11 +3479,18 @@ function SourcesContent({
             });
             if (session !== groupMessagesSessionRef.current) return;
             const ai = subscription.usage.aiBreakdown;
-            AppAlert.alert("حصة الذكاء الاصطناعي", [
-              `الاستخدام المشترك: ${subscription.usage.aiGenerations} عملية`,
-              ai && `المتبقي: ${ai.remaining} · ربط الصور: ${ai.visionGrouping} من ${ai.visionLimit}`,
-              subscription.periodEnd && `التجدد: ${new Date(subscription.periodEnd).toLocaleDateString("ar", { timeZone: "UTC" })} (UTC)`,
-            ].filter(Boolean).join("\n"));
+            AppAlert.alert(
+              "حصة الذكاء الاصطناعي",
+              [
+                `الاستخدام المشترك: ${subscription.usage.aiGenerations} عملية`,
+                ai &&
+                  `المتبقي: ${ai.remaining} · ربط الصور: ${ai.visionGrouping} من ${ai.visionLimit}`,
+                subscription.periodEnd &&
+                  `التجدد: ${new Date(subscription.periodEnd).toLocaleDateString("ar", { timeZone: "UTC" })} (UTC)`,
+              ]
+                .filter(Boolean)
+                .join("\n"),
+            );
           } catch {
             if (session === groupMessagesSessionRef.current) {
               AppAlert.alert("تعذّر عرض الحصة", "تحقّق من الاتصال وحاول مجددًا.");

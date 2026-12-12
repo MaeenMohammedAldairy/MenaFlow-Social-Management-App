@@ -1,6 +1,38 @@
 import { StyleSheet } from "react-native";
 
 export const workspaceStyles = StyleSheet.create({
+  latestPill: {
+    marginTop: 6,
+    alignSelf: "center",
+    maxWidth: "94%",
+    minHeight: 44,
+    borderWidth: 1,
+    borderRadius: 24,
+    paddingHorizontal: 16,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    boxShadow: "0 3px 10px rgba(0,0,0,0.16)",
+    elevation: 4,
+  },
+  latestLabel: {
+    fontSize: 14,
+    fontWeight: "700",
+    flexShrink: 1,
+    textAlign: "center",
+  },
+  clearPeriod: {
+    alignSelf: "center",
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    borderWidth: 1,
+    minHeight: 44,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+  },
   sheet: {
     borderTopLeftRadius: 22,
     borderTopRightRadius: 22,
@@ -46,7 +78,7 @@ export const workspaceStyles = StyleSheet.create({
     marginHorizontal: 14,
   },
   activeTag: {
-    minHeight: 40,
+    minHeight: 44,
     paddingHorizontal: 10,
     borderRadius: 12,
     maxWidth: 230,
@@ -387,18 +419,22 @@ export const workspaceStyles = StyleSheet.create({
     textAlign: "right",
   },
   pairDivider: {
-    borderTopWidth: StyleSheet.hairlineWidth,
-    paddingTop: 6,
+    alignSelf: "center",
+    width: 30,
+    height: 30,
+    borderRadius: 15,
     alignItems: "center",
+    justifyContent: "center",
   },
+  singleThumb: { width: 112, height: 112 },
   reviewThumbRow: {
     flexDirection: "row",
     flexWrap: "wrap",
     gap: 6,
   },
   reviewThumbWrap: {
-    width: 60,
-    height: 60,
+    width: 76,
+    height: 76,
     borderRadius: 9,
     borderWidth: 1.5,
     overflow: "hidden",
@@ -449,14 +485,6 @@ export const workspaceStyles = StyleSheet.create({
   reviewSecondaryLabel: {
     fontSize: 12,
     fontWeight: "700",
-  },
-  reviewIconBtn: {
-    width: 44,
-    height: 44,
-    borderRadius: 10,
-    borderWidth: 1,
-    alignItems: "center",
-    justifyContent: "center",
   },
   toastBanner: {
     marginHorizontal: 12,
