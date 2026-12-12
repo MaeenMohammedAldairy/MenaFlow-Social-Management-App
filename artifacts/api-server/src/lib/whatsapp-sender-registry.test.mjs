@@ -18,7 +18,7 @@ mock.module("@workspace/db", {
   namedExports: { db: {}, menaWhatsAppSenders: {} },
 });
 mock.module("@workspace/db/schema", {
-  namedExports: { menaWhatsAppSenders: {} },
+  namedExports: { menaWhatsAppMessages: {}, menaWhatsAppSenders: {} },
 });
 
 const {

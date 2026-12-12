@@ -1,6 +1,57 @@
 import { StyleSheet } from "react-native";
 
 export const workspaceStyles = StyleSheet.create({
+  sheet: {
+    borderTopLeftRadius: 22,
+    borderTopRightRadius: 22,
+    overflow: "hidden",
+  },
+  sheetTitle: {
+    paddingHorizontal: 16,
+    fontSize: 16,
+    fontWeight: "800",
+    textAlign: "right",
+  },
+  menuOption: {
+    minHeight: 48,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    marginHorizontal: 14,
+    justifyContent: "center",
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  optionRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+    minHeight: 48,
+    flexWrap: "wrap",
+  },
+  wrap: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+    justifyContent: "space-between",
+  },
+  dateField: {
+    minHeight: 46,
+    paddingHorizontal: 12,
+    borderWidth: 1,
+    borderRadius: 12,
+    textAlign: "center",
+    writingDirection: "ltr",
+    fontSize: 16,
+    marginHorizontal: 14,
+  },
+  activeTag: {
+    minHeight: 40,
+    paddingHorizontal: 10,
+    borderRadius: 12,
+    maxWidth: 230,
+    justifyContent: "center",
+  },
   root: {
     flex: 1,
   },
@@ -13,8 +64,8 @@ export const workspaceStyles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   headerIconBtn: {
-    width: 36,
-    height: 36,
+    width: 44,
+    height: 44,
     borderRadius: 10,
     borderWidth: 1,
     alignItems: "center",
@@ -33,7 +84,7 @@ export const workspaceStyles = StyleSheet.create({
     maxWidth: "100%",
   },
   headerTitle: {
-    fontSize: 16,
+    fontSize: 17,
     fontWeight: "800",
     flexShrink: 1,
   },
@@ -47,7 +98,7 @@ export const workspaceStyles = StyleSheet.create({
     gap: 6,
   },
   selectToggleBtn: {
-    minHeight: 36,
+    minHeight: 44,
     paddingHorizontal: 11,
     borderRadius: 10,
     borderWidth: 1,
@@ -57,13 +108,6 @@ export const workspaceStyles = StyleSheet.create({
   selectToggleLabel: {
     fontSize: 12,
     fontWeight: "700",
-  },
-  dropdownPanel: {
-    maxHeight: 280,
-    borderBottomWidth: 1,
-  },
-  dropdownScroll: {
-    flexGrow: 0,
   },
   dropdownItem: {
     flexDirection: "row",
@@ -87,13 +131,6 @@ export const workspaceStyles = StyleSheet.create({
   dropdownItemSub: {
     fontSize: 12,
     textAlign: "right",
-  },
-  settingsDrawer: {
-    maxHeight: 340,
-    borderBottomWidth: 1,
-  },
-  settingsScroll: {
-    flexGrow: 0,
   },
   settingsContent: {
     paddingHorizontal: 14,
@@ -168,15 +205,12 @@ export const workspaceStyles = StyleSheet.create({
     justifyContent: "center",
   },
   miniPillText: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: "700",
   },
-  miniDivider: {
-    width: 6,
-  },
   toolbar: {
-    paddingVertical: 8,
-    gap: 8,
+    paddingVertical: 6,
+    gap: 6,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   searchRow: {
@@ -187,7 +221,7 @@ export const workspaceStyles = StyleSheet.create({
   },
   searchBox: {
     flex: 1,
-    minHeight: 38,
+    minHeight: 44,
     borderRadius: 10,
     borderWidth: 1,
     flexDirection: "row",
@@ -199,20 +233,6 @@ export const workspaceStyles = StyleSheet.create({
     flex: 1,
     fontSize: 13,
     paddingVertical: 6,
-  },
-  senderFilterBtn: {
-    minHeight: 38,
-    borderRadius: 10,
-    borderWidth: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-    paddingHorizontal: 10,
-    maxWidth: 132,
-  },
-  senderFilterText: {
-    fontSize: 12,
-    fontWeight: "700",
   },
   senderMenuRow: {
     flexDirection: "row",
@@ -226,29 +246,15 @@ export const workspaceStyles = StyleSheet.create({
     alignItems: "center",
   },
   filterChip: {
-    minHeight: 34,
+    justifyContent: "center",
+    maxWidth: "100%",
+    minHeight: 44,
     borderRadius: 999,
     borderWidth: 1,
     paddingHorizontal: 12,
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
-  },
-  filterChipText: {
-    fontSize: 12,
-    fontWeight: "700",
-  },
-  chipBadge: {
-    minWidth: 19,
-    height: 19,
-    borderRadius: 999,
-    paddingHorizontal: 5,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  chipBadgeText: {
-    fontSize: 10,
-    fontWeight: "800",
   },
   syncStrip: {
     flexDirection: "row",
@@ -268,12 +274,6 @@ export const workspaceStyles = StyleSheet.create({
     paddingTop: 12,
     gap: 12,
   },
-  skeletonList: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    padding: 36,
-  },
   emptyWrap: {
     paddingHorizontal: 20,
     paddingVertical: 36,
@@ -281,7 +281,7 @@ export const workspaceStyles = StyleSheet.create({
     gap: 12,
   },
   emptyActionBtn: {
-    minHeight: 38,
+    minHeight: 44,
     borderRadius: 10,
     paddingHorizontal: 18,
     alignItems: "center",
@@ -346,21 +346,6 @@ export const workspaceStyles = StyleSheet.create({
     fontSize: 12,
     fontWeight: "700",
   },
-  evidenceRow: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 5,
-  },
-  evidenceChip: {
-    borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: 999,
-    paddingHorizontal: 9,
-    paddingVertical: 3,
-  },
-  evidenceChipText: {
-    fontSize: 11,
-    fontWeight: "700",
-  },
   pairBox: {
     borderWidth: StyleSheet.hairlineWidth,
     borderRadius: 12,
@@ -371,7 +356,7 @@ export const workspaceStyles = StyleSheet.create({
     gap: 5,
   },
   pairEndpointLabel: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: "700",
     textAlign: "right",
   },
@@ -420,7 +405,7 @@ export const workspaceStyles = StyleSheet.create({
   },
   reviewPrimaryBtn: {
     flex: 1,
-    minHeight: 38,
+    minHeight: 44,
     borderRadius: 10,
     flexDirection: "row",
     alignItems: "center",
@@ -433,7 +418,7 @@ export const workspaceStyles = StyleSheet.create({
     fontWeight: "800",
   },
   reviewSecondaryBtn: {
-    minHeight: 38,
+    minHeight: 44,
     borderRadius: 10,
     borderWidth: 1,
     alignItems: "center",
@@ -445,8 +430,8 @@ export const workspaceStyles = StyleSheet.create({
     fontWeight: "700",
   },
   reviewIconBtn: {
-    width: 38,
-    height: 38,
+    width: 44,
+    height: 44,
     borderRadius: 10,
     borderWidth: 1,
     alignItems: "center",
@@ -479,19 +464,16 @@ export const workspaceStyles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingHorizontal: 16,
-    paddingTop: 10,
-    gap: 10,
+    paddingHorizontal: 12,
+    paddingTop: 8,
+    gap: 4,
   },
   undoText: {
     fontSize: 13,
     fontWeight: "700",
   },
   undoBtn: {
-    minHeight: 34,
+    minHeight: 44,
     borderRadius: 9,
     paddingHorizontal: 14,
     alignItems: "center",
@@ -511,7 +493,7 @@ export const workspaceStyles = StyleSheet.create({
     gap: 8,
   },
   batchPrimaryBtn: {
-    minHeight: 38,
+    minHeight: 44,
     borderRadius: 10,
     flexDirection: "row",
     alignItems: "center",

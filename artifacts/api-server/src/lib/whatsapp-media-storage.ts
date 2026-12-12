@@ -148,19 +148,30 @@ export async function readMediaObject(objectPath: string): Promise<Buffer> {
 
 export async function streamMediaObject(
   objectPath: string,
-): Promise<{ stream: Readable; contentLength: string | null }> {
+  range?: string,
+): Promise<{ stream: Readable; contentLength: string | null; contentRange?: string | null; unsatisfied?: boolean }> {
   const config = storageConfig();
   if (!config) throw new Error("SUPABASE_STORAGE_CONFIGURATION_REQUIRED");
   const response = await fetch(objectUrl(config, objectPath), {
-    headers: storageHeaders(config),
+    headers: { ...storageHeaders(config), ...(range ? { Range: range } : {}) },
     signal: AbortSignal.timeout(120_000),
   });
+  if (range && response.status === 416) {
+    await response.body?.cancel();
+    return {
+      stream: Readable.from([]),
+      contentLength: "0",
+      contentRange: response.headers.get("content-range"),
+      unsatisfied: true,
+    };
+  }
   if (!response.ok) {
     throw new Error(`SUPABASE_STORAGE_READ_HTTP_${response.status}`);
   }
   if (!response.body) throw new Error("SUPABASE_STORAGE_RESPONSE_BODY_MISSING");
   return {
     stream: Readable.fromWeb(response.body),
+    contentRange: response.status === 206 ? response.headers.get("content-range") : null,
     contentLength: response.headers.get("content-length"),
   };
 }

@@ -3,7 +3,7 @@ import {
   ActivityIndicator,
   Platform,
   Pressable,
-  ScrollView,
+  TextInput,
   StyleSheet,
   View,
 } from "react-native";
@@ -81,6 +81,8 @@ export function WhatsAppGroupSettingsPanel({
   onNotice: (tone: NoticeTone, message: string) => void;
 }) {
   const colors = useColors();
+  const [query, setQuery] = useState("");
+  const [limit, setLimit] = useState(12);
   const [senders, setSenders] = useState<WhatsAppGroupSender[]>([]);
   const [sendersLoading, setSendersLoading] = useState(false);
   const [sendersError, setSendersError] = useState<string | null>(null);
@@ -184,254 +186,286 @@ export function WhatsAppGroupSettingsPanel({
     ],
   );
 
+  const results = senders.filter((s) =>
+    [s.displayName, s.phoneDigits, s.senderKey, s.lidId].some((v) =>
+      v?.toLowerCase().includes(query.trim().toLowerCase()),
+    ),
+  );
   if (!visible || !groupId) return null;
 
   return (
-    <View
-      style={[
-        styles.settingsDrawer,
-        {
-          backgroundColor: colors.card,
-          borderBottomColor: colors.border,
-        },
-      ]}
-    >
-      <ScrollView
-        style={styles.settingsScroll}
-        contentContainerStyle={styles.settingsContent}
-      >
-        <View style={styles.settingsSection}>
-          <View style={styles.settingsHeaderRow}>
-            <Text style={[styles.settingsTitle, { color: colors.foreground }]}>
-              وضع ربط الرسائل
-            </Text>
-            {automationSaving ? (
-              <ActivityIndicator size="small" color={colors.primary} />
-            ) : null}
-          </View>
-          <View style={styles.segmentRow}>
-            {AUTOMATION_MODES.map((mode) => {
-              const active = automation === mode;
-              return (
-                <Pressable
-                  key={mode}
-                  accessibilityRole="button"
-                  accessibilityState={{
-                    selected: active,
-                    disabled: automationSaving,
-                  }}
-                  disabled={automationSaving}
-                  onPress={() => onAutomationChange(mode)}
+    <View style={styles.settingsContent}>
+      <View style={styles.settingsSection}>
+        <View style={styles.settingsHeaderRow}>
+          <Text style={[styles.settingsTitle, { color: colors.foreground }]}>
+            وضع ربط الرسائل
+          </Text>
+          {automationSaving ? (
+            <ActivityIndicator size="small" color={colors.primary} />
+          ) : null}
+        </View>
+        <View style={styles.segmentRow}>
+          {AUTOMATION_MODES.map((mode) => {
+            const active = automation === mode;
+            return (
+              <Pressable
+                key={mode}
+                accessibilityRole="button"
+                accessibilityState={{
+                  selected: active,
+                  disabled: automationSaving,
+                }}
+                disabled={automationSaving}
+                onPress={() => onAutomationChange(mode)}
+                style={[
+                  styles.segmentBtn,
+                  {
+                    backgroundColor: active
+                      ? colors.primary
+                      : colors.background,
+                    borderColor: active ? colors.primary : colors.controlBorder,
+                  },
+                ]}
+              >
+                <Text
                   style={[
-                    styles.segmentBtn,
+                    styles.segmentLabel,
                     {
-                      backgroundColor: active
-                        ? colors.primary
-                        : colors.background,
-                      borderColor: active
-                        ? colors.primary
-                        : colors.controlBorder,
+                      color: active
+                        ? colors.primaryForeground
+                        : colors.foreground,
                     },
                   ]}
                 >
-                  <Text
-                    style={[
-                      styles.segmentLabel,
-                      {
-                        color: active
-                          ? colors.primaryForeground
-                          : colors.foreground,
-                      },
-                    ]}
-                  >
-                    {linkAutomationLabelAr(mode)}
-                  </Text>
-                </Pressable>
-              );
-            })}
+                  {linkAutomationLabelAr(mode)}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+        <Text style={[styles.settingsHint, { color: colors.mutedForeground }]}>
+          {linkAutomationDescriptionAr(automation)}
+        </Text>
+      </View>
+
+      <View
+        style={[
+          styles.settingsSection,
+          {
+            borderTopWidth: StyleSheet.hairlineWidth,
+            borderTopColor: colors.border,
+            paddingTop: 10,
+          },
+        ]}
+      >
+        <View style={styles.settingsHeaderRow}>
+          <View style={styles.reviewTitleRow}>
+            <Icon name="users" size={14} color={colors.primary} />
+            <Text style={[styles.settingsTitle, { color: colors.foreground }]}>
+              صلاحيات المُرسلين
+            </Text>
           </View>
+          {autoUndone24h > 0 ? (
+            <Text style={[styles.settingsHint, { color: colors.warning }]}>
+              فصل تلقائي (٢٤ س): {formatArabicNumber(autoUndone24h)}
+            </Text>
+          ) : null}
+        </View>
+        <Text style={[styles.settingsHint, { color: colors.mutedForeground }]}>
+          يُستخدم الدور لتمييز المورّد عن المشتري، وتؤثر الثقة في قرارات الربط
+          التلقائي.
+        </Text>
+        {senders.length > 0 ? (
+          <TextInput
+            accessibilityLabel="بحث في المرسلين"
+            placeholder="الاسم أو الرقم"
+            placeholderTextColor={colors.mutedForeground}
+            style={[
+              styles.dateField,
+              {
+                writingDirection: "rtl",
+                textAlign: "right",
+                color: colors.foreground,
+                borderColor: colors.controlBorder,
+              },
+            ]}
+            value={query}
+            onChangeText={(q) => {
+              setQuery(q);
+              setLimit(12);
+            }}
+          />
+        ) : null}
+        {sendersLoading && senders.length === 0 ? (
+          <ActivityIndicator size="small" color={colors.primary} />
+        ) : sendersError ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="إعادة محاولة تحميل المرسلين"
+            onPress={() => void loadSenders()}
+          >
+            <Text style={[styles.settingsHint, { color: colors.destructive }]}>
+              {sendersError} · اضغط لإعادة المحاولة
+            </Text>
+          </Pressable>
+        ) : senders.length === 0 ? (
           <Text
             style={[styles.settingsHint, { color: colors.mutedForeground }]}
           >
-            {linkAutomationDescriptionAr(automation)}
+            لا يوجد مُرسلون مسجّلون لهذه المجموعة بعد.
           </Text>
-        </View>
-
-        <View
-          style={[
-            styles.settingsSection,
-            {
-              borderTopWidth: StyleSheet.hairlineWidth,
-              borderTopColor: colors.border,
-              paddingTop: 10,
-            },
-          ]}
-        >
-          <View style={styles.settingsHeaderRow}>
-            <View style={styles.reviewTitleRow}>
-              <Icon name="users" size={14} color={colors.primary} />
-              <Text
-                style={[styles.settingsTitle, { color: colors.foreground }]}
+        ) : !results.length ? (
+          <Text style={{ color: colors.foreground }}>لا يوجد مرسل مطابق</Text>
+        ) : (
+          results.slice(0, limit).map((sender) => {
+            const busy = savingSenderKey === sender.senderKey;
+            const display = formatSenderIdentity({
+              displayName: sender.displayName,
+              phoneDigits: sender.phoneDigits,
+              lidId: sender.lidId,
+              senderKey: sender.senderKey,
+            });
+            return (
+              <View
+                key={sender.senderKey}
+                style={[
+                  styles.senderRow,
+                  {
+                    backgroundColor: colors.background,
+                    borderColor: colors.border,
+                    opacity: busy ? 0.6 : 1,
+                  },
+                ]}
               >
-                صلاحيات المُرسلين
-              </Text>
-            </View>
-            {autoUndone24h > 0 ? (
-              <Text style={[styles.settingsHint, { color: colors.warning }]}>
-                فصل تلقائي (٢٤ س): {formatArabicNumber(autoUndone24h)}
-              </Text>
-            ) : null}
-          </View>
-          {sendersLoading && senders.length === 0 ? (
-            <ActivityIndicator size="small" color={colors.primary} />
-          ) : sendersError ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="إعادة محاولة تحميل المرسلين"
-              onPress={() => void loadSenders()}
-            >
-              <Text
-                style={[styles.settingsHint, { color: colors.destructive }]}
-              >
-                {sendersError} · اضغط لإعادة المحاولة
-              </Text>
-            </Pressable>
-          ) : senders.length === 0 ? (
-            <Text
-              style={[styles.settingsHint, { color: colors.mutedForeground }]}
-            >
-              لا يوجد مُرسلون مسجّلون لهذه المجموعة بعد.
-            </Text>
-          ) : (
-            senders.slice(0, 12).map((sender) => {
-              const busy = savingSenderKey === sender.senderKey;
-              const display = formatSenderIdentity({
-                displayName: sender.displayName,
-                phoneDigits: sender.phoneDigits,
-                lidId: sender.lidId,
-                senderKey: sender.senderKey,
-              });
-              return (
-                <View
-                  key={sender.senderKey}
-                  style={[
-                    styles.senderRow,
-                    {
-                      backgroundColor: colors.background,
-                      borderColor: colors.border,
-                      opacity: busy ? 0.6 : 1,
-                    },
-                  ]}
-                >
-                  <View style={styles.senderTopRow}>
-                    <Text
-                      style={[styles.senderName, { color: colors.foreground }]}
-                      numberOfLines={1}
-                    >
-                      {display}
-                    </Text>
-                    <Text
-                      style={[
-                        styles.reviewTimeText,
-                        { color: colors.mutedForeground },
-                      ]}
-                    >
-                      {formatArabicNumber(sender.productMessageCount)} عرض
-                    </Text>
-                  </View>
-                  <View style={styles.senderChipsRow}>
-                    {SENDER_ROLES.map((role) => {
-                      const active = sender.role === role;
-                      return (
-                        <Pressable
-                          key={role}
-                          accessibilityRole="radio"
-                          accessibilityState={{
-                            checked: active,
-                            disabled: Boolean(savingSenderKey),
-                          }}
-                          disabled={Boolean(savingSenderKey)}
-                          onPress={() => void updateSender(sender, { role })}
-                          style={[
-                            styles.miniPill,
-                            {
-                              backgroundColor: active
-                                ? colors.primary
-                                : colors.card,
-                              borderColor: active
-                                ? colors.primary
-                                : colors.controlBorder,
-                            },
-                          ]}
-                        >
-                          <Text
-                            style={[
-                              styles.miniPillText,
-                              {
-                                color: active
-                                  ? colors.primaryForeground
-                                  : colors.foreground,
-                              },
-                            ]}
-                          >
-                            {senderRoleLabelAr(role)}
-                          </Text>
-                        </Pressable>
-                      );
-                    })}
-                    <View style={styles.miniDivider} />
-                    {SENDER_TRUSTS.map((trust) => {
-                      const active = sender.trust === trust;
-                      return (
-                        <Pressable
-                          key={trust}
-                          accessibilityRole="radio"
-                          accessibilityState={{
-                            checked: active,
-                            disabled: Boolean(savingSenderKey),
-                          }}
-                          disabled={Boolean(savingSenderKey)}
-                          onPress={() => void updateSender(sender, { trust })}
-                          style={[
-                            styles.miniPill,
-                            {
-                              backgroundColor: active
-                                ? trust === "muted"
-                                  ? colors.destructive
-                                  : colors.accent
-                                : colors.card,
-                              borderColor: active
-                                ? trust === "muted"
-                                  ? colors.destructive
-                                  : colors.primary
-                                : colors.controlBorder,
-                            },
-                          ]}
-                        >
-                          <Text
-                            style={[
-                              styles.miniPillText,
-                              {
-                                color: active
-                                  ? trust === "muted"
-                                    ? colors.primaryForeground
-                                    : colors.accentForeground
-                                  : colors.foreground,
-                              },
-                            ]}
-                          >
-                            {senderTrustLabelAr(trust)}
-                          </Text>
-                        </Pressable>
-                      );
-                    })}
-                  </View>
+                <View style={styles.senderTopRow}>
+                  <Text
+                    style={[styles.senderName, { color: colors.foreground }]}
+                    numberOfLines={1}
+                  >
+                    {display}
+                  </Text>
+                  <Text
+                    style={[
+                      styles.reviewTimeText,
+                      { color: colors.mutedForeground },
+                    ]}
+                  >
+                    {sender.messageCount != null
+                      ? `${formatArabicNumber(sender.messageCount)} رسالة · `
+                      : ""}
+                    {formatArabicNumber(sender.productMessageCount)} عرض
+                  </Text>
                 </View>
-              );
-            })
-          )}
-        </View>
-      </ScrollView>
+                <Text style={{ color: colors.mutedForeground, fontSize: 13 }}>
+                  دور المرسل
+                </Text>
+                <View style={styles.senderChipsRow}>
+                  {SENDER_ROLES.map((role) => {
+                    const active = sender.role === role;
+                    return (
+                      <Pressable
+                        key={role}
+                        accessibilityRole="radio"
+                        accessibilityState={{
+                          checked: active,
+                          disabled: Boolean(savingSenderKey),
+                        }}
+                        disabled={Boolean(savingSenderKey)}
+                        onPress={() => void updateSender(sender, { role })}
+                        style={[
+                          styles.miniPill,
+                          {
+                            backgroundColor: active
+                              ? colors.primary
+                              : colors.card,
+                            borderColor: active
+                              ? colors.primary
+                              : colors.controlBorder,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.miniPillText,
+                            {
+                              color: active
+                                ? colors.primaryForeground
+                                : colors.foreground,
+                            },
+                          ]}
+                        >
+                          {senderRoleLabelAr(role)}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+                <Text style={{ color: colors.mutedForeground, fontSize: 13 }}>
+                  مستوى الثقة
+                </Text>
+                <View style={styles.senderChipsRow}>
+                  {SENDER_TRUSTS.map((trust) => {
+                    const active = sender.trust === trust;
+                    return (
+                      <Pressable
+                        key={trust}
+                        accessibilityRole="radio"
+                        accessibilityState={{
+                          checked: active,
+                          disabled: Boolean(savingSenderKey),
+                        }}
+                        disabled={Boolean(savingSenderKey)}
+                        onPress={() => void updateSender(sender, { trust })}
+                        style={[
+                          styles.miniPill,
+                          {
+                            backgroundColor: active
+                              ? trust === "muted"
+                                ? colors.destructive
+                                : colors.accent
+                              : colors.card,
+                            borderColor: active
+                              ? trust === "muted"
+                                ? colors.destructive
+                                : colors.primary
+                              : colors.controlBorder,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.miniPillText,
+                            {
+                              color: active
+                                ? trust === "muted"
+                                  ? colors.primaryForeground
+                                  : colors.accentForeground
+                                : colors.foreground,
+                            },
+                          ]}
+                        >
+                          {senderTrustLabelAr(trust)}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
+            );
+          })
+        )}
+        {results.length > limit ? (
+          <Pressable
+            accessibilityRole="button"
+            style={[styles.miniPill, { borderColor: colors.primary }]}
+            onPress={() => setLimit(results.length)}
+          >
+            <Text style={{ color: colors.primary }}>
+              عرض جميع المرسلين ({results.length})
+            </Text>
+          </Pressable>
+        ) : null}
+      </View>
     </View>
   );
 }

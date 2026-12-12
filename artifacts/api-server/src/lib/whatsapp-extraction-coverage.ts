@@ -107,6 +107,7 @@ export function whatsappExtractionCoverage(
 export type WhatsAppGroupJobDisplay = {
   status: "processing" | "pending" | "waiting_media" | "waiting_association" | "failed" | null;
   outcome: "needs_text" | "quota_paused" | null;
+  failureHint?: string;
 };
 
 /** Active work takes precedence; otherwise report only the newest terminal job,
@@ -142,7 +143,18 @@ export function whatsappGroupJobDisplay(
   }
   const latest = relevant.filter((job) => job.status === "complete" || job.status === "failed")
     .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime() || b.messageId.localeCompare(a.messageId))[0];
-  if (latest?.status === "failed") return { status: "failed", outcome: null };
+  if (latest?.status === "failed") {
+    // Only return fixed copy. The provider error can contain private message data.
+    const hints: Record<string, string> = {
+      FAILED_MEDIA_UNRECOVERABLE: "لم تصل الوسائط. تحقّق من توفرها قبل إعادة المحاولة.",
+      FAILED_ASSOCIATED_MESSAGE_UNAVAILABLE: "إحدى الرسائل المرتبطة غير متاحة. راجع الربط أولًا.",
+      FAILED_MODEL_RESPONSE: "تعذّر الحصول على نتيجة من خدمة التحليل. حاول مجددًا لاحقًا.",
+      FAILED_PERSISTENCE: "تعذّر حفظ نتيجة التحليل. أعد المحاولة.",
+    };
+    const code = latest.reasonCode;
+    const failureHint = code && Object.hasOwn(hints, code) ? hints[code] : null;
+    return { status: "failed", outcome: null, ...(failureHint ? { failureHint } : {}) };
+  }
   return { status: null, outcome: latest?.lastError === "PRODUCT_TEXT_REQUIRED" ? "needs_text" : null };
 }
 

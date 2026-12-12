@@ -21,6 +21,7 @@ mock.module("@workspace/db/schema", {
     menaWhatsAppLinkCandidates: table("menaWhatsAppLinkCandidates"),
     menaWhatsAppContentAssociations: table("menaWhatsAppContentAssociations"),
     // Reached through the sender-registry import graph.
+    menaWhatsAppMessages: table("menaWhatsAppMessages"),
     menaWhatsAppSenders: table("menaWhatsAppSenders"),
   },
 });

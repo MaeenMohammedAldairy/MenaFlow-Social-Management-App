@@ -40,6 +40,9 @@ test("group status favors active work, then the newest terminal outcome", async 
   assert.deepEqual(whatsappGroupJobDisplay(["a", "b"], [job("a", "failed", "x", "01"), job("b", "complete", null, "03")]), { status: null, outcome: null });
   assert.deepEqual(whatsappGroupJobDisplay(["a", "b"], [needsText, job("b", "failed", "x", "03")]), { status: "failed", outcome: null });
   assert.deepEqual(whatsappGroupJobDisplay(["b"], [needsText]), { status: null, outcome: null });
+  const failure = whatsappGroupJobDisplay(["a"], [job("a", "failed", "private", "02", "FAILED_MODEL_RESPONSE")]);
+  assert.match(failure.failureHint, /خدمة التحليل/);
+  assert.doesNotMatch(JSON.stringify(failure), /private/);
   const quotaPaused = job(
     "a",
     "pending",

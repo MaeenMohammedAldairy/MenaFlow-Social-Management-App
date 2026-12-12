@@ -778,7 +778,7 @@ export const GetWhatsAppProductExtractionsResponse = zod.object({
   "sourceJob": zod.object({
   "groupJid": zod.string().optional().describe('WhatsApp group containing the workspace-scoped source message, when available.'),
   "status": zod.union([zod.literal('processing'),zod.literal('pending'),zod.literal('waiting_media'),zod.literal('waiting_association'),zod.literal('failed'),zod.literal(null)]).nullable(),
-  "outcome": zod.union([zod.literal('needs_text'),zod.literal(null)]).nullable()
+  "outcome": zod.union([zod.literal('needs_text'),zod.literal('quota_paused'),zod.literal(null)]).nullable()
 }).optional(),
   "pendingJobs": zod.object({
   "pending": zod.number().int(),
@@ -3358,7 +3358,7 @@ export const ListWhatsAppGroupMessagesQueryParams = zod.object({
   "limit": zod.coerce.number().int().min(listWhatsAppGroupMessagesQueryLimitMin).optional(),
   "sort": zod.enum(['asc', 'desc']).optional(),
   "q": zod.string().optional().describe('Optional case-insensitive text search across message body, caption, and sender name'),
-  "filter": zod.enum(['all', 'actionable', 'media', 'processed', 'issues', 'offers', 'unlinked', 'text_only', 'extracted', 'unanalyzed', 'failed', 'paused', 'waiting']).optional().describe('Optional message category filter applied before pagination'),
+  "filter": zod.enum(['all', 'actionable', 'media', 'image', 'video', 'album', 'text', 'processing', 'processed', 'issues', 'offers', 'unlinked', 'text_only', 'extracted', 'unanalyzed', 'failed', 'paused', 'waiting']).optional().describe('Optional message category filter applied before pagination'),
   "sender": zod.enum(['all', 'merchant', 'customer']).optional().describe('Optional sender origin filter (merchant = fromMe true, customer = fromMe false)')
 })
 
@@ -3427,7 +3427,8 @@ export const ListWhatsAppGroupMessagesResponse = zod.object({
   "detachedFromBundleId": zod.string().nullish().describe('Accepted bundle id this message was explicitly detached from via per-photo override, enabling in-place re-inclusion.'),
   "extractionCoverage": zod.enum(['not_analyzed', 'current', 'changed', 'unknown']).optional().describe('Membership coverage of the latest successful analysis; unknown for legacy snapshots or conflicting albums.'),
   "extractionJobStatus": zod.union([zod.literal('processing'),zod.literal('pending'),zod.literal('waiting_media'),zod.literal('waiting_association'),zod.literal('failed'),zod.literal(null)]).nullish(),
-  "extractionJobOutcome": zod.union([zod.literal('needs_text'),zod.literal(null)]).nullish().describe('Latest settled group job could not find readable text or a usable image.'),
+  "extractionJobOutcome": zod.union([zod.literal('needs_text'),zod.literal('quota_paused'),zod.literal(null)]).nullish().describe('Latest readable outcome or pause pending quota renewal.'),
+  "extractionFailureHint": zod.string().nullish().describe('Localized actionable explanation, never the raw job error.'),
   "contentBundleMedia": zod.array(zod.object({
   "id": zod.string(),
   "messageId": zod.string().optional(),
@@ -3511,7 +3512,8 @@ export const ListWhatsAppGroupMessagesResponse = zod.object({
   "detachedFromBundleId": zod.string().nullish().describe('Accepted bundle id this message was explicitly detached from via per-photo override, enabling in-place re-inclusion.'),
   "extractionCoverage": zod.enum(['not_analyzed', 'current', 'changed', 'unknown']).optional().describe('Membership coverage of the latest successful analysis; unknown for legacy snapshots or conflicting albums.'),
   "extractionJobStatus": zod.union([zod.literal('processing'),zod.literal('pending'),zod.literal('waiting_media'),zod.literal('waiting_association'),zod.literal('failed'),zod.literal(null)]).nullish(),
-  "extractionJobOutcome": zod.union([zod.literal('needs_text'),zod.literal(null)]).nullish().describe('Latest settled group job could not find readable text or a usable image.'),
+  "extractionJobOutcome": zod.union([zod.literal('needs_text'),zod.literal('quota_paused'),zod.literal(null)]).nullish().describe('Latest readable outcome or pause pending quota renewal.'),
+  "extractionFailureHint": zod.string().nullish().describe('Localized actionable explanation, never the raw job error.'),
   "contentBundleMedia": zod.array(zod.object({
   "id": zod.string(),
   "messageId": zod.string().optional(),
@@ -4252,6 +4254,7 @@ export const ListWhatsAppGroupSendersResponse = zod.object({
   "displayName": zod.string().nullable(),
   "role": zod.enum(['supplier', 'buyer', 'unknown']),
   "trust": zod.enum(['trusted', 'normal', 'muted']),
+  "messageCount": zod.number().int().optional().describe('Saved group messages across the known sender aliases.'),
   "productMessageCount": zod.number().int(),
   "lastSeenAt": zod.string().datetime({"offset":true}).nullable(),
   "createdAt": zod.string().datetime({"offset":true}),
@@ -4285,6 +4288,7 @@ export const UpdateWhatsAppSenderPolicyResponse = zod.object({
   "displayName": zod.string().nullable(),
   "role": zod.enum(['supplier', 'buyer', 'unknown']),
   "trust": zod.enum(['trusted', 'normal', 'muted']),
+  "messageCount": zod.number().int().optional().describe('Saved group messages across the known sender aliases.'),
   "productMessageCount": zod.number().int(),
   "lastSeenAt": zod.string().datetime({"offset":true}).nullable(),
   "createdAt": zod.string().datetime({"offset":true}),

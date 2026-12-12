@@ -106,7 +106,8 @@ function serializeWhatsAppMessageMedia(
     downloadStatus: media.downloadStatus,
     failureReason: media.failureReason,
     url: publicUrl.url,
-    thumbnailUrl: thumbnailUrl.url,
+    // A video URL is not a poster: loading it as an image wastes the entire download.
+    thumbnailUrl: media.mediaType === "video" && thumbnailUrl === publicUrl ? null : thumbnailUrl.url,
     accessError: publicUrl.accessError,
     createdAt: media.createdAt.toISOString(),
   };
@@ -115,7 +116,12 @@ function serializeWhatsAppMessageMedia(
 async function mediaResponse(
   media: ServableWhatsAppMedia,
   variant: "original" | "thumbnail" | "instagram-jpeg",
+  req: import("express").Request,
 ) {
+  // Video players (especially AVPlayer) probe a few bytes before starting playback.
+  const range = variant === "original" && media.mediaType === "video" &&
+    /^bytes=(?:\d{1,16}-\d{0,16}|-\d{1,16})$/.test(req.headers.range ?? "")
+    ? req.headers.range : undefined;
   if (!media.storagePath) throw new Error("MEDIA_FILE_MISSING");
   const thumbnailPath =
     variant === "thumbnail" &&
@@ -149,9 +155,11 @@ async function mediaResponse(
   }
   if (media.storageProvider === "supabase") {
     assertMediaObjectPath(storagePath);
-    const storedObject = await streamMediaObject(storagePath);
+    const storedObject = await streamMediaObject(storagePath, range);
     return {
       stream: storedObject.stream,
+      contentRange: storedObject.contentRange,
+      unsatisfied: storedObject.unsatisfied,
       contentLength: storedObject.contentLength,
       mimeType: useThumbnail
         ? "image/webp"
@@ -168,9 +176,14 @@ async function mediaResponse(
   }
   const file = await stat(resolvedPath);
   if (!file.isFile() || file.size === 0) throw new Error("MEDIA_FILE_MISSING");
+  const ranges = range ? req.range(file.size) : undefined;
+  const part = Array.isArray(ranges) ? ranges[0] : undefined;
+  const unsatisfied = ranges === -1;
   return {
-    stream: createReadStream(resolvedPath),
-    contentLength: String(file.size),
+    unsatisfied,
+    stream: unsatisfied ? Readable.from([]) : createReadStream(resolvedPath, part),
+    contentLength: unsatisfied ? "0" : String(part ? part.end - part.start + 1 : file.size),
+    contentRange: unsatisfied ? `bytes */${file.size}` : part ? `bytes ${part.start}-${part.end}/${file.size}` : null,
     mimeType: useThumbnail
       ? "image/webp"
       : media.mimeType || "application/octet-stream",
@@ -184,8 +197,12 @@ async function sendMediaResponse(
   res: import("express").Response,
   file: Awaited<ReturnType<typeof mediaResponse>>,
 ) {
+  if (file.mimeType.startsWith("video/")) res.setHeader("Accept-Ranges", "bytes");
+  if (file.unsatisfied) res.status(416);
+  else if (file.contentRange) res.status(206);
+  if (file.contentRange) res.setHeader("Content-Range", file.contentRange);
   res.setHeader("Content-Type", file.mimeType);
-  const safeFileName = file.fileName.replace(/[\r\n"\\]/g, "_").slice(0, 200);
+  const safeFileName = file.fileName.replace(/[^ -~]/g, "_").replace(/[\r\n"\\]/g, "_").slice(0, 200);
   res.setHeader(
     "Content-Disposition",
     `inline; filename="${safeFileName || "attachment"}"`,
@@ -466,6 +483,7 @@ router.get(
       const filter =
         rawFilter === "actionable" ||
         rawFilter === "media" ||
+        rawFilter === "image" || rawFilter === "video" || rawFilter === "album" || rawFilter === "text" || rawFilter === "processing" ||
         rawFilter === "processed" ||
         rawFilter === "offers" || rawFilter === "unlinked" || rawFilter === "text_only" ||
         rawFilter === "extracted" || rawFilter === "unanalyzed" || rawFilter === "failed" ||
@@ -565,6 +583,16 @@ router.get(
           if (filter === "text_only") messagePredicates.push(eq(m.mediaAvailable, false));
           messagePredicates.push(sql`length(${text}) >= 8 and ${text} ~* '(سعر|عرض|ريال|ر.س|دولار|درهم|متوفر|[0-9٠-٩]{3,})'`);
         }
+      }
+      if (filter === "album") {
+        messagePredicates.push(sql`${m.mediaGroupId} is not null`, inArray(m.mediaGroupSource, [...WHATSAPP_MEDIA_GROUP_SOURCES]));
+      } else if (filter === "image" || filter === "video") {
+        messagePredicates.push(ilike(m.messageType, `${filter}%`));
+      } else if (filter === "text") {
+        messagePredicates.push(eq(m.mediaAvailable, false), sql`length(trim(concat_ws(' ', ${m.textBody}, ${m.caption}))) > 0`);
+      } else if (filter === "processing") {
+        const job = whatsappProductExtractionJobs;
+        messagePredicates.push(sql`exists (select 1 from ${job} where ${job.workspaceId} = ${workspaceId} and ${job.messageId} = ${m.id} and ${job.status} = 'processing')`);
       }
       if (filter === "media") {
         messagePredicates.push(eq(menaWhatsAppMessages.mediaAvailable, true));
@@ -1189,6 +1217,7 @@ router.get(
           ),
           extractionJobStatus: extractionJob.status,
           extractionJobOutcome: extractionJob.outcome,
+          extractionFailureHint: extractionJob.failureHint ?? null,
           contentBundleMedia: [] as ReturnType<
             typeof serializeWhatsAppMessageMedia
           >[],
@@ -1406,7 +1435,7 @@ router.get("/social/whatsapp/public-media/:mediaId", async (req, res) => {
       res.status(400).json({ error: "تحويل JPEG متاح للصور فقط." });
       return;
     }
-    const file = await mediaResponse(media, variant);
+    const file = await mediaResponse(media, variant, req);
     res.setHeader("Cache-Control", "private, max-age=300");
     await sendMediaResponse(res, file);
   } catch (error) {
@@ -1441,7 +1470,7 @@ router.get(
         return;
       }
 
-      const file = await mediaResponse(media, "original");
+      const file = await mediaResponse(media, "original", req);
       await sendMediaResponse(res, file);
     } catch (error) {
       logger.error({ error }, "Error serving WhatsApp media");
