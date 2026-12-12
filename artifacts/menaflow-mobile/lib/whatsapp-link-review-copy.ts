@@ -1,3 +1,4 @@
+import type { WhatsAppLinkReviewItem } from "@workspace/api-client-react";
 import { formatArabicNumber } from "./formatting.ts";
 
 export type LinkAutomationMode = "auto" | "suggest" | "manual";
@@ -21,6 +22,32 @@ export function groupProductReviews<T extends {
     groups.set(key, siblings);
   });
   return [...groups.values()];
+}
+
+// A WhatsApp album is linked by message, not by the media file ID.
+export function reviewPhotoSelection(
+  item: WhatsAppLinkReviewItem,
+  unchecked: Record<string, true> = {},
+) {
+  const ids = [...new Set((item.candidateMessageIds.length
+    ? item.candidateMessageIds
+    : (item.candidateMessage?.media ?? []).map((media) => media.messageId)
+  ).filter((id) => id && id !== item.sourceMessage.id))];
+  const checked = ids.filter((id) => !unchecked[id]);
+  const anchor = item.candidateMessage?.id || ids[0];
+  return {
+    ids,
+    checked,
+    anchor,
+    valid: Boolean(anchor && anchor !== item.sourceMessage.id) && (ids.length < 2 || checked.length > 0),
+  };
+}
+
+export function canAcceptReviews(
+  items: readonly WhatsAppLinkReviewItem[],
+  unchecked: Record<string, Record<string, true>>,
+) {
+  return items.length > 0 && items.every((item) => reviewPhotoSelection(item, unchecked[item.id]).valid);
 }
 
 export const LINK_REVIEW_UNDO_WINDOW_MS = 5_000;

@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  canAcceptReviews,
+  reviewPhotoSelection,
   buildAcceptLinkDecisions,
   buildCheckedPhotoDecisions,
   chunkLinkReviewDecisions,
@@ -291,4 +293,27 @@ test('large albums expose partial analysis and keep every photo selectable', () 
   const decisions = buildCheckedPhotoDecisions({sourceMessageId:'ad',candidateMessageIds:ids,excludedMessageIds:new Set(['img-45']),decision:'accepted'});
   assert.deepEqual(chunkLinkReviewDecisions(decisions).map(batch=>batch.length),[25,22]);
   assert.ok(decisions.every(d=>d.secondMessageId!=='img-45'));
+});
+
+test("group approval and bulk approval reject any selected empty album", () => {
+  const album = { id: "a", sourceMessage: {id: "offer"}, candidateMessageIds: ["one", "two", "one"], candidateMessage: {id: "one"} };
+  const single = { ...album, id: "b", candidateMessageIds: ["three"], candidateMessage: {id: "three"} };
+  const unchecked = { a: { one: true, two: true } };
+  assert.equal(canAcceptReviews([], {}), false);
+  assert.equal(canAcceptReviews([album, single], unchecked), false);
+  assert.equal(canAcceptReviews([single], unchecked), true);
+  assert.equal(canAcceptReviews([album, single], { a: { one: true } }), true);
+  const {ids, checked, anchor} = reviewPhotoSelection(album, { one: true });
+  assert.deepEqual(ids, ["one", "two"]);
+  const plan = buildAcceptLinkDecisions({sourceMessageId: "offer", candidateMessageId: anchor, candidateMessageIds: ids, checkedMessageIds: checked});
+  assert.deepEqual(plan.decisions.map(d => d.secondMessageId), ["two"]);
+  assert.deepEqual(plan.excludedMessageIds, ["one"]);
+});
+
+test("review selection resolves media owners, never file IDs, and refuses missing or self links", () => {
+  const item = {id:"r", sourceMessage:{id:"ad"}, candidateMessageIds:[], candidateMessage:{id:"a",media:[{id:"f1",messageId:"a"},{id:"f2",messageId:"b"}]}};
+  assert.deepEqual(reviewPhotoSelection(item, {a:true}).checked, ["b"]);
+  assert.equal(canAcceptReviews([item], {r:{a:true,b:true}}), false);
+  assert.equal(canAcceptReviews([{...item,candidateMessage:null}], {}), false);
+  assert.equal(canAcceptReviews([{...item,candidateMessage:{id:"ad"}}], {}), false);
 });
