@@ -620,3 +620,18 @@ test("image indexes distinguish multiple attachments on one message", () => {
   payload.products[0].imageIndexes = [3];
   assert.throws(() => normalizeProductExtractionResponse(JSON.stringify(payload), [photoMessage], context), /IMAGE_SOURCE_MISMATCH/);
 });
+
+test("regional prices preserve separate labels, evidence and currencies without inferring an unnamed region", async () => {
+  const {resolveExtractedPrice} = await import("./product-price-parsing.ts");
+  const check = (sourceText, claimed) => resolveExtractedPrice({claimed,sourceText,evidenceQuote:sourceText});
+  const result = check("السعر ٥٠٠٠\n١٥٠٠٠ جنوبي\n٣٧ ريال سعودي", 5000);
+  assert.equal(result.status, "ambiguous");
+  assert.deepEqual(result.options.map(o=>[o.price,o.currency,o.label,o.sourceLine]),
+    [["5000",null,undefined,1],["15000",null,"جنوبي",2],["37","SAR",undefined,3]]);
+  assert.deepEqual(check("السعر فقط 5000 بدون علبة، مع العلبة ب5500\nالسعر بالسعودي بدون علبه35.7",5000).options.map(o=>[o.price,o.currency]), [["5000",null],["5500",null],["35.7","SAR"]]);
+  assert.deepEqual(check("السعر: 9 أشهر إلى سنتين\nالعملة القديمة: 750\nالعمله الجديد:2.250\nبالريال السعودي: 5.5 ريال",750).options.map(o=>o.price),["750","2250","5.5"]);
+  assert.equal(check("السعر 3750 ريال فقط\nالسعر للجنوب 11250 فقط",3750).status,"ambiguous");
+  assert.deepEqual(check("اللون أحمر: 3000\nمقاس XL: 4000",null).options.map(o=>o.label),["اللون أحمر","مقاس XL"]);
+  assert.deepEqual(check("125 ر.ي أو 125 ر.س",125).options.map(o=>o.currency),["YER","SAR"]);
+  assert.equal(resolveExtractedPrice({sourceText:"موديل 777",evidenceQuote:"987654 ريال",claimed:987654}).price,null);
+});

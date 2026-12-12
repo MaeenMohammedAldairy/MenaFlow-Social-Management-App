@@ -273,3 +273,22 @@ test("partial-batch copy names both counts in Arabic and stays silent on full su
   const total = describeLinkReviewBatchOutcome({ succeeded: [], failed: [1] });
   assert.match(total, /تعذر تطبيق 1 قرار/);
 });
+
+test('only direct pending siblings share the same review card; mixed albums stand alone', async () => {
+  const { groupProductReviews } = await import('./whatsapp-link-review-copy.ts');
+  const item = {groupId:'g',sourceMessage:{id:'anchor'}};
+  const items = [item, {...item, groupId:'other'}, {...item}, {...item, evidence:{note:'vision_conflict'}}];
+  assert.deepEqual(groupProductReviews(items, true).map((group) => group.length), [2,1,1]);
+  assert.equal(groupProductReviews(items, false).length, 4);
+  assert.ok(linkEvidenceChips({evidence:{note:'mixed_album'}})[0].includes('تعارض'));
+});
+
+test('large albums expose partial analysis and keep every photo selectable', () => {
+  const chips = linkEvidenceChips({evidence:{note:'incomplete_album',analyzedImages:8,expectedImages:20}});
+  assert.match(chips[0], /غير مكتمل/);
+  assert.ok(chips.includes('الصور المحللة: 8 من 20'));
+  const ids = Array.from({length:48},(_,i)=>`img-${i}`);
+  const decisions = buildCheckedPhotoDecisions({sourceMessageId:'ad',candidateMessageIds:ids,excludedMessageIds:new Set(['img-45']),decision:'accepted'});
+  assert.deepEqual(chunkLinkReviewDecisions(decisions).map(batch=>batch.length),[25,22]);
+  assert.ok(decisions.every(d=>d.secondMessageId!=='img-45'));
+});

@@ -155,6 +155,7 @@ test(
         "20261211054627_restore_publication_publish_dates.sql",
         // Prevents an UPDATE from erasing a known publication date.
         "20261211142532_guard_publication_publish_dates.sql",
+        "20261212185117_defer_product_publication_post_fk.sql",
       ],
     );
     await applyFiles(admin, schemaName, pre56);
@@ -212,6 +213,7 @@ test(
       "function:mena_enforce_post_subscription_limit(billing-period)",
       "function:mena_post_publications_keep_published_at",
       "constraint:mena_push_notification_outbox_event_type_check(subscription_warning)",
+      "constraint:mena_product_publication_jobs_post_id_fkey(initially_deferred)",
     ]) {
       assert.ok(
         missingBefore.includes(expected),

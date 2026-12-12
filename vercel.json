@@ -13,5 +13,10 @@
       "source": "/((?!_expo/|assets/|api(?:/|$)|owner(?:/|$)|favicon\\.ico$|metadata\\.json$).*)",
       "destination": "/"
     }
-  ]
+  ],
+  "git": {
+    "deploymentEnabled": {
+      "arena/8c54d262-menaflow-social-management-app": false
+    }
+  }
 }

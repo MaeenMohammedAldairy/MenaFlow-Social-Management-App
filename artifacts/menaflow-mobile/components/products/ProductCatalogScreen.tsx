@@ -250,6 +250,7 @@ function ProductCatalogContent({
   const [activeTab, setActiveTab] = useState<CatalogTabId>(() =>
     reviewScreen ? "extractions" : "all",
   );
+  const [preferredPrices, setPreferredPrices] = useState<Record<string, string>>({});
   const [productSearch, setProductSearch] = useState("");
   const [selectedProductIds, setSelectedProductIds] = useState<Set<string>>(
     new Set(),
@@ -1464,8 +1465,11 @@ function ProductCatalogContent({
       onCreateDraft={(answers) =>
         openExtractionEditor(suggestion, null, true, undefined, answers)
       }
-      onSelectPriceOption={(selectedPrice) =>
-        openExtractionEditor(suggestion, null, true, selectedPrice)
+      preferredPriceLabel={activeWorkspaceId ? preferredPrices[activeWorkspaceId] : undefined}
+      onPreferPriceLabel={activeWorkspaceId ? (label) =>
+        setPreferredPrices((prev) => ({ ...prev, [activeWorkspaceId]: label })) : undefined}
+      onSelectPriceOption={(selectedPrice, currency) =>
+        openExtractionEditor(suggestion, null, true, selectedPrice, { currency: currency ?? "" })
       }
       onDismiss={() => confirmDismissExtraction(suggestion.id)}
       onRestore={() => restoreExtraction.mutate(suggestion.id)}

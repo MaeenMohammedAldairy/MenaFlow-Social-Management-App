@@ -17,6 +17,7 @@
  * Pure: no database, no model, no side effects.
  */
 
+import { currencyCodeFromEvidence } from "./product-currency-resolution.ts";
 import {
   collapseWhitespace,
   collapseWhitespacePreservingLines,
@@ -62,6 +63,8 @@ export type PriceMention = {
    * the 3,000 would print a Saudi price on a Yemeni amount.
    */
   neighbourhood: string;
+  /** Explicit price context, not proof of a currency. */
+  priceLabel?: string;
 };
 
 /**
@@ -145,6 +148,38 @@ const CURRENCY_PHRASE = new RegExp(
  */
 const BEFORE_CURRENCY_CONNECTOR = String.raw`(?:و?ب?(?:ال)?(?:${CURRENCY_TOKEN})|فقط|ب|سعر|السعر|بسعر|نحو|حوالي)`;
 
+const currencyBefore = new RegExp(String.raw`(?:${CURRENCY_TOKEN}|\$)\s*$`, "u");
+const currencyAfter = new RegExp(
+    String.raw`^\s*(?:\$\s*(?:${CURRENCY_TOKEN})?|(?:${CURRENCY_TOKEN})|\$)`,
+    "u",
+  );
+const multiplierAfter = new RegExp(String.raw`^\s*(${THOUSANDS_WORDS})(?![\p{L}])`, "u");
+const currencyWordsBefore = new RegExp(
+    String.raw`(?:^|[\s:(\-–—*،/])(?:و?ب?(?:ال)?)?(${CURRENCY_TOKEN})(?:[\s:(\-–—*،/]+${BEFORE_CURRENCY_CONNECTOR})*[\s:(\-–—*،/]*\$?\s*$`,
+    "u",
+  );
+const currencyWordsAfter = new RegExp(
+    String.raw`^(?:[\s:\-–—*،/]*(?:${THOUSANDS_WORDS}|فقط|ال))?[\s:\-–—*،/]*(?:و?ب?(?:ال)?)?(${CURRENCY_TOKEN})(?![\p{L}])`,
+    "u",
+  );
+const currencyPhraseAtStart = new RegExp(String.raw`^\s*(${CURRENCY_PHRASE.source})`, "u");
+
+// These phrases identify a selectable amount, never a default currency. A
+// leading «السعر: 9 أشهر» is a size tier, not a nine-rial offer.
+function localPriceLabel(before: string, after: string, value: string): string | undefined {
+  if (Number(value) < 1 || Number(value) >= 100_000_000 ||
+      /^\s*(?:أشهر|اشهر|شهر|سنوات|سنة|سنه|عام|إلى|الى|وات|واط|سم|كجم|كيلو|لتر|قطعة|حبات|%|٪)/u.test(after)) return;
+  const lead = before.replace(/[*_~`]/g, "").trim().replace(/[. :،-]+ب?$/, "").trim();
+  const tail = after.replace(/^[*_~` :،-]+/, "").trim();
+  const prefix = lead.match(/(?:^|\s)((?:لل|ال)?(?:جنوب|شمال)ي?[ةه]?|(?:العمل[ةه] )?(?:ال|بال)?(?:قديم|جديد)[ةه]?|(?:مع|بدون) (?:ال)?علب[ةه]|(?:ال)?(?:أصلي|اصلي|عادي)|(?:بال)?سعودي|(?:ال)?(?:لون|مقاس|حجم) [\p{L}]{2,12})$/u)?.[1];
+  const suffix = tail.match(/^((?:لل|ال)?(?:جنوب|شمال)ي?[ةه]?|(?:مع|بدون) (?:ال)?علب[ةه])(?=$|[^\p{L}])/u)?.[1];
+  if (suffix) return suffix;
+  if (prefix && (/(?:قديم|جديد|لون|حجم|مقاس|عادي|اصلي|أصلي)/u.test(prefix)
+    ? /(?:[:ب]|السعر)\s*[*_]*\s*$/u.test(before) || /العمل[ةه]|السعر/u.test(lead) : true)) return prefix;
+  if (/(?:^|\s)ب?(?:ال)?سعر(?:\s+فقط)?$/u.test(lead)) return "السعر";
+  return undefined;
+}
+
 /**
  * Every number in the text, priced or not, with its grounding flags.
  *
@@ -156,20 +191,6 @@ const BEFORE_CURRENCY_CONNECTOR = String.raw`(?:و?ب?(?:ال)?(?:${CURRENCY_TOK
 export function findNumberMentions(text: string): PriceMention[] {
   const normalized = normalizePriceTextPreservingLines(text);
   if (!normalized) return [];
-  const currencyBefore = new RegExp(String.raw`(?:${CURRENCY_TOKEN}|\$)\s*$`, "u");
-  const currencyAfter = new RegExp(
-    String.raw`^\s*(?:\$\s*(?:${CURRENCY_TOKEN})?|(?:${CURRENCY_TOKEN})|\$)`,
-    "u",
-  );
-  const multiplierAfter = new RegExp(String.raw`^\s*(${THOUSANDS_WORDS})(?![\p{L}])`, "u");
-  const currencyWordsBefore = new RegExp(
-    String.raw`(?:^|[\s:(\-–—*،/])(?:و?ب?(?:ال)?)?(${CURRENCY_TOKEN})(?:[\s:(\-–—*،/]+${BEFORE_CURRENCY_CONNECTOR})*[\s:(\-–—*،/]*\$?\s*$`,
-    "u",
-  );
-  const currencyWordsAfter = new RegExp(
-    String.raw`^(?:[\s:\-–—*،/]*(?:${THOUSANDS_WORDS}|فقط|ال))?[\s:\-–—*،/]*(?:و?ب?(?:ال)?)?(${CURRENCY_TOKEN})(?![\p{L}])`,
-    "u",
-  );
   const numbers = new RegExp(NUMBER_BODY, "g");
   const mentions: PriceMention[] = [];
   for (const match of normalized.matchAll(numbers)) {
@@ -211,14 +232,10 @@ export function findNumberMentions(text: string): PriceMention[] {
     const afterCurrencySlice = scaled
       ? afterWords.slice(scaled[0].length)
       : afterWords;
-    const phraseAfter = new RegExp(
-      // `String.raw`, not a plain template: `\s` inside one is the letter `s`,
-      // and a pattern of `^s*` matches every phrase while saying nothing about
-      // whitespace — which is how this line silently returned `undefined`.
-      String.raw`^\s*(${CURRENCY_PHRASE.source})`,
-      "u",
-    ).exec(afterCurrencySlice)?.[0];
-    const neighbourhood = [phraseBefore, phraseAfter]
+    const phraseAfter = currencyPhraseAtStart.exec(afterCurrencySlice)?.[0];
+    const priceLabel = localPriceLabel(beforeWords, afterWords, value);
+    const saudiOption = /بالسعودي\s+(?:مع|بدون)\s+(?:ال)?علب[ةه]\s*$/u.test(beforeWords);
+    const neighbourhood = [saudiOption ? "سعودي" : phraseBefore, phraseAfter]
       .filter(Boolean)
       .join(" ")
       .trim();
@@ -227,8 +244,10 @@ export function findNumberMentions(text: string): PriceMention[] {
       value,
       currencies,
       neighbourhood,
+      ...(priceLabel ? { priceLabel } : {}),
       multiplied: Boolean(scaled),
       hasCurrency:
+        saudiOption ||
         currencies.length > 0 ||
         currencyBefore.test(beforeWords) ||
         currencyAfter.test(afterWords) ||
@@ -256,9 +275,11 @@ function dedupeMentions(mentions: PriceMention[]): PriceMention[] {
  * thousands word after it, or a «فقط بـ» lead-in.
  */
 export function findPriceMentions(text: string): PriceMention[] {
-  return findNumberMentions(text).filter(
-    (mention) => mention.hasCurrency || mention.multiplied,
-  );
+  return findNumberMentions(text).filter(isPriceMention);
+}
+
+function isPriceMention(mention: PriceMention): boolean {
+  return mention.hasCurrency || mention.multiplied || Boolean(mention.priceLabel);
 }
 
 /** True when the text offers more than one distinct price — never guess. */
@@ -277,6 +298,10 @@ export type PriceStatus =
   | "missing";
 
 export type PriceOption = {
+  label?: string;
+  currency?: string | null;
+  sourceLine?: number;
+  origin?: "message" | "image";
   /** Decimal price value (e.g. "700", "2100"). */
   price: string;
   /** The digits as written in the message. */
@@ -323,9 +348,20 @@ function buildPriceOptions(
   if (!normalized || mentions.length === 0) return [];
   const seen = new Set<string>();
   const options: PriceOption[] = [];
+  let line = 1;
+  let nextBreak = normalized.indexOf("\n");
   for (const mention of mentions) {
-    if (seen.has(mention.value)) continue;
-    seen.add(mention.value);
+    while (nextBreak >= 0 && nextBreak < mention.index) {
+      line++;
+      nextBreak = normalized.indexOf("\n", nextBreak + 1);
+    }
+    const unit = mention.neighbourhood;
+    const currency = currencyCodeFromEvidence(unit) ??
+      (/^سعودي(?:\s+ريال)?$/u.test(unit) ? "SAR" : /^يمني(?:\s+ريال)?$/u.test(unit) ? "YER" : null);
+    const label = mention.priceLabel === "السعر" ? undefined : mention.priceLabel;
+    const key = JSON.stringify([mention.value, currency, label]);
+    if (seen.has(key)) continue;
+    seen.add(key);
     // The card shows this snippet next to the amount, so it has to read as a
     // phrase: a fixed window cut «10500 ريال» into «10» … «00 رياال».
     const window = snapToTokenBoundary(
@@ -340,6 +376,9 @@ function buildPriceOptions(
       .trim();
     options.push({
       price: mention.value,
+      currency,
+      ...(label ? { label } : {}),
+      sourceLine: line,
       raw: mention.raw,
       currencyEvidence: mention.neighbourhood || null,
       context: snippet,
@@ -358,6 +397,7 @@ function normalizeCandidate(value: unknown): string | null {
   const text = normalizePriceText(value);
   if (!text) return null;
   // A model may echo the merchant's phrasing («25 ألف») instead of the number.
+  if (PLAIN_AMOUNT.test(text)) return text;
   const [mention] = findPriceMentions(text);
   const decimal = mention && PLAIN_AMOUNT.test(mention.value)
     ? mention.value
@@ -408,22 +448,25 @@ export function resolveExtractedPrice(input: {
   currencyQuote?: string | null;
   sourceText: string;
 }): ParsedPrice {
-  const sourceMentions = findPriceMentions(input.sourceText);
+  const sourceMatchAll = findNumberMentions(input.sourceText);
+  const sourceMentions = sourceMatchAll.filter(isPriceMention);
   const distinctSourcePrices = new Set(sourceMentions.map((mention) => mention.value));
   const options = buildPriceOptions(input.sourceText, sourceMentions);
+  const multiple = distinctSourcePrices.size > 1;
   const rawCandidate = normalizeCandidate(input.claimed);
   if (!rawCandidate) {
     return {
       price: null,
       // A lone written price with no usable claim stays a gap, not a guess;
       // several of them are reported as the ambiguity the merchant created.
-      status: distinctSourcePrices.size > 1 ? "ambiguous" : "missing",
+      status: multiple ? "ambiguous" : "missing",
       raw: distinctSourcePrices.size === 1 ? sourceMentions[0]?.raw ?? null : null,
       currencyEvidence: null,
       ...(options.length > 0 ? { options } : {}),
     };
   }
-  const quoteMentions = findPriceMentions(input.evidenceQuote ?? "");
+  const quoteMentions = input.evidenceQuote === input.sourceText
+    ? sourceMentions : findPriceMentions(input.evidenceQuote ?? "");
   const redundantCorrection =
     !quoteMentions.some((mention) => mention.value === rawCandidate) &&
     !sourceMentions.some((mention) => mention.value === rawCandidate)
@@ -432,7 +475,6 @@ export function resolveExtractedPrice(input: {
       : undefined;
   const candidate = redundantCorrection?.value ?? rawCandidate;
   const quoteMatch = quoteMentions.find((mention) => mention.value === candidate);
-  const sourceMatchAll = findNumberMentions(input.sourceText);
   const sourceMatchPrice = sourceMentions.find(
     (mention) => mention.value === candidate,
   );
@@ -442,13 +484,13 @@ export function resolveExtractedPrice(input: {
   const currencyEvidence = (sourceMatchPrice ?? sourceMatchNumber)?.neighbourhood ??
     quoteMatch?.neighbourhood ??
     null;
-  if (quoteMatch) {
-    const grounded = quoteMatch.hasCurrency || quoteMatch.multiplied;
+  if (quoteMatch && sourceMatchNumber) {
+    const grounded = Boolean(sourceMatchPrice && (sourceMatchPrice.hasCurrency || sourceMatchPrice.multiplied)) && (quoteMatch.hasCurrency || quoteMatch.multiplied);
     // One rule for the whole function: more than one price written in the
     // sources is an open question, whatever the quote managed to pin down. It is
     // still reported with its number, so the reviewer chooses instead of
     // guessing why a field is empty.
-    const status: PriceStatus = distinctSourcePrices.size > 1
+    const status: PriceStatus = multiple
       ? "ambiguous"
       : grounded
         ? "confirmed"
@@ -470,7 +512,7 @@ export function resolveExtractedPrice(input: {
     const currencyQuoteText = input.currencyQuote?.trim() ?? "";
     let splitQuoteConfirmed = false;
     if (
-      distinctSourcePrices.size === 1 &&
+      !multiple &&
       (sourceMatchPrice.hasCurrency || sourceMatchPrice.multiplied) &&
       evidenceQuoteText &&
       currencyQuoteText &&
@@ -495,7 +537,7 @@ export function resolveExtractedPrice(input: {
     }
     return {
       price: candidate,
-      status: distinctSourcePrices.size > 1
+      status: multiple
         ? "ambiguous"
         : splitQuoteConfirmed
           ? "confirmed"
@@ -512,7 +554,7 @@ export function resolveExtractedPrice(input: {
   if (writtenNumber) {
     return {
       price: candidate,
-      status: distinctSourcePrices.size > 1 ? "ambiguous" : "unquoted",
+      status: multiple ? "ambiguous" : "unquoted",
       raw: writtenNumber.raw,
       currencyEvidence,
       ...(options.length > 0 ? { options } : {}),

@@ -19,6 +19,7 @@ import {
 } from "drizzle-orm";
 import {
   db,
+  menaWhatsAppImageFingerprints,
   menaWhatsAppGroupSelections,
   menaWhatsAppGroups,
   menaWhatsAppMessageMedia,
@@ -109,6 +110,7 @@ import {
   totalFactCount,
   unverifiedFactCount,
 } from "./product-facts.ts";
+import { parseStoredWhatsAppImageFingerprint } from "./whatsapp-image-fingerprint.ts";
 import { PRODUCT_EXTRACTION_PROMPT_VERSION } from "./product-extraction-prompt-version.ts";
 import type { AiImage } from "./ai-image-validation.ts";
 import { isPriceReadyForDraft } from "./product-price-parsing.ts";
@@ -1434,7 +1436,38 @@ export async function processProductExtractionJob(
   // A job can be carried by any member, so check replies touching every member
   // of the confirmed group before paying for a reading.
   const confirmedMembers = new Set(sourceMessageIds);
-  for (const sourceMessage of sourceMessages) {
+  // A manual group never generates review candidates. Do not park a job
+  // waiting for a decision the merchant cannot see. Parent opt-outs win too.
+  const [manualLinking] = message.groupId
+    ? await db
+        .select({ id: menaWhatsAppGroupSelections.id })
+        .from(menaWhatsAppGroupSelections)
+        .innerJoin(
+          menaWhatsAppGroups,
+          and(
+            eq(menaWhatsAppGroups.id, message.groupId),
+            eq(menaWhatsAppGroups.workspaceId, job.workspaceId),
+            eq(menaWhatsAppGroups.instanceName, message.instanceName),
+            or(
+              eq(menaWhatsAppGroupSelections.groupId, menaWhatsAppGroups.id),
+              eq(
+                menaWhatsAppGroupSelections.groupId,
+                menaWhatsAppGroups.parentGroupId,
+              ),
+            ),
+          ),
+        )
+        .where(
+          and(
+            eq(menaWhatsAppGroupSelections.workspaceId, job.workspaceId),
+            eq(menaWhatsAppGroupSelections.instanceName, message.instanceName),
+            eq(menaWhatsAppGroupSelections.selected, true),
+            eq(menaWhatsAppGroupSelections.linkAutomation, "manual"),
+          ),
+        )
+        .limit(1)
+    : [];
+  for (const sourceMessage of manualLinking ? [] : sourceMessages) {
     if (!(await hasUnresolvedAssociation(sourceMessage, confirmedMembers)))
       continue;
     await updateJob(job, {
@@ -1979,6 +2012,21 @@ export async function processProductExtractionJob(
       ),
     };
   }
+  // A confirmed bundle is already the boundary. Never group independent
+  // posts by proximity here, or overwrite a multi-product model answer.
+  if (visionUsed && visionImages.sent === visionImages.used && sources.every((source) => !source.text?.trim()) &&
+      extraction.candidates.length && extraction.candidates.every((c) => c.classification === "not_product")) {
+    const readings = await db.select({ fingerprint: menaWhatsAppImageFingerprints.fingerprint })
+      .from(menaWhatsAppImageFingerprints).where(and(
+        eq(menaWhatsAppImageFingerprints.workspaceId, job.workspaceId),
+        inArray(menaWhatsAppImageFingerprints.mediaId, visionImages.mediaIds),
+      ));
+    const photos = readings.map((row) =>
+      (row.fingerprint as { isProduct?: boolean } | null)?.isProduct === true
+        ? parseStoredWhatsAppImageFingerprint(row.fingerprint) : null);
+    const candidate = photoOnlyReview(extraction.candidates, photos, sourceMessageIds, visionImages.mediaIds.length);
+    if (candidate) extraction.candidates = [candidate];
+  }
   // The group's answer is kept as the model structured it: one item per product,
   // each tied to the messages it quoted. The merge that used to collapse a
   // bundle's items into one row is what put a neighbour's price on the wrong
@@ -2319,6 +2367,7 @@ export async function processProductExtractionJob(
       // into a new version of its group: the merchant reviews the conflict
       // instead, because the catalog row is theirs now and not ours to rewrite.
       const canCreate =
+        !candidate.data.photoOnly &&
         decision.canCreate &&
         match.strategy === "new_product" &&
         !groupState.some((row) => row.productId);
@@ -2327,7 +2376,8 @@ export async function processProductExtractionJob(
           ? "review"
           : match.strategy === "exact_sku" ||
               match.strategy === "exact_name" ||
-              match.strategy === "alias_match"
+              match.strategy === "alias_match" ||
+              match.strategy === "fuzzy_candidate"
             ? "possible_duplicate"
             : canCreate
               ? "draft_created"
@@ -2401,6 +2451,7 @@ export async function processProductExtractionJob(
         classification: candidate.classification,
         extractedData: {
           ...candidate.data,
+          ...(sourceMessages.some((m) => !m.senderId) ? { unknownSender: true } : {}),
           // The parts of the offer that are not a name, a price or a paragraph:
           // each with the quote that proves it, so «12 رأس تدليك» is a fact a
           // publication can use instead of a phrase buried in a description.
@@ -3316,4 +3367,25 @@ export async function relinkCompletedExtractionMedia(): Promise<number> {
     );
   }
   return relinked;
+}
+
+/** Cache evidence can reopen a classification for manual review, never certify a product. */
+export function photoOnlyReview(
+  candidates: ProductExtractionCandidate[],
+  photos: ReturnType<typeof parseStoredWhatsAppImageFingerprint>[],
+  ids: string[],
+  expected: number,
+): ProductExtractionCandidate | null {
+  if (!expected || !ids.length || photos.length !== expected || !candidates.length ||
+      candidates.some((c) => c.classification !== "not_product") ||
+      photos.some((photo) => !photo?.isProduct || photo.isLogoOnly)) return null;
+  for (const field of ["brand", "model", "category"] as const) {
+    const values = photos.map((photo) => photo?.[field]?.trim().toLowerCase()).filter(Boolean);
+    if (new Set(values).size > 1) return null;
+  }
+  return {
+    ...candidates[0], classification: "product", complete: false,
+    sourceMessageIds: ids, imageIndexes: photos.map((_, i) => i + 1),
+    data: { ...candidates[0].data, photoOnly: true, priceStatus: "missing" },
+  };
 }

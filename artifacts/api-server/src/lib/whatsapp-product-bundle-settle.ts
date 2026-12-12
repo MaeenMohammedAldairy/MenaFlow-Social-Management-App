@@ -20,8 +20,8 @@
 import { createHash } from "node:crypto";
 import { isConfirmedWhatsAppMediaGroupSource } from "./whatsapp-album-relations.ts";
 
-/** Default settle window (3 minutes) for single-half automatic messages. */
-export const DEFAULT_PRODUCT_BUNDLE_SETTLE_MS = 180_000;
+/** Allow the five-minute album window and one worker pass for incomplete offers. */
+export const DEFAULT_PRODUCT_BUNDLE_SETTLE_MS = 6 * 60_000;
 
 /** Upper cap so a misconfigured env variable cannot stall the queue for hours. */
 export const MAX_PRODUCT_BUNDLE_SETTLE_MS = 10 * 60_000;

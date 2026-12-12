@@ -297,6 +297,7 @@ router.get(
         const matches = workspaceProducts
           .filter(
             (product) =>
+              product.id === suggestion.matchedProductId ||
               (normalizedName &&
                 normalizedProductName(product.name) === normalizedName) ||
               (normalizedSku &&

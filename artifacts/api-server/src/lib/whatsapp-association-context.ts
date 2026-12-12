@@ -120,7 +120,7 @@ export function toWhatsAppSuggestionMessage(
   };
 }
 
-const SUGGESTION_CONTEXT_PROJECTION = {
+export const SUGGESTION_CONTEXT_PROJECTION = {
   id: menaWhatsAppMessages.id,
   workspaceId: menaWhatsAppMessages.workspaceId,
   instanceName: menaWhatsAppMessages.instanceName,

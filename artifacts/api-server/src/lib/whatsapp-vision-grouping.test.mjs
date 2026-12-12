@@ -234,7 +234,8 @@ test("the batch: every ad photo is linked to its own ad and to nothing else", ()
   for (const [imageId, textId] of Object.entries(expected)) {
     const decision = decisionFor(decisions, imageId);
     assert.equal(decision.textId, textId, `${imageId} should belong to ${textId}`);
-    assert.equal(decision.decision, "auto", `${imageId} should be linked without review`);
+    // WA0031 has a printed brand but no category or model in common with the ad.
+    assert.equal(decision.decision, imageId === "WA0031" ? "review" : "auto", imageId);
   }
   // The two ads without a photo of their own are never given one.
   const linkedTexts = new Set(
@@ -283,7 +284,7 @@ test("one ordinary word in common is a question for the merchant, not a link", (
   assert.equal(decisions[0].lexical, 1);
 });
 
-test("a brand printed on the photo and written in the ad is enough on its own", () => {
+test("a brand plus a matching category can support auto-linking", () => {
   const decisions = matchWhatsAppImagesToTexts(
     [{ id: "ad", text: "شاحن dSP سريع للسيارة", timestampMs: at(0) }],
     [photo("p", 20, {
@@ -899,4 +900,34 @@ test("vision auto-linking refuses >2h gaps and blocks when any album sibling is 
     }),
     "competing_text",
   );
+});
+
+test('a stronger image cannot silently claim an album containing a competing product', () => {
+  const decisions = ['a', 'b'].map((id, i) => ({
+    imageId: id, textId: `ad-${id}`, decision: 'auto', score: 6 - i, note: null,
+  }));
+  const photos = ['a','b','unread'].map((id) => ({id, mediaGroupId:'album', mediaGroupSource:'protocol_association'}));
+  for (const order of [decisions, [...decisions].reverse()]) {
+    const [group] = groupVisionMatchDecisions(order, photos);
+    assert.equal(group.decision.decision, 'review');
+    assert.equal(group.decision.note, 'mixed_album');
+    assert.equal(group.memberIds.length, 3);
+  }
+});
+
+test('two distinct printed model numbers veto even a common brand winner', () => {
+  const messages = ['a','b'].map((id) => ({id, mediaGroupId:'bundle', mediaGroupSource:'protocol_association'}));
+  const decisions = messages.map(({id}) => ({imageId:id, textId:'brand', decision:'auto', score:3}));
+  const photos = messages.map(({id}, i) => ({ id, fingerprint: {model:`AC-${100+i}`} }));
+  const [group] = groupVisionMatchDecisions(decisions, messages, photos);
+  assert.equal(group.decision.decision, 'review');
+  assert.equal(group.decision.note, 'mixed_album');
+});
+
+test('a SOKANY iron is not a SOKANY blender even when no other ad competes', () => {
+  const [decision] = matchWhatsAppImagesToTexts(
+    [{id:'ad', text:'خلاط عصير SOKANY بسعر 4000 ريال', timestampMs:at(0)}],
+    [photo('iron',1190,{brand:'SOKANY',model:null,category:'مكواة ملابس',visibleText:'SOKANY',isProduct:true,isLogoOnly:false,colors:[]})]);
+  assert.equal(decision.decision,'review');
+  assert.equal(decision.note,'category_conflict');
 });

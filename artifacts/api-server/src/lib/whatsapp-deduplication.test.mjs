@@ -511,8 +511,8 @@ test("self-contained captioned product photos do not chain into an unlabelled ph
   const catalogSuggestions = findWhatsAppProductBundleSuggestions([leadPhoto, ...catalogPhotos]);
   assert.equal(catalogSuggestions.get("lead-photo"), undefined);
 
-  // 25 unlabelled loose photos in one burst stay capped at MAX_TEXTLESS_AMBIGUOUS_MEDIA_PER_RUN.
-  const looseBurst = Array.from({ length: 25 }, (_, i) =>
+  // 55 unlabelled loose photos in one burst stay capped at MAX_TEXTLESS_AMBIGUOUS_MEDIA_PER_RUN.
+  const looseBurst = Array.from({ length: 55 }, (_, i) =>
     msg({
       id: `loose-${i}`,
       mediaAvailable: true,
@@ -527,14 +527,14 @@ test("self-contained captioned product photos do not chain into an unlabelled ph
     .filter((item) => item.reason === WHATSAPP_BUNDLE_REASON.ambiguousMedia);
   assert.equal(textlessAmbiguous.length, MAX_TEXTLESS_AMBIGUOUS_MEDIA_PER_RUN);
 
-  // Text-anchored burst of 20 unlabelled loose photos stays capped at MAX_TEXT_ANCHORED_AMBIGUOUS_MEDIA_PER_RUN.
+  // Text-anchored burst of 55 unlabelled loose photos stays capped at MAX_TEXT_ANCHORED_AMBIGUOUS_MEDIA_PER_RUN.
   const anchor = msg({
     id: "text-offer",
     textBody: "عرض خاص تشكيلة حقائب جلد طبيعي السعر 4500 ريال",
     messageTimestamp: iso(0),
     createdAt: iso(0),
   });
-  const anchoredPhotos = Array.from({ length: 20 }, (_, i) =>
+  const anchoredPhotos = Array.from({ length: 55 }, (_, i) =>
     msg({
       id: `ap-${i}`,
       mediaAvailable: true,

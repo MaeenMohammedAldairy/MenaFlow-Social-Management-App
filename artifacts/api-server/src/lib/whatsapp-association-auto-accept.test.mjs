@@ -390,3 +390,21 @@ test("visionBudget is shared across all groups in one workspace pass and respect
     delete visionCalls.push;
   }
 });
+
+test('a busy page recovers older supplier context without buying extra image calls', async () => {
+  const workspaceId = 'busy-ws', groupId = 'busy-group', instanceName = 'instance';
+  rows.groups.push({id:groupId,workspaceId,instanceName,parentGroupId:null});
+  rows.selections.push({id:'busy-sel',groupId,workspaceId,instanceName,selected:true});
+  const now = Date.now();
+  for (let i = 0; i < 80; i++) {
+    const createdAt = new Date(now - (i === 0 ? 10000000 : (80-i)*1000));
+    rows.messages.push({id:`busy-${i}`,workspaceId,instanceName,groupId,remoteMessageId:`remote-${i}`,
+      senderId: i === 0 || i === 1 || i === 79 ? '967777000001@s.whatsapp.net' : '967777000002@s.whatsapp.net',
+      messageStatus:'received',messageTimestamp:createdAt,createdAt});
+  }
+  await autoAcceptWhatsAppAssociationsForWorkspace(workspaceId);
+  const pass = capturedMessages.find((entry) => entry.groupId === groupId);
+  assert.ok(pass.ids.includes('busy-1'));
+  assert.ok(!pass.ids.includes('busy-0'));
+  assert.ok(visionCalls.find((entry) => entry.groupId === groupId).cacheOnlyIds.has('busy-1'));
+});

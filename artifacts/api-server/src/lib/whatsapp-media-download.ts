@@ -1200,30 +1200,24 @@ export async function processWhatsAppMediaDownloadQueue(): Promise<number> {
           ),
         ),
       )
-      .orderBy(asc(menaWhatsAppMessages.updatedAt))
-      .limit(10);
+      .orderBy(asc(menaWhatsAppMessages.updatedAt), asc(menaWhatsAppMessages.id))
+      .limit(24);
 
     let completed = 0;
-    for (let offset = 0; offset < messages.length; offset += 3) {
-      const batch = messages.slice(offset, offset + 3);
-      const outcomes = await Promise.all(
-        batch.map(async (message) => {
-          try {
-            return await retryWhatsAppMediaDownload(message);
-          } catch (error) {
-            logger.error(
-              {
-                messageId: message.id,
-                reason: mediaErrorCode(error),
-              },
-              "WhatsApp media queue item failed",
-            );
-            return false;
-          }
-        }),
-      );
-      completed += outcomes.filter(Boolean).length;
-    }
+    // Refill each of the three slots immediately: one slow object should
+    // not block the other two. Keep the same peak storage/network pressure.
+    let next = 0;
+    await Promise.all(Array.from({ length: Math.min(3, messages.length) }, async () => {
+      while (next < messages.length) {
+        const message = messages[next++]!;
+        try {
+          if (await retryWhatsAppMediaDownload(message)) completed++;
+        } catch (error) {
+          logger.error({ messageId: message.id, reason: mediaErrorCode(error) },
+            "WhatsApp media queue item failed");
+        }
+      }
+    }));
 
     const directCompleted = await processWhatsAppDirectMediaDownloadQueue();
     completed += directCompleted;

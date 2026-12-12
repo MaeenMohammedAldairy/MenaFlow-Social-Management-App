@@ -76,9 +76,7 @@ test("a photo of another sender is never matched to this sender's ad", () => {
   assert.equal(decision.note, "different_sender");
 });
 
-test("an exact printed brand links automatically, even across the wide window", () => {
-  // A brand printed on the photo and written in the ad is the strongest signal
-  // there is: it survives two hours of separation.
+test("a printed brand without corroboration is review-only even inside the wide window", () => {
   const decision = only(
     matchWhatsAppImagesToTexts(
       [text("ad", "جهاز dSP للعناية بالشعر بسعر 250 ريال", { timestampMs: T0 })],
@@ -88,7 +86,8 @@ test("an exact printed brand links automatically, even across the wide window", 
       })],
     ),
   );
-  assert.equal(decision.decision, "auto");
+  assert.equal(decision.decision, "review");
+  assert.equal(decision.note, "brand_only");
   assert.ok(decision.identity >= 3);
 });
 
@@ -232,4 +231,22 @@ test("every decision is shaped the same way, so a caller never reads undefined",
     assert.ok(["auto", "review", "orphan"].includes(decision.decision));
     assert.ok(Array.isArray(decision.matchedWords));
   }
+});
+
+test("generic essential oil OCR cannot suggest a distant perfume for a humidifier", () => {
+  const match = only(matchWhatsAppImagesToTexts([text("ad", "عطر Essential Oil بسعر 4000 ريال")],
+    [image("img", { timestampMs: T0 - 48746000, fingerprint: fingerprint({ category: "مرطب هواء", visibleText: "Essential Oil" }) })]));
+  assert.equal(match.decision, "orphan");
+  assert.equal(match.textId, null);
+});
+
+test("conflicting product types veto a printed model; a nearer ad vetoes weak identity", () => {
+  const conflict = only(matchWhatsAppImagesToTexts([text("ad", "خلاط SOKANY SK-7000")],
+    [image("p", { fingerprint: fingerprint({ category: "مكواة", brand: "SOKANY", model: "SK-7000" }) })]));
+  assert.equal(conflict.decision, "review");
+  assert.equal(conflict.note, "category_conflict");
+  const near = only(matchWhatsAppImagesToTexts([text("old", "خلاط SOKANY"), text("new", "فرامة لحم 4000 ريال", { timestampMs: T0 + 19 * MINUTE })],
+    [image("p", { timestampMs: T0 + 20 * MINUTE, fingerprint: fingerprint({ category: "خلاط", brand: "SOKANY" }) })]));
+  assert.equal(near.decision, "review");
+  assert.equal(near.note, "nearer_offer");
 });

@@ -21,7 +21,7 @@
  * that stays half-written.
  */
 
-import { and, asc, desc, eq, gt, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, or, sql } from "drizzle-orm";
 import {
   db,
   menaWhatsAppGroupSelections,
@@ -30,11 +30,16 @@ import {
 } from "@workspace/db";
 import { autoAcceptWhatsAppSuggestions } from "./whatsapp-content-associations.ts";
 import {
+  SUGGESTION_CONTEXT_PROJECTION,
   loadExplicitReplyPeerRows,
   summarizeWhatsAppMediaByMessage,
   toWhatsAppSuggestionMessage,
 } from "./whatsapp-association-context.ts";
 import { EMPTY_WHATSAPP_ASSOCIATION_MEDIA_SUMMARY } from "./whatsapp-association-media-summary.ts";
+import {
+  expandWhatsAppSenderIds,
+  resolveWhatsAppSenderWithAliases,
+} from "./whatsapp-message-sender.ts";
 import { visionGroupingMode } from "./whatsapp-image-fingerprint.ts";
 import { logger } from "./logger.ts";
 import { createLogThrottle } from "./log-throttle.ts";
@@ -176,8 +181,8 @@ export async function autoAcceptWhatsAppAssociationsForWorkspace(
           : "auto";
     if (linkAutomation === "manual") continue;
     try {
-      const rows = await db
-        .select()
+      const recent = await db
+        .select(SUGGESTION_CONTEXT_PROJECTION)
         .from(menaWhatsAppMessages)
         .where(
           and(
@@ -200,29 +205,114 @@ export async function autoAcceptWhatsAppAssociationsForWorkspace(
       // peers inside the group are read regardless of age — exactly what the
       // extraction gate does for its anchor. Peer rows carry their own
       // status-aware summaries; only the window rows are summarized here.
+      const senderAliases = await getWhatsAppSenderAliasMap(
+        workspaceId,
+        selection.instanceName,
+        groupId,
+      );
+      const rows = [...recent];
+      // Look behind a busy group page for this supplier's own turn. Do not
+      // pull historical photos into the paid vision queue just to get context.
+      const recentIds = new Set(recent.map((row) => row.id));
+      const timeOf = (row: (typeof recent)[number]) =>
+        (row.messageTimestamp ?? row.createdAt).getTime();
+      const senderCutoffs = new Map<string, number>();
+      for (const row of recent) {
+        const sender = resolveWhatsAppSenderWithAliases(
+          row.senderId,
+          senderAliases,
+        );
+        if (sender) senderCutoffs.set(sender, timeOf(row) - 2 * 60 * 60_000);
+      }
+      if (
+        recent.length === WHATSAPP_ASSOCIATION_AUTO_ACCEPT_WINDOW &&
+        senderCutoffs.size
+      ) {
+        const ids = [
+          ...new Set(
+            recent.flatMap((row) =>
+              expandWhatsAppSenderIds(row.senderId, senderAliases),
+            ),
+          ),
+        ];
+        const sentAt = sql<Date>`coalesce(${menaWhatsAppMessages.messageTimestamp}, ${menaWhatsAppMessages.createdAt})`;
+        const context = await db
+          .select(SUGGESTION_CONTEXT_PROJECTION)
+          .from(menaWhatsAppMessages)
+          .where(
+            and(
+              eq(menaWhatsAppMessages.workspaceId, workspaceId),
+              eq(menaWhatsAppMessages.instanceName, selection.instanceName),
+              eq(menaWhatsAppMessages.groupId, groupId),
+              eq(menaWhatsAppMessages.messageStatus, "received"),
+              inArray(menaWhatsAppMessages.senderId, ids),
+              gt(sentAt, new Date(Math.min(...senderCutoffs.values()) - 1)),
+            ),
+          )
+          .orderBy(
+            desc(sentAt),
+            desc(menaWhatsAppMessages.createdAt),
+            desc(menaWhatsAppMessages.id),
+          )
+          .limit(240);
+        for (const row of context) {
+          const sender = resolveWhatsAppSenderWithAliases(
+            row.senderId,
+            senderAliases,
+          );
+          if (
+            sender &&
+            !recentIds.has(row.id) &&
+            timeOf(row) >= (senderCutoffs.get(sender) ?? Infinity)
+          )
+            rows.push(row);
+        }
+      }
+      // A page boundary is not an album boundary. Include older siblings for
+      // coverage and allow them to finish under the same per-pass quota.
+      const albumIds = [
+        ...new Set(
+          recent.flatMap((m) => (m.mediaGroupId ? [m.mediaGroupId] : [])),
+        ),
+      ];
+      if (visionMode === "live" && albumIds.length) {
+        const siblings = await db
+          .select(SUGGESTION_CONTEXT_PROJECTION)
+          .from(menaWhatsAppMessages)
+          .where(
+            and(
+              eq(menaWhatsAppMessages.workspaceId, workspaceId),
+              eq(menaWhatsAppMessages.instanceName, selection.instanceName),
+              eq(menaWhatsAppMessages.groupId, groupId),
+              eq(menaWhatsAppMessages.messageStatus, "received"),
+              inArray(menaWhatsAppMessages.mediaGroupId, albumIds),
+            ),
+          )
+          .limit(501);
+        if (siblings.length > 500) {
+          logger.warn({ workspaceId, groupId }, "WHATSAPP_ALBUM_CONTEXT_LIMIT");
+          continue;
+        }
+        const seen = new Set(rows.map((row) => row.id));
+        for (const sibling of siblings)
+          if (!seen.has(sibling.id)) rows.push(sibling);
+      }
+      const contextOnlyIds = new Set(
+        rows.slice(recent.length).map((row) => row.id),
+      );
       const windowIds = new Set(rows.map((row) => row.id));
-      const [windowMediaSummaries, senderAliases, senderPolicies] =
-        await Promise.all([
-          summarizeWhatsAppMediaByMessage(
-            workspaceId,
-            selection.instanceName,
-            groupId,
-            rows.map((row) => ({
-              id: row.id,
-              messageTimestamp: row.messageTimestamp,
-            })),
-          ),
-          getWhatsAppSenderAliasMap(
-            workspaceId,
-            selection.instanceName,
-            groupId,
-          ),
-          getWhatsAppSenderPolicies(
-            workspaceId,
-            selection.instanceName,
-            groupId,
-          ),
-        ]);
+      const [windowMediaSummaries, senderPolicies] = await Promise.all([
+        summarizeWhatsAppMediaByMessage(
+          workspaceId,
+          selection.instanceName,
+          groupId,
+          rows.map((row) => ({
+            id: row.id,
+            messageTimestamp: row.messageTimestamp,
+          })),
+        ),
+        getWhatsAppSenderPolicies(workspaceId, selection.instanceName, groupId),
+      ]);
       const windowMessages = rows.map((message) =>
         toWhatsAppSuggestionMessage(
           {
@@ -237,12 +327,16 @@ export async function autoAcceptWhatsAppAssociationsForWorkspace(
       const peerMessages = (
         await loadExplicitReplyPeerRows(
           { workspaceId, instanceName: selection.instanceName, groupId },
-          rows,
+          recent,
           senderAliases,
         )
       ).filter((peer) => !windowIds.has(peer.id));
       const messages = [...windowMessages, ...peerMessages];
       if (messages.length < 2) continue;
+      let visualEvidence: Parameters<
+        typeof autoAcceptWhatsAppSuggestions
+      >[0]["visualEvidence"];
+      let reviewOnlyIds: ReadonlySet<string> | undefined;
       let sharedDecisions:
         | Awaited<
             ReturnType<
@@ -270,14 +364,31 @@ export async function autoAcceptWhatsAppAssociationsForWorkspace(
             instanceName: selection.instanceName,
             groupId,
             messages,
+            cacheOnlyIds: new Set(
+              rows
+                .filter(
+                  (m) =>
+                    contextOnlyIds.has(m.id) &&
+                    (!m.mediaGroupId || !albumIds.includes(m.mediaGroupId)),
+                )
+                .map((m) => m.id),
+            ),
             mode: visionMode,
             linkAutomation,
             budget: visionBudget,
             senderAliases,
             senderPolicies,
           });
+          result.accepted += visionResult.linked.length / 2;
+          result.linked.push(...visionResult.linked);
           sharedDecisions = visionResult.decisions;
+          reviewOnlyIds = visionResult.reviewOnlyIds;
+          visualEvidence = visionResult.visualEvidence;
         } catch (error) {
+          if (visionMode === "live")
+            reviewOnlyIds = new Set(
+              messages.filter((m) => m.mediaGroupId).map((m) => m.id),
+            );
           logger.warn(
             { error, workspaceId, groupId },
             "WHATSAPP_VISION_GROUPING_PASS_FAILED",
@@ -291,6 +402,9 @@ export async function autoAcceptWhatsAppAssociationsForWorkspace(
         messages,
         linkAutomation,
         decisions: sharedDecisions,
+        contextOnlyIds,
+        reviewOnlyIds,
+        visualEvidence,
         senderAliases,
         senderPolicies,
       });
@@ -319,5 +433,6 @@ export async function autoAcceptWhatsAppAssociationsForWorkspace(
       }
     }
   }
+  result.linked = [...new Set(result.linked)];
   return result;
 }

@@ -139,3 +139,9 @@ test("change diff only contains changed fields and carries evidence", () => {
   assert.deepEqual(Object.keys(diff), ["price"]);
   assert.equal(diff.price.evidence, "135 ريال");
 });
+
+test("spelling variants of a refrigerator base are review candidates, not exact matches", () => {
+  const result = matchProductCandidate({ name: "قاعدة ثلاجة متحركة", products: [{id:"base", name:"قاعده ثلاجه عمودين"}] });
+  assert.equal(result.strategy,"fuzzy_candidate");
+  assert.equal(result.productId,"base");
+});

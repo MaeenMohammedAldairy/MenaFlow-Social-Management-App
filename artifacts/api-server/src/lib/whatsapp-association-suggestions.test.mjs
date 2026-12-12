@@ -165,3 +165,71 @@ test("findWhatsAppProductBundleSuggestions matches confirmed albums and blocks c
   const autoAccepted = selectAutoAcceptableProductBundleSuggestions(bundlesMap);
   assert.ok(autoAccepted.some((s) => s.candidateMessageId === "m-img"));
 });
+
+const offerPart = (id, seconds, fields) => message({
+  id, messageTimestamp: new Date(1700000000000 + seconds * 1000).toISOString(), ...fields,
+});
+const storedPhoto = { mediaAvailable: true, mediaCount: 1, storedMediaCount: 1 };
+const albumPhoto = { ...storedPhoto, mediaGroupId: 'confirmed', mediaGroupSource: 'protocol_association' };
+const offer = offerPart('offer', 0, { textBody: 'قاعدة ثلاجة عمودين بسعر 4000 ريال' });
+
+test('a closed offer detail can bridge an album; another product or question cannot', () => {
+  for (const [textBody, expected] of [['متوفر بالجملة', 1], ['ضمان سنة', 1], ['السعر 5000 ريال', 0], ['متوفر جهاز تبريد آخر', 0], ['متوفر؟', 0]]) {
+    const proposals = findWhatsAppProductBundleSuggestions([
+      offer, offerPart('detail', 10, {textBody}), offerPart('photo', 30, albumPhoto),
+    ]);
+    const accepted = selectAutoAcceptableProductBundleSuggestions(proposals);
+    assert.equal(accepted.length, expected, textBody);
+    if (expected) assert.equal(accepted[0].candidateMessageId, 'photo');
+  }
+});
+
+test('a visual veto on any album sibling also stops the proximity worker', () => {
+  const proposals = findWhatsAppProductBundleSuggestions([
+    offer, offerPart('p1', 20, albumPhoto), offerPart('p2', 21, albumPhoto),
+  ], undefined, new Set(['p2']));
+  assert.equal(proposals.get('offer')[0].evidence.note, 'vision_conflict');
+  assert.deepEqual(selectAutoAcceptableProductBundleSuggestions(proposals), []);
+});
+
+test('five loose photos followed by a description form a reviewable star, not a chain', () => {
+  const photos = Array.from({length: 5}, (_, i) => offerPart(`p${i}`, i - 7, storedPhoto));
+  const proposals = findWhatsAppProductBundleSuggestions([offer, ...photos]);
+  assert.deepEqual([...proposals.keys()], ['offer']);
+  assert.deepEqual(proposals.get('offer').map((s) => s.candidateMessageId).sort(), photos.map((m) => m.id));
+  assert.deepEqual(selectAutoAcceptableProductBundleSuggestions(proposals), []);
+});
+
+test('review score decays and only a matching identifier extends descriptive context', () => {
+  const score = (s) => findWhatsAppProductBundleSuggestions([offer, offerPart('photo', s, storedPhoto)]).get('offer')[0].evidence.confidence;
+  assert.ok(score(20) > score(500));
+  const followUp = (seconds, code) => findWhatsAppProductBundleSuggestions([
+    offerPart('first', 0, {textBody: 'مشط كهربائي ماركة dSP موديل DSP-450 بقدرة 37 وات'}),
+    offerPart('second', seconds, {textBody: `متوفر الآن بلون جديد كود ${code}`}),
+  ]);
+  assert.equal(followUp(4000, 'DSP-450').get('first')[0].evidence.autoAcceptable, false);
+  assert.equal(followUp(4000, 'DSP-451').size, 0);
+  assert.equal(followUp(7201, 'DSP-450').size, 0);
+});
+
+test("Yemeni price corrections block auto-linking across number and currency spellings", async () => {
+  const { conflictingOfferPrices } = await import('./whatsapp-association-suggestions.ts');
+  for (const price of ['4000 YER', '٤٠٠٠ ر.ي', '٤٬٠٠٠ ريال يمني', '4 ألف', '4000 يمني', '4000 yer']) {
+    assert.equal(conflictingOfferPrices([price, 'السعر 5000 ريال']), true, price);
+    assert.equal(conflictingOfferPrices([price, 'السعر 4000 ريال']), false, price);
+    const rows = [message({id:'a',textBody:`قاعدة ثلاجة عمودين بسعر ${price}`}),
+      message({id:'b',textBody:'السعر 5000 ريال'}),
+      message({id:'c',mediaAvailable:true,mediaCount:1,mediaGroupId:'alb',mediaGroupSource:'protocol_association'})];
+    assert.equal(selectAutoAcceptableProductBundleSuggestions(findWhatsAppProductBundleSuggestions(rows)).length,0);
+  }
+  assert.equal(conflictingOfferPrices(['4000 YER','السعر 25 SAR']),false);
+});
+
+test('twenty loose images stay review-only under one ad in either order', () => {
+  const photos = Array.from({length:20},(_,i)=>message({id:`img-${i}`,mediaAvailable:true,mediaCount:1}));
+  for (const id of ['a','z']) {
+    const results=findWhatsAppProductBundleSuggestions([...photos,message({id,textBody:'قاعدة ثلاجة عمودين بسعر 4000 ريال'})]);
+    assert.equal(results.get(id).length,20);
+    assert.equal(selectAutoAcceptableProductBundleSuggestions(results).length,0);
+  }
+});

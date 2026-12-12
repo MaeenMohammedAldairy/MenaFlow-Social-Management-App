@@ -10,8 +10,7 @@
  * The rule is deliberately small, because a wrong link costs more than a
  * missing one:
  *
- * - A brand or model code printed on the photo and written in the ad is
- *   identity: nothing else can outweigh it.
+ * - A brand helps rank ads but requires category corroboration for auto-linking.
  * - Words printed on the photo (or its short visual category) that the ad also
  *   uses are evidence, capped at three so a long transcription cannot outvote a
  *   brand.
@@ -122,6 +121,11 @@ function words(text: string): Word[] {
     .map((raw) => ({ raw, stem: lightStemArabic(raw) }));
 }
 
+export function onlyMarketingWords(words: unknown): boolean {
+  return Array.isArray(words) && words.length > 0 && words.every((word) =>
+    typeof word === "string" && /^(essential|oil|natural|premium|original|quality|high|best|new|made|china|sale|free|shipping)$/i.test(word));
+}
+
 function isGeneric(word: Word): boolean {
   return BUNDLE_GENERIC_TOKENS.has(word.raw) ||
     BUNDLE_GENERIC_TOKENS.has(word.stem) ||
@@ -132,12 +136,9 @@ function isGeneric(word: Word): boolean {
 const IDENTITY_TOKEN_PATTERN = /[A-Za-z0-9]/;
 
 /** Whether the ad writes the brand or code the photo shows, as whole words. */
-function containsPhrase(haystack: string, needle: string | null): boolean {
-  if (!needle) return false;
-  const needleWords = canonicalProductWords(needle);
+function containsPhrase(haystackWords: string[], needleWords: string[]): boolean {
   if (needleWords.length === 0) return false;
   if (needleWords.join(" ").length <= 2) return false;
-  const haystackWords = canonicalProductWords(haystack);
   if (haystackWords.length < needleWords.length) return false;
   for (let i = 0; i <= haystackWords.length - needleWords.length; i += 1) {
     let matched = true;
@@ -162,11 +163,27 @@ function latinWords(text: string): string[] {
  * writes «جهاز مساج» and the box says «Alex First» — but the link has to carry
  * the difference so the merchant sees it.
  */
-function hasBrandMismatch(image: VisionMatchImage, text: VisionMatchText): boolean {
+function hasBrandMismatch(image: VisionMatchImage, text: VisionMatchText, brandMatch: boolean): boolean {
   const { brand, visibleText } = image.fingerprint;
-  if (!brand || containsPhrase(text.text, brand)) return false;
+  if (!brand || brandMatch) return false;
   const shownWords = new Set(latinWords(visibleText));
   return latinWords(text.text).some((word) => !shownWords.has(word));
+}
+
+// Only a clear, incompatible product noun is a veto. Accessories and
+// descriptions naming several classes are inconclusive, not negative evidence.
+function explicitCategory(text: string): string | null {
+  const classes = new Set<string>();
+  for (const token of canonicalProductWords(text)) {
+    const noun = token.replace(/^ال/, "").replace(/ة$/, "ه");
+    if (/^(عطر|عطور|perfume|fragrance)$/.test(noun)) classes.add("perfume");
+    if (/^(مرطب|فواحه|humidifier|diffuser)$/.test(noun)) classes.add("diffuser");
+    if (/^(خلاط|blender)$/.test(noun)) classes.add("blender");
+    if (/^(مكواه|iron)$/.test(noun)) classes.add("iron");
+    if (/^(قلايه|fryer)$/.test(noun)) classes.add("fryer");
+    if (/^(فرامه|mincer)$/.test(noun)) classes.add("mincer");
+  }
+  return classes.size === 1 ? [...classes][0] : null;
 }
 
 function visionSenderKey(senderId: string | null | undefined): string {
@@ -210,6 +227,7 @@ export function matchWhatsAppImagesToTexts(
       !isGeneric(word) &&
       (IDENTITY_TOKEN_PATTERN.test(word.stem) || (df?.get(word.stem) ?? 0) < 2);
   };
+  const phrases = new Map(candidates.map((text) => [text.id, canonicalProductWords(text.text)]));
   const textTokens = new Map(
     candidates.map((text) => [
       text.id,
@@ -261,15 +279,18 @@ export function matchWhatsAppImagesToTexts(
     for (const word of [...words(fingerprint.visibleText), ...words(fingerprint.category)]) {
       if (isDistinctive(word) && !imageWords.has(word.stem)) imageWords.set(word.stem, word);
     }
+    const brandWords = canonicalProductWords(fingerprint.brand ?? "");
+    const modelWords = canonicalProductWords(fingerprint.model ?? "");
+    const brandStems = new Set(words(fingerprint.brand ?? "").map(word => word.stem));
     const categoryStems = new Set(
       words(fingerprint.category)
-        .filter(isDistinctive)
+        .filter(word => isDistinctive(word) && !brandStems.has(word.stem))
         .map((word) => word.stem),
     );
     const ranked = eligibleCandidates.map((text) => {
       const identity =
-        (containsPhrase(text.text, fingerprint.brand) ? VISION_MATCH_IDENTITY_SCORE : 0) +
-        (containsPhrase(text.text, fingerprint.model) ? VISION_MATCH_IDENTITY_SCORE : 0);
+        (containsPhrase(phrases.get(text.id)!, brandWords) ? VISION_MATCH_IDENTITY_SCORE : 0) +
+        (containsPhrase(phrases.get(text.id)!, modelWords) ? VISION_MATCH_IDENTITY_SCORE : 0);
       const matchedWords = [...imageWords.values()]
         .filter((word) => textTokens.get(text.id)?.has(word.stem))
         .map((word) => word.raw);
@@ -314,7 +335,7 @@ export function matchWhatsAppImagesToTexts(
       };
     }
     const margin = best.total - (second?.total ?? 0);
-    const brandMismatch = hasBrandMismatch(image, best.text);
+    const brandMismatch = hasBrandMismatch(image, best.text, containsPhrase(phrases.get(best.text.id)!, brandWords));
     const modelConflict = hasConflictingProductModels(
       [fingerprint.brand, fingerprint.model, fingerprint.visibleText]
         .filter(Boolean)
@@ -332,9 +353,29 @@ export function matchWhatsAppImagesToTexts(
           bestGapMs <= VISION_AUTO_LINK_MAX_AFTER_MS
         : bestGapMs >= -VISION_LEXICAL_AUTO_LINK_MAX_BEFORE_MS &&
           bestGapMs <= VISION_LEXICAL_AUTO_LINK_MAX_AFTER_MS);
-    const strong = (hasPrintedIdentity || (best.lexical >= 2 && best.categoryMatch)) &&
+    const modelMatch = containsPhrase(phrases.get(best.text.id)!, modelWords) &&
+      /[a-z]/i.test(fingerprint.model ?? "") && /\d/.test(fingerprint.model ?? "");
+    // OCR often repeats marketing phrases across different products. Never
+    // make a remote ad a candidate on generic words or weak overlap alone.
+    const distant = Math.abs(bestGapMs) > 30 * 60_000;
+    const boilerplate = onlyMarketingWords(best.matchedWords);
+    if (!hasPrintedIdentity && (boilerplate || (distant && (!best.categoryMatch || best.lexical < 3)))) {
+      return { imageId: image.id, textId: null, closestTextId: null, decision: "orphan" as const,
+        score: 0, runnerUpTextId: null, runnerUpScore: 0, identity: 0, lexical: 0, time: 0,
+        matchedWords: [], note: null };
+    }
+    const photoClass = explicitCategory(fingerprint.category);
+    const adClass = photoClass && explicitCategory(best.text.text);
+    const categoryConflict = Boolean(adClass && photoClass !== adClass);
+    const nearerOffer = !modelMatch && Math.abs(bestGapMs) > VISION_MATCH_TIME_WINDOW_MS &&
+      eligibleCandidates.some((other) => other.id !== best.text.id &&
+        Math.abs(image.timestampMs - other.timestampMs) <= VISION_MATCH_TIME_WINDOW_MS);
+    const brandOnly = hasPrintedIdentity && !modelMatch && !best.categoryMatch;
+    const strong = (modelMatch || (best.categoryMatch && (hasPrintedIdentity || best.lexical >= 2))) &&
       margin >= VISION_MATCH_MIN_MARGIN &&
       withinAutoTimeWindow &&
+      !nearerOffer &&
+      !categoryConflict &&
       !modelConflict &&
       !weakLexicalWithBrandMismatch;
     return {
@@ -349,9 +390,9 @@ export function matchWhatsAppImagesToTexts(
       lexical: best.lexical,
       time: best.time,
       matchedWords: best.matchedWords,
-      note: modelConflict
+      note: categoryConflict ? "category_conflict" : nearerOffer ? "nearer_offer" : modelConflict
         ? "model_conflict"
-        : brandMismatch
+        : brandOnly ? "brand_only" : brandMismatch
           ? "brand_not_in_text"
           : null,
     };
@@ -390,6 +431,7 @@ export type VisionMatchGroup = {
   /** Every message of the album, including photos that were not compared. */
   memberIds: string[];
   decision: VisionMatchDecision;
+  coverage?: { analyzedImages: number; expectedImages: number; analysisPaused?: boolean };
 };
 
 function confirmedAlbumOf(message: VisionMatchMessageRef): string | null {
@@ -407,14 +449,33 @@ function confirmedAlbumOf(message: VisionMatchMessageRef): string | null {
 export function groupVisionMatchDecisions(
   decisions: readonly VisionMatchDecision[],
   messages: readonly VisionMatchMessageRef[],
+  images: readonly VisionMatchImage[] = [],
 ): VisionMatchGroup[] {
   const byId = new Map(messages.map((message) => [message.id, message]));
   const byGroup = new Map<string, VisionMatchGroup>();
+  const targets = new Map<string, Set<string>>();
+  const conflictingGroups = new Set<string>();
+  const models = new Map<string, Set<string>>();
+  for (const image of images) {
+    const message = byId.get(image.id);
+    const album = message && confirmedAlbumOf(message);
+    const model = image.fingerprint.model?.toLowerCase().replace(/[^a-z0-9]/g, "");
+    if (!album || !model || !/\d/.test(model)) continue;
+    const codes = models.get(album) ?? new Set<string>();
+    codes.add(model);
+    models.set(album, codes);
+  }
   for (const decision of decisions) {
     const message = byId.get(decision.imageId);
     if (!message) continue;
     const album = confirmedAlbumOf(message);
     const key = album ? whatsAppAlbumGroupKey(album) : `message:${message.id}`;
+    if (["model_conflict", "brand_only", "category_conflict", "nearer_offer"].includes(decision.note ?? "")) conflictingGroups.add(key);
+    if (album && decision.textId) {
+      const texts = targets.get(key) ?? new Set<string>();
+      texts.add(decision.textId);
+      targets.set(key, texts);
+    }
     const current = byGroup.get(key);
     const best = current ? betterDecision(current.decision, decision) : decision;
     byGroup.set(key, {
@@ -431,6 +492,11 @@ export function groupVisionMatchDecisions(
     const album = (rep ? confirmedAlbumOf(rep) : null) ??
       (group.key.startsWith("album:") ? group.key.slice("album:".length) : null);
     if (!album) continue;
+    // A winning photo cannot consent on behalf of a different product.
+    if ((targets.get(group.key)?.size ?? 0) > 1 || (models.get(album)?.size ?? 0) > 1 ||
+        conflictingGroups.has(group.key)) {
+      group.decision = { ...group.decision, decision: group.decision.textId ? "review" : "orphan", note: "mixed_album" };
+    }
     for (const message of messages) {
       if (confirmedAlbumOf(message) === album && !group.memberIds.includes(message.id)) {
         group.memberIds.push(message.id);
@@ -632,8 +698,9 @@ export function visionReviewSuggestions(input: {
       evidence: {
         rule: "vision",
         autoAcceptable: false,
-        confidence: Math.min(0.85, 0.4 + group.decision.score / 10),
+        confidence: ["nearer_offer", "category_conflict", "mixed_album", "brand_only", "incomplete_album", "model_conflict", "price_conflict"].includes(group.decision.note ?? "") ? 0.35 : Math.min(0.85, 0.4 + group.decision.score / 10),
         ...(Number.isFinite(textMs) && Number.isFinite(imageMs) ? { gapMs: imageMs - textMs } : {}),
+        ...group.coverage,
         visionScore: group.decision.score,
         matchedWords: group.decision.matchedWords,
         note: group.decision.note,

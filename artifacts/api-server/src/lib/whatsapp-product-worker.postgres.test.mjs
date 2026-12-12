@@ -262,7 +262,7 @@ test("two workers read a bundle once and a failed rerun preserves the previous s
     // decision must wake the carrier's existing request; only acceptance joins
     // the external message. No AI call occurs while the reply is unresolved.
     const { decideWhatsAppContentAssociation } = await import("./whatsapp-content-associations.ts");
-    for (const decision of ['accepted', 'rejected']) {
+    for (const decision of ['accepted', 'rejected', 'manual']) {
       const prefix = `reply-${decision}`, groupId = `group-${decision}`;
       await pool.query("INSERT INTO mena_whatsapp_groups (id,workspace_id,instance_name) VALUES ($1,'ws','instance')", [groupId]);
       await pool.query("INSERT INTO mena_whatsapp_group_selections (id,workspace_id,instance_name,group_id,selected,product_auto_extract) VALUES ($1,'ws','instance',$2,true,false)", [`${prefix}-sel`, groupId]);
@@ -277,6 +277,13 @@ test("two workers read a bundle once and a failed rerun preserves the previous s
         (id,owner_id,workspace_id,message_id,status,stage,attempts,request_generation,claim_token,ruleset_version,idempotency_key,next_run_at,created_at,updated_at)
         VALUES ($1,'owner','ws',$2,'processing','received',1,0,'reply-claim','v1',$1,now(),now()-interval '1 minute',now())`, [carrierJob, `${prefix}-carrier`]);
       const before = calls;
+      if (decision === 'manual') {
+        await pool.query("UPDATE mena_whatsapp_group_selections SET link_automation='manual' WHERE group_id=$1", [groupId]);
+        await processProductExtractionJob(await getJob(carrierJob));
+        assert.notEqual((await getJob(carrierJob)).status, 'waiting_association');
+        assert.equal(calls, before + 1);
+        continue;
+      }
       await processProductExtractionJob(await getJob(carrierJob));
       assert.equal((await getJob(carrierJob)).status, 'waiting_association');
       assert.equal(calls, before);

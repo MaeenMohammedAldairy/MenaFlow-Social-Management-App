@@ -463,14 +463,22 @@ export const REQUIRED_SCHEMA_FUNCTIONS: ReadonlyArray<{
   },
 ];
 
-/** CHECK changes have no new column, but new warning events require this value. */
+/** Constraint changes can affect workers without adding any columns. */
 export const REQUIRED_SCHEMA_CONSTRAINTS = [
   {
+    kind: "check",
     table: "mena_push_notification_outbox",
     name: "mena_push_notification_outbox_event_type_check",
     marker: "subscription_warning",
     label:
       "constraint:mena_push_notification_outbox_event_type_check(subscription_warning)",
+  },
+  {
+    kind: "deferred_fk",
+    table: "mena_product_publication_jobs",
+    name: "mena_product_publication_jobs_post_id_fkey",
+    marker: null,
+    label: "constraint:mena_product_publication_jobs_post_id_fkey(initially_deferred)",
   },
 ] as const;
 
@@ -507,7 +515,7 @@ export function missingSchemaRequirementsSql(
   const constraintValues = sql.join(
     REQUIRED_SCHEMA_CONSTRAINTS.map(
       (item) =>
-        sql`(${item.table}, ${item.name}, ${item.marker}, ${item.label})`,
+        sql`(${item.table}, ${item.name}, ${item.kind}, ${item.marker}, ${item.label})`,
     ),
     sql`, `,
   );
@@ -541,7 +549,7 @@ export function missingSchemaRequirementsSql(
       ) AS missing_functions,
       (
         SELECT COALESCE(array_agg(required.label), ARRAY[]::text[])
-        FROM (VALUES ${constraintValues}) AS required(table_name, constraint_name, marker, label)
+        FROM (VALUES ${constraintValues}) AS required(table_name, constraint_name, kind, marker, label)
         WHERE NOT EXISTS (
           SELECT 1 FROM pg_constraint AS c
           JOIN pg_class AS t ON t.oid = c.conrelid
@@ -549,8 +557,13 @@ export function missingSchemaRequirementsSql(
           WHERE n.nspname = ANY (current_schemas(false))
             AND t.relname = required.table_name
             AND c.conname = required.constraint_name
-            AND c.contype = 'c' AND c.convalidated
-            AND pg_get_constraintdef(c.oid) LIKE '%' || required.marker || '%'
+            AND c.convalidated
+            AND (
+              (required.kind = 'check' AND c.contype = 'c'
+                AND pg_get_constraintdef(c.oid) LIKE '%' || required.marker || '%')
+              OR (required.kind = 'deferred_fk' AND c.contype = 'f'
+                AND c.condeferrable AND c.condeferred)
+            )
         )
       ) AS missing_constraints
   `;

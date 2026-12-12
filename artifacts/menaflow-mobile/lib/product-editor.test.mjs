@@ -519,3 +519,10 @@ test("an update omits an untouched stock count so shipped orders are not undone"
   // Creation has no baseline and always sends the opening balance.
   assert.equal(withoutUntouchedStock(baseline, null).stockOnHand, 10);
 });
+
+test("selecting an unlabeled price clears a prior SAR; an explicit unit follows its own amount", async () => {
+  const {applyExtractionCardAnswers} = await import("./product-editor.ts");
+  const draft = {name:"ساعة", currency:"SAR", price:"37"};
+  assert.deepEqual(applyExtractionCardAnswers(draft,{overridePrice:"5000",currency:""}),{...draft,price:"5000",currency:""});
+  assert.equal(applyExtractionCardAnswers(draft,{overridePrice:"5000",currency:"YER"}).currency,"YER");
+});
