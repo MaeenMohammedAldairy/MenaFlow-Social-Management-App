@@ -10,6 +10,8 @@ import {
   describeLinkReviewMergeNotice,
   runLinkReviewDecisionBatches,
   describeLinkRuleAr,
+  linkActionLabel,
+  linkRejectionSummary,
   formatGapAr,
   formatSenderIdentity,
   isUndoWindowOpen,
@@ -86,7 +88,7 @@ test("Finding 14: relative media fallback resolves to absolute URL for expo-imag
 });
 
 test("describeLinkRuleAr translates all 11 server WHATSAPP_BUNDLE_REASON codes without falling back", () => {
-  const fallback = "اقتراح ربط يحتاج مراجعة";
+  const fallback = describeLinkRuleAr();
   const serverReasons = [
     "WHATSAPP_REPLY_REFERENCE",
     "WHATSAPP_REPLY_REFERENCE_REQUIRES_REVIEW",
@@ -316,4 +318,17 @@ test("review selection resolves media owners, never file IDs, and refuses missin
   assert.equal(canAcceptReviews([item], {r:{a:true,b:true}}), false);
   assert.equal(canAcceptReviews([{...item,candidateMessage:null}], {}), false);
   assert.equal(canAcceptReviews([{...item,candidateMessage:{id:"ad"}}], {}), false);
+});
+
+test("review actions identify the suggestion and count selected message IDs", () => {
+  assert.equal(linkActionLabel(1, 1), "ربط الرسالتين");
+  assert.notEqual(linkActionLabel(3, 3), linkActionLabel(2, 3));
+  assert.match(linkActionLabel(0, 3), /المحدّد/);
+  assert.equal(linkRejectionSummary("عرض\nساعة", "صورة", "2"), "الاقتراح 2 · عرض ساعة ↔ صورة");
+  assert.match(linkRejectionSummary("عرض".repeat(40), "صورة"), /… ↔ صورة$/);
+});
+
+test("link evidence handles nearby sender aliases and does not invent a reason", () => {
+  assert.equal(describeLinkRuleAr("same_sender_nearby"), describeLinkRuleAr(null, "nearby_same_sender"));
+  assert.match(describeLinkRuleAr(null, "unknown"), /لا تتوفر/);
 });

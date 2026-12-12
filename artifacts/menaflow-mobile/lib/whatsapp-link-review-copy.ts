@@ -264,10 +264,12 @@ const WHATSAPP_ASSOCIATION_REASON_COPY: Record<
 
 export function describeLinkRuleAr(rule?: string | null, reason?: string | null): string {
   if (rule && RULE_LABELS[rule]) return RULE_LABELS[rule];
-  if (reason && WHATSAPP_ASSOCIATION_REASON_COPY[reason]) {
-    return WHATSAPP_ASSOCIATION_REASON_COPY[reason].short;
+  for (const code of [reason, rule]) {
+    if (!code) continue;
+    const copy = WHATSAPP_ASSOCIATION_REASON_COPY[code === "same_sender_nearby" ? "nearby_same_sender" : code];
+    if (copy?.short) return copy.short;
   }
-  return "اقتراح ربط يحتاج مراجعة";
+  return "لا تتوفر تفاصيل إضافية عن سبب الربط";
 }
 
 export function describeWhatsAppAssociationReasonDetailAr(reason?: string | null): string {
@@ -276,6 +278,20 @@ export function describeWhatsAppAssociationReasonDetailAr(reason?: string | null
     WHATSAPP_ASSOCIATION_REASON_COPY[reason]?.detail ??
     "قد ترتبط هذه الرسالة بالوسائط أو النص المجاور ضمن عرض واحد."
   );
+}
+
+// Selection and decisions are keyed by message, not by attachment.
+export function linkActionLabel(selected: number, total: number): string {
+  return total > 1 ? `ربط المحدّد (${formatArabicNumber(selected)}/${formatArabicNumber(total)})` : "ربط الرسالتين";
+}
+
+export function linkRejectionSummary(source: string, candidate: string, number?: string): string {
+  const excerpt = (value: string) => {
+    const text = value.trim().replace(/\s+/g, " ");
+    return text.length > 30 ? `${text.slice(0, 30)}…` : text;
+  };
+  const pair = [excerpt(source), excerpt(candidate)].filter(Boolean).join(" ↔ ");
+  return [number && `الاقتراح ${number}`, pair].filter(Boolean).join(" · ");
 }
 
 export function formatGapAr(gapMs: unknown): string | null {

@@ -103,3 +103,7 @@ export function describeWhatsAppSyncFailure(
   if (known) return known;
   return `تعذّر إتمام المزامنة (${normalized}). أعد المحاولة، وإذا تكرر الخطأ فتواصل مع الدعم.`;
 }
+
+export function validSyncHistoryLimit(limit: number): boolean {
+  return Number.isInteger(limit) && limit >= 1 && limit <= 10_000;
+}

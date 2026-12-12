@@ -15,7 +15,6 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  TextInput,
   View,
 } from "react-native";
 import * as Haptics from "expo-haptics";
@@ -58,6 +57,7 @@ import {
   linkAutomationDescriptionAr,
   linkAutomationLabelAr,
   linkEvidenceChips,
+  linkActionLabel,
   runLinkReviewDecisionBatches,
   undirectedMessagePairKey,
   undoSecondsRemaining,
@@ -65,10 +65,11 @@ import {
 } from "@/lib/whatsapp-link-review-copy";
 import {
   WhatsAppMessageGroupCard,
+  WhatsAppBundleEditor,
   type InlineSuggestionDecisionInput,
   type LightboxMediaItem,
   LinkEvidence,
-  confirmLinkRejection,
+  RejectLinkButton,
 } from "./WhatsAppMessageGroupCard";
 import {
   WhatsAppMediaLightbox,
@@ -79,7 +80,13 @@ import { WhatsAppOlderMessagesFooter } from "./WhatsAppOlderMessagesFooter";
 import { WhatsAppMessageSearchRow } from "./WhatsAppMessageSearchRow";
 
 import { WhatsAppGroupSettingsPanel } from "./WhatsAppGroupSettingsPanel";
-import { messageDays, messageDayLabel } from "@/lib/whatsapp-message-days";
+import {
+  WhatsAppMessageFilters,
+  selectedMessageFilters,
+  withMessageFilters,
+  periodLabel,
+} from "./WhatsAppMessageFilters";
+import { messageDayLabel } from "@/lib/whatsapp-message-days";
 import { workspaceStyles as styles } from "./whatsapp-group-workspace-styles";
 
 export type GroupMessagesFilter =
@@ -101,7 +108,12 @@ export type GroupMessagesFilter =
   | "failed"
   | "paused"
   | "waiting";
-export type MessageRange = { from?: string; until?: string; senderId?: string };
+export type MessageRange = {
+  from?: string;
+  until?: string;
+  senderId?: string;
+  additionalFilters?: string;
+};
 export type HistoryImport = {
   days: 1 | 3 | 7 | 30;
   limit: number;
@@ -167,6 +179,11 @@ function linkStatusForView(mode: WorkspaceViewMode): LinkReviewTabStatus {
   return "pending";
 }
 
+function newMessagesLabel(count: number) {
+  if (count === 1) return "عرض رسالة جديدة";
+  if (count === 2) return "عرض رسالتين جديدتين";
+  return `عرض ${formatArabicNumber(count)} ${count % 100 >= 3 && count % 100 <= 10 ? "رسائل جديدة" : "رسالة جديدة"}`;
+}
 function haptic(kind: "light" | "success" | "warning" = "light"): void {
   if (Platform.OS === "web") return;
   if (kind === "success") {
@@ -187,6 +204,7 @@ interface WhatsAppGroupWorkspaceModalProps {
   onSelectGroup?: (group: SwitchableWhatsAppGroup) => void;
   onSelectAllGroups?: () => void;
   viewMode: WorkspaceViewMode;
+  messageMode?: GroupMessagesFilter;
   onViewModeChange: (mode: WorkspaceViewMode) => void;
   messages: WhatsAppMessage[];
   hitCount: number;
@@ -245,106 +263,6 @@ interface WhatsAppGroupWorkspaceModalProps {
   }) => Promise<void> | void;
 }
 
-function MessageCalendar({
-  month,
-  setMonth,
-  onPick,
-}: {
-  month: Date;
-  setMonth: (month: Date) => void;
-  onPick: (day: string) => void;
-}) {
-  const colors = useColors();
-  const year = month.getFullYear(),
-    index = month.getMonth();
-  const first = new Date(year, index, 1).getDay();
-  const count = new Date(year, index + 1, 0).getDate();
-  return (
-    <View style={{ gap: 4 }}>
-      <View style={styles.optionRow}>
-        {[-1, 0, 1].map((step) => {
-          const target = new Date(year, index + step, 1);
-          const disabled = target > new Date() || target.getFullYear() < 1970;
-          return step === 0 ? (
-            <Text key={step} style={{ color: colors.foreground }}>
-              {month.toLocaleDateString("ar-EG", {
-                month: "long",
-                year: "numeric",
-              })}
-            </Text>
-          ) : (
-            <Pressable
-              key={step}
-              accessibilityRole="button"
-              disabled={disabled}
-              style={[
-                styles.headerIconBtn,
-                {
-                  borderColor: colors.border,
-                  opacity: disabled ? 0.4 : 1,
-                },
-              ]}
-              accessibilityLabel={step === 1 ? "الشهر التالي" : "الشهر السابق"}
-              onPress={() => setMonth(target)}
-            >
-              <Icon
-                name={step === 1 ? "chevron-left" : "chevron-right"}
-                size={18}
-                color={colors.primary}
-              />
-            </Pressable>
-          );
-        })}
-      </View>
-      <View style={{ flexDirection: "row", flexWrap: "wrap" }}>
-        {["أحد", "إثن", "ثلا", "أرب", "خمي", "جمع", "سبت"].map((d) => (
-          <Text
-            key={d}
-            style={{
-              width: "14.28%",
-              textAlign: "center",
-              fontSize: 12,
-              color: colors.mutedForeground,
-            }}
-          >
-            {d}
-          </Text>
-        ))}
-        {Array.from({ length: first + count }, (_, i) => {
-          const day = i + 1 - first;
-          if (day < 1) return <View key={i} style={{ width: "14.28%" }} />;
-          const value = [
-            year,
-            String(index + 1).padStart(2, "0"),
-            String(day).padStart(2, "0"),
-          ].join("-");
-          const disabled = !messageDays(value);
-          return (
-            <Pressable
-              key={i}
-              accessibilityLabel={value}
-              accessibilityRole="button"
-              disabled={disabled}
-              onPress={() => onPick(value)}
-              style={{
-                width: "14.28%",
-                minHeight: 44,
-                alignItems: "center",
-                justifyContent: "center",
-                opacity: disabled ? 0.4 : 1,
-              }}
-            >
-              <Text style={{ color: colors.foreground }}>
-                {formatArabicNumber(day)}
-              </Text>
-            </Pressable>
-          );
-        })}
-      </View>
-    </View>
-  );
-}
-
 export function WhatsAppGroupWorkspaceModal({
   visible,
   instanceName,
@@ -354,6 +272,7 @@ export function WhatsAppGroupWorkspaceModal({
   onSelectGroup,
   onSelectAllGroups,
   viewMode,
+  messageMode,
   onViewModeChange,
   messages,
   hitCount,
@@ -411,6 +330,8 @@ export function WhatsAppGroupWorkspaceModal({
   const { width, height, fontScale } = useWindowDimensions();
   const panelTitles = {
     actions: "إجراءات المجموعة",
+    bundle: "تعديل الحزمة",
+    analysis: "تفاصيل الاقتراحات",
     groups: "المجموعات",
     settings: "إعدادات الربط والمُرسلين",
     filters: "تصفية",
@@ -419,15 +340,15 @@ export function WhatsAppGroupWorkspaceModal({
     senders: "اختيار المرسل",
   };
   const [tools, setTools] = useState<keyof typeof panelTitles | null>(null);
+  const [analysisId, setAnalysisId] = useState<string | null>(null);
+  const [editId, setEditId] = useState<string | null>(null);
+  const editBundle = useCallback((id: string) => {
+    setEditId(id);
+    setTools("bundle");
+  }, []);
   const [compact, setCompact] = useState(false);
   const [detailKey, setDetailKey] = useState<string | null>(null);
-  const [pickingEnd, setPickingEnd] = useState<boolean | null>(null);
-  const [calendar, setCalendar] = useState(() => new Date());
-  const [customEnd, setCustomEnd] = useState("");
-  const [sellerQuery, setSellerQuery] = useState("");
   const [sellerName, setSellerName] = useState("");
-  const [customDate, setCustomDate] = useState("");
-  const [dateError, setDateError] = useState(false);
   const [days, setDays] = useState<HistoryImport["days"]>(7);
   const [media, setMedia] = useState(true);
   const [automation, setAutomation] = useState(false);
@@ -450,11 +371,7 @@ export function WhatsAppGroupWorkspaceModal({
     setTools(null);
     setAutomation(false);
     setMedia(true);
-    setDateError(false);
-    setCustomDate("");
-    setCustomEnd("");
     setSellerName("");
-    setSellerQuery("");
   }, [groupJid, visible]);
   useEffect(() => {
     pendingOffset.current = restoreOffset;
@@ -749,6 +666,14 @@ export function WhatsAppGroupWorkspaceModal({
     [messages],
   );
 
+  const editing =
+    tools === "bundle"
+      ? groupedMessages.find((g) => g.contentBundleId === editId)
+      : undefined;
+  useEffect(() => {
+    if (tools === "bundle" && !editing && !bundleMemberPendingKey)
+      setTools(null);
+  }, [tools, editing, bundleMemberPendingKey]);
   // Hydrated lookup map keyed by canonical undirected pair key (A<->B)
   const hydratedLinkReviewsByPair = useMemo(() => {
     const map = new Map<string, WhatsAppLinkReviewItem>();
@@ -1110,8 +1035,8 @@ export function WhatsAppGroupWorkspaceModal({
           showToast(
             "info",
             targets.length === 1
-              ? "تم إخفاء الاقتراح."
-              : `تم إخفاء ${formatArabicNumber(targets.length)} اقتراحات.`,
+              ? "تم إخفاء الاقتراح. يمكنك إعادة الربط من «مُخفاة»."
+              : `تم الإخفاء (${formatArabicNumber(targets.length)}). يمكنك إعادة الربط من «مُخفاة».`,
           );
         } else if (decision === "rejected") {
           haptic("warning");
@@ -1204,12 +1129,7 @@ export function WhatsAppGroupWorkspaceModal({
         });
         haptic(included ? "success" : "light");
         if (!included) {
-          setUndoState({
-            kind: "member",
-            bundleId,
-            messageIds,
-            acceptedAtMs: Date.now(),
-          });
+          setTools((current) => (current === "bundle" ? null : current));
         } else {
           showToast("success", "تمت إعادة تضمين الرسالة ومرفقاتها في الحزمة.");
         }
@@ -1223,19 +1143,24 @@ export function WhatsAppGroupWorkspaceModal({
             }),
           ),
           refreshActiveReviewsSilently(),
-        ]);
+        ]).catch(() => showToast("warning", "حُفظ التغيير. حدّث الرسائل لعرضه."));
+        if (!included)
+          setUndoState({
+            kind: "member",
+            bundleId,
+            messageIds,
+            acceptedAtMs: Date.now(),
+          });
         return true;
       } catch (err) {
         haptic("warning");
-        showToast(
-          "error",
-          formatUserErrorMessage(
-            err,
-            included
-              ? "تعذرت إعادة تضمين الرسالة."
-              : "تعذر فصل الرسائل من الحزمة.",
-          ),
-        );
+        // Detach errors stay in the editor, where the selection can be retried.
+        if (included) {
+          showToast(
+            "error",
+            formatUserErrorMessage(err, "تعذرت إعادة تضمين الرسالة."),
+          );
+        }
         return false;
       } finally {
         setBundleMemberPendingKey(null);
@@ -1572,7 +1497,7 @@ export function WhatsAppGroupWorkspaceModal({
 
   const shortScreen = height < 500;
   const inlineSearch = shortScreen && width >= 640 && fontScale <= 1.15;
-  const denseHeader = shortScreen || (away && !inLinkView);
+  const denseHeader = shortScreen;
   const sidebar = width >= 1160 && availableGroups.length > 0;
 
   const split =
@@ -1648,6 +1573,7 @@ export function WhatsAppGroupWorkspaceModal({
             associationDecisionPending={effectiveDecisionPending}
             hydratedLinkReviewsByPair={hydratedLinkReviewsByPair}
             onDecideSuggestion={handleInlineSuggestionDecision}
+            onEditBundle={editBundle}
             onToggleBundleMember={handleToggleBundleMember}
             bundleMemberPendingKey={bundleMemberPendingKey}
             onUndoAssociation={(firstId, secondId) => {
@@ -1675,6 +1601,7 @@ export function WhatsAppGroupWorkspaceModal({
       convertingMessageIds,
       effectiveDecisionPending,
       handleInlineSuggestionDecision,
+      editBundle,
       handleToggleBundleMember,
       handleToggleSelectMessage,
       handleUndoSavedAssociation,
@@ -1689,6 +1616,7 @@ export function WhatsAppGroupWorkspaceModal({
     ],
   );
 
+  const widePair = width >= 680 && fontScale <= 1.35;
   const renderLinkReviewItem = useCallback(
     ({ item }: { item: WhatsAppLinkReviewItem }) => {
       const isPending = currentLinkStatus === "pending";
@@ -1720,6 +1648,16 @@ export function WhatsAppGroupWorkspaceModal({
       const { ids: distinctPhotoIds, checked: checkedPhotoIds } =
         reviewPhotoSelection(item, unchecked);
       const hasMultiPhotoSelect = isPending && distinctPhotoIds.length >= 2;
+      const compactPair =
+        !widePair &&
+        !candidateMsg?.text &&
+        candidateMedia.length === 1 &&
+        !hasMultiPhotoSelect;
+      const connector = (
+        <View style={[styles.pairDivider, { backgroundColor: colors.accent }]}>
+          <Icon name="link-2" size={17} color={colors.primary} />
+        </View>
+      );
       const isSelected = Boolean(selectedLinkIds[item.id]);
       const isBusy =
         effectiveDecisionPending === `decide:${pairKey}` ||
@@ -1824,6 +1762,7 @@ export function WhatsAppGroupWorkspaceModal({
           <View
             style={[
               styles.pairBox,
+              widePair && { flexDirection: "row", alignItems: "center" },
               {
                 backgroundColor: colors.background,
                 borderColor: colors.border,
@@ -1831,7 +1770,12 @@ export function WhatsAppGroupWorkspaceModal({
             ]}
           >
             <>
-              <View style={styles.pairEndpoint}>
+              <View
+                style={[
+                  styles.pairEndpoint,
+                  widePair && { flex: 1, minWidth: 0 },
+                ]}
+              >
                 <Text
                   style={[
                     styles.pairEndpointLabel,
@@ -1862,6 +1806,8 @@ export function WhatsAppGroupWorkspaceModal({
                           }
                           style={[
                             styles.reviewThumbWrap,
+                            item.sourceMessage.media.length === 1 &&
+                              styles.singleThumb,
                             { borderColor: colors.border },
                           ]}
                         >
@@ -1890,17 +1836,26 @@ export function WhatsAppGroupWorkspaceModal({
                 ) : null}
               </View>
 
-              <View
-                style={[styles.pairDivider, { borderTopColor: colors.border }]}
-              >
-                <Icon name="link-2" size={13} color={colors.primary} />
-              </View>
+              {!compactPair && connector}
             </>
-
-            <View style={styles.pairEndpoint}>
+            <View
+              style={[
+                styles.pairEndpoint,
+                widePair && { flex: 1, minWidth: 0 },
+                compactPair && {
+                  flexDirection: "row",
+                  alignItems: "center",
+                  borderTopWidth: 1,
+                  borderTopColor: colors.border,
+                  paddingTop: 8,
+                },
+              ]}
+            >
+              {compactPair && connector}
               <Text
                 style={[
                   styles.pairEndpointLabel,
+                  compactPair && { flex: 1 },
                   { color: colors.mutedForeground },
                 ]}
               >
@@ -1941,6 +1896,15 @@ export function WhatsAppGroupWorkspaceModal({
                         }
                         style={[
                           styles.reviewThumbWrap,
+                          candidateMedia.length === 1 && styles.singleThumb,
+                          compactPair && { width: 96, height: 96 },
+                          candidateMedia.length === 4 &&
+                            !widePair && {
+                              width: "23%",
+                              aspectRatio: 1,
+                              height: undefined,
+                              maxWidth: 96,
+                            },
                           {
                             borderColor:
                               hasMultiPhotoSelect && checked
@@ -2061,26 +2025,31 @@ export function WhatsAppGroupWorkspaceModal({
                     ) : (
                       <>
                         <Icon
-                          name="check"
+                          name="link-2"
                           size={14}
                           color={colors.primaryForeground}
                         />
                         <Text
                           style={[
                             styles.reviewPrimaryLabel,
-                            { color: colors.primaryForeground },
+                            {
+                              flexShrink: 1,
+                              textAlign: "center",
+                              color: colors.primaryForeground,
+                            },
                           ]}
                         >
-                          {hasMultiPhotoSelect &&
-                          checkedPhotoIds.length < distinctPhotoIds.length
-                            ? `ربط (${formatArabicNumber(checkedPhotoIds.length)}/${formatArabicNumber(distinctPhotoIds.length)})`
-                            : "ربط الرسالتين"}
+                          {linkActionLabel(
+                            checkedPhotoIds.length,
+                            distinctPhotoIds.length,
+                          )}
                         </Text>
                       </>
                     )}
                   </Pressable>
                   <Pressable
                     accessibilityRole="button"
+                    accessibilityHint="يمكن إعادة الربط من مُخفاة"
                     disabled={Boolean(effectiveDecisionPending)}
                     onPress={() =>
                       void handleApplyLinkDecisions(
@@ -2117,45 +2086,27 @@ export function WhatsAppGroupWorkspaceModal({
                       إخفاء
                     </Text>
                   </Pressable>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="مزيد من خيارات الربط"
+                  <RejectLinkButton
                     disabled={Boolean(effectiveDecisionPending)}
-                    onPress={() =>
-                      confirmLinkRejection(
-                        () =>
-                          void handleApplyLinkDecisions(
-                            [
-                              {
-                                sourceMessageId: item.sourceMessage.id,
-                                candidateMessageId: candidateId,
-                                hydratedItem: item,
-                              },
-                            ],
-                            "rejected",
-                            `decide:${pairKey}`,
-                          ),
+                    source={item.sourceMessage.text || senderLabel}
+                    candidate={
+                      candidateMsg?.text ||
+                      `المرفقات: ${formatArabicNumber(candidateMedia.length)}`
+                    }
+                    onReject={() =>
+                      void handleApplyLinkDecisions(
+                        [
+                          {
+                            sourceMessageId: item.sourceMessage.id,
+                            candidateMessageId: candidateId,
+                            hydratedItem: item,
+                          },
+                        ],
+                        "rejected",
+                        `decide:${pairKey}`,
                       )
                     }
-                    style={({ pressed }) => [
-                      styles.reviewIconBtn,
-                      {
-                        backgroundColor: colors.card,
-                        borderColor: colors.controlBorder,
-                        opacity: effectiveDecisionPending
-                          ? 0.5
-                          : pressed
-                            ? 0.82
-                            : 1,
-                      },
-                    ]}
-                  >
-                    <Icon
-                      name="more-horizontal"
-                      size={19}
-                      color={colors.foreground}
-                    />
-                  </Pressable>
+                  />
                 </>
               ) : isAccepted ? (
                 <>
@@ -2186,7 +2137,11 @@ export function WhatsAppGroupWorkspaceModal({
                         <Text
                           style={[
                             styles.reviewPrimaryLabel,
-                            { color: colors.primaryForeground },
+                            {
+                              flexShrink: 1,
+                              textAlign: "center",
+                              color: colors.primaryForeground,
+                            },
                           ]}
                         >
                           إضافة للمراجعة
@@ -2286,6 +2241,7 @@ export function WhatsAppGroupWorkspaceModal({
     },
     [
       colors,
+      widePair,
       convertingMessageIds,
       currentLinkStatus,
       effectiveDecisionPending,
@@ -2308,6 +2264,54 @@ export function WhatsAppGroupWorkspaceModal({
   const reviewGroups = useMemo(
     () => groupProductReviews(activeLinkItems, currentLinkStatus === "pending"),
     [activeLinkItems, currentLinkStatus],
+  );
+  const analysisItems =
+    tools === "analysis"
+      ? reviewGroups.find(
+          (items) =>
+            items.length > 1 && items.some((item) => item.id === analysisId),
+        )
+      : undefined;
+  useEffect(() => {
+    if (tools === "analysis" && !analysisItems) setTools(null);
+  }, [tools, analysisItems]);
+  const renderProduct = (items: WhatsAppLinkReviewItem[], details = false) => (
+    <WhatsAppProductReviewCard
+      items={items}
+      details={details}
+      onDetails={() => {
+        setAnalysisId(items[0].id);
+        setTools("analysis");
+      }}
+      onClose={() => setTools(null)}
+      busy={Boolean(effectiveDecisionPending)}
+      selected={selectionMode ? selectedLinkIds : null}
+      excluded={excludedSuggestions}
+      unchecked={uncheckedReviewPhotos}
+      onOpen={openMultiLightbox}
+      onGroup={groupJid ? undefined : handleJumpToGroupById}
+      onPhoto={toggleReviewPhoto}
+      onToggle={(id) => {
+        if (selectionMode) handleToggleSelectLink(id);
+        else
+          setExcludedSuggestions((curr) => {
+            const next = { ...curr };
+            if (next[id]) delete next[id];
+            else next[id] = true;
+            return next;
+          });
+      }}
+      onEdit={(chosen) => {
+        setSelectedLinkIds(
+          Object.fromEntries(chosen.map((item) => [item.id, true as const])),
+        );
+        setSelectionMode(true);
+      }}
+      onDecision={(decision, chosen) => {
+        if (details) setTools(null);
+        void handleBatchLinkDecision(decision, chosen);
+      }}
+    />
   );
   const activeLinkLoading =
     currentLinkStatus === "pending" ? pendingLoading : historyLoading;
@@ -2414,43 +2418,21 @@ export function WhatsAppGroupWorkspaceModal({
       })}
     </>
   );
-  const categories: [string, WorkspaceViewMode[]][] = [
-    ["المراجعة", ["all", "actionable", "issues", "offers"]],
-    [
-      "نوع المحتوى",
-      ["media", "image", "video", "album", "text", "text_only", "unlinked"],
-    ],
-    [
-      "الروابط",
-      ["links_pending", "waiting", "links_accepted", "links_dismissed"],
-    ],
-    [
-      "التحليل",
-      [
-        "unanalyzed",
-        "processing",
-        "failed",
-        "paused",
-        "processed",
-        "extracted",
-      ],
-    ],
-  ];
   const clearDates = () => {
-    setCustomDate("");
-    setCustomEnd("");
-    setDateError(false);
-    onRangeChange(range.senderId ? { senderId: range.senderId } : {});
-    setTools(null);
+    const next = { ...range };
+    delete next.from;
+    delete next.until;
+    onRangeChange(next);
   };
   const clearSender = () => {
-    onRangeChange(range.from ? { from: range.from, until: range.until } : {});
+    const next = { ...range };
+    delete next.senderId;
+    onRangeChange(next);
     onSenderFilterChange("all");
+    setSellerName("");
   };
   const clearFilters = () => {
-    setCustomDate("");
-    setCustomEnd("");
-    setDateError(false);
+    setSellerName("");
     onRangeChange({});
     onSenderFilterChange("all");
     onSearchChange("");
@@ -2499,7 +2481,11 @@ export function WhatsAppGroupWorkspaceModal({
         accessibilityRole={tab ? "tab" : "radio"}
         accessibilityState={tab ? { selected } : { checked: selected }}
         accessibilityLabel={filterChips.find((c) => c.key === key)?.label}
-        onPress={() => handleChipPress(key)}
+        onPress={() => {
+          if (range.additionalFilters && !isLinkReviewView(key))
+            onRangeChange(withMessageFilters([], range).range);
+          handleChipPress(key);
+        }}
         style={[
           styles.filterChip,
           tab && { flex: 1, minWidth: 0, paddingHorizontal: 2, gap: 3 },
@@ -2524,23 +2510,28 @@ export function WhatsAppGroupWorkspaceModal({
     );
   };
   const activeFilters: [string, () => void][] = [];
-  if (!["all", "links_pending", "actionable"].includes(viewMode))
-    activeFilters.push([
-      filterChips.find((c) => c.key === viewMode)!.label,
-      () => handleChipPress(inLinkView ? "links_pending" : "all"),
-    ]);
-  if (!inLinkView) {
-    if (range.from) {
-      const last = range.until ? new Date(Date.parse(range.until) - 1) : null;
-      const first = new Date(range.from);
+  if (inLinkView) {
+    if (viewMode !== "links_pending")
       activeFilters.push([
-        messageDayLabel(range.from) +
-          (last && last.toDateString() !== first.toDateString()
-            ? ` – ${messageDayLabel(last.toISOString())}`
-            : ""),
-        clearDates,
+        filterChips.find((c) => c.key === viewMode)!.label,
+        () => handleChipPress("links_pending"),
+      ]);
+  } else {
+    const keys = selectedMessageFilters(viewMode, range);
+    for (const key of keys) {
+      activeFilters.push([
+        filterChips.find((c) => c.key === key)!.label,
+        () => {
+          const next = withMessageFilters(
+            keys.filter((k) => k !== key),
+            range,
+          );
+          onRangeChange(next.range);
+          handleChipPress(next.mode);
+        },
       ]);
     }
+    if (range.from) activeFilters.push([periodLabel(range), clearDates]);
     if (range.senderId || senderFilter !== "all")
       activeFilters.push([
         range.senderId
@@ -2587,7 +2578,8 @@ export function WhatsAppGroupWorkspaceModal({
       presentationStyle="fullScreen"
       onRequestClose={() => {
         if (tools && !lightbox) {
-          setTools(null);
+          if (tools === "bundle" && bundleMemberPendingKey) return;
+          setTools(tools === "dates" || tools === "senders" ? "filters" : null);
           return;
         }
         if (lightbox) {
@@ -2836,94 +2828,84 @@ export function WhatsAppGroupWorkspaceModal({
                 </View>
               </View>
               {activeFilters.length || (!inLinkView && search.trim()) ? (
-                <ScrollView
-                  horizontal
-                  style={{ flexGrow: 0 }}
-                  contentContainerStyle={styles.chipsScroll}
+                <View
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    paddingHorizontal: 10,
+                    gap: 5,
+                  }}
                 >
-                  {!inLinkView ? (
-                    <Text
-                      accessibilityLiveRegion="polite"
-                      style={{ color: colors.mutedForeground }}
-                    >
-                      {formatArabicNumber(total)} نتيجة
-                    </Text>
-                  ) : null}
-                  {activeFilters.map(([label, clear], i) => (
-                    <Pressable
-                      key={i}
-                      accessibilityRole="button"
-                      accessibilityLabel={`إزالة ${label}`}
-                      onPress={clear}
-                      style={[
-                        styles.activeTag,
-                        { backgroundColor: colors.accent },
-                      ]}
-                    >
+                  <ScrollView
+                    horizontal
+                    persistentScrollbar
+                    showsHorizontalScrollIndicator
+                    accessibilityHint="مرّر أفقيًا لعرض بقية الفلاتر"
+                    style={{ flex: 1 }}
+                    contentContainerStyle={[
+                      styles.chipsScroll,
+                      { paddingHorizontal: 0 },
+                    ]}
+                  >
+                    {!inLinkView ? (
                       <Text
-                        numberOfLines={1}
-                        style={{ color: colors.accentForeground, fontSize: 13 }}
+                        accessibilityLiveRegion="polite"
+                        style={{ color: colors.mutedForeground }}
                       >
-                        {label} ×
+                        {formatArabicNumber(total)} نتيجة
                       </Text>
-                    </Pressable>
-                  ))}
-                  {activeFilters.length > 1 ? (
-                    <Pressable
-                      accessibilityRole="button"
-                      onPress={clearFilters}
-                      style={styles.activeTag}
-                    >
-                      <Text style={{ color: colors.primary }}>مسح الكل</Text>
-                    </Pressable>
+                    ) : null}
+                    {activeFilters.map(([label, clear], i) => (
+                      <Pressable
+                        key={i}
+                        accessibilityRole="button"
+                        accessibilityLabel={`إزالة ${label}`}
+                        onPress={clear}
+                        style={[
+                          styles.activeTag,
+                          { backgroundColor: colors.accent },
+                        ]}
+                      >
+                        <Text
+                          numberOfLines={1}
+                          style={{
+                            color: colors.accentForeground,
+                            fontSize: 13,
+                          }}
+                        >
+                          {label} ×
+                        </Text>
+                      </Pressable>
+                    ))}
+                  </ScrollView>
+                  {activeFilters.length > 2 && width < 600 ? (
+                    <Icon
+                      name="chevron-left"
+                      size={14}
+                      color={colors.mutedForeground}
+                    />
                   ) : null}
-                </ScrollView>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      search.trim() ? "مسح الفلاتر والبحث" : "مسح الكل"
+                    }
+                    onPress={clearFilters}
+                    style={[styles.activeTag, { paddingHorizontal: 4 }]}
+                  >
+                    <Text
+                      style={{
+                        color: colors.primary,
+                        fontWeight: "700",
+                        fontSize: 13,
+                      }}
+                    >
+                      {search.trim() ? "مسح الكل والبحث" : "مسح الكل"}
+                    </Text>
+                  </Pressable>
+                </View>
               ) : null}
             </View>
-            {!inLinkView &&
-            (away || newCount > 0 || range.from) &&
-            !selectionMode ? (
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => {
-                  messageListRef.current?.scrollToOffset({
-                    offset: 0,
-                    animated: false,
-                  });
-                  setAway(false);
-                  if (newCount || range.from) {
-                    if (range.from)
-                      onRangeChange(
-                        range.senderId ? { senderId: range.senderId } : {},
-                      );
-                    else onLatest();
-                  }
-                }}
-                style={{
-                  minHeight: 44,
-                  flexDirection: "row",
-                  justifyContent: "center",
-                  alignItems: "center",
-                  gap: 6,
-                  backgroundColor: colors.accent,
-                }}
-              >
-                <Icon
-                  name="chevron-up"
-                  size={17}
-                  color={colors.accentForeground}
-                />
-                <Text
-                  accessibilityLiveRegion="polite"
-                  style={{ color: colors.accentForeground, fontWeight: "700" }}
-                >
-                  {newCount
-                    ? `${formatArabicNumber(newCount)} رسالة جديدة`
-                    : "أحدث الرسائل"}
-                </Text>
-              </Pressable>
-            ) : null}
-
             {/* Active sync strip */}
             {syncRunning ? (
               <View
@@ -3023,37 +3005,7 @@ export function WhatsAppGroupWorkspaceModal({
                   renderItem={({ item: items }) => {
                     if (items.length === 1)
                       return renderLinkReviewItem({ item: items[0] });
-                    return (
-                      <WhatsAppProductReviewCard
-                        items={items}
-                        busy={Boolean(effectiveDecisionPending)}
-                        selected={selectionMode ? selectedLinkIds : null}
-                        excluded={excludedSuggestions}
-                        unchecked={uncheckedReviewPhotos}
-                        onOpen={openMultiLightbox}
-                        onGroup={groupJid ? undefined : handleJumpToGroupById}
-                        onPhoto={toggleReviewPhoto}
-                        onToggle={(id) => {
-                          if (selectionMode) handleToggleSelectLink(id);
-                          else
-                            setExcludedSuggestions((curr) => {
-                              const next = { ...curr };
-                              if (next[id]) delete next[id];
-                              else next[id] = true;
-                              return next;
-                            });
-                        }}
-                        onEdit={(chosen) => {
-                          setSelectedLinkIds(
-                            Object.fromEntries(
-                              chosen.map((item) => [item.id, true as const]),
-                            ),
-                          );
-                          setSelectionMode(true);
-                        }}
-                        onDecision={handleBatchLinkDecision}
-                      />
-                    );
+                    return renderProduct(items);
                   }}
                   contentContainerStyle={[
                     styles.listContent,
@@ -3237,13 +3189,43 @@ export function WhatsAppGroupWorkspaceModal({
                     onRefresh={handleRefreshAll}
                     refreshing={refreshing}
                     removeClippedSubviews={Platform.OS === "android"}
+                    ListHeaderComponent={
+                      range.from && !selectionMode ? (
+                        <Pressable
+                          accessibilityRole="button"
+                          onPress={clearDates}
+                          style={({ pressed }) => [
+                            styles.clearPeriod,
+                            {
+                              borderColor: colors.controlBorder,
+                              backgroundColor: colors.card,
+                              opacity: pressed ? 0.75 : 1,
+                            },
+                          ]}
+                        >
+                          <Icon
+                            name="calendar"
+                            size={16}
+                            color={colors.primary}
+                          />
+                          <Text
+                            style={[
+                              styles.latestLabel,
+                              { color: colors.primary },
+                            ]}
+                          >
+                            مسح الفترة وعرض الأحدث
+                          </Text>
+                        </Pressable>
+                      ) : undefined
+                    }
                     ListEmptyComponent={
                       <View style={styles.emptyWrap}>
                         <EmptyState
                           icon="message-square"
                           title="لا توجد رسائل مطابقة"
                           body={
-                            search.trim()
+                            search.trim() || activeFilters.length
                               ? "جرّب كلمات بحث أخرى أو مسح التصفية."
                               : viewMode === "actionable"
                                 ? "لا توجد عروض جديدة بانتظار المراجعة في هذه المجموعة حالياً."
@@ -3300,6 +3282,66 @@ export function WhatsAppGroupWorkspaceModal({
                       ) : undefined
                     }
                   />
+                  {/* Dock below the scroll viewport: never cover a card action or move the first visible row. */}
+                  {(away || newCount > 0) &&
+                  !selectionMode &&
+                  !tools &&
+                  !lightbox ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityHint={
+                        newCount
+                          ? "تحديث النتائج دون تغيير التصفية"
+                          : "العودة إلى بداية القائمة دون تغيير التصفية"
+                      }
+                      onPress={() => {
+                        messageListRef.current?.scrollToOffset({
+                          offset: 0,
+                          animated: false,
+                        });
+                        setAway(false);
+                        if (newCount > 0) onLatest();
+                      }}
+                      style={({ pressed }) => [
+                        styles.latestPill,
+                        { marginBottom: Math.max(6, insets.bottom) },
+                        {
+                          backgroundColor: newCount
+                            ? colors.primary
+                            : colors.card,
+                          borderColor: colors.primary,
+                          opacity: pressed ? 0.8 : 1,
+                        },
+                      ]}
+                    >
+                      <Icon
+                        name="chevron-up"
+                        size={18}
+                        color={
+                          newCount ? colors.primaryForeground : colors.primary
+                        }
+                      />
+                      <Text
+                        accessibilityLiveRegion="polite"
+                        style={[
+                          styles.latestLabel,
+                          {
+                            color: newCount
+                              ? colors.primaryForeground
+                              : colors.primary,
+                          },
+                        ]}
+                      >
+                        {newCount > 0
+                          ? newMessagesLabel(newCount)
+                          : activeFilters.length || search.trim()
+                            ? "العودة لأعلى النتائج"
+                            : "أحدث الرسائل"}
+                      </Text>
+                    </Pressable>
+                  ) : (away || newCount > 0) && !selectionMode ? (
+                    <View style={{ height: 50 + Math.max(6, insets.bottom) }} />
+                  ) : null}
                 </View>
                 {split && focused ? (
                   <View
@@ -3651,6 +3693,7 @@ export function WhatsAppGroupWorkspaceModal({
           >
             <Pressable
               accessibilityLabel="إغلاق اللوحة"
+              disabled={tools === "bundle" && Boolean(bundleMemberPendingKey)}
               accessibilityRole="button"
               onPress={() => setTools(null)}
               style={[
@@ -3666,322 +3709,227 @@ export function WhatsAppGroupWorkspaceModal({
                   paddingBottom: Math.max(12, insets.bottom),
                   maxHeight: height < 500 ? "100%" : "92%",
                 },
-                width >= 768 && { width: 430, height: "100%" },
+                width >= 768 && {
+                  width: 430,
+                  height:
+                    tools === "bundle" || tools === "analysis"
+                      ? undefined
+                      : "100%",
+                },
               ]}
             >
-              <View
-                style={[styles.header, { borderBottomColor: colors.border }]}
-              >
-                <Text
-                  accessibilityRole="header"
-                  style={[
-                    styles.headerTitle,
-                    { flex: 1, color: colors.foreground },
-                  ]}
-                >
-                  {panelTitles[tools]}
-                </Text>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="إغلاق"
-                  onPress={() => setTools(null)}
-                  style={[styles.headerIconBtn, { borderColor: colors.border }]}
-                >
-                  <Icon name="x" color={colors.foreground} size={20} />
-                </Pressable>
-              </View>
-              <ScrollView
-                key={tools}
-                keyboardShouldPersistTaps="handled"
-                contentContainerStyle={{ paddingVertical: 12, gap: 8 }}
-              >
-                {tools === "settings" && activeNotice ? (
-                  <Text
-                    accessibilityLiveRegion="polite"
+              {tools === "analysis" ? (
+                analysisItems ? (
+                  renderProduct(analysisItems, true)
+                ) : null
+              ) : tools === "bundle" ? (
+                editing && editId ? (
+                  <WhatsAppBundleEditor
+                    key={editId}
+                    group={editing}
+                    onOpenMedia={openMultiLightbox}
+                    busy={Boolean(bundleMemberPendingKey)}
+                    onCancel={() => setTools(null)}
+                    onSave={(ids) =>
+                      handleToggleBundleMember(editId, ids, false)
+                    }
+                  />
+                ) : null
+              ) : tools === "filters" ||
+                tools === "dates" ||
+                tools === "senders" ? (
+                <WhatsAppMessageFilters
+                  page={tools}
+                  messageMode={
+                    isLinkReviewView(viewMode)
+                      ? (messageMode ?? "all")
+                      : viewMode
+                  }
+                  navigate={setTools}
+                  initial={{
+                    mode: viewMode,
+                    range,
+                    sender: senderFilter,
+                    name: sellerName,
+                  }}
+                  options={filterChips}
+                  sellers={sellers}
+                  search={search}
+                  total={loading || error ? undefined : total}
+                  hasGroup={!!groupJid}
+                  onClear={clearFilters}
+                  onClose={() => setTools(null)}
+                  onApply={(draft) => {
+                    if (!isLinkReviewView(draft.mode)) {
+                      if (
+                        range.from !== draft.range.from ||
+                        range.until !== draft.range.until ||
+                        range.senderId !== draft.range.senderId ||
+                        range.additionalFilters !==
+                          draft.range.additionalFilters
+                      )
+                        onRangeChange(draft.range);
+                      onSenderFilterChange(draft.sender);
+                      setSellerName(draft.name);
+                    }
+                    handleChipPress(draft.mode);
+                  }}
+                />
+              ) : (
+                <>
+                  <View
                     style={[
-                      styles.sheetTitle,
-                      {
-                        color:
-                          activeNotice.tone === "error"
-                            ? colors.destructive
-                            : colors.foreground,
-                      },
+                      styles.header,
+                      { borderBottomColor: colors.border },
                     ]}
                   >
-                    {activeNotice.message}
-                  </Text>
-                ) : null}
-                {tools === "groups" ? groupList : null}
-                {tools === "actions" ? (
-                  <>
                     <Text
-                      style={[styles.sheetTitle, { color: colors.foreground }]}
+                      accessibilityRole="header"
+                      style={[
+                        styles.headerTitle,
+                        { flex: 1, color: colors.foreground },
+                      ]}
                     >
-                      {headerTitle}
+                      {panelTitles[tools]}
                     </Text>
-                    {option(
-                      "تحديث الرسائل",
-                      () => {
-                        setTools(null);
-                        handleRefreshAll();
-                      },
-                      false,
-                      refreshing || loading || pendingLoading,
-                    )}
-                    {!inLinkView
-                      ? option(
-                          compact ? "العرض التفصيلي" : "العرض المختصر",
-                          () => {
-                            setCompact(!compact);
-                            setTools(null);
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="إغلاق"
+                      onPress={() => setTools(null)}
+                      style={[
+                        styles.headerIconBtn,
+                        { borderColor: colors.border },
+                      ]}
+                    >
+                      <Icon name="x" color={colors.foreground} size={20} />
+                    </Pressable>
+                  </View>
+                  <ScrollView
+                    key={tools}
+                    keyboardShouldPersistTaps="handled"
+                    contentContainerStyle={{ paddingVertical: 12, gap: 8 }}
+                  >
+                    {tools === "settings" && activeNotice ? (
+                      <Text
+                        accessibilityLiveRegion="polite"
+                        style={[
+                          styles.sheetTitle,
+                          {
+                            color:
+                              activeNotice.tone === "error"
+                                ? colors.destructive
+                                : colors.foreground,
                           },
-                        )
-                      : null}
-                    {onImport && groupJid
-                      ? option("استيراد السجل من واتساب", () => {
-                          setAutomation(false);
-                          setTools("archive");
-                        })
-                      : null}
-                    {activeGroupId
-                      ? option(panelTitles.settings, () => setTools("settings"))
-                      : null}
-                    {availableGroups.length
-                      ? option("تبديل المجموعة", () => setTools("groups"))
-                      : null}
-                  </>
-                ) : null}
-                {tools === "filters" ? (
-                  <>
-                    {!inLinkView && groupJid ? (
-                      <>
-                        {option(
-                          "الفترة الزمنية",
-                          () => {
-                            setPickingEnd(null);
-                            setDateError(false);
-                            setTools("dates");
-                          },
-                          Boolean(range.from),
-                        )}
-                        {option(
-                          "اختيار المرسل",
-                          () => {
-                            setSellerQuery("");
-                            setTools("senders");
-                          },
-                          Boolean(range.senderId || senderFilter !== "all"),
-                        )}
-                      </>
+                        ]}
+                      >
+                        {activeNotice.message}
+                      </Text>
                     ) : null}
-                    {categories.map(([title, keys]) => (
-                      <View key={title} style={{ gap: 6 }}>
+                    {tools === "groups" ? groupList : null}
+                    {tools === "actions" ? (
+                      <>
                         <Text
                           style={[
                             styles.sheetTitle,
                             { color: colors.foreground },
                           ]}
                         >
-                          {title}
+                          {headerTitle}
                         </Text>
-                        <View style={styles.senderMenuRow}>
-                          {filterChips
-                            .filter((c) => keys.includes(c.key))
-                            .map((c) => button(c.key, c.label, c.count))}
-                        </View>
-                      </View>
-                    ))}
-                    {option("مسح التصفية", clearFilters)}
-                  </>
-                ) : null}
-                <WhatsAppGroupSettingsPanel
-                  visible={tools === "settings" && Boolean(activeGroupId)}
-                  reloadKey={activeGroup?.savedMessageCount ?? 0}
-                  groupId={activeGroupId}
-                  groupJid={groupJid}
-                  instanceName={instanceName}
-                  automation={effectiveAutomation}
-                  automationSaving={automationSaving}
-                  autoUndone24h={autoUndone24h}
-                  onAutomationChange={(mode) =>
-                    void handleAutomationChange(mode)
-                  }
-                  onWorkflowMutated={onWorkflowMutated}
-                  onRefreshReviews={refreshActiveReviewsSilently}
-                  onNotice={showToast}
-                />
-                {tools === "dates" || tools === "archive" ? (
-                  <View
-                    style={{
-                      paddingHorizontal: 14,
-                      paddingVertical: 6,
-                      gap: 6,
-                    }}
-                  >
-                    <View style={styles.wrap}>
-                      {(tools === "archive"
-                        ? ([1, 3, 7, 30] as const)
-                        : ([0, 1, 7, 30] as const)
-                      ).map((n) => (
-                        <Pressable
-                          key={n}
-                          accessibilityRole="button"
-                          accessibilityState={{
-                            selected: tools === "archive" && days === n,
-                          }}
-                          onPress={() => {
-                            if (tools === "archive" && n !== 0) setDays(n);
-                            else if (n !== 3) {
-                              setCustomDate("");
-                              setCustomEnd("");
-                              onRangeChange({ ...range, ...messageDays(n) });
-                              setTools(null);
-                            }
-                          }}
-                          style={{
-                            padding: 10,
-                            width: "48%",
-                            alignItems: "center",
-                            minHeight: 44,
-                            borderRadius: 12,
-                            backgroundColor:
-                              tools === "archive" && days === n
-                                ? colors.primary
-                                : colors.background,
-                          }}
-                        >
-                          <Text
-                            style={{
-                              color:
-                                tools === "archive" && days === n
-                                  ? colors.primaryForeground
-                                  : colors.foreground,
-                            }}
-                          >
-                            {n === 0
-                              ? "اليوم"
-                              : n === 1
-                                ? tools === "archive"
-                                  ? "آخر 24 ساعة"
-                                  : "أمس"
-                                : `آخر ${n} ${n === 30 ? "يومًا" : "أيام"}`}
-                          </Text>
-                        </Pressable>
-                      ))}
-                    </View>
-                    {tools === "dates" ? (
-                      <>
-                        <Text style={{ color: colors.foreground }}>
-                          اختر يومًا أو حدّد بداية الفترة ونهايتها
-                        </Text>
-                        {[false, true].map((end) => (
-                          <View
-                            key={String(end)}
-                            style={[styles.optionRow, { marginHorizontal: 14 }]}
-                          >
+                        {option(
+                          "تحديث الرسائل",
+                          () => {
+                            setTools(null);
+                            handleRefreshAll();
+                          },
+                          false,
+                          refreshing || loading || pendingLoading,
+                        )}
+                        {!inLinkView
+                          ? option(
+                              compact ? "العرض التفصيلي" : "العرض المختصر",
+                              () => {
+                                setCompact(!compact);
+                                setTools(null);
+                              },
+                            )
+                          : null}
+                        {onImport && groupJid
+                          ? option("استيراد السجل من واتساب", () => {
+                              setAutomation(false);
+                              setTools("archive");
+                            })
+                          : null}
+                        {activeGroupId
+                          ? option(panelTitles.settings, () =>
+                              setTools("settings"),
+                            )
+                          : null}
+                        {availableGroups.length
+                          ? option("تبديل المجموعة", () => setTools("groups"))
+                          : null}
+                      </>
+                    ) : null}
+                    <WhatsAppGroupSettingsPanel
+                      visible={tools === "settings" && Boolean(activeGroupId)}
+                      reloadKey={activeGroup?.savedMessageCount ?? 0}
+                      groupId={activeGroupId}
+                      groupJid={groupJid}
+                      instanceName={instanceName}
+                      automation={effectiveAutomation}
+                      automationSaving={automationSaving}
+                      autoUndone24h={autoUndone24h}
+                      onAutomationChange={(mode) =>
+                        void handleAutomationChange(mode)
+                      }
+                      onWorkflowMutated={onWorkflowMutated}
+                      onRefreshReviews={refreshActiveReviewsSilently}
+                      onNotice={showToast}
+                    />
+                    {tools === "archive" ? (
+                      <View
+                        style={{
+                          paddingHorizontal: 14,
+                          paddingVertical: 6,
+                          gap: 6,
+                        }}
+                      >
+                        <View style={styles.wrap}>
+                          {([1, 3, 7, 30] as const).map((n) => (
                             <Pressable
+                              key={n}
                               accessibilityRole="button"
-                              accessibilityLabel={
-                                end ? "تقويم النهاية" : "تقويم البداية"
-                              }
                               accessibilityState={{
-                                expanded: pickingEnd === end,
+                                selected: days === n,
                               }}
-                              onPress={() => {
-                                const chosen = messageDays(
-                                  end ? customEnd : customDate,
-                                );
-                                setCalendar(
-                                  chosen ? new Date(chosen.from) : new Date(),
-                                );
-                                setPickingEnd(pickingEnd === end ? null : end);
-                              }}
+                              onPress={() => setDays(n)}
                               style={{
-                                flexDirection: "row",
+                                padding: 10,
+                                width: "48%",
                                 alignItems: "center",
                                 minHeight: 44,
-                                gap: 6,
+                                borderRadius: 12,
+                                backgroundColor:
+                                  days === n
+                                    ? colors.primary
+                                    : colors.background,
                               }}
                             >
-                              <Icon
-                                name="calendar"
-                                size={18}
-                                color={colors.primary}
-                              />
-                              <Text style={{ color: colors.primary }}>
-                                {end ? "إلى (اختياري)" : "من"}
+                              <Text
+                                style={{
+                                  color:
+                                    days === n
+                                      ? colors.primaryForeground
+                                      : colors.foreground,
+                                }}
+                              >
+                                {n === 1
+                                  ? "آخر 24 ساعة"
+                                  : `آخر ${n} ${n === 30 ? "يومًا" : "أيام"}`}{" "}
                               </Text>
                             </Pressable>
-                            <TextInput
-                              onFocus={() => setPickingEnd(null)}
-                              accessibilityLabel={
-                                end ? "تاريخ النهاية" : "تاريخ الرسائل"
-                              }
-                              placeholder="YYYY-MM-DD"
-                              placeholderTextColor={colors.mutedForeground}
-                              value={end ? customEnd : customDate}
-                              onChangeText={(v) => {
-                                (end ? setCustomEnd : setCustomDate)(v);
-                                setDateError(false);
-                              }}
-                              maxLength={10}
-                              style={[
-                                styles.dateField,
-                                { flex: 1, marginHorizontal: 0 },
-                                {
-                                  color: colors.foreground,
-                                  borderColor: colors.controlBorder,
-                                },
-                              ]}
-                            />
-                          </View>
-                        ))}
-                        {pickingEnd !== null ? (
-                          <MessageCalendar
-                            month={calendar}
-                            setMonth={setCalendar}
-                            onPick={(value) => {
-                              (pickingEnd ? setCustomEnd : setCustomDate)(
-                                value,
-                              );
-                              setPickingEnd(null);
-                              setDateError(false);
-                            }}
-                          />
-                        ) : null}
-                        {dateError ? (
-                          <Text
-                            accessibilityRole="alert"
-                            style={{ color: colors.destructive }}
-                          >
-                            أدخل تاريخًا صحيحًا غير مستقبلي بصيغة سنة-شهر-يوم،
-                            والنهاية لا تسبق البداية.
-                          </Text>
-                        ) : null}
-                        {option(
-                          "تطبيق الفترة",
-                          () => {
-                            const start = messageDays(customDate),
-                              end = customEnd.trim()
-                                ? messageDays(customEnd)
-                                : start;
-                            if (!start || !end || end.from < start.from) {
-                              setDateError(true);
-                              return;
-                            }
-                            onRangeChange({
-                              ...range,
-                              from: start.from,
-                              until: end.until,
-                            });
-                            setTools(null);
-                          },
-                          true,
-                        )}
-                        {option("مسح التاريخ", clearDates)}
-                      </>
-                    ) : (
-                      <>
+                          ))}
+                        </View>
                         <Text style={{ color: colors.mutedForeground }}>
                           السجل المتاح لدى واتساب فقط · حتى 500 رسالة جديدة. أعد
                           الاستيراد لمتابعة ما تبقّى.
@@ -4038,114 +3986,11 @@ export function WhatsAppGroupWorkspaceModal({
                             بدء استيراد سجل هذه المجموعة
                           </Text>
                         </Pressable>
-                      </>
-                    )}
-                  </View>
-                ) : null}
-                {tools === "senders" && !inLinkView ? (
-                  <>
-                    <TextInput
-                      accessibilityLabel="بحث عن مرسل"
-                      placeholder="بحث في مرسلي الرسائل المحمّلة"
-                      placeholderTextColor={colors.mutedForeground}
-                      style={[
-                        styles.dateField,
-                        {
-                          color: colors.foreground,
-                          borderColor: colors.controlBorder,
-                          writingDirection: "rtl",
-                          textAlign: "right",
-                        },
-                      ]}
-                      value={sellerQuery}
-                      onChangeText={setSellerQuery}
-                    />
-                    <View style={styles.senderMenuRow}>
-                      {(
-                        [
-                          ["all", "كل المُرسلين"],
-                          ["merchant", "من رقمي"],
-                          ["customer", "مشاركون آخرون"],
-                        ] as const
-                      ).map(([value, label]) => {
-                        const active =
-                          !range.senderId && senderFilter === value;
-                        return (
-                          <Pressable
-                            key={value}
-                            accessibilityRole="radio"
-                            accessibilityState={{ checked: active }}
-                            onPress={() => {
-                              onRangeChange(
-                                range.from
-                                  ? { from: range.from, until: range.until }
-                                  : {},
-                              );
-                              onSenderFilterChange(value);
-                              setTools(null);
-                            }}
-                            style={[
-                              styles.miniPill,
-                              {
-                                backgroundColor: active
-                                  ? colors.primary
-                                  : colors.background,
-                                borderColor: active
-                                  ? colors.primary
-                                  : colors.controlBorder,
-                              },
-                            ]}
-                          >
-                            <Text
-                              style={[
-                                styles.miniPillText,
-                                {
-                                  color: active
-                                    ? colors.primaryForeground
-                                    : colors.foreground,
-                                },
-                              ]}
-                            >
-                              {label}
-                            </Text>
-                          </Pressable>
-                        );
-                      })}
-                    </View>
-                    <View style={styles.senderMenuRow}>
-                      {[...sellers]
-                        .filter(([id, name]) =>
-                          `${name} ${id}`
-                            .toLowerCase()
-                            .includes(sellerQuery.trim().toLowerCase()),
-                        )
-                        .map(([id, name]) => (
-                          <Pressable
-                            key={id}
-                            accessibilityRole="button"
-                            onPress={() => {
-                              onSenderFilterChange("all");
-                              onRangeChange({ ...range, senderId: id });
-                              setSellerName(name);
-                              setTools(null);
-                            }}
-                            style={[
-                              styles.filterChip,
-                              { borderColor: colors.controlBorder },
-                            ]}
-                          >
-                            <Text
-                              numberOfLines={1}
-                              style={{ color: colors.primary }}
-                            >
-                              {name}
-                            </Text>
-                          </Pressable>
-                        ))}
-                    </View>
-                  </>
-                ) : null}
-              </ScrollView>
+                      </View>
+                    ) : null}
+                  </ScrollView>
+                </>
+              )}
             </View>
           </KeyboardAvoidingView>
         ) : null}

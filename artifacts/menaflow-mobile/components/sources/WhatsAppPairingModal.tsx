@@ -9,6 +9,7 @@ import {
   Share,
   StyleSheet,
   ScrollView,
+  useWindowDimensions,
   View,
 } from "react-native";
 import * as Haptics from "expo-haptics";
@@ -62,11 +63,15 @@ export function WhatsAppPairingModal({
   onClose,
 }: WhatsAppPairingModalProps) {
   const colors = useColors();
+  const { width, height, fontScale } = useWindowDimensions();
+  const stacked = width < 380 || fontScale > 1.25;
+  const body = React.useRef<React.ComponentRef<typeof ScrollView>>(null);
   const [copiedCode, setCopiedCode] = useState(false);
 
   useEffect(() => {
     setCopiedCode(false);
-  }, [input?.pairingCode]);
+    body.current?.scrollTo({ y: 0, animated: false });
+  }, [input?.pairingCode, input?.qrCodeBase64]);
 
   useEffect(() => {
     if (!copiedCode) return;
@@ -131,7 +136,13 @@ export function WhatsAppPairingModal({
     >
       <KeyboardAvoidingView
         behavior={Platform.OS === "ios" ? "padding" : undefined}
-        style={[styles.modalOverlay, { backgroundColor: colors.overlay }]}
+        style={[
+          styles.modalOverlay,
+          {
+            backgroundColor: colors.overlay,
+            padding: height < 480 || stacked ? 12 : 24,
+          },
+        ]}
       >
         <View
           accessibilityViewIsModal
@@ -141,6 +152,7 @@ export function WhatsAppPairingModal({
           ]}
         >
           <ScrollView
+            ref={body}
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
             contentContainerStyle={styles.dialogContent}
@@ -394,7 +406,7 @@ export function WhatsAppPairingModal({
                 <Text style={[styles.fieldLabel, { color: colors.foreground }]}>
                   رقم واتساب
                 </Text>
-                <View style={styles.phoneFieldRow}>
+                <View style={stacked ? { gap: 8 } : styles.phoneFieldRow}>
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel={`اختيار البلد، مفتاح الدولة +${getCountryCallingCode(phoneCountry)}`}
@@ -441,6 +453,7 @@ export function WhatsAppPairingModal({
                     style={[
                       styles.dialogInput,
                       styles.phoneInput,
+                      stacked ? { width: "100%" } : { flex: 1 },
                       {
                         backgroundColor: colors.background,
                         borderColor: colors.controlBorder,
@@ -478,27 +491,62 @@ export function WhatsAppPairingModal({
             {error ? (
               <Text
                 accessibilityRole="alert"
+                onLayout={() => body.current?.scrollToEnd({ animated: false })}
                 style={[styles.dialogError, { color: colors.destructive }]}
               >
                 {error}
               </Text>
             ) : null}
-            <View style={styles.dialogActions}>
+          </ScrollView>
+          <View
+            style={[styles.dialogActions, { borderTopColor: colors.border }]}
+          >
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={
+                input.pairingCode
+                  ? "إلغاء محاولة ربط واتساب"
+                  : "إغلاق نافذة ربط واتساب"
+              }
+              accessibilityState={{ disabled: busy, busy }}
+              disabled={busy}
+              onPress={onClose}
+              style={[
+                styles.dialogButton,
+                {
+                  borderColor: colors.controlBorder,
+                  backgroundColor: busy ? colors.disabled : "transparent",
+                },
+              ]}
+            >
+              <Text
+                style={[
+                  styles.dialogButtonLabel,
+                  {
+                    color: busy ? colors.disabledForeground : colors.foreground,
+                  },
+                ]}
+              >
+                {busy
+                  ? "جارٍ التنفيذ…"
+                  : input.pairingCode
+                    ? "إلغاء المحاولة"
+                    : "إلغاء"}
+              </Text>
+            </Pressable>
+            {!input.pairingCode && !input.qrCodeBase64 ? (
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={
-                  input.pairingCode
-                    ? "إلغاء محاولة ربط واتساب"
-                    : "إغلاق نافذة ربط واتساب"
-                }
+                accessibilityLabel="إرسال رمز ربط واتساب"
                 accessibilityState={{ disabled: busy, busy }}
                 disabled={busy}
-                onPress={onClose}
+                onPress={() => onSubmit(false)}
+                testID="whatsapp-pairing-submit"
                 style={[
                   styles.dialogButton,
                   {
-                    borderColor: colors.controlBorder,
-                    backgroundColor: busy ? colors.disabled : "transparent",
+                    backgroundColor: busy ? colors.disabled : colors.primary,
+                    borderColor: busy ? colors.border : colors.primary,
                   },
                 ]}
               >
@@ -508,49 +556,15 @@ export function WhatsAppPairingModal({
                     {
                       color: busy
                         ? colors.disabledForeground
-                        : colors.foreground,
+                        : colors.primaryForeground,
                     },
                   ]}
                 >
-                  {busy
-                    ? "جارٍ التنفيذ…"
-                    : input.pairingCode
-                      ? "إلغاء المحاولة"
-                      : "إلغاء"}
+                  {busy ? "جارٍ الإرسال…" : "إرسال الرمز"}
                 </Text>
               </Pressable>
-              {!input.pairingCode && !input.qrCodeBase64 ? (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="إرسال رمز ربط واتساب"
-                  accessibilityState={{ disabled: busy, busy }}
-                  disabled={busy}
-                  onPress={() => onSubmit(false)}
-                  testID="whatsapp-pairing-submit"
-                  style={[
-                    styles.dialogButton,
-                    {
-                      backgroundColor: busy ? colors.disabled : colors.primary,
-                      borderColor: busy ? colors.border : colors.primary,
-                    },
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.dialogButtonLabel,
-                      {
-                        color: busy
-                          ? colors.disabledForeground
-                          : colors.primaryForeground,
-                      },
-                    ]}
-                  >
-                    {busy ? "جارٍ الإرسال…" : "إرسال الرمز"}
-                  </Text>
-                </Pressable>
-              ) : null}
-            </View>
-          </ScrollView>
+            ) : null}
+          </View>
         </View>
       </KeyboardAvoidingView>
     </Modal>
@@ -564,12 +578,12 @@ const styles = StyleSheet.create({
     ...(Platform.OS === "web" ? {} : { direction: "rtl" as const }),
     justifyContent: "center",
     alignItems: "center",
-    padding: 24,
   },
   whatsappDialog: {
     width: "100%",
     maxWidth: 440,
-    maxHeight: "90%",
+    maxHeight: "100%",
+    flexShrink: 1,
     borderWidth: 1,
     borderRadius: 20,
     overflow: "hidden",
@@ -612,7 +626,12 @@ const styles = StyleSheet.create({
     alignSelf: "center",
     borderRadius: 12,
   },
-  pairingRefresh: { alignSelf: "center", paddingVertical: 8 },
+  pairingRefresh: {
+    minHeight: 44,
+    justifyContent: "center",
+    alignSelf: "center",
+    paddingVertical: 8,
+  },
   connectionProgress: { fontSize: 14, fontWeight: "700", textAlign: "center" },
   phoneFieldRow: { flexDirection: "row", alignItems: "center", gap: 8 },
   countryCodeButton: {
@@ -639,7 +658,7 @@ const styles = StyleSheet.create({
     textAlign: "right",
     fontSize: 15,
   },
-  phoneInput: { flex: 1, textAlign: "right", writingDirection: "ltr" },
+  phoneInput: { minWidth: 0, textAlign: "right", writingDirection: "ltr" },
   phoneNumberHint: { fontSize: 13, lineHeight: 19, textAlign: "right" },
   existingNumberNote: {
     borderRadius: 10,
@@ -648,7 +667,13 @@ const styles = StyleSheet.create({
   },
   existingNumberNoteText: { fontSize: 13, lineHeight: 19, textAlign: "right" },
   dialogError: { fontSize: 14, lineHeight: 20, textAlign: "right" },
-  dialogActions: { flexDirection: "row", gap: 10, marginTop: 4 },
+  dialogActions: {
+    flexDirection: "row",
+    gap: 10,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderTopWidth: 1,
+  },
   dialogButton: {
     flex: 1,
     minHeight: 44,

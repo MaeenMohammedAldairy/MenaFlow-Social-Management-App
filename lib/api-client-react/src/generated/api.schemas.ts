@@ -4870,6 +4870,11 @@ export type ListWhatsAppGroupMessagesParams = {
   q?: string;
   /** Optional message category filter applied before pagination */
   filter?: ListWhatsAppGroupMessagesFilter;
+  /**
+   * Up to two comma-separated message filter keys, intersected with filter before counting and pagination.
+   * @maxLength 40
+   */
+  additionalFilters?: string;
   /** Optional sender origin filter (merchant = fromMe true, customer = fromMe false) */
   sender?: ListWhatsAppGroupMessagesSender;
 };

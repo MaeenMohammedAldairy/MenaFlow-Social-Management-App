@@ -161,6 +161,12 @@ test(
       (await get("cursor=" + head.nextCursor)).messages[0].remoteMessageId,
       "r1",
     );
+    const combined = "filter=offers&additionalFilters=text,unanalyzed&cursor=";
+    const matches = await get(combined + "start");
+    assert.equal(matches.totalCount, 3);
+    assert.equal((await get(combined + matches.nextCursor)).messages[0].remoteMessageId, "r1");
+    assert.equal((await get("filter=offers&additionalFilters=image,unanalyzed")).totalCount, 0);
+    assert.equal((await get("filter=offers&additionalFilters=text,failed")).totalCount, 0);
     for (const filter of [
       "offers",
       "text_only",
@@ -187,6 +193,15 @@ test(
     for (const [filter, count] of Object.entries({image:1,video:1,album:2,text:1})) {
       assert.equal((await get(`cursor=start&filter=${filter}`)).totalCount,count,filter);
     }
+    await pool.query(`update mena_whatsapp_messages set sender_id='seller' where remote_message_id='r1'`);
+    await pool.query(`insert into mena_whatsapp_product_extraction_jobs (id, workspace_id, message_id, status, updated_at)
+      select 'failed-' || id, workspace_id, id, 'failed', now()
+      from mena_whatsapp_messages where remote_message_id in ('r1', 'r0')`);
+    const failedImages = `filter=image&additionalFilters=failed&senderId=seller&cursor=start`;
+    const filtered = await get(failedImages);
+    assert.equal(filtered.totalCount, 1);
+    assert.equal(filtered.messages[0].remoteMessageId, "r1");
+    assert.equal((await get(`${failedImages}&from=${new Date(now - 10000).toISOString()}`)).totalCount, 0);
     await writeFile(`${dir}/sample.mp4`, "0123456789");
     await pool.query(`insert into mena_whatsapp_message_media
       (id, workspace_id, instance_name, group_id, message_id, media_type, mime_type, storage_path, download_status)

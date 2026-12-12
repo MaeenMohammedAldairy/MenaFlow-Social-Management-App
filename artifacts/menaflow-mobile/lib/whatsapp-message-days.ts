@@ -41,3 +41,42 @@ export function messageDayLabel(
     year: "numeric",
   });
 }
+
+/** Convert an API boundary back to local input text, not its UTC date. */
+export function messageDateInput(boundary?: string, exclusive = false) {
+  if (!boundary) return "";
+  const date = new Date(Date.parse(boundary) - (exclusive ? 1 : 0));
+  if (!Number.isFinite(+date)) return "";
+  return [
+    date.getFullYear(),
+    String(date.getMonth() + 1).padStart(2, "0"),
+    String(date.getDate()).padStart(2, "0"),
+  ].join("-");
+}
+
+export function validateMessageDates(
+  from: string,
+  until: string,
+  now = new Date(),
+) {
+  const invalid = (value: string, label: string) => {
+    if (messageDays(value, new Date(9999, 11, 31)))
+      return `تاريخ ${label} لا يمكن أن يكون في المستقبل.`;
+    return `تاريخ ${label} غير صالح. مثال: 2025-01-31`;
+  };
+  const start = messageDays(from, now);
+  const end = until.trim() ? messageDays(until, now) : start;
+  if (!start)
+    return {
+      field: "start",
+      error: from.trim() ? invalid(from, "البداية") : "اختر تاريخ البداية.",
+    } as const;
+  if (!end)
+    return {
+      field: "end",
+      error: invalid(until, "النهاية"),
+    } as const;
+  if (end.from < start.from)
+    return { field: "end", error: "تاريخ النهاية يسبق البداية." } as const;
+  return { range: { from: start.from, until: end.until } } as const;
+}

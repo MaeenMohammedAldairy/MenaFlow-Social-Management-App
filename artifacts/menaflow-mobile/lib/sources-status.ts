@@ -39,6 +39,18 @@ export type SourceConnections = {
 
 export type SourceKey = "facebook" | "instagram" | "whatsapp";
 
+/** A failed status request is not evidence that the saved session disconnected. */
+export function whatsAppSessionState(
+  connectionState: string | null | undefined,
+  checking: boolean,
+  unavailable: boolean,
+) {
+  if (checking) return "checking";
+  if (unavailable) return "unknown";
+  if (connectionState === "connecting") return "connecting";
+  return connectionState === "connected" ? "connected" : "inactive";
+}
+
 export type MetaPlatform = "facebook" | "instagram";
 
 /**
