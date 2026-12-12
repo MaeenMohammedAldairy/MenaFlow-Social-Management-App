@@ -696,6 +696,10 @@ export interface WhatsAppGroupMessagesResponse {
   limit: number;
   /** @minimum 0 */
   totalCount: number;
+  /** @nullable */
+  nextCursor?: string | null;
+  historyImportAvailable?: boolean;
+  contextMessages?: WhatsAppMessage[];
   hasNextPage: boolean;
   messages: WhatsAppMessage[];
 }
@@ -1296,9 +1300,24 @@ export interface AutoPublishSettingsInput {
   channels?: AutoPublishChannels;
 }
 
+/**
+ * Included in aiGenerations, not additional credits. Legacy usage is not attributed to any feature.
+ */
+export type SubscriptionUsageAiBreakdown = {
+  visionGrouping: number;
+  visionLimit: number;
+  productExtraction: number;
+  autoReply: number;
+  content: number;
+  unclassified: number;
+  remaining: number;
+};
+
 export interface SubscriptionUsage {
   postsCreated: number;
   aiGenerations: number;
+  /** Included in aiGenerations, not additional credits. Legacy usage is not attributed to any feature. */
+  aiBreakdown?: SubscriptionUsageAiBreakdown;
   channels: number;
 }
 
@@ -4790,9 +4809,31 @@ export type GetProductPublicationJobsParams = {
   requestKey: string;
 };
 
+export type CancelWhatsAppGroupSyncBody = {
+  groupId: string;
+  startedAt: string;
+};
+
+/**
+ * Single selected group archive import; defaults to no automation
+ */
+export type TriggerWhatsAppSyncBodyHistoryDays = typeof TriggerWhatsAppSyncBodyHistoryDays[keyof typeof TriggerWhatsAppSyncBodyHistoryDays];
+
+
+export const TriggerWhatsAppSyncBodyHistoryDays = {
+  NUMBER_1: 1,
+  NUMBER_3: 3,
+  NUMBER_7: 7,
+  NUMBER_30: 30,
+} as const;
+
 export type TriggerWhatsAppSyncBody = {
   /** Defaults to true */
   includeHistory?: boolean;
+  /** Single selected group archive import; defaults to no automation */
+  historyDays?: TriggerWhatsAppSyncBodyHistoryDays;
+  historyMedia?: boolean;
+  historyAutomation?: boolean;
   /**
      * Only read when includeHistory is true
      * @minimum 1
@@ -4806,6 +4847,11 @@ export type TriggerWhatsAppSyncBody = {
 };
 
 export type ListWhatsAppGroupMessagesParams = {
+  cursor?: string;
+  from?: string;
+  until?: string;
+  senderId?: string;
+  messageIds?: string;
   /** @minimum 1 */
   page?: number;
   /** @minimum 1 */
@@ -4836,6 +4882,14 @@ export const ListWhatsAppGroupMessagesFilter = {
   media: 'media',
   processed: 'processed',
   issues: 'issues',
+  offers: 'offers',
+  unlinked: 'unlinked',
+  text_only: 'text_only',
+  extracted: 'extracted',
+  unanalyzed: 'unanalyzed',
+  failed: 'failed',
+  paused: 'paused',
+  waiting: 'waiting',
 } as const;
 
 export type ListWhatsAppGroupMessagesSender = typeof ListWhatsAppGroupMessagesSender[keyof typeof ListWhatsAppGroupMessagesSender];

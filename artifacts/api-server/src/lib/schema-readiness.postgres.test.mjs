@@ -156,6 +156,7 @@ test(
         // Prevents an UPDATE from erasing a known publication date.
         "20261211142532_guard_publication_publish_dates.sql",
         "20261212185117_defer_product_publication_post_fk.sql",
+        "20261212202926_ai_usage_by_purpose.sql",
       ],
     );
     await applyFiles(admin, schemaName, pre56);
@@ -210,6 +211,10 @@ test(
       "mena_whatsapp_link_candidates.id",
       "mena_whatsapp_bundle_member_overrides.id",
       "mena_workspace_subscriptions.vision_quota_paused_until",
+      "mena_workspace_subscription_usage.ai_vision_grouping",
+      "mena_workspace_subscription_usage.ai_product_extraction",
+      "mena_workspace_subscription_usage.ai_auto_reply",
+      "mena_workspace_subscription_usage.ai_content",
       "function:mena_enforce_post_subscription_limit(billing-period)",
       "function:mena_post_publications_keep_published_at",
       "constraint:mena_push_notification_outbox_event_type_check(subscription_warning)",

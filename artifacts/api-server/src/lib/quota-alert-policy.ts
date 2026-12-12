@@ -2,9 +2,9 @@
  * Whether a refused metered call is worth a merchant alert, and with which
  * numbers.
  *
- * `consumeSubscriptionUsage` enforces two different ceilings through one
- * counter. A core call is refused when the workspace has spent its plan. An
- * optional call — vision grouping — is refused earlier, when total usage
+ * `consumeSubscriptionUsage` enforces two different ceilings with separate
+ * counters. A core call is refused when the workspace has spent its plan. An
+ * optional call — vision grouping — is refused earlier, when vision usage
  * reaches its share of the plan (`AI_VISION_GROUPING_MAX_QUOTA_SHARE`, 20% by
  * default), so that a backlog of orphan photos cannot spend what buyer replies
  * and product extraction still need.

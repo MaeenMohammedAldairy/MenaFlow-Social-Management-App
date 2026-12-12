@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import { db, workspaceSubscriptions } from "@workspace/db";
-import { logger } from "./logger";
+import { logger } from "./logger.ts";
 import { FREE_PLAN_ID } from "./plan-catalog.ts";
 import {
   entitlementsForRow,

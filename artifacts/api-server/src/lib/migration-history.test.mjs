@@ -124,6 +124,7 @@ const LIVE_MIGRATION_HISTORY = [
   "20261211054627:restore_publication_publish_dates",
   "20261211142532:guard_publication_publish_dates",
   "20261212185117:defer_product_publication_post_fk",
+  "20261212202926:ai_usage_by_purpose",
 ];
 
 /**

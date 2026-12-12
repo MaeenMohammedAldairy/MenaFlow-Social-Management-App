@@ -24,6 +24,8 @@ import {
   reconfigureWhatsAppWebhook,
   saveWhatsAppGroupSelections,
   triggerWhatsAppSyncNow,
+  triggerWhatsAppSync,
+  cancelWhatsAppGroupSync,
   updateWhatsAppSyncSettings,
 } from "@workspace/api-client-react";
 import { hasEligibleSocialConnection } from "@workspace/api-zod";
@@ -129,6 +131,8 @@ import {
   WhatsAppPairingModal,
   WhatsAppSyncStatusPanel,
   type GroupMessagesFilter,
+  type MessageRange,
+  type HistoryImport,
   type GroupMessagesInlineNotice,
   type GroupMessagesSenderFilter,
   type ManagedWhatsAppGroupDraft,
@@ -361,6 +365,27 @@ function SourcesContent({
     useState<GroupMessagesInlineNotice | null>(null);
   const [activeGroupJid, setActiveGroupJid] = useState<string | null>(null);
   const [activeGroupName, setActiveGroupName] = useState("");
+  const [range, setRange] = useState<MessageRange>({});
+  const [newCount, setNewCount] = useState(0);
+  const [restoreOffset, setRestoreOffset] = useState(0);
+  const scrollOffset = useRef(0);
+  const hitIds = useRef(new Set<string>());
+  const lastVisit = useRef<{
+    key: string;
+    at: number;
+    offset: number;
+    page: number;
+    hits: string[];
+    data: WhatsAppGroupMessagesResponse;
+    messages: WhatsAppMessage[];
+  } | null>(null);
+  const visitKey = (jid: string) =>
+    JSON.stringify([
+      activeWorkspaceId,
+      userId,
+      connections?.whatsapp?.instanceName,
+      jid,
+    ]);
   const [groupMessagesPage, setGroupMessagesPage] = useState(1);
   const [groupMessagesSearch, setGroupMessagesSearch] = useState("");
   const [debouncedGroupSearch, setDebouncedGroupSearch] = useState("");
@@ -1030,6 +1055,7 @@ function SourcesContent({
         queryKey: ["whatsappGroups", userId ?? "local"],
       });
       queryClient.removeQueries({ queryKey: whatsappSyncStatusQueryKey });
+      lastVisit.current = null;
       setGroupMessagesData(null);
       setLoadedGroupMessages([]);
       groupMessagesSessionRef.current += 1;
@@ -1299,7 +1325,7 @@ function SourcesContent({
 
   const runWhatsAppSync = async (
     targetGroupJid?: string,
-    options?: { inMessagesModal?: boolean },
+    options?: { inMessagesModal?: boolean; archive?: HistoryImport },
   ) => {
     if (syncRequestInFlightRef.current || syncRunningOnServer) return;
     const inModal = Boolean(options?.inMessagesModal);
@@ -1340,9 +1366,24 @@ function SourcesContent({
       }
       return;
     }
-    const parsedHistoryLimit = Number(historyMessageLimit);
+    const archive = options?.archive;
     if (
-      syncPreviousMessages &&
+      archive &&
+      !archive.media &&
+      syncSettings &&
+      !syncSettings.syncMessagesEnabled
+    ) {
+      notifySync({
+        title: "المزامنة غير مفعلة",
+        message: "فعّل مزامنة الرسائل أو اختر استيراد الوسائط.",
+        tone: "warning",
+      });
+      return;
+    }
+    const includeHistory = Boolean(archive || syncPreviousMessages);
+    const parsedHistoryLimit = archive?.limit ?? Number(historyMessageLimit);
+    if (
+      includeHistory &&
       (!Number.isInteger(parsedHistoryLimit) ||
         parsedHistoryLimit < 1 ||
         parsedHistoryLimit > 10_000)
@@ -1363,12 +1404,21 @@ function SourcesContent({
     const submittedAt = Date.now();
     try {
       setSyncingWhatsApp(true);
-      const result = await triggerWhatsAppSyncNow(
-        syncPreviousMessages,
-        undefined,
-        syncPreviousMessages ? parsedHistoryLimit : undefined,
-        targetGroupJid,
-      );
+      const result = archive
+        ? await triggerWhatsAppSync({
+            includeHistory: true,
+            historyLimit: parsedHistoryLimit,
+            groupJid: targetGroupJid,
+            historyDays: archive.days,
+            historyMedia: archive.media,
+            historyAutomation: archive.automation,
+          })
+        : await triggerWhatsAppSyncNow(
+            includeHistory,
+            undefined,
+            includeHistory ? parsedHistoryLimit : undefined,
+            targetGroupJid,
+          );
       if (result.status === "no_sync_options") {
         const msg =
           "لتبدأ المزامنة، فعّل خيارًا واحدًا على الأقل: مزامنة الرسائل أو الصور أو الفيديوهات.";
@@ -1453,7 +1503,7 @@ function SourcesContent({
               : formatArabicGroupsGenitive(result.groups.length);
           notifySync({
             title: "بدأت المزامنة",
-            message: syncPreviousMessages
+            message: includeHistory
               ? `بدأ استيراد ما يصل إلى ${formatArabicMessagesCount(parsedHistoryLimit)} من السجل لكل مجموعة من ${targetLabel}.`
               : `بدأ استيراد أحدث الرسائل حسب إعداداتك من ${targetLabel}.`,
             tone: "success",
@@ -1571,6 +1621,7 @@ function SourcesContent({
       replaceCached?: boolean;
       silent?: boolean;
       append?: boolean;
+      resetRange?: boolean;
       q?: string;
       filter?: GroupMessagesFilter;
       sender?: GroupMessagesSenderFilter;
@@ -1579,6 +1630,11 @@ function SourcesContent({
     const q = options.q ?? debouncedGroupSearch;
     const filter = options.filter ?? groupMessagesFilter;
     const sender = options.sender ?? groupMessagesSender;
+    const bounds = options.resetRange ? {} : range;
+    const cursor = options.append
+      ? (groupMessagesData?.nextCursor ?? undefined)
+      : "start";
+    if (options.silent && groupMessagesRequestRef.current) return;
     const queryInput = {
       workspaceId: activeWorkspaceId,
       userId,
@@ -1589,7 +1645,11 @@ function SourcesContent({
       sender,
     };
     const queryFamilyKey = whatsappGroupMessagesQueryFamilyKey(queryInput);
-    const queryKey = whatsappGroupMessagesQueryKey({ ...queryInput, page });
+    const queryKey = [
+      ...whatsappGroupMessagesQueryKey({ ...queryInput, page }),
+      bounds,
+      cursor,
+    ];
     const requestKey = JSON.stringify(queryKey);
     const currentRequest = groupMessagesRequestRef.current;
     const requestSession = groupMessagesSessionRef.current;
@@ -1627,7 +1687,7 @@ function SourcesContent({
 
     const forceRefresh =
       options.replaceCached === true || options.silent === true;
-    if (forceRefresh) {
+    if (options.replaceCached) {
       await queryClient.invalidateQueries({
         queryKey: queryFamilyKey,
         refetchType: "none",
@@ -1651,16 +1711,63 @@ function SourcesContent({
       isInvalidated: cachedState?.isInvalidated ?? false,
     });
 
-    if (useFreshCache && cachedResponse) {
-      setGroupMessagesData(cachedResponse);
+    const apply = (response: WhatsAppGroupMessagesResponse) => {
+      // A poll is a head probe, not a navigation event. Never overwrite a
+      // deep cursor or prepend cards while the user is reading older ads.
+      if (
+        options.silent &&
+        !options.replaceCached &&
+        (groupMessagesPage > 1 || scrollOffset.current > 10)
+      ) {
+        const unseen = response.messages.filter(
+          (m) => !hitIds.current.has(m.id),
+        );
+        setNewCount(
+          Math.max(
+            unseen.length,
+            response.totalCount - (groupMessagesData?.totalCount ?? 0),
+          ),
+        );
+        const known = [
+          ...response.messages,
+          ...(response.contextMessages ?? []),
+        ].filter((m) => loadedGroupMessages.some((item) => item.id === m.id));
+        setLoadedGroupMessages((current) =>
+          mergeLoadedWhatsAppMessages(current, known, false),
+        );
+        return;
+      }
+      if (!options.append) {
+        hitIds.current.clear();
+        setNewCount(0);
+      }
+      for (const m of response.messages) hitIds.current.add(m.id);
+      // New arrivals above a deep cursor are announced separately. Do not
+      // count them as older messages the next page could deliver.
+      setGroupMessagesData(
+        options.append
+          ? {
+              ...response,
+              totalCount: response.hasNextPage
+                ? Math.max(
+                    hitIds.current.size + 1,
+                    groupMessagesData?.totalCount ?? response.totalCount,
+                  )
+                : hitIds.current.size,
+            }
+          : response,
+      );
       setGroupMessagesPage(page);
       setLoadedGroupMessages((current) =>
         mergeLoadedWhatsAppMessages(
           current,
-          cachedResponse.messages,
-          options.replaceCached === true,
+          [...(response.contextMessages ?? []), ...response.messages],
+          !options.append,
         ),
       );
+    };
+    if (useFreshCache && cachedResponse) {
+      apply(cachedResponse);
       setGroupMessagesError("");
       setGroupMessagesLoading(false);
       setGroupMessagesLoadingMore(false);
@@ -1681,7 +1788,7 @@ function SourcesContent({
     } else {
       setGroupMessagesLoading(true);
     }
-    setGroupMessagesError("");
+    if (!options.silent) setGroupMessagesError("");
     try {
       const response = await queryClient.fetchQuery({
         queryKey,
@@ -1690,6 +1797,8 @@ function SourcesContent({
             groupJid,
             {
               page,
+              cursor,
+              ...bounds,
               limit: 20,
               sort: "desc",
               ...(q ? { q } : {}),
@@ -1698,6 +1807,7 @@ function SourcesContent({
             },
             { signal },
           ),
+        gcTime: WHATSAPP_GROUP_MESSAGES_CACHE_STALE_MS,
         staleTime: forceRefresh ? 0 : WHATSAPP_GROUP_MESSAGES_CACHE_STALE_MS,
         retry: false,
       });
@@ -1707,15 +1817,9 @@ function SourcesContent({
       ) {
         return;
       }
-      setGroupMessagesData(response);
-      setGroupMessagesPage(page);
-      setLoadedGroupMessages((current) =>
-        mergeLoadedWhatsAppMessages(
-          current,
-          response.messages,
-          options.replaceCached === true,
-        ),
-      );
+      apply(response);
+      if (options.silent && !options.append && groupMessagesPage === 1)
+        setGroupMessagesError("");
     } catch (error: unknown) {
       if (
         groupMessagesRequestRef.current?.requestId !== requestId ||
@@ -1724,9 +1828,10 @@ function SourcesContent({
       ) {
         return;
       }
-      setGroupMessagesError(
-        formatUserErrorMessage(error, "تعذّر جلب رسائل المجموعة."),
-      );
+      if (!options.silent)
+        setGroupMessagesError(
+          formatUserErrorMessage(error, "تعذّر جلب رسائل المجموعة."),
+        );
     } finally {
       if (groupMessagesRequestRef.current?.requestId === requestId) {
         groupMessagesRequestRef.current = null;
@@ -1756,6 +1861,12 @@ function SourcesContent({
       groupMessagesQueryInitRef.current = true;
       return;
     }
+    scrollOffset.current = 0;
+    setRestoreOffset(0);
+    setNewCount(0);
+    hitIds.current.clear();
+    setLoadedGroupMessages([]);
+    setGroupMessagesData(null);
     void loadGroupMessagesRef.current(activeGroupJid, 1, {
       replaceCached: true,
       q: debouncedGroupSearch,
@@ -1767,6 +1878,7 @@ function SourcesContent({
     activeWorkspaceId,
     connections?.whatsapp?.instanceName,
     debouncedGroupSearch,
+    range,
     groupMessagesFilter,
     groupMessagesOpen,
     groupMessagesSender,
@@ -1828,7 +1940,6 @@ function SourcesContent({
         (group) => group.groupJid === activeGroupJid,
       );
       void loadGroupMessagesRef.current(activeGroupJid, 1, {
-        replaceCached: true,
         silent: true,
         q: debouncedGroupSearch,
         filter: groupMessagesFilter,
@@ -1843,8 +1954,13 @@ function SourcesContent({
             }
           : {
               id: Date.now(),
-              tone: "success",
-              message: "اكتملت مزامنة المجموعة وتم تحديث الرسائل.",
+              tone: finishedGroup?.status === "complete" ? "success" : "info",
+              message:
+                finishedGroup?.status === "cancelled"
+                  ? "أُوقفت المزامنة. يمكنك استئناف الاستيراد بنفس الفترة."
+                  : finishedGroup?.status === "partial"
+                    ? "اكتملت المزامنة جزئيًا. أعد الاستيراد لمتابعة السجل المتاح."
+                    : `انتهت المزامنة · تم استيراد ${finishedGroup?.importedCount ?? 0} رسالة.`,
             },
       );
     }
@@ -1862,6 +1978,24 @@ function SourcesContent({
   ]);
 
   const closeGroupMessages = () => {
+    lastVisit.current =
+      activeGroupJid &&
+      groupMessagesData &&
+      !debouncedGroupSearch &&
+      !Object.keys(range).length &&
+      groupMessagesFilter === "all" &&
+      groupMessagesSender === "all" &&
+      loadedGroupMessages.length <= 200
+        ? {
+            key: visitKey(activeGroupJid),
+            at: Date.now(),
+            offset: scrollOffset.current,
+            page: groupMessagesPage,
+            hits: [...hitIds.current],
+            data: groupMessagesData,
+            messages: loadedGroupMessages,
+          }
+        : null;
     groupMessagesSessionRef.current += 1;
     const request = groupMessagesRequestRef.current;
     groupMessagesRequestRef.current = null;
@@ -1948,77 +2082,64 @@ function SourcesContent({
     });
   };
 
-  /** Silently reloads pages `1..groupMessagesPage` so in-place link, bundle-member,
-   * and product-conversion updates preserve loaded history and scroll position. */
-  const reloadLoadedGroupPagesInPlace = async (groupJid: string) => {
-    const session = groupMessagesSessionRef.current;
-    const pagesToReload = Math.max(1, groupMessagesPage || 1);
-    if (pagesToReload === 1) {
-      await loadGroupMessagesRef.current(groupJid, 1, {
-        silent: true,
-        replaceCached: true,
-      });
+  // Re-read just the affected confirmed cards, not N offset-based pages.
+  const reloadLoadedGroupPagesInPlace = async (
+    groupJid: string,
+    changed?: string[],
+  ) => {
+    if (!changed?.length) {
+      await loadGroupMessagesRef.current(groupJid, 1, { silent: true });
       return;
     }
-    const q = debouncedGroupSearch;
-    const filter = groupMessagesFilter;
-    const sender = groupMessagesSender;
-    setGroupMessagesSilentRefreshing(true);
+    const session = groupMessagesSessionRef.current;
+    const request = groupMessagesRequestIdRef.current;
+    const touched = new Set(changed);
+    const ids = displayedMessageGroups
+      .filter((group) => group.messages.some((m) => touched.has(m.id)))
+      .flatMap((group) => group.messages.map((m) => m.id));
+    if (!ids.length) return;
     try {
-      const responses = await Promise.all(
-        Array.from({ length: pagesToReload }, (_, idx) => {
-          const targetPage = idx + 1;
-          const queryKey = whatsappGroupMessagesQueryKey({
-            workspaceId: activeWorkspaceId,
-            userId,
-            connectionInstanceName: connections?.whatsapp?.instanceName ?? null,
-            groupJid,
-            q,
-            filter,
-            sender,
-            page: targetPage,
-          });
-          return queryClient.fetchQuery({
-            queryKey,
-            queryFn: ({ signal }) =>
-              getWhatsAppGroupMessages(
-                groupJid,
-                {
-                  page: targetPage,
-                  limit: 20,
-                  sort: "desc",
-                  ...(q ? { q } : {}),
-                  ...(filter !== "all" ? { filter } : {}),
-                  ...(sender !== "all" ? { sender } : {}),
-                },
-                { signal },
-              ),
-            staleTime: 0,
-            retry: false,
-          });
-        }),
-      );
-      if (session !== groupMessagesSessionRef.current) return;
-      let merged: WhatsAppMessage[] = [];
-      for (const res of responses) {
-        merged = mergeLoadedWhatsAppMessages(merged, res.messages, false);
-      }
-      const lastResponse = responses[responses.length - 1];
-      if (lastResponse) {
-        setGroupMessagesData(lastResponse);
-        setLoadedGroupMessages(merged);
-      }
-    } catch {
-      if (session === groupMessagesSessionRef.current) {
-        await loadGroupMessagesRef.current(groupJid, 1, {
-          silent: true,
-          replaceCached: true,
+      const fresh: WhatsAppMessage[] = [];
+      const hits = new Set(hitIds.current);
+      let totalCount = 0;
+      for (let i = 0; i < ids.length; i += 50) {
+        const response = await getWhatsAppGroupMessages(groupJid, {
+          messageIds: ids.slice(i, i + 50).join(","),
+          cursor: "start",
+          limit: 50,
+          ...range,
+          q: debouncedGroupSearch,
+          filter: groupMessagesFilter,
+          sender: groupMessagesSender,
         });
+        if (
+          session !== groupMessagesSessionRef.current ||
+          request !== groupMessagesRequestIdRef.current
+        )
+          return;
+        for (const id of ids.slice(i, i + 50)) hits.delete(id);
+        for (const m of response.messages)
+          if (hitIds.current.has(m.id)) hits.add(m.id);
+        fresh.push(...response.messages, ...(response.contextMessages ?? []));
+        totalCount = response.totalCount;
       }
-    } finally {
-      if (session === groupMessagesSessionRef.current) {
-        setGroupMessagesSilentRefreshing(false);
-      }
+      hitIds.current = hits;
+      setGroupMessagesData((prev) => prev && { ...prev, totalCount });
+      const stale = new Set(ids);
+      setLoadedGroupMessages((current) =>
+        mergeLoadedWhatsAppMessages(
+          current.filter((m) => !stale.has(m.id)),
+          fresh,
+          false,
+        ),
+      );
+    } catch {
+      if (session === groupMessagesSessionRef.current)
+        setGroupMessagesNotice({
+          id: Date.now(),
+          tone: "warning",
+          message: "تعذّر تحديث البطاقة. حدّث الرسائل للمحاولة مجددًا.",
+        });
     }
   };
 
@@ -2036,7 +2157,7 @@ function SourcesContent({
         includeProducts: true,
       });
       if (groupJid && session === groupMessagesSessionRef.current) {
-        void reloadLoadedGroupPagesInPlace(groupJid);
+        void reloadLoadedGroupPagesInPlace(groupJid, [messageId]);
       }
       showGroupMessagesFeedback(session, {
         title:
@@ -2084,7 +2205,7 @@ function SourcesContent({
         includeProducts: true,
       });
       if (groupJid && session === groupMessagesSessionRef.current) {
-        void reloadLoadedGroupPagesInPlace(groupJid);
+        void reloadLoadedGroupPagesInPlace(groupJid, messageIds);
       }
       showGroupMessagesFeedback(session, {
         title:
@@ -2120,7 +2241,7 @@ function SourcesContent({
           includeProducts: true,
         });
         if (groupJid && session === groupMessagesSessionRef.current) {
-          void reloadLoadedGroupPagesInPlace(groupJid);
+          void reloadLoadedGroupPagesInPlace(groupJid, messageIds);
         }
         const errorCopy = formatUserErrorMessage(
           error.originalError,
@@ -2188,7 +2309,10 @@ function SourcesContent({
       });
       if (session !== groupMessagesSessionRef.current) return;
       if (groupJid) {
-        await reloadLoadedGroupPagesInPlace(groupJid);
+        await reloadLoadedGroupPagesInPlace(
+          groupJid,
+          pairs.flatMap((p) => [p.firstMessageId, p.secondMessageId]),
+        );
       }
       showGroupMessagesFeedback(session, {
         title: anyUndone ? "تم إلغاء الربط" : "الفصل محفوظ مسبقًا",
@@ -2206,7 +2330,10 @@ function SourcesContent({
           includeProducts: true,
         }).catch(() => undefined);
         if (session === groupMessagesSessionRef.current && groupJid) {
-          await reloadLoadedGroupPagesInPlace(groupJid).catch(() => undefined);
+          await reloadLoadedGroupPagesInPlace(
+            groupJid,
+            pairs.flatMap((p) => [p.firstMessageId, p.secondMessageId]),
+          ).catch(() => undefined);
         }
       }
       if (session !== groupMessagesSessionRef.current) return;
@@ -2241,6 +2368,9 @@ function SourcesContent({
     setLoadedGroupMessages([]);
     setGroupMessagesSearch("");
     setDebouncedGroupSearch("");
+    setRange({});
+    setNewCount(0);
+    setGroupMessagesError("");
     setGroupMessagesFilter(initialFilter);
     setWorkspaceViewMode(initialViewMode ?? initialFilter);
     setGroupMessagesSender("all");
@@ -2249,7 +2379,27 @@ function SourcesContent({
     setActiveGroupName(groupName);
     setGroupMessagesPage(1);
     setGroupMessagesOpen(true);
+    const visit = lastVisit.current;
+    lastVisit.current = null;
+    if (
+      visit &&
+      visit.key === visitKey(groupJid) &&
+      initialFilter === "all" &&
+      Date.now() - visit.at < WHATSAPP_GROUP_MESSAGES_CACHE_STALE_MS
+    ) {
+      setRestoreOffset(visit.offset);
+      scrollOffset.current = visit.offset;
+      hitIds.current = new Set(visit.hits);
+      setLoadedGroupMessages(visit.messages);
+      setGroupMessagesData(visit.data);
+      setGroupMessagesPage(visit.page);
+      return;
+    }
+    setRestoreOffset(0);
+    scrollOffset.current = 0;
+    hitIds.current.clear();
     await loadGroupMessagesRef.current(groupJid, 1, {
+      resetRange: true,
       q: "",
       filter: initialFilter,
       sender: "all",
@@ -3251,6 +3401,8 @@ function SourcesContent({
           savedMessageCount: g.savedMessageCount,
           actionableMessageCount: g.actionableMessageCount ?? 0,
           status: g.status,
+          importedCount: g.importedCount,
+          startedAt: g.startedAt,
           linkAutomation: g.linkAutomation,
           productAutoExtract: g.productAutoExtract,
         }))}
@@ -3275,14 +3427,63 @@ function SourcesContent({
         onViewModeChange={(nextMode) => {
           setWorkspaceViewMode(nextMode);
           if (
-            nextMode === "all" ||
-            nextMode === "actionable" ||
-            nextMode === "media" ||
-            nextMode === "processed" ||
-            nextMode === "issues"
+            nextMode !== "links_pending" &&
+            nextMode !== "links_accepted" &&
+            nextMode !== "links_dismissed"
           ) {
             setGroupMessagesFilter(nextMode);
           }
+        }}
+        range={range}
+        onRangeChange={setRange}
+        hitCount={hitIds.current.size}
+        newCount={newCount}
+        restoreOffset={restoreOffset}
+        onOffset={(y) => {
+          scrollOffset.current = y;
+        }}
+        onLatest={() => {
+          if (!activeGroupJid) return;
+          setRestoreOffset(0);
+          scrollOffset.current = 0;
+          void loadGroupMessages(activeGroupJid, 1, { replaceCached: true });
+        }}
+        onImport={
+          groupMessagesData?.historyImportAvailable &&
+          activeGroupJid &&
+          !syncInProgress
+            ? (archive) =>
+                void runWhatsAppSync(activeGroupJid, {
+                  inMessagesModal: true,
+                  archive,
+                })
+            : undefined
+        }
+        onCancelSync={async () => {
+          const run = allSyncGroups.find((g) => g.groupJid === activeGroupJid);
+          if (!run?.groupId || !run.startedAt || run.status !== "running")
+            return;
+          const session = groupMessagesSessionRef.current;
+          try {
+            await cancelWhatsAppGroupSync({
+              groupId: run.groupId,
+              startedAt: run.startedAt,
+            });
+            if (session === groupMessagesSessionRef.current)
+              setGroupMessagesNotice({
+                id: Date.now(),
+                tone: "info",
+                message: "طُلب إيقاف المزامنة.",
+              });
+          } catch {
+            if (session === groupMessagesSessionRef.current)
+              setGroupMessagesNotice({
+                id: Date.now(),
+                tone: "warning",
+                message: "تعذّر إيقاف المزامنة. تحقّق من حالتها.",
+              });
+          }
+          void syncStatusQuery.refetch();
         }}
         messages={loadedGroupMessages}
         loading={groupMessagesLoading}
@@ -3315,10 +3516,18 @@ function SourcesContent({
         onClose={closeGroupMessages}
         onRefresh={() => {
           if (!activeGroupJid) return;
-          void reloadLoadedGroupPagesInPlace(activeGroupJid);
+          if (groupMessagesError || !loadedGroupMessages.length) {
+            void loadGroupMessages(activeGroupJid, 1, { replaceCached: true });
+          } else void reloadLoadedGroupPagesInPlace(activeGroupJid);
         }}
         onLoadMore={() => {
-          if (!activeGroupJid || !groupMessagesData?.hasNextPage) return;
+          if (
+            !activeGroupJid ||
+            groupMessagesLoading ||
+            groupMessagesLoadingMore ||
+            !groupMessagesData?.hasNextPage
+          )
+            return;
           void loadGroupMessages(activeGroupJid, (groupMessagesPage || 1) + 1, {
             append: true,
           });
@@ -3344,7 +3553,10 @@ function SourcesContent({
             includeProducts: options?.includeProducts ?? true,
           });
           if (options?.reloadMessages && activeGroupJid) {
-            await reloadLoadedGroupPagesInPlace(activeGroupJid);
+            await reloadLoadedGroupPagesInPlace(
+              activeGroupJid,
+              options.changedIds,
+            );
           }
           if (options?.notice) {
             setGroupMessagesNotice(options.notice);

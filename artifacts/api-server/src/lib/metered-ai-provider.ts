@@ -55,24 +55,9 @@ export class SubscriptionAiQuotaError extends Error {
  */
 export type AiProviderGuard = (result: AiProviderResult) => void;
 
-export type AiCallPurpose = "core" | "vision_grouping";
+export type AiCallPurpose = "content" | "auto_reply" | "product_extraction" | "vision_grouping";
 
-/**
- * Share of a workspace's monthly AI generations optional vision grouping may
- * use (`AI_VISION_GROUPING_MAX_QUOTA_SHARE`, default `0.2`). The remaining 80%
- * stays available to buyer-facing auto-replies and product extraction even if a
- * backlog of orphan photos triggers heavy vision matching. `1` disables the
- * reservation; `0` disables metered vision calls.
- */
-export function resolveVisionGroupingMaxQuotaShare(
-  env: NodeJS.ProcessEnv = process.env,
-): number {
-  const raw = env.AI_VISION_GROUPING_MAX_QUOTA_SHARE?.trim();
-  if (!raw) return 0.2;
-  const parsed = Number(raw);
-  if (!Number.isFinite(parsed)) return 0.2;
-  return Math.max(0, Math.min(1, parsed));
-}
+export { resolveVisionGroupingMaxQuotaShare } from "./entitlements.ts";
 
 export async function callMeteredAiProvider(
   workspaceId: string,
@@ -85,13 +70,11 @@ export async function callMeteredAiProvider(
     releaseSubscriptionUsage,
     notifyQuotaApproaching,
   } = await import("./subscriptions.ts");
-  const purpose = callMeta?.purpose ?? "core";
+  const purpose = callMeta?.purpose ?? "content";
   const quota = await consumeSubscriptionUsage(
     workspaceId,
     "aiGenerations",
-    purpose === "vision_grouping"
-      ? { maxShare: resolveVisionGroupingMaxQuotaShare() }
-      : undefined,
+    { purpose },
   );
   if (!quota.allowed) {
     throw new SubscriptionAiQuotaError(quota.used, quota.limit);
@@ -114,6 +97,7 @@ export async function callMeteredAiProvider(
       workspaceId,
       "aiGenerations",
       quota.periodKey,
+      purpose,
     );
     throw error;
   }

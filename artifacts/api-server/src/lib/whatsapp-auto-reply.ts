@@ -150,7 +150,7 @@ export async function generateWhatsAppAutoReplyDecision(
   };
   const result = options?.aiProvider
     ? await options.aiProvider(replyOptions)
-    : await callMeteredAiProvider(workspaceId, replyOptions);
+    : await callMeteredAiProvider(workspaceId, replyOptions, undefined, { purpose: "auto_reply" });
   // Incomplete-response guard (finish_reason handled inside callAiProvider for OpenAI;
   // for Gemini MAX_TOKENS is already thrown — no extra check needed here).
   const reply = finalizeWhatsAppAutoReplyText(result.content);
@@ -196,7 +196,7 @@ export async function generateWhatsAppAutoReplyDecision(
     if (correctionOptions) {
       const correction = options?.correctionProvider
         ? await options.correctionProvider(correctionOptions)
-        : await callMeteredAiProvider(workspaceId, correctionOptions);
+        : await callMeteredAiProvider(workspaceId, correctionOptions, undefined, { purpose: "auto_reply" });
       corrected = finalizeWhatsAppAutoReplyText(correction.content);
     }
   } catch (error) {

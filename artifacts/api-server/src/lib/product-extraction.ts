@@ -1331,7 +1331,7 @@ export async function extractWhatsAppProductCandidates(
     maxTokens: images.length > 0 ? 6000 : 4000,
     timeoutMs: images.length > 0 ? 60_000 : 45_000,
   } satisfies AiProviderOptions;
-  const result = await callMeteredAiProvider(workspaceId, providerOptions);
+  const result = await callMeteredAiProvider(workspaceId, providerOptions, undefined, { purpose: "product_extraction" });
   let model = result.model;
   // The last answer the model sent, kept for the few hours it takes to diagnose
   // a rejection. `rawResponse` follows the retry that was actually accepted.
@@ -1376,7 +1376,7 @@ export async function extractWhatsAppProductCandidates(
     const fallbackResult = await callMeteredAiProvider(workspaceId, {
       ...providerOptions,
       preferredProvider: alternateProvider,
-    });
+    }, undefined, { purpose: "product_extraction" });
     try {
       normalized = normalizeProductExtractionResponse(
         fallbackResult.content,

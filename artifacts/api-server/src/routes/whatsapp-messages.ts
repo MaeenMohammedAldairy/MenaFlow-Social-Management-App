@@ -1,4 +1,5 @@
 import { and, asc, desc, eq, ilike, inArray, like, notInArray, or, sql } from "drizzle-orm";
+import { createHash } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import { createReadStream } from "node:fs";
 import { Readable } from "node:stream";
@@ -457,8 +458,8 @@ router.get(
       const rawSender = Array.isArray(req.query.sender)
         ? req.query.sender[0]
         : req.query.sender;
-      const page = Math.max(1, Number(rawPage ?? 1));
-      const limit = Math.min(50, Math.max(1, Number(rawLimit ?? 25)));
+      const page = Math.max(1, Math.min(10_000_000, Math.trunc(Number(rawPage)) || 1));
+      const limit = Math.min(50, Math.max(1, Math.trunc(Number(rawLimit)) || 25));
       const sort = rawSort === "asc" ? "asc" : "desc";
       const searchQuery =
         typeof rawQuery === "string" ? rawQuery.trim().slice(0, 120) : "";
@@ -466,20 +467,61 @@ router.get(
         rawFilter === "actionable" ||
         rawFilter === "media" ||
         rawFilter === "processed" ||
-        rawFilter === "issues"
+        rawFilter === "offers" || rawFilter === "unlinked" || rawFilter === "text_only" ||
+        rawFilter === "extracted" || rawFilter === "unanalyzed" || rawFilter === "failed" ||
+        rawFilter === "paused" || rawFilter === "waiting" || rawFilter === "issues"
           ? rawFilter
           : "all";
       const sender =
         rawSender === "merchant" || rawSender === "customer"
           ? rawSender
           : "all";
-      const offset = (page - 1) * limit;
+      const cursor = req.query.cursor;
+      const offset = cursor ? 0 : (page - 1) * limit;
+      const { from, until, senderId, messageIds } = req.query;
+      const validTime = (value: unknown) => value === undefined ||
+        (typeof value === "string" && value.length <= 32 && Number.isFinite(Date.parse(value)));
+      const requestedIds = typeof messageIds === "string" ? messageIds.split(",") : [];
+      if (!validTime(from) || !validTime(until) ||
+          (from && until && Date.parse(String(from)) >= Date.parse(String(until))) ||
+          (senderId !== undefined && (typeof senderId !== "string" || senderId.length > 200)) ||
+          (messageIds !== undefined && (!requestedIds.length || requestedIds.length > 50 || requestedIds.some(id => !id || id.length > 200)))) {
+        res.status(400).json({ error: "نطاق الرسائل غير صالح." });
+        return;
+      }
+      const m = menaWhatsAppMessages;
+      const effectiveTimestamp = sql<Date>`coalesce(${m.messageTimestamp}, ${m.createdAt})`;
+      // PostgreSQL stores microseconds; JS Dates round-trip only milliseconds.
+      // Apply the same precision to BOTH ordering and seek comparisons.
+      const timeKey = cursor ? sql<Date>`date_trunc('milliseconds', ${effectiveTimestamp})` : effectiveTimestamp;
+      const createdKey = cursor ? sql<Date>`date_trunc('milliseconds', ${m.createdAt})` : m.createdAt;
+      const scope = createHash("sha256").update(JSON.stringify([
+        workspaceId, connection.instanceName, groupJid, sort, searchQuery, filter, sender, from, until, senderId,
+      ])).digest("base64url");
+      let seek;
+      if (cursor !== undefined && cursor !== "start") {
+        try {
+          if (typeof cursor !== "string" || cursor.length > 800) throw new Error();
+          const [key, time, created, id] = JSON.parse(Buffer.from(cursor, "base64url").toString());
+          if (key !== scope || typeof id !== "string" || !id || id.includes("\0") ||
+              !Number.isSafeInteger(time) || !Number.isSafeInteger(created)) throw new Error();
+          const boundary = sql`(${new Date(time).toISOString()}::timestamptz, ${new Date(created).toISOString()}::timestamptz, ${id})`;
+          seek = sort === "desc" ? sql`(${timeKey}, ${createdKey}, ${m.id}) < ${boundary}`
+            : sql`(${timeKey}, ${createdKey}, ${m.id}) > ${boundary}`;
+        } catch {
+          res.status(400).json({error: "تغيّرت التصفية. حدّث قائمة الرسائل."});
+          return;
+        }
+      }
 
       const messagePredicates = [
         eq(menaWhatsAppMessages.workspaceId, workspaceId),
         eq(menaWhatsAppMessages.instanceName, connection.instanceName),
         inArray(menaWhatsAppMessages.groupId, messageGroupIds),
       ];
+      if (from) messagePredicates.push(sql`${effectiveTimestamp} >= ${String(from)}::timestamptz`);
+      if (until) messagePredicates.push(sql`${effectiveTimestamp} < ${String(until)}::timestamptz`);
+      if (typeof senderId === "string" && senderId) messagePredicates.push(eq(m.senderId, senderId));
       if (searchQuery) {
         const escaped = searchQuery.replace(/[%_\\]/g, (ch) => `\\${ch}`);
         const pattern = `%${escaped}%`;
@@ -494,6 +536,35 @@ router.get(
         messagePredicates.push(eq(menaWhatsAppMessages.fromMe, true));
       } else if (sender === "customer") {
         messagePredicates.push(eq(menaWhatsAppMessages.fromMe, false));
+      }
+      if (filter === "paused" || filter === "failed" || filter === "waiting" || filter === "unanalyzed") {
+        const job = whatsappProductExtractionJobs;
+        const state = filter === "paused" ? sql`${job.status} = 'pending' and (${job.reasonCode} = 'PAUSED_AI_QUOTA' or ${job.lastError} = 'PAUSED_AI_QUOTA' or ${job.lastError} like 'SUBSCRIPTION_LIMIT_REACHED%')`
+          : filter === "failed" ? eq(job.status, "failed") : filter === "waiting" ? eq(job.status, "waiting_association") : sql`true`;
+        const match = sql`exists (select 1 from ${job} where ${job.workspaceId} = ${workspaceId} and ${job.messageId} = ${m.id} and ${state})`;
+        messagePredicates.push(filter === "unanalyzed" ? sql`not ${match}` : match);
+      }
+      if (filter === "extracted" || filter === "unanalyzed") {
+        const source = productExtractionSources;
+        const match = sql`exists (select 1 from ${source} where ${source.workspaceId} = ${workspaceId} and ${source.messageId} = ${m.id})`;
+        messagePredicates.push(filter === "extracted" ? match : sql`not ${match}`);
+      }
+      if (["offers", "unlinked", "text_only", "unanalyzed"].includes(filter)) {
+        messagePredicates.push(eq(m.messageStatus, "received"));
+        const text = sql`trim(concat_ws(' ', ${m.textBody}, ${m.caption}))`;
+        if (filter === "unlinked" || filter === "text_only") {
+          messagePredicates.push(sql`not exists (select 1 from mena_whatsapp_content_associations a
+            where a.workspace_id = ${workspaceId} and a.instance_name = ${connection.instanceName}
+            and a.group_id = ${m.groupId} and a.decision = 'accepted'
+            and (${m.id} = a.left_message_id or ${m.id} = a.right_message_id))`);
+          messagePredicates.push(sql`${m.mediaGroupSource} is null`);
+        }
+        if (filter === "unlinked") messagePredicates.push(sql`${m.mediaAvailable} and lower(${m.messageType}) like 'image%' and ${text} = ''`);
+        else if (filter === "unanalyzed") messagePredicates.push(sql`(${m.mediaAvailable} or length(${text}) >= 8)`);
+        else {
+          if (filter === "text_only") messagePredicates.push(eq(m.mediaAvailable, false));
+          messagePredicates.push(sql`length(${text}) >= 8 and ${text} ~* '(سعر|عرض|ريال|ر.س|دولار|درهم|متوفر|[0-9٠-٩]{3,})'`);
+        }
       }
       if (filter === "media") {
         messagePredicates.push(eq(menaWhatsAppMessages.mediaAvailable, true));
@@ -599,24 +670,17 @@ router.get(
         .from(menaWhatsAppMessages)
         .where(and(...messagePredicates));
 
-      const effectiveTimestamp = sql<Date>`coalesce(${menaWhatsAppMessages.messageTimestamp}, ${menaWhatsAppMessages.createdAt})`;
-      const rows = await db
-        .select()
-        .from(menaWhatsAppMessages)
-        .where(and(...messagePredicates))
-        .orderBy(
-          sort === "asc"
-            ? asc(effectiveTimestamp)
-            : desc(effectiveTimestamp),
-          sort === "asc"
-            ? asc(menaWhatsAppMessages.createdAt)
-            : desc(menaWhatsAppMessages.createdAt),
-          sort === "asc"
-            ? asc(menaWhatsAppMessages.id)
-            : desc(menaWhatsAppMessages.id),
-        )
-        .limit(limit)
-        .offset(offset);
+      const order = sort === "asc" ? asc : desc;
+      const rows = await db.select().from(m)
+        .where(and(...messagePredicates, seek, requestedIds.length ? inArray(m.id, requestedIds) : undefined))
+        .orderBy(order(timeKey), order(createdKey), order(m.id))
+        .limit(limit + 1).offset(offset);
+      const hasNextPage = rows.length > limit;
+      if (hasNextPage) rows.pop();
+      const last = rows.at(-1);
+      const nextCursor = cursor && last && hasNextPage ? Buffer.from(JSON.stringify([
+        scope, (last.messageTimestamp ?? last.createdAt).getTime(), last.createdAt.getTime(), last.id,
+      ])).toString("base64url") : null;
 
       const pageMessageIds = rows.map((message) => message.id);
       const mediaRows =
@@ -911,6 +975,39 @@ router.get(
         }
       }
       const coverageMemberIds = [...new Set([...membersByMessage.values()].flat())];
+      // Complete only confirmed, unambiguous components. Context is not a
+      // page hit and must never advance the cursor or inflate the total.
+      if (cursor) {
+        const owners = new Map<string, typeof rows[number]>();
+        for (const row of rows) {
+          if (ambiguousMessages.has(row.id)) continue;
+          for (const id of membersByMessage.get(row.id) ?? []) {
+            if (!pageMessageIds.includes(id)) owners.set(id, row);
+          }
+        }
+        if (owners.size) {
+          const context = await db.select().from(m).where(and(
+            eq(m.workspaceId, workspaceId), eq(m.instanceName, connection.instanceName),
+            inArray(m.groupId, messageGroupIds), inArray(m.id, [...owners.keys()]), eq(m.messageStatus, "received"),
+          )).limit(200);
+          const ids: string[] = [];
+          for (const row of context) {
+            const owner = owners.get(row.id);
+            if (!owner || owner.groupId !== row.groupId || owner.fromMe !== row.fromMe ||
+                (!row.fromMe && (!row.senderId || owner.senderId !== row.senderId))) continue;
+            membersByMessage.set(row.id, membersByMessage.get(owner.id)!);
+            rows.push(row);
+            ids.push(row.id);
+          }
+          if (ids.length) {
+            const extra = await db.select().from(menaWhatsAppMessageMedia).where(and(
+              eq(menaWhatsAppMessageMedia.workspaceId, workspaceId), eq(menaWhatsAppMessageMedia.instanceName, connection.instanceName),
+              inArray(menaWhatsAppMessageMedia.groupId, messageGroupIds), inArray(menaWhatsAppMessageMedia.messageId, ids),
+            )).orderBy(asc(menaWhatsAppMessageMedia.mediaIndex));
+            for (const media of extra) mediaByMessage.set(media.messageId, [...(mediaByMessage.get(media.messageId) ?? []), media]);
+          }
+        }
+      }
       const coverageSources = coverageMemberIds.length ? await db.select({
         messageId: productExtractionSources.messageId,
         suggestionId: productExtractionSources.suggestionId,
@@ -1225,8 +1322,11 @@ router.get(
         page,
         limit,
         totalCount: Number(totalRow?.count ?? 0),
-        hasNextPage: offset + rows.length < Number(totalRow?.count ?? 0),
-        messages,
+        hasNextPage,
+        nextCursor,
+        historyImportAvailable: true,
+        messages: messages.slice(0, pageMessageIds.length),
+        contextMessages: messages.slice(pageMessageIds.length),
       });
     } catch (error) {
       logger.error({ error }, "Error fetching WhatsApp group messages");

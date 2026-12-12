@@ -16,6 +16,15 @@ const column = (field) => (row) => row[field];
 const count = Symbol("count");
 const order = (field, descending) => ({ field, descending });
 const sql = (parts, ...values) => {
+  if (parts[0].includes("date_trunc")) return values[0];
+  if (parts.join("?").includes("::timestamptz") && values.length === 3) return [new Date(values[0]),new Date(values[1]),values[2]];
+  if (values.length === 4 && Array.isArray(values[3])) return row => {
+    for (let i=0; i<3; i++) {
+      const left=values[i](row), right=values[3][i];
+      if (left < right || left > right) return parts.join("").includes("<") ? left < right : left > right;
+    }
+    return false;
+  };
   if (parts.join("?").includes("count(*)")) return count;
   if (parts.join("?").includes("coalesce")) return (row) => values[0](row) ?? values[1](row);
   throw new Error(`unexpected SQL in GET: ${parts.join("?")}`);
@@ -1176,5 +1185,32 @@ test("group GET suppresses persisted pending link suggestions for buyer or muted
       body.messages.flatMap((m) => m.associationSuggestions),
       [],
     );
+  });
+});
+
+test("cursor pages keep confirmed card context separate and survive insertions and timestamp ties", async () => {
+  const rows = rowsForScenario();
+  const [caption, a, b] = rows.menaWhatsAppMessages;
+  a.messageTimestamp = b.messageTimestamp;
+  a.createdAt = b.createdAt;
+  await withRoute(rows, async (url, db) => {
+    const get = (cursor, extra="") => fetch(`${url}&cursor=${cursor}${extra}`, { headers: { "x-workspace": "workspace-a" } });
+    const response = await get("start");
+    assert.equal(response.status, 200, JSON.stringify(fixture.errors));
+    const first = await response.json();
+    assert.deepEqual(first.messages.map(m=>m.id), [b.id]);
+    assert.deepEqual(first.contextMessages.map(m=>m.id).sort(), [caption.id,a.id]);
+    assert.equal(first.totalCount, 3);
+    rows.menaWhatsAppMessages.push({...b, id:"new", messageTimestamp:new Date(+b.messageTimestamp+1000), mediaGroupId:null});
+    const second = await (await get(first.nextCursor)).json();
+    assert.deepEqual(second.messages.map(m=>m.id),[a.id]);
+    const last = await (await get(second.nextCursor)).json();
+    assert.deepEqual(last.messages.map(m=>m.id),[caption.id]);
+    assert.equal(last.nextCursor, null);
+    assert.equal(last.hasNextPage, false);
+    assert.equal((await get(first.nextCursor,"&senderId=seller")).status, 400);
+    assert.equal((await get("invalid")).status,400);
+    assert.equal((await get("start","&until=invalid")).status,400);
+    assert.equal(db.writes,0);
   });
 });

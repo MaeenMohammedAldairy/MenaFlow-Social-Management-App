@@ -285,6 +285,7 @@ function SettingsContent({
     request: activeWorkspaceId ? { headers: { "x-workspace-id": activeWorkspaceId } } : undefined,
   });
   const subscription = subscriptionQuery.data;
+  const ai = subscription?.usage.aiBreakdown;
   const currentPlan = subscription?.plans.find(
     (plan) => plan.id === subscription.planId,
   );
@@ -866,6 +867,29 @@ function SettingsContent({
                       </Text>
                     </View>
                   ))}
+                  {ai ? (
+                    <View style={{ gap: 6 }}>
+                      <Text style={[styles.settingSubtitle, { color: colors.foreground }]}>
+                        المتبقي من الحصة المشتركة: {ai.remaining} عملية
+                      </Text>
+                      <Text style={[styles.settingSubtitle, { color: colors.mutedForeground }]}>
+                        ربط الصور: {ai.visionGrouping} من {ai.visionLimit} ضمن الحصة المشتركة
+                      </Text>
+                      {ai.remaining > 0 && ai.visionGrouping >= ai.visionLimit ? (
+                        <Text style={[styles.settingSubtitle, { color: colors.foreground }]}>
+                          توقف ربط الصور بالذكاء الاصطناعي فقط. يمكنك استخدام الرصيد المتبقي للميزات الأخرى.
+                        </Text>
+                      ) : null}
+                      <Text style={[styles.settingSubtitle, { color: colors.mutedForeground }]}>
+                        استخراج المنتجات: {ai.productExtraction} · الردود التلقائية: {ai.autoReply} · إنشاء المحتوى: {ai.content}
+                      </Text>
+                      {ai.unclassified > 0 ? (
+                        <Text style={[styles.settingSubtitle, { color: colors.mutedForeground }]}>
+                          استخدام سابق غير مصنّف: {ai.unclassified} (محسوب ضمن الإجمالي)
+                        </Text>
+                      ) : null}
+                    </View>
+                  ) : null}
                 </View>
               ) : null}
               <Text

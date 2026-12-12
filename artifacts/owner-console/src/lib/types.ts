@@ -152,7 +152,20 @@ export type WorkspaceDetailResponse = {
     trialEndsAt: string | null;
     currentPeriodEnd: string | null;
   } | null;
-  usage: { period: string; aiGenerations: number; postsCreated: number };
+  usage: {
+    period: string;
+    aiGenerations: number;
+    postsCreated: number;
+    aiBreakdown?: {
+      visionGrouping: number;
+      visionLimit: number;
+      productExtraction: number;
+      autoReply: number;
+      content: number;
+      unclassified: number;
+      remaining: number;
+    };
+  };
   members: number;
   whatsapp: {
     instanceName: string;

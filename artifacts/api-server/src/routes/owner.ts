@@ -1,3 +1,4 @@
+import { aiUsageBreakdown, entitlementsForRow } from "../lib/entitlements.ts";
 import { randomUUID } from "node:crypto";
 import { Router, type IRouter, type Request } from "express";
 import {
@@ -1107,6 +1108,9 @@ router.get("/workspaces/:id", async (req, res) => {
     subscription: subscription[0] ?? null,
     usage: {
       period: periodKey,
+      aiBreakdown: subscription[0]
+        ? aiUsageBreakdown(usage[0], entitlementsForRow(subscription[0], now).plan.limits.aiGenerations)
+        : undefined,
       aiGenerations: intValue(usage[0]?.aiGenerations),
       postsCreated: intValue(usage[0]?.postsCreated),
     },

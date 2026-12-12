@@ -185,3 +185,55 @@ export function resolveMeteredShareLimit(
     ? Math.max(0, Math.floor(planLimit * Math.max(0, Math.min(1, maxShare))))
     : planLimit;
 }
+
+/**
+ * Share of a workspace's monthly AI generations optional vision grouping may
+ * use (`AI_VISION_GROUPING_MAX_QUOTA_SHARE`, default `0.2`). The remaining 80%
+ * stays available to buyer-facing auto-replies and product extraction even if a
+ * backlog of orphan photos triggers heavy vision matching. `1` disables the
+ * reservation; `0` disables metered vision calls.
+ */
+export function resolveVisionGroupingMaxQuotaShare(
+  env: NodeJS.ProcessEnv = process.env,
+): number {
+  const raw = env.AI_VISION_GROUPING_MAX_QUOTA_SHARE?.trim();
+  if (!raw) return 0.2;
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed)) return 0.2;
+  return Math.max(0, Math.min(1, parsed));
+}
+
+/** Older usage and units charged by older workers still count against the plan. */
+export function aiUsageBreakdown(
+  usage:
+    | {
+        aiGenerations: number;
+        aiVisionGrouping: number;
+        aiProductExtraction: number;
+        aiAutoReply: number;
+        aiContent: number;
+      }
+    | undefined,
+  planLimit: number,
+) {
+  const total = usage?.aiGenerations ?? 0;
+  const visionGrouping = usage?.aiVisionGrouping ?? 0;
+  const productExtraction = usage?.aiProductExtraction ?? 0;
+  const autoReply = usage?.aiAutoReply ?? 0;
+  const content = usage?.aiContent ?? 0;
+  return {
+    visionGrouping,
+    productExtraction,
+    autoReply,
+    content,
+    visionLimit: resolveMeteredShareLimit(
+      planLimit,
+      resolveVisionGroupingMaxQuotaShare(),
+    ),
+    unclassified: Math.max(
+      0,
+      total - visionGrouping - productExtraction - autoReply - content,
+    ),
+    remaining: Math.max(0, planLimit - total),
+  };
+}

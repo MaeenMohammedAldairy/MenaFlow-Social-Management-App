@@ -151,6 +151,7 @@ function WorkspaceDetail({
 
   if (!data) return <Card title="تفاصيل مساحة"><StateNote loading={loading} error={error} /></Card>;
 
+  const ai = data.usage.aiBreakdown;
   return (
     <div className="space-y-5">
       <Card title={data.workspace.name} hint={`المعرّف: ${data.workspace.id}`}>
@@ -173,6 +174,15 @@ function WorkspaceDetail({
               {formatNumber(data.usage.aiGenerations)}
             </dd>
           </div>
+          {ai ? (
+            <div className="col-span-2">
+              <dt className="text-xs text-slate-400">تفاصيل حصة الذكاء الاصطناعي المشتركة · المتبقي {formatNumber(ai.remaining)}</dt>
+              <dd className="tabular mt-1 text-slate-200">
+                ربط الصور: {formatNumber(ai.visionGrouping)} من {formatNumber(ai.visionLimit)} · استخراج المنتجات: {formatNumber(ai.productExtraction)} · الردود التلقائية: {formatNumber(ai.autoReply)} · إنشاء المحتوى: {formatNumber(ai.content)}
+                {ai.unclassified > 0 ? ` · استخدام سابق غير مصنّف: ${formatNumber(ai.unclassified)}` : null}
+              </dd>
+            </div>
+          ) : null}
           <div>
             <dt className="text-xs text-slate-400">منشورات (الفترة)</dt>
             <dd className="tabular mt-1 text-slate-200">

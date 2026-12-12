@@ -463,6 +463,7 @@ async function persistImportedMessage(
   groupId: string,
   payload: Record<string, unknown>,
   prefetchedConnection?: typeof menaWhatsAppConnections.$inferSelect,
+  archive?: {media: boolean; automation: boolean},
 ): Promise<{
   imported: boolean;
   selected?: boolean;
@@ -521,7 +522,7 @@ async function persistImportedMessage(
   const extractedMediaItems = extractMediaItemsFromMessage(
     message as Record<string, unknown> | null,
   );
-  const mediaItems = filterWhatsAppMediaItems(extractedMediaItems, {
+  const mediaItems = archive && !archive.media ? [] : filterWhatsAppMediaItems(extractedMediaItems, {
     syncMessagesEnabled: connection.syncMessagesEnabled,
     syncImagesEnabled: connection.syncImagesEnabled,
     syncVideosEnabled: connection.syncVideosEnabled,
@@ -700,7 +701,7 @@ async function persistImportedMessage(
     mediaDownloadStatus: mediaItems.length > 0 ? "pending" : "not_required",
     mediaDownloadError: null,
     sourceMediaPayload:
-      extractedMediaItems.length > 0 ? sourceMediaPayload : null,
+      extractedMediaItems.length > 0 && (!archive || archive.media) ? sourceMediaPayload : null,
     messageStatus:
       payload.messageStatus === "deleted" || payload.status === "deleted"
         ? "deleted"
@@ -753,8 +754,9 @@ async function persistImportedMessage(
     // selects them, so reply context, sender turns and album history survive.
     // Media download and product extraction stay dormant until selection.
     sourceSelected = selections.length > 0;
+    if (!sourceSelected && archive) return null;
     const shouldAutoExtractProducts =
-      sourceSelected &&
+      row.source !== "archive" && sourceSelected &&
       selections.some((selection) => selection.productAutoExtract);
 
     let effectiveRow = row;
@@ -860,7 +862,7 @@ async function persistImportedMessage(
             effectiveRow.messageStatus === "deleted"
               ? "deleted"
               : sql`${menaWhatsAppMessages.messageStatus}`,
-          source: effectiveRow.source,
+          source: sql`CASE WHEN ${menaWhatsAppMessages.source} = 'archive' THEN 'archive' ELSE ${effectiveRow.source} END`,
           providerRemoteJid:
             effectiveRow.providerRemoteJid ??
             sql`${menaWhatsAppMessages.providerRemoteJid}`,
@@ -878,6 +880,7 @@ async function persistImportedMessage(
       })
       .returning({
         id: menaWhatsAppMessages.id,
+        source: menaWhatsAppMessages.source,
         mediaGroupId: menaWhatsAppMessages.mediaGroupId,
         mediaGroupSource: menaWhatsAppMessages.mediaGroupSource,
         mediaDownloadStatus: menaWhatsAppMessages.mediaDownloadStatus,
@@ -986,7 +989,7 @@ async function persistImportedMessage(
       }
     }
     if (
-      saved &&
+      saved && saved.source !== "archive" &&
       effectiveRow.messageStatus === "received" &&
       shouldAutoExtractProducts &&
       !isEmptyWhatsAppAlbumContainer(effectiveRow)
@@ -1304,6 +1307,7 @@ export async function syncGroupHistory(
   historyLimit = DEFAULT_WHATSAPP_HISTORY_IMPORT_LIMIT,
   options: {
     sharedScanCache?: WhatsAppHistorySharedScanCache;
+    archive?: { since: Date; until: Date; media: boolean; automation: boolean };
   } = {},
 ): Promise<{
   imported: number;
@@ -1353,7 +1357,8 @@ export async function syncGroupHistory(
     historyLimit,
   });
   const effectiveIncludeHistory = syncMode.effectiveIncludeHistory;
-  const historyCursor = syncMode.historyCursor;
+  const archive = options.archive;
+  const historyCursor = archive?.since ?? syncMode.historyCursor;
   const existingMessages = await db
     .select({
       remoteMessageId: menaWhatsAppMessages.remoteMessageId,
@@ -1381,6 +1386,7 @@ export async function syncGroupHistory(
   const fullyPersistedMessageIds = new Set(
     existingMessages
       .filter((message) => {
+        if (archive) return true; // resume by unseen remote id; media retries have their own queue
         if (
           message.mediaDownloadStatus !== "pending" &&
           message.mediaDownloadStatus !== "failed"
@@ -1436,7 +1442,30 @@ export async function syncGroupHistory(
       "WhatsApp historical sync completed",
     );
   };
-  const cancelIfAutoSyncDisabled = async (): Promise<boolean> => {
+  let nextCancelCheck = 0;
+  let cancelRequested = false;
+  const checkCancellation = async () => {
+    if (Date.now() < nextCancelCheck || !syncState.startedAt) return;
+    nextCancelCheck = Date.now() + 1000;
+    const [state] = await db.select({ lastError: menaWhatsAppSyncStates.lastError })
+      .from(menaWhatsAppSyncStates).where(and(
+        eq(menaWhatsAppSyncStates.workspaceId, workspaceId),
+        eq(menaWhatsAppSyncStates.instanceName, instanceName),
+        eq(menaWhatsAppSyncStates.groupId, groupId),
+        eq(menaWhatsAppSyncStates.startedAt, syncState.startedAt),
+      )).limit(1);
+    cancelRequested ||= state?.lastError === "CANCEL_REQUESTED";
+  };
+  const cancelIfStopped = async (): Promise<boolean> => {
+    await checkCancellation();
+    if (cancelRequested) {
+      stats.status = "cancelled";
+      await updateSyncState(workspaceId, instanceName, groupJid, groupId, {
+        status: "cancelled", completedAt: new Date(), lastError: null,
+        importedCount: stats.imported, skippedCount: stats.skipped, failedCount: stats.failed,
+      });
+      return true;
+    }
     if (
       !respectAutoSync ||
       (await isWhatsAppAutoSyncEnabled(workspaceId, instanceName))
@@ -1451,13 +1480,17 @@ export async function syncGroupHistory(
     return true;
   };
   const isRecordImportable = (record: unknown): boolean => {
+    if (archive) {
+      const time = getWhatsAppHistoryTimestamp(record);
+      if (!time || time < archive.since || time > archive.until) return false;
+    }
     const envelope = asRecord(record);
     if (!envelope) return false;
     const message = asRecord(envelope.message) ?? envelope;
     if (isWhatsAppRevokeProtocolMessage(message)) return false;
     const textBody = extractWhatsAppTextFromMessage(message);
     const extractedMedia = extractMediaItemsFromMessage(message);
-    const filteredMedia = filterWhatsAppMediaItems(extractedMedia, {
+    const filteredMedia = archive && !archive.media ? [] : filterWhatsAppMediaItems(extractedMedia, {
       syncMessagesEnabled: connection.syncMessagesEnabled,
       syncImagesEnabled: connection.syncImagesEnabled,
       syncVideosEnabled: connection.syncVideosEnabled,
@@ -1483,10 +1516,9 @@ export async function syncGroupHistory(
     await updateSyncState(workspaceId, instanceName, groupJid, groupId, {
       status: "running",
       startedAt: syncState.startedAt ?? new Date(),
-      lastError: null,
     });
 
-    if (await cancelIfAutoSyncDisabled()) return stats;
+    if (await cancelIfStopped()) return stats;
     if (whatsAppSyncShutdownRequested) {
       stats.status = "cancelled";
       await updateSyncState(workspaceId, instanceName, groupJid, groupId, {
@@ -1505,7 +1537,7 @@ export async function syncGroupHistory(
       fullyPersistedMessageIds,
       {
         shouldContinue: () =>
-          !runDeadline.expired() && !whatsAppSyncShutdownRequested,
+          !cancelRequested && !runDeadline.expired() && !whatsAppSyncShutdownRequested,
         isRecordImportable,
         sharedScanCache: options.sharedScanCache,
         // The fetch phase can run for minutes without touching the database,
@@ -1513,6 +1545,7 @@ export async function syncGroupHistory(
         // updated_at. Beating once per interval keeps a live run alive without
         // writing on every page.
         onPage: async () => {
+          await checkCancellation();
           if (!heartbeat.due()) return;
           heartbeat.beat();
           await updateSyncState(workspaceId, instanceName, groupJid, groupId, {
@@ -1521,7 +1554,8 @@ export async function syncGroupHistory(
         },
       },
     );
-    let messages = history.records;
+    let messages = archive ? history.records.filter(isRecordImportable) : history.records;
+    nextCancelCheck = 0;
     historyBudgetReached = history.budgetReached;
     historyScanCapReached = history.scanCapReached;
     fetchedHistoryCount = messages.length;
@@ -1536,7 +1570,7 @@ export async function syncGroupHistory(
       }),
     );
     alreadyPersistedCount = candidateMessageCount - messages.length;
-    if (await cancelIfAutoSyncDisabled()) return stats;
+    if (await cancelIfStopped()) return stats;
     if (whatsAppSyncShutdownRequested) {
       stats.status = "cancelled";
       await updateSyncState(workspaceId, instanceName, groupJid, groupId, {
@@ -1576,7 +1610,7 @@ export async function syncGroupHistory(
     let latestCursor = persistedCursor;
     let latestMessageId = syncState.lastMessageId;
     for (const [index, message] of messages.entries()) {
-      if (await cancelIfAutoSyncDisabled()) return stats;
+      if (await cancelIfStopped()) return stats;
       if (whatsAppSyncShutdownRequested) {
         stats.status = "cancelled";
         const shutdownCursorUpdates = latestCursor
@@ -1610,8 +1644,9 @@ export async function syncGroupHistory(
             instanceName,
             groupJid,
             groupId,
-            candidate,
+            archive ? { ...candidate, source: archive.automation ? "history" : "archive" } : candidate,
             connection,
+            archive,
           );
           if (result.imported) {
             stats.imported += 1;
@@ -1683,7 +1718,8 @@ export async function syncGroupHistory(
       }
     }
 
-    if (await cancelIfAutoSyncDisabled()) return stats;
+    nextCancelCheck = 0;
+    if (await cancelIfStopped()) return stats;
 
     const status =
       stats.failed > 0 ||
@@ -1723,7 +1759,7 @@ export async function syncGroupHistory(
     logSyncResult(fetchedHistoryCount);
     return stats;
   } catch (error) {
-    if (await cancelIfAutoSyncDisabled()) return stats;
+    if (await cancelIfStopped()) return stats;
 
     const message =
       error instanceof Error ? error.message : "History import failed";

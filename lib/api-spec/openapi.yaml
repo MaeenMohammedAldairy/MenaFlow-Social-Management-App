@@ -3411,6 +3411,27 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiError"
+  /social/whatsapp/sync-cancel:
+    post:
+      operationId: cancelWhatsAppGroupSync
+      tags: [social]
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [groupId, startedAt]
+              properties:
+                groupId: { type: string }
+                startedAt: { type: string }
+      responses:
+        "204":
+          description: Cancellation requested for this run
+        "409":
+          description: Run no longer active
   /social/whatsapp/sync-now:
     post:
       operationId: triggerWhatsAppSync
@@ -3431,6 +3452,14 @@ paths:
                 includeHistory:
                   type: boolean
                   description: Defaults to true
+                historyDays:
+                  type: integer
+                  enum: [1, 3, 7, 30]
+                  description: Single selected group archive import; defaults to no automation
+                historyMedia:
+                  type: boolean
+                historyAutomation:
+                  type: boolean
                 historyLimit:
                   type: integer
                   minimum: 1
@@ -3491,6 +3520,21 @@ paths:
           schema:
             type: string
             minLength: 1
+        - name: cursor
+          in: query
+          schema: { type: string }
+        - name: from
+          in: query
+          schema: { type: string }
+        - name: until
+          in: query
+          schema: { type: string }
+        - name: senderId
+          in: query
+          schema: { type: string }
+        - name: messageIds
+          in: query
+          schema: { type: string }
         - name: page
           in: query
           required: false
@@ -3521,7 +3565,7 @@ paths:
           description: Optional message category filter applied before pagination
           schema:
             type: string
-            enum: [all, actionable, media, processed, issues]
+            enum: [all, actionable, media, processed, issues, offers, unlinked, text_only, extracted, unanalyzed, failed, paused, waiting]
         - name: sender
           in: query
           required: false
@@ -5954,6 +5998,15 @@ components:
         totalCount:
           type: integer
           minimum: 0
+        nextCursor:
+          type: string
+          nullable: true
+        historyImportAvailable:
+          type: boolean
+        contextMessages:
+          type: array
+          items:
+            $ref: "#/components/schemas/WhatsAppMessage"
         hasNextPage:
           type: boolean
         messages:
@@ -6522,6 +6575,25 @@ components:
           type: integer
         aiGenerations:
           type: integer
+        aiBreakdown:
+          type: object
+          description: Included in aiGenerations, not additional credits. Legacy usage is not attributed to any feature.
+          properties:
+            visionGrouping:
+              type: integer
+            visionLimit:
+              type: integer
+            productExtraction:
+              type: integer
+            autoReply:
+              type: integer
+            content:
+              type: integer
+            unclassified:
+              type: integer
+            remaining:
+              type: integer
+          required: [visionGrouping, visionLimit, productExtraction, autoReply, content, unclassified, remaining]
         channels:
           type: integer
       required: [postsCreated, aiGenerations, channels]

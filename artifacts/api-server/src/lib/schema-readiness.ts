@@ -424,6 +424,9 @@ export const REQUIRED_SCHEMA_COLUMNS: Readonly<
   // Read by the unprojected `select()` in `consumeSubscriptionUsage`, so a
   // database without it refuses every metered call, not only vision grouping.
   mena_workspace_subscriptions: ["vision_quota_paused_until"],
+  mena_workspace_subscription_usage: [
+    "ai_vision_grouping", "ai_product_extraction", "ai_auto_reply", "ai_content",
+  ],
   // The operator's audit ledger. The console writes here in the same transaction
   // as a manual plan activation, so a database without it turns every activation
   // into a 500 after the plan row already moved — the order matters, and the gate

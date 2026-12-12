@@ -9,8 +9,7 @@
  * each paid it. The refusal is a billing state, not a property of a process, so
  * it is written next to the subscription it belongs to.
  *
- * Reading it is not free either, so it is read once per process per workspace —
- * never per group, never per pass. A read or write that fails is not allowed to
+ * Read on startup and periodically while the workspace is paused. A read or write that fails is not allowed to
  * change the decision: the in-memory pause still protects the process that made
  * it, and a missing column (a migration not applied yet) must not stop photos
  * from being grouped from the fingerprints already stored.
@@ -61,7 +60,10 @@ async function readHeadroom(
 ): Promise<VisionGroupingQuotaHeadroom> {
   const entitlements = entitlementsForRow(subscription, now);
   const [usage] = await db
-    .select({ aiGenerations: workspaceSubscriptionUsage.aiGenerations })
+    .select({
+      aiGenerations: workspaceSubscriptionUsage.aiGenerations,
+      aiVisionGrouping: workspaceSubscriptionUsage.aiVisionGrouping,
+    })
     .from(workspaceSubscriptionUsage)
     .where(
       and(
@@ -70,12 +72,13 @@ async function readHeadroom(
       ),
     )
     .limit(1);
+  const planLimit = entitlements.plan.limits.aiGenerations;
+  if (usage && usage.aiGenerations >= planLimit) {
+    return { used: usage.aiGenerations, shareLimit: planLimit };
+  }
   return {
-    used: usage?.aiGenerations ?? 0,
-    shareLimit: resolveMeteredShareLimit(
-      entitlements.plan.limits.aiGenerations,
-      maxShare,
-    ),
+    used: usage?.aiVisionGrouping ?? 0,
+    shareLimit: resolveMeteredShareLimit(planLimit, maxShare),
   };
 }
 
@@ -94,12 +97,16 @@ export async function readVisionGroupingQuotaState(
     .limit(1);
   if (!row) return { pausedUntil: null, headroom: null };
   const { visionQuotaPausedUntil, ...subscription } = row;
+  const headroom = await readHeadroom(workspaceId, subscription, maxShare, now);
+  // A legacy pause, refund or new billing period must not block available units.
   return {
     pausedUntil:
-      visionQuotaPausedUntil && visionQuotaPausedUntil.getTime() > now.getTime()
+      headroom.used >= headroom.shareLimit &&
+      visionQuotaPausedUntil &&
+      visionQuotaPausedUntil.getTime() > now.getTime()
         ? visionQuotaPausedUntil
         : null,
-    headroom: await readHeadroom(workspaceId, subscription, maxShare, now),
+    headroom,
   };
 }
 

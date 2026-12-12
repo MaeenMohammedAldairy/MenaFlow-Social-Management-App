@@ -69,10 +69,30 @@ import {
   type WhatsAppLightboxState,
 } from "./WhatsAppMediaLightbox";
 import { WhatsAppGroupSettingsPanel } from "./WhatsAppGroupSettingsPanel";
+import { messageDays, messageDayLabel } from "@/lib/whatsapp-message-days";
 import { workspaceStyles as styles } from "./whatsapp-group-workspace-styles";
 
 export type GroupMessagesFilter =
-  "all" | "actionable" | "media" | "processed" | "issues";
+  | "all"
+  | "actionable"
+  | "media"
+  | "processed"
+  | "issues"
+  | "offers"
+  | "unlinked"
+  | "text_only"
+  | "extracted"
+  | "unanalyzed"
+  | "failed"
+  | "paused"
+  | "waiting";
+export type MessageRange = { from?: string; until?: string; senderId?: string };
+export type HistoryImport = {
+  days: 1 | 3 | 7 | 30;
+  limit: number;
+  media: boolean;
+  automation: boolean;
+};
 
 export type WorkspaceViewMode =
   GroupMessagesFilter | "links_pending" | "links_accepted" | "links_dismissed";
@@ -96,6 +116,8 @@ export type SwitchableWhatsAppGroup = {
   status: string;
   linkAutomation?: LinkAutomationMode;
   productAutoExtract?: boolean;
+  importedCount?: number;
+  startedAt?: string | null;
 };
 
 type LinkReviewTabStatus = "pending" | "accepted" | "dismissed";
@@ -151,6 +173,15 @@ interface WhatsAppGroupWorkspaceModalProps {
   viewMode: WorkspaceViewMode;
   onViewModeChange: (mode: WorkspaceViewMode) => void;
   messages: WhatsAppMessage[];
+  hitCount: number;
+  newCount: number;
+  restoreOffset: number;
+  onOffset: (offset: number) => void;
+  onLatest: () => void;
+  range: MessageRange;
+  onRangeChange: (range: MessageRange) => void;
+  onImport?: (archive: HistoryImport) => void;
+  onCancelSync: () => void;
   loading: boolean;
   loadingMore?: boolean;
   refreshing?: boolean;
@@ -188,6 +219,7 @@ interface WhatsAppGroupWorkspaceModalProps {
   ) => Promise<void> | void;
   onWorkflowMutated: (options?: {
     reloadMessages?: boolean;
+    changedIds?: string[];
     includeSenders?: boolean;
     includeSyncStatus?: boolean;
     includeProducts?: boolean;
@@ -206,6 +238,15 @@ export function WhatsAppGroupWorkspaceModal({
   viewMode,
   onViewModeChange,
   messages,
+  hitCount,
+  newCount,
+  restoreOffset,
+  onOffset,
+  onLatest,
+  range,
+  onRangeChange,
+  onImport,
+  onCancelSync,
   loading,
   loadingMore = false,
   refreshing = false,
@@ -247,6 +288,40 @@ export function WhatsAppGroupWorkspaceModal({
         : null,
     [availableGroups, groupJid],
   );
+  const [tools, setTools] = useState<"dates" | "archive" | null>(null);
+  const [customDate, setCustomDate] = useState("");
+  const [dateError, setDateError] = useState(false);
+  const [days, setDays] = useState<HistoryImport["days"]>(7);
+  const [media, setMedia] = useState(true);
+  const [automation, setAutomation] = useState(false);
+  const [away, setAway] = useState(false);
+  const pendingOffset = useRef(0);
+  const canAutoLoad = useRef(false);
+  const lastAutoCount = useRef(-1);
+  const sellers = useMemo(
+    () =>
+      new Map(
+        messages.flatMap((m) =>
+          m.senderId && !m.fromMe
+            ? [[m.senderId, m.senderName || m.senderId] as const]
+            : [],
+        ),
+      ),
+    [messages],
+  );
+  useEffect(() => {
+    setTools(null);
+    setAutomation(false);
+    setMedia(true);
+    setDateError(false);
+    setCustomDate("");
+  }, [groupJid, visible]);
+  useEffect(() => {
+    pendingOffset.current = restoreOffset;
+    canAutoLoad.current = false;
+    lastAutoCount.current = -1;
+    setAway(restoreOffset > 300);
+  }, [visible, groupJid, restoreOffset, range, viewMode, senderFilter, search]);
   const activeGroupId = activeGroup?.groupId ?? null;
   const activeGroupAutomation: LinkAutomationMode =
     activeGroup?.linkAutomation ?? "auto";
@@ -366,7 +441,7 @@ export function WhatsAppGroupWorkspaceModal({
     setSelectedMessageIds({});
     setSelectedLinkIds({});
     setSenderMenuOpen(false);
-  }, [groupJid, viewMode]);
+  }, [groupJid, viewMode, range, senderFilter, search]);
 
   // Reset scope-local drawer and pending total when switching groups
   useEffect(() => {
@@ -892,6 +967,11 @@ export function WhatsAppGroupWorkspaceModal({
         await Promise.all([
           Promise.resolve(
             onWorkflowMutated({
+              changedIds: targets.flatMap((t) => [
+                t.sourceMessageId,
+                t.candidateMessageId,
+                ...(t.candidatePhotoIds ?? []),
+              ]),
               reloadMessages: Boolean(groupJid),
               includeSyncStatus: true,
               includeProducts: true,
@@ -910,6 +990,11 @@ export function WhatsAppGroupWorkspaceModal({
         await Promise.all([
           Promise.resolve(
             onWorkflowMutated({
+              changedIds: targets.flatMap((t) => [
+                t.sourceMessageId,
+                t.candidateMessageId,
+                ...(t.candidatePhotoIds ?? []),
+              ]),
               reloadMessages: Boolean(groupJid),
               includeSyncStatus: true,
               includeProducts: true,
@@ -978,6 +1063,7 @@ export function WhatsAppGroupWorkspaceModal({
         await Promise.all([
           Promise.resolve(
             onWorkflowMutated({
+              changedIds: [messageId],
               reloadMessages: Boolean(groupJid),
               includeSyncStatus: false,
               includeProducts: true,
@@ -1031,6 +1117,10 @@ export function WhatsAppGroupWorkspaceModal({
       await Promise.all([
         Promise.resolve(
           onWorkflowMutated({
+            changedIds: active.pairs.flatMap((p) => [
+              p.firstMessageId,
+              p.secondMessageId,
+            ]),
             reloadMessages: Boolean(groupJid),
             includeSyncStatus: true,
             includeProducts: true,
@@ -1207,10 +1297,13 @@ export function WhatsAppGroupWorkspaceModal({
   }, [onBatchAddToProductReview, selectedMessageIdList]);
 
   const handleBatchLinkDecision = useCallback(
-    async (decision: "accepted" | "dismissed", group?: WhatsAppLinkReviewItem[]) => {
-      const chosen = group ?? pendingItems.filter((item) =>
-        Boolean(selectedLinkIds[item.id]),
-      );
+    async (
+      decision: "accepted" | "dismissed",
+      group?: WhatsAppLinkReviewItem[],
+    ) => {
+      const chosen =
+        group ??
+        pendingItems.filter((item) => Boolean(selectedLinkIds[item.id]));
       if (chosen.length === 0) return;
       const targets = chosen
         .map((item) => {
@@ -1298,7 +1391,15 @@ export function WhatsAppGroupWorkspaceModal({
       count: issuesTotal && issuesTotal > 0 ? issuesTotal : undefined,
       tone: "warning",
     },
+    { key: "offers", label: "عروض محتملة" },
     { key: "media", label: "ذات وسائط" },
+    { key: "unlinked", label: "صور منفردة غير مرتبطة" },
+    { key: "text_only", label: "عروض نصية بلا صور" },
+    { key: "waiting", label: "بانتظار الربط" },
+    { key: "extracted", label: "مصادر الاستخراج" },
+    { key: "unanalyzed", label: "لم تُحلّل بعد" },
+    { key: "failed", label: "فشل التحليل" },
+    { key: "paused", label: "متوقّفة للحصة" },
     { key: "processed", label: "تمت معالجتها" },
     { key: "links_accepted", label: "روابط محفوظة" },
     { key: "links_dismissed", label: "مُخفاة" },
@@ -1328,39 +1429,67 @@ export function WhatsAppGroupWorkspaceModal({
         .join(" · ")
     : `${formatArabicNumber(availableGroups.length)} مجموعة · ${formatArabicNumber(pendingBadgeCount)} اقتراح ربط`;
 
+  const dayLabels = useMemo(
+    () =>
+      groupedMessages.map((g) =>
+        messageDayLabel(g.messageTimestamp ?? g.messages[0]?.createdAt),
+      ),
+    [groupedMessages],
+  );
   const renderMessageGroup = useCallback(
-    ({ item }: { item: DisplayedWhatsAppMessageGroup }) => {
+    ({
+      item,
+      index,
+    }: {
+      item: DisplayedWhatsAppMessageGroup;
+      index: number;
+    }) => {
       const anchor =
         item.messages.find((m) =>
           Boolean(m.textBody?.trim() || m.caption?.trim()),
         ) ?? item.messages[0];
       const anchorId = anchor?.id ?? "";
       return (
-        <WhatsAppMessageGroupCard
-          group={item}
-          convertingMessageIds={convertingMessageIds}
-          selectionMode={selectionMode}
-          selected={Boolean(anchorId && selectedMessageIds[anchorId])}
-          onToggleSelect={handleToggleSelectMessage}
-          onPreview={openSinglePreview}
-          onOpenMedia={openMultiLightbox}
-          onAddToProductReview={onAddToProductReview}
-          onOpenLinkedProducts={onOpenLinkedProducts}
-          associationDecisionPending={effectiveDecisionPending}
-          hydratedLinkReviewsByPair={hydratedLinkReviewsByPair}
-          onDecideSuggestion={handleInlineSuggestionDecision}
-          onToggleBundleMember={handleToggleBundleMember}
-          bundleMemberPendingKey={bundleMemberPendingKey}
-          onUndoAssociation={(firstId, secondId) => {
-            void handleUndoSavedAssociation(firstId, secondId);
-          }}
-          onUndoAssociationPairs={(pairs, actionKey) => {
-            void handleUndoSavedAssociationPairs(pairs, actionKey);
-          }}
-        />
+        <>
+          {dayLabels[index] && dayLabels[index] !== dayLabels[index - 1] ? (
+            <Text
+              style={{
+                color: colors.mutedForeground,
+                textAlign: "center",
+                paddingVertical: 8,
+              }}
+            >
+              {dayLabels[index]}
+            </Text>
+          ) : null}
+          <WhatsAppMessageGroupCard
+            group={item}
+            convertingMessageIds={convertingMessageIds}
+            selectionMode={selectionMode}
+            selected={Boolean(anchorId && selectedMessageIds[anchorId])}
+            onToggleSelect={handleToggleSelectMessage}
+            onPreview={openSinglePreview}
+            onOpenMedia={openMultiLightbox}
+            onAddToProductReview={onAddToProductReview}
+            onOpenLinkedProducts={onOpenLinkedProducts}
+            associationDecisionPending={effectiveDecisionPending}
+            hydratedLinkReviewsByPair={hydratedLinkReviewsByPair}
+            onDecideSuggestion={handleInlineSuggestionDecision}
+            onToggleBundleMember={handleToggleBundleMember}
+            bundleMemberPendingKey={bundleMemberPendingKey}
+            onUndoAssociation={(firstId, secondId) => {
+              void handleUndoSavedAssociation(firstId, secondId);
+            }}
+            onUndoAssociationPairs={(pairs, actionKey) => {
+              void handleUndoSavedAssociationPairs(pairs, actionKey);
+            }}
+          />
+        </>
       );
     },
     [
+      colors.mutedForeground,
+      dayLabels,
       bundleMemberPendingKey,
       convertingMessageIds,
       effectiveDecisionPending,
@@ -1380,7 +1509,10 @@ export function WhatsAppGroupWorkspaceModal({
   );
 
   const renderLinkReviewItem = useCallback(
-    ({ item, sibling = false }: {
+    ({
+      item,
+      sibling = false,
+    }: {
       item: WhatsAppLinkReviewItem;
       sibling?: boolean;
     }) => {
@@ -1441,76 +1573,85 @@ export function WhatsAppGroupWorkspaceModal({
             },
           ]}
         >
-          {!sibling || selectionMode ? <View style={styles.reviewCardHeader}>
-            <View style={styles.reviewMetaCol}>
-              <View style={styles.reviewTitleRow}>
-                {selectionMode && isPending ? (
-                  <Pressable
-                    accessibilityRole="checkbox"
-                    accessibilityState={{ checked: isSelected }}
-                    onPress={() => handleToggleSelectLink(item.id)}
-                    style={[
-                      styles.selectCircle,
-                      {
-                        backgroundColor: isSelected
-                          ? colors.primary
-                          : colors.card,
-                        borderColor: isSelected
-                          ? colors.primary
-                          : colors.controlBorder,
-                      },
-                    ]}
-                  >
-                    {isSelected ? (
-                      <Icon
-                        name="check"
-                        size={12}
-                        color={colors.primaryForeground}
-                      />
-                    ) : null}
-                  </Pressable>
-                ) : null}
-                <Text
-                  style={[
-                    styles.reviewSenderText,
-                    { color: colors.foreground },
-                  ]}
-                  numberOfLines={1}
-                >
-                  {senderLabel}
-                </Text>
-                {timeLabel ? (
+          {!sibling || selectionMode ? (
+            <View style={styles.reviewCardHeader}>
+              <View style={styles.reviewMetaCol}>
+                <View style={styles.reviewTitleRow}>
+                  {selectionMode && isPending ? (
+                    <Pressable
+                      accessibilityRole="checkbox"
+                      accessibilityState={{ checked: isSelected }}
+                      onPress={() => handleToggleSelectLink(item.id)}
+                      style={[
+                        styles.selectCircle,
+                        {
+                          backgroundColor: isSelected
+                            ? colors.primary
+                            : colors.card,
+                          borderColor: isSelected
+                            ? colors.primary
+                            : colors.controlBorder,
+                        },
+                      ]}
+                    >
+                      {isSelected ? (
+                        <Icon
+                          name="check"
+                          size={12}
+                          color={colors.primaryForeground}
+                        />
+                      ) : null}
+                    </Pressable>
+                  ) : null}
                   <Text
                     style={[
-                      styles.reviewTimeText,
-                      { color: colors.mutedForeground },
+                      styles.reviewSenderText,
+                      { color: colors.foreground },
                     ]}
-                  >
-                    · {timeLabel}
-                  </Text>
-                ) : null}
-              </View>
-              {!groupJid && item.groupSubject ? (
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={() => handleJumpToGroupById(item.groupId)}
-                  style={styles.reviewGroupLinkRow}
-                >
-                  <Text
-                    style={[styles.reviewGroupLink, { color: colors.primary }]}
                     numberOfLines={1}
                   >
-                    {item.groupSubject}
+                    {senderLabel}
                   </Text>
-                  <Icon name="chevron-left" size={12} color={colors.primary} />
-                </Pressable>
-              ) : null}
+                  {timeLabel ? (
+                    <Text
+                      style={[
+                        styles.reviewTimeText,
+                        { color: colors.mutedForeground },
+                      ]}
+                    >
+                      · {timeLabel}
+                    </Text>
+                  ) : null}
+                </View>
+                {!groupJid && item.groupSubject ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => handleJumpToGroupById(item.groupId)}
+                    style={styles.reviewGroupLinkRow}
+                  >
+                    <Text
+                      style={[
+                        styles.reviewGroupLink,
+                        { color: colors.primary },
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {item.groupSubject}
+                    </Text>
+                    <Icon
+                      name="chevron-left"
+                      size={12}
+                      color={colors.primary}
+                    />
+                  </Pressable>
+                ) : null}
+              </View>
+              <StatusPill
+                label={isAccepted ? "مرتبط" : isDismissed ? "مُخفى" : "مقترح"}
+                tone={isAccepted ? "green" : isDismissed ? "muted" : "amber"}
+              />
             </View>
-            <StatusPill
-              label={isAccepted ? "مرتبط" : isDismissed ? "مُخفى" : "مقترح"}
-              tone={isAccepted ? "green" : isDismissed ? "muted" : "amber"}
-            />
-          </View> : null}
+          ) : null}
 
           <View style={styles.evidenceRow}>
             {chips.map((chip) => (
@@ -1546,70 +1687,80 @@ export function WhatsAppGroupWorkspaceModal({
               },
             ]}
           >
-            {!sibling ? <>
-            <View style={styles.pairEndpoint}>
-              <Text
-                style={[
-                  styles.pairEndpointLabel,
-                  { color: colors.mutedForeground },
-                ]}
-              >
-                الرسالة الأساسية
-              </Text>
-              {item.sourceMessage.text ? (
-                <Text
-                  style={[styles.pairBodyText, { color: colors.foreground }]}
-                  numberOfLines={3}
-                >
-                  {item.sourceMessage.text}
-                </Text>
-              ) : null}
-              {item.sourceMessage.media.length > 0 ? (
-                <View style={styles.reviewThumbRow}>
-                  {item.sourceMessage.media.slice(0, 4).map((media) => (
-                    <Pressable
-                      key={`${media.messageId}:${media.id}`}
-                      accessibilityRole="button"
-                      accessibilityLabel="معاينة الصورة المرفقة"
-                      onPress={() =>
-                        openSinglePreview(absoluteLinkReviewMediaUrl(media.url))
-                      }
+            {!sibling ? (
+              <>
+                <View style={styles.pairEndpoint}>
+                  <Text
+                    style={[
+                      styles.pairEndpointLabel,
+                      { color: colors.mutedForeground },
+                    ]}
+                  >
+                    الرسالة الأساسية
+                  </Text>
+                  {item.sourceMessage.text ? (
+                    <Text
                       style={[
-                        styles.reviewThumbWrap,
-                        { borderColor: colors.border },
+                        styles.pairBodyText,
+                        { color: colors.foreground },
+                      ]}
+                      numberOfLines={3}
+                    >
+                      {item.sourceMessage.text}
+                    </Text>
+                  ) : null}
+                  {item.sourceMessage.media.length > 0 ? (
+                    <View style={styles.reviewThumbRow}>
+                      {item.sourceMessage.media.slice(0, 4).map((media) => (
+                        <Pressable
+                          key={`${media.messageId}:${media.id}`}
+                          accessibilityRole="button"
+                          accessibilityLabel="معاينة الصورة المرفقة"
+                          onPress={() =>
+                            openSinglePreview(
+                              absoluteLinkReviewMediaUrl(media.url),
+                            )
+                          }
+                          style={[
+                            styles.reviewThumbWrap,
+                            { borderColor: colors.border },
+                          ]}
+                        >
+                          <Image
+                            source={{
+                              uri: absoluteLinkReviewMediaUrl(media.url),
+                            }}
+                            style={styles.reviewThumbImg}
+                            contentFit="cover"
+                            cachePolicy="memory-disk"
+                          />
+                        </Pressable>
+                      ))}
+                    </View>
+                  ) : null}
+                  {!item.sourceMessage.text &&
+                  item.sourceMessage.media.length === 0 ? (
+                    <Text
+                      style={[
+                        styles.reviewTimeText,
+                        { color: colors.mutedForeground },
                       ]}
                     >
-                      <Image
-                        source={{
-                          uri: absoluteLinkReviewMediaUrl(media.url),
-                        }}
-                        style={styles.reviewThumbImg}
-                        contentFit="cover"
-                        cachePolicy="memory-disk"
-                      />
-                    </Pressable>
-                  ))}
+                      رسالة بلا نص
+                    </Text>
+                  ) : null}
                 </View>
-              ) : null}
-              {!item.sourceMessage.text &&
-              item.sourceMessage.media.length === 0 ? (
-                <Text
+
+                <View
                   style={[
-                    styles.reviewTimeText,
-                    { color: colors.mutedForeground },
+                    styles.pairDivider,
+                    { borderTopColor: colors.border },
                   ]}
                 >
-                  رسالة بلا نص
-                </Text>
-              ) : null}
-            </View>
-
-            <View
-              style={[styles.pairDivider, { borderTopColor: colors.border }]}
-            >
-              <Icon name="link-2" size={13} color={colors.primary} />
-            </View>
-            </> : null}
+                  <Icon name="link-2" size={13} color={colors.primary} />
+                </View>
+              </>
+            ) : null}
 
             <View style={styles.pairEndpoint}>
               <Text
@@ -2402,12 +2553,174 @@ export function WhatsAppGroupWorkspaceModal({
                   ]}
                   numberOfLines={1}
                 >
-                  {senderFilterLabel}
+                  {range.senderId ? "بائع محدد" : senderFilterLabel}
                 </Text>
               </Pressable>
             </View>
           ) : null}
 
+          {tools && !inLinkView ? (
+            <View style={{ paddingHorizontal: 14, paddingVertical: 6, gap: 6 }}>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={{ gap: 8 }}
+              >
+                {(tools === "archive"
+                  ? ([1, 3, 7, 30] as const)
+                  : ([0, 1, 7, 30] as const)
+                ).map((n) => (
+                  <Pressable
+                    key={n}
+                    accessibilityRole="button"
+                    onPress={() => {
+                      if (tools === "archive" && n !== 0) setDays(n);
+                      else if (n !== 3) {
+                        onRangeChange({ ...range, ...messageDays(n) });
+                        setTools(null);
+                      }
+                    }}
+                    style={{
+                      padding: 10,
+                      borderRadius: 12,
+                      backgroundColor:
+                        tools === "archive" && days === n
+                          ? colors.primary
+                          : colors.background,
+                    }}
+                  >
+                    <Text
+                      style={{
+                        color:
+                          tools === "archive" && days === n
+                            ? colors.primaryForeground
+                            : colors.foreground,
+                      }}
+                    >
+                      {n === 0
+                        ? "اليوم"
+                        : n === 1
+                          ? tools === "archive"
+                            ? "آخر 24 ساعة"
+                            : "أمس"
+                          : `آخر ${n} ${n === 30 ? "يومًا" : "أيام"}`}
+                    </Text>
+                  </Pressable>
+                ))}
+              </ScrollView>
+              {tools === "dates" ? (
+                <>
+                  <View
+                    style={{
+                      flexDirection: "row-reverse",
+                      alignItems: "center",
+                      gap: 12,
+                    }}
+                  >
+                    <TextInput
+                      accessibilityLabel="تاريخ الرسائل"
+                      value={customDate}
+                      placeholder="YYYY-MM-DD"
+                      placeholderTextColor={colors.mutedForeground}
+                      onChangeText={(v) => {
+                        setCustomDate(v);
+                        setDateError(false);
+                      }}
+                      style={{
+                        flex: 1,
+                        color: colors.foreground,
+                        backgroundColor: colors.background,
+                        padding: 8,
+                        borderRadius: 10,
+                      }}
+                    />
+                    <Pressable
+                      accessibilityRole="button"
+                      hitSlop={8}
+                      onPress={() => {
+                        const bounds = messageDays(customDate);
+                        if (!bounds) {
+                          setDateError(true);
+                          return;
+                        }
+                        onRangeChange({ ...range, ...bounds });
+                        setTools(null);
+                      }}
+                    >
+                      <Text style={{ color: colors.primary }}>انتقال</Text>
+                    </Pressable>
+                    <Pressable
+                      accessibilityRole="button"
+                      hitSlop={8}
+                      onPress={() => {
+                        onRangeChange({});
+                        setTools(null);
+                      }}
+                    >
+                      <Text style={{ color: colors.primary }}>مسح</Text>
+                    </Pressable>
+                  </View>
+                  {dateError ? (
+                    <Text
+                      accessibilityRole="alert"
+                      style={{ color: colors.foreground }}
+                    >
+                      أدخل تاريخًا صحيحًا غير مستقبلي مثل 2026-12-01.
+                    </Text>
+                  ) : null}
+                </>
+              ) : (
+                <>
+                  <Text style={{ color: colors.mutedForeground }}>
+                    السجل المتاح لدى واتساب فقط · حتى 500 رسالة جديدة. أعد
+                    الاستيراد لمتابعة ما تبقّى.
+                  </Text>
+                  <Pressable
+                    accessibilityRole="checkbox"
+                    accessibilityState={{ checked: media }}
+                    onPress={() => setMedia((v) => !v)}
+                  >
+                    <Text style={{ color: colors.foreground }}>
+                      {media ? "☑" : "☐"} الوسائط المفعّلة في إعدادات المزامنة
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="checkbox"
+                    accessibilityState={{ checked: automation }}
+                    onPress={() => setAutomation((v) => !v)}
+                  >
+                    <Text style={{ color: colors.foreground }}>
+                      {automation ? "☑" : "☐"} السماح بأتمتة المجموعة (قد تستهلك
+                      حصة الذكاء الاصطناعي)
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    disabled={!onImport}
+                    style={{
+                      backgroundColor: colors.primary,
+                      padding: 10,
+                      borderRadius: 12,
+                    }}
+                    onPress={() => {
+                      onImport?.({ days, media, automation, limit: 500 });
+                      setTools(null);
+                      setAutomation(false);
+                    }}
+                  >
+                    <Text
+                      style={{
+                        textAlign: "center",
+                        color: colors.primaryForeground,
+                      }}
+                    >
+                      بدء استيراد سجل هذه المجموعة
+                    </Text>
+                  </Pressable>
+                </>
+              )}
+            </View>
+          ) : null}
           {senderMenuOpen && !inLinkView ? (
             <View style={styles.senderMenuRow}>
               {(
@@ -2424,6 +2737,11 @@ export function WhatsAppGroupWorkspaceModal({
                     accessibilityRole="radio"
                     accessibilityState={{ checked: active }}
                     onPress={() => {
+                      onRangeChange(
+                        range.from
+                          ? { from: range.from, until: range.until }
+                          : {},
+                      );
                       onSenderFilterChange(value);
                       setSenderMenuOpen(false);
                     }}
@@ -2457,11 +2775,69 @@ export function WhatsAppGroupWorkspaceModal({
             </View>
           ) : null}
 
+          {senderMenuOpen && !inLinkView && sellers.size ? (
+            <ScrollView horizontal contentContainerStyle={styles.chipsScroll}>
+              {[...sellers].map(([id, name]) => (
+                <Pressable
+                  key={id}
+                  accessibilityRole="button"
+                  onPress={() => {
+                    onSenderFilterChange("all");
+                    onRangeChange({ ...range, senderId: id });
+                    setSenderMenuOpen(false);
+                  }}
+                  style={[
+                    styles.filterChip,
+                    { borderColor: colors.controlBorder },
+                  ]}
+                >
+                  <Text style={{ color: colors.primary }}>{name}</Text>
+                </Pressable>
+              ))}
+            </ScrollView>
+          ) : null}
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
             contentContainerStyle={styles.chipsScroll}
           >
+            {!inLinkView && groupJid ? (
+              <>
+                <Pressable
+                  accessibilityRole="button"
+                  style={[
+                    styles.filterChip,
+                    { borderColor: colors.controlBorder },
+                  ]}
+                  onPress={() => {
+                    setSenderMenuOpen(false);
+                    setTools(tools === "dates" ? null : "dates");
+                  }}
+                >
+                  <Text style={{ color: colors.primary }}>
+                    {range.from
+                      ? `${new Date(range.from).toLocaleDateString("ar-EG")} · تعديل`
+                      : "التاريخ"}
+                  </Text>
+                </Pressable>
+                {onImport ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    style={[
+                      styles.filterChip,
+                      { borderColor: colors.controlBorder },
+                    ]}
+                    onPress={() => {
+                      setSenderMenuOpen(false);
+                      setAutomation(false);
+                      setTools(tools === "archive" ? null : "archive");
+                    }}
+                  >
+                    <Text style={{ color: colors.primary }}>استيراد السجل</Text>
+                  </Pressable>
+                ) : null}
+              </>
+            ) : null}
             {filterChips.map((chip) => {
               const active = viewMode === chip.key;
               return (
@@ -2548,8 +2924,18 @@ export function WhatsAppGroupWorkspaceModal({
             <Text
               style={[styles.syncStripText, { color: colors.accentForeground }]}
             >
-              جارٍ مزامنة أحدث الرسائل والوسائط…
+              جارٍ المزامنة ·{" "}
+              {formatArabicNumber(activeGroup?.importedCount ?? 0)} رسالة
             </Text>
+            {activeGroup?.startedAt && activeGroup.status === "running" ? (
+              <Pressable
+                accessibilityRole="button"
+                hitSlop={8}
+                onPress={onCancelSync}
+              >
+                <Text style={{ color: colors.accentForeground }}>إيقاف</Text>
+              </Pressable>
+            ) : null}
           </View>
         ) : null}
 
@@ -2823,7 +3209,46 @@ export function WhatsAppGroupWorkspaceModal({
           </View>
         ) : (
           <FlatList
+            key={JSON.stringify([groupJid, range, viewMode, senderFilter])}
             ref={messageListRef}
+            maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
+            windowSize={7}
+            initialNumToRender={
+              restoreOffset ? Math.min(groupedMessages.length, 200) : 6
+            }
+            maxToRenderPerBatch={6}
+            scrollEventThrottle={100}
+            onContentSizeChange={(_, height) => {
+              if (pendingOffset.current > 0 && height > pendingOffset.current) {
+                messageListRef.current?.scrollToOffset({
+                  offset: pendingOffset.current,
+                  animated: false,
+                });
+                pendingOffset.current = 0;
+              }
+            }}
+            onScroll={({ nativeEvent }) => {
+              const y = Math.max(0, nativeEvent.contentOffset.y);
+              onOffset(y);
+              setAway(y > 300);
+              if (y > 0) canAutoLoad.current = true;
+            }}
+            onEndReachedThreshold={0.45}
+            onEndReached={() => {
+              if (
+                !canAutoLoad.current ||
+                !hasMore ||
+                error ||
+                loading ||
+                loadingMore ||
+                refreshing ||
+                lastAutoCount.current === hitCount
+              )
+                return;
+              lastAutoCount.current = hitCount;
+              canAutoLoad.current = false;
+              onLoadMore();
+            }}
             data={groupedMessages}
             keyExtractor={(item) => item.key}
             renderItem={renderMessageGroup}
@@ -2849,11 +3274,13 @@ export function WhatsAppGroupWorkspaceModal({
                 />
                 {search.trim() ||
                 viewMode !== "all" ||
+                Object.keys(range).length ||
                 senderFilter !== "all" ? (
                   <Pressable
                     accessibilityRole="button"
                     onPress={() => {
                       onSearchChange("");
+                      onRangeChange({});
                       onSenderFilterChange("all");
                       onViewModeChange("all");
                     }}
@@ -2875,36 +3302,100 @@ export function WhatsAppGroupWorkspaceModal({
               </View>
             }
             ListFooterComponent={
-              hasMore ? (
-                <Pressable
-                  accessibilityRole="button"
-                  disabled={loading || loadingMore}
-                  onPress={onLoadMore}
-                  style={[
-                    styles.loadMoreBtn,
-                    {
-                      backgroundColor: colors.card,
-                      borderColor: colors.border,
-                    },
-                  ]}
-                >
-                  {loadingMore || (loading && page > 1) ? (
-                    <ActivityIndicator size="small" color={colors.primary} />
-                  ) : (
+              hitCount || hasMore ? (
+                <View style={{ gap: 6, alignItems: "center", padding: 12 }}>
+                  <Text
+                    style={{ color: colors.mutedForeground }}
+                  >{`تم تحميل ${formatArabicNumber(hitCount)} من ${formatArabicNumber(total)} · المتبقي ${formatArabicNumber(Math.max(0, total - hitCount))}`}</Text>
+                  {error ? (
                     <Text
+                      accessibilityRole="alert"
+                      style={{ color: colors.foreground }}
+                    >
+                      {error}
+                    </Text>
+                  ) : null}
+                  {hasMore ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      disabled={loading || loadingMore}
+                      onPress={onLoadMore}
                       style={[
-                        styles.loadMoreLabel,
-                        { color: colors.foreground },
+                        styles.loadMoreBtn,
+                        {
+                          backgroundColor: colors.card,
+                          borderColor: colors.border,
+                        },
                       ]}
                     >
-                      تحميل رسائل أقدم
+                      {loadingMore || (loading && page > 1) ? (
+                        <ActivityIndicator color={colors.primary} />
+                      ) : (
+                        <Text
+                          style={[
+                            styles.loadMoreLabel,
+                            { color: colors.foreground },
+                          ]}
+                        >
+                          {error
+                            ? "إعادة محاولة تحميل الرسائل الأقدم"
+                            : `تحميل رسائل أقدم (${formatArabicNumber(Math.min(20, Math.max(0, total - hitCount)))})`}
+                        </Text>
+                      )}
+                    </Pressable>
+                  ) : (
+                    <Text style={{ color: colors.mutedForeground }}>
+                      {search ||
+                      viewMode !== "all" ||
+                      senderFilter !== "all" ||
+                      Object.keys(range).length
+                        ? "نهاية النتائج"
+                        : "وصلت إلى بداية السجل المحفوظ"}{" "}
+                      · {dayLabels.at(-1)}
                     </Text>
                   )}
-                </Pressable>
+                </View>
               ) : undefined
             }
           />
         )}
+        {!inLinkView &&
+        (away || newCount > 0 || range.from) &&
+        !selectionMode &&
+        !activeNotice ? (
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => {
+              messageListRef.current?.scrollToOffset({
+                offset: 0,
+                animated: false,
+              });
+              setAway(false);
+              if (newCount || range.from) {
+                if (range.from)
+                  onRangeChange(
+                    range.senderId ? { senderId: range.senderId } : {},
+                  );
+                else onLatest();
+              }
+            }}
+            style={{
+              position: "absolute",
+              bottom: Math.max(insets.bottom, 16) + 14,
+              alignSelf: "center",
+              backgroundColor: colors.primary,
+              borderRadius: 22,
+              paddingHorizontal: 18,
+              paddingVertical: 10,
+            }}
+          >
+            <Text style={{ color: colors.primaryForeground }}>
+              {newCount
+                ? `↑ ${formatArabicNumber(newCount)} رسالة جديدة`
+                : "↑ أحدث الرسائل"}
+            </Text>
+          </Pressable>
+        ) : null}
 
         {/* Floating Notice Toast */}
         {activeNotice ? (

@@ -533,6 +533,7 @@ export async function queueUnprocessedWhatsAppProductMessages(
         eq(menaWhatsAppMessages.workspaceId, workspaceId),
         ...(targetIds ? [inArray(menaWhatsAppMessages.id, targetIds)] : []),
         eq(menaWhatsAppMessages.messageStatus, "received"),
+        ...(intent === "automatic" ? [ne(menaWhatsAppMessages.source, "archive")] : []),
         ...(targetedManual
           ? []
           : [
@@ -1383,6 +1384,24 @@ export async function processProductExtractionJob(
       asc(menaWhatsAppMessages.mediaGroupIndex),
       asc(menaWhatsAppMessages.id),
     );
+  // A live album may gain a read-only archive sibling. Never send that
+  // sibling as implicit context until the merchant has queued it explicitly.
+  const archived = sourceMessages.filter(m => m.source === "archive").map(m => m.id);
+  if (archived.length) {
+    const queued = await db.select({id: whatsappProductExtractionJobs.messageId})
+      .from(whatsappProductExtractionJobs).where(and(
+        eq(whatsappProductExtractionJobs.workspaceId, job.workspaceId),
+        inArray(whatsappProductExtractionJobs.messageId, archived),
+      ));
+    if (queued.length < archived.length) {
+      await updateJob(job, {
+        status: "waiting_association", stage: "association", reasonCode: "WAITING_ASSOCIATION",
+        lastError: "ARCHIVE_REQUIRES_MANUAL_REVIEW", nextRunAt: new Date(Date.now() + 60 * 60_000),
+        attempts: sql`greatest(${whatsappProductExtractionJobs.attempts} - 1, 0)`,
+      });
+      return;
+    }
+  }
   // What this reading will actually consume, fingerprinted per message. A
   // member whose words changed since the last reading is a new input even if
   // the message id is the same — the offer must be read again, not skipped

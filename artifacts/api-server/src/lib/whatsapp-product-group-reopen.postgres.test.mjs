@@ -35,7 +35,7 @@ test("reopen cannot reset a job concurrently claimed by another PostgreSQL sessi
   const messages = pgTable("mena_whatsapp_messages", {
     id: text("id"), ownerId: text("owner_id"), workspaceId: text("workspace_id"),
     instanceName: text("instance_name"), groupId: text("group_id"), groupJid: text("group_jid"), messageStatus: text("message_status"),
-    senderId: text("sender_id"),
+    senderId: text("sender_id"), source: text("source"),
     mediaGroupId: text("media_group_id"), mediaGroupSource: text("media_group_source"),
   });
   const groups = pgTable("mena_whatsapp_groups", {
@@ -62,7 +62,7 @@ test("reopen cannot reset a job concurrently claimed by another PostgreSQL sessi
       CREATE TABLE mena_whatsapp_product_extraction_jobs (id text PRIMARY KEY, owner_id text, workspace_id text, message_id text, status text, stage text, attempts integer, ruleset_version text, request_generation integer NOT NULL DEFAULT 0, claim_token text, idempotency_key text, dedupe_key text, last_error text, reason_code text, next_run_at timestamptz, created_at timestamptz, updated_at timestamptz);
       CREATE TABLE mena_product_extraction_sources (workspace_id text, message_id text, suggestion_id text);
       CREATE TABLE mena_product_extraction_suggestions (id text, workspace_id text, version integer, product_id text, extracted_data jsonb);
-      CREATE TABLE mena_whatsapp_messages (id text, owner_id text, workspace_id text, instance_name text, group_id text, group_jid text, message_status text, sender_id text, media_group_id text, media_group_source text);
+      CREATE TABLE mena_whatsapp_messages (id text, owner_id text, workspace_id text, instance_name text, group_id text, group_jid text, message_status text, sender_id text, media_group_id text, media_group_source text, source text);
       CREATE TABLE mena_whatsapp_groups (id text, workspace_id text, instance_name text, parent_group_id text);
       CREATE TABLE mena_whatsapp_group_selections (id text, workspace_id text, instance_name text, group_id text, selected boolean, product_auto_extract boolean DEFAULT true, link_automation text DEFAULT 'auto');
       CREATE TABLE mena_whatsapp_content_associations (id text, owner_id text, workspace_id text, instance_name text, group_id text, left_message_id text, right_message_id text, decision text, content_bundle_id text, decided_by text, created_at timestamptz DEFAULT now(), updated_at timestamptz DEFAULT now());
@@ -437,6 +437,16 @@ test("reopen cannot reset a job concurrently claimed by another PostgreSQL sessi
     });
     assert.deepEqual(batch[0], { ok: false, code: 'CROSS_SENDER_AUTO_LINK_FORBIDDEN' });
     assert.equal(batch[1].ok, true, 'one refused item does not roll back valid batch items');
+
+    // A background relink cannot turn archive opt-out into a paid job. An
+    // explicit review still works when another member is waiting for consent.
+    await pool.query(`INSERT INTO mena_whatsapp_messages (id,owner_id,workspace_id,source) VALUES ('archived','owner','workspace','archive');
+      UPDATE mena_whatsapp_product_extraction_jobs SET status='waiting_association', last_error='ARCHIVE_REQUIRES_MANUAL_REVIEW' WHERE id='job'`);
+    const archiveGroup = {workspaceId:'workspace', messageIds:['archived']};
+    assert.equal((await reopenWhatsAppProductExtractionGroup({...archiveGroup, reason:'media_arrived'})).created, 0);
+    const consent = await reopenWhatsAppProductExtractionGroup({...archiveGroup, messageIds:['archived','message'], reason:'manual_reprocess', skipActive:true});
+    assert.equal(consent.created, 1);
+    assert.equal(consent.reopened, 1);
   } finally {
     if (claim) { await claim.query("ROLLBACK").catch(() => {}); claim.release(); }
     mockDb.restore(); mockLogger.restore();

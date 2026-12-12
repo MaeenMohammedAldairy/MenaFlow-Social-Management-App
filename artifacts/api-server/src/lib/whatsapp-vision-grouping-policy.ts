@@ -68,9 +68,8 @@ export type VisionGroupingCallFailurePlan =
       kind: "quota_pause";
       retryAt: Date;
       /**
-       * What the meter reported. `used` counts every purpose this period;
-       * `shareLimit` is the ceiling that refused — a fraction of the plan, not
-       * the plan. Quoted separately so a `2/2` never reads as a spent plan.
+       * What the meter reported. `used` is measured against the denied ceiling;
+       * `shareLimit` is the ceiling that refused — the vision share or the full plan. Quoted separately so a `2/2` never reads as a spent plan.
        */
       quota: { used: number; shareLimit: number } | null;
     }
@@ -82,9 +81,9 @@ export type VisionGroupingCallFailurePlan =
 
 /** What the counters say the meter would compare a vision call against. */
 export type VisionGroupingQuotaHeadroom = {
-  /** Generations spent this period, across every purpose. */
+  /** Vision calls this period, or total calls if the plan is exhausted. */
   used: number;
-  /** The ceiling the meter enforces for vision grouping: its share of the plan. */
+  /** The corresponding vision or total ceiling. */
   shareLimit: number;
 };
 

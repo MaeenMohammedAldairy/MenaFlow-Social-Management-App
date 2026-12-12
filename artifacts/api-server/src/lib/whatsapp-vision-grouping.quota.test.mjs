@@ -586,3 +586,25 @@ test('identical stored images in one pass use one read and one model slot', asyn
   assert.equal(result.read,1);
   assert.equal(result.reused,1);
 });
+
+
+test("a refunded vision unit unblocks the running worker on the next quota recheck", async (t) => {
+  const { resetWhatsAppVisionGroupingState } = await import("./whatsapp-vision-grouping.ts");
+  resetWhatsAppVisionGroupingState();
+  let clock = Date.now();
+  t.mock.method(Date, "now", () => clock);
+  state.media = [mediaRow];
+  state.fingerprints = [];
+  mediaReads = meteredCalls = 0;
+  meteredFailure = storedPause = preCallHeadroom = null;
+  storedHeadroom = {used: 100, shareLimit: 100};
+  const run = () => runWhatsAppVisionGroupingForGroup({
+    ...scope, messages, mode: "live", senderAliases: new Map(),
+  });
+  await run();
+  assert.equal(meteredCalls, 0);
+  storedHeadroom = {used: 99, shareLimit: 100};
+  clock += 5 * 60_000;
+  await run();
+  assert.equal(meteredCalls, 1);
+});

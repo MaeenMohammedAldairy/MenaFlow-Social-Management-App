@@ -121,6 +121,7 @@ export function toWhatsAppSuggestionMessage(
 }
 
 export const SUGGESTION_CONTEXT_PROJECTION = {
+  source: menaWhatsAppMessages.source,
   id: menaWhatsAppMessages.id,
   workspaceId: menaWhatsAppMessages.workspaceId,
   instanceName: menaWhatsAppMessages.instanceName,
@@ -221,7 +222,7 @@ export async function loadExplicitReplyPeerRows(
   const rows = [...new Map(
     [...parents, ...replies].map((row) => [row.id, row]),
   ).values()];
-  return hydrateSuggestionContextRows(scope, rows, preloadedSenderAliases);
+  return hydrateSuggestionContextRows(scope, rows.filter(row => row.source !== "archive"), preloadedSenderAliases);
 }
 
 export type AssociationAnchor = {
