@@ -4,6 +4,25 @@ export type LinkAutomationMode = "auto" | "suggest" | "manual";
 export type SenderRole = "supplier" | "buyer" | "unknown";
 export type SenderTrust = "trusted" | "normal" | "muted";
 
+/** Group direct siblings only: transitive suggestions are not confirmed products. */
+export function groupProductReviews<T extends {
+  groupId: string;
+  sourceMessage: { id: string };
+  evidence?: Record<string, unknown> | null;
+}>(items: readonly T[], pending: boolean): T[][] {
+  const groups = new Map<string, T[]>();
+  items.forEach((item, index) => {
+    const conflict = ["category_conflict", "nearer_offer", "mixed_album", "vision_conflict", "model_conflict", "price_conflict", "brand_only", "incomplete_album"].includes(String(item.evidence?.note));
+    const key = pending && !conflict
+      ? JSON.stringify([item.groupId, item.sourceMessage.id])
+      : `single:${index}`;
+    const siblings = groups.get(key) ?? [];
+    siblings.push(item);
+    groups.set(key, siblings);
+  });
+  return [...groups.values()];
+}
+
 export const LINK_REVIEW_UNDO_WINDOW_MS = 5_000;
 export const LINK_REVIEW_BATCH_LIMIT = 25;
 
@@ -254,6 +273,21 @@ export function linkEvidenceChips(input: {
       input.reason,
     ),
   ];
+  if (evidence.note === "mixed_album" || evidence.note === "vision_conflict") {
+    chips.unshift("تعارض بصري — راجع كل صورة قبل الربط");
+  } else if (evidence.note === "model_conflict") {
+    chips.unshift("اختلاف في الموديل");
+  }
+  if (evidence.note === "category_conflict") chips.unshift("نوع المنتج في الصورة يختلف عن الإعلان");
+  if (evidence.note === "nearer_offer") chips.unshift("يوجد إعلان أقرب إلى وقت الصورة");
+  if (evidence.note === "brand_only") chips.unshift("العلامة وحدها لا تؤكد المنتج");
+  if (evidence.note === "price_conflict") chips.unshift("أسعار مختلفة — تحقق من العرض");
+  if (evidence.note === "incomplete_album") chips.unshift("تحليل الألبوم غير مكتمل — راجع الصور");
+  if (typeof evidence.expectedImages === "number" && typeof evidence.analyzedImages === "number") {
+    chips.push(`الصور المحللة: ${formatArabicNumber(evidence.analyzedImages)} من ${formatArabicNumber(evidence.expectedImages)}`);
+  }
+  if (evidence.analysisPaused === true) chips.push("التحليل متوقف مؤقتًا — ستتم إعادة المحاولة");
+  if (typeof evidence.reviewSample === "number") chips.push(`استنادًا إلى ${formatArabicNumber(evidence.reviewSample)} قرار مراجعة`);
   const codes = [
     ...(Array.isArray(evidence.sharedModels) ? evidence.sharedModels : []),
     ...(Array.isArray(evidence.sharedSkus) ? evidence.sharedSkus : []),
@@ -306,7 +340,7 @@ export function formatSenderIdentity(sender: {
 /**
  * Per-photo uncheck before accepting (Finding 14 / A7): builds batch decisions
  * only for the candidate photos the merchant kept checked. Unchecked photos
- * never join the bundle. Capped at LINK_REVIEW_BATCH_LIMIT per request.
+ * never join the bundle. The request dispatcher chunks the complete plan.
  */
 export function buildCheckedPhotoDecisions(input: {
   sourceMessageId: string;
@@ -319,7 +353,6 @@ export function buildCheckedPhotoDecisions(input: {
     : [];
   return candidates
     .filter((id) => id !== input.sourceMessageId && !input.excludedMessageIds.has(id))
-    .slice(0, LINK_REVIEW_BATCH_LIMIT)
     .map((id) => ({
       firstMessageId: input.sourceMessageId,
       secondMessageId: id,

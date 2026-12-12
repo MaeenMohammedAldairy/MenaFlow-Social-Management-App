@@ -13,10 +13,19 @@ const {
 } = drizzle;
 
 const truePredicate = () => true;
-const column = (name) => name;
+// A selected community and its child have different ids. Preserve the group
+// side of column-to-column comparisons instead of comparing to the string "id".
+const column = (table, name) => table === "menaWhatsAppGroups"
+  ? { groupField: name, toString: () => name }
+  : name;
+const groupValue = (row, field) => (row.joinedGroup ?? row)[field.groupField];
 const operators = {
   ...drizzle,
-  eq: (field, value) => (row) => row[field] === value,
+  eq: (field, value) => (row) => {
+    const left = field?.groupField ? groupValue(row, field) : row[field];
+    const right = value?.groupField ? groupValue(row, value) : value;
+    return left != null && left === right;
+  },
   and: (...predicates) => (row) => predicates.every((predicate) => !predicate || predicate(row)),
   or: (...predicates) => (row) => predicates.some((predicate) => predicate && predicate(row)),
   inArray: (field, values) => (row) => values.includes(row[field]),
@@ -36,6 +45,7 @@ mock.module("drizzle-orm", { namedExports: operators });
 
 const store = new Map();
 const tableNames = [
+  "menaWhatsAppImageFingerprints",
   "menaWhatsAppGroupSelections", "menaWhatsAppGroups", "menaWhatsAppMessageMedia",
   "menaWhatsAppMessages", "menaProductExtractionEvents", "menaProductMatchCandidates",
   "productExtractionSources", "productExtractionSuggestions", "products",
@@ -45,7 +55,7 @@ const table = (name) => new Proxy({ __tableName: name }, {
   get: (target, property) => property === "__tableName"
     ? name
     : typeof property === "string"
-      ? column(property)
+      ? column(name, property)
       : Reflect.get(target, property),
 });
 const tables = Object.fromEntries(tableNames.map((name) => [name, table(name)]));
@@ -57,13 +67,19 @@ const rowsFor = (name) => {
 class Query {
   constructor(name) { this.name = name; this.predicate = truePredicate; }
   from(source) { this.name = source.__tableName; return this; }
+  innerJoin(source, predicate) {
+    assert.equal(source.__tableName, "menaWhatsAppGroups");
+    this.join = (row) => rowsFor(source.__tableName).some((joinedGroup) =>
+      predicate({ ...row, joinedGroup }));
+    return this;
+  }
   leftJoin() { return this; }
   where(predicate) { this.predicate = predicate; return this; }
   orderBy() { return this; }
   limit(count) { this.max = count; return this; }
   for() { return this; }
   then(resolve, reject) {
-    const rows = rowsFor(this.name).filter((row) => this.predicate(row));
+    const rows = rowsFor(this.name).filter((row) => (!this.join || this.join(row)) && this.predicate(row));
     return Promise.resolve(this.max ? rows.slice(0, this.max) : rows).then(resolve, reject);
   }
 }
@@ -1006,6 +1022,31 @@ test("superseded history alone does not create a bundle history conflict", async
   assert.notEqual(job().lastError, "WHATSAPP_BUNDLE_HISTORY_CONFLICT");
 });
 
+test("only a selected manual parent in the same workspace and instance overrides a child reply gate", async () => {
+  for (const [override, shouldWait] of [
+    [{}, false],
+    [{ selected: false }, true],
+    [{ linkAutomation: "suggest" }, true],
+    [{ groupId: "unrelated" }, true],
+    [{ workspaceId: "other" }, true],
+    [{ instanceName: "other" }, true],
+  ]) {
+    seed();
+    rowsFor("menaWhatsAppGroups")[0].parentGroupId = "parent";
+    rowsFor("menaWhatsAppGroupSelections").push({
+      id: "parent-choice", workspaceId, instanceName: "instance-a", groupId: "parent",
+      selected: true, linkAutomation: "manual", ...override,
+    });
+    rowsFor("menaWhatsAppContentAssociations").length = 0;
+    const messages = rowsFor("menaWhatsAppMessages");
+    messages.splice(2);
+    messages[1].replyToRemoteId = "remote-name";
+    job().messageId = "name";
+    await processProductExtractionJob(job());
+    assert.equal(job().status === "waiting_association", shouldWait, JSON.stringify(override));
+  }
+});
+
 test("unresolved explicit reply waits from either end, and a rejection releases both", async () => {
   for (const currentId of ["name", "price"]) {
     for (const rejected of [false, true]) {
@@ -1754,4 +1795,20 @@ test("accepting a link in manual mode reopens extraction when one side was alrea
     rowsFor("whatsappProductExtractionJobs").every((row) => row.status === "pending"),
     "expected the merged bundle to be reopened for re-extraction",
   );
+});
+
+test("four positive photo readings yield one incomplete review, never combine contradictory or missing readings", async () => {
+  const { photoOnlyReview } = await import("./whatsapp-product-extraction.ts");
+  const ids = ["a", "b", "c", "d"];
+  const candidates = ids.map(id => ({ classification: "not_product", sourceMessageIds: [id], data: {name:null, price:null} }));
+  const readings = ids.map(() => ({ isProduct:true, brand:"SCARLETT", model:"SC-1589", category:"مطبخ" }));
+  const candidate = photoOnlyReview(candidates, readings, ids, 4);
+  assert.equal(candidate.complete, false);
+  assert.equal(candidate.data.photoOnly, true);
+  assert.equal(candidate.data.price, null);
+  assert.deepEqual(candidate.sourceMessageIds, ids);
+  assert.equal(photoOnlyReview(candidates, readings.slice(1), ids, 4), null);
+  for (const change of [{isProduct:false}, {model:"SC-1789"}, {isLogoOnly:true}]) {
+    assert.equal(photoOnlyReview(candidates, [{...readings[0],...change}, ...readings.slice(1)], ids, 4), null);
+  }
 });

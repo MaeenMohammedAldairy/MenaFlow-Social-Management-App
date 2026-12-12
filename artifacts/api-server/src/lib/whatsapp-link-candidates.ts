@@ -324,6 +324,38 @@ export function selectLinkCandidatesToPersist(input: {
   return [...chosenByGroupPair.values()];
 }
 
+/** Human decisions adjust the displayed review score only. No score can confer auto-accept. */
+export function calibratedReviewConfidence(base: number, accepted: number, total: number): number {
+  if (total < 20) return base;
+  const delta = Math.max(-0.1, Math.min(0.1, (accepted - base * total) / (total + 40)));
+  return Math.round(100 * Math.min(0.95, Math.max(0.05, base + delta))) / 100;
+}
+
+async function reviewHistory(scope: { workspaceId: string; groupId: string; instanceName: string }) {
+  const counts = new Map<string, { total: number; accepted: number }>();
+  if (typeof db.execute !== "function") return counts;
+  try {
+    // Only direct human decisions; a sibling's status or a system acceptance is not a label.
+    const result = await db.execute(sql`
+      select c.rule, count(*)::int as total,
+             count(*) filter (where a.decision = 'accepted')::int as accepted
+      from ${menaWhatsAppLinkCandidates} c join ${menaWhatsAppContentAssociations} a
+        on a.workspace_id = c.workspace_id and a.instance_name = c.instance_name and a.group_id = c.group_id
+       and a.left_message_id = least(c.source_message_id,c.candidate_message_id)
+       and a.right_message_id = greatest(c.source_message_id,c.candidate_message_id)
+      where c.workspace_id = ${scope.workspaceId} and c.instance_name = ${scope.instanceName}
+        and c.group_id = ${scope.groupId} and c.engine_version = ${WHATSAPP_LINK_CANDIDATE_ENGINE_VERSION}
+        and c.status in ('accepted','dismissed') and a.decided_by not like 'whatsapp-%'
+        and a.decision in ('accepted','rejected') and c.evidence->>'note' is null
+      group by c.rule having count(*) >= 20`);
+    for (const row of result.rows) counts.set(String(row.rule), {total: Number(row.total), accepted: Number(row.accepted)});
+  } catch {
+    // Optional calibration must not prevent persisting review candidates.
+    return counts;
+  }
+  return counts;
+}
+
 export async function persistWhatsAppLinkCandidates(input: {
   workspaceId: string;
   instanceName: string;
@@ -348,6 +380,13 @@ export async function persistWhatsAppLinkCandidates(input: {
     );
     if (eligible.length === 0) return { upserted: 0 };
 
+    const history = await reviewHistory(input);
+    for (const { row } of eligible) {
+      const sample = history.get(row.rule);
+      if (!sample || row.evidence.note || row.autoAcceptable) continue;
+      row.confidence = calibratedReviewConfidence(row.confidence, sample.accepted, sample.total);
+      row.evidence = { ...row.evidence, confidence: row.confidence, reviewSample: sample.total };
+    }
     const sourceIds = [...new Set(eligible.map((item) => item.suggestion.sourceMessageId))];
     const candidateIds = [...new Set(eligible.map((item) => item.row.candidateMessageId))];
     const involvedIds = [...new Set([...sourceIds, ...candidateIds])];
@@ -363,6 +402,8 @@ export async function persistWhatsAppLinkCandidates(input: {
       // mirrored (B -> A) twin alongside an already-stored (A -> B) row.
       db
         .select({
+          id: menaWhatsAppLinkCandidates.id,
+          reason: menaWhatsAppLinkCandidates.reason,
           sourceMessageId: menaWhatsAppLinkCandidates.sourceMessageId,
           candidateMessageId: menaWhatsAppLinkCandidates.candidateMessageId,
           candidateGroupKey: menaWhatsAppLinkCandidates.candidateGroupKey,
@@ -402,7 +443,8 @@ export async function persistWhatsAppLinkCandidates(input: {
 
     const now = new Date();
     let upserted = 0;
-    for (const { suggestion, undirectedGroupPairKey, row } of eligible) {
+    const bursts = new Map<string, Set<string>>();
+    for (const { suggestion, undirectedGroupPairKey, row, sourceMessage, candidateMessage } of eligible) {
       const directedKey = `${suggestion.sourceMessageId}\u0000${row.candidateGroupKey}`;
       const storedDirectedKey = existingDirectedByGroupPair.get(undirectedGroupPairKey);
       if (storedDirectedKey && storedDirectedKey !== directedKey) {
@@ -453,6 +495,29 @@ export async function persistWhatsAppLinkCandidates(input: {
         });
       existingDirectedByGroupPair.set(undirectedGroupPairKey, directedKey);
       upserted += 1;
+      if (suggestion.sourceText && !suggestion.candidateText && !row.candidateMediaGroupId &&
+          (row.reason === WHATSAPP_BUNDLE_REASON.ambiguousMedia ||
+           row.reason === WHATSAPP_BUNDLE_REASON.mediaAfterProduct)) {
+        const photos = bursts.get(sourceMessage.id) ?? new Set<string>();
+        photos.add(candidateMessage.id);
+        bursts.set(sourceMessage.id, photos);
+      }
+    }
+    // A previous pass may have seen just the photos. Retire the tentative
+    // photo → photo pair only after both text → photo replacements exist.
+    const replaced = existingRows.filter((old) =>
+      old.status === "pending" && old.reason === WHATSAPP_BUNDLE_REASON.ambiguousMedia &&
+      [...bursts.values()].some((photos) =>
+        photos.has(old.sourceMessageId) && photos.has(old.candidateMessageId)),
+    );
+    if (replaced.length) {
+      await db.update(menaWhatsAppLinkCandidates).set({ status: "superseded", updatedAt: now })
+        .where(and(
+          eq(menaWhatsAppLinkCandidates.workspaceId, input.workspaceId),
+          eq(menaWhatsAppLinkCandidates.status, "pending"),
+          eq(menaWhatsAppLinkCandidates.reason, WHATSAPP_BUNDLE_REASON.ambiguousMedia),
+          inArray(menaWhatsAppLinkCandidates.id, replaced.map((old) => old.id)),
+        ));
     }
     return { upserted };
   } catch (error) {

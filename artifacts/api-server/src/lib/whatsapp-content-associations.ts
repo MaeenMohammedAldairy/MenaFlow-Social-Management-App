@@ -13,6 +13,7 @@ import {
   findWhatsAppProductBundleSuggestions,
   selectAutoAcceptableProductBundleSuggestions,
   type WhatsAppSuggestionMessage,
+  type WhatsAppLinkEvidence,
 } from "./whatsapp-association-suggestions.ts";
 import {
   areWhatsAppMessagesInSameContentScope as messagesShareContentScope,
@@ -272,6 +273,7 @@ async function loadAssociationContext(
     .select({
       id: menaWhatsAppGroupSelections.id,
       productAutoExtract: menaWhatsAppGroupSelections.productAutoExtract,
+      linkAutomation: menaWhatsAppGroupSelections.linkAutomation,
     })
     .from(menaWhatsAppGroupSelections)
     .where(and(
@@ -449,6 +451,9 @@ export async function autoAcceptWhatsAppSuggestions(input: {
   messages: WhatsAppSuggestionMessage[];
   decidedBy?: string;
   linkAutomation?: "auto" | "suggest" | "manual";
+  reviewOnlyIds?: ReadonlySet<string>;
+  visualEvidence?: ReadonlyMap<string, Partial<WhatsAppLinkEvidence>>;
+  contextOnlyIds?: ReadonlySet<string>;
   /** Optional preloaded group state from the worker pass to avoid duplicate DB queries. */
   decisions?: Map<string, WhatsAppContentAssociationDecision>;
   senderAliases?: ReadonlyMap<string, string>;
@@ -461,7 +466,14 @@ export async function autoAcceptWhatsAppSuggestions(input: {
   };
   const mode = input.linkAutomation ?? "auto";
   if (mode === "manual") return { acceptedCount: 0, messageIds: [] };
-  const suggestions = findWhatsAppProductBundleSuggestions(input.messages);
+  const suggestions = findWhatsAppProductBundleSuggestions(input.messages, undefined, input.reviewOnlyIds, input.visualEvidence);
+  const context = input.contextOnlyIds;
+  if (context?.size) {
+    // Older neighbours explain a recent message, not a bulk historical relink.
+    for (const [id, items] of suggestions) {
+      if (context.has(id)) suggestions.set(id, items.filter((item) => !context.has(item.candidateMessageId)));
+    }
+  }
   const autoAcceptable = selectAutoAcceptableProductBundleSuggestions(suggestions);
   const decisions = input.decisions ?? await getWhatsAppContentAssociationDecisions(scope);
   const messagesById = new Map(input.messages.map((message) => [message.id, message]));
@@ -656,6 +668,11 @@ export async function decideWhatsAppContentAssociation(input: {
         leftMessageId,
         rightMessageId,
       });
+    // The merchant may have opted out while a vision call was in flight.
+    if (systemActor && input.decision === "accepted" && selections.some((row) =>
+      row.linkAutomation === "manual" || row.linkAutomation === "suggest")) {
+      throw new WhatsAppContentAssociationError("ASSOCIATION_DECISION_CONFLICT");
+    }
     const [senderAliases, senderPolicies] = input.decision === "accepted" && systemActor
       ? await Promise.all([
           input.senderAliases !== undefined
@@ -1000,7 +1017,7 @@ export async function decideWhatsAppContentAssociation(input: {
   };
 }
 
-type SelectionContext = { productAutoExtract: boolean };
+type SelectionContext = { productAutoExtract: boolean; linkAutomation?: string | null };
 
 /**
  * Retract one saved edge — accepted, rejected, or dismissed — under the group
@@ -1059,6 +1076,7 @@ async function retractAcceptedAssociationEdge(
     decidedBy: string;
     nextDecision: "rejected" | "dismissed" | null;
     allowMissing: boolean;
+    onlyAutomatic?: boolean;
     /** Row already locked `FOR UPDATE` by the caller in the same transaction. */
     existing?: typeof menaWhatsAppContentAssociations.$inferSelect;
     candidateTableAvailable?: boolean;
@@ -1089,6 +1107,12 @@ async function retractAcceptedAssociationEdge(
       return { changed: false, groupMembershipChanged: false };
     }
     throw new WhatsAppContentAssociationError("ASSOCIATION_DECISION_NOT_FOUND");
+  }
+  // Verify ownership under the graph lock and FOR UPDATE, not from a worker snapshot.
+  if (input.onlyAutomatic && (existing.decision !== "accepted" ||
+      !["whatsapp-auto-association", "whatsapp-vision-match"].includes(existing.decidedBy) ||
+      input.selections.some(row => row.linkAutomation === "manual"))) {
+    return { changed: false, groupMembershipChanged: false };
   }
   const now = new Date();
   const syncCandidates = () => syncWhatsAppLinkCandidatesForDecision({
@@ -1340,6 +1364,7 @@ export async function undoWhatsAppContentAssociation(input: {
  */
 export async function resetWhatsAppContentAssociation(input: {
   decidedBy: string;
+  onlyAutomatic?: boolean;
   workspaceId: string;
   firstMessageId: string;
   secondMessageId: string;
@@ -1367,6 +1392,7 @@ export async function resetWhatsAppContentAssociation(input: {
       decidedBy: input.decidedBy,
       nextDecision: null,
       allowMissing: true,
+      onlyAutomatic: input.onlyAutomatic,
       candidateTableAvailable,
     });
     return { result, groupId: scope.groupId };

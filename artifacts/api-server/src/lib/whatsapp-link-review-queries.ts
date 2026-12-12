@@ -38,6 +38,7 @@ import {
   hasReadyWhatsAppThumbnail,
   resolveSignedWhatsAppMediaUrl,
 } from "./public-media-url.ts";
+import { onlyMarketingWords, VISION_AUTO_LINK_MAX_AFTER_MS } from "./whatsapp-vision-matching.ts";
 import { WHATSAPP_BUNDLE_REASON } from "./whatsapp-association-suggestions.ts";
 import { normalizeWhatsAppCandidateGroupKey } from "./whatsapp-album-relations.ts";
 import { isEmptyWhatsAppAlbumContainer } from "./whatsapp-product-bundle-settle.ts";
@@ -67,12 +68,20 @@ export function isActivePendingLinkCandidate(input: {
   candidateMessageId: string;
   reason: string;
   linkAutomation?: string | null;
+  evidence?: Record<string, unknown> | null;
   source: PendingCandidatePolicyEndpoint | null | undefined;
   candidate: PendingCandidatePolicyEndpoint | null | undefined;
   senderAliases?: ReadonlyMap<string, string>;
   senderPolicies?: ReadonlyMap<string, SenderPolicy>;
 }): boolean {
   if (input.linkAutomation === "manual") return false;
+  // Older pending rows predate OCR filtering. Do not touch decisions or hide
+  // a conflict review that a machine link was explicitly reopened for.
+  const evidence = input.evidence;
+  if (input.reason === WHATSAPP_BUNDLE_REASON.visionMatch && evidence && !evidence.note &&
+      typeof evidence.gapMs === "number" && Math.abs(evidence.gapMs) > VISION_AUTO_LINK_MAX_AFTER_MS &&
+      typeof evidence.visionScore === "number" && evidence.visionScore < 3 &&
+      onlyMarketingWords(evidence.matchedWords)) return false;
   if (input.sourceMessageId === input.candidateMessageId) return false;
   if (input.reason === WHATSAPP_BUNDLE_REASON.album) return false;
   if (!input.source || !input.candidate) return false;
@@ -285,10 +294,8 @@ export async function listWhatsAppLinkReviews(input: {
   const mediaByMessage = new Map<string, typeof mediaRows>();
   for (const media of mediaRows) {
     const list = mediaByMessage.get(media.messageId) ?? [];
-    if (list.length < 4) {
-      list.push(media);
-      mediaByMessage.set(media.messageId, list);
-    }
+    list.push(media);
+    mediaByMessage.set(media.messageId, list);
   }
 
   // Native expo-image cannot attach Clerk/workspace headers: emit time-limited
@@ -318,6 +325,7 @@ export async function listWhatsAppLinkReviews(input: {
           sourceMessageId: row.sourceMessage.id,
           candidateMessageId: row.candidate.candidateMessageId,
           reason: row.candidate.reason,
+          evidence: row.candidate.evidence as Record<string, unknown> | null,
           linkAutomation: row.linkAutomation,
           source: row.sourceMessage,
           candidate: candMsg,
@@ -379,7 +387,7 @@ export async function listWhatsAppLinkReviews(input: {
             senderId: candMsg.senderId,
             senderName: candMsg.senderName,
             timestamp: (candMsg.messageTimestamp ?? candMsg.createdAt)?.toISOString() ?? null,
-            media: candidateGroupMessageIds.flatMap(serializeMedia).slice(0, 6),
+            media: candidateGroupMessageIds.flatMap(serializeMedia),
           }
         : null,
       candidateMessageIds: candidateGroupMessageIds,
@@ -519,6 +527,7 @@ export async function loadPendingWhatsAppLinkCandidatesForPage(input: {
         sourceMessageId: row.sourceMessageId,
         candidateMessageId: row.candidateMessageId,
         reason: row.reason,
+        evidence: row.evidence,
         source,
         candidate,
         senderAliases,

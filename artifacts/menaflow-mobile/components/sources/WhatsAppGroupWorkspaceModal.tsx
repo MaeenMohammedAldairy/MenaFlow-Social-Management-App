@@ -45,6 +45,7 @@ import {
 import { formatUserErrorMessage } from "@/lib/user-error-message";
 import {
   absoluteLinkReviewMediaUrl,
+  groupProductReviews,
   buildAcceptLinkDecisions,
   describeLinkReviewBatchOutcome,
   describeLinkReviewMergeNotice,
@@ -1206,8 +1207,8 @@ export function WhatsAppGroupWorkspaceModal({
   }, [onBatchAddToProductReview, selectedMessageIdList]);
 
   const handleBatchLinkDecision = useCallback(
-    async (decision: "accepted" | "dismissed") => {
-      const chosen = pendingItems.filter((item) =>
+    async (decision: "accepted" | "dismissed", group?: WhatsAppLinkReviewItem[]) => {
+      const chosen = group ?? pendingItems.filter((item) =>
         Boolean(selectedLinkIds[item.id]),
       );
       if (chosen.length === 0) return;
@@ -1379,7 +1380,10 @@ export function WhatsAppGroupWorkspaceModal({
   );
 
   const renderLinkReviewItem = useCallback(
-    ({ item }: { item: WhatsAppLinkReviewItem }) => {
+    ({ item, sibling = false }: {
+      item: WhatsAppLinkReviewItem;
+      sibling?: boolean;
+    }) => {
       const isPending = currentLinkStatus === "pending";
       const isAccepted = currentLinkStatus === "accepted";
       const isDismissed = currentLinkStatus === "dismissed";
@@ -1437,7 +1441,7 @@ export function WhatsAppGroupWorkspaceModal({
             },
           ]}
         >
-          <View style={styles.reviewCardHeader}>
+          {!sibling || selectionMode ? <View style={styles.reviewCardHeader}>
             <View style={styles.reviewMetaCol}>
               <View style={styles.reviewTitleRow}>
                 {selectionMode && isPending ? (
@@ -1506,7 +1510,7 @@ export function WhatsAppGroupWorkspaceModal({
               label={isAccepted ? "مرتبط" : isDismissed ? "مُخفى" : "مقترح"}
               tone={isAccepted ? "green" : isDismissed ? "muted" : "amber"}
             />
-          </View>
+          </View> : null}
 
           <View style={styles.evidenceRow}>
             {chips.map((chip) => (
@@ -1542,6 +1546,7 @@ export function WhatsAppGroupWorkspaceModal({
               },
             ]}
           >
+            {!sibling ? <>
             <View style={styles.pairEndpoint}>
               <Text
                 style={[
@@ -1604,6 +1609,7 @@ export function WhatsAppGroupWorkspaceModal({
             >
               <Icon name="link-2" size={13} color={colors.primary} />
             </View>
+            </> : null}
 
             <View style={styles.pairEndpoint}>
               <Text
@@ -1626,7 +1632,7 @@ export function WhatsAppGroupWorkspaceModal({
               ) : null}
               {candidateMedia.length > 0 ? (
                 <View style={styles.reviewThumbRow}>
-                  {candidateMedia.slice(0, 8).map((media) => {
+                  {candidateMedia.map((media) => {
                     const checked = !unchecked[media.messageId];
                     return (
                       <Pressable
@@ -1996,6 +2002,10 @@ export function WhatsAppGroupWorkspaceModal({
 
   const activeLinkItems =
     currentLinkStatus === "pending" ? pendingItems : historyItems;
+  const reviewGroups = useMemo(
+    () => groupProductReviews(activeLinkItems, currentLinkStatus === "pending"),
+    [activeLinkItems, currentLinkStatus],
+  );
   const activeLinkLoading =
     currentLinkStatus === "pending" ? pendingLoading : historyLoading;
   const activeLinkError =
@@ -2601,9 +2611,98 @@ export function WhatsAppGroupWorkspaceModal({
             </View>
           ) : (
             <FlatList
-              data={activeLinkItems}
-              keyExtractor={(item) => item.id}
-              renderItem={renderLinkReviewItem}
+              data={reviewGroups}
+              keyExtractor={(items) => items[0].id}
+              renderItem={({ item: items }) => {
+                if (items.length === 1)
+                  return renderLinkReviewItem({ item: items[0] });
+                const disabled =
+                  Boolean(effectiveDecisionPending) ||
+                  items.some(
+                    (item) =>
+                      item.candidateMessageIds.length > 1 &&
+                      item.candidateMessageIds.every(
+                        (id) => uncheckedReviewPhotos[item.id]?.[id],
+                      ),
+                  );
+                return (
+                  <View
+                    style={[
+                      styles.reviewCard,
+                      {
+                        backgroundColor: colors.background,
+                        borderColor: colors.primary,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.reviewSenderText,
+                        { color: colors.foreground },
+                      ]}
+                    >
+                      تجميع منتج · {formatArabicNumber(items.length)} اقتراحات
+                    </Text>
+                    {items.map((item, index) => (
+                      <View key={item.id}>
+                        {renderLinkReviewItem({ item, sibling: index > 0 })}
+                      </View>
+                    ))}
+                    {!selectionMode ? (
+                      <View style={styles.reviewActionsRow}>
+                        <Pressable
+                          accessibilityRole="button"
+                          disabled={disabled}
+                          onPress={() =>
+                            void handleBatchLinkDecision("accepted", items)
+                          }
+                          style={[
+                            styles.reviewPrimaryBtn,
+                            {
+                              backgroundColor: colors.primary,
+                              opacity: disabled ? 0.5 : 1,
+                            },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.reviewPrimaryLabel,
+                              { color: colors.primaryForeground },
+                            ]}
+                          >
+                            اعتماد التجميع المعروض
+                          </Text>
+                        </Pressable>
+                        <Pressable
+                          accessibilityRole="button"
+                          disabled={Boolean(effectiveDecisionPending)}
+                          onPress={() => {
+                            setSelectedLinkIds(
+                              Object.fromEntries(
+                                items.map((item) => [item.id, true as const]),
+                              ),
+                            );
+                            setSelectionMode(true);
+                          }}
+                          style={[
+                            styles.reviewSecondaryBtn,
+                            { borderColor: colors.border },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.reviewSecondaryLabel,
+                              { color: colors.primary },
+                            ]}
+                          >
+                            تعديل التحديد
+                          </Text>
+                        </Pressable>
+                      </View>
+                    ) : null}
+                  </View>
+                );
+              }}
               contentContainerStyle={[
                 styles.listContent,
                 { paddingBottom: Math.max(insets.bottom, 16) + 84 },

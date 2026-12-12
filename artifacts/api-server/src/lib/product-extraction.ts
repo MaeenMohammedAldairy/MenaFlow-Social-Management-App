@@ -82,6 +82,7 @@ export type ExtractedProductData = {
    * surrounding context so the merchant can pick one instead of retyping it.
    */
   priceOptions?: PriceOption[];
+  photoOnly?: boolean;
   /**
    * Two or more sizes or versions of one product, each with the price the
    * merchant wrote for it. With variants there is no single «the price»: the
@@ -609,6 +610,12 @@ export function normalizeProductExtractionResponse(
       currencyQuote: evidence.currency,
       sourceText,
     });
+    const messageText = normalizePriceTextPreservingLines(writtenText);
+    const messageLines = messageText ? messageText.split("\n").length : 0;
+    for (const option of price.options ?? []) {
+      option.origin = (option.sourceLine ?? 1) <= messageLines ? "message" : "image";
+      if (option.origin === "image" && option.sourceLine) option.sourceLine -= messageLines;
+    }
     const priceMentions = findPriceMentions(sourceText);
     const variants = normalizeVariants(rawData.variants, sourceText, priceMentions);
     const variantPrices = new Set(variants.map((variant) => variant.price));
@@ -667,7 +674,9 @@ export function normalizeProductExtractionResponse(
     // with the message is required, claiming nothing is not a contradiction.
     const claimAgrees = normalizedCurrency === null ||
       normalizedCurrency === resolvedCurrency;
-    const verifiedCurrency = resolvedCurrency &&
+    const conflictingUnits = new Set(price.options?.filter((option) => option.price === price.price)
+      .map((option) => option.currency)).size > 1;
+    const verifiedCurrency = resolvedCurrency && !conflictingUnits &&
         claimAgrees &&
         currencyFamilies.length < 2
       ? resolvedCurrency
@@ -749,7 +758,7 @@ export function normalizeProductExtractionResponse(
       // An ambiguous price keeps its number and loses its claim to be trusted:
       // the reviewer sees both candidates with their quotes instead of an empty
       // field that looks like the merchant never wrote one.
-      priceStatus: priceIsPerVariant
+      priceStatus: priceIsPerVariant || price.status === "ambiguous"
         ? "ambiguous"
         : evidence.price || extractedData.price ? price.status : "missing",
       rawPriceText: extractedData.price ? price.raw : null,
@@ -1133,7 +1142,8 @@ export async function extractWhatsAppProductCandidates(
     "أخرج features وspecifications وaccessories قوائم منفصلة وشاملة لكل ما ذكره التاجر في الرسالة: features كل ميزة أو فائدة أو استخدام مذكور (مثل «12 رأس تدليك»، «ضد الماء»، «مريح للعين»، «ممتاز للصداع»)، specifications الأرقام بوحداتها (الوزن، الطاقة، الضمان، المقاس)، accessories ما يأتي معه (شاحن، حوامل، قطع غيار، كيس جل). كل عنصر {value,evidence} حيث value لفظ المصدر كما كتبها وevidence اقتباس حرفي يسنده؛ اترك القائمة فارغة إن لم يصرح المصدر بشيء، ولا تنقل معلومة من معرفتك بالمنتج.",
     "اجعل name اسم عرض مختصرًا للمنتج تتكون كل كلماته من كلمات العنوان الحرفي في المصدر: احذف كلمات زائدة أو أعد ترتيبها، ولا تضف كلمة غير موجودة في العنوان. ضع في evidence.name العنوان الحرفي الكامل كما كتبه التاجر. اجعل sku قيمة حرفية موجودة في المصدر.",
     "اجعل description وصفًا نظيفًا للمنتج: انسخ جمل المصدر حرفيًا كما كتبها التاجر، واحذف فقط جمل السعر وأرقام التواصل والعبارات الإعلانية، ولا تعد صياغة جملة ولا تضف كلمة من عندك؛ كل جملة في description يجب أن تظهر حرفيًا في المصدر. ضع في evidence.description النص الأصلي للإعلان كاملًا كما ورد (اقتباس حرفي). أرفق لكل قيمة evidence حرفية؛ اتركها null إذا لم يوجد سند حرفي.",
-    "إذا كان للمنتج أكثر من حجم أو نسخة ولكل منها سعر مختلف، أعد variants قائمة عناصر {label,price,evidence}: label اسم الحجم أو النسخة كما ورد في المصدر (مثل «6 فتحات» أو «كبير (XL)»)، price الرقم العشري لذلك الحجم، evidence اقتباس حرفي يجمع الحجم وسعره. في هذه الحالة اترك price فارغة (null)، لأن السعر الواحد للمنتج غير موجود. اترك variants فارغة إذا كان للمنتج سعر واحد لكل الأحجام.",
+    "أسعار الشمال والجنوب والعملة القديمة والجديدة والريال السعودي خيارات دفع لا نسخ للمنتج. لا تستنتج المنطقة أو العملة من ترتيب الأرقام. لا تجمع أسعار عملات مختلفة في variants.",
+    "إذا كان للمنتج أكثر من حجم أو لون أو تغليف (مثل مع علبة وبدون علبة) أو نسخة ولكل منها سعر مختلف، أعد variants قائمة عناصر {label,price,evidence}: label اسم الحجم أو النسخة كما ورد في المصدر (مثل «6 فتحات» أو «كبير (XL)»)، price الرقم العشري لذلك الحجم، evidence اقتباس حرفي يجمع الحجم وسعره. في هذه الحالة اترك price فارغة (null)، لأن السعر الواحد للمنتج غير موجود. اترك variants فارغة إذا كان للمنتج سعر واحد لكل الأحجام.",
     "ولّد من اسم المنتج وسياق المصدر من 1 إلى 5 أسماء بديلة قصيرة وملائمة للبحث، مثل المرادف الدارج أو اسم الفئة المذكورة. لا تضف علامة تجارية أو طرازاً أو صفة أو استخداماً غير مذكور أو غير واضح. أعط evidence.aliases اقتباساً حرفياً يسند هوية المنتج، واترك القائمة فارغة إذا تعذر ذلك.",
     "أعط confidence بين 0 و1 لكل من name وsku وaliases وdescription وprice وcurrency وavailability. لا ترفع الثقة للرسائل القديمة أو العروض المؤقتة أو الأرقام ذات الوحدات الملتبسة. الثقة النهائية يحسبها النظام، وقيمتك للمراقبة فقط.",
     "إذا ذكرت رسالة واحدة أكثر من منتج، أعد منتجًا مستقلًا لكل عنصر مع نفس sourceMessageIds، وأضف evidence_spans يحدد لكل حقل source_id وموضع start/end داخل نص المصدر. بدون مواضع دقيقة تُرفض العناصر المتعددة.",

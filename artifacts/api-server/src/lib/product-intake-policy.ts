@@ -184,14 +184,14 @@ export function classifySenderRole(input: {
 function tokenSet(value: string): Set<string> {
   return new Set(
     normalizedProductName(value)
+      .replace(/[أإآ]/g, "ا")
+      .replace(/ة/g, "ه")
       .split(/\s+/)
       .filter((token) => token.length > 1),
   );
 }
 
-function similarity(left: string, right: string): number {
-  const a = tokenSet(left);
-  const b = tokenSet(right);
+function similarity(a: Set<string>, b: Set<string>): number {
   if (!a.size || !b.size) return 0;
   let shared = 0;
   for (const token of a) if (b.has(token)) shared += 1;
@@ -268,9 +268,18 @@ export function matchProductCandidate(input: MatchInput): MatchResult {
   };
   if (!normalizedName) return best;
 
+  const nameTokens = tokenSet(normalizedName);
+  const [first, second] = nameTokens;
   for (const product of input.products) {
-    const score = similarity(normalizedName, product.name);
-    if (score >= 0.82 && score > best.score) {
+    const otherTokens = tokenSet(product.name);
+    const score = similarity(nameTokens, otherTokens);
+    if (score < 2 / 3 || score <= best.score) continue;
+    // Two identical leading product words with different short qualifiers
+    // (قاعدة ثلاجة متحركة / قاعده ثلاجه عمودين) merit a warning, not a merge.
+    const [otherFirst, otherSecond] = otherTokens;
+    const family = first === otherFirst && second === otherSecond &&
+      !/\d/.test(name + product.name) && !["عرض", "طقم", "بوكس", "مجموعه"].includes(first);
+    if (score >= 0.82 || family) {
       best = {
         strategy: "fuzzy_candidate",
         score,

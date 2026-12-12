@@ -154,6 +154,12 @@ test("link-review pipeline persists aliases, candidates, photo splits and 24h un
           ('lid-text-2', 'owner', 'ws', 'inst', 'g1', 'g1@g.us', 'r-lid-2', 'text', 'received', 'lid:184920173645', 'قميص قطن أبيض', now(), now()),
           ('phone-photo-2', 'owner', 'ws', 'inst', 'g1', 'g1@g.us', 'r-photo-2', 'image', 'received', 'phone:967777187184', NULL, now(), now());
       `);
+      // A stale worker cannot accept a fresh pair after an opt-out.
+      await assert.rejects(decideWhatsAppContentAssociation({
+        workspaceId: "ws", decidedBy: "whatsapp-auto-association",
+        firstMessageId: "lid-text-2", secondMessageId: "phone-photo-2", decision: "accepted",
+      }), { code: "ASSOCIATION_DECISION_CONFLICT" });
+      await pool.query("UPDATE mena_whatsapp_group_selections SET link_automation='auto' WHERE group_id='g1'");
       await decideWhatsAppContentAssociation({
         workspaceId: "ws",
         decidedBy: "whatsapp-auto-association",
@@ -284,6 +290,99 @@ test("link-review pipeline persists aliases, candidates, photo splits and 24h un
         0,
         "manual group persists neither edges nor candidates",
       );
+    });
+    await step("a late description replaces a pending loose-photo chain, even on replay", async () => {
+      const { autoAcceptWhatsAppAssociationsForWorkspace: run } = await import("./whatsapp-association-auto-accept.ts");
+      await pool.query(`
+        INSERT INTO mena_whatsapp_messages
+          (id, owner_id, workspace_id, instance_name, group_id, group_jid, remote_message_id, message_type, message_status, sender_id, media_available, message_timestamp)
+          SELECT 'burst-'||n, 'owner', 'ws', 'inst', 'g1', 'g1@g.us', 'burst-r-'||n, 'image', 'received', 'phone:967777000003', true, now() - (8-n)*interval '1 second'
+          FROM generate_series(1,5) n;
+        INSERT INTO mena_whatsapp_message_media
+          (id, owner_id, workspace_id, instance_name, group_id, group_jid, message_id, media_index, media_type, storage_key, storage_path, download_status)
+          SELECT 'media-'||id, 'owner', 'ws', 'inst', 'g1', 'g1@g.us', id, 0, 'image', id, id, 'stored'
+          FROM mena_whatsapp_messages WHERE id LIKE 'burst-%';
+      `);
+      const pending = async () => (await pool.query(`SELECT source_message_id FROM mena_whatsapp_link_candidates
+        WHERE status='pending' AND source_message_id LIKE 'burst-%'`)).rows.map((row) => row.source_message_id);
+      await run("ws");
+      assert.deepEqual(await pending(), Array(4).fill("burst-1"));
+      await pool.query(`INSERT INTO mena_whatsapp_messages
+        (id, owner_id, workspace_id, instance_name, group_id, group_jid, remote_message_id, message_type, message_status, sender_id, text_body, message_timestamp)
+        VALUES ('burst-name','owner','ws','inst','g1','g1@g.us','burst-text','text','received','phone:967777000003','زينة رمضان هلال ونجوم 4000 ريال',now())`);
+      await run("ws");
+      await run("ws");
+      assert.deepEqual(await pending(), Array(5).fill("burst-name"));
+    });
+    await step("partial coverage blocks both engines; late mixed models reopen only machine links", async () => {
+      process.env.WHATSAPP_VISION_GROUPING_ENABLED = "true";
+      const { autoAcceptWhatsAppAssociationsForWorkspace: run } = await import("./whatsapp-association-auto-accept.ts");
+      const pass = () => run('ws', {skipVisionModelCalls:true});
+      await pool.query(`
+        INSERT INTO mena_whatsapp_messages
+          (id, owner_id, workspace_id, instance_name, group_id, group_jid, remote_message_id, message_type, message_status, sender_id, text_body, media_available, media_group_id, media_group_source, message_timestamp)
+          VALUES ('v-ad','owner','ws','inst','g1','g1@g.us','r-v-ad','text','received','phone:967777000004','فرامة لحم SOKANY SK-7020 بسعر 4000 ريال',false,NULL,NULL,now()-interval '20 seconds'),
+                 ('v-a','owner','ws','inst','g1','g1@g.us','r-v-a','image','received','phone:967777000004',NULL,true,'v-alb','protocol_association',now()),
+                 ('v-b','owner','ws','inst','g1','g1@g.us','r-v-b','image','received','phone:967777000004',NULL,true,'v-alb','protocol_association',now());
+        INSERT INTO mena_whatsapp_message_media
+          (id, owner_id, workspace_id, instance_name, group_id, group_jid, message_id, media_index, media_type, storage_provider, storage_key, storage_path, download_status)
+          SELECT 'media-'||id, 'owner', 'ws', 'inst', 'g1', 'g1@g.us', id, 0, 'image','supabase',id,id,'stored'
+          FROM mena_whatsapp_messages WHERE id IN ('v-a','v-b');
+      `);
+      const read = (id,model) => pool.query(`INSERT INTO mena_whatsapp_image_fingerprints
+        (id,owner_id,workspace_id,media_id,message_id,image_sha256,prompt_version,fingerprint,provider,model)
+        VALUES ($1,'owner','ws','media-'||$1,$1,$1,'test',$2,'test','test')`,[id,{brand:'SOKANY',model,visibleText:model,category:'فرامة لحم',isProduct:true}]);
+      const edges = async () => (await pool.query(`SELECT decided_by FROM mena_whatsapp_content_associations WHERE left_message_id='v-ad' OR right_message_id='v-ad'`)).rows;
+      const review = async () => (await pool.query(`SELECT evidence FROM mena_whatsapp_link_candidates WHERE source_message_id='v-ad' AND status='pending'`)).rows[0]?.evidence;
+      await read('v-a','SK-7020');
+      await pass();
+      assert.deepEqual(await edges(),[]);
+      assert.equal((await review())?.note,'incomplete_album');
+      assert.equal((await review()).analyzedImages,1);
+      const accept = decidedBy => decideWhatsAppContentAssociation({workspaceId:'ws',firstMessageId:'v-ad',secondMessageId:'v-a',decision:'accepted',decidedBy});
+      await accept('whatsapp-vision-match'); // simulate an edge from the earlier engine
+      await read('v-b','DSP-450');
+      await pass();
+      assert.deepEqual(await edges(),[]);
+      assert.equal((await review())?.note,'mixed_album');
+      await accept('owner');
+      await pass();
+      assert.deepEqual(await edges(),[{decided_by:'owner'}]);
+    });
+    await step("a 20-photo album exposes every thumbnail without model calls, then resumes safely", async () => {
+      const { autoAcceptWhatsAppAssociationsForWorkspace: run } = await import("./whatsapp-association-auto-accept.ts");
+      const pass = () => run('ws', {skipVisionModelCalls:true});
+      await pool.query(`
+        INSERT INTO mena_whatsapp_messages
+          (id, owner_id, workspace_id, instance_name, group_id, group_jid, remote_message_id, message_type, message_status, sender_id, text_body, message_timestamp)
+          VALUES ('large-ad','owner','ws','inst','g1','g1@g.us','r-large-ad','text','received','phone:967777000005','فرامة لحم SOKANY SK-7020 بسعر 4000 YER',now()-interval '30 seconds');
+        INSERT INTO mena_whatsapp_messages
+          (id, owner_id, workspace_id, instance_name, group_id, group_jid, remote_message_id, message_type, message_status, sender_id, media_available, media_group_id, media_group_source, message_timestamp)
+          SELECT 'large-'||n,'owner','ws','inst','g1','g1@g.us','r-large-'||n,'image','received','phone:967777000005',true,'large-album','protocol_association',now() - (20-n)*interval '1 second' FROM generate_series(1,20) n;
+        INSERT INTO mena_whatsapp_message_media
+          (id, owner_id, workspace_id, instance_name, group_id, group_jid, message_id, media_index, media_type, storage_provider, storage_key, storage_path, download_status)
+          SELECT 'media-'||id, 'owner', 'ws', 'inst', 'g1', 'g1@g.us', id, 0, 'image','supabase',id,id,'stored'
+          FROM mena_whatsapp_messages WHERE media_group_id='large-album';
+      `);
+      await pass();
+      const pending = async () => (await listWhatsAppLinkReviews({workspaceId:'ws', status:'pending',limit:100})).items.find(item=>item.sourceMessage.id==='large-ad' && item.evidence.candidateMediaGroupId==='large-album');
+      const first = await pending();
+      assert.equal(first?.candidateMessage.media.length,20);
+      assert.equal(first.evidence.expectedImages,20);
+      assert.equal(first.evidence.analyzedImages,0);
+      await pool.query(`INSERT INTO mena_whatsapp_image_fingerprints
+        (id,owner_id,workspace_id,media_id,message_id,image_sha256,prompt_version,fingerprint,provider,model)
+        SELECT id,'owner','ws','media-'||id,id,id,'test', $1,'test','test' FROM mena_whatsapp_messages WHERE media_group_id='large-album'`,
+        [{brand:'SOKANY',model:'SK-7020',visibleText:'SK-7020',category:'فرامة لحم',isProduct:true}]);
+      await pool.query(`INSERT INTO mena_whatsapp_messages
+          (id, owner_id, workspace_id, instance_name, group_id, group_jid, remote_message_id, message_type, message_status, sender_id, text_body, message_timestamp)
+          SELECT 'large-price','owner','ws','inst','g1','g1@g.us','r-large-price','text','received','phone:967777000005','السعر 5000 ريال',message_timestamp+interval '1 second' FROM mena_whatsapp_messages WHERE id='large-ad'`);
+      await pass();
+      assert.equal((await pending())?.evidence.note,'price_conflict');
+      await pool.query("UPDATE mena_whatsapp_messages SET text_body='السعر 4000 ريال' WHERE id='large-price'");
+      await pass();
+      assert.equal((await resolveProductGroup('ws','large-ad')).memberIds.length,21);
+      assert.equal(await pending(),undefined);
     });
   } finally {
     if (prevVision === undefined) delete process.env.WHATSAPP_VISION_GROUPING_ENABLED;

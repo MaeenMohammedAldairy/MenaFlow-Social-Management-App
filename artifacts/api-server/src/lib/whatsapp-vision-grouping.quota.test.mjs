@@ -116,6 +116,7 @@ mock.module("./metered-ai-provider.ts", {
     resolveVisionGroupingMaxQuotaShare: () => 0.2,
     callMeteredAiProvider: async () => {
       meteredCalls += 1;
+      if (!meteredFailure) return {provider:"test", model:"stub", content:JSON.stringify({images:[{isProduct:true,category:"مشط"}]})};
       throw meteredFailure;
     },
   },
@@ -145,6 +146,7 @@ mock.module("./product-vision-extraction.ts", {
 });
 mock.module("./whatsapp-content-associations.ts", {
   namedExports: {
+    resetWhatsAppContentAssociation: async () => ({ reset: false }),
     decideWhatsAppContentAssociation: async () => {},
     getWhatsAppContentAssociationDecisions: async () => new Map(),
     WhatsAppContentAssociationError: class extends Error {},
@@ -492,8 +494,8 @@ test("when a pause has expired and the counters still say spent, the meter is no
   });
 
   assert.equal(headroomReads.length, 1);
-  // The photo was read for the model, but the meter was never asked.
-  assert.equal(mediaReads, 1);
+  // A spent share stops even the storage read and image conversion.
+  assert.equal(mediaReads, 0);
   assert.equal(meteredCalls, 0);
   assert.equal(budget.remainingCalls, 4);
   const paused = warnings.filter(
@@ -553,4 +555,34 @@ test("counters that cannot be read leave the decision to the meter", async () =>
   stateReadError = null;
   headroomReadError = null;
   storedHeadroom = null;
+});
+
+test('historical context never spends a new model call or downloads an old photo', async () => {
+  const { resetWhatsAppVisionGroupingState } = await import('./whatsapp-vision-grouping.ts');
+  resetWhatsAppVisionGroupingState();
+  state.media = [mediaRow];
+  state.fingerprints = [];
+  mediaReads = meteredCalls = 0;
+  storedPause = storedHeadroom = preCallHeadroom = null;
+  await runWhatsAppVisionGroupingForGroup({
+    ...scope, messages, mode: 'live', senderAliases: new Map(), cacheOnlyIds: new Set([mediaRow.messageId]),
+  });
+  assert.equal(meteredCalls, 0);
+  assert.equal(mediaReads, 0);
+});
+
+test('identical stored images in one pass use one read and one model slot', async () => {
+  const { resetWhatsAppVisionGroupingState } = await import('./whatsapp-vision-grouping.ts');
+  resetWhatsAppVisionGroupingState();
+  state.media = [mediaRow, {...mediaRow,id:'copy',mediaIndex:1}];
+  state.fingerprints = [];
+  mediaReads = meteredCalls = 0;
+  meteredFailure = storedPause = storedHeadroom = preCallHeadroom = null;
+  const result = await runWhatsAppVisionGroupingForGroup({
+    ...scope, messages, mode:'live', senderAliases:new Map(),
+  });
+  assert.equal(mediaReads,1);
+  assert.equal(meteredCalls,1);
+  assert.equal(result.read,1);
+  assert.equal(result.reused,1);
 });

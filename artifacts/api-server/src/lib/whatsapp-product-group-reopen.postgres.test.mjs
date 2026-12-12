@@ -43,6 +43,7 @@ test("reopen cannot reset a job concurrently claimed by another PostgreSQL sessi
   });
   const selections = pgTable("mena_whatsapp_group_selections", {
     id: text("id"), workspaceId: text("workspace_id"), instanceName: text("instance_name"), groupId: text("group_id"), selected: boolean("selected"), productAutoExtract: boolean("product_auto_extract"),
+    linkAutomation: text("link_automation"),
   });
   const associations = pgTable("mena_whatsapp_content_associations", {
     id: text("id"), ownerId: text("owner_id"), workspaceId: text("workspace_id"), instanceName: text("instance_name"), groupId: text("group_id"),
@@ -63,7 +64,7 @@ test("reopen cannot reset a job concurrently claimed by another PostgreSQL sessi
       CREATE TABLE mena_product_extraction_suggestions (id text, workspace_id text, version integer, product_id text, extracted_data jsonb);
       CREATE TABLE mena_whatsapp_messages (id text, owner_id text, workspace_id text, instance_name text, group_id text, group_jid text, message_status text, sender_id text, media_group_id text, media_group_source text);
       CREATE TABLE mena_whatsapp_groups (id text, workspace_id text, instance_name text, parent_group_id text);
-      CREATE TABLE mena_whatsapp_group_selections (id text, workspace_id text, instance_name text, group_id text, selected boolean, product_auto_extract boolean DEFAULT true);
+      CREATE TABLE mena_whatsapp_group_selections (id text, workspace_id text, instance_name text, group_id text, selected boolean, product_auto_extract boolean DEFAULT true, link_automation text DEFAULT 'auto');
       CREATE TABLE mena_whatsapp_content_associations (id text, owner_id text, workspace_id text, instance_name text, group_id text, left_message_id text, right_message_id text, decision text, content_bundle_id text, decided_by text, created_at timestamptz DEFAULT now(), updated_at timestamptz DEFAULT now());
       INSERT INTO mena_whatsapp_product_extraction_jobs (id, owner_id, workspace_id, message_id, status, stage, attempts, ruleset_version) VALUES ('job', 'owner', 'workspace', 'message', 'pending', 'received', 0, 'v1');
       INSERT INTO mena_whatsapp_messages (id, owner_id, workspace_id) VALUES ('message', 'owner', 'workspace');

@@ -465,6 +465,15 @@ export function ProductReviewSummaryCard({ suggestion, expanded, selected, showS
           >
             {summary.title}
           </Text>
+          {suggestion.classification === "product" && !suggestion.extractedData.description?.trim() ? (
+            <Text style={[styles.helper, { color: colors.warning }]}>الوصف غير متوفر — أكمله قبل النشر</Text>
+          ) : null}
+          {(suggestion.extractedData as { photoOnly?: boolean }).photoOnly ? (
+            <Text style={[styles.helper, { color: colors.warning }]}>منتج مصوّر محتمل — راجع الاسم وأضف السعر والعملة</Text>
+          ) : null}
+          {(suggestion.extractedData as { unknownSender?: boolean }).unknownSender ? (
+            <Text style={[styles.helper, { color: colors.warning }]}>المرسل غير معروف — طابق الصور مع الرسالة الأصلية يدويًا قبل الربط</Text>
+          ) : null}
           {headerMeta ? (
             <Text
               numberOfLines={1}
@@ -524,6 +533,8 @@ export function ProductExtractionCard({
   currencies = [],
   onCreateDraft,
   onSelectPriceOption,
+  preferredPriceLabel,
+  onPreferPriceLabel,
   onDismiss,
   onRestore,
   onProposeUpdate,
@@ -542,7 +553,9 @@ export function ProductExtractionCard({
   /** The currencies the server can write a price in, for the currency question. */
   currencies?: ReadonlyArray<{ code: string; label: string }>;
   onCreateDraft: (answers?: ExtractionQuickAnswers) => void;
-  onSelectPriceOption?: (price: string) => void;
+  preferredPriceLabel?: string;
+  onPreferPriceLabel?: (label: string) => void;
+  onSelectPriceOption?: (price: string, currency: string | null) => void;
   onDismiss: () => void;
   onRestore: () => void;
   onProposeUpdate: (productId?: string) => void;
@@ -637,6 +650,10 @@ export function ProductExtractionCard({
         price: string;
         raw: string;
         currencyEvidence?: string | null;
+        currency?: string | null;
+        label?: string;
+        sourceLine?: number;
+        origin?: "message" | "image";
         context: string;
       }>;
     }
@@ -687,6 +704,15 @@ export function ProductExtractionCard({
               ? "لم يُستخرج منتج من الرسالة"
               : (suggestion.extractedData.name ?? "اقتراح بدون اسم واضح")}
           </Text>
+          {suggestion.classification === "product" && !suggestion.extractedData.description?.trim() ? (
+            <Text style={[styles.helper, { color: colors.warning }]}>الوصف غير متوفر — أكمله قبل النشر</Text>
+          ) : null}
+          {(suggestion.extractedData as { photoOnly?: boolean }).photoOnly ? (
+            <Text style={[styles.helper, { color: colors.warning }]}>منتج مصوّر محتمل — راجع الاسم وأضف السعر والعملة</Text>
+          ) : null}
+          {(suggestion.extractedData as { unknownSender?: boolean }).unknownSender ? (
+            <Text style={[styles.helper, { color: colors.warning }]}>المرسل غير معروف — طابق الصور مع الرسالة الأصلية يدويًا قبل الربط</Text>
+          ) : null}
           {headerMeta ? (
             <Text style={[styles.helper, { color: colors.mutedForeground }]}>
               {headerMeta}
@@ -1033,7 +1059,6 @@ export function ProductExtractionCard({
       ) : null}
 
       {suggestion.classification === "product" &&
-      !hasSizes &&
       priceOptions &&
       priceOptions.length > 1 &&
       onSelectPriceOption &&
@@ -1049,17 +1074,31 @@ export function ProductExtractionCard({
           <Text style={[styles.helper, { color: colors.warning, fontWeight: "700" }]}>
             ذُكر أكثر من سعر — اختر السعر المعتمد:
           </Text>
-          {priceOptions.map((option) => {
+          {onPreferPriceLabel && [...new Set(priceOptions.map((o) => o.label))].map((label) => {
+            if (!label || !/شمال|جنوب|قديم|جديد/.test(label)) return null;
+            const selected = preferredPriceLabel === label;
+            return (
+              <Pressable key={label} accessibilityRole="button" accessibilityState={{ selected }}
+                hitSlop={4} onPress={() => onPreferPriceLabel(selected ? "" : label)}>
+                <Text style={[styles.link, { color: colors.primary, paddingVertical: 8 }]}>
+                  {selected ? `إلغاء تفضيل «${label}»` : `عرض «${label}» أولًا لهذا المتجر مؤقتًا`}
+                </Text>
+              </Pressable>
+            );
+          })}
+          {[...priceOptions].sort((a, b) => preferredPriceLabel
+            ? Number(b.label === preferredPriceLabel) - Number(a.label === preferredPriceLabel) : 0
+          ).map((option, index) => {
             const formattedOptionPrice = Number.isFinite(Number(option.price))
               ? formatArabicNumber(Number(option.price))
               : option.price;
             return (
               <Pressable
-                key={`${option.price}-${option.raw}`}
+                key={`${option.price}-${index}`}
                 accessibilityRole="button"
-                accessibilityLabel={`اختيار السعر ${formattedOptionPrice}`}
+                accessibilityLabel={`اختيار ${option.label ?? "السعر"} ${formattedOptionPrice} ${option.currency ?? "تحقق من العملة"}`}
                 disabled={actionPending}
-                onPress={() => onSelectPriceOption(option.price)}
+                onPress={() => onSelectPriceOption(option.price, option.currency ?? null)}
                 style={[
                   styles.priceOptionRow,
                   { backgroundColor: colors.card, borderColor: colors.border },
@@ -1068,15 +1107,16 @@ export function ProductExtractionCard({
               >
                 <View style={styles.priceOptionCopy}>
                   <Text style={[styles.priceOptionAmount, { color: colors.foreground }]}>
-                    {formattedOptionPrice}
-                    {suggestion.extractedData.currency ? ` ${suggestion.extractedData.currency}` : ""}
+                    {option.label ? `${option.label} · ` : ""}{formattedOptionPrice}
+                    {option.currency ? ` ${option.currency}` : " · تحقق من العملة"}
                   </Text>
                   {option.context ? (
                     <Text
                       numberOfLines={2}
                       style={[styles.evidence, { color: colors.mutedForeground }]}
                     >
-                      {option.context}
+                      {option.origin === "image" ? "قراءة الصورة · " : option.origin === "message" ? "الرسالة · " : ""}
+                      {option.sourceLine ? `سطر ${formatArabicNumber(option.sourceLine)}: ` : ""}{option.context}
                     </Text>
                   ) : null}
                 </View>

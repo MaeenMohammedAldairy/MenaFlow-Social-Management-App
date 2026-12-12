@@ -933,7 +933,10 @@ export function applyExtractionCardAnswers(
       : variantPrice
         ? { price: variantPrice }
         : {}),
-    ...(options.currency?.trim() ? { currency: options.currency.trim() } : {}),
+    // Never carry a different option’s currency onto an unlabeled amount.
+    ...(options.overridePrice !== undefined && options.currency === ""
+      ? { currency: "" }
+      : options.currency?.trim() ? { currency: options.currency.trim() } : {}),
     ...(options.availability ? { availability: options.availability } : {}),
   };
 }

@@ -190,3 +190,10 @@ test("the page ceiling is the batch ceiling", () => {
   // the modal is capped at 25 decisions. Both are limits a test can pin.
   assert.equal(LINK_REVIEW_PAGE_MAX, 50);
 });
+
+test("a legacy remote OCR-only match is not shown, but an explicit conflict stays reviewable", () => {
+  const evidence = { gapMs:-48746000, visionScore:2, matchedWords:["essential","oil"] };
+  const row = candidate({reason:"WHATSAPP_VISION_MATCH_REQUIRES_REVIEW", evidence});
+  assert.equal(isActivePendingLinkCandidate(row),false);
+  assert.equal(isActivePendingLinkCandidate({...row,evidence:{...evidence,note:"mixed_album"}}),true);
+});

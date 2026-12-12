@@ -302,3 +302,10 @@ test("an album candidate carries its whole membership for preview", () => {
   assert.deepEqual(row.evidence.candidateMessageIds, ["a1", "a2"]);
   assert.match(row.candidateGroupKey, /^album:/);
 });
+
+test('feedback is conservative, needs 20 human labels, and moves at most 10 points', async () => {
+  const { calibratedReviewConfidence: score } = await import('./whatsapp-link-candidates.ts');
+  assert.equal(score(0.4,19,19),0.4);
+  assert.equal(score(0.4,100,100),0.5);
+  assert.equal(score(0.4,0,100),0.3);
+});

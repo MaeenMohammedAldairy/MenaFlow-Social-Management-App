@@ -30,7 +30,7 @@ const mockOperators = {
 mock.module("drizzle-orm", { namedExports: mockOperators });
 
 const tableNames = [
-  "menaWhatsAppGroupSelections", "menaWhatsAppGroups", "menaWhatsAppMessageMedia",
+  "menaWhatsAppImageFingerprints", "menaWhatsAppGroupSelections", "menaWhatsAppGroups", "menaWhatsAppMessageMedia",
   "menaWhatsAppMessages", "menaProductExtractionEvents", "menaProductMatchCandidates",
   "productExtractionSources", "productExtractionSuggestions", "products",
   "whatsappProductExtractionJobs", "workspaces", "menaWhatsAppContentAssociations",

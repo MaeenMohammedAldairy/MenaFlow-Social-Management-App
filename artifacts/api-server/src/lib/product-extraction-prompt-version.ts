@@ -24,4 +24,5 @@
 // v6 asks for a display name built from the literal title, a cleaned description
 // beside the literal offer text, and per-size variants with their own prices.
 // v7 attributes transcribed image text to the attachment that was actually read.
-export const PRODUCT_EXTRACTION_PROMPT_VERSION = "v7";
+// v8 distinguishes regional payment options from priced product variants.
+export const PRODUCT_EXTRACTION_PROMPT_VERSION = "v8";

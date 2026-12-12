@@ -1,3 +1,5 @@
+import { findPriceMentions } from "./product-price-parsing.ts";
+import { currencyCodeFromEvidence } from "./product-currency-resolution.ts";
 import {
   canShareWhatsAppMediaGroup,
   isConfirmedWhatsAppMediaGroupSource,
@@ -57,6 +59,9 @@ export type WhatsAppLinkEvidence = {
   visionScore?: number;
   visionBrand?: string | null;
   visionModel?: string | null;
+  analysisPaused?: boolean;
+  analyzedImages?: number;
+  expectedImages?: number;
   note?: string | null;
 };
 
@@ -162,6 +167,7 @@ export const WHATSAPP_ASSOCIATION_SUGGESTION_WINDOW_MS = 10_000;
 export function findWhatsAppAssociationSuggestions(
   messages: readonly WhatsAppSuggestionMessage[],
   windowMs = WHATSAPP_ASSOCIATION_SUGGESTION_WINDOW_MS,
+  skipSources?: ReadonlySet<string>,
 ): Map<string, WhatsAppAssociationSuggestion[]> {
   const uniqueMessages = uniqueSuggestionMessages(messages);
   const maxWindowMs = safeWindowMs(
@@ -170,6 +176,7 @@ export function findWhatsAppAssociationSuggestions(
   );
   const suggestionsByMessage = new Map<string, WhatsAppAssociationSuggestion[]>();
   for (const textMessage of uniqueMessages) {
+    if (skipSources?.has(textMessage.id)) continue;
     const sourceText = messageText(textMessage);
     if (
       hasMessageMedia(textMessage) ||
@@ -702,8 +709,10 @@ export function extractProductIdentifiers(text: string | null): ProductIdentifie
 }
 
 export function hasConflictingProductModels(leftText: string | null, rightText: string | null): boolean {
-  const left = extractProductIdentifiers(leftText);
-  const right = extractProductIdentifiers(rightText);
+  return identifiersConflict(extractProductIdentifiers(leftText), extractProductIdentifiers(rightText));
+}
+
+function identifiersConflict(left: ProductIdentifiers, right: ProductIdentifiers): boolean {
   const modelsConflict =
     left.models.size > 0 &&
     right.models.size > 0 &&
@@ -752,6 +761,38 @@ function isContinuationText(text: string | null): boolean {
   return /^(?:ال)?(?:سعر|متوفر|متاح|يتوفر|تتوفر|موجود|موجودة|لون|باللون|الألوان|الالوان|كمية|المقاس|مقاس|الجودة|جودة|الصناعة|صناعة|ضمان|التوصيل|توصيل|متبقي|باقي)/.test(trimmed);
 }
 
+// Never treat an arbitrary sentence starting with «متوفر» as a safe bridge.
+// These closed forms cannot introduce another named product or model.
+export function isOfferDetail(message: WhatsAppSuggestionMessage): boolean {
+  if (hasMessageMedia(message) || hasPendingMedia(message) || message.replyToRemoteId) return false;
+  const text = normalizeArabicDigits(messageText(message) ?? "").replace(/[*_]/g, "").trim();
+  return /^(?:متوفر(?:ة)?(?: بالجملة| بالجمله| الآن)?|ضمان (?:سنة|سنه|عام|شهر|\d+ أشهر)|(?:ال)?سعر:?\s*[\d,.،٬٫]+\s*(?:[أا]لف\s*)?(?:ريال(?: يمني| سعودي)?|دولار|درهم|يمني|سعودي|ر\.\s*[يس]\.?|YER|SAR|USD|AED)?|(?:ال)?لون:?\s*(?:أبيض|ابيض|أسود|اسود|أحمر|احمر|رمادي|بيج|فضي))$/iu.test(text);
+}
+
+/** A bare rial or unlabeled correction cannot disambiguate two amounts.
+ * Explicitly different currencies, in contrast, may be parallel quotes. */
+export function conflictingOfferPrices(parts: readonly (string | null)[]): boolean {
+  // Multiple quotes inside a single ad (e.g. north/south) are extraction's
+  // responsibility; this check guards a separate price message bridging two offers.
+  if (parts.length < 2) return false;
+  const amounts = new Map<string, number>();
+  for (const part of parts) {
+    const text = normalizeArabicDigits(part ?? "").replace(/\b(yer|sar|usd|aed)\b/gi, code => code.toUpperCase());
+    const mentions = findPriceMentions(text);
+    const bare = /(?:ال)?سعر[:\s]+([\d,.،٬٫]+)\s*$/u.exec(text);
+    if (!mentions.length && bare) mentions.push(...findPriceMentions(`${bare[1]} ريال`));
+    for (const mention of mentions) {
+      const currency = currencyCodeFromEvidence(mention.neighbourhood) ?? (/يمني/.test(mention.neighbourhood) ? "YER" : /سعودي/.test(mention.neighbourhood) ? "SAR" : "?");
+      const value = Number(mention.value);
+      for (const [code, amount] of amounts) {
+        if (amount !== value && (code === currency || code === "?" || currency === "?")) return true;
+      }
+      amounts.set(currency, value);
+    }
+  }
+  return false;
+}
+
 function isClearSingleProductTextAnchor(text: string | null): boolean {
   const trimmed = text?.trim() ?? "";
   if (!trimmed || isGreetingLike(trimmed) || isContinuationText(trimmed)) return false;
@@ -798,8 +839,10 @@ function messageCreatedAtTime(message: WhatsAppSuggestionMessage): number {
   return Number.isFinite(value) ? value : Number.POSITIVE_INFINITY;
 }
 
-export const MAX_TEXTLESS_AMBIGUOUS_MEDIA_PER_RUN = 6;
-export const MAX_TEXT_ANCHORED_AMBIGUOUS_MEDIA_PER_RUN = 10;
+// A burst stays review-only. Leave room in the 50-member bundle for
+// both the description and the first photo (which is not an extra edge).
+export const MAX_TEXTLESS_AMBIGUOUS_MEDIA_PER_RUN = 48;
+export const MAX_TEXT_ANCHORED_AMBIGUOUS_MEDIA_PER_RUN = 48;
 
 export function whatsAppSuggestionGroupKey(message: WhatsAppSuggestionMessage): string {
   return isConfirmedCandidateAlbum(message) && message.mediaGroupId
@@ -863,10 +906,17 @@ type ProductBundleRun = {
 export function findWhatsAppProductBundleSuggestions(
   messages: readonly WhatsAppSuggestionMessage[],
   windowMs = WHATSAPP_PRODUCT_BUNDLE_WINDOW_MS,
+  reviewOnlyIds?: ReadonlySet<string>,
+  visualEvidence?: ReadonlyMap<string, Partial<WhatsAppLinkEvidence>>,
 ): Map<string, WhatsAppAssociationSuggestion[]> {
   const uniqueMessages = uniqueSuggestionMessages(messages);
   const maxWindowMs = safeWindowMs(windowMs, WHATSAPP_PRODUCT_BUNDLE_WINDOW_MS);
   const suggestions = new Map<string, WhatsAppAssociationSuggestion[]>();
+  const blockedAlbums = new Set(uniqueMessages.filter((row) =>
+    reviewOnlyIds?.has(row.id) && isConfirmedCandidateAlbum(row),
+  ).map(whatsAppSuggestionGroupKey));
+  const requiresReview = (row: WhatsAppSuggestionMessage) =>
+    reviewOnlyIds?.has(row.id) || blockedAlbums.has(whatsAppSuggestionGroupKey(row));
   const byId = new Map<string, WhatsAppSuggestionMessage>();
   const byRemoteId = new Map<string, WhatsAppSuggestionMessage[]>();
   for (const message of uniqueMessages) {
@@ -885,6 +935,20 @@ export function findWhatsAppProductBundleSuggestions(
       left.id.localeCompare(right.id),
     );
 
+  // Parse an anchor only once per pass, not once per competing run.
+  const productMessages = new Set(ordered.filter(isProductTextMessage).map(m => m.id));
+  const clearOffers = new Map<string | null, boolean>();
+  const clearOffer = (text: string | null) => {
+    if (!clearOffers.has(text)) clearOffers.set(text, isClearSingleProductTextAnchor(text));
+    return clearOffers.get(text)!;
+  };
+  const albumIndex = new Map<string, WhatsAppSuggestionMessage[]>();
+  for (const row of ordered) {
+    if (!row.mediaGroupId || !isConfirmedCandidateAlbum(row)) continue;
+    const list = albumIndex.get(row.mediaGroupId) ?? [];
+    list.push(row);
+    albumIndex.set(row.mediaGroupId, list);
+  }
   /**
    * Strong-signal automatic linking between one clear single-product text offer
    * and one unlabelled confirmed album from the SAME sender (text-first within
@@ -893,7 +957,7 @@ export function findWhatsAppProductBundleSuggestions(
    * Ambiguity is decided per sender turn by nearest-neighbour exclusivity, not
    * by a blanket ±5m empty-room rule:
    * - Another sender chatting in between never breaks the supplier's turn.
-   * - A same-sender non-empty message between the text and the album does.
+   * - A same-sender intervening message blocks it unless it is a closed offer detail.
    * - Another same-sender unlabelled album at least as close to the text, or
    *   another same-sender clear product text strictly closer to the album,
    *   makes the pairing ambiguous and keeps it in manual review.
@@ -909,7 +973,7 @@ export function findWhatsAppProductBundleSuggestions(
     if (!sameSuggestionScope(anchor, albumFirstMember)) return false;
     if (hasMessageMedia(anchor) || hasPendingMedia(anchor)) return false;
     const anchorText = messageText(anchor);
-    if (!isClearSingleProductTextAnchor(anchorText)) return false;
+    if (!clearOffer(anchorText)) return false;
 
     if (!isConfirmedCandidateAlbum(albumFirstMember) || !albumFirstMember.mediaGroupId) {
       return false;
@@ -917,7 +981,7 @@ export function findWhatsAppProductBundleSuggestions(
     if (!hasMessageMedia(albumFirstMember)) return false;
 
     const albumId = albumFirstMember.mediaGroupId;
-    const albumMembers = ordered.filter((item) =>
+    const albumMembers = (albumIndex.get(albumId) ?? []).filter((item) =>
       sameSuggestionScope(item, albumFirstMember) &&
       isConfirmedCandidateAlbum(item) &&
       item.mediaGroupId === albumId,
@@ -926,7 +990,14 @@ export function findWhatsAppProductBundleSuggestions(
       return false;
     }
     const albumMemberIds = new Set(albumMembers.map((item) => item.id));
-    const textFirstRun = activeRun.memberIds.size === 1 &&
+    const details = new Set([...activeRun.memberIds].filter((id) => {
+      const item = byId.get(id);
+      return item && isOfferDetail(item);
+    }));
+    // A second price may be a correction or a competing offer; do not
+    // silently join it just because both lines look like prices.
+    if (conflictingOfferPrices([anchorText, ...[...details].map(id => messageText(byId.get(id)!))])) return false;
+    const textFirstRun = activeRun.memberIds.size === 1 + details.size &&
       activeRun.memberIds.has(anchor.id) &&
       activeRun.unlabelledMediaCount === 0;
     const albumFirstRun = activeRun.memberIds.size > 0 &&
@@ -964,6 +1035,7 @@ export function findWhatsAppProductBundleSuggestions(
       if (!sameSuggestionScope(between, anchor)) continue;
       if (isConfirmedCandidateAlbum(between) && between.mediaGroupId === albumId) continue;
       if (!sameWhatsAppSender(between.senderId, anchor.senderId)) continue;
+      if (details.has(between.id)) continue;
       const betweenText = messageText(between);
       if (hasMessageMedia(between) || hasPendingMedia(between) || Boolean(betweenText?.trim())) return false;
     }
@@ -981,7 +1053,7 @@ export function findWhatsAppProductBundleSuggestions(
     const windowEnd = Math.max(anchorTime, albumTime) + WHATSAPP_STRONG_ALBUM_AUTO_LINK_WINDOW_MS;
     for (let candidateIdx = 0; candidateIdx < ordered.length; candidateIdx++) {
       const candidate = ordered[candidateIdx];
-      if (candidate.id === anchor.id || albumMemberIds.has(candidate.id)) continue;
+      if (candidate.id === anchor.id || albumMemberIds.has(candidate.id) || details.has(candidate.id)) continue;
       if (!sameSuggestionScope(candidate, anchor)) continue;
       if (!sameWhatsAppSender(candidate.senderId, anchor.senderId)) continue;
       const candidateTime = messageTime(candidate);
@@ -1001,22 +1073,14 @@ export function findWhatsAppProductBundleSuggestions(
         if (atLeastAsCloseToAnchor(candidateIdx, candidateTime)) return false;
         continue;
       }
-      if (isClearSingleProductTextAnchor(candidateText)) {
-        if (closerToAlbum(candidateIdx, candidateTime)) return false;
-        continue;
-      }
-      if (
-        distinctiveProductTokens(candidateText).size > 0 &&
-        closerToAlbum(candidateIdx, candidateTime)
-      ) {
-        return false;
-      }
+      if (!closerToAlbum(candidateIdx, candidateTime)) continue;
+      if (clearOffer(candidateText) || distinctiveProductTokens(candidateText).size > 0) return false;
     }
 
     return true;
   };
 
-  const runs: ProductBundleRun[] = [];
+  const runsBySender = new Map<string, ProductBundleRun[]>();
   const runByMessage = new Map<string, ProductBundleRun>();
   const runsByAlbum = new Map<string, ProductBundleRun[]>();
 
@@ -1079,9 +1143,11 @@ export function findWhatsAppProductBundleSuggestions(
       productIdentityTokens(sourceText),
       productIdentityTokens(candidateText),
     ).slice(0, 6);
-    const autoAcceptable = isAutoAcceptableProductBundleReason(reason);
+    const priceCorrection = isOfferDetail(member) && conflictingOfferPrices([sourceText, candidateText]);
+    const blocked = requiresReview(anchor) || requiresReview(member) || priceCorrection;
+    const autoAcceptable = !blocked && isAutoAcceptableProductBundleReason(reason);
     const rule: WhatsAppLinkEvidence["rule"] =
-      reason === WHATSAPP_BUNDLE_REASON.reply
+      priceCorrection ? "continuation" : blocked ? "vision" : reason === WHATSAPP_BUNDLE_REASON.reply
         ? "reply"
         : reason === WHATSAPP_BUNDLE_REASON.album
           ? "album"
@@ -1094,13 +1160,18 @@ export function findWhatsAppProductBundleSuggestions(
                 : sharedTokens.length > 0
                   ? "lexical"
                   : "proximity";
-    const confidence = autoAcceptable
+    // Time is a bounded bonus, not proof. Preserve safety windows for writes.
+    const gapMs = messageTime(member) - messageTime(anchor);
+    const recency = Math.max(0, 1 - Math.abs(gapMs) / Math.max(1, maxWindowMs));
+    const base = autoAcceptable
       ? reason === WHATSAPP_BUNDLE_REASON.reply ? 0.95 : 0.9
       : sharedModels.length > 0 || sharedSkus.length > 0
         ? 0.8
         : reason === WHATSAPP_BUNDLE_REASON.continuation
           ? 0.65
           : sharedTokens.length > 0 ? 0.55 : 0.4;
+    const confidence = blocked ? 0.35 : reason === WHATSAPP_BUNDLE_REASON.reply ? base
+      : Math.round(100 * (base - 0.1 + recency * 0.1)) / 100;
     current.push({
       sourceMessageId: anchor.id,
       candidateMessageId: member.id,
@@ -1114,7 +1185,9 @@ export function findWhatsAppProductBundleSuggestions(
         rule,
         autoAcceptable,
         confidence,
-        gapMs: messageTime(member) - messageTime(anchor),
+        gapMs,
+        ...(blocked ? { note: priceCorrection ? "price_conflict" : "vision_conflict" } : {}),
+        ...(visualEvidence?.get(member.id) ?? visualEvidence?.get(anchor.id)),
         ...(sharedModels.length > 0 ? { sharedModels } : {}),
         ...(sharedSkus.length > 0 ? { sharedSkus } : {}),
         ...(sharedTokens.length > 0 ? { sharedTokens } : {}),
@@ -1158,10 +1231,14 @@ export function findWhatsAppProductBundleSuggestions(
     const time = messageTime(message);
     if (!Number.isFinite(time)) continue;
     const text = messageText(message);
-    const tokens = distinctiveProductTokens(text);
+    const senderKey = message.senderId ?? "";
+    const runs = runsBySender.get(senderKey) ?? [];
+    runsBySender.set(senderKey, runs);
+    const detail = isOfferDetail(message);
+    const tokens = detail ? new Set<string>() : distinctiveProductTokens(text);
     const identityTokens = productIdentityTokens(text);
     const identifiers = extractProductIdentifiers(text);
-    const continuation = isContinuationText(text);
+    const continuation = isContinuationText(text) || detail;
     const hasMedia = hasMessageMedia(message);
     const productText = Boolean(text) && !continuation;
     // HARD SENDER ISOLATION: an explicit reply only joins the target's product
@@ -1208,7 +1285,7 @@ export function findWhatsAppProductBundleSuggestions(
     if (!hasMedia && !text) continue;
 
     const messageIsSelfContainedMedia = isSelfContainedProductMedia(message);
-    const messageIsFullTextOffer = !hasMedia && isClearSingleProductTextAnchor(text);
+    const messageIsFullTextOffer = !hasMedia && clearOffer(text);
     const matchingRuns = tokens.size > 0
       ? runs.filter((run) => {
           const anchor = byId.get(run.anchorId);
@@ -1217,7 +1294,14 @@ export function findWhatsAppProductBundleSuggestions(
             !sameSuggestionScope(anchor, message) ||
             !sameWhatsAppSender(anchor.senderId, message.senderId) ||
             !sameWhatsAppSender(run.lastSenderId, message.senderId) ||
-            Math.abs(run.lastTime - time) > maxWindowMs
+            (Math.abs(run.lastTime - time) > maxWindowMs && !(
+              // Only exact identifiers can extend a descriptive match. Never
+              // extend a bare-media turn or a caller's custom search window.
+              maxWindowMs === WHATSAPP_PRODUCT_BUNDLE_WINDOW_MS &&
+              Math.abs(run.firstTime - time) <= 2 * 60 * 60_000 &&
+              (sharedIdentifierValues(identifiers.skus, run.anchorIdentifiers.skus).length ||
+               sharedIdentifierValues(identifiers.models, run.anchorIdentifiers.models).length)
+            ))
           ) {
             return false;
           }
@@ -1238,7 +1322,7 @@ export function findWhatsAppProductBundleSuggestions(
           if (
             messageIsFullTextOffer &&
             !hasMessageMedia(anchor) &&
-            isClearSingleProductTextAnchor(anchorText) &&
+            clearOffer(anchorText) &&
             run.memberIds.size === 1
           ) {
             return false;
@@ -1246,12 +1330,12 @@ export function findWhatsAppProductBundleSuggestions(
           // Shared brands and families (e.g. "Samsung Galaxy") cannot override
           // explicit model/tier/SKU disagreement (e.g. S25 versus A25, or
           // iPhone 15 versus iPhone 15 Pro).
-          if (hasConflictingProductModels(anchorText, text)) return false;
+          if (identifiersConflict(run.anchorIdentifiers, identifiers)) return false;
           // Two product texts are one product only on a shared model/SKU/code
           // or near-identical wording. Ordinary shared words or a brand name
           // alone start a new run. A captioned photo is exempt: its caption is
           // often a fragment of the offer it follows («الاصلي معا الإضاءة»).
-          if (productText && !hasMedia && isProductTextMessage(anchor) &&
+          if (productText && !hasMedia && productMessages.has(anchor.id) &&
             !describesSameProduct(identityTokens, identifiers, run)) {
             return false;
           }
@@ -1294,6 +1378,21 @@ export function findWhatsAppProductBundleSuggestions(
               ? WHATSAPP_BUNDLE_REASON.unambiguousProductAlbum
               : WHATSAPP_BUNDLE_REASON.mediaAfterProduct,
           );
+          // If the name arrived last, present the entire loose burst under
+          // that name instead of a chain of photo → photo review requests.
+          // Keep explicit replies, albums and non-media continuations intact.
+          if (!isConfirmedCandidateAlbum(anchor) && !messageText(anchor) && time - matchedRun.firstTime <= maxWindowMs) {
+            const remaining = (suggestions.get(anchor.id) ?? []).filter((edge) => {
+              const photo = byId.get(edge.candidateMessageId);
+              if (edge.reason !== WHATSAPP_BUNDLE_REASON.ambiguousMedia || !photo ||
+                  isConfirmedCandidateAlbum(photo) || messageText(photo) || !hasMessageMedia(photo) ||
+                  Math.abs(messageTime(photo) - time) > maxWindowMs) return true;
+              addSuggestion(message, photo, edge.reason);
+              return false;
+            });
+            if (remaining.length) suggestions.set(anchor.id, remaining);
+            else suggestions.delete(anchor.id);
+          }
           matchedRun.memberIds.add(message.id);
           runByMessage.set(message.id, matchedRun);
           matchedRun.lastTime = Math.max(matchedRun.lastTime, time);
@@ -1479,16 +1578,20 @@ export function findWhatsAppProductBundleSuggestions(
       }
     }
   }
-  const reviewSuggestions = findWhatsAppAssociationSuggestions(uniqueMessages);
+  // Avoid the quadratic fallback for ads already covered by their posting turn.
+  const covered = new Set<string>();
+  for (const [id, items] of suggestions) {
+    if (items.some(item => AUTO_ACCEPTABLE_BUNDLE_REASONS.has(item.reason) || item.candidateMediaCount > 0)) covered.add(id);
+  }
+  const skipSources = new Set(covered);
+  for (const [id, run] of runByMessage) if (covered.has(run.anchorId)) skipSources.add(id);
+  const reviewSuggestions = findWhatsAppAssociationSuggestions(uniqueMessages, undefined, skipSources);
   for (const [messageId, items] of reviewSuggestions) {
     const strong = suggestions.get(messageId) ?? [];
-    const runAnchorId = runByMessage.get(messageId)?.anchorId;
-    const anchorSuggestions = runAnchorId ? (suggestions.get(runAnchorId) ?? []) : [];
-    const hasRunMediaOrAuto = [...strong, ...anchorSuggestions].some((item) =>
-      AUTO_ACCEPTABLE_BUNDLE_REASONS.has(item.reason) ||
-      item.candidateMediaCount > 0,
-    );
-    if (hasRunMediaOrAuto) continue;
+    for (const item of items) {
+      const extra = visualEvidence?.get(item.candidateMessageId);
+      if (extra && item.evidence) Object.assign(item.evidence, extra, extra.note ? {confidence: 0.35} : {});
+    }
     const existing = new Set(strong.map((item) => item.candidateGroupKey));
     const sourceMessage = byId.get(messageId);
     const sourceGroupKey = sourceMessage ? candidateGroupKeyFor(sourceMessage) : `message:${messageId}`;
@@ -1515,7 +1618,7 @@ export function selectAutoAcceptableProductBundleSuggestions(
   const candidateCounts = new Map<string, number>();
   for (const [sourceId, suggestions] of suggestionsByMessage) {
     const strong = suggestions.filter((item) =>
-      isAutoAcceptableProductBundleReason(item.reason),
+      item.evidence?.autoAcceptable !== false && isAutoAcceptableProductBundleReason(item.reason),
     );
     // Weak pairs stay in the review queue even when the run found a different
     // link for the same message.
