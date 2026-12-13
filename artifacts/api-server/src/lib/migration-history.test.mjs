@@ -126,6 +126,7 @@ const LIVE_MIGRATION_HISTORY = [
   "20261212185117:defer_product_publication_post_fk",
   "20261212202926:ai_usage_by_purpose",
   "20261213005941:whatsapp_bundle_choices",
+  "20261213221656:whatsapp_shared_instance",
 ];
 
 /**
@@ -140,6 +141,7 @@ const APPLIED_UNDER_ANOTHER_VERSION = {
   "20261210120000_extraction_album_member_deleted_reason": "20261209213944",
   "20261210140000_extraction_album_media_unknown_reason": "20261209214235",
   "20261210160000_extraction_album_orphan_reason": "20261209221926",
+  "20261213210000_whatsapp_shared_instance": "20261213221656",
 };
 
 const liveByVersion = new Map(

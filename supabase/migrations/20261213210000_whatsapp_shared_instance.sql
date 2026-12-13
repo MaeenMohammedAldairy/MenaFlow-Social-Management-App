@@ -9,5 +9,8 @@
 --
 -- The phone_digits generated column stays: it is still the canonical comparison
 -- key used to resolve the shared instance for a given number.
+--
+-- Applied to the live project (qznbujvanjvkfxpehcbq) as version
+-- 20261213221656 (Supabase stamped it with its own creation timestamp).
 
 DROP INDEX IF EXISTS public.mena_whatsapp_connections_active_phone_key;
