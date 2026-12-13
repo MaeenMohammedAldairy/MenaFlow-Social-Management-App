@@ -137,8 +137,8 @@ export async function storeMediaObject(
   return "supabase";
 }
 
-export async function readMediaObject(objectPath: string): Promise<Buffer> {
-  const { stream } = await streamMediaObject(objectPath);
+export async function readMediaObject(objectPath: string, signal?: AbortSignal): Promise<Buffer> {
+  const { stream } = await streamMediaObject(objectPath, undefined, signal);
   const chunks: Buffer[] = [];
   for await (const chunk of stream) {
     chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
@@ -149,12 +149,14 @@ export async function readMediaObject(objectPath: string): Promise<Buffer> {
 export async function streamMediaObject(
   objectPath: string,
   range?: string,
+  signal?: AbortSignal,
 ): Promise<{ stream: Readable; contentLength: string | null; contentRange?: string | null; unsatisfied?: boolean }> {
   const config = storageConfig();
   if (!config) throw new Error("SUPABASE_STORAGE_CONFIGURATION_REQUIRED");
+  const deadline = AbortSignal.timeout(120_000);
   const response = await fetch(objectUrl(config, objectPath), {
     headers: { ...storageHeaders(config), ...(range ? { Range: range } : {}) },
-    signal: AbortSignal.timeout(120_000),
+    signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
   });
   if (range && response.status === 416) {
     await response.body?.cancel();

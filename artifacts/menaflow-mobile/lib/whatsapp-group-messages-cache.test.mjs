@@ -341,3 +341,16 @@ test("no extra request for a cancelled query, poll, offset page or non-timeout e
     assert.equal(calls, 1);
   }
 });
+
+test('transient network loss retries a visible cursor read, not cancelled fetches', async () => {
+  for (const message of ['Failed to fetch', 'Network request failed', 'Load failed']) {
+    const sizes = [];
+    const result = await loadWhatsAppMessagePage(async limit => {
+      sizes.push(limit);
+      if (sizes.length === 1) throw new TypeError(message);
+      return 'recovered';
+    }, new AbortController().signal, true);
+    assert.equal(result, 'recovered');
+    assert.deepEqual(sizes, [20,8]);
+  }
+});

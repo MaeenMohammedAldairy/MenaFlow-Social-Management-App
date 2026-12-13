@@ -1,3 +1,5 @@
+import { isNetworkReadError } from "./user-error-message.ts";
+
 export const WHATSAPP_GROUP_MESSAGES_PAGE_SIZE = 20;
 export const WHATSAPP_GROUP_MESSAGES_CACHE_STALE_MS = 60_000;
 
@@ -15,7 +17,7 @@ export async function loadWhatsAppMessagePage<T>(
       !allowRetry ||
       signal.aborted ||
       !(error instanceof Error) ||
-      error.name !== "TimeoutError"
+      (error.name !== "TimeoutError" && !isNetworkReadError(error))
     ) {
       throw error;
     }
