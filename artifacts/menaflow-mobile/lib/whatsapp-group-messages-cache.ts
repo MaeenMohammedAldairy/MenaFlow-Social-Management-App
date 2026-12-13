@@ -1,6 +1,28 @@
 export const WHATSAPP_GROUP_MESSAGES_PAGE_SIZE = 20;
 export const WHATSAPP_GROUP_MESSAGES_CACHE_STALE_MS = 60_000;
 
+// Only a cursor can safely change page size without skipping/repeating hits.
+// Keep the retry inside the same cancellable query and never retry polling.
+export async function loadWhatsAppMessagePage<T>(
+  read: (limit: number) => Promise<T>,
+  signal: AbortSignal,
+  allowRetry: boolean,
+): Promise<T> {
+  try {
+    return await read(WHATSAPP_GROUP_MESSAGES_PAGE_SIZE);
+  } catch (error) {
+    if (
+      !allowRetry ||
+      signal.aborted ||
+      !(error instanceof Error) ||
+      error.name !== "TimeoutError"
+    ) {
+      throw error;
+    }
+    return read(8);
+  }
+}
+
 export type WhatsAppGroupMessagesCacheScope = {
   workspaceId: string | null;
   userId: string | null;
