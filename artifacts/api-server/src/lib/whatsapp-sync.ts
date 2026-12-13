@@ -2686,8 +2686,6 @@ export async function processAcceptedWhatsAppWebhookEvent(
       connection,
     });
   }
-  return;
-  return;
 }
 
 /**
