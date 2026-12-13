@@ -8,7 +8,7 @@
  * delivery log filled with `WHATSAPP_WEBHOOK_UNKNOWN_INSTANCE` for
  * `menaflow-a898bc54ab23` while the merchant's workspace was connected as
  * `menaflow-3c247db8a54d`, and `mena_whatsapp_direct_messages` held zero rows.
- * Instance names are `menaflow-` + sha256(workspaceId)[0:12]
+ * Instance names are `menaflow-` + sha256(phoneDigits)[0:12]
  * (`whatsapp-instance.ts`), so that name is the deterministic instance of a
  * workspace id that no longer exists in `mena_workspaces` — a session left
  * behind by a workspace that was deleted or migrated away. It was still linked

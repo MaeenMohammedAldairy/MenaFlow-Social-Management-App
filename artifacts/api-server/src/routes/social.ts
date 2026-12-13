@@ -26,12 +26,13 @@ import {
   clearConnectionStateCache,
   evolutionConnectionState,
   evolutionRequest,
-  isExclusiveWhatsAppInstance,
   mapEvolutionConnectionState,
 } from "../lib/whatsapp-evolution";
 import { sweepOrphanWhatsAppInstances } from "../lib/whatsapp-orphan-instance-sweep";
 
-import { whatsappInstanceNameForWorkspace } from "../lib/whatsapp-instance";
+import {
+  whatsappInstanceNameForPhone,
+} from "../lib/whatsapp-instance";
 import { subscriptionDenial } from "../lib/subscription-denial.ts";
 
 import { connectedWhatsAppForWorkspace } from "./whatsapp-groups";
@@ -325,29 +326,39 @@ router.post("/social/whatsapp/connect", requireWorkspace, async (req, res) => {
       .where(eq(menaWhatsAppConnections.workspaceId, workspaceId))
       .limit(1);
     const existingConnection = existingRows[0];
+
+    // -----------------------------------------------------------------------
+    // Shared-instance resolution: find every active connection for this phone
+    // across ALL workspaces.  If another workspace already holds the number,
+    // we reuse its Evolution instance (one linked device in WhatsApp) instead
+    // of creating a conflicting second session.
+    // -----------------------------------------------------------------------
+    const phoneOwners = await findWhatsAppPhoneOwners(phoneDigits);
+    const ownership = decideWhatsAppPhoneOwnership({
+      digits: phoneDigits,
+      currentWorkspaceId: workspaceId,
+      rows: phoneOwners,
+    });
+
+    // The instance we will work with.  In priority order:
+    //  1. An instance another workspace already connected for this phone.
+    //  2. This workspace's own existing instance (legacy or re-pair).
+    //  3. A fresh phone-derived name.
+    const sharedInstanceName =
+      ownership.status === "shared_elsewhere"
+        ? ownership.instanceName
+        : null;
+    const instanceName =
+      sharedInstanceName ??
+      existingConnection?.instanceName ??
+      whatsappInstanceNameForPhone(phoneDigits);
+
+    // Check the Evolution state of the resolved instance.
     let evolutionState: string | null = null;
     let existingInstanceMissing = false;
-
-    if (existingConnection) {
+    if (sharedInstanceName || existingConnection) {
       try {
-        evolutionState = await evolutionConnectionState(
-          existingConnection.instanceName,
-        );
-        if (evolutionState === "open") {
-          const existingPhoneNumber = existingConnection.phoneNumber?.replace(
-            /\D/g,
-            "",
-          );
-          const requestedPhoneNumber = phoneNumber.replace(/\D/g, "");
-          res.status(409).json({
-            error:
-              existingPhoneNumber &&
-              existingPhoneNumber === requestedPhoneNumber
-                ? "رقم الهاتف هذا مربوط بالفعل بحساب واتساب في مساحة العمل."
-                : "يوجد حساب واتساب متصل بالفعل. افصله قبل ربط حساب آخر.",
-          });
-          return;
-        }
+        evolutionState = await evolutionConnectionState(instanceName);
       } catch (err) {
         if (err instanceof EvolutionApiError && err.statusCode === 404) {
           existingInstanceMissing = true;
@@ -357,57 +368,87 @@ router.post("/social/whatsapp/connect", requireWorkspace, async (req, res) => {
       }
     }
 
-    // Global ownership, read while the phone lock is held: a number already
-    // claimed by an active connection in another workspace must never reach
-    // the INSERT or Evolution below. No row is changed on this path.
-    const phoneOwners = await findWhatsAppPhoneOwners(phoneDigits);
-    const ownership = decideWhatsAppPhoneOwnership({
-      digits: phoneDigits,
-      currentWorkspaceId: workspaceId,
-      rows: phoneOwners,
-    });
-    if (ownership.status === "owned_elsewhere") {
-      res.status(409).json({
-        error: ownership.message,
-        code: ownership.code,
+    // Fast path: the instance is already open (another workspace paired it).
+    // This workspace joins instantly — no pairing code, no Evolution mutation.
+    if (evolutionState === "open") {
+      if (
+        existingConnection &&
+        existingConnection.phoneNumber?.replace(/\D/g, "") ===
+          phoneNumber.replace(/\D/g, "") &&
+        existingConnection.status === "connected"
+      ) {
+        // This workspace itself is already connected with the same number.
+        res.status(409).json({
+          error: "رقم الهاتف هذا مربوط بالفعل بحساب واتساب في مساحة العمل.",
+        });
+        return;
+      }
+      const allocation = await allocateChannel(workspaceId, { kind: "whatsapp" }, async (tx) => {
+        await tx
+          .insert(menaWhatsAppConnections)
+          .values({
+            ownerId: existingConnection?.ownerId ?? ownerId,
+            workspaceId,
+            instanceName,
+            phoneNumber,
+            status: "connected",
+          })
+          .onConflictDoUpdate({
+            target: menaWhatsAppConnections.workspaceId,
+            setWhere: eq(menaWhatsAppConnections.workspaceId, workspaceId),
+            set: {
+              instanceName,
+              phoneNumber,
+              status: "connected",
+            },
+          });
+      });
+      if (!allocation.allowed) {
+        await canConnectChannel(workspaceId, "whatsapp");
+        const denial = subscriptionDenial("channels", allocation);
+        res.status(denial.status).json(denial.body);
+        return;
+      }
+      await notifyQuotaApproaching(workspaceId, "channels");
+      // Ensure the webhook is configured (idempotent).
+      await configureWhatsAppWebhook(instanceName);
+      res.json({
+        instanceName,
+        phoneNumber,
+        pairingCode: null,
+        state: "connected",
       });
       return;
     }
 
-    const instanceName =
-      existingConnection?.instanceName ??
-      whatsappInstanceNameForWorkspace(workspaceId);
-    const instanceConnections = existingConnection
-      ? await db
-          .select({ ownerId: menaWhatsAppConnections.ownerId })
-          .from(menaWhatsAppConnections)
-          .where(eq(menaWhatsAppConnections.instanceName, instanceName))
-      : [];
+    // This workspace's own existing connection is open with a *different*
+    // number — the merchant must disconnect before linking a new one.
     if (
       existingConnection &&
-      !isExclusiveWhatsAppInstance(
-        existingConnection.ownerId,
-        instanceConnections.map(
-          ({ ownerId: connectionOwnerId }) => connectionOwnerId,
-        ),
-      )
+      evolutionState === "open" &&
+      existingConnection.phoneNumber?.replace(/\D/g, "") !==
+        phoneNumber.replace(/\D/g, "")
     ) {
       res.status(409).json({
-        error: "تعذر التحقق من ملكية جلسة واتساب. لا يمكن إعادة استخدامها.",
+        error: "يوجد حساب واتساب متصل بالفعل. افصله قبل ربط حساب آخر.",
       });
       return;
     }
 
+    // Decide whether we need to (re)create the Evolution instance.
+    // When sharing another workspace's instance we never delete or create —
+    // it already exists by definition.
     const samePhone =
       existingConnection?.phoneNumber?.replace(/\D/g, "") ===
       phoneNumber.replace(/\D/g, "");
     const recreateInstance =
-      !existingConnection ||
-      existingInstanceMissing ||
-      refreshCode ||
-      !samePhone ||
-      existingConnection.status !== "connecting" ||
-      evolutionState !== "connecting";
+      !sharedInstanceName &&
+      (!existingConnection ||
+        existingInstanceMissing ||
+        refreshCode ||
+        !samePhone ||
+        existingConnection.status !== "connecting" ||
+        evolutionState !== "connecting");
 
     const allocation = await allocateChannel(workspaceId, { kind: "whatsapp" }, async (tx) => {
       await tx
@@ -441,7 +482,9 @@ router.post("/social/whatsapp/connect", requireWorkspace, async (req, res) => {
     await notifyQuotaApproaching(workspaceId, "channels");
 
     if (recreateInstance) {
-      if (existingConnection && !existingInstanceMissing) {
+      // Only delete when this workspace owned the previous instance.  If the
+      // instance is shared, another workspace is still using it.
+      if (existingConnection && !existingInstanceMissing && !sharedInstanceName) {
         try {
           await evolutionRequest(
             `instance/delete/${encodeURIComponent(instanceName)}`,
@@ -463,7 +506,7 @@ router.post("/social/whatsapp/connect", requireWorkspace, async (req, res) => {
           syncFullHistory: true,
         }),
       });
-    } else if (evolutionState !== "connecting") {
+    } else if (evolutionState !== "connecting" && !sharedInstanceName) {
       throw new EvolutionApiError(409, "WHATSAPP_INSTANCE_NOT_READY");
     }
 
@@ -502,14 +545,11 @@ router.post("/social/whatsapp/connect", requireWorkspace, async (req, res) => {
     }
 
     // Sweep the leftovers of deleted or migrated-away workspaces before handing
-    // over the pairing code. Instance names are
-    // `menaflow-` + sha256(workspaceId)[0:12], so an instance bound to this phone
-    // that no connection row claims can only belong to a workspace that is gone —
-    // and while it lives it keeps the webhook traffic that this new session needs
-    // (production, 2026-11-24: every inbound event arrived as
-    // `WHATSAPP_WEBHOOK_UNKNOWN_INSTANCE` for an orphan and the merchant's
-    // direct-message table stayed empty). Best effort: pairing must not fail
-    // because a cleanup did.
+    // over the pairing code. Instance names are phone-derived
+    // (`menaflow-` + sha256(phoneDigits)[0:12]), so an instance bound to this
+    // phone that no connection row claims can only belong to a workspace that is
+    // gone — and while it lives it keeps the webhook traffic that this new
+    // session needs. Best effort: pairing must not fail because a cleanup did.
     await sweepOrphanWhatsAppInstances({
       workspaceId,
       keepInstanceName: instanceName,
@@ -525,27 +565,53 @@ router.post("/social/whatsapp/connect", requireWorkspace, async (req, res) => {
     });
   } catch (err) {
     if (pairingAttemptPersisted && pairingInstanceName) {
+      // Only delete the Evolution instance if no other workspace is still
+      // actively using it.  In the shared-instance model a second workspace
+      // may have joined the same instance; deleting it would break their
+      // session.
+      let instanceInUseElsewhere = false;
       try {
-        await evolutionRequest(
-          `instance/delete/${encodeURIComponent(pairingInstanceName)}`,
-          { method: "DELETE" },
+        const otherActive = await db
+          .select({ workspaceId: menaWhatsAppConnections.workspaceId })
+          .from(menaWhatsAppConnections)
+          .where(
+            and(
+              eq(menaWhatsAppConnections.instanceName, pairingInstanceName),
+              inArray(menaWhatsAppConnections.status, [
+                ...ACTIVE_WHATSAPP_CONNECTION_STATUSES,
+              ]),
+            ),
+          );
+        instanceInUseElsewhere = otherActive.some(
+          (row) => row.workspaceId !== workspaceId,
         );
-      } catch (cleanupError) {
-        if (!(
-          cleanupError instanceof EvolutionApiError &&
-          cleanupError.statusCode === 404
-        )) {
-          logger.error(
-            {
-              workspaceId,
-              instanceName: pairingInstanceName,
-              error:
-                cleanupError instanceof Error
-                  ? cleanupError.message
-                  : "UNKNOWN_ERROR",
+      } catch {
+        // If we can't tell, err on the side of keeping the instance.
+        instanceInUseElsewhere = true;
+      }
+      if (!instanceInUseElsewhere) {
+        try {
+          await evolutionRequest(
+            `instance/delete/${encodeURIComponent(pairingInstanceName)}`,
+            { method: "DELETE" },
+          );
+        } catch (cleanupError) {
+          if (!(
+            cleanupError instanceof EvolutionApiError &&
+            cleanupError.statusCode === 404
+          )) {
+            logger.error(
+              {
+                workspaceId,
+                instanceName: pairingInstanceName,
+                error:
+                  cleanupError instanceof Error
+                    ? cleanupError.message
+                    : "UNKNOWN_ERROR",
             },
             "Unable to clean failed WhatsApp pairing instance",
           );
+          }
         }
       }
       try {
@@ -615,48 +681,9 @@ router.get(
           activeConnection.status === "failed",
         );
         if (state === "connected") {
-          // Re-prove ownership while the global phone lock is held. Only a
-          // fresh conflict row read here may demote this connection; an old
-          // result from the pairing request is never enough.
-          if (phoneDigits) {
-            const phoneOwners = await findWhatsAppPhoneOwners(phoneDigits);
-            const ownership = decideWhatsAppPhoneOwnership({
-              digits: phoneDigits,
-              currentWorkspaceId: workspaceId,
-              rows: phoneOwners,
-            });
-            if (ownership.status === "owned_elsewhere") {
-              const [released] = await db
-                .update(menaWhatsAppConnections)
-                .set({ status: "failed" })
-                .where(
-                  and(
-                    eq(menaWhatsAppConnections.workspaceId, workspaceId),
-                    eq(menaWhatsAppConnections.instanceName, instanceName),
-                    inArray(menaWhatsAppConnections.status, [
-                      ...ACTIVE_WHATSAPP_CONNECTION_STATUSES,
-                    ]),
-                  ),
-                )
-                .returning({
-                  instanceName: menaWhatsAppConnections.instanceName,
-                });
-              logger.warn(
-                {
-                  workspaceId,
-                  instanceName,
-                  released: Boolean(released),
-                  reason: ownership.code,
-                },
-                "WHATSAPP_PHONE_OWNERSHIP_CONFLICT_AT_CONNECT",
-              );
-              res.status(409).json({
-                error: ownership.message,
-                code: ownership.code,
-              });
-              return;
-            }
-          }
+          // Shared-instance model: the Evolution instance being open means
+          // WhatsApp paired successfully.  Multiple workspaces may share this
+          // instance, so there is no ownership conflict to check here.
           try {
             await configureWhatsAppWebhook(instanceName);
           } catch (err) {
@@ -931,23 +958,24 @@ router.delete("/social/whatsapp", requireWorkspace, async (req, res) => {
       res.json({ disconnected: false, evolutionInstanceDeleted: false });
       return;
     }
-    const instanceConnections = await db
-      .select({ ownerId: menaWhatsAppConnections.ownerId })
+
+    // Shared-instance model: before deleting the Evolution instance, check
+    // whether any *other* workspace still holds an active claim on it.  If so,
+    // we only disconnect this workspace's row and leave the instance alive.
+    const otherActiveConnections = await db
+      .select({ workspaceId: menaWhatsAppConnections.workspaceId })
       .from(menaWhatsAppConnections)
-      .where(eq(menaWhatsAppConnections.instanceName, connection.instanceName));
-    if (
-      !isExclusiveWhatsAppInstance(
-        connection.ownerId,
-        instanceConnections.map(
-          ({ ownerId: connectionOwnerId }) => connectionOwnerId,
+      .where(
+        and(
+          eq(menaWhatsAppConnections.instanceName, connection.instanceName),
+          inArray(menaWhatsAppConnections.status, [
+            ...ACTIVE_WHATSAPP_CONNECTION_STATUSES,
+          ]),
         ),
-      )
-    ) {
-      res.status(409).json({
-        error: "تعذر التحقق من ملكية جلسة واتساب. لم يتم حذف الاتصال.",
-      });
-      return;
-    }
+      );
+    const instanceSharedWithOthers = otherActiveConnections.some(
+      (row) => row.workspaceId !== workspaceId,
+    );
 
     if (cancelPairing) {
       let providerState: string | null = null;
@@ -974,17 +1002,22 @@ router.delete("/social/whatsapp", requireWorkspace, async (req, res) => {
       }
     }
 
-    let evolutionInstanceDeleted = true;
-    try {
-      await evolutionRequest(
-        `instance/delete/${encodeURIComponent(connection.instanceName)}`,
-        { method: "DELETE" },
-      );
-    } catch (err) {
-      if (err instanceof EvolutionApiError && err.statusCode === 404) {
-        evolutionInstanceDeleted = false;
-      } else {
-        throw err;
+    let evolutionInstanceDeleted = false;
+    if (!instanceSharedWithOthers) {
+      // This is the last active workspace on the instance — safe to delete it
+      // from Evolution, which unlinks the WhatsApp session.
+      evolutionInstanceDeleted = true;
+      try {
+        await evolutionRequest(
+          `instance/delete/${encodeURIComponent(connection.instanceName)}`,
+          { method: "DELETE" },
+        );
+      } catch (err) {
+        if (err instanceof EvolutionApiError && err.statusCode === 404) {
+          evolutionInstanceDeleted = false;
+        } else {
+          throw err;
+        }
       }
     }
     clearConnectionStateCache();

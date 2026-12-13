@@ -1,14 +1,17 @@
 /**
  * whatsapp-phone-ownership.ts
  *
- * One place for the rule that was missing: a WhatsApp number is owned, at most,
- * by one *active* workspace connection across the whole deployment.
+ * Shared-instance model: a WhatsApp number maps to exactly one Evolution
+ * instance, and that instance may be claimed by multiple workspaces
+ * simultaneously.  This module answers the question "does another workspace
+ * already hold an active connection for this number?" so the connect route can
+ * decide whether to reuse the existing instance or create a new one.
  *
  * The normalization follows the mobile app's existing E.164 policy in
  * `artifacts/menaflow-mobile/lib/whatsapp-phone.ts`: Arabic-Indic and Persian
  * digits, a leading `00`, and local formatting are folded to international
  * digits before any comparison. This module stays pure — no database, no
- * network, no environment — so every ownership branch is testable.
+ * network, no environment — so every branch is testable.
  */
 import { normalizeArabicDigits } from "./arabic-digits.ts";
 
@@ -27,12 +30,6 @@ export function isActiveWhatsAppConnectionStatus(
     (ACTIVE_WHATSAPP_CONNECTION_STATUSES as readonly string[]).includes(status)
   );
 }
-
-export const WHATSAPP_NUMBER_OWNED_BY_ANOTHER_WORKSPACE =
-  "WHATSAPP_NUMBER_OWNED_BY_ANOTHER_WORKSPACE";
-
-export const WHATSAPP_NUMBER_OWNED_BY_ANOTHER_WORKSPACE_MESSAGE =
-  "هذا الرقم مرتبط حاليًا بمساحة عمل أخرى ولا يمكن استخدامه هنا.";
 
 /**
  * Returns the international digits only (no `+`), or null when the value is
@@ -58,14 +55,18 @@ export type WhatsAppPhoneOwnershipDecision =
   | { status: "available" }
   | { status: "same_workspace" }
   | {
-      status: "owned_elsewhere";
-      code: typeof WHATSAPP_NUMBER_OWNED_BY_ANOTHER_WORKSPACE;
-      message: typeof WHATSAPP_NUMBER_OWNED_BY_ANOTHER_WORKSPACE_MESSAGE;
+      status: "shared_elsewhere";
+      instanceName: string;
     };
 
 /**
  * `rows` must be the complete set of connections holding this phone number.
- * `disconnected` and `failed` rows are history: they never grant ownership.
+ * `disconnected` and `failed` rows are history: they never count as active.
+ *
+ * In the shared-instance model a number "owned elsewhere" is not a conflict —
+ * it is an opportunity to reuse the existing Evolution instance.  The caller
+ * receives `shared_elsewhere` with the instance name to reuse, instead of a
+ * blocking error.
  */
 export function decideWhatsAppPhoneOwnership(input: {
   digits: string;
@@ -76,12 +77,11 @@ export function decideWhatsAppPhoneOwnership(input: {
   for (const row of input.rows) {
     if (!isActiveWhatsAppConnectionStatus(row.status)) continue;
     if (row.workspaceId !== input.currentWorkspaceId) {
-      // Another active claim wins even if this workspace also has one: the
-      // deployment must never pick an owner from an inconsistent state.
+      // Another workspace already holds an active connection for this number.
+      // Reuse its instance rather than creating a new one.
       return {
-        status: "owned_elsewhere",
-        code: WHATSAPP_NUMBER_OWNED_BY_ANOTHER_WORKSPACE,
-        message: WHATSAPP_NUMBER_OWNED_BY_ANOTHER_WORKSPACE_MESSAGE,
+        status: "shared_elsewhere",
+        instanceName: row.instanceName ?? "",
       };
     }
     sameWorkspace = true;

@@ -580,8 +580,8 @@ paths:
                 $ref: "#/components/schemas/ApiError"
         "409":
           description: >-
-            WhatsApp is already connected, or the phone number is actively owned
-            by another workspace (code WHATSAPP_NUMBER_OWNED_BY_ANOTHER_WORKSPACE)
+            WhatsApp is already connected in this workspace, or another connection
+            exists that must be disconnected first.
           content:
             application/json:
               schema:
@@ -7806,7 +7806,8 @@ components:
           description: Optional QR image returned by Evolution for scanning when phone-number pairing is unavailable.
         state:
           type: string
-          enum: [connecting]
+          enum: [connecting, connected]
+          description: connecting means a pairing code was issued and the merchant must enter it in WhatsApp. connected means the instance was already open (shared from another workspace) and no pairing code is needed.
       required: [instanceName, phoneNumber, state]
     WhatsAppConnectionStatus:
       type: object

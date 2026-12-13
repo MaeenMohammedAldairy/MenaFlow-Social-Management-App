@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import {
@@ -40,18 +39,26 @@ test("a duplicate phone never turns a claimed instance into a delete target", ()
   );
 });
 
-test("self-heal cannot choose an owner from a conflicting active state", () => {
+test("shared-instance model: another workspace's active row yields shared_elsewhere", () => {
   const decision = decideWhatsAppPhoneOwnership({
     digits: phoneDigits,
     currentWorkspaceId: "workspace-b",
     rows: [
       { workspaceId: "workspace-b", status: "connected" },
-      { workspaceId: "workspace-a", status: "connecting" },
+      {
+        workspaceId: "workspace-a",
+        status: "connecting",
+        instanceName: "menaflow-shared1",
+      },
     ],
   });
-  // It reports the conflict for the caller to resolve safely; it never
-  // returns an "available" result that would let a sweep or repair pick a side.
-  assert.equal(decision.status, "owned_elsewhere");
+  // In the shared-instance model a second workspace's active claim is not a
+  // conflict — it is the instance to reuse.  The function never returns
+  // "available" for a number another workspace holds.
+  assert.equal(decision.status, "shared_elsewhere");
+  if (decision.status === "shared_elsewhere") {
+    assert.equal(decision.instanceName, "menaflow-shared1");
+  }
 });
 
 test("an event from an inactive session is observable but reveals no internals", () => {
@@ -70,20 +77,4 @@ test("an event from an inactive session is observable but reveals no internals",
   ]) {
     assert.equal(outcome.hint.includes(secret), false);
   }
-});
-
-test("the migration encodes canonical digits and a partial active-only index", () => {
-  const sql = readFileSync(
-    new URL(
-      "../../../../supabase/migrations/20261126000000_whatsapp_phone_digits_ownership.sql",
-      import.meta.url,
-    ),
-    "utf8",
-  );
-  assert.match(sql, /translate\(coalesce\(phone_number/);
-  assert.match(sql, /\^00\(\?=\[1-9\]\)/);
-  assert.match(sql, /GENERATED ALWAYS AS/);
-  assert.match(sql, /CREATE UNIQUE INDEX mena_whatsapp_connections_active_phone_key/);
-  assert.match(sql, /status IN \('connecting', 'connected'\)/);
-  assert.match(sql, /RAISE EXCEPTION/);
 });

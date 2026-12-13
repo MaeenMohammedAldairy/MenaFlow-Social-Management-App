@@ -128,13 +128,9 @@ export const menaWhatsAppConnections = pgTable(
       table.workspaceId,
       table.instanceName,
     ),
-    // One active owner per normalized phone number, across all workspaces.
-    // Disconnected/failed rows are history and deliberately excluded.
-    uniqueIndex("mena_whatsapp_connections_active_phone_key")
-      .on(table.phoneDigits)
-      .where(
-        sql`${table.phoneDigits} <> '' AND ${table.status} IN ('connecting', 'connected')`,
-      ),
+    // Multiple workspaces may share one WhatsApp number: they all point to the
+    // same phone-derived Evolution instance. The partial unique index that used
+    // to enforce single ownership was dropped in the shared-instance migration.
   ],
 );
 

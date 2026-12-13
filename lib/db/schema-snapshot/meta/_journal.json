@@ -267,6 +267,13 @@
       "when": 1797123239413,
       "tag": "0037_whatsapp_bundle_choices",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1797200499253,
+      "tag": "0038_futuristic_misty_knight",
+      "breakpoints": true
     }
   ]
 }

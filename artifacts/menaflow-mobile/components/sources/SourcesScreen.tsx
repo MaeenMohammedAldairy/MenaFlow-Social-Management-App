@@ -158,9 +158,6 @@ const metaReturnUrl =
     ? `${window.location.origin}/oauth/meta`
     : "menaflow-mobile://oauth/meta";
 
-const WHATSAPP_NUMBER_OWNED_BY_ANOTHER_WORKSPACE =
-  "WHATSAPP_NUMBER_OWNED_BY_ANOTHER_WORKSPACE";
-
 function isSourceKey(value: string): value is SourceKey {
   return value === "facebook" || value === "instagram" || value === "whatsapp";
 }
@@ -909,6 +906,20 @@ function SourcesContent({
         phoneNumber: parsedPhoneNumber.number,
         refreshCode,
       });
+
+      // Shared-instance fast path: the Evolution instance was already open
+      // (another workspace paired the same number), so this workspace is
+      // instantly connected — no pairing code to enter, no modal to show.
+      if (pairing.state === "connected") {
+        setWhatsappInput(null);
+        setSourceBusy("whatsapp", false);
+        whatsappConnectInFlight.current = false;
+        await queryClient.invalidateQueries({
+          queryKey: getGetSocialConnectionsQueryKey(),
+        });
+        return;
+      }
+
       setWhatsappInput({
         phoneNumber: pairing.phoneNumber,
         instanceName: pairing.instanceName,
@@ -939,17 +950,7 @@ function SourcesContent({
           ? errorData.code
           : null;
 
-      if (
-        status === 409 &&
-        apiCode === WHATSAPP_NUMBER_OWNED_BY_ANOTHER_WORKSPACE
-      ) {
-        // No QR, no pairing state, no polling restart — the number belongs
-        // elsewhere and the merchant needs only this one simple sentence.
-        setWhatsappInput({ phoneNumber: whatsappInput.phoneNumber });
-        setWhatsappError(
-          "هذا الرقم مرتبط حاليًا بمساحة عمل أخرى ولا يمكن استخدامه هنا.",
-        );
-      } else if (status === 409 && apiMessage) {
+      if (status === 409 && apiMessage) {
         setWhatsappError(apiMessage);
       } else if (status === 400) {
         setWhatsappError(
