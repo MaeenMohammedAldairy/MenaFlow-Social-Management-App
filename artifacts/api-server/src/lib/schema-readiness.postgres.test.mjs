@@ -158,6 +158,9 @@ test(
         "20261212185117_defer_product_publication_post_fk.sql",
         "20261212202926_ai_usage_by_purpose.sql",
         "20261213005941_whatsapp_bundle_choices.sql",
+        // Drops the exclusive phone-ownership index for the shared-instance
+        // model (one Evolution instance per phone, shared across workspaces).
+        "20261213210000_whatsapp_shared_instance.sql",
       ],
     );
     await applyFiles(admin, schemaName, pre56);
