@@ -123,7 +123,7 @@ import {
   whatsappGroupMessagesQueryFamilyKey,
   whatsappGroupMessagesQueryKey,
   WHATSAPP_GROUP_MESSAGES_CACHE_STALE_MS,
-  WHATSAPP_GROUP_MESSAGES_PAGE_SIZE,
+  loadWhatsAppMessagePage,
 } from "@/lib/whatsapp-group-messages-cache";
 import {
   CountryPickerModal,
@@ -1787,19 +1787,24 @@ function SourcesContent({
       const response = await queryClient.fetchQuery({
         queryKey,
         queryFn: ({ signal }) =>
-          getWhatsAppGroupMessages(
-            groupJid,
-            {
-              page,
-              cursor,
-              ...bounds,
-              limit: WHATSAPP_GROUP_MESSAGES_PAGE_SIZE,
-              sort: "desc",
-              ...(q ? { q } : {}),
-              ...(filter !== "all" ? { filter } : {}),
-              ...(sender !== "all" ? { sender } : {}),
-            },
-            { signal },
+          loadWhatsAppMessagePage(
+            (limit) =>
+              getWhatsAppGroupMessages(
+                groupJid,
+                {
+                  page,
+                  cursor,
+                  ...bounds,
+                  limit,
+                  sort: "desc",
+                  ...(q ? { q } : {}),
+                  ...(filter !== "all" ? { filter } : {}),
+                  ...(sender !== "all" ? { sender } : {}),
+                },
+                { signal },
+              ),
+            signal,
+            Boolean(cursor) && !options.silent,
           ),
         gcTime: WHATSAPP_GROUP_MESSAGES_CACHE_STALE_MS,
         staleTime: forceRefresh ? 0 : WHATSAPP_GROUP_MESSAGES_CACHE_STALE_MS,

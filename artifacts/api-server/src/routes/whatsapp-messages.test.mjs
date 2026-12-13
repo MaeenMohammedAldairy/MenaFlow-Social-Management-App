@@ -71,6 +71,7 @@ class Query {
   then(resolve, reject) {
     try {
       this.db.reads.push(this.table);
+      if (this.table === "menaWhatsAppMessages") this.db.messageProjections.push(this.projection);
       let rows = [...(this.db.rows[this.table] ?? [])].filter(this.condition ?? (() => true));
       if (this.orders) rows.sort((a, b) => {
         for (const { field, descending } of this.orders) {
@@ -116,7 +117,7 @@ const fakeTables = Object.fromEntries(tables.map((name) => [name, new Proxy({ __
 })]));
 const fixture = { operators, tables: fakeTables, errors: [] };
 function dbFor(rows) {
-  const db = { rows, reads: [], writes: 0 };
+  const db = { rows, reads: [], messageProjections: [], writes: 0 };
   db.select = (projection) => new Query(db, projection);
   for (const operation of ["insert", "update", "delete", "transaction"]) db[operation] = () => {
     db.writes++;
@@ -1201,6 +1202,9 @@ test("cursor pages keep confirmed card context separate and survive insertions a
     const first = await response.json();
     assert.deepEqual(first.messages.map(m=>m.id), [b.id]);
     assert.deepEqual(first.contextMessages.map(m=>m.id).sort(), [caption.id,a.id]);
+    assert.ok(db.messageProjections.length >= 2);
+    assert.ok(db.messageProjections.every(fields => fields && !("sourceMediaPayload" in fields)),
+      "neither page hits nor off-page album context should read provider payloads");
     assert.equal(first.totalCount, 3);
     rows.menaWhatsAppMessages.push({...b, id:"new", messageTimestamp:new Date(+b.messageTimestamp+1000), mediaGroupId:null});
     const second = await (await get(first.nextCursor)).json();

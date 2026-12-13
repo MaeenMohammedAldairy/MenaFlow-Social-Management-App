@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { QueryClient } from "@tanstack/react-query";
 import {
+  loadWhatsAppMessagePage,
   didWhatsAppGroupSyncChange,
   invalidateWhatsAppWorkflowCaches,
   isDuplicateWhatsAppGroupMessagesRequest,
@@ -280,4 +281,63 @@ test("invalidateWhatsAppWorkflowCaches invalidates messages, link-reviews, sync-
     ["product-catalog"],
     ["product-review-badge"],
   ]);
+});
+
+test("a timed-out cursor read retries once with fewer hits in the same query", async () => {
+  const timeout = Object.assign(new Error("Request timed out"), {
+    name: "TimeoutError",
+  });
+  const sizes = [];
+  const controller = new AbortController();
+  const page = { messages: [{ id: "1" }], nextCursor: "older" };
+  const response = await loadWhatsAppMessagePage(
+    async (limit) => {
+      sizes.push(limit);
+      if (sizes.length === 1) throw timeout;
+      return page;
+    },
+    controller.signal,
+    true,
+  );
+  assert.deepEqual(sizes, [20, 8]);
+  assert.equal(response, page);
+  let calls = 0;
+  await assert.rejects(
+    loadWhatsAppMessagePage(
+      async () => {
+        calls++;
+        throw timeout;
+      },
+      controller.signal,
+      true,
+    ),
+    timeout,
+  );
+  assert.equal(calls, 2);
+});
+
+test("no extra request for a cancelled query, poll, offset page or non-timeout error", async () => {
+  for (const [name, allowRetry, cancel] of [
+    ["TimeoutError", true, true],
+    ["TimeoutError", false, false],
+    ["AbortError", true, false],
+    ["ApiError", true, false],
+  ]) {
+    const controller = new AbortController();
+    const error = Object.assign(new Error("failed"), { name });
+    let calls = 0;
+    await assert.rejects(
+      loadWhatsAppMessagePage(
+        async () => {
+          calls++;
+          if (cancel) controller.abort();
+          throw error;
+        },
+        controller.signal,
+        allowRetry,
+      ),
+      error,
+    );
+    assert.equal(calls, 1);
+  }
 });

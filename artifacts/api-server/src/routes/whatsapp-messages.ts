@@ -1,3 +1,4 @@
+import { SUGGESTION_CONTEXT_PROJECTION } from "../lib/whatsapp-association-context.ts";
 import { storedPhotoEvidence, bundleConflict } from "../lib/whatsapp-bundle-quality.ts";
 import { and, asc, desc, eq, ilike, inArray, like, notInArray, or, sql } from "drizzle-orm";
 import { createHash } from "node:crypto";
@@ -307,6 +308,14 @@ router.get(
       ? `${req.protocol}://${requestHost}`
       : undefined;
 
+    const startedAt = performance.now();
+    let stage = "page";
+    res.once("close", () => {
+      const elapsedMs = Math.round(performance.now() - startedAt);
+      if (!res.writableEnded && elapsedMs >= 3000) {
+        logger.warn({ stage, elapsedMs }, "WHATSAPP_GROUP_MESSAGES_DISCONNECTED");
+      }
+    });
     try {
       const [connection] = await db
         .select()
@@ -703,16 +712,30 @@ router.get(
         }
       }
 
-      const [totalRow] = await db
-        .select({ count: sql<number>`count(*)::int` })
-        .from(menaWhatsAppMessages)
-        .where(and(...messagePredicates));
-
+      // Never fetch provider payloads (which can include encoded media) on
+      // a list read, including the off-page members of a confirmed album.
+      const pageFields = {
+        ...SUGGESTION_CONTEXT_PROJECTION,
+        senderName: m.senderName,
+        fromMe: m.fromMe,
+        messageType: m.messageType,
+        messageStatus: m.messageStatus,
+        mediaGroupIndex: m.mediaGroupIndex,
+        mediaDownloadStatus: m.mediaDownloadStatus,
+        mediaDownloadError: m.mediaDownloadError,
+      };
       const order = sort === "asc" ? asc : desc;
-      const rows = await db.select().from(m)
-        .where(and(...messagePredicates, seek, requestedIds.length ? inArray(m.id, requestedIds) : undefined))
-        .orderBy(order(timeKey), order(createdKey), order(m.id))
-        .limit(limit + 1).offset(offset);
+      const [[totalRow], rows] = await Promise.all([
+        db.select({ count: sql<number>`count(*)::int` }).from(m)
+          .where(and(...messagePredicates)),
+        db.select(pageFields).from(m)
+          .where(and(...messagePredicates, seek, requestedIds.length ? inArray(m.id, requestedIds) : undefined))
+          .orderBy(order(timeKey), order(createdKey), order(m.id))
+          .limit(limit + 1).offset(offset),
+      ]);
+      const pageAt = performance.now();
+      if (res.destroyed) return;
+      stage = "bundles";
       const hasNextPage = rows.length > limit;
       if (hasNextPage) rows.pop();
       const last = rows.at(-1);
@@ -721,32 +744,6 @@ router.get(
       ])).toString("base64url") : null;
 
       const pageMessageIds = rows.map((message) => message.id);
-      const mediaRows =
-        pageMessageIds.length > 0
-          ? await db
-              .select()
-              .from(menaWhatsAppMessageMedia)
-              .where(
-                and(
-                  eq(menaWhatsAppMessageMedia.workspaceId, workspaceId),
-                  eq(
-                    menaWhatsAppMessageMedia.instanceName,
-                    connection.instanceName,
-                  ),
-                  inArray(menaWhatsAppMessageMedia.groupId, messageGroupIds),
-                  inArray(menaWhatsAppMessageMedia.messageId, pageMessageIds),
-                ),
-              )
-          : [];
-
-      const mediaByMessage = new Map<string, typeof mediaRows>();
-      for (const media of mediaRows) {
-        const current = mediaByMessage.get(media.messageId) ?? [];
-        current.push(media);
-        current.sort((left, right) => left.mediaIndex - right.mediaIndex);
-        mediaByMessage.set(media.messageId, current);
-      }
-
       const messageIdsByGroup = new Map<string, string[]>();
       const groupIdByMessage = new Map<string, string>();
       for (const message of rows) {
@@ -767,20 +764,58 @@ router.get(
         pageAlbumKeys.add(whatsappScopedAlbumKey(message.groupId, message.mediaGroupId));
         pageAlbumIds.add(message.mediaGroupId);
       }
-      const pageAlbumMembers = pageAlbumIds.size > 0
-        ? await db.select({
-            id: menaWhatsAppMessages.id,
-            groupId: menaWhatsAppMessages.groupId,
-            mediaGroupId: menaWhatsAppMessages.mediaGroupId,
-            mediaGroupSource: menaWhatsAppMessages.mediaGroupSource,
-          }).from(menaWhatsAppMessages).where(and(
-            eq(menaWhatsAppMessages.workspaceId, workspaceId),
-            eq(menaWhatsAppMessages.instanceName, connection.instanceName),
-            inArray(menaWhatsAppMessages.groupId, messageGroupIds),
-            inArray(menaWhatsAppMessages.mediaGroupId, [...pageAlbumIds]),
-            inArray(menaWhatsAppMessages.mediaGroupSource, [...WHATSAPP_MEDIA_GROUP_SOURCES]),
-          ))
-        : [];
+      type PageAlbumMember = Pick<(typeof rows)[number],
+        "id" | "groupId" | "mediaGroupId" | "mediaGroupSource">;
+      const [mediaRows, pageAlbumMembers] = await Promise.all([
+        pageMessageIds.length > 0
+          ? db
+              .select()
+              .from(menaWhatsAppMessageMedia)
+              .where(
+                and(
+                  eq(menaWhatsAppMessageMedia.workspaceId, workspaceId),
+                  eq(
+                    menaWhatsAppMessageMedia.instanceName,
+                    connection.instanceName,
+                  ),
+                  inArray(menaWhatsAppMessageMedia.groupId, messageGroupIds),
+                  inArray(menaWhatsAppMessageMedia.messageId, pageMessageIds),
+                ),
+              )
+          : [],
+        pageAlbumIds.size > 0
+          ? db
+              .select({
+                id: menaWhatsAppMessages.id,
+                groupId: menaWhatsAppMessages.groupId,
+                mediaGroupId: menaWhatsAppMessages.mediaGroupId,
+                mediaGroupSource: menaWhatsAppMessages.mediaGroupSource,
+              })
+              .from(menaWhatsAppMessages)
+              .where(
+                and(
+                  eq(menaWhatsAppMessages.workspaceId, workspaceId),
+                  eq(
+                    menaWhatsAppMessages.instanceName,
+                    connection.instanceName,
+                  ),
+                  inArray(menaWhatsAppMessages.groupId, messageGroupIds),
+                  inArray(menaWhatsAppMessages.mediaGroupId, [...pageAlbumIds]),
+                  inArray(menaWhatsAppMessages.mediaGroupSource, [
+                    ...WHATSAPP_MEDIA_GROUP_SOURCES,
+                  ]),
+                ),
+              )
+          : ([] as PageAlbumMember[]),
+      ]);
+      const mediaByMessage = new Map<string, typeof mediaRows>();
+      for (const media of mediaRows) {
+        const current = mediaByMessage.get(media.messageId) ?? [];
+        current.push(media);
+        current.sort((left, right) => left.mediaIndex - right.mediaIndex);
+        mediaByMessage.set(media.messageId, current);
+      }
+
       const scopedAlbumMembers = pageAlbumMembers.filter((member) =>
         member.groupId && member.mediaGroupId &&
         pageAlbumKeys.has(whatsappScopedAlbumKey(member.groupId, member.mediaGroupId)),
@@ -1043,7 +1078,7 @@ router.get(
           }
         }
         if (owners.size) {
-          const context = await db.select().from(m).where(and(
+          const context = await db.select(pageFields).from(m).where(and(
             eq(m.workspaceId, workspaceId), eq(m.instanceName, connection.instanceName),
             inArray(m.groupId, messageGroupIds), inArray(m.id, [...owners.keys()]), eq(m.messageStatus, "received"),
           )).limit(200);
@@ -1065,32 +1100,6 @@ router.get(
           }
         }
       }
-      const coverageSources = coverageMemberIds.length ? await db.select({
-        messageId: productExtractionSources.messageId,
-        suggestionId: productExtractionSources.suggestionId,
-      }).from(productExtractionSources).where(and(
-        eq(productExtractionSources.workspaceId, workspaceId),
-        inArray(productExtractionSources.messageId, coverageMemberIds),
-      )) : [];
-      const coverageSuggestionIds = [...new Set(coverageSources.flatMap((item) => item.suggestionId ? [item.suggestionId] : []))];
-      const coverageSuggestions = coverageSuggestionIds.length ? await db.select({
-        id: productExtractionSuggestions.id,
-        createdAt: productExtractionSuggestions.createdAt,
-        extractedData: productExtractionSuggestions.extractedData,
-      }).from(productExtractionSuggestions).where(and(
-        eq(productExtractionSuggestions.workspaceId, workspaceId),
-        inArray(productExtractionSuggestions.id, coverageSuggestionIds),
-      )) : [];
-      const coverageJobs = coverageMemberIds.length ? await db.select({
-        messageId: whatsappProductExtractionJobs.messageId,
-        status: whatsappProductExtractionJobs.status,
-        reasonCode: whatsappProductExtractionJobs.reasonCode,
-        lastError: whatsappProductExtractionJobs.lastError,
-        updatedAt: whatsappProductExtractionJobs.updatedAt,
-      }).from(whatsappProductExtractionJobs).where(and(
-        eq(whatsappProductExtractionJobs.workspaceId, workspaceId),
-        inArray(whatsappProductExtractionJobs.messageId, coverageMemberIds),
-      )) : [];
       const sourceIds = [
         ...new Set(
           rows.flatMap((message) => [
@@ -1106,9 +1115,49 @@ router.get(
         ),
       ];
       const messageGroupJids = [...new Set(rows.map((message) => message.groupJid))];
-      const linkedPosts =
+      const bundlesAt = performance.now();
+      if (res.destroyed) return;
+      stage = "enrichment";
+      const [coverageSources, coverageJobs, linkedPosts] = await Promise.all([
+        coverageMemberIds.length
+          ? db
+              .select({
+                messageId: productExtractionSources.messageId,
+                suggestionId: productExtractionSources.suggestionId,
+              })
+              .from(productExtractionSources)
+              .where(
+                and(
+                  eq(productExtractionSources.workspaceId, workspaceId),
+                  inArray(
+                    productExtractionSources.messageId,
+                    coverageMemberIds,
+                  ),
+                ),
+              )
+          : [],
+        coverageMemberIds.length
+          ? db
+              .select({
+                messageId: whatsappProductExtractionJobs.messageId,
+                status: whatsappProductExtractionJobs.status,
+                reasonCode: whatsappProductExtractionJobs.reasonCode,
+                lastError: whatsappProductExtractionJobs.lastError,
+                updatedAt: whatsappProductExtractionJobs.updatedAt,
+              })
+              .from(whatsappProductExtractionJobs)
+              .where(
+                and(
+                  eq(whatsappProductExtractionJobs.workspaceId, workspaceId),
+                  inArray(
+                    whatsappProductExtractionJobs.messageId,
+                    coverageMemberIds,
+                  ),
+                ),
+              )
+          : [],
         sourceIds.length > 0
-          ? await db
+          ? db
               .select({
                 id: posts.id,
                 sourceMessageId: posts.sourceMessageId,
@@ -1124,7 +1173,8 @@ router.get(
                   inArray(posts.sourceMessageId, sourceIds),
                 ),
               )
-          : [];
+          : [],
+      ]);
       const linkedPostBySourceId = new Map(
         linkedPosts.map((post) => [JSON.stringify([post.sourceGroupJid, post.sourceMessageId]), post]),
       );
@@ -1145,28 +1195,58 @@ router.get(
       ]))];
       const qualityIds = [...new Set([...associationEndpointIds, ...[...bundlesByMessage]
         .filter(([, bundle]) => visibleBundleIds.has(bundle.id)).map(([id]) => id)])];
-      const associationPreviewRows = associationEndpointIds.length > 0
-        ? await db.select({
-            id: menaWhatsAppMessages.id,
-            remoteMessageId: menaWhatsAppMessages.remoteMessageId,
-            replyToRemoteId: menaWhatsAppMessages.replyToRemoteId,
-            mediaGroupSource: menaWhatsAppMessages.mediaGroupSource,
-            textBody: menaWhatsAppMessages.textBody,
-            caption: menaWhatsAppMessages.caption,
-            mediaAvailable: menaWhatsAppMessages.mediaAvailable,
-            messageTimestamp: menaWhatsAppMessages.messageTimestamp,
-            createdAt: menaWhatsAppMessages.createdAt,
-          }).from(menaWhatsAppMessages).where(and(
-            eq(menaWhatsAppMessages.workspaceId, workspaceId),
-            eq(menaWhatsAppMessages.instanceName, connection.instanceName),
-            inArray(menaWhatsAppMessages.groupId, messageGroupIds),
-            inArray(menaWhatsAppMessages.id, qualityIds),
-          ))
-        : [];
+      const coverageSuggestionIds = [...new Set(coverageSources.flatMap((item) => item.suggestionId ? [item.suggestionId] : []))];
+      const [coverageSuggestions, associationPreviewRows, categories] =
+        await Promise.all([
+          coverageSuggestionIds.length
+            ? db
+                .select({
+                  id: productExtractionSuggestions.id,
+                  createdAt: productExtractionSuggestions.createdAt,
+                  extractedData: productExtractionSuggestions.extractedData,
+                })
+                .from(productExtractionSuggestions)
+                .where(
+                  and(
+                    eq(productExtractionSuggestions.workspaceId, workspaceId),
+                    inArray(
+                      productExtractionSuggestions.id,
+                      coverageSuggestionIds,
+                    ),
+                  ),
+                )
+            : [],
+          associationEndpointIds.length > 0
+            ? db
+                .select({
+                  id: menaWhatsAppMessages.id,
+                  remoteMessageId: menaWhatsAppMessages.remoteMessageId,
+                  replyToRemoteId: menaWhatsAppMessages.replyToRemoteId,
+                  mediaGroupSource: menaWhatsAppMessages.mediaGroupSource,
+                  textBody: menaWhatsAppMessages.textBody,
+                  caption: menaWhatsAppMessages.caption,
+                  mediaAvailable: menaWhatsAppMessages.mediaAvailable,
+                  messageTimestamp: menaWhatsAppMessages.messageTimestamp,
+                  createdAt: menaWhatsAppMessages.createdAt,
+                })
+                .from(menaWhatsAppMessages)
+                .where(
+                  and(
+                    eq(menaWhatsAppMessages.workspaceId, workspaceId),
+                    eq(
+                      menaWhatsAppMessages.instanceName,
+                      connection.instanceName,
+                    ),
+                    inArray(menaWhatsAppMessages.groupId, messageGroupIds),
+                    inArray(menaWhatsAppMessages.id, qualityIds),
+                  ),
+                )
+            : [],
+          storedPhotoEvidence(db, workspaceId, qualityIds),
+        ]);
       const associationPreviewById = new Map(
         associationPreviewRows.map((message) => [message.id, message]),
       );
-      const categories = await storedPhotoEvidence(db, workspaceId, qualityIds);
       const qualityByBundle = new Map<string, string | null>();
       const membersByBundle = new Map<string, typeof associationPreviewRows>();
       for (const row of associationPreviewRows) {
@@ -1332,7 +1412,10 @@ router.get(
       // matching during GET, and hide suggestions when `linkAutomation === "manual"`.
       const linkAutomation =
         (selection as { linkAutomation?: string | null }).linkAutomation ?? "auto";
-      if (linkAutomation !== "manual") {
+      const enrichedAt = performance.now();
+      if (res.destroyed) return;
+      stage = "suggestions";
+      if (linkAutomation !== "manual" && messages.length) {
         const receivedPageMessages = messages.filter((message) => message.messageStatus === "received");
         const visibleAlbumIds = [
           ...new Set(
@@ -1401,6 +1484,17 @@ router.get(
         }
       }
 
+      const finishedAt = performance.now();
+      if (finishedAt - startedAt >= 3000) {
+        logger.warn({
+          pageMs: Math.round(pageAt - startedAt),
+          bundlesMs: Math.round(bundlesAt - pageAt),
+          enrichmentMs: Math.round(enrichedAt - bundlesAt),
+          suggestionsMs: Math.round(finishedAt - enrichedAt),
+          hits: pageMessageIds.length,
+          context: messages.length - pageMessageIds.length,
+        }, "WHATSAPP_GROUP_MESSAGES_SLOW");
+      }
       res.json({
         groupJid,
         groupName: selection.groupName,
