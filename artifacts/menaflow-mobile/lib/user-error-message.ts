@@ -4,8 +4,13 @@
  * "Network request failed", or stack-like technical messages.
  */
 const ARABIC_CHAR_RE = /[\u0600-\u06FF]/;
-const TIMEOUT_RE = /timeout|timed out|abort/i;
+const TIMEOUT_RE = /timeout|timed out/i;
 const NETWORK_RE = /failed to fetch|fetch failed|network request failed|load failed|networkerror|err_network/i;
+
+export function isNetworkReadError(error: unknown): boolean {
+  return error instanceof Error && error.name !== "AbortError" &&
+    error.name !== "ApiError" && NETWORK_RE.test(error.message);
+}
 
 export function formatUserErrorMessage(
   error: unknown,
@@ -23,6 +28,11 @@ export function formatUserErrorMessage(
     (!ARABIC_CHAR_RE.test(raw) && TIMEOUT_RE.test(raw))
   ) {
     return "انتهت مهلة الاتصال بالخادم. أعد المحاولة بعد لحظات.";
+  }
+
+  if ((error instanceof Error && error.name === "AbortError") ||
+      (!ARABIC_CHAR_RE.test(raw) && /\babort(?:ed)?\b/i.test(raw))) {
+    return "انقطع الطلب قبل اكتماله. أعد المحاولة.";
   }
 
   if (!ARABIC_CHAR_RE.test(raw) && NETWORK_RE.test(raw)) {

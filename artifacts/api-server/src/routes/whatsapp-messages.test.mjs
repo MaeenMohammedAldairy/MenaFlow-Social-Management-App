@@ -133,7 +133,7 @@ const mockSources = {
   "owner-access": `export const requestOwnerId=()=>"owner";`,
   "workspace-context": `export const requestWorkspaceId=(req)=>req.get("x-workspace"); export const requireWorkspace=(req,res,next)=>req.get("x-workspace") ? next() : res.status(401).json({error:"workspace required"});`,
   "public-media-url": `export class PublicMediaUrlError extends Error {} export const signedWhatsAppMediaUrl=(id)=>"https://media.example/"+id; export const hasReadyWhatsAppThumbnail=(p)=>Boolean(p && p!=="failed" && p!=="unavailable"); export const resolveSignedWhatsAppMediaUrl=(id)=>({url:"https://media.example/"+id,accessError:null}); export const verifySignedMediaRequest=()=>true;`,
-  "whatsapp-media-storage": `export const resolveWhatsAppMediaStorageRoot=()=>"/tmp"; export const assertMediaObjectPath=()=>{}; export const createMediaJpeg=()=>{}; export const hasMediaObject=()=>{}; export const readMediaObject=()=>{}; export const streamMediaObject=()=>{};`,
+  "whatsapp-media-storage": `export const resolveWhatsAppMediaStorageRoot=()=>"/tmp"; export const assertMediaObjectPath=()=>{}; export const createMediaJpeg=()=>{}; export const hasMediaObject=()=>{}; export const readMediaObject=()=>{}; export const streamMediaObject=(...args)=>globalThis.__whatsappRouteTest.streamMediaObject(...args);`,
   "whatsapp-direct-media-serving": `export const findStoredDirectAttachmentForServing=()=>null;`,
   "whatsapp-product-group-reopen": `export const GROUP_REOPEN_MEMBER_LIMIT=50; export const reopenWhatsAppProductExtractionGroup=()=>{throw new Error("GET must not reopen jobs")};`,
   "logger": `export const logger={error:(context,message)=>globalThis.__whatsappRouteTest.errors.push([context.error?.stack ?? context,message]),warn:()=>{},info:()=>{}};`,
@@ -1221,5 +1221,43 @@ test("cursor pages keep confirmed card context separate and survive insertions a
     assert.equal((await get("invalid")).status,400);
     assert.equal((await get("start","&until=invalid")).status,400);
     assert.equal(db.writes,0);
+  });
+});
+
+test('cancelled media stops the upstream request; genuine storage errors still surface', {timeout:10000}, async () => {
+  const { get } = await import('node:http');
+  const { PassThrough } = await import('node:stream');
+  await withRoute(rowsForScenario(), async (url, db) => {
+    const record = {id:'img',storageProvider:'supabase',storagePath:'objects/img',mimeType:'image/jpeg',mediaType:'image'};
+    db.select = () => ({from(){return this},innerJoin(){return this},where(){return this},limit:async()=>[{media:record}]});
+    const endpoint = new URL('/api/social/whatsapp/public-media/img',url);
+    let started;
+    const pending = new Promise(resolve => { started = resolve; });
+    let stopped;
+    const aborted = new Promise(resolve => { stopped = resolve; });
+    fixture.streamMediaObject = (_path, _range, signal) => new Promise((_,reject) => {
+      signal.addEventListener('abort', () => { stopped(); reject(signal.reason); }, {once:true});
+      started();
+    });
+    const request = get(endpoint);
+    request.on('error',()=>{});
+    await pending;
+    request.destroy();
+    await aborted;
+    const stream = new PassThrough();
+    fixture.streamMediaObject = async () => ({stream});
+    const closed = new Promise(resolve => { stream.once('close',resolve); });
+    stream.write('first chunk');
+    const response = await fetch(endpoint);
+    assert.equal(response.status,200);
+    await response.body.cancel();
+    await closed;
+    await new Promise(resolve => { setImmediate(resolve); });
+    assert.deepEqual(fixture.errors,[]);
+    fixture.streamMediaObject = async () => { throw new Error('STORAGE_DOWN'); };
+    assert.equal((await fetch(endpoint)).status,500);
+    assert.equal(fixture.errors.length,1);
+    assert.match(fixture.errors[0][0],/STORAGE_DOWN/);
+    delete fixture.streamMediaObject;
   });
 });

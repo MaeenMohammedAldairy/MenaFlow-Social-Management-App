@@ -121,6 +121,7 @@ async function mediaResponse(
   media: ServableWhatsAppMedia,
   variant: "original" | "thumbnail" | "instagram-jpeg",
   req: import("express").Request,
+  signal: AbortSignal,
 ) {
   // Video players (especially AVPlayer) probe a few bytes before starting playback.
   const range = variant === "original" && media.mediaType === "video" &&
@@ -138,7 +139,7 @@ async function mediaResponse(
   if (variant === "instagram-jpeg") {
     let buffer: Buffer;
     if (media.storageProvider === "supabase") {
-      buffer = await readMediaObject(storagePath);
+      buffer = await readMediaObject(storagePath, signal);
     } else {
       const rootPath = path.resolve(WHATSAPP_MEDIA_STORAGE_ROOT);
       const resolvedPath = path.resolve(storagePath);
@@ -147,8 +148,9 @@ async function mediaResponse(
       }
       const file = await stat(resolvedPath);
       if (!file.isFile() || file.size === 0) throw new Error("MEDIA_FILE_MISSING");
-      buffer = await readFile(resolvedPath);
+      buffer = await readFile(resolvedPath, { signal });
     }
+    signal.throwIfAborted();
     const jpeg = await createMediaJpeg(buffer);
     return {
       stream: Readable.from([jpeg]),
@@ -159,7 +161,7 @@ async function mediaResponse(
   }
   if (media.storageProvider === "supabase") {
     assertMediaObjectPath(storagePath);
-    const storedObject = await streamMediaObject(storagePath, range);
+    const storedObject = await streamMediaObject(storagePath, range, signal);
     return {
       stream: storedObject.stream,
       contentRange: storedObject.contentRange,
@@ -195,6 +197,43 @@ async function mediaResponse(
       ? `${media.id}.webp`
       : media.fileName || "attachment",
   };
+}
+
+// The browser may release many thumbnails at once on navigation. Stop a
+// pending storage GET too, not just the outgoing response. If the source
+// itself fails first, pipeline destroys the response: keep that error visible.
+async function serveMedia(
+  req: import("express").Request,
+  res: import("express").Response,
+  media: ServableWhatsAppMedia,
+  variant: Parameters<typeof mediaResponse>[1],
+  signed: boolean,
+) {
+  if (res.destroyed) return;
+  const client = new AbortController();
+  let source: Readable | undefined;
+  const onClose = () => {
+    if (!res.writableFinished && !source?.destroyed) client.abort();
+  };
+  res.once("close", onClose);
+  try {
+    const file = await mediaResponse(media, variant, req, client.signal);
+    source = file.stream;
+    if (client.signal.aborted) {
+      source.destroy();
+      return;
+    }
+    if (signed) res.setHeader("Cache-Control", "private, max-age=300");
+    await sendMediaResponse(res, file);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | null)?.code;
+    if (client.signal.aborted && (error === client.signal.reason ||
+      code === "ERR_STREAM_PREMATURE_CLOSE" || code === "ECONNRESET" ||
+      (error instanceof Error && error.name === "AbortError"))) return;
+    throw error;
+  } finally {
+    res.off("close", onClose);
+  }
 }
 
 async function sendMediaResponse(
@@ -1585,11 +1624,10 @@ router.get("/social/whatsapp/public-media/:mediaId", async (req, res) => {
       res.status(400).json({ error: "تحويل JPEG متاح للصور فقط." });
       return;
     }
-    const file = await mediaResponse(media, variant, req);
-    res.setHeader("Cache-Control", "private, max-age=300");
-    await sendMediaResponse(res, file);
+    await serveMedia(req, res, media, variant, true);
   } catch (error) {
     logger.error({ error }, "Error serving signed WhatsApp media");
+    if (res.destroyed) return;
     if (res.headersSent) {
       res.destroy(error instanceof Error ? error : undefined);
       return;
@@ -1620,10 +1658,10 @@ router.get(
         return;
       }
 
-      const file = await mediaResponse(media, "original", req);
-      await sendMediaResponse(res, file);
+      await serveMedia(req, res, media, "original", false);
     } catch (error) {
       logger.error({ error }, "Error serving WhatsApp media");
+      if (res.destroyed) return;
       if (res.headersSent) {
         res.destroy(error instanceof Error ? error : undefined);
         return;
