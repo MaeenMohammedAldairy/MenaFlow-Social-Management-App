@@ -544,10 +544,24 @@ export interface WhatsAppAssociationSuggestion {
   decision: WhatsAppAssociationSuggestionDecision;
 }
 
+export type WhatsAppAcceptedContentAssociationLinkOrigin = typeof WhatsAppAcceptedContentAssociationLinkOrigin[keyof typeof WhatsAppAcceptedContentAssociationLinkOrigin];
+
+
+export const WhatsAppAcceptedContentAssociationLinkOrigin = {
+  vision: 'vision',
+  automatic: 'automatic',
+  manual: 'manual',
+  reply: 'reply',
+  album: 'album',
+} as const;
+
 /**
  * A saved accepted pair that can be explicitly unlinked by the merchant
  */
 export interface WhatsAppAcceptedContentAssociation {
+  linkOrigin?: WhatsAppAcceptedContentAssociationLinkOrigin;
+  /** Non-destructive quality warning for a stored association, if any. */
+  reviewReason?: string;
   firstMessageId: string;
   secondMessageId: string;
   /** @nullable */
@@ -639,6 +653,12 @@ export interface WhatsAppMessage {
   mediaGroupMemberCount: number | null;
   /** @nullable */
   contentBundleId?: string | null;
+  /** @nullable */
+  bundleCoverMediaId?: string | null;
+  /** @nullable */
+  bundlePrimaryAdId?: string | null;
+  /** @nullable */
+  movedFromBundleId?: string | null;
   /**
      * Accepted bundle id this message was explicitly detached from via per-photo override, enabling in-place re-inclusion.
      * @nullable
@@ -2687,8 +2707,45 @@ export interface WhatsAppLinkReviewItem {
   updatedAt: string;
 }
 
+export type WhatsAppLinkReviewPageSummaryProcessingVisionMode = typeof WhatsAppLinkReviewPageSummaryProcessingVisionMode[keyof typeof WhatsAppLinkReviewPageSummaryProcessingVisionMode];
+
+
+export const WhatsAppLinkReviewPageSummaryProcessingVisionMode = {
+  live: 'live',
+  shadow: 'shadow',
+  off: 'off',
+} as const;
+
+/**
+ * Group messages received in 24 hours and image fingerprint coverage and latency.
+ */
+export type WhatsAppLinkReviewPageSummaryProcessing = {
+  received: number;
+  stored: number;
+  failed: number;
+  pending: number;
+  analyzed: number;
+  automatic?: number;
+  conflicts?: number;
+  expired?: number;
+  visionMode?: WhatsAppLinkReviewPageSummaryProcessingVisionMode;
+  /** @nullable */
+  meanSeconds?: number | null;
+  /** @nullable */
+  oldestSeconds: number | null;
+  /** @nullable */
+  p95Seconds: number | null;
+};
+
 export type WhatsAppLinkReviewPageSummary = {
   pendingCount: number;
+  /** Group messages received in 24 hours and image fingerprint coverage and latency. */
+  processing?: WhatsAppLinkReviewPageSummaryProcessing;
+  /**
+     * Observed percentage undone among retained and human-undone automatic links created in the last 24 hours.
+     * @nullable
+     */
+  recentAutoLinkUndoPercent?: number | null;
   /** KPI of automatic links undone by a human within 24h. */
   autoLinksUndoneWithin24h: number;
 };
@@ -2702,10 +2759,15 @@ export interface WhatsAppLinkReviewPage {
 
 export type WhatsAppBundleMembersInputUpdatesItem = {
   messageId: string;
+  /** @minLength 1 */
+  coverMediaId?: string;
+  primaryAd?: boolean;
   included: boolean;
 };
 
 export interface WhatsAppBundleMembersInput {
+  /** @minLength 1 */
+  moveToBundleId?: string;
   /**
      * @minItems 1
      * @maxItems 50
@@ -3365,6 +3427,8 @@ export interface ProductFact {
 export interface ProductExtractionSourceMessage {
   id: string;
   text: string;
+  /** Group-scoped sender key for temporary price sorting, not an authority for linking. */
+  supplierKey?: string;
   /** @nullable */
   senderName?: string | null;
   /** @nullable */

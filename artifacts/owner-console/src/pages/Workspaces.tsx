@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useApi } from "../lib/api";
 import {
   formatDateTime,
+  formatWait,
   formatNumber,
   formatPlan,
   formatSubscriptionStatus,
@@ -99,14 +100,18 @@ export function Workspaces({ token }: { token: string }) {
                     <td className="py-2.5">
                       {row.whatsapp ? (
                         <Badge
-                          tone={row.whatsapp.autoReplyEnabled ? "good" : "neutral"}
+                          tone={
+                            row.whatsapp.autoReplyEnabled ? "good" : "neutral"
+                          }
                         >
                           {row.whatsapp.autoReplyEnabled
                             ? "رد آلي مفعّل"
                             : "رد آلي متوقف"}
                         </Badge>
                       ) : (
-                        <span className="text-xs text-slate-400">غير مربوط</span>
+                        <span className="text-xs text-slate-400">
+                          غير مربوط
+                        </span>
                       )}
                     </td>
                     <td className="py-2.5 text-xs text-slate-400">
@@ -126,7 +131,7 @@ export function Workspaces({ token }: { token: string }) {
       </Card>
 
       {selected ? (
-        <WorkspaceDetail token={token} workspaceId={selected} />
+        <WorkspaceDetail key={selected} token={token} workspaceId={selected} />
       ) : (
         <Card title="تفاصيل مساحة">
           <Empty>اختر مساحة من الجدول لعرض تفاصيلها.</Empty>
@@ -149,9 +154,20 @@ function WorkspaceDetail({
     60_000,
   );
 
-  if (!data) return <Card title="تفاصيل مساحة"><StateNote loading={loading} error={error} /></Card>;
+  if (!data)
+    return (
+      <Card title="تفاصيل مساحة">
+        <StateNote loading={loading} error={error} />
+      </Card>
+    );
 
   const ai = data.usage.aiBreakdown;
+  const grouping = data.grouping;
+  const stats = grouping?.processing;
+  const percent = (count: number, total: number) =>
+    total > 0
+      ? `${formatNumber(Math.round((1000 * count) / total) / 10)}%`
+      : "—";
   return (
     <div className="space-y-5">
       <Card title={data.workspace.name} hint={`المعرّف: ${data.workspace.id}`}>
@@ -176,10 +192,19 @@ function WorkspaceDetail({
           </div>
           {ai ? (
             <div className="col-span-2">
-              <dt className="text-xs text-slate-400">تفاصيل حصة الذكاء الاصطناعي المشتركة · المتبقي {formatNumber(ai.remaining)}</dt>
+              <dt className="text-xs text-slate-400">
+                تفاصيل حصة الذكاء الاصطناعي المشتركة · المتبقي{" "}
+                {formatNumber(ai.remaining)}
+              </dt>
               <dd className="tabular mt-1 text-slate-200">
-                ربط الصور: {formatNumber(ai.visionGrouping)} من {formatNumber(ai.visionLimit)} · استخراج المنتجات: {formatNumber(ai.productExtraction)} · الردود التلقائية: {formatNumber(ai.autoReply)} · إنشاء المحتوى: {formatNumber(ai.content)}
-                {ai.unclassified > 0 ? ` · استخدام سابق غير مصنّف: ${formatNumber(ai.unclassified)}` : null}
+                ربط الصور: {formatNumber(ai.visionGrouping)} من{" "}
+                {formatNumber(ai.visionLimit)} · استخراج المنتجات:{" "}
+                {formatNumber(ai.productExtraction)} · الردود التلقائية:{" "}
+                {formatNumber(ai.autoReply)} · إنشاء المحتوى:{" "}
+                {formatNumber(ai.content)}
+                {ai.unclassified > 0
+                  ? ` · استخدام سابق غير مصنّف: ${formatNumber(ai.unclassified)}`
+                  : null}
               </dd>
             </div>
           ) : null}
@@ -216,17 +241,191 @@ function WorkspaceDetail({
         </dl>
       </Card>
 
+      <Card
+        title="تجميع منتجات واتساب"
+        hint="رسائل المجموعات المستلمة خلال آخر 24 ساعة"
+      >
+        {grouping && stats ? (
+          <div className="space-y-4 text-sm">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span>التحليل البصري على الخادم</span>
+              <Badge tone={stats.visionMode === "live" ? "good" : "neutral"}>
+                {
+                  { live: "مفعّل", shadow: "محاكاة", off: "معطّل" }[
+                    stats.visionMode
+                  ]
+                }
+              </Badge>
+            </div>
+            <dl className="grid grid-cols-2 gap-3">
+              {[
+                ["رسائل مستلمة", formatNumber(stats.received)],
+                ["صور محفوظة", formatNumber(stats.stored)],
+                [
+                  "نسبة المحفوظ من المحفوظ والفاشل",
+                  percent(stats.stored, stats.stored + stats.failed),
+                ],
+                [
+                  "رسائل صور تنتظر إنشاء سجل التنزيل",
+                  formatNumber(stats.awaitingTracking),
+                ],
+                [
+                  "أقدم انتظار قبل التسجيل",
+                  formatWait(stats.oldestUntrackedSeconds ?? null),
+                ],
+                [
+                  "تنزيل معلّق · منه سبق طلبه",
+                  `${formatNumber(stats.pending)} · ${formatNumber(stats.retrying)}`,
+                ],
+                [
+                  "تعذّر التنزيل · منها منتهية",
+                  `${formatNumber(stats.failed)} · ${formatNumber(stats.expired)}`,
+                ],
+                [
+                  "تغطية البصمات للصور المحفوظة",
+                  percent(stats.analyzed, stats.stored),
+                ],
+                [
+                  "صور محفوظة بلا بصمة",
+                  formatNumber(stats.stored - stats.analyzed),
+                ],
+                ["عمر أقدم صورة بلا بصمة", formatWait(stats.oldestSeconds)],
+              ].map(([title, value]) => (
+                <div key={title}>
+                  <dt className="text-xs text-slate-400">{title}</dt>
+                  <dd className="tabular mt-1 text-slate-200">{value}</dd>
+                </div>
+              ))}
+            </dl>
+            <div className="rounded-xl border border-white/10 p-3">
+              <h3 className="font-medium">
+                زمن الانتظار لـ 95% من الصور المقاسة
+              </h3>
+              <dl className="mt-2 space-y-2">
+                {[
+                  ["حفظ الرسالة ← إنشاء سجل التنزيل", stats.trackingP95Seconds],
+                  [
+                    "حفظ الرسالة ← بدء آخر محاولة تنزيل ناجحة",
+                    stats.attemptP95Seconds,
+                  ],
+                  ["بدء المحاولة ← تسجيل البصمة", stats.afterAttemptP95Seconds],
+                  ["حفظ الرسالة ← تسجيل البصمة", stats.p95Seconds],
+                ].map(([label, seconds]) => (
+                  <div key={label} className="flex justify-between gap-2">
+                    <dt className="text-slate-400">{label}</dt>
+                    <dd className="tabular shrink-0">
+                      {formatWait(seconds as number | null)}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+              <p className="mt-2 text-xs text-slate-300">
+                تأخر بدء آخر محاولة أكثر من 15 ثانية:{" "}
+                {formatNumber(stats.delayedAttempt)} صورة. تأخر تسجيل البصمة
+                أكثر من دقيقتين بعد آخر تحديث للوسيط:{" "}
+                {formatNumber(stats.delayedReading)} صورة على الأقل.
+              </p>
+              <p className="mt-2 text-xs text-slate-400">
+                متوسط الانتظار للبصمة: {formatWait(stats.meanSeconds)}. يشمل
+                الجزء الثاني التنزيل والمعالجة، وتُحسب أزمنة المراحل بشكل مستقل.
+              </p>
+            </div>
+            <p>
+              روابط تلقائية باقية: {formatNumber(stats.automatic)} · تراجعات
+              مبكرة مسجّلة: {formatNumber(grouping.autoLinksUndoneWithin24h)} ·
+              نسبة التراجع للروابط المنشأة خلال الفترة:{" "}
+              {grouping.recentAutoLinkUndoPercent == null
+                ? "—"
+                : `${formatNumber(grouping.recentAutoLinkUndoPercent)}%`}
+            </p>
+            <p>
+              تعارضات معلّقة حُدّثت خلال الفترة: {formatNumber(stats.conflicts)} ·
+              إجمالي الاقتراحات المعلّقة الآن:{" "}
+              {formatNumber(grouping.pendingCount)}
+            </p>
+            {stats.fresh + stats.reused > 0 ? (
+              <p>
+                دفعات تحليل مسجّلة: {formatNumber(stats.batches)} · إعادة استخدام
+                البصمات معلومة المصدر:{" "}
+                {percent(stats.reused, stats.fresh + stats.reused)} (
+                {formatNumber(stats.reused)} من{" "}
+                {formatNumber(stats.fresh + stats.reused)})
+              </p>
+            ) : null}
+            {grouping.sources?.length ? (
+              <details className="rounded-xl border border-white/10 p-3">
+                <summary className="cursor-pointer font-medium">
+                  توزيع التحليل على أبرز المصادر
+                </summary>
+                <p className="my-2 text-xs text-slate-400">
+                  رموز مختصرة للمجموعة والمرسل. توزّع حصة الدفعة على صورها، ولا
+                  تمثل فاتورة. الشرطة تعني أن الحصة غير متاحة.
+                </p>
+                <table className="w-full text-start text-xs">
+                  <thead>
+                    <tr>
+                      <th scope="col">المجموعة / المرسل</th>
+                      <th scope="col">جديدة</th>
+                      <th scope="col">معادة</th>
+                      <th scope="col">حصة الدفعات</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {grouping.sources.map((source) => (
+                      <tr
+                        key={`${source.channel}:${source.supplier}`}
+                        className="border-t border-white/10 text-center"
+                      >
+                        <th scope="row" className="py-2 font-mono font-normal">
+                          <bdi>{source.channel}</bdi>
+                          <br />
+                          <bdi>{source.supplier ?? "غير معروف"}</bdi>
+                        </th>
+                        <td>{formatNumber(source.fresh)}</td>
+                        <td>{formatNumber(source.reused)}</td>
+                        <td>{formatNumber(source.units)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </details>
+            ) : null}
+            {grouping.daily ? (
+              <p
+                className={
+                  grouping.daily.used >= grouping.daily.limit
+                    ? "text-amber-300"
+                    : "text-slate-300"
+                }
+              >
+                محاولات التحليل اليوم (UTC): {formatNumber(grouping.daily.used)}{" "}
+                من {formatNumber(grouping.daily.limit)}
+                {grouping.daily.used >= grouping.daily.limit
+                  ? " · بلغ الحدّ اليومي"
+                  : ""}
+              </p>
+            ) : null}
+          </div>
+        ) : (
+          <Empty>تعذّر الحصول على مؤشرات التجميع.</Empty>
+        )}
+      </Card>
+
       <Card title="القنوات">
         <div className="space-y-3 text-sm">
           <div className="rounded-xl border border-white/10 bg-white/[0.02] p-3">
             <p className="mb-1 text-xs text-slate-400">واتساب</p>
             {data.whatsapp ? (
               <p className="text-slate-200">
-                <span className="font-mono text-xs">{data.whatsapp.instanceName}</span>
+                <span className="font-mono text-xs">
+                  {data.whatsapp.instanceName}
+                </span>
                 <span className="mx-2 text-slate-400">•</span>
                 {data.whatsapp.status}
                 <span className="mx-2 text-slate-400">•</span>
-                {data.whatsapp.autoReplyEnabled ? "رد آلي مفعّل" : "رد آلي متوقف"}
+                {data.whatsapp.autoReplyEnabled
+                  ? "رد آلي مفعّل"
+                  : "رد آلي متوقف"}
                 {data.whatsapp.autoReplyTested ? null : (
                   <span className="text-amber-300"> • لم يُختبر</span>
                 )}
@@ -244,11 +443,14 @@ function WorkspaceDetail({
                 {data.meta.map((entry) => {
                   const expired =
                     entry.accessTokenExpiresAt !== null &&
-                    new Date(entry.accessTokenExpiresAt).getTime() <= Date.now();
+                    new Date(entry.accessTokenExpiresAt).getTime() <=
+                      Date.now();
                   return (
                     <li key={entry.pageName} className="text-slate-200">
                       {entry.pageName}
-                      {entry.instagramUsername ? ` / @${entry.instagramUsername}` : ""}
+                      {entry.instagramUsername
+                        ? ` / @${entry.instagramUsername}`
+                        : ""}
                       {expired ? (
                         <Badge tone="bad">التوكن منتهٍ</Badge>
                       ) : (

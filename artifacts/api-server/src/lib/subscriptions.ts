@@ -16,6 +16,7 @@ import {
 import {
   aiUsageBreakdown,
   resolveVisionGroupingMaxQuotaShare,
+  visionDailyBudget,
   entitlementsForRow,
   resolveEntitlements,
   resolveMeteredShareLimit,
@@ -206,6 +207,18 @@ export async function consumeSubscriptionUsage(
     const purpose = options?.purpose ?? "content";
     const counter = purposeCounters[purpose];
     const vision = meter === "aiGenerations" && purpose === "vision_grouping";
+    // The workspace subscription row is locked above; the optional UTC
+    // day counter and the normal billing reservation commit together.
+    const day = vision ? visionDailyBudget(now) : null;
+    if (day) {
+      const [today] = await transaction.select({used: workspaceSubscriptionUsage.aiVisionGrouping})
+        .from(workspaceSubscriptionUsage).where(and(
+          eq(workspaceSubscriptionUsage.workspaceId,workspaceId),
+          eq(workspaceSubscriptionUsage.periodKey,day.periodKey),
+        )).limit(1);
+      const used = today?.used ?? 0;
+      if (used >= day.limit) return { allowed:false, used, limit:day.limit, planLimit, periodKey, daily:true };
+    }
     const limit = vision
       ? resolveMeteredShareLimit(planLimit, resolveVisionGroupingMaxQuotaShare())
       : planLimit;
@@ -274,11 +287,18 @@ export async function consumeSubscriptionUsage(
       };
     }
 
+    if (day) {
+      await transaction.insert(workspaceSubscriptionUsage)
+        .values({workspaceId,periodKey:day.periodKey,aiGenerations:1,aiVisionGrouping:1})
+        .onConflictDoUpdate({target:[workspaceSubscriptionUsage.workspaceId, workspaceSubscriptionUsage.periodKey],
+          set:{aiGenerations:sql`${workspaceSubscriptionUsage.aiGenerations} + 1`,
+            aiVisionGrouping:sql`${workspaceSubscriptionUsage.aiVisionGrouping} + 1`,updatedAt:now}});
+    }
     // Successful calls drive plan-wide alerts, so both values are plan-wide.
     return { allowed: true, used: usage.used, limit: planLimit, planLimit, periodKey };
   });
 
-  if (!outcome.allowed) {
+  if (!outcome.allowed && !outcome.daily) {
     // Enqueued after the transaction commits, not inside it: the insert goes
     // through the shared pool, so running it here would write on a different
     // connection while this one still holds the subscription row lock.

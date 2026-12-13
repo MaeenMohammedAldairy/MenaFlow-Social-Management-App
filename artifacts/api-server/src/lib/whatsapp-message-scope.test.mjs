@@ -187,3 +187,10 @@ test("getWhatsAppRecordRemoteJids and filterHistoryRecordsForGroup ignore quoted
     [altMatchedRecord],
   );
 });
+
+test('history reply variants never substitute the current or quoted content key', () => {
+  for (const ref of [{replyTo:{key:{id:'parent'}}}, {quotedMsgId:'parent'}, {message:{imageMessage:{contextInfo:{stanzaID:'parent'}}}}]) {
+    assert.equal(extractWhatsAppReplyToRemoteId({key:{id:'self'},...ref}), 'parent');
+  }
+  assert.equal(extractWhatsAppReplyToRemoteId({key:{id:'self'},quotedMessage:{contextInfo:{stanzaId:'ancestor'}}}),null);
+});

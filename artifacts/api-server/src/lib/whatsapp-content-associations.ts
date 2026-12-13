@@ -1,3 +1,6 @@
+import { allowsAutomaticGrouping } from "./whatsapp-vision-grouping-policy.ts";
+import type { LinkConflict } from "./whatsapp-association-suggestions.ts";
+import { storedPhotoEvidence, bundleConflict } from "./whatsapp-bundle-quality.ts";
 import { randomUUID } from "node:crypto";
 import { and, asc, eq, inArray, or, sql } from "drizzle-orm";
 import {
@@ -43,7 +46,7 @@ import {
   persistWhatsAppLinkCandidates,
   syncWhatsAppLinkCandidatesForDecision,
 } from "./whatsapp-link-candidates.ts";
-import { menaProductExtractionEvents } from "@workspace/db/schema";
+import { menaProductExtractionEvents, menaWhatsAppBundleMemberOverrides as overrides } from "@workspace/db/schema";
 import { logger } from "./logger.ts";
 
 export {
@@ -160,6 +163,7 @@ type AssociationScope = {
 };
 
 type AssociationEdge = {
+  decidedBy: string;
   leftMessageId: string;
   rightMessageId: string;
   decision: WhatsAppContentAssociationDecision;
@@ -179,9 +183,12 @@ export type WhatsAppContentAssociationErrorCode =
 export class WhatsAppContentAssociationError extends Error {
   readonly code: WhatsAppContentAssociationErrorCode;
 
-  constructor(code: WhatsAppContentAssociationErrorCode) {
+  readonly reviewReason?: LinkConflict;
+
+  constructor(code: WhatsAppContentAssociationErrorCode, reviewReason?: LinkConflict) {
     super(code);
     this.code = code;
+    this.reviewReason = reviewReason;
   }
 }
 
@@ -339,6 +346,7 @@ export async function getWhatsAppPageAssociations(
     rightMessageId: menaWhatsAppContentAssociations.rightMessageId,
     decision: menaWhatsAppContentAssociations.decision,
     contentBundleId: menaWhatsAppContentAssociations.contentBundleId,
+    decidedBy: menaWhatsAppContentAssociations.decidedBy,
     createdAt: menaWhatsAppContentAssociations.createdAt,
   }).from(menaWhatsAppContentAssociations).where(and(
     eq(menaWhatsAppContentAssociations.workspaceId, scope.workspaceId),
@@ -400,6 +408,7 @@ async function walkAcceptedComponent(
         rightMessageId: menaWhatsAppContentAssociations.rightMessageId,
         decision: menaWhatsAppContentAssociations.decision,
         contentBundleId: menaWhatsAppContentAssociations.contentBundleId,
+        decidedBy: menaWhatsAppContentAssociations.decidedBy,
         createdAt: menaWhatsAppContentAssociations.createdAt,
       })
       .from(menaWhatsAppContentAssociations)
@@ -464,7 +473,8 @@ export async function autoAcceptWhatsAppSuggestions(input: {
     instanceName: input.instanceName,
     groupId: input.groupId,
   };
-  const mode = input.linkAutomation ?? "auto";
+  const mode = input.linkAutomation === "manual" ? "manual" :
+    input.linkAutomation === "suggest" || !allowsAutomaticGrouping(scope) ? "suggest" : "auto";
   if (mode === "manual") return { acceptedCount: 0, messageIds: [] };
   const suggestions = findWhatsAppProductBundleSuggestions(input.messages, undefined, input.reviewOnlyIds, input.visualEvidence);
   const context = input.contextOnlyIds;
@@ -569,6 +579,7 @@ export async function autoAcceptWhatsAppSuggestions(input: {
       await decideWhatsAppContentAssociation({
         decidedBy: input.decidedBy ?? WHATSAPP_AUTO_ASSOCIATION_DECIDED_BY,
         workspaceId: input.workspaceId,
+        acceptedEvidence: suggestion.evidence,
         firstMessageId: suggestion.sourceMessageId,
         secondMessageId: suggestion.candidateMessageId,
         decision: "accepted",
@@ -582,6 +593,9 @@ export async function autoAcceptWhatsAppSuggestions(input: {
       edges.push({ leftMessageId: leftId, rightMessageId: rightId, decision: "accepted" });
       decisions.set(pairKey, "accepted");
     } catch (error) {
+      if (error instanceof WhatsAppContentAssociationError && error.reviewReason && suggestion.evidence) {
+        suggestion.evidence = { ...suggestion.evidence, autoAcceptable: false, confidence: 0.35, note: error.reviewReason };
+      }
       // Another request may have decided the pair between the read and write.
       if (
         error instanceof WhatsAppContentAssociationError &&
@@ -610,6 +624,7 @@ async function loadGroupAssociationEdges(
       rightMessageId: menaWhatsAppContentAssociations.rightMessageId,
       decision: menaWhatsAppContentAssociations.decision,
       contentBundleId: menaWhatsAppContentAssociations.contentBundleId,
+      decidedBy: menaWhatsAppContentAssociations.decidedBy,
       createdAt: menaWhatsAppContentAssociations.createdAt,
     })
     .from(menaWhatsAppContentAssociations)
@@ -626,6 +641,7 @@ export async function decideWhatsAppContentAssociation(input: {
   firstMessageId: string;
   secondMessageId: string;
   decision: WhatsAppContentAssociationDecision;
+  acceptedEvidence?: WhatsAppLinkEvidence;
   /** Optional preloaded group state from a worker batch pass. */
   senderAliases?: ReadonlyMap<string, string>;
   senderPolicies?: ReadonlyMap<string, SenderPolicy>;
@@ -669,8 +685,8 @@ export async function decideWhatsAppContentAssociation(input: {
         rightMessageId,
       });
     // The merchant may have opted out while a vision call was in flight.
-    if (systemActor && input.decision === "accepted" && selections.some((row) =>
-      row.linkAutomation === "manual" || row.linkAutomation === "suggest")) {
+    if (systemActor && input.decision === "accepted" && (!allowsAutomaticGrouping(scope) ||
+      selections.some(row => row.linkAutomation === "manual" || row.linkAutomation === "suggest"))) {
       throw new WhatsAppContentAssociationError("ASSOCIATION_DECISION_CONFLICT");
     }
     const [senderAliases, senderPolicies] = input.decision === "accepted" && systemActor
@@ -878,7 +894,10 @@ export async function decideWhatsAppContentAssociation(input: {
       if (systemActor) {
         // A system link may never bridge two senders transitively either.
         const memberSenders = await transaction
-          .select({ senderId: menaWhatsAppMessages.senderId })
+          .select({ senderId: menaWhatsAppMessages.senderId, id: menaWhatsAppMessages.id,
+            mediaGroupId: menaWhatsAppMessages.mediaGroupId,
+            textBody: menaWhatsAppMessages.textBody, caption: menaWhatsAppMessages.caption,
+            messageTimestamp: menaWhatsAppMessages.messageTimestamp, createdAt: menaWhatsAppMessages.createdAt })
           .from(menaWhatsAppMessages)
           .where(and(
             eq(menaWhatsAppMessages.workspaceId, scope.workspaceId),
@@ -890,6 +909,11 @@ export async function decideWhatsAppContentAssociation(input: {
         )) {
           throw new WhatsAppContentAssociationError("CROSS_SENDER_AUTO_LINK_FORBIDDEN");
         }
+        const categories = await storedPhotoEvidence(transaction, scope.workspaceId, [...combinedExpandedIds]);
+        const issue = bundleConflict(memberSenders, categories, true);
+        if (issue) {
+          throw new WhatsAppContentAssociationError("ASSOCIATION_DECISION_CONFLICT", issue);
+        }
       }
       const existingBundles = edges
         .filter((edge) =>
@@ -900,6 +924,24 @@ export async function decideWhatsAppContentAssociation(input: {
         )
         .sort((left, right) => left.createdAt.getTime() - right.createdAt.getTime())
         .map((edge) => edge.contentBundleId!);
+      // Never let an automatic edge absorb a detached photo, or re-key a
+      // manually curated component during a merge. Transfers must be undone
+      // explicitly before either component changes identity.
+      if (overrides) {
+        const [protectedMember] = await transaction.select({id:overrides.id}).from(overrides).where(and(
+          eq(overrides.workspaceId,scope.workspaceId),
+          sql`(not ${overrides.included} or ${overrides.primaryAd} or ${overrides.coverMediaId} is not null)`,
+          or(
+            and(inArray(overrides.messageId,[...combinedExpandedIds]),eq(overrides.included,false)),
+            existingBundles.length ? inArray(overrides.movedToBundleId,existingBundles) : undefined,
+            (systemActor || new Set(existingBundles).size>1) && existingBundles.length ? inArray(overrides.bundleId,existingBundles) : undefined,
+          ),
+        )).limit(1);
+        if(protectedMember) throw new WhatsAppContentAssociationError("ASSOCIATION_DECISION_CONFLICT");
+      }
+      if (systemActor && new Set(existingBundles).size > 1) {
+        throw new WhatsAppContentAssociationError("ASSOCIATION_DECISION_CONFLICT", "separate_offers");
+      }
       contentBundleId = existingBundles[0] ??
         whatsappProductBundleId(scope, [...combinedIds]);
       bundleMemberIds = [...combinedIds];
@@ -987,6 +1029,7 @@ export async function decideWhatsAppContentAssociation(input: {
       firstMessageId: leftMessageId,
       secondMessageId: rightMessageId,
       decision: input.decision,
+      acceptedEvidence: systemActor ? input.acceptedEvidence : undefined,
       transaction,
       tableAvailable: candidateTableAvailable,
     });
@@ -1109,10 +1152,27 @@ async function retractAcceptedAssociationEdge(
     throw new WhatsAppContentAssociationError("ASSOCIATION_DECISION_NOT_FOUND");
   }
   // Verify ownership under the graph lock and FOR UPDATE, not from a worker snapshot.
+  // Only fresh machine links can be reopened as delayed readings arrive.
+  // Historical discrepancies are shown on the card for manual correction.
   if (input.onlyAutomatic && (existing.decision !== "accepted" ||
+      existing.createdAt.getTime() < Date.now() - 24 * 60 * 60_000 ||
       !["whatsapp-auto-association", "whatsapp-vision-match"].includes(existing.decidedBy) ||
-      input.selections.some(row => row.linkAutomation === "manual"))) {
+      !allowsAutomaticGrouping(scope) ||
+      input.selections.some(row => row.linkAutomation === "manual" || row.linkAutomation === "suggest"))) {
     return { changed: false, groupMembershipChanged: false };
+  }
+  if (overrides && existing.decision === "accepted" && existing.contentBundleId) {
+    const [choice] = await transaction.select({id:overrides.id}).from(overrides).where(and(
+      eq(overrides.workspaceId,scope.workspaceId),or(
+        eq(overrides.movedToBundleId,existing.contentBundleId),
+        and(eq(overrides.bundleId,existing.contentBundleId),input.onlyAutomatic ?
+          sql`(not ${overrides.included} or ${overrides.primaryAd} or ${overrides.coverMediaId} is not null)` : sql`${overrides.movedToBundleId} is not null`),
+      ),
+    )).limit(1);
+    if(choice){
+      if(input.onlyAutomatic) return {changed:false,groupMembershipChanged:false};
+      throw new WhatsAppContentAssociationError("ASSOCIATION_DECISION_CONFLICT");
+    }
   }
   const now = new Date();
   const syncCandidates = () => syncWhatsAppLinkCandidatesForDecision({

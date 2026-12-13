@@ -1,3 +1,4 @@
+import { allowsAutomaticGrouping } from "./whatsapp-vision-grouping-policy.ts";
 /**
  * whatsapp-association-auto-accept.ts
  *
@@ -62,6 +63,13 @@ export const WHATSAPP_ASSOCIATION_AUTO_ACCEPT_GROUP_LIMIT = 20;
 // It is deliberately bounded; after eviction or restart the rotation starts over.
 const groupCursors = new Map<string, string>();
 const GROUP_CURSOR_WORKSPACE_LIMIT = 10_000;
+// The SQL page cursor rotates groups, but a page of <=20 always used to
+// spend the AI budget on its first few groups. Resume at the first denied
+// group next time this page is visited (even for multi-page workspaces).
+const visionResume = new Map<string,string>();
+// In fast mode four scans share the old minute's allowance. This is only a
+// local pacing guard; billing and UTC day limits remain transactional.
+const fastWindows = new Map<string,{expires:number;budget:{remainingCalls:number}}>();
 /** A group that fails on every pass is reported, not re-reported per pass. */
 const groupFailureThrottle = createLogThrottle(5 * 60_000);
 
@@ -167,8 +175,27 @@ export async function autoAcceptWhatsAppAssociationsForWorkspace(
   // the proximity rules look at the same messages. On by default; the budget
   // is for the whole workspace pass, not for one group.
   const visionMode = visionGroupingMode();
-  const visionBudget = { remainingCalls: 0 };
+  let visionBudget = { remainingCalls: 0 };
   let visionBudgetInitialized = Boolean(options?.skipVisionModelCalls);
+  const pageKey = `${workspaceId}\0${selections[0]?.id}`;
+  const resume = visionResume.get(pageKey);
+  const index = selections.findIndex(row => row.id === resume);
+  if (index > 0) selections.push(...selections.splice(0,index));
+  if (visionMode !== "off" && !options?.skipVisionModelCalls && selections.length > 1) {
+    // Prioritize fresh uploads after the reserved rotation slot, never
+    // changing selection or author scope, or scanning historical messages.
+    const fresh = await db.select({groupId:menaWhatsAppMessages.groupId})
+      .from(menaWhatsAppMessages).where(and(
+        eq(menaWhatsAppMessages.workspaceId,workspaceId),
+        inArray(menaWhatsAppMessages.groupId,selections.map(row=>row.id)),
+        eq(menaWhatsAppMessages.messageStatus,"received"),
+        eq(menaWhatsAppMessages.mediaAvailable,true),
+        gt(menaWhatsAppMessages.createdAt,new Date(Date.now()-600_000)),
+      )).orderBy(desc(menaWhatsAppMessages.createdAt)).limit(120);
+    const priority = new Set(fresh.map(row=>row.groupId));
+    selections.sort((a,b) => Number(b.id===resume)-Number(a.id===resume) || Number(priority.has(b.id))-Number(priority.has(a.id)));
+    visionResume.delete(pageKey);
+  }
   for (const selection of selections) {
     const groupId = selection.groupId;
     if (!groupId) continue;
@@ -176,7 +203,9 @@ export async function autoAcceptWhatsAppAssociationsForWorkspace(
     const linkAutomation: "auto" | "suggest" | "manual" =
       selection.linkAutomation === "manual"
         ? "manual"
-        : selection.linkAutomation === "suggest"
+        : selection.linkAutomation === "suggest" || !allowsAutomaticGrouping({
+            workspaceId, instanceName: selection.instanceName, groupId,
+          })
           ? "suggest"
           : "auto";
     if (linkAutomation === "manual") continue;
@@ -275,7 +304,7 @@ export async function autoAcceptWhatsAppAssociationsForWorkspace(
           recent.flatMap((m) => (m.mediaGroupId ? [m.mediaGroupId] : [])),
         ),
       ];
-      if (visionMode === "live" && albumIds.length) {
+      if (visionMode !== "off" && albumIds.length) {
         const siblings = await db
           .select(SUGGESTION_CONTEXT_PROJECTION)
           .from(menaWhatsAppMessages)
@@ -355,9 +384,32 @@ export async function autoAcceptWhatsAppAssociationsForWorkspace(
             WHATSAPP_VISION_GROUPING_MAX_CALLS_PER_PASS,
           } = await import("./whatsapp-vision-grouping.ts");
           if (!visionBudgetInitialized) {
-            visionBudget.remainingCalls =
-              WHATSAPP_VISION_GROUPING_MAX_CALLS_PER_PASS;
+            if (process.env.WHATSAPP_PRODUCT_FAST_QUEUE === "true") {
+              const now = Date.now();
+              const window = fastWindows.get(workspaceId);
+              if (window && window.expires > now) {
+                visionBudget = window.budget;
+              } else {
+                if (fastWindows.size >= GROUP_CURSOR_WORKSPACE_LIMIT) {
+                  for (const [id,slot] of fastWindows) if (slot.expires <= now) fastWindows.delete(id);
+                }
+                if (fastWindows.size < GROUP_CURSOR_WORKSPACE_LIMIT) {
+                  visionBudget.remainingCalls = WHATSAPP_VISION_GROUPING_MAX_CALLS_PER_PASS;
+                  fastWindows.set(workspaceId,{expires:now+60_000,budget:visionBudget});
+                }
+              }
+            } else {
+              visionBudget.remainingCalls = WHATSAPP_VISION_GROUPING_MAX_CALLS_PER_PASS;
+            }
             visionBudgetInitialized = true;
+          }
+          if (!options?.skipVisionModelCalls && visionBudget.remainingCalls === 0 &&
+              !visionResume.has(pageKey) && messages.some(m => m.mediaAvailable && !contextOnlyIds.has(m.id))) {
+            if (visionResume.size >= GROUP_CURSOR_WORKSPACE_LIMIT) {
+              const oldest = visionResume.keys().next().value;
+              if (oldest !== undefined) visionResume.delete(oldest);
+            }
+            visionResume.set(pageKey,selection.id);
           }
           const visionResult = await runWhatsAppVisionGroupingForGroup({
             workspaceId,
@@ -394,6 +446,12 @@ export async function autoAcceptWhatsAppAssociationsForWorkspace(
             "WHATSAPP_VISION_GROUPING_PASS_FAILED",
           );
         }
+      }
+      // A shadow run must not let the following time-based pass write the
+      // very edges that the dry run is intended to compare.
+      if (visionMode === "shadow") {
+        result.groups++;
+        continue;
       }
       const accepted = await autoAcceptWhatsAppSuggestions({
         workspaceId,

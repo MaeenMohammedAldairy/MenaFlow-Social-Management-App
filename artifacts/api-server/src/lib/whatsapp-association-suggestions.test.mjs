@@ -202,7 +202,8 @@ test('five loose photos followed by a description form a reviewable star, not a 
 
 test('review score decays and only a matching identifier extends descriptive context', () => {
   const score = (s) => findWhatsAppProductBundleSuggestions([offer, offerPart('photo', s, storedPhoto)]).get('offer')[0].evidence.confidence;
-  assert.ok(score(20) > score(500));
+  assert.ok(score(20) > score(120));
+  assert.equal(findWhatsAppProductBundleSuggestions([offer, offerPart("photo", 500, storedPhoto)]).size, 0);
   const followUp = (seconds, code) => findWhatsAppProductBundleSuggestions([
     offerPart('first', 0, {textBody: 'مشط كهربائي ماركة dSP موديل DSP-450 بقدرة 37 وات'}),
     offerPart('second', seconds, {textBody: `متوفر الآن بلون جديد كود ${code}`}),
@@ -232,4 +233,47 @@ test('twenty loose images stay review-only under one ad in either order', () => 
     assert.equal(results.get(id).length,20);
     assert.equal(selectAutoAcceptableProductBundleSuggestions(results).length,0);
   }
+});
+
+test('a same-supplier reply cannot override conflicting offer data', () => {
+  for (const caption of ['حذاء رياضي أديداس مقاس 42 السعر 15000 ريال', 'هاتف سامسونج Galaxy A35 السعر 95000 ريال', 'السعر ٨٥٠٠ ريال']) {
+    const source = {...offer, remoteMessageId:'origin',textBody:'هاتف سامسونج Galaxy A55 ذاكرة 256 جيجا السعر 95000 ريال'};
+    const reply = offerPart('photo', 5, {...storedPhoto, replyToRemoteId:'origin',caption});
+    const item = findWhatsAppProductBundleSuggestions([source,reply]).get('offer')[0];
+    assert.equal(item.evidence.autoAcceptable,false);
+    assert.ok(item.evidence.note);
+  }
+});
+
+test('specifications and ambiguous numbers cannot contradict an explicit model', () => {
+  for (const value of ['6800 RPM','٦٨٠٠ دورة','IPX5','90MIN','2026','600mAh','6800','1500 واط','20×30 سم']) {
+    assert.equal(hasConflictingProductModels(value,'DSP موديل 60823'),false,value);
+  }
+  assert.equal(hasConflictingProductModels('DSP موديل ٦٠٨٢٤','DSP موديل 60823'),true);
+  assert.equal(hasConflictingProductModels('SK-7020','SK-7021'),true);
+  assert.equal(hasConflictingProductModels('SK-7020','SK7020'),false);
+  assert.equal(hasConflictingProductModels('DSP 2026','DSP 60823'),false);
+});
+
+test('a supplier correction points to one clear offer for review only',()=>{
+  const ad=message({id:'ad',textBody:'شريط لاصق شفاف قوي السعر 900 ريال'});
+  const correction=message({id:'price',textBody:'تعديل السعر الأصلي ب1000 العادي 700',messageTimestamp:'2026-12-08T10:00:20Z'});
+  const matches=findWhatsAppProductBundleSuggestions([ad,correction]);
+  assert.equal(matches.get('ad')?.[0].evidence.note,'price_conflict');
+  assert.deepEqual(selectAutoAcceptableProductBundleSuggestions(matches),[]);
+  assert.equal(findWhatsAppProductBundleSuggestions([ad,{...correction,senderId:'967770000002@s.whatsapp.net'}]).size,0);
+});
+
+test('SHEIN prices do not contradict printed clothing SKU B536',()=>{
+  assert.equal(hasConflictingProductModels('M XL B536','فستان سهره مخمل SHEIN المقاسات في الصوره\nالسعر 3000\n9000 جنوبي\n21 ريال سعودي'),false);
+});
+
+test('missing declared attachments block proximity even without vision and cannot be filled by another group', () => {
+  const first = offerPart('p1',20,{...albumPhoto,mediaGroupExpectedCount:2});
+  const other = offerPart('p2',21,{...albumPhoto,groupId:'different'});
+  const partial = findWhatsAppProductBundleSuggestions([offer,first,other]);
+  assert.equal(partial.get('offer')[0].evidence.note,'incomplete_album');
+  assert.deepEqual(selectAutoAcceptableProductBundleSuggestions(partial),[]);
+  const complete = findWhatsAppProductBundleSuggestions([offer,first,offerPart('p2',21,albumPhoto)]);
+  assert.equal(selectAutoAcceptableProductBundleSuggestions(complete).length,1);
 });

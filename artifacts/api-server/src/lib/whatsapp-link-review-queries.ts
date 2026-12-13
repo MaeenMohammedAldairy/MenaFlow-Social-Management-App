@@ -6,6 +6,7 @@
  * with message text, stored media previews and group names.
  */
 
+import { visionGroupingMode, WHATSAPP_IMAGE_FINGERPRINT_PROMPT_VERSION } from "./whatsapp-image-fingerprint.ts";
 import {
   and,
   asc,
@@ -39,7 +40,7 @@ import {
   resolveSignedWhatsAppMediaUrl,
 } from "./public-media-url.ts";
 import { onlyMarketingWords, VISION_AUTO_LINK_MAX_AFTER_MS } from "./whatsapp-vision-matching.ts";
-import { WHATSAPP_BUNDLE_REASON } from "./whatsapp-association-suggestions.ts";
+import { MAX_PROXIMITY_REVIEW_MS, WHATSAPP_BUNDLE_REASON } from "./whatsapp-association-suggestions.ts";
 import { normalizeWhatsAppCandidateGroupKey } from "./whatsapp-album-relations.ts";
 import { isEmptyWhatsAppAlbumContainer } from "./whatsapp-product-bundle-settle.ts";
 import { sameWhatsAppSender } from "./whatsapp-message-sender.ts";
@@ -49,6 +50,14 @@ import {
   senderPolicyBlocksAutoLink,
   type SenderPolicy,
 } from "./whatsapp-sender-registry.ts";
+
+// Hide only distant time-only suggestions; never suppress a conflict review.
+function usefulCandidate() {
+  const c = menaWhatsAppLinkCandidates;
+  return sql`case when ${c.rule} = 'proximity' and ${c.candidateMediaGroupId} is null and ${c.evidence}->>'note' is null
+    and jsonb_typeof(${c.evidence}->'gapMs') = 'number'
+    then abs((${c.evidence}->>'gapMs')::numeric) <= ${MAX_PROXIMITY_REVIEW_MS} else true end`;
+}
 
 export const LINK_REVIEW_PAGE_MAX = 50;
 
@@ -142,7 +151,7 @@ export async function listWhatsAppLinkReviews(input: {
 }): Promise<{
   items: LinkReviewItem[];
   nextCursor: string | null;
-  summary: { pendingCount: number; autoLinksUndoneWithin24h: number };
+  summary: Awaited<ReturnType<typeof getWhatsAppLinkReviewSummary>>;
 }> {
   const limit = Math.max(1, Math.min(LINK_REVIEW_PAGE_MAX, input.limit ?? 25));
   const status = input.status ?? "pending";
@@ -152,25 +161,34 @@ export async function listWhatsAppLinkReviews(input: {
   ];
   if (input.groupId) filters.push(eq(menaWhatsAppLinkCandidates.groupId, input.groupId));
   if (status === "pending") {
-    filters.push(eq(menaWhatsAppMessages.messageStatus, "received"));
+    filters.push(usefulCandidate(), eq(menaWhatsAppMessages.messageStatus, "received"));
     const notManual = or(
       isNull(menaWhatsAppGroupSelections.linkAutomation),
       ne(menaWhatsAppGroupSelections.linkAutomation, "manual"),
     );
     if (notManual) filters.push(notManual);
   }
+  // The client cursor stores milliseconds; use exactly that precision for
+  // ordering and comparison, including rows written in one PostgreSQL batch.
+  const updatedMs = sql`date_trunc('milliseconds', ${menaWhatsAppLinkCandidates.updatedAt})`;
   if (input.cursor) {
-    const [rawTime, rawId] = input.cursor.split("|");
+    const [rawTime, rawId, rawScore] = input.cursor.split("|");
     const cursorTime = new Date(Number(rawTime));
     if (Number.isFinite(cursorTime.getTime()) && rawId) {
       const pagination = or(
-        lt(menaWhatsAppLinkCandidates.updatedAt, cursorTime),
+        sql`${updatedMs} < ${cursorTime.toISOString()}::timestamptz`,
         and(
-          eq(menaWhatsAppLinkCandidates.updatedAt, cursorTime),
+          sql`${updatedMs} = ${cursorTime.toISOString()}::timestamptz`,
           lt(menaWhatsAppLinkCandidates.id, rawId),
         ),
       );
-      if (pagination) filters.push(pagination);
+      if (pagination) {
+        const score = Number(rawScore);
+        const ranked = status === "pending" && Number.isFinite(score)
+          ? or(lt(menaWhatsAppLinkCandidates.confidence, score),
+              and(eq(menaWhatsAppLinkCandidates.confidence, score), pagination)) : pagination;
+        if (ranked) filters.push(ranked);
+      }
     }
   }
 
@@ -207,7 +225,7 @@ export async function listWhatsAppLinkReviews(input: {
       eq(menaWhatsAppGroupSelections.instanceName, menaWhatsAppLinkCandidates.instanceName),
     ))
     .where(and(...filters))
-    .orderBy(desc(menaWhatsAppLinkCandidates.updatedAt), desc(menaWhatsAppLinkCandidates.id))
+    .orderBy(...(status === "pending" ? [desc(menaWhatsAppLinkCandidates.confidence)] : []), desc(updatedMs), desc(menaWhatsAppLinkCandidates.id))
     .limit(limit + 1);
 
   const hasMore = rows.length > limit;
@@ -404,7 +422,7 @@ export async function listWhatsAppLinkReviews(input: {
     });
   }
   const last = page[page.length - 1]?.candidate;
-  const nextCursor = hasMore && last ? `${last.updatedAt.getTime()}|${last.id}` : null;
+  const nextCursor = hasMore && last ? `${last.updatedAt.getTime()}|${last.id}|${last.confidence}` : null;
   return { items, nextCursor, summary };
 }
 
@@ -484,9 +502,9 @@ export async function loadPendingWhatsAppLinkCandidatesForPage(input: {
         eq(menaWhatsAppLinkCandidates.instanceName, input.instanceName),
         inArray(menaWhatsAppLinkCandidates.groupId, groupIds),
         eq(menaWhatsAppLinkCandidates.status, "pending"),
-        targetMatch,
+        usefulCandidate(), targetMatch,
       ))
-      .orderBy(desc(menaWhatsAppLinkCandidates.updatedAt), desc(menaWhatsAppLinkCandidates.id));
+      .orderBy(desc(menaWhatsAppLinkCandidates.confidence), desc(menaWhatsAppLinkCandidates.updatedAt), desc(menaWhatsAppLinkCandidates.id));
   } catch (error) {
     if (isOptionalWhatsAppTableUnavailable(error)) return [];
     throw error;
@@ -592,13 +610,15 @@ export type LinkReviewItem = {
 export async function getWhatsAppLinkReviewSummary(
   workspaceId: string,
   groupId?: string,
-): Promise<{ pendingCount: number; autoLinksUndoneWithin24h: number }> {
+  includeWorkspaceProcessing = false,
+) {
   const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
   const notManual = or(
     isNull(menaWhatsAppGroupSelections.linkAutomation),
     ne(menaWhatsAppGroupSelections.linkAutomation, "manual"),
   );
   const pendingFilters: SQL[] = [
+    usefulCandidate(),
     eq(menaWhatsAppLinkCandidates.workspaceId, workspaceId),
     eq(menaWhatsAppLinkCandidates.status, "pending"),
     eq(menaWhatsAppMessages.messageStatus, "received"),
@@ -636,23 +656,142 @@ export async function getWhatsAppLinkReviewSummary(
   // KPI: how many automatic links were undone by a human within 24h of being
   // written. Guarded by event type + context flag recorded on undo.
   let undone24h = 0;
+  let recentAutoLinkUndoPercent: number | null = null;
   if (menaProductExtractionEvents) {
     try {
-      const [undone] = await db
-        .select({ count: sql<number>`count(*)::int` })
-        .from(menaProductExtractionEvents)
-        .where(and(
-          eq(menaProductExtractionEvents.workspaceId, workspaceId),
-          eq(menaProductExtractionEvents.event, "whatsapp_auto_link_undone_within_24h"),
-          gte(menaProductExtractionEvents.createdAt, since),
-        ));
-      undone24h = undone?.count ?? 0;
+      // Compare the same creation cohort, not yesterday's writes with today's undos.
+      const [cohort] = await db.select({
+        count: sql<number>`count(*)::int`,
+        undone: sql<number>`count(*) filter (where ${menaProductExtractionEvents.createdAt} -
+          ((${menaProductExtractionEvents.context}->>'ageMs')::bigint * interval '1 millisecond') >= ${since.toISOString()}::timestamptz)::int`,
+        retained: sql<number>`(select count(*)::int from mena_whatsapp_content_associations
+          where workspace_id = ${workspaceId} and decision = 'accepted' and created_at >= ${since.toISOString()}::timestamptz
+          and decided_by in ('whatsapp-auto-association','whatsapp-vision-match')
+          ${groupId ? sql`and group_id = ${groupId}` : sql``})`,
+      }).from(menaProductExtractionEvents).where(and(
+        eq(menaProductExtractionEvents.workspaceId, workspaceId),
+        eq(menaProductExtractionEvents.event, "whatsapp_auto_link_undone_within_24h"),
+        gte(menaProductExtractionEvents.createdAt, since),
+        groupId ? sql`${menaProductExtractionEvents.context}->>'groupId' = ${groupId}` : undefined,
+      ));
+      undone24h = cohort?.count ?? 0;
+      if (cohort && cohort.retained + cohort.undone > 0) {
+        recentAutoLinkUndoPercent = Math.round(1000 * cohort.undone / (cohort.retained + cohort.undone)) / 10;
+      }
     } catch (error) {
       if (!isOptionalWhatsAppTableUnavailable(error)) throw error;
     }
   }
+  // A rolling, tenant-scoped snapshot; no pairing or media downloads on GET.
+  // Count *recorded* fingerprints, not chargeable AI calls (hash reuse counts).
+  const processing = groupId || includeWorkspaceProcessing ? await groupProcessingSummary(workspaceId, groupId, since) : undefined;
   return {
+    ...(includeWorkspaceProcessing && !groupId && processing ? {
+      sources: await topReadingSources(workspaceId, since),
+    } : {}),
+    processing,
     pendingCount: pending?.count ?? 0,
     autoLinksUndoneWithin24h: undone24h,
+    recentAutoLinkUndoPercent,
   };
+}
+
+// Owner-only attribution. Never expose phone numbers, JIDs or raw message
+// content. A batch has a single unit split over its submitted images, not
+// one unit per supplier. Missing results must not inflate anyone else's share.
+async function topReadingSources(workspaceId: string, since: Date) {
+  const {rows} = await db.execute(sql`
+    with readings as (
+      select left(md5(jsonb_build_array(r.workspace_id,r.instance_name,r.group_id)::text),10) as channel,
+        case when r.sender_id is not null then left(md5(jsonb_build_array(
+          r.workspace_id,r.instance_name,r.group_id,r.sender_id)::text),10) end as supplier,
+        f.fingerprint->>'origin' as origin,
+        case when f.fingerprint->>'origin'='provider' and f.fingerprint->>'batchId' is not null
+          and f.fingerprint->>'batchSize' ~ '^[1-9][0-9]?$'
+          then 1.0 / (f.fingerprint->>'batchSize')::int end as share
+      from mena_whatsapp_messages r
+      join mena_whatsapp_message_media m on m.workspace_id=r.workspace_id and m.message_id=r.id
+      join mena_whatsapp_image_fingerprints f on f.workspace_id=m.workspace_id and f.media_id=m.id
+        and f.prompt_version=${WHATSAPP_IMAGE_FINGERPRINT_PROMPT_VERSION}
+        and (m.sha256 is null or f.image_sha256=lower(m.sha256))
+      where r.workspace_id=${workspaceId} and r.group_id is not null and r.message_status='received'
+        and r.created_at>=${since.toISOString()}::timestamptz and m.media_type='image' and m.download_status='stored'
+        and f.fingerprint->>'origin' in ('provider','cache')
+    ) select channel,supplier,count(*) filter(where origin='provider')::int as fresh,
+        count(*) filter(where origin='cache')::int as reused,round(sum(share),3) as units
+      from readings group by channel,supplier order by sum(share) desc nulls last, fresh desc, reused desc, channel,supplier limit 10`);
+  return rows.map(row => ({
+    channel: String(row.channel), supplier: row.supplier == null ? null : String(row.supplier),
+    fresh: Number(row.fresh), reused: Number(row.reused), units: row.units == null ? null : Number(row.units),
+  }));
+}
+
+async function groupProcessingSummary(workspaceId:string, groupId:string | undefined, since:Date) {
+  if (typeof db.execute !== "function") return undefined;
+  const scope = groupId ? sql`and group_id = ${groupId}` : sql`and group_id is not null`;
+  try {
+    const {rows:[row]} = await db.execute(sql`
+      with recent as (
+        select id, workspace_id, created_at, message_type, media_download_status,
+          (media_available and source_media_payload is not null) as downloadable
+        from mena_whatsapp_messages
+        where workspace_id = ${workspaceId} ${scope}
+          and message_status = 'received' and created_at >= ${since.toISOString()}::timestamptz
+      ), awaiting_tracking as (
+        select r.created_at from recent r where r.media_download_status='pending' and r.downloadable
+          and r.message_type in ('imageMessage','image') and not exists (
+            select from mena_whatsapp_message_media x where x.workspace_id=r.workspace_id and x.message_id=r.id
+          )
+      )
+      select (select count(*)::int from recent) as received,
+        (select count(*)::int from awaiting_tracking) as awaiting_tracking,
+        (select extract(epoch from now()-min(created_at)) from awaiting_tracking) as oldest_untracked,
+        percentile_cont(0.95) within group (order by extract(epoch from m.created_at-r.created_at))
+          filter(where m.created_at>=r.created_at) as tracking_wait,
+        (select count(*)::int from mena_whatsapp_content_associations where workspace_id=${workspaceId}
+          ${scope} and decision='accepted' and decided_by in ('whatsapp-vision-match','whatsapp-auto-association')
+          and created_at >= ${since.toISOString()}::timestamptz) as automatic,
+        (select count(*)::int from mena_whatsapp_link_candidates where workspace_id=${workspaceId}
+          ${scope} and status='pending' and evidence->>'note' in ('mixed_album','model_conflict','category_conflict','price_conflict','separate_offers')
+          and updated_at >= ${since.toISOString()}::timestamptz) as conflicts,
+        count(*) filter(where m.download_status='stored' and f.fingerprint->>'origin'='cache')::int as reused,
+        count(*) filter(where m.download_status='stored' and f.fingerprint->>'origin'='provider')::int as fresh,
+        count(distinct f.fingerprint->>'batchId') filter(where m.download_status='stored' and f.fingerprint->>'origin'='provider')::int as batches,
+        count(*) filter(where m.download_status='pending' and m.download_attempts>0)::int as retrying,
+        count(*) filter(where m.download_status='stored' and m.last_attempt_at > r.created_at + interval '15 seconds')::int as delayed_attempt,
+        count(*) filter(where m.download_status='stored' and f.updated_at > m.updated_at + interval '120 seconds')::int as delayed_reading,
+        percentile_cont(0.95) within group (order by extract(epoch from m.last_attempt_at-r.created_at))
+          filter(where m.download_status='stored' and m.last_attempt_at >= r.created_at) as attempt,
+        percentile_cont(0.95) within group (order by extract(epoch from f.updated_at-m.last_attempt_at))
+          filter(where m.download_status='stored' and m.last_attempt_at >= r.created_at and f.updated_at >= m.last_attempt_at) as after_attempt,
+        count(*) filter(where m.download_status='failed' and m.failure_reason='WHATSAPP_MEDIA_EXPIRED_UPSTREAM')::int as expired,
+        avg(extract(epoch from f.updated_at-r.created_at)) filter(where f.id is not null and m.download_status='stored') as mean,
+        count(*) filter(where m.download_status='stored')::int as stored,
+        count(*) filter(where m.download_status='failed')::int as failed,
+        count(*) filter(where m.download_status='pending')::int as pending,
+        count(*) filter(where m.download_status='stored' and f.id is not null)::int as analyzed,
+        max(extract(epoch from now()-r.created_at)) filter(where m.download_status='stored' and f.id is null) as oldest,
+        percentile_cont(0.95) within group (order by extract(epoch from f.updated_at-r.created_at))
+          filter(where f.id is not null and m.download_status='stored') as p95
+      from recent r join mena_whatsapp_message_media m on m.workspace_id=r.workspace_id and m.message_id=r.id
+      left join mena_whatsapp_image_fingerprints f on f.workspace_id=m.workspace_id and f.media_id=m.id
+        and f.prompt_version = ${WHATSAPP_IMAGE_FINGERPRINT_PROMPT_VERSION}
+        and (m.sha256 is null or lower(m.sha256)=f.image_sha256)
+      where m.media_type='image'`);
+    if (!row) return undefined;
+    const seconds = (value: unknown) => value == null ? null : Math.max(0,Math.round(Number(value)));
+    return {awaitingTracking:Number(row.awaiting_tracking),oldestUntrackedSeconds:seconds(row.oldest_untracked),
+      trackingP95Seconds:seconds(row.tracking_wait),
+      delayedAttempt:Number(row.delayed_attempt),delayedReading:Number(row.delayed_reading),
+      reused:Number(row.reused),fresh:Number(row.fresh),batches:Number(row.batches),retrying:Number(row.retrying),
+      attemptP95Seconds:seconds(row.attempt),afterAttemptP95Seconds:seconds(row.after_attempt),
+      visionMode:visionGroupingMode(), automatic:Number(row.automatic),conflicts:Number(row.conflicts),expired:Number(row.expired),
+      meanSeconds:seconds(row.mean),
+      received:Number(row.received),stored:Number(row.stored),failed:Number(row.failed),pending:Number(row.pending),
+      analyzed:Number(row.analyzed),oldestSeconds:seconds(row.oldest),
+      p95Seconds:seconds(row.p95)};
+  } catch(error) {
+    if (!isOptionalWhatsAppTableUnavailable(error)) throw error;
+    return undefined;
+  }
 }

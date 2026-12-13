@@ -21,7 +21,6 @@ import {
   menaWhatsAppGroups,
   menaWhatsAppGroupJids,
   menaWhatsAppGroupSelections,
-  menaWhatsAppMessageMedia,
   menaWhatsAppMessages,
   menaWhatsAppSyncStates,
   whatsappProductExtractionJobs,
@@ -902,41 +901,9 @@ async function persistImportedMessage(
       },
       transaction,
     );
-    if (
-      saved &&
-      sourceSelected &&
-      effectiveRow.mediaAvailable &&
-      saved.mediaDownloadStatus === "pending"
-    ) {
-      // When a message with non-expired failed media is re-queued during a
-      // sync replay, reset its failed child media rows as well so the download
-      // worker actually retries them instead of immediately marking the parent
-      // message failed again.
-      await transaction
-        .update(menaWhatsAppMessageMedia)
-        .set({
-          downloadStatus: "pending",
-          downloadAttempts: 0,
-          failureReason: null,
-          lastError: null,
-          nextAttemptAt: null,
-          updatedAt: effectiveRow.updatedAt,
-        })
-        .where(
-          and(
-            eq(menaWhatsAppMessageMedia.workspaceId, workspaceId),
-            eq(menaWhatsAppMessageMedia.messageId, saved.id),
-            eq(menaWhatsAppMessageMedia.downloadStatus, "failed"),
-            or(
-              isNull(menaWhatsAppMessageMedia.failureReason),
-              ne(
-                menaWhatsAppMessageMedia.failureReason,
-                MEDIA_UPSTREAM_EXPIRED_REASON,
-              ),
-            ),
-          ),
-        );
-    }
+    // A duplicate webhook is not an explicit retry request. The download
+    // worker accepts retryable failed rows below their existing attempt cap;
+    // keep terminal errors, attempts and active retry deadlines intact.
     if (
       saved &&
       effectiveRow.mediaGroupId &&

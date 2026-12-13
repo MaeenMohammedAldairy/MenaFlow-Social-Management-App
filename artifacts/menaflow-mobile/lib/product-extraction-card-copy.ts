@@ -194,3 +194,35 @@ export function productExtractionFactLines(extractedData: unknown): ProductExtra
   }
   return lines;
 }
+
+// Compare loaded sources, never join them. A generated catalog SKU, an
+// unattributed sender, a customer quote or a name alone is not evidence.
+export function comparableOffers(rows: readonly {
+  id: string; classification: string; status: string; senderRole: string;
+  sources: readonly {text:string; supplierKey?:string; groupName?:string|null; senderName?:string|null}[];
+  extractedData: {sku?:string|null; name?:string|null; priceLabel?:string|null};
+}[]) {
+  const index = new Map<string, Map<string,string>>();
+  const offers = new Map<string, {key:string; source:string}>();
+  for (const row of rows) {
+    const source = row.sources[0];
+    const scope = source?.supplierKey;
+    const {sku,name,priceLabel} = row.extractedData;
+    if (!scope || !name?.trim() || !priceLabel || !sku || !/^(?=.*\d)[a-z\d-]{4,24}$/i.test(sku) ||
+        row.senderRole === 'customer' || row.status === 'dismissed' || row.classification !== 'product' ||
+        row.sources.some(s => s.supplierKey !== scope) ||
+        !row.sources.some(s => s.text.toUpperCase().split(/[^A-Z0-9-]+/).includes(sku.toUpperCase()))) continue;
+    const key = JSON.stringify([name.trim().replace(/\s+/g,' ').toLowerCase(),sku.toUpperCase()]);
+    const prices = index.get(key) ?? new Map<string,string>();
+    const label = [source.groupName,source.senderName].filter(Boolean).join(' · ');
+    if (!prices.has(scope)) prices.set(scope,`${label || 'مصدر آخر'}: ${priceLabel}`);
+    index.set(key,prices);
+    offers.set(row.id,{key,source:scope});
+  }
+  const comparisons = new Map<string,string[]>();
+  for (const [id,{key,source}] of offers) {
+    const prices = index.get(key)!;
+    if (prices.size > 1) comparisons.set(id,[...prices].filter(([scope])=>scope!==source).slice(0,3).map(([,line])=>line));
+  }
+  return comparisons;
+}

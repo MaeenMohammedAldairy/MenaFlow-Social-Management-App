@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNotNull } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import {
   db,
   menaWhatsAppMessageMedia,
@@ -14,6 +14,7 @@ import {
  */
 export type WhatsAppSourceMediaCandidate = {
   mediaId: string;
+  chosenCover?: boolean;
   messageId: string;
   mediaWorkspaceId: string;
   messageWorkspaceId: string;
@@ -55,6 +56,7 @@ export function selectWhatsAppProductMediaIds(
   }
   return [...unique.values()]
     .sort((left, right) =>
+      Number(Boolean(right.chosenCover)) - Number(Boolean(left.chosenCover)) ||
       timeValue(left.messageTimestamp ?? left.messageCreatedAt) -
         timeValue(right.messageTimestamp ?? right.messageCreatedAt) ||
       (sourceOrder.get(left.messageId) ?? 0) - (sourceOrder.get(right.messageId) ?? 0) ||
@@ -96,6 +98,11 @@ export async function resolveWhatsAppSourceMediaIds(input: {
   const query = reader
     .select({
       mediaId: menaWhatsAppMessageMedia.id,
+      chosenCover: sql<boolean>`exists(select 1 from mena_whatsapp_bundle_member_overrides o
+        where o.workspace_id = ${input.workspaceId} and o.message_id = ${menaWhatsAppMessageMedia.messageId}
+        and o.cover_media_id = ${menaWhatsAppMessageMedia.id} and o.included and exists (
+          select 1 from mena_whatsapp_content_associations a where a.workspace_id=o.workspace_id
+          and a.content_bundle_id=o.bundle_id and a.decision='accepted'))`,
       messageId: menaWhatsAppMessageMedia.messageId,
       mediaWorkspaceId: menaWhatsAppMessageMedia.workspaceId,
       messageWorkspaceId: menaWhatsAppMessages.workspaceId,

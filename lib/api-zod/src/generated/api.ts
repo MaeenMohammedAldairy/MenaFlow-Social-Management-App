@@ -765,6 +765,7 @@ export const GetWhatsAppProductExtractionsResponse = zod.object({
   "sources": zod.array(zod.object({
   "id": zod.string(),
   "text": zod.string(),
+  "supplierKey": zod.string().optional().describe('Group-scoped sender key for temporary price sorting, not an authority for linking.'),
   "senderName": zod.string().nullish(),
   "messageTimestamp": zod.string().datetime({"offset":true}).nullish(),
   "groupName": zod.string().nullish(),
@@ -3427,6 +3428,9 @@ export const ListWhatsAppGroupMessagesResponse = zod.object({
   "mediaGroupSource": zod.union([zod.literal('protocol_association'),zod.literal('provider_album_container'),zod.literal(null)]).nullish(),
   "mediaGroupMemberCount": zod.number().int().min(listWhatsAppGroupMessagesResponseContextMessagesItemMediaGroupMemberCountMin).nullable().describe('Number of confirmed messages in this album, scoped to the WhatsApp group; null when the message is not in a confirmed album.'),
   "contentBundleId": zod.string().nullish(),
+  "bundleCoverMediaId": zod.string().nullish(),
+  "bundlePrimaryAdId": zod.string().nullish(),
+  "movedFromBundleId": zod.string().nullish(),
   "detachedFromBundleId": zod.string().nullish().describe('Accepted bundle id this message was explicitly detached from via per-photo override, enabling in-place re-inclusion.'),
   "extractionCoverage": zod.enum(['not_analyzed', 'current', 'changed', 'unknown']).optional().describe('Membership coverage of the latest successful analysis; unknown for legacy snapshots or conflicting albums.'),
   "extractionJobStatus": zod.union([zod.literal('processing'),zod.literal('pending'),zod.literal('waiting_media'),zod.literal('waiting_association'),zod.literal('failed'),zod.literal(null)]).nullish(),
@@ -3487,6 +3491,8 @@ export const ListWhatsAppGroupMessagesResponse = zod.object({
   "decision": zod.union([zod.literal('accepted'),zod.literal('rejected'),zod.literal(null)]).nullable()
 }).describe('A proposed link between an inbound message and a content bundle')).optional(),
   "acceptedContentAssociations": zod.array(zod.object({
+  "linkOrigin": zod.enum(['vision', 'automatic', 'manual', 'reply', 'album']).optional(),
+  "reviewReason": zod.string().optional().describe('Non-destructive quality warning for a stored association, if any.'),
   "firstMessageId": zod.string(),
   "secondMessageId": zod.string(),
   "firstText": zod.string().nullable(),
@@ -3512,6 +3518,9 @@ export const ListWhatsAppGroupMessagesResponse = zod.object({
   "mediaGroupSource": zod.union([zod.literal('protocol_association'),zod.literal('provider_album_container'),zod.literal(null)]).nullish(),
   "mediaGroupMemberCount": zod.number().int().min(listWhatsAppGroupMessagesResponseMessagesItemMediaGroupMemberCountMin).nullable().describe('Number of confirmed messages in this album, scoped to the WhatsApp group; null when the message is not in a confirmed album.'),
   "contentBundleId": zod.string().nullish(),
+  "bundleCoverMediaId": zod.string().nullish(),
+  "bundlePrimaryAdId": zod.string().nullish(),
+  "movedFromBundleId": zod.string().nullish(),
   "detachedFromBundleId": zod.string().nullish().describe('Accepted bundle id this message was explicitly detached from via per-photo override, enabling in-place re-inclusion.'),
   "extractionCoverage": zod.enum(['not_analyzed', 'current', 'changed', 'unknown']).optional().describe('Membership coverage of the latest successful analysis; unknown for legacy snapshots or conflicting albums.'),
   "extractionJobStatus": zod.union([zod.literal('processing'),zod.literal('pending'),zod.literal('waiting_media'),zod.literal('waiting_association'),zod.literal('failed'),zod.literal(null)]).nullish(),
@@ -3572,6 +3581,8 @@ export const ListWhatsAppGroupMessagesResponse = zod.object({
   "decision": zod.union([zod.literal('accepted'),zod.literal('rejected'),zod.literal(null)]).nullable()
 }).describe('A proposed link between an inbound message and a content bundle')).optional(),
   "acceptedContentAssociations": zod.array(zod.object({
+  "linkOrigin": zod.enum(['vision', 'automatic', 'manual', 'reply', 'album']).optional(),
+  "reviewReason": zod.string().optional().describe('Non-destructive quality warning for a stored association, if any.'),
   "firstMessageId": zod.string(),
   "secondMessageId": zod.string(),
   "firstText": zod.string().nullable(),
@@ -4187,6 +4198,21 @@ export const ListWhatsAppLinkReviewsResponse = zod.object({
   "nextCursor": zod.string().nullable(),
   "summary": zod.object({
   "pendingCount": zod.number().int(),
+  "processing": zod.object({
+  "received": zod.number().int(),
+  "stored": zod.number().int(),
+  "failed": zod.number().int(),
+  "pending": zod.number().int(),
+  "analyzed": zod.number().int(),
+  "automatic": zod.number().int().optional(),
+  "conflicts": zod.number().int().optional(),
+  "expired": zod.number().int().optional(),
+  "visionMode": zod.enum(['live', 'shadow', 'off']).optional(),
+  "meanSeconds": zod.number().int().nullish(),
+  "oldestSeconds": zod.number().int().nullable(),
+  "p95Seconds": zod.number().int().nullable()
+}).optional().describe('Group messages received in 24 hours and image fingerprint coverage and latency.'),
+  "recentAutoLinkUndoPercent": zod.number().nullish().describe('Observed percentage undone among retained and human-undone automatic links created in the last 24 hours.'),
   "autoLinksUndoneWithin24h": zod.number().int().describe('KPI of automatic links undone by a human within 24h.')
 })
 })
@@ -4199,14 +4225,21 @@ export const UpdateWhatsAppBundleMembersParams = zod.object({
   "bundleId": zod.coerce.string()
 })
 
+export const updateWhatsAppBundleMembersBodyMoveToBundleIdMin = 1;
+
+export const updateWhatsAppBundleMembersBodyUpdatesItemCoverMediaIdMin = 1;
+
 export const updateWhatsAppBundleMembersBodyUpdatesMin = 1;
 export const updateWhatsAppBundleMembersBodyUpdatesMax = 50;
 
 
 
 export const UpdateWhatsAppBundleMembersBody = zod.object({
+  "moveToBundleId": zod.string().min(updateWhatsAppBundleMembersBodyMoveToBundleIdMin).optional(),
   "updates": zod.array(zod.object({
   "messageId": zod.string(),
+  "coverMediaId": zod.string().min(updateWhatsAppBundleMembersBodyUpdatesItemCoverMediaIdMin).optional(),
+  "primaryAd": zod.boolean().optional(),
   "included": zod.boolean()
 })).min(updateWhatsAppBundleMembersBodyUpdatesMin).max(updateWhatsAppBundleMembersBodyUpdatesMax)
 })

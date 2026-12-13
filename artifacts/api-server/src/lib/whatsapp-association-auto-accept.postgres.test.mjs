@@ -5,7 +5,7 @@ import { mock, test } from "node:test";
 import pg from "pg";
 import { pgConnectionOptions, pgTestOptions } from "./test-support/pg-test-harness.mjs";
 import { drizzle } from "drizzle-orm/node-postgres";
-import { pgTable, text, boolean, timestamp } from "drizzle-orm/pg-core";
+import { pgTable, text, boolean, timestamp, integer } from "drizzle-orm/pg-core";
 
 test("association scan pages selected communities' children with workspace and instance isolation", pgTestOptions(), async () => {
   const name = `menaflow_test_${randomUUID().replaceAll("-", "")}`;
@@ -18,7 +18,7 @@ test("association scan pages selected communities' children with workspace and i
   const messages = pgTable("messages", {
     id: text("id"), workspaceId: text("workspace_id"), instanceName: text("instance_name"), groupId: text("group_id"),
     source: text("source"), messageStatus: text("message_status"), messageTimestamp: timestamp("message_timestamp", { withTimezone: true }), createdAt: timestamp("created_at", { withTimezone: true }),
-    remoteMessageId: text("remote_message_id"), senderId: text("sender_id"), textBody: text("text_body"), caption: text("caption"), mediaAvailable: boolean("media_available"), mediaGroupId: text("media_group_id"), mediaGroupSource: text("media_group_source"), replyToRemoteId: text("reply_to_remote_id"), groupJid: text("group_jid"),
+    remoteMessageId: text("remote_message_id"), senderId: text("sender_id"), textBody: text("text_body"), caption: text("caption"), mediaAvailable: boolean("media_available"), mediaGroupId: text("media_group_id"), mediaGroupSource: text("media_group_source"), mediaGroupExpectedCount: integer("media_group_expected_count"), replyToRemoteId: text("reply_to_remote_id"), groupJid: text("group_jid"),
   });
   const media = pgTable("media", { messageId: text("message_id"), workspaceId: text("workspace_id"), instanceName: text("instance_name"), groupId: text("group_id"), downloadStatus: text("download_status"), failureReason: text("failure_reason") });
   const visited = [], mocks = [];
@@ -27,7 +27,7 @@ test("association scan pages selected communities' children with workspace and i
   try {
     await pool.query(`CREATE TABLE groups(id text,workspace_id text,instance_name text,parent_group_id text);
       CREATE TABLE selections(id text,workspace_id text,instance_name text,group_id text,selected boolean,link_automation text);
-      CREATE TABLE messages(id text,workspace_id text,instance_name text,group_id text,source text,message_status text,message_timestamp timestamptz,created_at timestamptz,remote_message_id text,sender_id text,text_body text,caption text,media_available boolean,media_group_id text,media_group_source text,reply_to_remote_id text,group_jid text);
+      CREATE TABLE messages(id text,workspace_id text,instance_name text,group_id text,source text,message_status text,message_timestamp timestamptz,created_at timestamptz,remote_message_id text,sender_id text,text_body text,caption text,media_available boolean,media_group_id text,media_group_source text,media_group_expected_count integer,reply_to_remote_id text,group_jid text);
       CREATE TABLE media(message_id text,workspace_id text,instance_name text,group_id text,download_status text,failure_reason text);
       INSERT INTO groups VALUES ('parent','ws','inst',NULL), ('other','other','inst','parent'), ('wrong-inst','ws','other','parent');
       INSERT INTO groups SELECT 'child-'||lpad(n::text,3,'0'),'ws','inst','parent' FROM generate_series(1,45) n;

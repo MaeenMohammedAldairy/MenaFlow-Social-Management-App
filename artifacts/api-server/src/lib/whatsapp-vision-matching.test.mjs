@@ -250,3 +250,13 @@ test("conflicting product types veto a printed model; a nearer ad vetoes weak id
   assert.equal(near.decision, "review");
   assert.equal(near.note, "nearer_offer");
 });
+
+test('a printed code cannot override a tent/oven mismatch or a distant ad', () => {
+  const match = (category, gap) => only(matchWhatsAppImagesToTexts(
+    [text('ad','فرن كهربائي موديل DSP-450 بسعر 15000 ريال')],
+    [image('photo',{timestampMs:T0+gap,fingerprint:fingerprint({category,model:'DSP-450',visibleText:'DSP-450'})})],
+  ));
+  assert.equal(match('خيمة', 1000).note, 'category_conflict');
+  assert.equal(match('فرن', 10*MINUTE).decision,'auto');
+  assert.equal(match('فرن', 10*MINUTE+1).decision,'review');
+});

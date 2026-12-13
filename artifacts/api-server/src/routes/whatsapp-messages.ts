@@ -1,3 +1,4 @@
+import { storedPhotoEvidence, bundleConflict } from "../lib/whatsapp-bundle-quality.ts";
 import { and, asc, desc, eq, ilike, inArray, like, notInArray, or, sql } from "drizzle-orm";
 import { createHash } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
@@ -60,6 +61,8 @@ const router: IRouter = Router();
 const WHATSAPP_MEDIA_STORAGE_ROOT = resolveWhatsAppMediaStorageRoot();
 
 type WhatsAppAcceptedContentAssociationSummary = {
+  linkOrigin: "automatic" | "manual" | "vision" | "reply" | "album";
+  reviewReason?: string;
   firstMessageId: string;
   secondMessageId: string;
   firstText: string | null;
@@ -804,6 +807,21 @@ router.get(
         scopedAlbumMembers, associations.bundlesByMessage, decisionsByGroup,
       );
 
+      const edges = [...associations.associationRowsByGroup.values()].flat();
+      const choices = await getWhatsAppBundleMemberOverrides(workspaceId,
+        edges.flatMap(edge => edge.decision === "accepted" && edge.contentBundleId ? [edge.contentBundleId] : []));
+      const bundleOverridesByBundleId = choices.members;
+      // A page containing only the transferred photo still needs the target's
+      // album expansion and media. Do not attach its original siblings there.
+      const visibleIds = new Set(rows.map(row=>row.id));
+      for (const [id,move] of choices.moves) {
+        if(!visibleIds.has(id)) continue;
+        const edge = edges.find(row=>row.contentBundleId===move.to && row.decision==="accepted");
+        if(!edge) continue;
+        for(const [member,component] of groupWhatsAppContentAssociations([edge.leftMessageId],edges)) {
+          if(component.id===move.to) bundlesByMessage.set(member,component);
+        }
+      }
       const bundlesById = new Map(
         [...bundlesByMessage.values()].map((bundle) => [bundle.id, bundle]),
       );
@@ -918,9 +936,6 @@ router.get(
       }
       // Respect A7 per-photo bundle member overrides (`included = false`) so the
       // message page shows the same membership as `resolveProductGroup`.
-      const bundleOverridesByBundleId = bundlesById.size > 0
-        ? await getWhatsAppBundleMemberOverrides(workspaceId, [...bundlesById.keys()])
-        : new Map<string, Map<string, boolean>>();
       const detachedFromBundleByMessage = new Map<string, string>();
       for (const [msgId, bundle] of [...bundlesByMessage.entries()]) {
         if (bundleOverridesByBundleId.get(bundle.id)?.get(msgId) === false) {
@@ -933,6 +948,13 @@ router.get(
         if (bundleIds.size === 0) bundleIdsByMediaMessageId.delete(msgId);
       }
 
+      for (const [id, move] of choices.moves) {
+        const destination = bundlesById.get(move.to);
+        if (!destination) continue;
+        bundlesByMessage.set(id,destination);
+        bundleIdsByMediaMessageId.set(id,new Set([move.to]));
+        detachedFromBundleByMessage.delete(id);
+      }
       const associatedMediaMessageIds = [...bundleIdsByMediaMessageId.keys()];
       const associatedMediaRows = associatedMediaMessageIds.length > 0
         ? await db
@@ -988,14 +1010,14 @@ router.get(
               return attached ? [attached.id] : [];
             }),
           )];
-          const detachedFromBundleId = siblingBundleIds.length === 1 &&
+          const detachedFromBundleId = detachedFromBundleByMessage.get(message.id) ?? (siblingBundleIds.length === 1 &&
             bundleOverridesByBundleId.get(siblingBundleIds[0])?.get(message.id) === false
             ? siblingBundleIds[0]
-            : null;
+            : null);
           if (detachedFromBundleId) {
             const overrides = bundleOverridesByBundleId.get(detachedFromBundleId)!;
             const detachedIds = album
-              .filter((item) => overrides.get(item.id) === false)
+              .filter((item) => overrides.get(item.id) === false && !choices.moves.has(item.id))
               .map((item) => item.id);
             membersByMessage.set(
               message.id,
@@ -1121,9 +1143,14 @@ router.get(
         edge.leftMessageId,
         edge.rightMessageId,
       ]))];
+      const qualityIds = [...new Set([...associationEndpointIds, ...[...bundlesByMessage]
+        .filter(([, bundle]) => visibleBundleIds.has(bundle.id)).map(([id]) => id)])];
       const associationPreviewRows = associationEndpointIds.length > 0
         ? await db.select({
             id: menaWhatsAppMessages.id,
+            remoteMessageId: menaWhatsAppMessages.remoteMessageId,
+            replyToRemoteId: menaWhatsAppMessages.replyToRemoteId,
+            mediaGroupSource: menaWhatsAppMessages.mediaGroupSource,
             textBody: menaWhatsAppMessages.textBody,
             caption: menaWhatsAppMessages.caption,
             mediaAvailable: menaWhatsAppMessages.mediaAvailable,
@@ -1133,12 +1160,19 @@ router.get(
             eq(menaWhatsAppMessages.workspaceId, workspaceId),
             eq(menaWhatsAppMessages.instanceName, connection.instanceName),
             inArray(menaWhatsAppMessages.groupId, messageGroupIds),
-            inArray(menaWhatsAppMessages.id, associationEndpointIds),
+            inArray(menaWhatsAppMessages.id, qualityIds),
           ))
         : [];
       const associationPreviewById = new Map(
         associationPreviewRows.map((message) => [message.id, message]),
       );
+      const categories = await storedPhotoEvidence(db, workspaceId, qualityIds);
+      const qualityByBundle = new Map<string, string | null>();
+      const membersByBundle = new Map<string, typeof associationPreviewRows>();
+      for (const row of associationPreviewRows) {
+        const id = bundlesByMessage.get(row.id)?.id;
+        if (id) membersByBundle.set(id, [...(membersByBundle.get(id) ?? []), row]);
+      }
       const acceptedAssociationsByBundleId = new Map<
         string,
         WhatsAppAcceptedContentAssociationSummary[]
@@ -1155,7 +1189,19 @@ router.get(
         const timestamp = (message: typeof first) =>
           (message.messageTimestamp ?? message.createdAt)?.toISOString() ?? null;
         const summaries = acceptedAssociationsByBundleId.get(edge.contentBundleId) ?? [];
+        const linkOrigin = edge.decidedBy === "whatsapp-vision-match" ? "vision" :
+          !edge.decidedBy?.startsWith("whatsapp-") ? "manual" :
+          (first.replyToRemoteId && first.replyToRemoteId === second.remoteMessageId) ||
+          (second.replyToRemoteId && second.replyToRemoteId === first.remoteMessageId) ? "reply" :
+          isConfirmedWhatsAppMediaGroupSource(first.mediaGroupSource) ||
+          isConfirmedWhatsAppMediaGroupSource(second.mediaGroupSource) ? "album" : "automatic";
+        const directIssue = bundleConflict([first, second], categories, linkOrigin !== "manual");
+        if (!qualityByBundle.has(edge.contentBundleId)) {
+          qualityByBundle.set(edge.contentBundleId, bundleConflict(membersByBundle.get(edge.contentBundleId) ?? [], categories, false));
+        }
+        const reviewReason = directIssue ?? (qualityByBundle.get(edge.contentBundleId) ? "bundle_conflict" : undefined);
         summaries.push({
+          linkOrigin, reviewReason,
           firstMessageId: edge.leftMessageId,
           secondMessageId: edge.rightMessageId,
           firstText: textPreview(first),
@@ -1176,7 +1222,7 @@ router.get(
       const associationAnchorByBundleId = new Map<string, string>();
       for (const message of rows) {
         const bundleId = bundlesByMessage.get(message.id)?.id;
-        if (bundleId && !associationAnchorByBundleId.has(bundleId)) {
+        if (bundleId && (!associationAnchorByBundleId.has(bundleId) || choices.ads.get(bundleId)===message.id)) {
           associationAnchorByBundleId.set(bundleId, message.id);
         }
       }
@@ -1212,6 +1258,9 @@ router.get(
                 ) ?? 1
               : null,
           contentBundleId: contentBundle?.id ?? null,
+          bundleCoverMediaId: contentBundle ? choices.covers.get(contentBundle.id) ?? null : null,
+          bundlePrimaryAdId: contentBundle ? choices.ads.get(contentBundle.id) ?? null : null,
+          movedFromBundleId: choices.moves.get(message.id)?.from ?? null,
           detachedFromBundleId:
             contentBundle === null
               ? detachedFromBundleByMessage.get(message.id) ?? null

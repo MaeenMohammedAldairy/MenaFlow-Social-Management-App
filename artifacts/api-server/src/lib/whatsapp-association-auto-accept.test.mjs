@@ -357,13 +357,15 @@ test("the pass can still be switched off with a flag", async () => {
 });
 
 test("visionBudget is shared across all groups in one workspace pass and respects skipVisionModelCalls", async () => {
+  const previousFast=process.env.WHATSAPP_PRODUCT_FAST_QUEUE;
+  process.env.WHATSAPP_PRODUCT_FAST_QUEUE="true";
   const workspaceId = "workspace-vision-budget";
   for (const groupId of ["g-b1", "g-b2"]) {
     rows.groups.push({ id: groupId, workspaceId, instanceName: "instance", parentGroupId: null });
     rows.selections.push({ id: `sel-${groupId}`, workspaceId, instanceName: "instance", groupId, selected: true });
     for (let index = 0; index < 2; index++) {
       rows.messages.push({
-        id: `${groupId}-m-${index}`, workspaceId, instanceName: "instance", groupId,
+        id: `${groupId}-m-${index}`, workspaceId, instanceName: "instance", groupId, mediaAvailable:true,
         messageStatus: "received", messageTimestamp: new Date(), createdAt: new Date(),
       });
     }
@@ -386,7 +388,18 @@ test("visionBudget is shared across all groups in one workspace pass and respect
     seenRemaining.length = 0;
     await autoAcceptWhatsAppAssociationsForWorkspace(workspaceId, { skipVisionModelCalls: true });
     assert.deepEqual(seenRemaining, [0, 0], "skipVisionModelCalls starts the workspace pass with zero model calls");
+    await autoAcceptWhatsAppAssociationsForWorkspace(workspaceId);
+    assert.equal(visionCalls[4].groupId, "g-b2", "denied groups get a turn even after a paused pass");
+    assert.deepEqual(seenRemaining.slice(-2),[0,0],"a fast scan cannot refill the same minute's allowance");
+    const now=Date.now();
+    const clock=mock.method(Date,"now",()=>now+60001);
+    try {
+      await autoAcceptWhatsAppAssociationsForWorkspace(workspaceId);
+      assert.deepEqual(seenRemaining.slice(-2),[4,0]);
+    } finally { clock.mock.restore(); }
   } finally {
+    if(previousFast===undefined) delete process.env.WHATSAPP_PRODUCT_FAST_QUEUE;
+    else process.env.WHATSAPP_PRODUCT_FAST_QUEUE=previousFast;
     delete visionCalls.push;
   }
 });
@@ -417,4 +430,19 @@ test("opt-out imported photos stay out of the paid vision queue", async () => {
   await autoAcceptWhatsAppAssociationsForWorkspace("archive-scope");
   assert.equal(visionCalls.some(v => v.workspaceId === "archive-scope"), false);
   assert.equal(visited.includes("archive-scope:group-000"), false);
+});
+
+test('shadow grouping does not fall through to writes by the time rules',async()=>{
+  const old=process.env.WHATSAPP_VISION_GROUPING_SHADOW;
+  try {
+    process.env.WHATSAPP_VISION_GROUPING_SHADOW='true';
+    seed('dryrun',1);
+    passOrder.length=0;
+    const result=await autoAcceptWhatsAppAssociationsForWorkspace('dryrun');
+    assert.equal(result.accepted,0);
+    assert.deepEqual(passOrder,['vision']);
+  } finally {
+    if(old===undefined) delete process.env.WHATSAPP_VISION_GROUPING_SHADOW;
+    else process.env.WHATSAPP_VISION_GROUPING_SHADOW=old;
+  }
 });

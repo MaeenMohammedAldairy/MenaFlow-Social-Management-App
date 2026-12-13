@@ -123,3 +123,13 @@ test("a fact is shown with the label of its kind, and marked without a quote", (
   assert.equal(productExtractionFactLines({ features: "not a list" }).length, 0);
   assert.equal(productExtractionFactLines({ features: [{ value: "  " }] }).length, 0);
 });
+
+test('compare matching written SKU and name across sources without merging or treating buyer quotes as offers',async()=>{
+  const {comparableOffers}=await import('./product-extraction-card-copy.ts');
+  const row=(id,priceLabel,source=id)=>({id,classification:'product',status:'review',senderRole:'unknown',sources:[{text:'فرامة SK-7020',groupName:source,supplierKey:source}],extractedData:{name:'فرامة',sku:'SK-7020',priceLabel}});
+  const result=comparableOffers([row('a','10000 ريال'),row('b','9500 ريال'),row('c','8000','b'),{...row('d','10'),senderRole:'customer'}, {...row('x','10'),sources:[{supplierKey:'x',text:'فرامة'}]}]);
+  assert.deepEqual(result.get('a'),['b: 9500 ريال']);
+  assert.deepEqual(result.get('b'),['a: 10000 ريال']);
+  assert.equal(result.has('d'),false);
+  assert.equal(result.has('x'),false);
+});

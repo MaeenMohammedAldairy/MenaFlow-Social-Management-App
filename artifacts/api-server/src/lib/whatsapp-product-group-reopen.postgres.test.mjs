@@ -36,6 +36,7 @@ test("reopen cannot reset a job concurrently claimed by another PostgreSQL sessi
     id: text("id"), ownerId: text("owner_id"), workspaceId: text("workspace_id"),
     instanceName: text("instance_name"), groupId: text("group_id"), groupJid: text("group_jid"), messageStatus: text("message_status"),
     senderId: text("sender_id"), source: text("source"),
+    textBody: text("text_body"), caption: text("caption"), messageTimestamp: timestamp("message_timestamp", {withTimezone:true}), createdAt: timestamp("created_at", {withTimezone:true}),
     mediaGroupId: text("media_group_id"), mediaGroupSource: text("media_group_source"),
   });
   const groups = pgTable("mena_whatsapp_groups", {
@@ -62,9 +63,10 @@ test("reopen cannot reset a job concurrently claimed by another PostgreSQL sessi
       CREATE TABLE mena_whatsapp_product_extraction_jobs (id text PRIMARY KEY, owner_id text, workspace_id text, message_id text, status text, stage text, attempts integer, ruleset_version text, request_generation integer NOT NULL DEFAULT 0, claim_token text, idempotency_key text, dedupe_key text, last_error text, reason_code text, next_run_at timestamptz, created_at timestamptz, updated_at timestamptz);
       CREATE TABLE mena_product_extraction_sources (workspace_id text, message_id text, suggestion_id text);
       CREATE TABLE mena_product_extraction_suggestions (id text, workspace_id text, version integer, product_id text, extracted_data jsonb);
-      CREATE TABLE mena_whatsapp_messages (id text, owner_id text, workspace_id text, instance_name text, group_id text, group_jid text, message_status text, sender_id text, media_group_id text, media_group_source text, source text);
+      CREATE TABLE mena_whatsapp_messages (id text, owner_id text, workspace_id text, instance_name text, group_id text, group_jid text, message_status text, sender_id text, media_group_id text, media_group_source text, source text, text_body text, caption text, message_timestamp timestamptz, created_at timestamptz default now());
       CREATE TABLE mena_whatsapp_groups (id text, workspace_id text, instance_name text, parent_group_id text);
       CREATE TABLE mena_whatsapp_group_selections (id text, workspace_id text, instance_name text, group_id text, selected boolean, product_auto_extract boolean DEFAULT true, link_automation text DEFAULT 'auto');
+      CREATE TABLE mena_whatsapp_bundle_member_overrides (id text,workspace_id text,bundle_id text,message_id text,included boolean,cover_media_id text,primary_ad boolean,moved_to_bundle_id text);
       CREATE TABLE mena_whatsapp_content_associations (id text, owner_id text, workspace_id text, instance_name text, group_id text, left_message_id text, right_message_id text, decision text, content_bundle_id text, decided_by text, created_at timestamptz DEFAULT now(), updated_at timestamptz DEFAULT now());
       INSERT INTO mena_whatsapp_product_extraction_jobs (id, owner_id, workspace_id, message_id, status, stage, attempts, ruleset_version) VALUES ('job', 'owner', 'workspace', 'message', 'pending', 'received', 0, 'v1');
       INSERT INTO mena_whatsapp_messages (id, owner_id, workspace_id) VALUES ('message', 'owner', 'workspace');

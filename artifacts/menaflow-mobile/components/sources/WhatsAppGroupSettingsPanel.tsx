@@ -1,3 +1,4 @@
+import type { WhatsAppLinkReviewPageSummaryProcessing } from "@workspace/api-client-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -51,7 +52,14 @@ function haptic(): void {
   void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
 }
 
+function duration(seconds: number) {
+  return seconds < 60 ? `${formatArabicNumber(seconds)} ث` : `${formatArabicNumber(Math.ceil(seconds/60))} د`;
+}
+
 export function WhatsAppGroupSettingsPanel({
+  syncPolicy,
+  automaticExtraction,
+  processing,
   visible,
   reloadKey,
   groupId,
@@ -59,6 +67,7 @@ export function WhatsAppGroupSettingsPanel({
   instanceName,
   automation,
   automationSaving,
+  undoPercent,
   autoUndone24h,
   onAutomationChange,
   onWorkflowMutated,
@@ -72,6 +81,10 @@ export function WhatsAppGroupSettingsPanel({
   instanceName?: string | null;
   automation: LinkAutomationMode;
   automationSaving: boolean;
+  syncPolicy?: {syncMessagesEnabled?: boolean;syncImagesEnabled?: boolean;syncVideosEnabled?: boolean};
+  automaticExtraction?: boolean;
+  processing?: WhatsAppLinkReviewPageSummaryProcessing;
+  undoPercent: number | null;
   autoUndone24h: number;
   onAutomationChange: (mode: LinkAutomationMode) => void;
   onWorkflowMutated: (
@@ -196,6 +209,26 @@ export function WhatsAppGroupSettingsPanel({
   return (
     <View style={styles.settingsContent}>
       <View style={styles.settingsSection}>
+        <Text style={[styles.settingsTitle, {color:colors.foreground}]}>إعدادات المعالجة</Text>
+        {([ ["الرسائل",syncPolicy?.syncMessagesEnabled], ["الصور",syncPolicy?.syncImagesEnabled], ["الفيديو",syncPolicy?.syncVideosEnabled], ["استخراج المنتجات تلقائيًا",automaticExtraction] ] as const).map(([name,enabled]) => enabled == null ? null : (
+          <Text key={name} style={[styles.settingsHint,{color:enabled?colors.foreground:colors.warning}]}>{name} · {enabled ? "مفعّل" : "معطّل"}</Text>
+        ))}
+        {syncPolicy?.syncVideosEnabled === false || syncPolicy?.syncImagesEnabled === false ? (
+          <Text style={[styles.settingsHint,{color:colors.mutedForeground}]}>لتنزيل الوسائط المعطّلة، غيّر إعدادات مزامنة اتصال واتساب.</Text>
+        ) : null}
+        {processing ? <>
+          <Text style={[styles.settingsTitle, {color:colors.foreground}]}>آخر ٢٤ ساعة · {formatArabicNumber(processing.received)} رسالة</Text>
+          <Text style={[styles.settingsHint,{color:colors.foreground}]}>بصمات الصور: {formatArabicNumber(processing.analyzed)} من {formatArabicNumber(processing.stored)} محفوظة</Text>
+          {processing.visionMode ? <Text style={[styles.settingsHint,{color:colors.foreground}]}>وضع التحليل البصري بالخادم: {processing.visionMode === "live" ? "مفعّل" : processing.visionMode === "shadow" ? "محاكاة بالبصمات المحفوظة" : "معطّل"}</Text> : null}
+          {processing.automatic != null && processing.conflicts != null ? <Text style={[styles.settingsHint,{color:colors.foreground}]}>روابط تلقائية: {formatArabicNumber(processing.automatic)} · تعارضات معلّقة: {formatArabicNumber(processing.conflicts)}</Text> : null}
+          {processing.expired ? <Text style={[styles.settingsHint,{color:colors.warning}]}>منها صور منتهية الصلاحية: {formatArabicNumber(processing.expired)}</Text> : null}
+          {processing.meanSeconds != null ? <Text style={[styles.settingsHint,{color:colors.mutedForeground}]}>متوسط الانتظار حتى تسجيل البصمة: {duration(processing.meanSeconds)}</Text> : null}
+          {processing.pending || processing.failed ? <Text style={[styles.settingsHint,{color:colors.warning}]}>بانتظار التنزيل: {formatArabicNumber(processing.pending)} · تعذّر: {formatArabicNumber(processing.failed)}</Text> : null}
+          {processing.oldestSeconds !== null ? <Text style={[styles.settingsHint,{color:processing.oldestSeconds>120?colors.warning:colors.foreground}]}>أقدم صورة بلا بصمة منذ {duration(processing.oldestSeconds)}</Text> : null}
+          {processing.p95Seconds !== null ? <Text style={[styles.settingsHint,{color:colors.mutedForeground}]}>وقت تسجيل البصمة لـ ٩٥٪ من الصور المحللة: {duration(processing.p95Seconds)}</Text> : null}
+        </> : null}
+      </View>
+      <View style={styles.settingsSection}>
         <View style={styles.settingsHeaderRow}>
           <Text style={[styles.settingsTitle, { color: colors.foreground }]}>
             وضع ربط الرسائل
@@ -265,9 +298,10 @@ export function WhatsAppGroupSettingsPanel({
               صلاحيات المُرسلين
             </Text>
           </View>
-          {autoUndone24h > 0 ? (
+          {autoUndone24h > 0 || undoPercent !== null ? (
             <Text style={[styles.settingsHint, { color: colors.warning }]}>
-              فصل تلقائي (٢٤ س): {formatArabicNumber(autoUndone24h)}
+              تراجعات المستخدم (٢٤ س): {formatArabicNumber(autoUndone24h)}
+              {undoPercent !== null ? `\nمن روابط آخر ٢٤ س: ${formatArabicNumber(undoPercent)}٪` : null}
             </Text>
           ) : null}
         </View>

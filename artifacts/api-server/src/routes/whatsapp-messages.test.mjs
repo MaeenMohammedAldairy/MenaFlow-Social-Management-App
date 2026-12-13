@@ -16,6 +16,7 @@ const column = (field) => (row) => row[field];
 const count = Symbol("count");
 const order = (field, descending) => ({ field, descending });
 const sql = (parts, ...values) => {
+  if (parts.join("?").includes("jsonb_typeof")) return row => values[0](row) !== "proximity" || values[1](row) || values[2](row)?.note || Math.abs(values[3](row)?.gapMs ?? 0) <= values.at(-1);
   if (parts[0].includes("date_trunc")) return values[0];
   if (parts.join("?").includes("::timestamptz") && values.length === 3) return [new Date(values[0]),new Date(values[1]),values[2]];
   if (values.length === 4 && Array.isArray(values[3])) return row => {

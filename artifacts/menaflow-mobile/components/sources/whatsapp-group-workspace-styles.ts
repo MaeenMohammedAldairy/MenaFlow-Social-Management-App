@@ -486,51 +486,10 @@ export const workspaceStyles = StyleSheet.create({
     fontSize: 12,
     fontWeight: "700",
   },
-  toastBanner: {
-    marginHorizontal: 12,
-    borderWidth: 1,
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 3,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-  },
-  dismissNotice: {
-    width: 44,
-    height: 44,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  toastText: {
-    flex: 1,
-    fontSize: 13,
-    fontWeight: "700",
-    textAlign: "right",
-  },
-  toastAction: {
-    fontSize: 13,
-    fontWeight: "800",
-  },
   bottomBar: {
     paddingHorizontal: 12,
     paddingTop: 8,
     gap: 4,
-  },
-  undoText: {
-    fontSize: 13,
-    fontWeight: "700",
-  },
-  undoBtn: {
-    minHeight: 44,
-    borderRadius: 9,
-    paddingHorizontal: 14,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  undoBtnLabel: {
-    fontSize: 13,
-    fontWeight: "800",
   },
   selectAllLink: {
     fontSize: 12,

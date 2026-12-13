@@ -313,7 +313,9 @@ const workers: WorkerDefinition[] = [
     // slower than the extraction worker it feeds: queueing is a scan, not a
     // deadline.
     name: "product-extraction-queue",
-    intervalMs: 60_000,
+    // More scans increase DB work. Vision pacing is per process, not global.
+    // Require an explicit deployment opt-in; keep quota checks unchanged.
+    intervalMs: process.env.WHATSAPP_PRODUCT_FAST_QUEUE === "true" ? 15_000 : 60_000,
     enabled: () =>
       process.env.WHATSAPP_PRODUCT_AUTOQUEUE_WORKER_ENABLED !== "false",
     run: autoQueueWhatsAppProductExtractions,
@@ -501,8 +503,10 @@ export function startAppWorkerLoops(selectedName = "all"): AppWorkerLoops {
       startBackgroundWorkerLoop(
         worker.name,
         async () => {
-          await worker.run();
-          return 0;
+          const processed = await worker.run();
+          // A full successful media batch merits another poll now. Empty,
+          // deferred and failed passes still sleep; AI loops never hot-drain.
+          return worker.name === "media-download" && typeof processed === "number" && processed >= 24 ? 1 : 0;
         },
         (error, context) => {
           logger.error(
@@ -518,7 +522,7 @@ export function startAppWorkerLoops(selectedName = "all"): AppWorkerLoops {
           );
         },
         worker.intervalMs,
-        false,
+        worker.name === "media-download",
         {
           beforeRun: () => processSchemaGate.shouldRun(),
           suppressErrorLog: (error) => processSchemaGate.noteError(error),

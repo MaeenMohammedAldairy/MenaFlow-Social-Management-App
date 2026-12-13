@@ -55,6 +55,8 @@ const publicationJobErrorLabels: Record<string, string> = {
     "توقّف النشر مؤقتًا لنفاد حصة المنشورات. ستُستأنف المهمة تلقائيًا بعد تجدد الحصة.",
   PRODUCT_NOT_AVAILABLE:
     "المنتج لم يعد معتمداً أو متاحاً للنشر. راجعه ثم أعد المحاولة.",
+  WHATSAPP_BUNDLE_REVIEW_REQUIRED:
+    "تعارض في رسائل المصدر. راجع صور المنتج والسعر ثم أعد اعتماد المنتج قبل النشر.",
   PRODUCT_FIELDS_INCOMPLETE:
     "بيانات المنتج ناقصة (الاسم أو الوصف أو السعر أو الوسائط). أكملها ثم أعد المحاولة.",
   PRODUCT_MEDIA_UNAVAILABLE:

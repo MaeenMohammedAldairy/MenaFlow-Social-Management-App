@@ -32,6 +32,7 @@ import {
   whatsappProductExtractionJobs,
   workspaces,
 } from "@workspace/db";
+import { canonicalWhatsAppSenderId } from "../lib/whatsapp-message-sender.ts";
 import { metaString } from "../lib/meta-inbox-utils";
 import { resolveWhatsAppSourceMediaIds } from "../lib/product-source-media.ts";
 import { existingWorkspaceProductMediaIds, selectedReviewMedia } from "../lib/product-review-media.ts";
@@ -336,9 +337,16 @@ router.get(
           .select({
             suggestionId: productExtractionSources.suggestionId,
             messageId: menaWhatsAppMessages.id,
+            cover: sql<string | null>`(select o.cover_media_id from mena_whatsapp_bundle_member_overrides o
+              where o.workspace_id=${workspaceId} and o.message_id=${menaWhatsAppMessages.id} and o.included and o.cover_media_id is not null
+              and exists(select 1 from mena_whatsapp_content_associations a where a.workspace_id=o.workspace_id and a.decision='accepted' and a.content_bundle_id=o.bundle_id)
+              order by o.updated_at desc limit 1)`,
             textBody: menaWhatsAppMessages.textBody,
             caption: menaWhatsAppMessages.caption,
             senderName: menaWhatsAppMessages.senderName,
+            senderId: menaWhatsAppMessages.senderId,
+            groupId: menaWhatsAppMessages.groupId,
+            instanceName: menaWhatsAppMessages.instanceName,
             messageTimestamp: menaWhatsAppMessages.messageTimestamp,
             groupName: menaWhatsAppGroups.name,
           })
@@ -482,15 +490,19 @@ router.get(
       Array<{
         id: string;
         text: string;
+        supplierKey?: string;
         senderName: string | null;
         messageTimestamp: string | null;
         groupName: string | null;
         mediaPreviews: ProductMediaPreview[];
       }>
     >();
+    const covers = new Map<string,string>();
     for (const source of sourceRows) {
       if (!source.suggestionId) continue;
+      if(source.cover) covers.set(source.suggestionId,source.cover);
       const current = sourcesBySuggestionId.get(source.suggestionId) ?? [];
+      const sender = canonicalWhatsAppSenderId(source.senderId);
       current.push({
         id: source.messageId,
         text: [source.textBody, source.caption]
@@ -498,6 +510,11 @@ router.get(
           .filter((value, index, values) => values.indexOf(value) === index)
           .join("\n"),
         senderName: source.senderName,
+        ...(sender && source.groupId && source.instanceName ? {
+          supplierKey: createHash("sha256")
+            .update(JSON.stringify([workspaceId,source.instanceName,source.groupId,sender]))
+            .digest("hex"),
+        } : {}),
         messageTimestamp: source.messageTimestamp?.toISOString() ?? null,
         groupName: source.groupName,
         mediaPreviews: sourceMediaByMessageId.get(source.messageId) ?? [],
@@ -507,6 +524,11 @@ router.get(
     res.json({
       suggestions: suggestions.map((suggestion) => {
         const suggestionSources = sourcesBySuggestionId.get(suggestion.id) ?? [];
+        const cover = covers.get(suggestion.id);
+        if(cover){
+          for(const source of suggestionSources) source.mediaPreviews = [...source.mediaPreviews].sort((a,b)=>Number(b.id===cover)-Number(a.id===cover));
+          suggestionSources.sort((a,b)=>Number(b.mediaPreviews[0]?.id===cover)-Number(a.mediaPreviews[0]?.id===cover));
+        }
         const storedExtracted = (suggestion.extractedData ?? {}) as {
           name?: string | null;
           description?: string | null;

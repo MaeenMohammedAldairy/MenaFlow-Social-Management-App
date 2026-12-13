@@ -126,7 +126,7 @@ function mediaErrorCode(error: unknown): string {
       : "MEDIA_DOWNLOAD_FAILED";
 }
 
-function isRetryableMediaError(errorCode: string): boolean {
+export function isRetryableMediaError(errorCode: string): boolean {
   if (
     [
       "MEDIA_DOWNLOAD_TIMEOUT",
@@ -143,7 +143,9 @@ function isRetryableMediaError(errorCode: string): boolean {
   ) {
     return true;
   }
-  const status = errorCode.match(/^EVOLUTION_MEDIA_HTTP_(\d{3})$/)?.[1];
+  const status = errorCode.match(
+    /^(?:EVOLUTION_MEDIA|SUPABASE_STORAGE_UPLOAD)_HTTP_(\d{3})$/,
+  )?.[1];
   return Boolean(
     status && [408, 425, 429, 500, 502, 503, 504].includes(Number(status)),
   );
@@ -706,9 +708,7 @@ async function storeDirectMedia(
     // state, or the pending row would be selected forever and starve newer
     // direct media behind the queue's oldest-first limit.
     const exhaustedReason =
-      media.lastError ??
-      media.errorCode ??
-      "MEDIA_DOWNLOAD_ATTEMPTS_EXHAUSTED";
+      media.lastError ?? media.errorCode ?? "MEDIA_DOWNLOAD_ATTEMPTS_EXHAUSTED";
     await db
       .update(menaWhatsAppDirectMessageMedia)
       .set({
@@ -933,7 +933,8 @@ export async function retryWhatsAppMediaDownload(
       ),
     )
     .limit(1);
-  if (!persistedMessage) return false;
+  if (!persistedMessage || persistedMessage.messageStatus === "deleted")
+    return false;
 
   const existingMedia = await db
     .select()
@@ -1160,6 +1161,93 @@ export async function processWhatsAppDirectMediaDownloadQueue(): Promise<number>
   }
 }
 
+// Interleave three live starts and one oldest start. Deduplicate overlapping
+// pages and backfill spare capacity without increasing peak concurrency.
+export function prioritizeMediaBatch<T extends { id: string }>(
+  oldest: T[],
+  live: T[],
+): T[] {
+  const recent = live.slice(0, 18);
+  const freshIds = new Set(recent.map((row) => row.id));
+  const backlog = oldest.filter((row) => !freshIds.has(row.id));
+  const selected: T[] = [];
+  for (let i = 0; i < recent.length; i += 3) {
+    selected.push(...recent.slice(i, i + 3));
+    const reserved = backlog.shift();
+    if (reserved) selected.push(reserved);
+  }
+  return [...selected, ...backlog].slice(0, 24);
+}
+
+export async function selectDueGroupMedia(now = new Date()) {
+  const eligible = and(
+    ne(menaWhatsAppMessages.messageStatus, "deleted"),
+    eq(menaWhatsAppMessages.mediaAvailable, true),
+    eq(menaWhatsAppMessages.mediaDownloadStatus, "pending"),
+    isNotNull(menaWhatsAppMessages.groupId),
+    isNotNull(menaWhatsAppMessages.sourceMediaPayload),
+    notExists(
+      db
+        .select({ id: menaWhatsAppMessageMedia.id })
+        .from(menaWhatsAppMessageMedia)
+        .where(
+          and(
+            eq(
+              menaWhatsAppMessageMedia.workspaceId,
+              menaWhatsAppMessages.workspaceId,
+            ),
+            eq(menaWhatsAppMessageMedia.messageId, menaWhatsAppMessages.id),
+            isNotNull(menaWhatsAppMessageMedia.nextAttemptAt),
+            gt(menaWhatsAppMessageMedia.nextAttemptAt, now),
+          ),
+        ),
+    ),
+  );
+  const oldest = await db
+    .select()
+    .from(menaWhatsAppMessages)
+    .where(eligible)
+    .orderBy(asc(menaWhatsAppMessages.updatedAt), asc(menaWhatsAppMessages.id))
+    .limit(24);
+  // Only a full page can hide a live offer behind a history import. Reuse
+  // the lease filter for both lanes; never reset an attachment's attempt.
+  const cutoff = new Date(now.getTime() - 600_000);
+  const live =
+    oldest.length < 24
+      ? []
+      : await db
+          .select()
+          .from(menaWhatsAppMessages)
+          .where(
+            and(
+              eligible,
+              eq(menaWhatsAppMessages.source, "webhook"),
+              gt(menaWhatsAppMessages.createdAt, cutoff),
+              or(
+                isNull(menaWhatsAppMessages.messageTimestamp),
+                gt(menaWhatsAppMessages.messageTimestamp, cutoff),
+              ),
+            ),
+          )
+          .orderBy(
+            sql`case when coalesce(nullif(trim(${menaWhatsAppMessages.caption}),''),nullif(trim(${menaWhatsAppMessages.textBody}),'')) is not null then 0
+        when ${menaWhatsAppMessages.mediaGroupId} is not null then 1 else 2 end`,
+            asc(menaWhatsAppMessages.createdAt),
+            asc(menaWhatsAppMessages.id),
+          )
+          .limit(18);
+  const messages = prioritizeMediaBatch(oldest, live);
+
+  return {
+    messages,
+    livePriority: live.length,
+    oldestPendingMs: Math.max(
+      0,
+      now.getTime() - (oldest[0]?.updatedAt?.getTime() ?? now.getTime()),
+    ),
+  };
+}
+
 let mediaDownloadWorkerRunning = false;
 
 export async function processWhatsAppMediaDownloadQueue(): Promise<number> {
@@ -1168,56 +1256,28 @@ export async function processWhatsAppMediaDownloadQueue(): Promise<number> {
   const startedAt = performance.now();
 
   try {
-    const now = new Date();
-    const messages = await db
-      .select()
-      .from(menaWhatsAppMessages)
-      .where(
-        and(
-          ne(menaWhatsAppMessages.messageStatus, "deleted"),
-          eq(menaWhatsAppMessages.mediaAvailable, true),
-          eq(menaWhatsAppMessages.mediaDownloadStatus, "pending"),
-          isNotNull(menaWhatsAppMessages.groupId),
-          isNotNull(menaWhatsAppMessages.sourceMediaPayload),
-          notExists(
-            db
-              .select({ id: menaWhatsAppMessageMedia.id })
-              .from(menaWhatsAppMessageMedia)
-              .where(
-                and(
-                  eq(
-                    menaWhatsAppMessageMedia.workspaceId,
-                    menaWhatsAppMessages.workspaceId,
-                  ),
-                  eq(
-                    menaWhatsAppMessageMedia.messageId,
-                    menaWhatsAppMessages.id,
-                  ),
-                  isNotNull(menaWhatsAppMessageMedia.nextAttemptAt),
-                  gt(menaWhatsAppMessageMedia.nextAttemptAt, now),
-                ),
-              ),
-          ),
-        ),
-      )
-      .orderBy(asc(menaWhatsAppMessages.updatedAt), asc(menaWhatsAppMessages.id))
-      .limit(24);
+    const { messages, livePriority, oldestPendingMs } =
+      await selectDueGroupMedia();
 
     let completed = 0;
     // Refill each of the three slots immediately: one slow object should
     // not block the other two. Keep the same peak storage/network pressure.
     let next = 0;
-    await Promise.all(Array.from({ length: Math.min(3, messages.length) }, async () => {
-      while (next < messages.length) {
-        const message = messages[next++]!;
-        try {
-          if (await retryWhatsAppMediaDownload(message)) completed++;
-        } catch (error) {
-          logger.error({ messageId: message.id, reason: mediaErrorCode(error) },
-            "WhatsApp media queue item failed");
+    await Promise.all(
+      Array.from({ length: Math.min(3, messages.length) }, async () => {
+        while (next < messages.length) {
+          const message = messages[next++]!;
+          try {
+            if (await retryWhatsAppMediaDownload(message)) completed++;
+          } catch (error) {
+            logger.error(
+              { messageId: message.id, reason: mediaErrorCode(error) },
+              "WhatsApp media queue item failed",
+            );
+          }
         }
-      }
-    }));
+      }),
+    );
 
     const directCompleted = await processWhatsAppDirectMediaDownloadQueue();
     completed += directCompleted;
@@ -1226,6 +1286,8 @@ export async function processWhatsAppMediaDownloadQueue(): Promise<number> {
       logger.info(
         {
           selected: messages.length,
+          livePriority,
+          oldestPendingMs,
           completed,
           directCompleted,
           totalMs: Math.round(performance.now() - startedAt),

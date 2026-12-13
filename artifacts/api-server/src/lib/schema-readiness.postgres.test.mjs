@@ -157,6 +157,7 @@ test(
         "20261211142532_guard_publication_publish_dates.sql",
         "20261212185117_defer_product_publication_post_fk.sql",
         "20261212202926_ai_usage_by_purpose.sql",
+        "20261213005941_whatsapp_bundle_choices.sql",
       ],
     );
     await applyFiles(admin, schemaName, pre56);
@@ -210,6 +211,7 @@ test(
       "mena_whatsapp_senders.id",
       "mena_whatsapp_link_candidates.id",
       "mena_whatsapp_bundle_member_overrides.id",
+      "mena_whatsapp_bundle_member_overrides.moved_to_bundle_id",
       "mena_workspace_subscriptions.vision_quota_paused_until",
       "mena_workspace_subscription_usage.ai_vision_grouping",
       "mena_workspace_subscription_usage.ai_product_extraction",

@@ -37,6 +37,14 @@ export function formatDuration(ms: number | null | undefined): string {
   return `${formatNumber(Math.round(ms / 100) / 10)} ثانية`;
 }
 
+export function formatWait(seconds: number | null): string {
+  if (seconds == null || !Number.isFinite(seconds)) return "—";
+  if (seconds < 60) return `${formatNumber(seconds)} ث`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${formatNumber(minutes)} د`;
+  return `${formatNumber(Math.floor(minutes / 60))} س ${formatNumber(minutes % 60)} د`;
+}
+
 export function formatInterval(ms: number): string {
   if (ms % 60_000 === 0) return `كل ${formatNumber(ms / 60_000)} دقيقة`;
   if (ms % 1_000 === 0) return `كل ${formatNumber(ms / 1_000)} ثانية`;

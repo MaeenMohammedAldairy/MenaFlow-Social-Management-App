@@ -260,6 +260,13 @@
       "when": 1797107261819,
       "tag": "0036_clean_nico_minoru",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1797123239413,
+      "tag": "0037_whatsapp_bundle_choices",
+      "breakpoints": true
     }
   ]
 }

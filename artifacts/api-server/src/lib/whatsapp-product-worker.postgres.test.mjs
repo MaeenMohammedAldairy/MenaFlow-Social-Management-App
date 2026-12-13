@@ -19,7 +19,7 @@ test("two workers read a bundle once and a failed rerun preserves the previous s
   await admin.connect();
   await admin.query(`CREATE SCHEMA "${schemaName}"`);
   const pool = new pg.Pool(pgConnectionOptions({ application_name: schemaName, options: `-c search_path=${schemaName}` }));
-  const tableNames = ["menaWhatsAppGroupSelections", "menaWhatsAppGroups", "menaWhatsAppMessageMedia", "menaWhatsAppMessages", "menaWhatsAppContentAssociations", "menaProductExtractionEvents", "menaProductMatchCandidates", "productExtractionSources", "productExtractionSuggestions", "products", "whatsappProductExtractionJobs", "workspaces"];
+  const tableNames = ["menaWhatsAppBundleMemberOverrides", "menaWhatsAppGroupSelections", "menaWhatsAppGroups", "menaWhatsAppMessageMedia", "menaWhatsAppMessages", "menaWhatsAppContentAssociations", "menaProductExtractionEvents", "menaProductMatchCandidates", "productExtractionSources", "productExtractionSuggestions", "products", "whatsappProductExtractionJobs", "workspaces"];
   const mocks = [];
   const temp = await mkdtemp(path.join(path.dirname(fileURLToPath(import.meta.url)), ".worker-pg-test-"));
   let releaseModel = () => {};

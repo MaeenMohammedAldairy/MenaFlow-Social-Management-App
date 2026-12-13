@@ -534,6 +534,9 @@ export function ProductExtractionCard({
   onCreateDraft,
   onSelectPriceOption,
   preferredPriceLabel,
+  otherOffers,
+  supplierPriceLabel,
+  onPreferSupplierPrice,
   onPreferPriceLabel,
   onDismiss,
   onRestore,
@@ -554,6 +557,9 @@ export function ProductExtractionCard({
   currencies?: ReadonlyArray<{ code: string; label: string }>;
   onCreateDraft: (answers?: ExtractionQuickAnswers) => void;
   preferredPriceLabel?: string;
+  otherOffers?: readonly string[];
+  supplierPriceLabel?: string;
+  onPreferSupplierPrice?: (label: string) => void;
   onPreferPriceLabel?: (label: string) => void;
   onSelectPriceOption?: (price: string, currency: string | null) => void;
   onDismiss: () => void;
@@ -909,6 +915,12 @@ export function ProductExtractionCard({
         </View>
       ) : null}
 
+      {otherOffers?.length ? (
+        <View style={[styles.priceOptionsBox,{backgroundColor:colors.accent,borderColor:colors.border}]}>
+          <Text style={[styles.helper,{color:colors.foreground}]}>عروض محتملة بالاسم والرمز نفسيهما · مصادر مستقلة</Text>
+          {otherOffers.map((offer,index) => <Text key={index} style={[styles.helper,{color:colors.foreground}]}>{offer}</Text>)}
+        </View>
+      ) : null}
       {canAskQuestions ? (
         <View
           style={[
@@ -1074,20 +1086,27 @@ export function ProductExtractionCard({
           <Text style={[styles.helper, { color: colors.warning, fontWeight: "700" }]}>
             ذُكر أكثر من سعر — اختر السعر المعتمد:
           </Text>
-          {onPreferPriceLabel && [...new Set(priceOptions.map((o) => o.label))].map((label) => {
-            if (!label || !/شمال|جنوب|قديم|جديد/.test(label)) return null;
-            const selected = preferredPriceLabel === label;
-            return (
-              <Pressable key={label} accessibilityRole="button" accessibilityState={{ selected }}
-                hitSlop={4} onPress={() => onPreferPriceLabel(selected ? "" : label)}>
-                <Text style={[styles.link, { color: colors.primary, paddingVertical: 8 }]}>
-                  {selected ? `إلغاء تفضيل «${label}»` : `عرض «${label}» أولًا لهذا المتجر مؤقتًا`}
-                </Text>
-              </Pressable>
-            );
+          {[...new Set(priceOptions.map(o => o.label))].map(label => {
+            if (!label || !/شمال|جنوب|قديم|جديد|سعودي|جمل[ةه]|قطاعي|تجزئ[ةه]/.test(label)) return null;
+            return ([
+              ["المتجر", preferredPriceLabel, onPreferPriceLabel],
+              ["المورّد في المجموعة", supplierPriceLabel, onPreferSupplierPrice],
+            ] as const).map(([scope, preference, setPreference]) => {
+              if (!setPreference) return null;
+              const selected = preference === label;
+              return (
+                <Pressable key={`${scope}:${label}`} accessibilityRole="button" accessibilityState={{ selected }}
+                  hitSlop={4} onPress={() => setPreference(selected ? "" : label)}>
+                  <Text style={[styles.link, { color: colors.primary, paddingVertical: 8 }]}>
+                    {selected ? `إلغاء تفضيل «${label}» لهذا ${scope}` : `عرض «${label}» أولًا لهذا ${scope} مؤقتًا`}
+                  </Text>
+                </Pressable>
+              );
+            });
           })}
-          {[...priceOptions].sort((a, b) => preferredPriceLabel
-            ? Number(b.label === preferredPriceLabel) - Number(a.label === preferredPriceLabel) : 0
+          {[...priceOptions].sort((a, b) =>
+            (supplierPriceLabel ? Number(b.label === supplierPriceLabel) - Number(a.label === supplierPriceLabel) : 0) ||
+            (preferredPriceLabel ? Number(b.label === preferredPriceLabel) - Number(a.label === preferredPriceLabel) : 0)
           ).map((option, index) => {
             const formattedOptionPrice = Number.isFinite(Number(option.price))
               ? formatArabicNumber(Number(option.price))

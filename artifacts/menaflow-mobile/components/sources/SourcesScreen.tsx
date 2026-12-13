@@ -1895,7 +1895,7 @@ function SourcesContent({
         sender: groupMessagesSender,
       });
 
-    const refreshInterval = hasPendingGroupMedia ? 6000 : 30000;
+    const refreshInterval = hasPendingGroupMedia ? 4000 : 30000;
     const refreshTimer = setInterval(() => {
       if (!focusManager.isFocused()) return;
       silentReload();
@@ -3405,6 +3405,7 @@ function SourcesContent({
       />
 
       <WhatsAppGroupWorkspaceModal
+        syncPolicy={syncStatusQuery.data}
         visible={groupMessagesOpen}
         instanceName={connections?.whatsapp?.instanceName ?? null}
         groupJid={activeGroupJid}

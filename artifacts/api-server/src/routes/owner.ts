@@ -1,4 +1,5 @@
-import { aiUsageBreakdown, entitlementsForRow } from "../lib/entitlements.ts";
+import { getWhatsAppLinkReviewSummary } from "../lib/whatsapp-link-review-queries.ts";
+import { aiUsageBreakdown, entitlementsForRow, visionDailyBudget } from "../lib/entitlements.ts";
 import { randomUUID } from "node:crypto";
 import { Router, type IRouter, type Request } from "express";
 import {
@@ -1033,7 +1034,9 @@ router.get("/workspaces/:id", async (req, res) => {
 
   const since7d = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
   const periodKey = workspaceUsagePeriodKeyForSubscription(subscription[0], now);
+  const day = visionDailyBudget(now);
   const [
+    grouping,
     usage,
     members,
     whatsapp,
@@ -1042,6 +1045,20 @@ router.get("/workspaces/:id", async (req, res) => {
     whatsappReplies,
     metaReplies,
   ] = await Promise.all([
+    Promise.all([
+      getWhatsAppLinkReviewSummary(workspaceId, undefined, true),
+      day ? db.select({used:workspaceSubscriptionUsage.aiVisionGrouping})
+        .from(workspaceSubscriptionUsage).where(and(
+          eq(workspaceSubscriptionUsage.workspaceId,workspaceId),
+          eq(workspaceSubscriptionUsage.periodKey,day.periodKey),
+        )).limit(1) : [],
+    ]).then(([summary, daily]) => ({
+      ...summary,
+      daily: day ? {limit:day.limit, used:daily[0]?.used ?? 0} : null,
+    })).catch(error => {
+      logger.warn({err:error}, "Owner grouping summary unavailable");
+      return null;
+    }),
     db
       .select()
       .from(workspaceSubscriptionUsage)
@@ -1105,6 +1122,7 @@ router.get("/workspaces/:id", async (req, res) => {
 
   res.json({
     workspace,
+    grouping,
     subscription: subscription[0] ?? null,
     usage: {
       period: periodKey,

@@ -1207,3 +1207,13 @@ test("bundle editor groups all attachments by their real message owner in displa
     { messageId: "container", files: [files[1]] },
   ]);
 });
+
+test('saved bundle choices survive a reload without changing message timestamps or hiding other evidence',()=>{
+  const common={contentBundleId:'bundle',bundlePrimaryAdId:'ad',bundleCoverMediaId:'cover'};
+  const rows=[message({...common,id:'old',textBody:'تفاصيل',media:[{id:'other',mediaType:'image',downloadStatus:'stored'}]}),
+    message({...common,id:'ad',textBody:'إعلان',createdAt:'2026-01-01T00:00:01Z',media:[{id:'cover',mediaType:'image',downloadStatus:'stored'}]})];
+  const group=groupWhatsAppMessages(JSON.parse(JSON.stringify(rows)))[0];
+  assert.equal(group.text,'إعلان\nتفاصيل');
+  assert.deepEqual(group.media.map(entry=>entry.item.id),['cover','other']);
+  assert.equal(group.messages.length,2);
+});
