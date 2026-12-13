@@ -13,6 +13,7 @@ import {
 import {
   buildVisionMatchInputs,
   groupVisionMatchDecisions,
+  shadowVisionRank,
   matchWhatsAppImagesToTexts,
   visionLinkBlockReason,
   visionReviewSuggestions,
@@ -930,4 +931,73 @@ test('a SOKANY iron is not a SOKANY blender even when no other ad competes', () 
     [photo('iron',1190,{brand:'SOKANY',model:null,category:'مكواة ملابس',visibleText:'SOKANY',isProduct:true,isLogoOnly:false,colors:[]})]);
   assert.equal(decision.decision,'review');
   assert.equal(decision.note,'category_conflict');
+});
+
+test('five-photo DSP album: speed and battery specs are neutral, a second model vetoes the album', () => {
+  const ad = {id:'ad', timestampMs:at(113), text:'ماكينة حلاقة سهلة التنظيف 60823 (DSP) من DSP موديل 60823 السعر فقط 4700 ريال'};
+  const specs = 'Flexible Blades Fit Skin magic IPX 5 WATER PROOF Flex & Safe Shave DOUBLE NET PREVENTS CUTS. magic 90 MIN 6800 RPM POWER 90MIN BATTERY FACE/BODY USE';
+  const images = ['60823 dSP IPX5 90min 6800 RPM 0mm 1mm 2mm', 'No.:60823 DSP 6800 RPM 90 MINUTES 600MAH', 'dSP PROFESSIONAL Create a better life magic', specs, 'dSP PROFESSIONAL Create a better life magic'].map((visibleText,i) =>
+    photo(`p${i}`,[1,2,2,3,3][i],{brand:i===3?null:'DSP',model:i<2?'60823':null,category:'ماكينة حلاقة',colors:[],isLogoOnly:false,isProduct:true,visibleText}));
+  const refs = images.map(({id})=>({id,mediaGroupId:'album',mediaGroupSource:'protocol_association'}));
+  const replay = () => groupVisionMatchDecisions(matchWhatsAppImagesToTexts([ad], images), refs, images)[0];
+  assert.equal(replay().decision.decision,'auto');
+  assert.equal(replay().memberIds.length,5);
+  assert.equal(replay().imageRoles.p3,'specs');
+  assert.ok(shadowVisionRank(replay(),images[0],ad).points >= 75);
+  images[3].fingerprint.category='خلاط كهربائي';
+  assert.equal(replay().decision.note,'mixed_album');
+  images[3].fingerprint.category='ماكينة حلاقة';
+  images[3].fingerprint.model='60824';
+  assert.equal(replay().decision.note,'mixed_album');
+  assert.notEqual(shadowVisionRank(replay(),images[0],ad).tier,'auto');
+  assert.equal(replay().decision.decision,'review');
+});
+
+test('local specs and perceptual similarity survive JPEG resizing without inventing identity', async () => {
+  const { printedSpecifications, perceptualHash, similarPhoto } = await import('./whatsapp-image-fingerprint.ts');
+  const {default: sharp} = await import('sharp');
+  assert.deepEqual(printedSpecifications('DSP 60823 ٦٨٠٠ RPM 600mAh 90 MIN IPX 5 2000W 220V 256GB 50×100 CM 12 PCS 2026'),
+    {speedRPM:6800,batteryMAh:600,durationMinutes:90,waterResistance:'IPX5',powerW:2000,voltageV:220,capacityGB:256,dimensions:'50×100CM',quantity:12});
+  assert.deepEqual(printedSpecifications('90 MIN 120 MIN 1.5W'),{});
+  assert.equal(parseStoredWhatsAppImageFingerprint({model:'6800',visibleText:'6800 RPM'}).model,null);
+  assert.equal(parseStoredWhatsAppImageFingerprint({model:'6800',visibleText:'Model:6800 6800 RPM'}).model,'6800');
+  const raw = Buffer.from(Array.from({length:256*256},(_,i) => (i%256)));
+  const src = sharp(raw,{raw:{width:256,height:256,channels:1}});
+  const hash = await perceptualHash(await src.clone().png().toBuffer());
+  assert.ok(similarPhoto(hash, await perceptualHash(await src.clone().resize(96).jpeg({quality:65}).toBuffer())));
+  assert.ok(!similarPhoto(hash, await perceptualHash(await src.clone().flop().png().toBuffer())));
+  assert.ok(!similarPhoto(undefined,undefined));
+});
+
+test('a two-appliance offer remains review-only even with repeated mixer readings', () => {
+  const ad={id:'ad',timestampMs:at(0),text:'عرض جهازين في جهاز واحد من العربي الخلاط العصارة قوة 450 وات سعة 1500 مل والمضرب اليدوي قوة 500 وات'};
+  const images=[['مضرب يدوي',null,'150watt 7 سرعات'],['خلاط ومضرب يدوي','SC-133','العربي'],['خلاط يدوي','SC-133','HAND MIXER Model:SC-133 7 SPEEDS'],['خلاط كهربائي',null,'SKOEDI'],['خلاط كهربائي','ST-999','450W 220V-240V 50Hz/60Hz 1500ml'],['خلاط يدوي','SC-133','HAND MIXER Model:SC-133']].map(([category,model,visibleText],i)=>photo(`p${i}`,[79,80,82,83,84,85][i],{brand:i===3?'SKOEDI':'العربي',model,visibleText,category,isProduct:true,isLogoOnly:false,colors:[]}));
+  const refs=images.map(({id})=>({id,mediaGroupId:'kitchen',mediaGroupSource:'protocol_association'}));
+  const [group]=groupVisionMatchDecisions(matchWhatsAppImagesToTexts([ad],images),refs,images);
+  assert.equal(group.memberIds.length,6);
+  assert.equal(group.decision.decision,'review');
+  assert.equal(group.decision.note,'mixed_album');
+});
+
+test('one perfume label and three anonymous shots need review without claiming a conflict', () => {
+  const ad = {id:'ad',timestampMs:at(266),text:'أجمل عطور ديموند من إبراق 8 قطع يجنن هدية فخمة 8 روائح مختلفة السعر 6750 فقط السعر للجنوب 20200 فقط'};
+  const images = [1,2,2,3].map((t,i)=>photo(`p${i}`,t,{
+    brand:i===1?'ابراق':null,model:null,category:i<2?'صندوق عطور':'مجموعة عطور',
+    visibleText:i===1?'اجمل عطور ديموند من ابراق 8 قطع يجنن هدية فخمة 8 روائح مختلفة':'',
+    isLogoOnly:false,isProduct:true,colors:[],
+  }));
+  const refs = images.map(({id})=>({id,mediaGroupId:'perfume',mediaGroupSource:'protocol_association'}));
+  const [group] = groupVisionMatchDecisions(matchWhatsAppImagesToTexts([ad],images),refs,images);
+  assert.equal(group.decision.decision,'review');
+  assert.equal(group.decision.note,'weak_album_identity');
+  assert.equal(group.memberIds.length,4);
+});
+
+test('a competing supplier turn blocks lexical links, but another sender does not', () => {
+  const senderId='phone:967777000001';
+  const ad={id:'a',text:'ماكينة حلاقة سهلة التنظيف DSP السعر 4700 ريال',senderId,timestampMs:at(0)};
+  const other={id:'b',text:'خلاط كهربائي للعصائر السعر 7000 ريال',senderId,timestampMs:at(10)};
+  const image={...photo('p',20,{brand:'DSP',model:null,category:'ماكينة حلاقة',visibleText:'DSP ماكينة حلاقة سهلة التنظيف',isProduct:true,isLogoOnly:false,colors:[]}),senderId};
+  assert.equal(matchWhatsAppImagesToTexts([ad,other],[image])[0].note,'nearer_offer');
+  assert.equal(matchWhatsAppImagesToTexts([ad,{...other,senderId:'phone:967777000002'}],[image])[0].decision,'auto');
 });

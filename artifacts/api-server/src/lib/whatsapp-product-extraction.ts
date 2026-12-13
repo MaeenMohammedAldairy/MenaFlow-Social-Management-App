@@ -1,3 +1,4 @@
+import { storedPhotoEvidence, bundleConflict } from "./whatsapp-bundle-quality.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import {
@@ -130,6 +131,7 @@ import {
   findWhatsAppProductBundleSuggestions,
   selectAutoAcceptableProductBundleSuggestions,
   WHATSAPP_PRODUCT_BUNDLE_WINDOW_MS,
+  WHATSAPP_BUNDLE_REASON,
 } from "./whatsapp-association-suggestions.ts";
 import type { ProductAvailability } from "./product-validation.ts";
 import { normalizedProductName } from "./product-utils.ts";
@@ -783,7 +785,7 @@ async function hasUnresolvedAssociation(
   const suggestions = findWhatsAppProductBundleSuggestions(rows);
   const candidates = selectAutoAcceptableProductBundleSuggestions(
     suggestions,
-  ).filter(
+  ).concat([...suggestions.values()].flat().filter(item => item.reason === WHATSAPP_BUNDLE_REASON.reply && item.evidence?.autoAcceptable === false)).filter(
     (suggestion) =>
       suggestion.sourceMessageId === message.id ||
       suggestion.candidateMessageId === message.id,
@@ -1384,6 +1386,20 @@ export async function processProductExtractionJob(
       asc(menaWhatsAppMessages.mediaGroupIndex),
       asc(menaWhatsAppMessages.id),
     );
+  if (sourceMessages.length > 1 || sourceMessages.some(row => row.mediaAvailable && (row.caption || row.textBody))) {
+    const categories = await storedPhotoEvidence(db, job.workspaceId, sourceMessageIds);
+    const issue = bundleConflict(sourceMessages, categories, false);
+    if (issue) {
+      await updateJob(job, {
+        status: "waiting_association", stage: "association", reasonCode: "WAITING_ASSOCIATION",
+        lastError: `WHATSAPP_BUNDLE_${issue.toUpperCase()}`,
+        nextRunAt: new Date(Date.now() + 60 * 60_000),
+        attempts: sql`greatest(${whatsappProductExtractionJobs.attempts} - 1, 0)`,
+        event: { event: extractionEventForReason("WAITING_ASSOCIATION") },
+      });
+      return;
+    }
+  }
   // A live album may gain a read-only archive sibling. Never send that
   // sibling as implicit context until the merchant has queued it explicitly.
   const archived = sourceMessages.filter(m => m.source === "archive").map(m => m.id);
@@ -1679,7 +1695,8 @@ export async function processProductExtractionJob(
       .filter((item) =>
         isConfirmedWhatsAppMediaGroupSource(item.mediaGroupSource),
       )
-      .map((item) => item.mediaGroupExpectedCount ?? 0),
+      .map((item) => group?.transferredIds?.includes(item.id) ? 0 :
+        (item.mediaGroupExpectedCount ?? 0) - (item.mediaGroupId ? group?.excludedAlbumCounts?.[item.mediaGroupId] ?? 0 : 0)),
   );
   // The album's arrival state, kept for the reason code at the end of the run:
   // «complete» is evidence that every declared photo arrived; «sealed_partial»
@@ -1878,7 +1895,11 @@ export async function processProductExtractionJob(
       "PRODUCT_EXTRACTION_PROCEEDING_WITHOUT_FAILED_MEDIA",
     );
   }
-  const sources: ProductExtractionSource[] = sourceMessages.map((item) => ({
+  // Prefer the merchant's ad when reading a new generation. Leave chronology
+  // intact for conflict checks, timestamps and coverage fingerprints.
+  const orderedSources = group?.primaryAdId ? [...sourceMessages].sort((a,b)=>
+    Number(b.id===group.primaryAdId)-Number(a.id===group.primaryAdId)) : sourceMessages;
+  const sources: ProductExtractionSource[] = orderedSources.map((item) => ({
     id: item.id,
     // One group identity for the whole bundle, so the model reads the caption
     // with its photos instead of each message as a case of one.
@@ -2778,6 +2799,8 @@ export async function hasActiveExtractionQuotaPause(
 export async function autoQueueWhatsAppProductExtractions(): Promise<number> {
   if (autoQueueRunning) return 0;
   autoQueueRunning = true;
+  const started = performance.now();
+  const cpuBefore = process.cpuUsage();
   try {
     const page = await workspacesWithSelectedGroups(
       autoQueueCursor,
@@ -2831,8 +2854,14 @@ export async function autoQueueWhatsAppProductExtractions(): Promise<number> {
     }
 
     if (plan.visit.length > 0) {
+      // Includes concurrent activity on the same process, not per-tenant cost.
+      const cpu = process.cpuUsage(cpuBefore);
       logger.info(
         {
+          fastQueue: process.env.WHATSAPP_PRODUCT_FAST_QUEUE === "true",
+          durationMs: Math.round(performance.now() - started),
+          processCpuMs: Math.round((cpu.user + cpu.system) / 1000),
+          processRssMiB: Math.round(process.memoryUsage.rss() / 1048576),
           workspaces: plan.visit.length,
           restarted: plan.restarted,
           queued,

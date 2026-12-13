@@ -455,7 +455,11 @@ export function groupWhatsAppMessages(
         entry,
       ]),
     ).values()];
-    const text = [...new Set(chronologicalMessages.flatMap((message) =>
+    const cover = group.messages[0]?.bundleCoverMediaId;
+    if (cover) group.media.sort((a,b)=>Number(b.item.id===cover)-Number(a.item.id===cover));
+    const primary = group.messages[0]?.bundlePrimaryAdId;
+    const displayOrder = primary ? [...chronologicalMessages].sort((a,b)=>Number(b.id===primary)-Number(a.id===primary)) : chronologicalMessages;
+    const text = [...new Set(displayOrder.flatMap((message) =>
       [message.textBody, message.caption]
         .filter((value): value is string => Boolean(value?.trim()))
         .map((value) => value.trim()),

@@ -5,6 +5,11 @@ export type LinkAutomationMode = "auto" | "suggest" | "manual";
 export type SenderRole = "supplier" | "buyer" | "unknown";
 export type SenderTrust = "trusted" | "normal" | "muted";
 
+export function reviewTier(item: {confidence?: number | null; evidence?: Record<string,unknown> | null}) {
+  if (["time_gap", "separate_offers", "category_conflict", "nearer_offer", "mixed_album", "vision_conflict", "model_conflict", "price_conflict", "brand_only", "incomplete_album"].includes(String(item.evidence?.note))) return "conflict";
+  return (item.confidence ?? 0) >= 0.75 ? "strong" : "review";
+}
+
 /** Group direct siblings only: transitive suggestions are not confirmed products. */
 export function groupProductReviews<T extends {
   groupId: string;
@@ -13,7 +18,7 @@ export function groupProductReviews<T extends {
 }>(items: readonly T[], pending: boolean): T[][] {
   const groups = new Map<string, T[]>();
   items.forEach((item, index) => {
-    const conflict = ["category_conflict", "nearer_offer", "mixed_album", "vision_conflict", "model_conflict", "price_conflict", "brand_only", "incomplete_album"].includes(String(item.evidence?.note));
+    const conflict = reviewTier(item) === "conflict";
     const key = pending && !conflict
       ? JSON.stringify([item.groupId, item.sourceMessage.id])
       : `single:${index}`;
@@ -153,7 +158,6 @@ export async function runLinkReviewDecisionBatches<T>(
   return outcome;
 }
 
-/** Arabic summary for a partially-applied batch; `null` when nothing failed. */
 /**
  * Says that accepting this link folded another product card into this one.
  *
@@ -171,14 +175,27 @@ export function describeLinkReviewMergeNotice(mergedBundleCount: number): string
     : `دُمجت ${formatArabicNumber(mergedBundleCount)} حزم أخرى في هذه الحزمة. يمكنك التراجع الآن.`;
 }
 
+function countedLinks(count: number, links: boolean): string {
+  if (count === 1) return links ? "رابط واحد" : "قرار واحد";
+  if (count === 2) return links ? "رابطين" : "قرارين";
+  const noun = count >= 3 && count <= 10 ? (links ? "روابط" : "قرارات") : (links ? "رابطًا" : "قرارًا");
+  return `${formatArabicNumber(count)} ${noun}`;
+}
+
+export function describeLinkSuccess(count: number): string {
+  return `تم اعتماد ${countedLinks(count, true)} بنجاح.`;
+}
+
 export function describeLinkReviewBatchOutcome(
-  outcome: { succeeded: unknown[]; failed: unknown[] },
+  outcome: { succeeded: readonly unknown[]; failed: readonly unknown[] },
+  links = false,
 ): string | null {
-  if (outcome.failed.length === 0) return null;
-  if (outcome.succeeded.length === 0) {
-    return `تعذر تطبيق ${formatArabicNumber(outcome.failed.length)} قرار. أعد المحاولة بعد لحظات.`;
-  }
-  return `تم تطبيق ${formatArabicNumber(outcome.succeeded.length)} قرار، وتعذر ${formatArabicNumber(outcome.failed.length)}. أعد المحاولة لإكمال الباقي.`;
+  if (!outcome.failed.length) return null;
+  const verb = links ? "اعتماد" : "تطبيق";
+  const saved = outcome.succeeded.length
+    ? `تم ${verb} ${countedLinks(outcome.succeeded.length, links)}. `
+    : "";
+  return `${saved}تعذّر ${verb} ${countedLinks(outcome.failed.length, links)}.`;
 }
 
 const RULE_LABELS: Record<string, string> = {
@@ -303,6 +320,17 @@ export function formatGapAr(gapMs: unknown): string | null {
   return `بفارق ${formatArabicNumber(minutes)} د ${direction}`;
 }
 
+export function savedLinkWarning(reason?: string): string {
+  switch (reason) {
+    case "time_gap": return "أكثر من ١٠ دقائق بين الرسالتين";
+    case "category_conflict": return "اختلاف نوع المنتج — تحقّق من الصورة والإعلان";
+    case "price_conflict": return "أسعار متعارضة";
+    case "model_conflict": return "موديلات مختلفة";
+    case "separate_offers": return "قد تكون هذه عروضًا منفصلة";
+    default: return reason ? "تعارض بين أعضاء الحزمة" : "";
+  }
+}
+
 export function linkEvidenceChips(input: {
   rule?: string | null;
   reason?: string | null;
@@ -316,11 +344,14 @@ export function linkEvidenceChips(input: {
       input.reason,
     ),
   ];
-  if (evidence.note === "mixed_album" || evidence.note === "vision_conflict") {
+  if (evidence.note === "weak_album_identity") {
+    chips.unshift("معظم الصور بلا علامة أو نص واضح — تأكّد أنها للمنتج نفسه");
+  } else if (evidence.note === "mixed_album" || evidence.note === "vision_conflict") {
     chips.unshift("تعارض بصري — راجع كل صورة قبل الربط");
   } else if (evidence.note === "model_conflict") {
     chips.unshift("اختلاف في الموديل");
   }
+  if (evidence.note === "time_gap" || evidence.note === "separate_offers") chips.unshift(savedLinkWarning(evidence.note));
   if (evidence.note === "category_conflict") chips.unshift("نوع المنتج في الصورة يختلف عن الإعلان");
   if (evidence.note === "nearer_offer") chips.unshift("يوجد إعلان أقرب إلى وقت الصورة");
   if (evidence.note === "brand_only") chips.unshift("العلامة وحدها لا تؤكد المنتج");
@@ -328,6 +359,20 @@ export function linkEvidenceChips(input: {
   if (evidence.note === "incomplete_album") chips.unshift("تحليل الألبوم غير مكتمل — راجع الصور");
   if (typeof evidence.expectedImages === "number" && typeof evidence.analyzedImages === "number") {
     chips.push(`الصور المحللة: ${formatArabicNumber(evidence.analyzedImages)} من ${formatArabicNumber(evidence.expectedImages)}`);
+  }
+  if (typeof evidence.similarPhotos === "number" && evidence.similarPhotos > 0) chips.push("صور متشابهة بصريًا");
+  if (evidence.specifications && typeof evidence.specifications === "object") {
+    const specs = evidence.specifications as Record<string,unknown>;
+    const labels = Object.entries({speedRPM:"RPM",batteryMAh:"mAh",powerW:"W",voltageV:"V",durationMinutes:"دقيقة",capacityGB:"GB",quantity:"قطعة"})
+      .filter(([key]) => typeof specs[key] === "number" && Number.isFinite(specs[key]))
+      .map(([key,unit]) => `${specs[key]} ${unit}`);
+    if (labels.length) chips.push(`من الصور: ${labels.slice(0,3).join(" · ")}`);
+  }
+  if (evidence.imageRoles && typeof evidence.imageRoles === "object") {
+    const roles = new Set(Object.values(evidence.imageRoles));
+    const hints = Object.entries({multiple:"عدة منتجات", price:"قائمة أسعار", specs:"مواصفات", size:"مقاسات", color:"ألوان", accessory:"ملحقات", packaging:"تغليف", use:"طريقة الاستخدام", side:"جانب المنتج", logo:"شعار"})
+      .filter(([key]) => roles.has(key)).map(([,name]) => name);
+    if (hints.length) chips.push(`محتوى محتمل: ${hints.slice(0, 3).join(" · ")}`);
   }
   if (evidence.analysisPaused === true) chips.push("التحليل متوقف مؤقتًا — ستتم إعادة المحاولة");
   if (typeof evidence.reviewSample === "number") chips.push(`استنادًا إلى ${formatArabicNumber(evidence.reviewSample)} قرار مراجعة`);
@@ -339,7 +384,7 @@ export function linkEvidenceChips(input: {
   const gap = formatGapAr(evidence.gapMs);
   if (gap) chips.push(gap);
   if (typeof input.confidence === "number" && input.confidence > 0) {
-    chips.push(`ثقة ${formatArabicNumber(Math.round(input.confidence * 100))}٪`);
+    chips.push(`درجة المطابقة ${formatArabicNumber(Math.round(input.confidence * 100))} من 100`);
   }
   return [...new Set(chips)];
 }

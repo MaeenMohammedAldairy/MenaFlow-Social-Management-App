@@ -16,9 +16,9 @@ import {
   db,
   menaWhatsAppContentAssociations,
   menaWhatsAppMessages,
+  menaWhatsAppMessageMedia,
 } from "@workspace/db";
 import { menaWhatsAppBundleMemberOverrides } from "@workspace/db/schema";
-import { isConfirmedWhatsAppMediaGroupSource } from "./whatsapp-album-relations.ts";
 import { isOptionalWhatsAppTableUnavailable } from "./whatsapp-content-association-logic.ts";
 import {
   GROUP_REOPEN_MEMBER_LIMIT,
@@ -26,9 +26,13 @@ import {
 } from "./whatsapp-product-group-reopen.ts";
 
 export class WhatsAppBundleOverrideError extends Error {
-  readonly code: "BUNDLE_NOT_FOUND" | "MESSAGE_NOT_IN_BUNDLE" | "BUNDLE_TOO_LARGE";
+  readonly code:
+    | "BUNDLE_NOT_FOUND"
+    | "MESSAGE_NOT_IN_BUNDLE"
+    | "BUNDLE_TOO_LARGE"
+    | "INVALID_CHOICE";
 
-  constructor(code: "BUNDLE_NOT_FOUND" | "MESSAGE_NOT_IN_BUNDLE" | "BUNDLE_TOO_LARGE") {
+  constructor(code: WhatsAppBundleOverrideError["code"]) {
     super(code);
     this.code = code;
   }
@@ -38,195 +42,351 @@ export class WhatsAppBundleOverrideError extends Error {
 export async function getWhatsAppBundleMemberOverrides(
   workspaceId: string,
   bundleIds: readonly string[],
-): Promise<Map<string, Map<string, boolean>>> {
-  const result = new Map<string, Map<string, boolean>>();
+  reader: Pick<typeof db, "select"> = db,
+) {
+  const members = new Map<string, Map<string, boolean>>();
+  const covers = new Map<string, string>();
+  const ads = new Map<string, string>();
+  const moves = new Map<string, { from: string; to: string }>();
+  const result = { members, covers, ads, moves };
   const ids = [...new Set(bundleIds.filter(Boolean))];
   if (ids.length === 0 || !menaWhatsAppBundleMemberOverrides) return result;
-  let rows: { bundleId: string; messageId: string; included: boolean }[];
+  let rows;
   try {
-    rows = await db
+    rows = await reader
       .select({
         bundleId: menaWhatsAppBundleMemberOverrides.bundleId,
         messageId: menaWhatsAppBundleMemberOverrides.messageId,
         included: menaWhatsAppBundleMemberOverrides.included,
+        cover: menaWhatsAppBundleMemberOverrides.coverMediaId,
+        primary: menaWhatsAppBundleMemberOverrides.primaryAd,
+        to: menaWhatsAppBundleMemberOverrides.movedToBundleId,
       })
       .from(menaWhatsAppBundleMemberOverrides)
-      .where(and(
-        eq(menaWhatsAppBundleMemberOverrides.workspaceId, workspaceId),
-        inArray(menaWhatsAppBundleMemberOverrides.bundleId, ids),
-      ));
+      .where(
+        and(
+          eq(menaWhatsAppBundleMemberOverrides.workspaceId, workspaceId),
+          inArray(menaWhatsAppBundleMemberOverrides.bundleId, ids),
+        ),
+      );
   } catch (error) {
     if (!isOptionalWhatsAppTableUnavailable(error)) throw error;
     return result;
   }
   for (const row of rows) {
-    const members = result.get(row.bundleId) ?? new Map<string, boolean>();
-    members.set(row.messageId, row.included);
-    result.set(row.bundleId, members);
+    const entries = members.get(row.bundleId) ?? new Map<string, boolean>();
+    entries.set(row.messageId, row.included);
+    members.set(row.bundleId, entries);
+    if (row.cover) covers.set(row.bundleId, row.cover);
+    if (row.primary) ads.set(row.bundleId, row.messageId);
+    if (row.to) moves.set(row.messageId, { from: row.bundleId, to: row.to });
   }
   return result;
 }
 
-async function assertMessagesBelongToBundle(
-  workspaceId: string,
-  bundleId: string,
-  messageIds: readonly string[],
-): Promise<void> {
-  // Explicit edge endpoints of the bundle and their confirmed album ids.
-  const edgeRows = await db
-    .select({
-      leftMessageId: menaWhatsAppContentAssociations.leftMessageId,
-      rightMessageId: menaWhatsAppContentAssociations.rightMessageId,
-    })
-    .from(menaWhatsAppContentAssociations)
-    .where(and(
-      eq(menaWhatsAppContentAssociations.workspaceId, workspaceId),
-      eq(menaWhatsAppContentAssociations.contentBundleId, bundleId),
-      eq(menaWhatsAppContentAssociations.decision, "accepted"),
-    ));
-  const explicitIds = new Set(edgeRows.flatMap((row) => [row.leftMessageId, row.rightMessageId]));
-  const priorOverrides = await db
-    .select({ messageId: menaWhatsAppBundleMemberOverrides.messageId })
-    .from(menaWhatsAppBundleMemberOverrides)
-    .where(and(
-      eq(menaWhatsAppBundleMemberOverrides.workspaceId, workspaceId),
-      eq(menaWhatsAppBundleMemberOverrides.bundleId, bundleId),
-    ));
-  if (explicitIds.size === 0 && priorOverrides.length === 0) {
-    throw new WhatsAppBundleOverrideError("BUNDLE_NOT_FOUND");
-  }
-  const albumIds = explicitIds.size > 0
-    ? await db
-        .select({ mediaGroupId: menaWhatsAppMessages.mediaGroupId, mediaGroupSource: menaWhatsAppMessages.mediaGroupSource })
-        .from(menaWhatsAppMessages)
-        .where(and(
-          eq(menaWhatsAppMessages.workspaceId, workspaceId),
-          inArray(menaWhatsAppMessages.id, [...explicitIds]),
-        ))
-        .then((rows) => new Set(rows.flatMap((row) =>
-          row.mediaGroupId && isConfirmedWhatsAppMediaGroupSource(row.mediaGroupSource)
-            ? [row.mediaGroupId]
-            : [],
-        )))
-    : new Set<string>();
-  const targets = await db
-    .select({
-      id: menaWhatsAppMessages.id,
-      mediaGroupId: menaWhatsAppMessages.mediaGroupId,
-      mediaGroupSource: menaWhatsAppMessages.mediaGroupSource,
-    })
-    .from(menaWhatsAppMessages)
-    .where(and(
-      eq(menaWhatsAppMessages.workspaceId, workspaceId),
-      inArray(menaWhatsAppMessages.id, [...messageIds]),
-    ));
-  const priorSet = new Set(priorOverrides.map((row) => row.messageId));
-  if (targets.length !== messageIds.length) {
-    throw new WhatsAppBundleOverrideError("MESSAGE_NOT_IN_BUNDLE");
-  }
-  for (const target of targets) {
-    const inAlbum = Boolean(
-      target.mediaGroupId &&
-      albumIds.has(target.mediaGroupId) &&
-      isConfirmedWhatsAppMediaGroupSource(target.mediaGroupSource),
-    );
-    if (!explicitIds.has(target.id) && !inAlbum && !priorSet.has(target.id)) {
-      throw new WhatsAppBundleOverrideError("MESSAGE_NOT_IN_BUNDLE");
-    }
-  }
-}
+export type BundleUpdate = {
+  messageId: string;
+  included: boolean;
+  coverMediaId?: string;
+  primaryAd?: boolean;
+};
 
 export async function setWhatsAppBundleMemberOverrides(input: {
   workspaceId: string;
   decidedBy: string;
   bundleId: string;
-  updates: readonly { messageId: string; included: boolean }[];
-}): Promise<{ updated: number; detachedMessageIds: string[]; remainingMemberIds: string[] }> {
-  const updates = [...new Map(input.updates.map((item) => [item.messageId, item])).values()];
-  if (updates.length === 0) {
-    return { updated: 0, detachedMessageIds: [], remainingMemberIds: [] };
-  }
-  if (updates.length > GROUP_REOPEN_MEMBER_LIMIT) {
+  moveToBundleId?: string;
+  updates: readonly BundleUpdate[];
+}) {
+  const { workspaceId, bundleId, updates, moveToBundleId: destination } = input;
+  const ids = updates.map((item) => item.messageId);
+  const invalid = () => new WhatsAppBundleOverrideError("INVALID_CHOICE");
+  if (
+    !ids.length ||
+    new Set(ids).size !== ids.length ||
+    destination === bundleId ||
+    updates.filter((u) => u.primaryAd).length > 1 ||
+    updates.filter((u) => u.coverMediaId).length > 1 ||
+    updates.some(
+      (u) => (u.primaryAd || u.coverMediaId) && (!u.included || destination),
+    ) ||
+    (destination && updates.some((u) => u.included !== updates[0].included))
+  )
+    throw invalid();
+  if (ids.length > GROUP_REOPEN_MEMBER_LIMIT)
     throw new WhatsAppBundleOverrideError("BUNDLE_TOO_LARGE");
-  }
-  const messageIds = updates.map((item) => item.messageId);
-  await assertMessagesBelongToBundle(input.workspaceId, input.bundleId, messageIds);
-  const ownerRows = await db
-    .select({ id: menaWhatsAppMessages.id, ownerId: menaWhatsAppMessages.ownerId })
-    .from(menaWhatsAppMessages)
-    .where(and(
-      eq(menaWhatsAppMessages.workspaceId, input.workspaceId),
-      inArray(menaWhatsAppMessages.id, messageIds),
-    ));
-  const ownerById = new Map(ownerRows.map((row) => [row.id, row.ownerId]));
-
-  await db.transaction(async (transaction) => {
-    await transaction.execute(
-      sql`select pg_advisory_xact_lock(hashtextextended(json_build_array(${input.workspaceId}::text, 'bundle-override', ${input.bundleId}::text)::text, 41771))`,
+  const { resolveProductGroup } = await import("./whatsapp-product-group.ts");
+  const overrides = menaWhatsAppBundleMemberOverrides;
+  const edges = menaWhatsAppContentAssociations;
+  return db.transaction(async (tx) => {
+    const findEdge = async (id: string) =>
+      (
+        await tx
+          .select({
+            left: edges.leftMessageId,
+            right: edges.rightMessageId,
+            groupId: edges.groupId,
+            instanceName: edges.instanceName,
+          })
+          .from(edges)
+          .where(
+            and(
+              eq(edges.workspaceId, workspaceId),
+              eq(edges.contentBundleId, id),
+              eq(edges.decision, "accepted"),
+            ),
+          )
+          .limit(1)
+      )[0];
+    const scope = await findEdge(bundleId);
+    if (!scope) throw new WhatsAppBundleOverrideError("BUNDLE_NOT_FOUND");
+    // Same group lock as association decisions, including both ends of a transfer.
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtextextended(json_build_array(${workspaceId}::text, ${scope.instanceName}::text, ${scope.groupId}::text)::text, 41771))`,
     );
-    for (const update of updates) {
-      await transaction
-        .insert(menaWhatsAppBundleMemberOverrides)
+    const component = async (id: string) => {
+      const edge = await findEdge(id);
+      if (
+        !edge ||
+        edge.groupId !== scope.groupId ||
+        edge.instanceName !== scope.instanceName
+      )
+        throw invalid();
+      for (const seed of [edge.left, edge.right]) {
+        const group = await resolveProductGroup(workspaceId, seed, tx);
+        if (group && !group.conflict && group.bundleId === id) return group;
+      }
+      return null;
+    };
+    const source = await component(bundleId);
+    const target = destination ? await component(destination) : null;
+    // Cannot detach a transferred member again. Use an explicit return to its
+    // original bundle first, so a stale undo cannot overwrite a later move.
+    const incoming = await tx
+      .select({ id: overrides.messageId })
+      .from(overrides)
+      .where(
+        and(
+          eq(overrides.workspaceId, workspaceId),
+          eq(overrides.movedToBundleId, bundleId),
+          inArray(overrides.messageId, ids),
+        ),
+      );
+    if (
+      incoming.some((m) =>
+        updates.some((u) => u.messageId === m.id && !u.included),
+      )
+    )
+      throw invalid();
+    const previous = await getWhatsAppBundleMemberOverrides(
+      workspaceId,
+      [bundleId],
+      tx,
+    );
+    const returning = Boolean(destination && updates[0].included);
+    if (destination && (!source || !target)) throw invalid();
+    const sourceIds = new Set(
+      source?.memberIds ??
+        [scope.left, scope.right].filter(
+          (id) => previous.members.get(bundleId)?.get(id) !== false,
+        ),
+    );
+    const targetIds = new Set(target?.memberIds);
+    const all = [...new Set([...sourceIds, ...targetIds, ...ids])];
+    const messages = await tx
+      .select({
+        id: menaWhatsAppMessages.id,
+        ownerId: menaWhatsAppMessages.ownerId,
+        sender: menaWhatsAppMessages.senderId,
+        text: menaWhatsAppMessages.textBody,
+        caption: menaWhatsAppMessages.caption,
+      })
+      .from(menaWhatsAppMessages)
+      .where(
+        and(
+          eq(menaWhatsAppMessages.workspaceId, workspaceId),
+          eq(menaWhatsAppMessages.instanceName, scope.instanceName),
+          eq(menaWhatsAppMessages.groupId, scope.groupId),
+          eq(menaWhatsAppMessages.messageStatus, "received"),
+          inArray(menaWhatsAppMessages.id, all),
+        ),
+      );
+    if (messages.length !== all.length)
+      throw new WhatsAppBundleOverrideError("MESSAGE_NOT_IN_BUNDLE");
+    if (destination) {
+      if (
+        !messages[0].sender ||
+        messages.some((m) => m.sender !== messages[0].sender)
+      )
+        throw invalid();
+      const from = returning ? targetIds : sourceIds;
+      const to = returning ? sourceIds : targetIds;
+      if (
+        from.size - ids.length < 2 ||
+        to.size + ids.length > GROUP_REOPEN_MEMBER_LIMIT
+      )
+        throw invalid();
+      const veto = await tx
+        .select({ id: edges.id })
+        .from(edges)
+        .where(
+          and(
+            eq(edges.workspaceId, workspaceId),
+            sql`${edges.decision} <> 'accepted'`,
+            sql`((${inArray(edges.leftMessageId, ids)} and ${inArray(edges.rightMessageId, [...to])}) or (${inArray(edges.rightMessageId, ids)} and ${inArray(edges.leftMessageId, [...to])}))`,
+          ),
+        )
+        .limit(1);
+      if (veto.length) throw invalid();
+    }
+    const media = await tx
+      .select({
+        id: menaWhatsAppMessageMedia.id,
+        messageId: menaWhatsAppMessageMedia.messageId,
+        type: menaWhatsAppMessageMedia.mediaType,
+        status: menaWhatsAppMessageMedia.downloadStatus,
+      })
+      .from(menaWhatsAppMessageMedia)
+      .where(
+        and(
+          eq(menaWhatsAppMessageMedia.workspaceId, workspaceId),
+          inArray(menaWhatsAppMessageMedia.messageId, ids),
+        ),
+      );
+    const scopeFilter = and(
+      eq(overrides.workspaceId, workspaceId),
+      eq(overrides.bundleId, bundleId),
+    );
+    let membershipChanged = false;
+    for (const item of updates) {
+      const id = item.messageId;
+      const row = messages.find((m) => m.id === id)!;
+      const wasDetached = previous.members.get(bundleId)?.get(id) === false;
+      if (
+        !sourceIds.has(id) &&
+        !(wasDetached && item.included && !item.primaryAd && !item.coverMediaId)
+      )
+        throw new WhatsAppBundleOverrideError("MESSAGE_NOT_IN_BUNDLE");
+      if (previous.moves.get(id)?.to !== (returning ? destination : undefined))
+        throw invalid();
+      if (item.primaryAd && !row.text?.trim() && !row.caption?.trim())
+        throw invalid();
+      const files = media.filter((m) => m.messageId === id);
+      if (
+        item.coverMediaId &&
+        !files.some(
+          (m) =>
+            m.id === item.coverMediaId &&
+            m.type === "image" &&
+            m.status === "stored",
+        )
+      )
+        throw invalid();
+      if (
+        destination &&
+        !returning &&
+        (!files.length ||
+          files.some((m) => m.type !== "image" || m.status !== "stored") ||
+          row.text?.trim() ||
+          row.caption?.trim())
+      )
+        throw invalid();
+      if (!item.included && !files.length) throw invalid();
+      if (!source && (!item.included || item.primaryAd || item.coverMediaId))
+        throw invalid();
+      if (item.primaryAd)
+        await tx
+          .update(overrides)
+          .set({ primaryAd: false })
+          .where(and(scopeFilter, eq(overrides.primaryAd, true)));
+      if (item.coverMediaId)
+        await tx
+          .update(overrides)
+          .set({ coverMediaId: null })
+          .where(and(scopeFilter, sql`${overrides.coverMediaId} is not null`));
+      if (returning)
+        await tx
+          .delete(overrides)
+          .where(
+            and(
+              eq(overrides.workspaceId, workspaceId),
+              eq(overrides.bundleId, destination!),
+              eq(overrides.messageId, id),
+              eq(overrides.included, true),
+            ),
+          );
+      const changes = {
+        included: item.included,
+        decidedBy: input.decidedBy,
+        updatedAt: new Date(),
+        movedToBundleId: item.included ? null : (destination ?? null),
+        ...(!item.included
+          ? { primaryAd: false, coverMediaId: null }
+          : { primaryAd: item.primaryAd, coverMediaId: item.coverMediaId }),
+      };
+      await tx
+        .insert(overrides)
         .values({
           id: randomUUID(),
-          ownerId: ownerById.get(update.messageId)!,
-          workspaceId: input.workspaceId,
-          bundleId: input.bundleId,
-          messageId: update.messageId,
-          included: update.included,
-          decidedBy: input.decidedBy,
-          updatedAt: new Date(),
+          workspaceId,
+          bundleId,
+          messageId: id,
+          ownerId: row.ownerId,
+          ...changes,
         })
         .onConflictDoUpdate({
           target: [
-            menaWhatsAppBundleMemberOverrides.workspaceId,
-            menaWhatsAppBundleMemberOverrides.bundleId,
-            menaWhatsAppBundleMemberOverrides.messageId,
+            overrides.workspaceId,
+            overrides.bundleId,
+            overrides.messageId,
           ],
-          set: {
-            included: update.included,
-            decidedBy: input.decidedBy,
-            updatedAt: new Date(),
-          },
+          set: changes,
         });
+      if (item.included !== !wasDetached) membershipChanged = true;
+      if (item.included) sourceIds.add(id);
+      else sourceIds.delete(id);
     }
+    // Re-resolve after edits. A stale split or conflicting destination must roll
+    // back both halves, including any queued work. Presentation alone is free.
+    if (membershipChanged) {
+      const seen = new Set<string>();
+      for (const seed of [...ids, ...sourceIds, ...targetIds]) {
+        if (seen.has(seed)) continue;
+        const group = await resolveProductGroup(workspaceId, seed, tx);
+        if (
+          !group ||
+          group.conflict ||
+          (destination &&
+            group.bundleId !== (sourceIds.has(seed) ? bundleId : destination))
+        )
+          throw invalid();
+        if (group.memberIds.length > GROUP_REOPEN_MEMBER_LIMIT)
+          throw new WhatsAppBundleOverrideError("BUNDLE_TOO_LARGE");
+        for (const member of group.memberIds) {
+          if (
+            seen.has(member) ||
+            (destination &&
+              sourceIds.has(member) !== (group.bundleId === bundleId))
+          )
+            throw invalid();
+          seen.add(member);
+        }
+        await reopenWhatsAppProductExtractionGroup(
+          {
+            workspaceId,
+            messageIds: group.memberIds,
+            reason: "association_reverted",
+          },
+          tx,
+        );
+      }
+    }
+    return {
+      updated: updates.length,
+      detachedMessageIds: updates
+        .filter((u) => !u.included)
+        .map((u) => u.messageId),
+      remainingMemberIds: [...sourceIds].sort(),
+    };
   });
-
-  // Re-arm both halves after commit: the remaining bundle loses the detached
-  // photos, and detached photos (with their detached album siblings) are read
-  // as their own offer instead of staying frozen under the old card.
-  // Dynamic import avoids a static cycle with the pure grouping resolver.
-  const { resolveProductGroup } = await import("./whatsapp-product-group.ts");
-  const detachedMessageIds = updates.filter((item) => !item.included).map((item) => item.messageId);
-  const remainingMemberIds = new Set<string>();
-  for (const update of updates) {
-    const resolved = await resolveProductGroup(input.workspaceId, update.messageId);
-    if (!resolved || resolved.conflict) continue;
-    if (resolved.bundleId === input.bundleId) {
-      for (const id of resolved.memberIds) remainingMemberIds.add(id);
-    }
-  }
-  const reopenTargets: string[][] = [];
-  if (remainingMemberIds.size > 0) reopenTargets.push([...remainingMemberIds]);
-  const seenDetached = new Set<string>();
-  for (const id of detachedMessageIds) {
-    if (seenDetached.has(id)) continue;
-    const resolved = await resolveProductGroup(input.workspaceId, id);
-    const groupIds = resolved && !resolved.conflict ? resolved.memberIds : [id];
-    for (const member of groupIds) seenDetached.add(member);
-    reopenTargets.push(groupIds);
-  }
-  for (const target of reopenTargets) {
-    if (target.length === 0 || target.length > GROUP_REOPEN_MEMBER_LIMIT) continue;
-    await reopenWhatsAppProductExtractionGroup({
-      workspaceId: input.workspaceId,
-      messageIds: target,
-      reason: "association_reverted",
-    });
-  }
-  return {
-    updated: updates.length,
-    detachedMessageIds,
-    remainingMemberIds: [...remainingMemberIds].sort(),
-  };
 }

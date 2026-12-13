@@ -38,6 +38,7 @@ import {
   absoluteLinkReviewMediaUrl,
   describeLinkRuleAr,
   linkEvidenceChips,
+  savedLinkWarning,
   linkActionLabel,
   linkRejectionSummary,
   reviewPhotoSelection,
@@ -64,6 +65,7 @@ export type LightboxMediaItem = {
 };
 
 type Props = {
+  videosDisabled?: boolean;
   compact?: boolean;
   forceDetails?: boolean;
   shortDetail?: boolean;
@@ -333,6 +335,7 @@ function MessageBody({ children }: { children: React.ReactNode }) {
 }
 
 export function WhatsAppMessageGroupCard({
+  videosDisabled,
   group,
   compact = false,
   forceDetails = false,
@@ -374,6 +377,10 @@ export function WhatsAppMessageGroupCard({
     [group],
   );
 
+  const qualityWarning = group.acceptedContentAssociations.find(
+    (pair) => pair.reviewReason && pair.reviewReason !== "bundle_conflict",
+  )?.reviewReason ?? group.acceptedContentAssociations.find(pair => pair.reviewReason)?.reviewReason;
+
   const highlight = (value: string) => {
     const term = search.trim();
     if (!term) return value;
@@ -410,6 +417,7 @@ export function WhatsAppMessageGroupCard({
     setBrokenImageIds((curr) => (curr[id] ? curr : { ...curr, [id]: true }));
 
   const sourceMessage =
+    group.messages.find(m=>m.id===m.bundlePrimaryAdId) ??
     group.messages.find((message) =>
       Boolean(message.textBody?.trim() || message.caption?.trim()),
     ) ?? group.messages[0];
@@ -480,7 +488,7 @@ export function WhatsAppMessageGroupCard({
   const canEditBundle = Boolean(
     group.contentBundleId &&
     onToggleBundleMember &&
-    (bundleMembers.length >= 2 ||
+    (group.messages.some(m=>Boolean(m.textBody?.trim() || m.caption?.trim())) || bundleMembers.length >= 2 ||
       (bundleMembers.length === 1 &&
         bundleMembers[0].messageId !== sourceMessageId)),
   );
@@ -515,19 +523,32 @@ export function WhatsAppMessageGroupCard({
         ? "مشارك آخر"
         : null;
 
+  const skippedVideos = videosDisabled && group.messages.some(m =>
+    ["video", "videomessage"].includes(m.messageType?.toLowerCase() ?? "") && m.mediaDownloadStatus === "not_required" && !m.mediaAvailable);
+  const correction = /(?:تعديل|تصحيح|تحديث)\s+(?:ال)?سعر|السعر الجديد|بدل السعر السابق/u.test(group.text);
+  const readings = group.associationSuggestions.map(s => hydratedLinkReviewsByPair?.get(
+    undirectedMessagePairKey(s.sourceMessageId,s.candidateMessageId))?.evidence);
+  const waiting = readings.find(e => typeof e?.expectedImages === "number" && typeof e.analyzedImages === "number" && e.analyzedImages < e.expectedImages);
   // Decide at most ONE primary status pill (zero pill clutter!)
   const primaryStatus: {
     label: string;
     tone: "green" | "amber" | "red" | "blue" | "muted";
   } | null = (() => {
+    if (qualityWarning || readings.some(e => ["mixed_album","model_conflict","category_conflict","price_conflict","separate_offers"].includes(String(e?.note)))) return {label:"تعارض يحتاج مراجعة",tone:"amber"};
+    if (group.mediaExpired) return {label:"وسائط منتهية",tone:"amber"};
     if (group.mediaFailed) return { label: "تعذر تحميل وسيط", tone: "red" };
     if (jobStatus === "failed") return { label: "فشل التحليل", tone: "red" };
-    if (quotaPaused) return { label: "متوقّف للحصة", tone: "amber" };
+    if (quotaPaused || waiting?.analysisPaused) return { label: "متوقّف للحصة", tone: "amber" };
+    if (waiting && !group.mediaPending) return {
+      label:`بانتظار تحليل الصور · ${formatArabicNumber(Number(waiting.analyzedImages))}/${formatArabicNumber(Number(waiting.expectedImages))}`,tone:"blue",
+    };
     if (jobStatus === "processing" || jobStatus === "pending") {
       return { label: "جارٍ التحليل", tone: "blue" };
     }
     if (jobStatus === "waiting_media" || group.mediaPending) {
-      return { label: "جارٍ تحميل الوسائط", tone: "amber" };
+      const total = group.messages.filter(m => m.mediaAvailable).length;
+      const ready = group.messages.filter(m => m.mediaAvailable && m.mediaDownloadStatus === "stored").length;
+      return { label: total > 1 && ready < total ? `جارٍ تحميل الوسائط · ${formatArabicNumber(ready)}/${formatArabicNumber(total)}` : "جارٍ تحميل الوسائط", tone: "amber" };
     }
     if (
       group.associationSuggestions.length > 0 ||
@@ -547,9 +568,7 @@ export function WhatsAppMessageGroupCard({
     if (coverage === "current") {
       return { label: "تم التحليل", tone: "green" };
     }
-    if (group.mediaExpired) {
-      return { label: "وسائط منتهية", tone: "amber" };
-    }
+
     if (group.contentBundleId && group.messages.length > 1) {
       return { label: "حزمة مرتبطة", tone: "blue" };
     }
@@ -577,7 +596,7 @@ export function WhatsAppMessageGroupCard({
   const reviewLabel = () => {
     if (converting) return "جارٍ الإضافة للمراجعة…";
     if (jobStatus === "failed") return "إعادة محاولة التحليل";
-    if (quotaPaused) return "إضافة للمراجعة لاحقًا";
+    if (quotaPaused || waiting?.analysisPaused) return "إضافة للمراجعة لاحقًا";
     if (pendingSuggestionCount) return "إضافة للمراجعة دون ربط";
     if (limitedMedia) {
       if (!group.text.trim() && !visualMedia.length)
@@ -848,6 +867,8 @@ export function WhatsAppMessageGroupCard({
       {!priceLine && compactInquiry && inquiryExpanded && primaryStatus ? (
         <StatusPill label={primaryStatus.label} tone={primaryStatus.tone} />
       ) : null}
+      {skippedVideos ? <Text style={[styles.savedAssociationPreview,{color:colors.warning}]}>مزامنة الفيديو معطّلة في إعدادات الاتصال.</Text> : null}
+      {correction ? <Text style={[styles.savedAssociationPreview,{color:colors.warning}]}>تعديل سعر محتمل · راجع المنتج السابق قبل إنشاء منتج جديد.</Text> : null}
       {/* Layer 2: Adaptive Visual Media Grid (Photos + Videos) */}
 
       {visualMedia.length === 1 ? (
@@ -1632,7 +1653,7 @@ export function WhatsAppMessageGroupCard({
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel="تعديل الحزمة"
-                  accessibilityHint="فتح قائمة الرسائل لاختيار ما يُفصل من الحزمة"
+                  accessibilityHint="اختيار الغلاف والإعلان الأساسي أو فصل الصور ونقلها"
                   disabled={Boolean(bundleMemberPendingKey)}
                   onPress={() =>
                     group.contentBundleId && onEditBundle(group.contentBundleId)
@@ -1690,8 +1711,19 @@ export function WhatsAppMessageGroupCard({
               ) : null}
             </View>
           </View>
+          {savedAssociations.length > 0 ? (
+            <Text style={[styles.savedAssociationPreview, { color: qualityWarning ? colors.warning : colors.mutedForeground }]}>
+              {qualityWarning ? `تحتاج مراجعة · ${savedLinkWarning(qualityWarning)}` :
+                group.acceptedContentAssociations.every(pair => pair.linkOrigin) ? "لا تعارض ظاهر في البيانات المتاحة" : "لم تُقيّم الحزمة"}
+            </Text>
+          ) : null}
           {savedAssociationsExpanded
             ? savedAssociations.map((association) => {
+                const reasons = new Set(association.pairs.map(pair => {
+                  const stored = group.acceptedContentAssociations.find(edge => edge.firstMessageId === pair.firstMessageId && edge.secondMessageId === pair.secondMessageId);
+                  const origin = stored?.linkOrigin === "reply" ? "رد مباشر على الرسالة" : stored?.linkOrigin === "album" ? "ربط تلقائي بألبوم مؤكّد" : stored?.linkOrigin === "vision" ? "مطابقة بصرية" : stored?.linkOrigin === "automatic" ? "ربط تلقائي بقواعد الرسائل" : stored?.linkOrigin === "manual" ? "قرار يدوي" : "رابط محفوظ";
+                  return [origin, savedLinkWarning(stored?.reviewReason)].filter(Boolean).join(" · ");
+                }));
                 const firstPair = association.pairs[0];
                 const actionKey =
                   association.pairs.length === 1 && firstPair
@@ -1785,7 +1817,7 @@ export function WhatsAppMessageGroupCard({
                         { color: colors.foreground },
                       ]}
                     >
-                      ١ · {primaryPreview}
+                      {[...reasons].join("\n")}{"\n"}١ · {primaryPreview}
                     </Text>
                     {renderThumbStrip(association.primary)}
                     <Text
@@ -2133,6 +2165,7 @@ function useBundleMembers(group: DisplayedWhatsAppMessageGroup) {
 // Keep the draft outside the virtualized message list; only the member list scrolls.
 export function WhatsAppBundleEditor({
   group,
+  destinations,
   onOpenMedia,
   onSave,
   busy,
@@ -2140,11 +2173,27 @@ export function WhatsAppBundleEditor({
 }: {
   group: DisplayedWhatsAppMessageGroup;
   onOpenMedia: NonNullable<Props["onOpenMedia"]>;
-  onSave: (ids: string[]) => Promise<boolean>;
+  destinations: { id: string; label: string }[];
+  onSave: (
+    ids: string[],
+    choice?: {
+      primaryAd?: boolean;
+      coverMediaId?: string;
+      moveToBundleId?: string;
+      returnTo?: string;
+    },
+  ) => Promise<boolean>;
   busy: boolean;
   onCancel: () => void;
 }) {
   const colors = useColors();
+  const [target, setTarget] = useState<string>();
+  const [selected, setSelected] = useState<{
+    id: string;
+    primaryAd?: boolean;
+    coverMediaId?: string;
+    returnTo?: string;
+  }>();
   const [excluded, setExcluded] = useState<string[]>([]);
   const [failed, setFailed] = useState(false);
   const lightboxItems = useGroupLightboxItems(group);
@@ -2163,7 +2212,51 @@ export function WhatsAppBundleEditor({
     0,
   );
 
-  const disabled = busy || !detachedCount;
+  const disabled =
+    busy ||
+    (!detachedCount && !selected) ||
+    Boolean(target && !destinations.some((d) => d.id === target));
+  const label = selected?.returnTo
+    ? "إعادة الصورة إلى الأصل"
+    : selected?.primaryAd
+      ? "حفظ الإعلان الأساسي"
+      : selected?.coverMediaId
+        ? "حفظ الغلاف"
+        : target
+          ? "نقل الصور"
+          : "حفظ وفصل الرسائل";
+  const choose = (title: string, active: boolean, onPress: () => void) => (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ selected: active, disabled: busy }}
+      disabled={busy}
+      onPress={onPress}
+      style={{
+        minHeight: 44,
+        justifyContent: "center",
+        backgroundColor: active ? colors.accent : colors.secondary,
+        borderRadius: 10,
+        paddingHorizontal: 12,
+      }}
+    >
+      <Text
+        numberOfLines={2}
+        style={[
+          styles.actionText,
+          { color: active ? colors.primary : colors.foreground },
+        ]}
+      >
+        {active ? "✓ " : ""}
+        {title}
+      </Text>
+    </Pressable>
+  );
+  const pick = (value: NonNullable<typeof selected>) => {
+    setSelected(value);
+    setTarget(undefined);
+    setExcluded([]);
+    setFailed(false);
+  };
   return (
     <>
       <View
@@ -2187,8 +2280,22 @@ export function WhatsAppBundleEditor({
       </View>
       <ScrollView contentContainerStyle={{ padding: 14, gap: 10 }}>
         <Text style={[styles.hintText, { color: colors.foreground }]}>
-          اختر الرسائل لفصلها مع جميع مرفقاتها دون حذفها.
+          اختر الغلاف أو الإعلان الأساسي، أو حدّد المرفقات للفصل أو النقل دون
+          حذفها.
         </Text>
+        {group.messages
+          .filter((m) => m.textBody?.trim() || m.caption?.trim())
+          .map((m) => (
+            <View key={m.id}>
+              {choose(
+                `الإعلان الأساسي: ${m.textBody?.trim() || m.caption?.trim()}`,
+                selected?.primaryAd
+                  ? selected.id === m.id
+                  : m.bundlePrimaryAdId === m.id,
+                () => pick({ id: m.id, primaryAd: true }),
+              )}
+            </View>
+          ))}
         {bundleMembers.map((member, i) => {
           const detach = excluded.includes(member.messageId);
 
@@ -2211,10 +2318,16 @@ export function WhatsAppBundleEditor({
                 accessibilityLabel={`فصل الرسالة ${i + 1} مع ${member.files.length} من الوسائط`}
                 accessibilityState={{ checked: detach }}
                 aria-checked={detach}
-                disabled={busy || (!detach && excluded.length >= 50)}
+                disabled={
+                  busy ||
+                  Boolean(message?.movedFromBundleId) ||
+                  (!detach && excluded.length >= 50)
+                }
                 style={styles.memberHeading}
                 onPress={() => {
                   setFailed(false);
+                  setSelected(undefined);
+                  if (detach && excluded.length === 1) setTarget(undefined);
                   setExcluded((ids) =>
                     detach
                       ? ids.filter((id) => id !== member.messageId)
@@ -2253,7 +2366,13 @@ export function WhatsAppBundleEditor({
                     { color: detach ? colors.warning : colors.primary },
                   ]}
                 >
-                  {detach ? "ستُفصل" : "فصل"}
+                  {message?.movedFromBundleId
+                    ? "منقولة"
+                    : detach
+                      ? target
+                        ? "ستنقل"
+                        : "ستُفصل"
+                      : "تحديد"}
                 </Text>
               </Pressable>
 
@@ -2338,9 +2457,47 @@ export function WhatsAppBundleEditor({
                   ),
                 )}
               </View>
+              {member.files.map((file, j) =>
+                file.mediaType === "image" &&
+                file.downloadStatus === "stored" ? (
+                  <View key={file.id}>
+                    {choose(
+                      `غلاف الحزمة · صورة ${i + 1}.${j + 1}`,
+                      (selected?.coverMediaId ??
+                        group.messages[0]?.bundleCoverMediaId) === file.id,
+                      () =>
+                        pick({ id: member.messageId, coverMediaId: file.id }),
+                    )}
+                  </View>
+                ) : null,
+              )}
+              {message?.movedFromBundleId
+                ? choose(
+                    "إعادة إلى الحزمة الأصلية",
+                    Boolean(selected?.returnTo && selected.id === message.id),
+                    () =>
+                      pick({
+                        id: message.id,
+                        returnTo: message.movedFromBundleId!,
+                      }),
+                  )
+                : null}
             </View>
           );
         })}
+        {detachedCount && destinations.length ? (
+          <>
+            <Text style={[styles.hintText, { color: colors.foreground }]}>
+              نقل الصور بلا نص إلى حزمة أخرى للمورّد نفسه؟
+            </Text>
+            {choose("فصل فقط", !target, () => setTarget(undefined))}
+            {destinations.map((d) => (
+              <View key={d.id}>
+                {choose(d.label, target === d.id, () => setTarget(d.id))}
+              </View>
+            ))}
+          </>
+        ) : null}
       </ScrollView>
       <View style={[styles.editorFooter, { borderTopColor: colors.border }]}>
         <Text
@@ -2351,22 +2508,29 @@ export function WhatsAppBundleEditor({
           ]}
         >
           {failed
-            ? "تعذّر الفصل. بقي تحديدك محفوظًا، أعد المحاولة."
-            : detachedCount
-              ? `سيُفصل عند الحفظ: ${detachedMembers.length} من الرسائل · ${detachedCount} من المرفقات${excluded.length >= 50 ? " (الحد الأقصى)" : ""}`
-              : "لم تُحدّد رسائل للفصل"}
+            ? "تعذّر الحفظ. تحقّق من المورّد ومن بقاء رسالتين في الحزمة عند النقل."
+            : selected
+              ? label
+              : target
+                ? `سيُنقل ${detachedCount} من المرفقات`
+                : detachedCount
+                  ? `سيُفصل عند الحفظ: ${detachedMembers.length} من الرسائل · ${detachedCount} من المرفقات${excluded.length >= 50 ? " (الحد الأقصى)" : ""}`
+                  : "لم تُحدّد تغييرات"}
         </Text>
         <View style={styles.editorActions}>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="حفظ وفصل الرسائل"
+            accessibilityLabel={label}
             accessibilityState={{ disabled, busy }}
             disabled={disabled}
             onPress={async () => {
               setFailed(false);
               if (
                 !(await onSave(
-                  detachedMembers.map((member) => member.messageId),
+                  selected
+                    ? [selected.id]
+                    : detachedMembers.map((member) => member.messageId),
+                  selected ?? (target ? { moveToBundleId: target } : undefined),
                 ))
               )
                 setFailed(true);
@@ -2396,7 +2560,7 @@ export function WhatsAppBundleEditor({
                 },
               ]}
             >
-              {busy ? "جارٍ الفصل…" : "حفظ وفصل الرسائل"}
+              {busy ? "جارٍ الحفظ…" : label}
             </Text>
           </Pressable>
           <Pressable

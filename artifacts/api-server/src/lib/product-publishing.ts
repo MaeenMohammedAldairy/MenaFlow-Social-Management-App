@@ -150,6 +150,11 @@ async function preparePost(job: PublicationJob) {
     await markActionRequired(job, "PRODUCT_FIELDS_INCOMPLETE");
     return null;
   }
+  const { publicationSourceConflict } = await import("./whatsapp-bundle-quality.ts");
+  if (await publicationSourceConflict(job.workspaceId, job.productId, product.verifiedAt)) {
+    await markActionRequired(job, "WHATSAPP_BUNDLE_REVIEW_REQUIRED");
+    return null;
+  }
   const [connection] = await db
     .select()
     .from(menaMetaConnections)

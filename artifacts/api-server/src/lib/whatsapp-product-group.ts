@@ -41,6 +41,11 @@ export type ProductGroupResolution = {
   /** All message ids that must be read together, in send order (self always included). */
   memberIds: string[];
   bundleId: string | null;
+  /** Protocol counts include deliberately removed photos, never wait on them. */
+  excludedAlbumCounts?: Record<string,number>;
+  transferredIds?: string[];
+  primaryAdId?: string;
+  coverMediaId?: string;
   /** True when stored state contradicts itself (mixed accepted components / refused album sibling). Never auto-resolved. */
   conflict: boolean;
 };
@@ -61,8 +66,9 @@ export type ProductGroupResolution = {
 export async function resolveProductGroup(
   workspaceId: string,
   messageId: string,
+  reader: Pick<typeof db,"select"> = db,
 ): Promise<ProductGroupResolution | null> {
-  const [message] = await db
+  const [message] = await reader
     .select({
       instanceName: menaWhatsAppMessages.instanceName,
       groupId: menaWhatsAppMessages.groupId,
@@ -88,7 +94,7 @@ export async function resolveProductGroup(
     albumIds: string[],
   ): Promise<{ id: string; mediaGroupId: string | null }[]> => {
     if (albumIds.length === 0) return [];
-    return db
+    return reader
       .select({
         id: menaWhatsAppMessages.id,
         mediaGroupId: menaWhatsAppMessages.mediaGroupId,
@@ -105,7 +111,7 @@ export async function resolveProductGroup(
 
   // Single scan of `mena_whatsapp_content_associations` for this group, reused
   // across direct lookup, sibling-album lookup, and final album expansion.
-  const associationRows = await db
+  const associationRows = await reader
     .select({
       leftMessageId: menaWhatsAppContentAssociations.leftMessageId,
       rightMessageId: menaWhatsAppContentAssociations.rightMessageId,
@@ -121,15 +127,17 @@ export async function resolveProductGroup(
     ));
 
   let bundle = groupWhatsAppContentAssociations([messageId], associationRows).get(messageId) ?? null;
-  let bundleOverridesLoaded = false;
-  let bundleOverrides: ReadonlyMap<string, boolean> | undefined;
-  const loadBundleOverrides = async (bundleId: string) => {
-    if (!bundleOverridesLoaded) {
-      bundleOverridesLoaded = true;
-      bundleOverrides = (await getWhatsAppBundleMemberOverrides(workspaceId, [bundleId])).get(bundleId);
-    }
-    return bundleOverrides;
-  };
+  const activeIds = associationRows.flatMap(edge => edge.decision === "accepted" && edge.contentBundleId ? [edge.contentBundleId] : []);
+  const choices = await getWhatsAppBundleMemberOverrides(workspaceId,activeIds,reader);
+  // Resolve the destination component without expanding the transferred photo's
+  // protocol album into it. Original album membership is never rewritten.
+  const move = choices.moves.get(messageId);
+  if (move) {
+    const edge = associationRows.find(row => row.decision === "accepted" && row.contentBundleId === move.to);
+    if (!edge) return {...result,conflict:true};
+    bundle = groupWhatsAppContentAssociations([edge.leftMessageId],associationRows).get(edge.leftMessageId) ?? null;
+    if (bundle?.id !== move.to) return {...result,conflict:true};
+  }
 
   // Cache confirmed album members fetched for the initial message so final
   // expansion doesn't re-query the exact same single-album ID.
@@ -159,10 +167,10 @@ export async function resolveProductGroup(
     // A photo explicitly detached from this bundle by the merchant does not
     // join it (and does not conflict with it): it forms a split-off group with
     // any other album siblings detached from the same bundle.
-    const overrides = await loadBundleOverrides(bundle.id);
+    const overrides = choices.members.get(bundle.id);
     if (overrides && overrides.get(messageId) === false) {
       const detachedIds = members
-        .filter((item) => overrides.get(item.id) === false)
+        .filter((item) => overrides.get(item.id) === false && !choices.moves.has(item.id))
         .map((item) => item.id)
         .sort();
       return {
@@ -172,14 +180,14 @@ export async function resolveProductGroup(
     }
   }
   if (!bundle) return result;
-  const overrides = await loadBundleOverrides(bundle.id);
+  const overrides = choices.members.get(bundle.id);
   if (overrides?.get(messageId) === false) {
     return { ...result, memberIds: [messageId] };
   }
 
   // Expand only albums actually represented by the accepted component. Verify
   // every candidate against explicit decisions and other accepted components.
-  const acceptedMembers = await db
+  const acceptedMembers = await reader
     .select({ mediaGroupId: menaWhatsAppMessages.mediaGroupId, mediaGroupSource: menaWhatsAppMessages.mediaGroupSource })
     .from(menaWhatsAppMessages)
     .where(and(
@@ -226,12 +234,33 @@ export async function resolveProductGroup(
       }
     }
   }
+  const transferredIds: string[] = [];
+  const excluded = new Map<string,number>();
+  for (const member of albumMembers) {
+    if (member.mediaGroupId && overrides?.get(member.id) === false) {
+      excluded.set(member.mediaGroupId,(excluded.get(member.mediaGroupId) ?? 0)+1);
+    }
+  }
+  for (const [id, transfer] of choices.moves) {
+    if (transfer.to !== bundle.id) continue;
+    if (associationRows.some(row => row.decision !== "accepted" &&
+        ((row.leftMessageId === id && unifiedMemberIds.has(row.rightMessageId)) ||
+         (row.rightMessageId === id && unifiedMemberIds.has(row.leftMessageId))))) {
+      return {...result,conflict:true};
+    }
+    transferredIds.push(id);
+    unifiedMemberIds.add(id);
+  }
   const memberIds = [...unifiedMemberIds]
     .filter((id) => overrides?.get(id) !== false)
     .sort();
   if (memberIds.length === 0) return result;
   return {
     ...result,
+    ...(excluded.size ? {excludedAlbumCounts:Object.fromEntries(excluded)} : {}),
+    ...(transferredIds.length ? {transferredIds:transferredIds.sort()} : {}),
+    ...(choices.ads.has(bundle.id) && memberIds.includes(choices.ads.get(bundle.id)!) ? {primaryAdId:choices.ads.get(bundle.id)} : {}),
+    ...(choices.covers.has(bundle.id) ? {coverMediaId:choices.covers.get(bundle.id)} : {}),
     bundleId: memberIds.length > 1 ? bundle.id : null,
     memberIds,
   };

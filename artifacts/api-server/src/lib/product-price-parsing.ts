@@ -169,9 +169,10 @@ const currencyPhraseAtStart = new RegExp(String.raw`^\s*(${CURRENCY_PHRASE.sourc
 function localPriceLabel(before: string, after: string, value: string): string | undefined {
   if (Number(value) < 1 || Number(value) >= 100_000_000 ||
       /^\s*(?:أشهر|اشهر|شهر|سنوات|سنة|سنه|عام|إلى|الى|وات|واط|سم|كجم|كيلو|لتر|قطعة|حبات|%|٪)/u.test(after)) return;
+  if (/^\s*(?:rpm|mah|kw|gb|hz|pcs|cm|mm|watts?\b|w\b|ml\b|kg\b|دورة|دقيق[ةه]|مل(?:ي|ل)?(?![\p{L}])|حب[ةه]|قطع(?:ة|ه)?(?![\p{L}]))/iu.test(after)) return;
   const lead = before.replace(/[*_~`]/g, "").trim().replace(/[. :،-]+ب?$/, "").trim();
   const tail = after.replace(/^[*_~` :،-]+/, "").trim();
-  const prefix = lead.match(/(?:^|\s)((?:لل|ال)?(?:جنوب|شمال)ي?[ةه]?|(?:العمل[ةه] )?(?:ال|بال)?(?:قديم|جديد)[ةه]?|(?:مع|بدون) (?:ال)?علب[ةه]|(?:ال)?(?:أصلي|اصلي|عادي)|(?:بال)?سعودي|(?:ال)?(?:لون|مقاس|حجم) [\p{L}]{2,12})$/u)?.[1];
+  const prefix = lead.match(/(?:^|\s)((?:لل|ال)?(?:جنوب|شمال)ي?[ةه]?|(?:العمل[ةه] )?(?:ال|بال)?(?:قديم|جديد)[ةه]?|(?:مع|بدون) (?:ال)?علب[ةه]|(?:ال)?(?:أصلي|اصلي|عادي|تجاري|جمل[ةه]|قطاعي|مفرق|تجزئ[ةه])|(?:بال)?سعودي|(?:ال)?(?:لون|مقاس|حجم) [\p{L}]{2,12})$/u)?.[1];
   const suffix = tail.match(/^((?:لل|ال)?(?:جنوب|شمال)ي?[ةه]?|(?:مع|بدون) (?:ال)?علب[ةه])(?=$|[^\p{L}])/u)?.[1];
   if (suffix) return suffix;
   if (prefix && (/(?:قديم|جديد|لون|حجم|مقاس|عادي|اصلي|أصلي)/u.test(prefix)
@@ -193,6 +194,23 @@ export function findNumberMentions(text: string): PriceMention[] {
   if (!normalized) return [];
   const numbers = new RegExp(NUMBER_BODY, "g");
   const mentions: PriceMention[] = [];
+  // Paired regional quotes are price evidence even without a currency word.
+  // Never interpret a lone «جديد 2026» as a price or assume a conversion rate.
+  // Bind paired labels to the actual digits, never to unrelated numbers
+  // elsewhere in the same post (specs, model codes, dates or stock counts).
+  const pairedLabels = new Map<number, string>();
+  const pairPatterns = [
+    /(?:^|\n)\s*(?:(?:ال)?سعر\s*:?\s*)?((?:ال)?قديم[ةه]?)\s*:?\s*([\d.,٬٫]+)\s*و?((?:ال)?جديد[ةه]?)\s*:?\s*([\d.,٬٫]+)(?=\s*(?:\n|$))/gdu,
+    /(?:^|\n)\s*(?:ال)?سعر\s*:?\s*(صنعاء|قبل)\s*:?\s*([\d.,٬٫]+)\s*و?(عدن|بعد)\s*:?\s*([\d.,٬٫]+)(?=\s*(?:\n|$))/gdu,
+  ];
+  for (const pattern of pairPatterns) {
+    for (const pair of normalized.matchAll(pattern)) {
+      if ((pair[1] === "صنعاء") !== (pair[3] === "عدن")) continue;
+      if ([pair[2], pair[4]].some(v => /^(?:19|20)\d{2}$/.test(v))) continue;
+      pairedLabels.set(pair.indices![2][0], pair[1]);
+      pairedLabels.set(pair.indices![4][0], pair[3]);
+    }
+  }
   for (const match of normalized.matchAll(numbers)) {
     const digits = match[0];
     const index = match.index ?? 0;
@@ -233,7 +251,12 @@ export function findNumberMentions(text: string): PriceMention[] {
       ? afterWords.slice(scaled[0].length)
       : afterWords;
     const phraseAfter = currencyPhraseAtStart.exec(afterCurrencySlice)?.[0];
-    const priceLabel = localPriceLabel(beforeWords, afterWords, value);
+    // The second tier of «تعديل السعر الأصلي ب1000 العادي 700» has
+    // neither currency nor a repeated price lead-in. Require the same line.
+    const tier = beforeWords.trim().match(/(?:^|\s)((?:ال)?(?:عادي|تجاري|أصلي|اصلي))$/u)?.[1];
+    const priceLabel = pairedLabels.get(index) ?? localPriceLabel(beforeWords, afterWords, value) ??
+      (tier && /(?:السعر|بسعر)/u.test(normalized.slice(Math.max(lineStart, index - 64), index)) && Number(value) >= 100 &&
+        !/^\s*(?:rpm|mah|وات|واط|قطعة|مل|سم|%)/iu.test(after) ? tier : undefined);
     const saudiOption = /بالسعودي\s+(?:مع|بدون)\s+(?:ال)?علب[ةه]\s*$/u.test(beforeWords);
     const neighbourhood = [saudiOption ? "سعودي" : phraseBefore, phraseAfter]
       .filter(Boolean)

@@ -1812,3 +1812,16 @@ test("four positive photo readings yield one incomplete review, never combine co
     assert.equal(photoOnlyReview(candidates, [{...readings[0],...change}, ...readings.slice(1)], ids, 4), null);
   }
 });
+
+test('conflicting members park a saved bundle before extraction without changing edges', async () => {
+  seed();
+  const messages = rowsFor('menaWhatsAppMessages');
+  messages.find(m=>m.id==='name').textBody='فرن غاز بسعر 4000 ريال';
+  messages.find(m=>m.id==='price').textBody='خيمة تخييم بسعر 4000 ريال';
+  const edges = structuredClone(rowsFor('menaWhatsAppContentAssociations'));
+  await processProductExtractionJob(job());
+  assert.equal(job().status,'waiting_association');
+  assert.equal(job().lastError,'WHATSAPP_BUNDLE_CATEGORY_CONFLICT');
+  assert.equal(suggestions().length,0);
+  assert.deepEqual(rowsFor('menaWhatsAppContentAssociations'),edges);
+});

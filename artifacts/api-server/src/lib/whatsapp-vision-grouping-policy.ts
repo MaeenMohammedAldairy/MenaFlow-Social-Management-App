@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 /**
  * What a refused fingerprint model call means for the next pass.
  *
@@ -128,4 +129,20 @@ export function planVisionGroupingCallFailure(input: {
         ? { used, shareLimit: limit }
         : null,
   };
+}
+
+// Stable nested cohorts. A rollout can only lower an existing permission;
+// it never opts a workspace or a group into automation or model spending.
+export function allowsAutomaticGrouping(
+  scope: {workspaceId: string; instanceName: string; groupId: string},
+  configured = process.env.WHATSAPP_AUTO_LINK_PERCENT,
+): boolean {
+  if (configured == null || !configured.trim()) return true;
+  if (!/^(?:100|[1-9]?\d)$/.test(configured.trim())) return false;
+  const percentage = Number(configured);
+  if (percentage === 0 || percentage === 100) return percentage === 100;
+  const bucket = createHash("sha256")
+    .update(JSON.stringify([scope.workspaceId, scope.instanceName, scope.groupId]))
+    .digest().readUInt32BE(0) % 100;
+  return bucket < percentage;
 }

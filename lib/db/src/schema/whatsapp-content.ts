@@ -11,7 +11,7 @@ import {
   timestamp,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
-import { menaWhatsAppGroups, menaWhatsAppMessages } from "./social.ts";
+import { menaWhatsAppGroups, menaWhatsAppMessages, menaWhatsAppMessageMedia } from "./social.ts";
 import { workspaces } from "./workspaces.ts";
 import { sql } from "drizzle-orm";
 
@@ -250,6 +250,9 @@ export const menaWhatsAppBundleMemberOverrides = pgTable(
       .notNull()
       .references(() => menaWhatsAppMessages.id, { onDelete: "cascade" }),
     included: boolean("included").notNull(),
+    coverMediaId: text("cover_media_id").references(() => menaWhatsAppMessageMedia.id, { onDelete: "set null" }),
+    primaryAd: boolean("primary_ad").notNull().default(false),
+    movedToBundleId: text("moved_to_bundle_id"),
     decidedBy: text("decided_by").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
@@ -259,6 +262,12 @@ export const menaWhatsAppBundleMemberOverrides = pgTable(
       .defaultNow(),
   },
   (table) => [
+    check("wa_member_choice_state", sql`(${table.included} AND ${table.movedToBundleId} IS NULL) OR
+      (NOT ${table.included} AND NOT ${table.primaryAd} AND ${table.coverMediaId} IS NULL AND ${table.movedToBundleId} IS DISTINCT FROM ${table.bundleId})`),
+    uniqueIndex("wa_member_one_cover").on(table.workspaceId,table.bundleId).where(sql`${table.coverMediaId} IS NOT NULL`),
+    uniqueIndex("wa_member_one_ad").on(table.workspaceId,table.bundleId).where(sql`${table.primaryAd}`),
+    uniqueIndex("wa_member_one_move").on(table.workspaceId,table.messageId).where(sql`${table.movedToBundleId} IS NOT NULL`),
+    index("wa_member_cover_fk").on(table.coverMediaId),
     uniqueIndex("mena_whatsapp_bundle_member_overrides_key").on(
       table.workspaceId,
       table.bundleId,

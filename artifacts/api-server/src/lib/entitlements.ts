@@ -203,6 +203,16 @@ export function resolveVisionGroupingMaxQuotaShare(
   return Math.max(0, Math.min(1, parsed));
 }
 
+// Optional operational bound on accepted vision attempts, not a price or
+// a second billing period. A provider failure refunds plan units, but must
+// not allow a broken provider to be retried without limit all day.
+export function visionDailyBudget(now: Date, env: NodeJS.ProcessEnv = process.env) {
+  const value = env.AI_VISION_GROUPING_DAILY_CALLS?.trim();
+  if (!value) return null;
+  const limit = /^\d{1,9}$/.test(value) ? Number(value) : 0;
+  return { periodKey: `vision-day:${now.toISOString().slice(0,10)}`, limit };
+}
+
 /** Older usage and units charged by older workers still count against the plan. */
 export function aiUsageBreakdown(
   usage:

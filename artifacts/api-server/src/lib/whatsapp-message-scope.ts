@@ -98,6 +98,15 @@ export function extractWhatsAppReplyToRemoteId(
   if (directReply) return directReply;
 
   for (const layer of collectMessageLayers(value)) {
+    // Evolution history and webhook payloads use both flat and nested references.
+    // Never descend into quoted content or treat the current message key as its parent.
+    const reply = asRecord(layer.replyTo);
+    const quoted = asRecord(layer.quotedMessage);
+    for (const id of [layer.replyTo, reply?.id, asRecord(reply?.key)?.id,
+      layer.quotedMsgId, layer.quotedMessageId, asRecord(quoted?.key)?.id]) {
+      const normalized = normalizeText(id);
+      if (normalized) return normalized;
+    }
     const contextCandidates: unknown[] = [
       layer.contextInfo,
       asRecord(layer.extendedTextMessage)?.contextInfo,
@@ -109,7 +118,8 @@ export function extractWhatsAppReplyToRemoteId(
       asRecord(layer.albumMessage)?.contextInfo,
     ];
     for (const candidate of contextCandidates) {
-      const stanzaId = normalizeText(asRecord(candidate)?.stanzaId);
+      const context = asRecord(candidate);
+      const stanzaId = normalizeText(context?.stanzaId) ?? normalizeText(context?.stanzaID);
       if (stanzaId) return stanzaId;
     }
   }

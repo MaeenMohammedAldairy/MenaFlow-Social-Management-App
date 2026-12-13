@@ -253,3 +253,17 @@ test("a spent overall plan still blocks vision even without a single vision call
   rows.usage = [{workspaceId, periodKey:"billing:2026-12-01", aiGenerations:500, aiVisionGrouping:0}];
   assert.deepEqual(await readVisionGroupingQuotaHeadroom(workspaceId,0.2,now), {used:500,shareLimit:500});
 });
+
+test('the daily vision ceiling preflights the same UTC day without reducing plan headroom tomorrow',async () => {
+  const before = process.env.AI_VISION_GROUPING_DAILY_CALLS;
+  try {
+    process.env.AI_VISION_GROUPING_DAILY_CALLS='2';
+    rows.subscriptions=[subscription()];
+    rows.usage=[{workspaceId,periodKey:'vision-day:2026-12-08',aiGenerations:2,aiVisionGrouping:2}];
+    assert.deepEqual(await readVisionGroupingQuotaHeadroom(workspaceId,0.2,now),{used:2,shareLimit:2});
+    assert.deepEqual(await readVisionGroupingQuotaHeadroom(workspaceId,0.2,new Date('2026-12-09T00:00:00Z')),{used:0,shareLimit:100});
+  } finally {
+    if (before === undefined) delete process.env.AI_VISION_GROUPING_DAILY_CALLS;
+    else process.env.AI_VISION_GROUPING_DAILY_CALLS=before;
+  }
+});

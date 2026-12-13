@@ -139,6 +139,44 @@ export type WorkspacesResponse = {
 };
 
 export type WorkspaceDetailResponse = {
+  grouping?: {
+    pendingCount: number;
+    autoLinksUndoneWithin24h: number;
+    recentAutoLinkUndoPercent: number | null;
+    daily: { limit: number; used: number } | null;
+    sources?: Array<{
+      channel: string;
+      supplier: string | null;
+      fresh: number;
+      reused: number;
+      units: number | null;
+    }>;
+    processing?: {
+      visionMode: "off" | "live" | "shadow";
+      received: number;
+      stored: number;
+      analyzed: number;
+      pending: number;
+      retrying: number;
+      failed: number;
+      expired: number;
+      automatic: number;
+      conflicts: number;
+      batches: number;
+      reused: number;
+      fresh: number;
+      meanSeconds: number | null;
+      oldestSeconds: number | null;
+      awaitingTracking?: number;
+      oldestUntrackedSeconds?: number | null;
+      trackingP95Seconds?: number | null;
+      delayedAttempt: number;
+      delayedReading: number;
+      attemptP95Seconds: number | null;
+      afterAttemptP95Seconds: number | null;
+      p95Seconds: number | null;
+    };
+  } | null;
   workspace: {
     id: string;
     name: string;

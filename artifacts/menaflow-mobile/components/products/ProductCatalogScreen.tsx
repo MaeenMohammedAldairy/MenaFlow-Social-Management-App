@@ -77,7 +77,7 @@ import {
 } from "@tanstack/react-query";
 import { isLocalAuthDisabled } from "@/constants/auth";
 import { POLL_LIST_MS } from "@/lib/poll-intervals";
-import { productExtractionReprocessNotice } from "@/lib/product-extraction-card-copy";
+import { comparableOffers, productExtractionReprocessNotice } from "@/lib/product-extraction-card-copy";
 import {
   CairoText as Text,
   CairoTextInput,
@@ -720,6 +720,7 @@ function ProductCatalogContent({
     () => extractionPages.flatMap((page) => page.suggestions),
     [extractionPages],
   );
+  const offerComparisons = useMemo(() => comparableOffers(extractionSuggestions), [extractionSuggestions]);
   const bulkApprovableSuggestions = useMemo(
     () => bulkApprovableProductSuggestions(extractionSuggestions),
     [extractionSuggestions],
@@ -1426,7 +1427,12 @@ function ProductCatalogContent({
     suggestion: ProductExtractionSuggestion,
     selectable = true,
     onCollapse?: () => void,
-  ) => (
+  ) => {
+    const sender = suggestion.sources[0]?.supplierKey;
+    const supplier = activeWorkspaceId && sender && suggestion.senderRole !== "customer" &&
+      suggestion.sources.every(source => source.supplierKey === sender)
+      ? `${activeWorkspaceId}:${sender}` : null;
+    return (
     <ProductExtractionCard
       key={suggestion.id}
       suggestion={suggestion}
@@ -1466,6 +1472,10 @@ function ProductCatalogContent({
         openExtractionEditor(suggestion, null, true, undefined, answers)
       }
       preferredPriceLabel={activeWorkspaceId ? preferredPrices[activeWorkspaceId] : undefined}
+      otherOffers={offerComparisons.get(suggestion.id)}
+      supplierPriceLabel={supplier ? preferredPrices[supplier] : undefined}
+      onPreferSupplierPrice={supplier ? (label) =>
+        setPreferredPrices(prev => ({...prev,[supplier]:label})) : undefined}
       onPreferPriceLabel={activeWorkspaceId ? (label) =>
         setPreferredPrices((prev) => ({ ...prev, [activeWorkspaceId]: label })) : undefined}
       onSelectPriceOption={(selectedPrice, currency) =>
@@ -1531,7 +1541,8 @@ function ProductCatalogContent({
       }}
       onEditProduct={(product) => openProductWorkspace(product.id)}
     />
-  );
+    );
+  };
 
   return (
     <View style={styles.screen}>

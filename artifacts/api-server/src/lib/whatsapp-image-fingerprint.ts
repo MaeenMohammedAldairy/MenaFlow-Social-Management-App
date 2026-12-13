@@ -20,9 +20,60 @@
  * by the image's `sha256`, so it is read once and reused.
  */
 
-import { createHash } from "node:crypto";
-
 import { collapseWhitespace, stripEmoji } from "./arabic-text.ts";
+import { createHash } from "node:crypto";
+import { normalizeArabicDigits } from "./arabic-digits.ts";
+
+// Derived locally. Never copy model, price or OCR across a perceptual match:
+// identical packaging may have different model numbers in small print.
+export async function perceptualHash(bytes: Buffer): Promise<string | null> {
+  const { default: sharp } = await import("sharp");
+  const pixels = await sharp(bytes, { limitInputPixels: 40_000_000 })
+    .rotate().flatten({background:"white"}).greyscale().resize(9,8,{fit:"fill"}).raw().toBuffer();
+  let bits = 0n;
+  let edges = 0;
+  for (let i=0; i<72; i++) {
+    if (i%9 === 8) continue;
+    const difference = pixels[i] - pixels[i+1];
+    if (Math.abs(difference)>5) edges++;
+    bits = (bits << 1n) | BigInt(difference > 0);
+  }
+  return edges < 8 ? null : bits.toString(16).padStart(16,"0");
+}
+
+export function similarPhoto(a?: string, b?: string) {
+  if (!a || !b || !/^[0-9a-f]{16}$/.test(a) || !/^[0-9a-f]{16}$/.test(b)) return false;
+  let delta = BigInt(`0x${a}`) ^ BigInt(`0x${b}`);
+  for (let n=0; delta; n++) {
+    if (n >= 5) return false;
+    delta &= delta - 1n;
+  }
+  return true;
+}
+
+export function printedSpecifications(text: string) {
+  const normalized = normalizeArabicDigits(text);
+  const specs: Record<string,number|string> = {};
+  for (const [field, pattern] of [
+    ["speedRPM", /(\d+)\s*(?:rpm\b|دورة في الدقيقة)/gi],
+    ["batteryMAh", /(\d+)\s*mah\b/gi],
+    ["powerW", /(\d+)\s*(?:w(?:atts?)?\b|واط|وات)/gi],
+    ["voltageV", /(\d+)\s*(?:v\b|فولت)/gi],
+    ["capacityGB", /(\d+)\s*(?:gb\b|جيجابايت)/gi],
+    ["durationMinutes", /(\d+)\s*(?:min(?:utes?)?\b|دقيقة)/gi],
+    ["quantity", /(\d+)\s*(?:pcs?\b|قطعة|قطع)/gi],
+    ["waterResistance", /\b(ip\s*[x0-9]\s*\d)\b/gi],
+    ["dimensions", /(\d+(?:\s*[x×]\s*\d+){1,2}\s*(?:cm|mm|سم|مم))/gi],
+  ] as const) {
+    const values = new Set([...normalized.matchAll(pattern)].filter(m => !/[.,\d]/.test(normalized[m.index!-1] ?? "")).map(m=>m[1].replace(/\s/g,"").toUpperCase()));
+    if (values.size !== 1) continue;
+    const [value] = values;
+    specs[field] = /^\d+$/.test(value) ? Number(value) : value;
+  }
+  return specs;
+}
+
+
 
 /** Bump when the instruction or the schema changes: stored rows are versioned. */
 export const WHATSAPP_IMAGE_FINGERPRINT_PROMPT_VERSION = "whatsapp-image-fingerprint-v1";
@@ -41,6 +92,8 @@ export type WhatsAppImageFingerprint = {
   isLogoOnly: boolean;
   /** False for a screenshot, a chat, or a price list with no product. */
   isProduct: boolean;
+  perceptualHash?: string;
+  specifications?: Record<string,number|string>;
 };
 
 const MAX_VISIBLE_TEXT_LENGTH = 600;
@@ -116,10 +169,20 @@ function cleanFingerprint(value: unknown): WhatsAppImageFingerprint | null {
         .filter((color): color is string => Boolean(color))
         .slice(0, MAX_COLORS)
     : [];
+  const visibleText = cleanLabel(raw.visibleText, MAX_VISIBLE_TEXT_LENGTH) ?? "";
+  const specifications = printedSpecifications(visibleText);
+  const label = cleanLabel(raw.model, MAX_LABEL_LENGTH);
+  const digits = normalizeArabicDigits(label ?? "");
+  // A provider occasionally puts the bare RPM or wattage into `model`.
+  // An explicit model label can disambiguate a coincidentally equal value.
+  const specOnly = /^\d+$/.test(digits) && Object.values(specifications).includes(Number(digits)) &&
+    !new RegExp(`(?:model|sku|موديل|كود)\\s*[:#-]?\\s*${digits}(?!\\d)`,"iu").test(normalizeArabicDigits(visibleText));
   return {
+    ...(Object.keys(specifications).length ? {specifications} : {}),
+    ...(typeof raw.perceptualHash === "string" && /^[a-f0-9]{16}$/.test(raw.perceptualHash) ? {perceptualHash:raw.perceptualHash} : {}),
     brand: cleanLabel(raw.brand, MAX_LABEL_LENGTH),
-    model: cleanLabel(raw.model, MAX_LABEL_LENGTH),
-    visibleText: cleanLabel(raw.visibleText, MAX_VISIBLE_TEXT_LENGTH) ?? "",
+    model: specOnly ? null : label,
+    visibleText,
     category: cleanLabel(raw.category, MAX_CATEGORY_LENGTH) ?? "",
     colors: [...new Set(colors)],
     isLogoOnly: raw.isLogoOnly === true,
@@ -222,7 +285,7 @@ function flagDisabled(value: string | undefined): boolean {
  * Two flags exist for the cases where an operator wants something else, and
  * both are optional:
  *
- * - `WHATSAPP_VISION_GROUPING_SHADOW=true` — a dry run: images are read and
+ * - `WHATSAPP_VISION_GROUPING_SHADOW=true` — a dry run: saved fingerprints are read and
  *   the decisions are logged, but no association is written.
  * - `WHATSAPP_VISION_GROUPING_ENABLED=false` — the pass is skipped entirely
  *   and no image is sent to a model for grouping.

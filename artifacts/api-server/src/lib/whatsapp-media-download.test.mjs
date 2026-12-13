@@ -278,3 +278,23 @@ test("whatsapp-media-download stores valid direct media and schedules retry on t
     ),
   );
 });
+
+test('retry storage outages, never expired or permanently forbidden attachments',async () => {
+  const {mod} = await loadMediaDownloadWorker({});
+  assert.equal(mod.isRetryableMediaError('SUPABASE_STORAGE_UPLOAD_HTTP_503'),true);
+  assert.equal(mod.isRetryableMediaError('SUPABASE_STORAGE_UPLOAD_HTTP_403'),false);
+  assert.equal(mod.isRetryableMediaError('WHATSAPP_MEDIA_EXPIRED_UPSTREAM'),false);
+});
+
+test('live media gets the first three starts while history retains six of 24 seats',async()=>{
+  const {mod}=await loadMediaDownloadWorker({});
+  const oldest=Array.from({length:24},(_,i)=>({id:`old-${i}`}));
+  const live=Array.from({length:30},(_,i)=>({id:`live-${i}`}));
+  const batch=mod.prioritizeMediaBatch(oldest,live);
+  assert.equal(batch.length,24);
+  assert.deepEqual(batch.slice(0,4),[...live.slice(0,3),oldest[0]]);
+  assert.deepEqual(batch.filter(m=>m.id.startsWith('old')),oldest.slice(0,6));
+  assert.deepEqual(mod.prioritizeMediaBatch(oldest,[]),oldest);
+  const overlap=mod.prioritizeMediaBatch(oldest,[oldest[2],live[0]]);
+  assert.equal(new Set(overlap.map(m=>m.id)).size,24);
+});

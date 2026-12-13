@@ -337,18 +337,20 @@ async function reviewHistory(scope: { workspaceId: string; groupId: string; inst
   try {
     // Only direct human decisions; a sibling's status or a system acceptance is not a label.
     const result = await db.execute(sql`
-      select c.rule, count(*)::int as total,
+      select c.rule, m.sender_id, count(*)::int as total,
              count(*) filter (where a.decision = 'accepted')::int as accepted
       from ${menaWhatsAppLinkCandidates} c join ${menaWhatsAppContentAssociations} a
         on a.workspace_id = c.workspace_id and a.instance_name = c.instance_name and a.group_id = c.group_id
        and a.left_message_id = least(c.source_message_id,c.candidate_message_id)
        and a.right_message_id = greatest(c.source_message_id,c.candidate_message_id)
+      join ${menaWhatsAppMessages} m on m.workspace_id=c.workspace_id and m.id=c.source_message_id
+        and m.group_id=c.group_id and m.instance_name=c.instance_name
       where c.workspace_id = ${scope.workspaceId} and c.instance_name = ${scope.instanceName}
         and c.group_id = ${scope.groupId} and c.engine_version = ${WHATSAPP_LINK_CANDIDATE_ENGINE_VERSION}
         and c.status in ('accepted','dismissed') and a.decided_by not like 'whatsapp-%'
         and a.decision in ('accepted','rejected') and c.evidence->>'note' is null
-      group by c.rule having count(*) >= 20`);
-    for (const row of result.rows) counts.set(String(row.rule), {total: Number(row.total), accepted: Number(row.accepted)});
+      group by grouping sets ((c.rule,m.sender_id),(c.rule)) having count(*) >= 20`);
+    for (const row of result.rows) counts.set(`${row.rule}\0${row.sender_id ?? ""}`, {total: Number(row.total), accepted: Number(row.accepted)});
   } catch {
     // Optional calibration must not prevent persisting review candidates.
     return counts;
@@ -381,8 +383,8 @@ export async function persistWhatsAppLinkCandidates(input: {
     if (eligible.length === 0) return { upserted: 0 };
 
     const history = await reviewHistory(input);
-    for (const { row } of eligible) {
-      const sample = history.get(row.rule);
+    for (const { row, sourceMessage } of eligible) {
+      const sample = history.get(`${row.rule}\0${sourceMessage.senderId ?? ""}`) ?? history.get(`${row.rule}\0`);
       if (!sample || row.evidence.note || row.autoAcceptable) continue;
       row.confidence = calibratedReviewConfidence(row.confidence, sample.accepted, sample.total);
       row.evidence = { ...row.evidence, confidence: row.confidence, reviewSample: sample.total };
@@ -481,6 +483,13 @@ export async function persistWhatsAppLinkCandidates(input: {
             menaWhatsAppLinkCandidates.candidateGroupKey,
             menaWhatsAppLinkCandidates.engineVersion,
           ],
+          // A cached pass must not move unchanged rows to the front of the
+          // inbox or overwrite a decision made while vision was in flight.
+          setWhere: sql`${menaWhatsAppLinkCandidates.status} in ('pending','superseded') and (
+            ${menaWhatsAppLinkCandidates.status} = 'superseded' or
+            ${menaWhatsAppLinkCandidates.candidateMessageId} is distinct from excluded.candidate_message_id or
+            ${menaWhatsAppLinkCandidates.reason} is distinct from excluded.reason or
+            ${menaWhatsAppLinkCandidates.evidence} is distinct from excluded.evidence)`,
           set: {
             candidateMessageId: row.candidateMessageId,
             candidateMediaGroupId: row.candidateMediaGroupId,
@@ -564,6 +573,7 @@ export async function syncWhatsAppLinkCandidatesForDecision(input: {
   firstMessageId: string;
   secondMessageId: string;
   decision: WhatsAppContentAssociationDecisionLike | "reset";
+  acceptedEvidence?: WhatsAppLinkEvidence;
   transaction?: Pick<typeof db, "update">;
   tableAvailable?: boolean;
 }): Promise<void> {
@@ -622,7 +632,17 @@ export async function syncWhatsAppLinkCandidatesForDecision(input: {
     const now = new Date();
     await writer
       .update(menaWhatsAppLinkCandidates)
-      .set({ status, updatedAt: now })
+      .set({ status, updatedAt: now,
+        ...(status === "accepted" && input.acceptedEvidence ? {
+          rule: input.acceptedEvidence.rule,
+          reason: input.acceptedEvidence.rule === "vision" ? WHATSAPP_BUNDLE_REASON.visionMatch :
+            input.acceptedEvidence.rule === "reply" ? WHATSAPP_BUNDLE_REASON.reply : WHATSAPP_BUNDLE_REASON.unambiguousProductAlbum,
+          confidence: input.acceptedEvidence.confidence,
+          autoAcceptable: true,
+          // Keep preview/member IDs but discard stale coverage and conflict flags.
+          evidence: sql`(${menaWhatsAppLinkCandidates.evidence} - ARRAY['note','analysisPaused','analyzedImages','expectedImages','matchedWords','visionScore','visionBrand','visionModel','imageRoles','coverId','specifications','similarPhotos','reviewSample','sharedTokens','sharedSkus','sharedModels']::text[]) || ${JSON.stringify(input.acceptedEvidence)}::jsonb`,
+        } : {}),
+      })
       .where(and(
         eq(menaWhatsAppLinkCandidates.workspaceId, input.workspaceId),
         eq(menaWhatsAppLinkCandidates.instanceName, input.instanceName),

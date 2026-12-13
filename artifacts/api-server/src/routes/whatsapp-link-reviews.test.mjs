@@ -374,6 +374,9 @@ test("bundle member overrides validate their shape and map their errors", async 
       { updates: [{ included: true }] },
       { updates: [{ messageId: "  ", included: true }] },
       { updates: [{ messageId: "m1", included: "yes" }] },
+      { updates: [{ messageId: "m1", included: true, coverMediaId: " " }] },
+      { updates: [{ messageId: "m1", included: true, primaryAd: "true" }] },
+      { moveToBundleId: 1, updates: [{ messageId: "m1", included: false }] },
       { updates: Array.from({ length: 51 }, (_, i) => ({ messageId: `m${i}`, included: true })) },
     ];
     for (const body of bad) {

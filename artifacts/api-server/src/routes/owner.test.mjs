@@ -66,6 +66,10 @@ async function loadOwnerRouter({ dbImpl, accessResult }) {
     "meta-auto-reply": `export const metaAutoReplyPausedCodes = [];`,
     "owner-access": `export const isLocalAuthDisabled = () => false;`,
     logger: `export const logger = { error: () => {}, warn: () => {}, info: () => {} };`,
+    "whatsapp-link-review-queries.ts": `export const getWhatsAppLinkReviewSummary = async (workspaceId, group, include) => {
+      if (workspaceId !== "ws-paid" || group || !include) throw Error("wrong scope");
+      return {pendingCount:3,processing:{stored:7}};
+    };`,
     "owner-console.ts": `
       const __ot = globalThis.__ownerTest;
       export const clampOwnerLimit = () => 25;
@@ -226,6 +230,7 @@ test("owner /workspaces and /workspaces/:id align usage periodKey with billing p
   });
   assert.equal(detailJson.usage.period, "billing:2026-11-18");
   assert.equal(detailJson.usage.aiGenerations, 42);
+  assert.equal(detailJson.grouping.processing.stored, 7);
   assert.ok(capturedUsagePeriods.some((c) => c.includes("billing:2026-11-18")));
 
   // 3. /overview exposes push notification and Expo receipt health counters

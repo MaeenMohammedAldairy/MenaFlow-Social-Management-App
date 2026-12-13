@@ -578,3 +578,17 @@ test("a currency quote from another number cannot be lent to this price", () => 
   assert.equal(candidate.evidence.currency, null);
   assert.equal(candidate.confidence.currency, 0);
 });
+
+test('retain both correction and wholesale price tiers without guessing a preferred price', async () => {
+  const {resolveExtractedPrice} = await import('./product-price-parsing.ts');
+  for (const [sourceText, expected] of [
+    ['قديم 5.500\nجديد 16.000\nسعودي 39',[['قديم','5500'],['جديد','16000'],['سعودي','39']]],
+    ['تعديل السعر الأصلي ب1000 العادي 700',[['الأصلي','1000'],['العادي','700']]],
+    ['سعر الجملة 5500\nسعر القطاعي 6700',[['الجملة','5500'],['القطاعي','6700']]],
+  ]) {
+    const result = resolveExtractedPrice({sourceText,claimed:null,evidenceQuote:null});
+    assert.deepEqual(result.options.map(o=>[o.label,o.price]),expected);
+    assert.equal(result.status,'ambiguous');
+    assert.equal(result.price,null);
+  }
+});

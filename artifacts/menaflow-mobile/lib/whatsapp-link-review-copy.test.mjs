@@ -7,6 +7,7 @@ import {
   buildCheckedPhotoDecisions,
   chunkLinkReviewDecisions,
   describeLinkReviewBatchOutcome,
+  describeLinkSuccess,
   describeLinkReviewMergeNotice,
   runLinkReviewDecisionBatches,
   describeLinkRuleAr,
@@ -31,7 +32,7 @@ test("Finding 14: link evidence chips explain the pairing in Arabic without raw 
     confidence: 0.9,
     evidence: { rule: "unambiguous_album", gapMs: 20_000, sharedSkus: ["code:23505"] },
   });
-  assert.deepEqual(chips, ["ألبوم واحد بلا التباس", "code:23505", "بفارق 20 ث بعد النص", "ثقة 90٪"]);
+  assert.deepEqual(chips, ["ألبوم واحد بلا التباس", "code:23505", "بفارق 20 ث بعد النص", "درجة المطابقة 90 من 100"]);
   assert.equal(formatGapAr(-90_000), "بفارق 1.5 د قبل النص");
 });
 
@@ -272,10 +273,10 @@ test("partial-batch copy names both counts in Arabic and stays silent on full su
     succeeded: [1, 2, 3],
     failed: [1, 2],
   });
-  assert.match(partial, /تم تطبيق 3 قرار/);
-  assert.match(partial, /تعذر 2/);
+  assert.match(partial, /تم تطبيق 3 قرارات/);
+  assert.match(partial, /تعذّر تطبيق قرارين/);
   const total = describeLinkReviewBatchOutcome({ succeeded: [], failed: [1] });
-  assert.match(total, /تعذر تطبيق 1 قرار/);
+  assert.match(total, /تعذّر تطبيق قرار واحد/);
 });
 
 test('only direct pending siblings share the same review card; mixed albums stand alone', async () => {
@@ -331,4 +332,27 @@ test("review actions identify the suggestion and count selected message IDs", ()
 test("link evidence handles nearby sender aliases and does not invent a reason", () => {
   assert.equal(describeLinkRuleAr("same_sender_nearby"), describeLinkRuleAr(null, "nearby_same_sender"));
   assert.match(describeLinkRuleAr(null, "unknown"), /لا تتوفر/);
+});
+
+test("link notices distinguish approvals from other decisions and name only failed links", () => {
+  assert.equal(describeLinkSuccess(3), "تم اعتماد 3 روابط بنجاح.");
+  assert.equal(describeLinkSuccess(2), "تم اعتماد رابطين بنجاح.");
+  assert.equal(describeLinkReviewBatchOutcome({ succeeded: [1], failed: [2, 3] }, true),
+    "تم اعتماد رابط واحد. تعذّر اعتماد رابطين.");
+  assert.equal(describeLinkReviewBatchOutcome({ succeeded: [], failed: [1, 2, 3] }, true),
+    "تعذّر اعتماد 3 روابط.");
+});
+
+test('album reading hints are bounded and use only known labels', () => {
+  const chips = linkEvidenceChips({evidence:{imageRoles:{x:'specs',y:'specs',z:'size',w:'untrusted'}}});
+  assert.ok(chips.includes('محتوى محتمل: مواصفات · مقاسات'));
+  assert.ok(!chips.join('').includes('untrusted'));
+});
+
+test('a conflict cannot be hidden by a high score and OCR units stay distinct', async () => {
+  const {reviewTier} = await import('./whatsapp-link-review-copy.ts');
+  assert.equal(reviewTier({confidence:0.98,evidence:{note:'mixed_album'}}),'conflict');
+  assert.equal(reviewTier({confidence:0.76}),'strong');
+  assert.equal(reviewTier({confidence:0.6}),'review');
+  assert.ok(linkEvidenceChips({evidence:{specifications:{speedRPM:6800,batteryMAh:600}}}).includes('من الصور: 6800 RPM · 600 mAh'));
 });

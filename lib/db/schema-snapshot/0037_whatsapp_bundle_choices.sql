@@ -1,0 +1,10 @@
+ALTER TABLE "mena_whatsapp_bundle_member_overrides" ADD COLUMN "cover_media_id" text;--> statement-breakpoint
+ALTER TABLE "mena_whatsapp_bundle_member_overrides" ADD COLUMN "primary_ad" boolean DEFAULT false NOT NULL;--> statement-breakpoint
+ALTER TABLE "mena_whatsapp_bundle_member_overrides" ADD COLUMN "moved_to_bundle_id" text;--> statement-breakpoint
+ALTER TABLE "mena_whatsapp_bundle_member_overrides" ADD CONSTRAINT "mena_whatsapp_bundle_member_overrides_cover_media_id_mena_whatsapp_message_media_id_fk" FOREIGN KEY ("cover_media_id") REFERENCES "public"."mena_whatsapp_message_media"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
+CREATE UNIQUE INDEX "wa_member_one_cover" ON "mena_whatsapp_bundle_member_overrides" USING btree ("workspace_id","bundle_id") WHERE "mena_whatsapp_bundle_member_overrides"."cover_media_id" IS NOT NULL;--> statement-breakpoint
+CREATE UNIQUE INDEX "wa_member_one_ad" ON "mena_whatsapp_bundle_member_overrides" USING btree ("workspace_id","bundle_id") WHERE "mena_whatsapp_bundle_member_overrides"."primary_ad";--> statement-breakpoint
+CREATE UNIQUE INDEX "wa_member_one_move" ON "mena_whatsapp_bundle_member_overrides" USING btree ("workspace_id","message_id") WHERE "mena_whatsapp_bundle_member_overrides"."moved_to_bundle_id" IS NOT NULL;--> statement-breakpoint
+CREATE INDEX "wa_member_cover_fk" ON "mena_whatsapp_bundle_member_overrides" USING btree ("cover_media_id");--> statement-breakpoint
+ALTER TABLE "mena_whatsapp_bundle_member_overrides" ADD CONSTRAINT "wa_member_choice_state" CHECK (("mena_whatsapp_bundle_member_overrides"."included" AND "mena_whatsapp_bundle_member_overrides"."moved_to_bundle_id" IS NULL) OR
+      (NOT "mena_whatsapp_bundle_member_overrides"."included" AND NOT "mena_whatsapp_bundle_member_overrides"."primary_ad" AND "mena_whatsapp_bundle_member_overrides"."cover_media_id" IS NULL AND "mena_whatsapp_bundle_member_overrides"."moved_to_bundle_id" IS DISTINCT FROM "mena_whatsapp_bundle_member_overrides"."bundle_id"));

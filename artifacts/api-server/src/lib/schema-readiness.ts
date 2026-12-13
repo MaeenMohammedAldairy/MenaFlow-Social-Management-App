@@ -268,6 +268,9 @@ export const REQUIRED_SCHEMA_COLUMNS: Readonly<
     "auto_reply_decision",
   ],
   mena_whatsapp_bundle_member_overrides: [
+    "primary_ad",
+    "cover_media_id",
+    "moved_to_bundle_id",
     "id",
     "owner_id",
     "workspace_id",

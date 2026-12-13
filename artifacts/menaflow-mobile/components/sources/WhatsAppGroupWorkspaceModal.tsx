@@ -1,3 +1,4 @@
+import type { WhatsAppLinkReviewPageSummaryProcessing } from "@workspace/api-client-react";
 import React, {
   useCallback,
   useEffect,
@@ -27,10 +28,15 @@ import {
   undoWhatsAppContentAssociation,
   updateWhatsAppBundleMembers,
   updateWhatsAppGroupLinkAutomation,
-  type WhatsAppContentAssociationInput,
   type WhatsAppLinkReviewItem,
   type WhatsAppMessage,
 } from "@workspace/api-client-react";
+import {
+  saveLinkWork,
+  type PlannedLink,
+  type LinkWork,
+} from "@/lib/whatsapp-link-review-work";
+import { WhatsAppWorkspaceNotice } from "./WhatsAppWorkspaceNotice";
 import { AppAlert } from "@/components/AppFeedback";
 import { CairoText as Text } from "@/components/CairoTypography";
 import { LucideIcon as Icon } from "@/components/LucideIcon";
@@ -47,6 +53,7 @@ import { formatUserErrorMessage } from "@/lib/user-error-message";
 import {
   absoluteLinkReviewMediaUrl,
   groupProductReviews,
+  reviewTier,
   canAcceptReviews,
   reviewPhotoSelection,
   buildAcceptLinkDecisions,
@@ -58,9 +65,9 @@ import {
   linkAutomationLabelAr,
   linkEvidenceChips,
   linkActionLabel,
-  runLinkReviewDecisionBatches,
   undirectedMessagePairKey,
-  undoSecondsRemaining,
+  LINK_REVIEW_UNDO_WINDOW_MS,
+  describeLinkSuccess,
   type LinkAutomationMode,
 } from "@/lib/whatsapp-link-review-copy";
 import {
@@ -158,6 +165,7 @@ type UndoState =
     }
   | {
       kind: "member";
+      destination?: string;
       bundleId: string;
       messageIds: string[];
       acceptedAtMs: number;
@@ -196,6 +204,7 @@ function haptic(kind: "light" | "success" | "warning" = "light"): void {
 }
 
 interface WhatsAppGroupWorkspaceModalProps {
+  syncPolicy?: {syncMessagesEnabled?: boolean;syncImagesEnabled?: boolean;syncVideosEnabled?: boolean};
   visible: boolean;
   instanceName?: string | null;
   groupJid: string | null;
@@ -264,6 +273,7 @@ interface WhatsAppGroupWorkspaceModalProps {
 }
 
 export function WhatsAppGroupWorkspaceModal({
+  syncPolicy,
   visible,
   instanceName,
   groupJid,
@@ -416,6 +426,8 @@ export function WhatsAppGroupWorkspaceModal({
   const [summaryPendingTotal, setSummaryPendingTotal] = useState<number | null>(
     null,
   );
+  const [processing, setProcessing] = useState<WhatsAppLinkReviewPageSummaryProcessing>();
+  const [undoPercent, setUndoPercent] = useState<number | null>(null);
   const [autoUndone24h, setAutoUndone24h] = useState(0);
 
   // History link review slices (`links_accepted` / `links_dismissed`)
@@ -469,7 +481,25 @@ export function WhatsAppGroupWorkspaceModal({
   const [localNotice, setLocalNotice] =
     useState<GroupMessagesInlineNotice | null>(null);
   const [undoState, setUndoState] = useState<UndoState | null>(null);
-  const [undoNowMs, setUndoNowMs] = useState(() => Date.now());
+  const [retry, setRetry] = useState<LinkWork | null>(null);
+  // A new identity even when the same group is closed and immediately reopened.
+  const scope = useMemo(
+    () => ({ visible, groupJid, instanceName }),
+    [visible, groupJid, instanceName],
+  );
+  const currentScope = useRef<typeof scope | null>(scope);
+  const running = useRef(false);
+  React.useLayoutEffect(() => {
+    currentScope.current = scope;
+    running.current = false;
+    setLocalDecisionPending(null);
+    setLocalNotice(null);
+    setRetry(null);
+    setUndoState(null);
+    return () => {
+      currentScope.current = null;
+    };
+  }, [scope]);
 
   const messageListRef = useRef<FlatList<DisplayedWhatsAppMessageGroup> | null>(
     null,
@@ -494,12 +524,18 @@ export function WhatsAppGroupWorkspaceModal({
     });
   }, [activeGroupAutomation, activeGroupId]);
 
-  // Auto-dismiss local toast notices after 4s
+  // Failures and actionable notices remain until dismissed or resolved.
   useEffect(() => {
-    if (!localNotice) return;
+    if (
+      !localNotice ||
+      retry ||
+      localNotice.tone === "error" ||
+      localNotice.onAction
+    )
+      return;
     const timer = setTimeout(() => setLocalNotice(null), 4000);
     return () => clearTimeout(timer);
-  }, [localNotice]);
+  }, [localNotice, retry]);
 
   // Reset transient overlays when closed
   useEffect(() => {
@@ -509,7 +545,6 @@ export function WhatsAppGroupWorkspaceModal({
       setSelectedMessageIds({});
       setSelectedLinkIds({});
       setLightbox(null);
-      setLocalNotice(null);
     }
   }, [visible]);
 
@@ -523,23 +558,32 @@ export function WhatsAppGroupWorkspaceModal({
 
   // Reset scope-local drawer and pending total when switching groups
   useEffect(() => {
+    setPendingItems([]);
+    setHistoryItems([]);
+    setPendingCursor(null);
+    setHistoryCursor(null);
+    setLoadingMoreLinks(false);
     setSummaryPendingTotal(null);
+    setProcessing(undefined);
+    setUndoPercent(null);
+    setAutoUndone24h(0);
+    pendingReqRef.current++;
+    historyReqRef.current++;
   }, [activeGroupId]);
 
-  // 5-second countdown timer for the Undo banner
   useEffect(() => {
     if (!undoState) return;
-    setUndoNowMs(Date.now());
-    const interval = setInterval(() => {
-      const now = Date.now();
-      setUndoNowMs(now);
-      if (!isUndoWindowOpen(undoState.acceptedAtMs, now)) {
-        setUndoState(null);
-      }
-    }, 250);
-    return () => clearInterval(interval);
+    const timer = setTimeout(
+      () => setUndoState((current) => (current === undoState ? null : current)),
+      Math.max(
+        0,
+        undoState.acceptedAtMs + LINK_REVIEW_UNDO_WINDOW_MS - Date.now(),
+      ),
+    );
+    return () => clearTimeout(timer);
   }, [undoState]);
 
+  const showManualStats = isManualMode && tools === "settings";
   const loadPendingReviews = useCallback(
     async (options?: {
       append?: boolean;
@@ -547,26 +591,34 @@ export function WhatsAppGroupWorkspaceModal({
       silent?: boolean;
     }) => {
       if (!visible) return;
-      if (activeGroupId && effectiveAutomation === "manual") {
+      const reqId = ++pendingReqRef.current;
+      if (isManualMode) {
         setPendingItems([]);
         setPendingCursor(null);
         setPendingError(null);
         setPendingLoading(false);
-        return;
+        setLoadingMoreLinks(false);
+        setSummaryPendingTotal(0);
+        if (!showManualStats) return;
       }
-      const reqId = ++pendingReqRef.current;
+      // An optimistic mode change must not reload the previous mode's cards.
+      if (automationSaving) return;
       const append = Boolean(options?.append && options.cursor);
       if (append) setLoadingMoreLinks(true);
-      else if (!options?.silent) setPendingLoading(true);
+      else if (!options?.silent && !isManualMode) setPendingLoading(true);
       if (!append) setPendingError(null);
       try {
         const res = await listWhatsAppLinkReviews({
           status: "pending",
-          limit: 40,
+          limit: isManualMode ? 1 : 40,
           ...(activeGroupId ? { groupId: activeGroupId } : {}),
           ...(append && options?.cursor ? { cursor: options.cursor } : {}),
         });
         if (reqId !== pendingReqRef.current) return;
+        setProcessing(res.summary.processing);
+        setUndoPercent(res.summary.recentAutoLinkUndoPercent ?? null);
+        setAutoUndone24h(res.summary.autoLinksUndoneWithin24h);
+        if (isManualMode) return;
         setPendingItems((curr) =>
           append
             ? [
@@ -579,7 +631,6 @@ export function WhatsAppGroupWorkspaceModal({
         );
         setPendingCursor(res.nextCursor ?? null);
         setSummaryPendingTotal(res.summary.pendingCount);
-        setAutoUndone24h(res.summary.autoLinksUndoneWithin24h);
       } catch (err) {
         if (reqId !== pendingReqRef.current) return;
         setPendingError(
@@ -592,7 +643,7 @@ export function WhatsAppGroupWorkspaceModal({
         }
       }
     },
-    [activeGroupId, effectiveAutomation, visible],
+    [activeGroupId, automationSaving, isManualMode, showManualStats, visible],
   );
 
   const loadHistoryReviews = useCallback(
@@ -626,6 +677,8 @@ export function WhatsAppGroupWorkspaceModal({
         );
         setHistoryCursor(res.nextCursor ?? null);
         setSummaryPendingTotal(res.summary.pendingCount);
+        setProcessing(res.summary.processing);
+        setUndoPercent(res.summary.recentAutoLinkUndoPercent ?? null);
         setAutoUndone24h(res.summary.autoLinksUndoneWithin24h);
       } catch (err) {
         if (reqId !== historyReqRef.current) return;
@@ -723,9 +776,12 @@ export function WhatsAppGroupWorkspaceModal({
     [convertibleMessageIds, selectedMessageIds],
   );
 
+  const [tier, setTier] = useState<"all" | "strong" | "review" | "conflict">("all");
+  useEffect(() => { setTier("all"); }, [activeGroupId,viewMode]);
+  const filteredPending = useMemo(() => tier === "all" ? pendingItems : pendingItems.filter(item => reviewTier(item) === tier), [tier,pendingItems]);
   const selectedReviews = useMemo(
-    () => pendingItems.filter((item) => selectedLinkIds[item.id]),
-    [pendingItems, selectedLinkIds],
+    () => filteredPending.filter((item) => selectedLinkIds[item.id]),
+    [filteredPending, selectedLinkIds],
   );
   const validSelection = canAcceptReviews(
     selectedReviews,
@@ -743,9 +799,11 @@ export function WhatsAppGroupWorkspaceModal({
       actionLabel?: string,
       onAction?: () => void,
     ) => {
+      if (scope !== currentScope.current) return;
+      setRetry(null);
       setLocalNotice({ id: Date.now(), tone, message, actionLabel, onAction });
     },
-    [],
+    [scope],
   );
 
   const refreshActiveReviewsSilently = useCallback(async () => {
@@ -756,6 +814,128 @@ export function WhatsAppGroupWorkspaceModal({
       await loadHistoryReviews("dismissed", { silent: true });
     }
   }, [loadHistoryReviews, loadPendingReviews, viewMode]);
+
+  // Keep the exact submitted edges and album exclusions, not the original selection:
+  // retrying a partial batch must never replay an already confirmed edge.
+  const applyWork = useCallback(
+    async (work: LinkWork) => {
+      if (
+        effectiveDecisionPending ||
+        running.current ||
+        scope !== currentScope.current ||
+        !scope.visible
+      )
+        return;
+      running.current = true;
+      setLocalDecisionPending(work.busyKey);
+      setLocalNotice(null);
+      setRetry(null);
+      setUndoState(null);
+      const { links } = work;
+      const decision = links[0]?.input.decision;
+      try {
+        const {
+          saved,
+          failed,
+          merged,
+          changedIds,
+          retry: remaining,
+        } = await saveLinkWork(work, {
+          single: decideWhatsAppContentAssociation,
+          batch: decideWhatsAppContentAssociationsBatch,
+          members: updateWhatsAppBundleMembers,
+        });
+        const current = () => currentScope.current === scope;
+        if (current()) {
+          const removed = new Set(saved.map((link) => link.reviewKey));
+          for (const link of failed) removed.delete(link.reviewKey);
+          const removedItems = new Set(
+            pendingItems
+              .filter((item) => {
+                const id =
+                  item.candidateMessage?.id ?? item.candidateMessageIds[0];
+                return (
+                  id &&
+                  removed.has(
+                    undirectedMessagePairKey(item.sourceMessage.id, id),
+                  )
+                );
+              })
+              .map((item) => item.id),
+          );
+          if (removedItems.size) {
+            setPendingItems((curr) =>
+              curr.filter((item) => !removedItems.has(item.id)),
+            );
+            setSummaryPendingTotal((total) =>
+              total === null ? null : Math.max(0, total - removedItems.size),
+            );
+          }
+          setSelectedLinkIds({});
+          const partial = describeLinkReviewBatchOutcome(
+            { succeeded: saved, failed },
+            decision === "accepted",
+          );
+          if (remaining) {
+            haptic("warning");
+            const message = [
+              partial,
+              remaining.exclusions.size ? "تعذّر حفظ استبعاد بعض الصور." : null,
+            ]
+              .filter(Boolean)
+              .join(" ");
+            showToast(saved.length ? "warning" : "error", message);
+            setRetry(remaining);
+          } else if (decision === "accepted") {
+            haptic("success");
+            setUndoState({
+              kind: "link",
+              pairs: saved.map((link) => link.input),
+              acceptedAtMs: Date.now(),
+              message:
+                describeLinkReviewMergeNotice(merged) ??
+                describeLinkSuccess(saved.length),
+            });
+          } else if (decision === "dismissed") {
+            haptic("light");
+            showToast(
+              "info",
+              saved.length === 1
+                ? "تم إخفاء الاقتراح. يمكنك إعادة الربط من «مُخفاة»."
+                : `تم الإخفاء (${formatArabicNumber(saved.length)}). يمكنك إعادة الربط من «مُخفاة».`,
+            );
+          } else if (decision === "rejected") {
+            haptic("warning");
+            showToast("info", "تم استبعاد الاقتراح نهائياً.");
+          } else showToast("success", "تم حفظ استبعاد الصور.");
+        }
+        // Cache refresh is not another decision. A failed refresh must never offer to replay writes.
+        void Promise.allSettled([
+          onWorkflowMutated({
+            changedIds,
+            reloadMessages: current() && Boolean(groupJid),
+            includeSyncStatus: true,
+            includeProducts: true,
+          }),
+          current() ? refreshActiveReviewsSilently() : undefined,
+        ]);
+      } finally {
+        if (scope === currentScope.current) {
+          running.current = false;
+          setLocalDecisionPending(null);
+        }
+      }
+    },
+    [
+      effectiveDecisionPending,
+      scope,
+      pendingItems,
+      showToast,
+      onWorkflowMutated,
+      groupJid,
+      refreshActiveReviewsSilently,
+    ],
+  );
 
   const handleApplyLinkDecisions = useCallback(
     async (
@@ -769,330 +949,55 @@ export function WhatsAppGroupWorkspaceModal({
       decision: "accepted" | "dismissed" | "rejected",
       busyKey: string,
     ) => {
-      if (targets.length === 0 || effectiveDecisionPending) return;
-      setLocalDecisionPending(busyKey);
-      const removedPairKeys = new Set<string>();
-      const acceptedPairs: Array<{
-        firstMessageId: string;
-        secondMessageId: string;
-      }> = [];
-      const excludedByBundleId = new Map<string, Set<string>>();
-      // Per-pair feedback so a single-target accept reports its own failure and
-      // never inflates the "saved" count with decisions that belonged to no item.
-      const pendingItemKeys = new Set(
-        pendingItems
-          .map((item) => {
-            const candidateId =
-              item.candidateMessage?.id ?? item.candidateMessageIds[0];
-            return candidateId
-              ? undirectedMessagePairKey(item.sourceMessage.id, candidateId)
-              : null;
-          })
-          .filter((key): key is string => Boolean(key)),
-      );
-      let failedDecisionCount = 0;
-      let appliedDecisionCount = 0;
-      // How many other product cards this action folded into the surviving ones.
-      let mergedCardsByThisAction = 0;
-
-      try {
-        const isTargetConfirmedAlbum = (
-          item?: WhatsAppLinkReviewItem | null,
-        ): boolean => {
-          const rawAlbumId = item?.evidence?.candidateMediaGroupId;
-          if (rawAlbumId === undefined) return true;
-          return typeof rawAlbumId === "string" && rawAlbumId.trim().length > 0;
-        };
-
-        if (targets.length === 1) {
-          const target = targets[0];
-          const pairKey = undirectedMessagePairKey(
-            target.sourceMessageId,
-            target.candidateMessageId,
-          );
-          const candidatePhotoIds =
+      const links: PlannedLink[] = [];
+      for (const target of targets) {
+        const item = target.hydratedItem;
+        const album = item?.evidence?.candidateMediaGroupId;
+        const reviewKey = undirectedMessagePairKey(
+          target.sourceMessageId,
+          target.candidateMessageId,
+        );
+        if (decision !== "accepted") {
+          links.push({
+            reviewKey,
+            excluded: [],
+            input: {
+              firstMessageId: target.sourceMessageId,
+              secondMessageId: target.candidateMessageId,
+              decision,
+            },
+          });
+          continue;
+        }
+        const plan = buildAcceptLinkDecisions({
+          sourceMessageId: target.sourceMessageId,
+          candidateMessageId: target.candidateMessageId,
+          candidateMessageIds:
             target.candidatePhotoIds ??
-            (target.hydratedItem &&
-            target.hydratedItem.candidateMessageIds.length > 0
-              ? target.hydratedItem.candidateMessageIds
-              : [
-                  ...new Set(
-                    (target.hydratedItem?.candidateMessage?.media ?? []).map(
-                      (m) => m.messageId,
-                    ),
-                  ),
-                ]);
-          const acceptPlan =
-            decision === "accepted"
-              ? buildAcceptLinkDecisions({
-                  sourceMessageId: target.sourceMessageId,
-                  candidateMessageId: target.candidateMessageId,
-                  candidateMessageIds: candidatePhotoIds,
-                  checkedMessageIds: target.checkedPhotoIds,
-                  isConfirmedAlbum: isTargetConfirmedAlbum(target.hydratedItem),
-                })
-              : null;
-          const excluded = acceptPlan?.excludedMessageIds ?? [];
-          const decisions: WhatsAppContentAssociationInput[] = acceptPlan
-            ? acceptPlan.decisions
-            : [
-                {
-                  firstMessageId: target.sourceMessageId,
-                  secondMessageId: target.candidateMessageId,
-                  decision,
-                },
-              ];
-
-          if (decisions.length === 0) {
-            showToast("warning", "اختر صورة واحدة على الأقل للربط.");
-            return;
-          }
-
-          const first = decisions[0];
-          const firstResult = await decideWhatsAppContentAssociation(first);
-          removedPairKeys.add(pairKey);
-          if (decision === "accepted") {
-            acceptedPairs.push({
-              firstMessageId: first.firstMessageId,
-              secondMessageId: first.secondMessageId,
-            });
-            if (firstResult.contentBundleId && excluded.length > 0) {
-              excludedByBundleId.set(
-                firstResult.contentBundleId,
-                new Set(excluded),
-              );
-            }
-          }
-          if (decisions.length > 1) {
-            const restOutcome = await runLinkReviewDecisionBatches(
-              decisions.slice(1),
-              (chunk) =>
-                decideWhatsAppContentAssociationsBatch({ decisions: chunk }),
-            );
-            appliedDecisionCount += restOutcome.succeeded.length;
-            for (const entry of restOutcome.succeeded) {
-              if (decision !== "accepted") continue;
-              acceptedPairs.push({
-                firstMessageId: entry.decision.firstMessageId,
-                secondMessageId: entry.decision.secondMessageId,
-              });
-            }
-            failedDecisionCount += restOutcome.failed.length;
-            // The primary edge did save, so the pair still leaves the list even
-            // if a sibling-chunk failed; the partial toast names the rest.
-          }
-        } else {
-          const decisions: WhatsAppContentAssociationInput[] = [];
-          const excludedByPairKey = new Map<string, string[]>();
-          for (const target of targets) {
-            const pairKey = undirectedMessagePairKey(
-              target.sourceMessageId,
-              target.candidateMessageId,
-            );
-            const candidatePhotoIds =
-              target.candidatePhotoIds ??
-              (target.hydratedItem &&
-              target.hydratedItem.candidateMessageIds.length > 0
-                ? target.hydratedItem.candidateMessageIds
-                : [
-                    ...new Set(
-                      (target.hydratedItem?.candidateMessage?.media ?? []).map(
-                        (m) => m.messageId,
-                      ),
-                    ),
-                  ]);
-            if (decision === "accepted") {
-              const plan = buildAcceptLinkDecisions({
-                sourceMessageId: target.sourceMessageId,
-                candidateMessageId: target.candidateMessageId,
-                candidateMessageIds: candidatePhotoIds,
-                checkedMessageIds: target.checkedPhotoIds,
-                isConfirmedAlbum: isTargetConfirmedAlbum(target.hydratedItem),
-              });
-              decisions.push(...plan.decisions);
-              if (plan.excludedMessageIds.length > 0) {
-                for (const built of plan.decisions) {
-                  excludedByPairKey.set(
-                    undirectedMessagePairKey(
-                      built.firstMessageId,
-                      built.secondMessageId,
-                    ),
-                    plan.excludedMessageIds,
-                  );
-                }
-              }
-            } else {
-              decisions.push({
-                firstMessageId: target.sourceMessageId,
-                secondMessageId: target.candidateMessageId,
-                decision,
-              });
-            }
-            removedPairKeys.add(pairKey);
-          }
-
-          // Every request stays within the server's documented cap. Each chunk
-          // is recorded on its own: a pair that was already saved is never
-          // resubmitted, and a chunk that fails is reported instead of being
-          // mistaken for a silent success.
-          const batchOutcome = await runLinkReviewDecisionBatches(
-            decisions,
-            (chunk) =>
-              decideWhatsAppContentAssociationsBatch({ decisions: chunk }),
-          );
-          for (const entry of batchOutcome.succeeded) {
-            // An accept that folded another card into this one: counted here so
-            // the merchant is told while the undo window is still open, instead
-            // of just noticing fewer rows in the list.
-            mergedCardsByThisAction += entry.result?.mergedBundleCount ?? 0;
-            const pair = entry.decision;
-            if (decision !== "accepted") continue;
-            acceptedPairs.push({
-              firstMessageId: pair.firstMessageId,
-              secondMessageId: pair.secondMessageId,
-            });
-            const pKey = undirectedMessagePairKey(
-              pair.firstMessageId,
-              pair.secondMessageId,
-            );
-            const excl = excludedByPairKey.get(pKey);
-            const bundleId = entry.result?.contentBundleId ?? null;
-            if (bundleId && excl && excl.length > 0) {
-              const set = excludedByBundleId.get(bundleId) ?? new Set<string>();
-              excl.forEach((id) => set.add(id));
-              excludedByBundleId.set(bundleId, set);
-            }
-          }
-          // A pair whose decision did not reach the server stays in the list,
-          // so the merchant can retry exactly what is missing.
-          for (const entry of batchOutcome.failed) {
-            removedPairKeys.delete(
-              undirectedMessagePairKey(
-                entry.decision.firstMessageId,
-                entry.decision.secondMessageId,
-              ),
-            );
-          }
-          failedDecisionCount = batchOutcome.failed.length;
-          appliedDecisionCount += batchOutcome.succeeded.length;
-        }
-        for (const pairKey of removedPairKeys) {
-          if (pendingItemKeys.has(pairKey)) appliedDecisionCount += 1;
-        }
-        // Persist unchecked sibling album photo exclusions (A7)
-        for (const [bundleId, excludedIds] of excludedByBundleId.entries()) {
-          await updateWhatsAppBundleMembers(bundleId, {
-            updates: [...excludedIds].map((messageId) => ({
-              messageId,
-              included: false,
-            })),
-          });
-        }
-
-        // Optimistic immediate removal from pending list & badge counter
-        setPendingItems((curr) =>
-          curr.filter((item) => {
-            const candidateId =
-              item.candidateMessage?.id ?? item.candidateMessageIds[0];
-            if (!candidateId) return true;
-            return !removedPairKeys.has(
-              undirectedMessagePairKey(item.sourceMessage.id, candidateId),
-            );
-          }),
-        );
-        if (removedPairKeys.size > 0) {
-          setSummaryPendingTotal((total) =>
-            total === null ? null : Math.max(0, total - removedPairKeys.size),
-          );
-        }
-        setSelectedLinkIds({});
-
-        // A partial failure is never reported as success: the toast names both
-        // counts, and the list is re-fetched so unsaved pairs remain visible.
-        const savedCount =
-          decision === "accepted" ? acceptedPairs.length : appliedDecisionCount;
-        const partialMessage = describeLinkReviewBatchOutcome({
-          succeeded: new Array(savedCount).fill(null),
-          failed: new Array(failedDecisionCount).fill(null),
+            (item?.candidateMessageIds.length
+              ? item.candidateMessageIds
+              : item?.candidateMessage?.media?.map((m) => m.messageId)),
+          checkedMessageIds: target.checkedPhotoIds,
+          isConfirmedAlbum:
+            album === undefined ||
+            (typeof album === "string" && album.trim().length > 0),
         });
-        if (partialMessage) {
-          haptic("warning");
-          showToast(savedCount > 0 ? "warning" : "error", partialMessage);
-        } else if (decision === "accepted" && acceptedPairs.length > 0) {
-          haptic("success");
-          setUndoState({
-            kind: "link",
-            pairs: acceptedPairs,
-            acceptedAtMs: Date.now(),
-            message:
-              describeLinkReviewMergeNotice(mergedCardsByThisAction) ??
-              (acceptedPairs.length === 1
-                ? "تم ربط الرسالتين في حزمة واحدة."
-                : `تم ربط ${formatArabicNumber(acceptedPairs.length)} أزواج بنجاح.`),
-          });
-        } else if (decision === "dismissed") {
-          haptic("light");
-          showToast(
-            "info",
-            targets.length === 1
-              ? "تم إخفاء الاقتراح. يمكنك إعادة الربط من «مُخفاة»."
-              : `تم الإخفاء (${formatArabicNumber(targets.length)}). يمكنك إعادة الربط من «مُخفاة».`,
-          );
-        } else if (decision === "rejected") {
-          haptic("warning");
-          showToast("info", "تم استبعاد الاقتراح نهائياً.");
+        if (!plan.decisions.length) {
+          showToast("warning", "اختر صورة واحدة على الأقل للربط.");
+          return;
         }
-
-        await Promise.all([
-          Promise.resolve(
-            onWorkflowMutated({
-              changedIds: targets.flatMap((t) => [
-                t.sourceMessageId,
-                t.candidateMessageId,
-                ...(t.candidatePhotoIds ?? []),
-              ]),
-              reloadMessages: Boolean(groupJid),
-              includeSyncStatus: true,
-              includeProducts: true,
-            }),
-          ),
-          refreshActiveReviewsSilently(),
-        ]);
-      } catch (err) {
-        haptic("warning");
-        showToast(
-          "error",
-          formatUserErrorMessage(err, "تعذر حفظ قرار الربط. حاول مرة أخرى."),
-        );
-        // Some pairs may have committed before the failing request; re-read so
-        // the list stops offering decisions that are already stored.
-        await Promise.all([
-          Promise.resolve(
-            onWorkflowMutated({
-              changedIds: targets.flatMap((t) => [
-                t.sourceMessageId,
-                t.candidateMessageId,
-                ...(t.candidatePhotoIds ?? []),
-              ]),
-              reloadMessages: Boolean(groupJid),
-              includeSyncStatus: true,
-              includeProducts: true,
-            }),
-          ),
-          refreshActiveReviewsSilently(),
-        ]).catch(() => undefined);
-      } finally {
-        setLocalDecisionPending(null);
+        for (const input of plan.decisions)
+          links.push({ input, excluded: plan.excludedMessageIds, reviewKey });
       }
+      if (links.length)
+        await applyWork({
+          links,
+          exclusions: new Map(),
+          single: targets.length === 1,
+          busyKey,
+        });
     },
-    [
-      effectiveDecisionPending,
-      groupJid,
-      onWorkflowMutated,
-      pendingItems,
-      refreshActiveReviewsSilently,
-      showToast,
-    ],
+    [applyWork, showToast],
   );
 
   const handleInlineSuggestionDecision = useCallback(
@@ -1119,16 +1024,25 @@ export function WhatsAppGroupWorkspaceModal({
   );
 
   const handleToggleBundleMember = useCallback(
-    async (bundleId: string, messageIds: string[], included: boolean) => {
+    async (bundleId: string, messageIds: string[], included: boolean,
+      choice?: {coverMediaId?:string; primaryAd?:boolean; moveToBundleId?:string}) => {
       if (bundleMemberPendingKey || !messageIds.length) return false;
       const key = `${bundleId}:${messageIds[0]}`;
       setBundleMemberPendingKey(key);
       try {
         await updateWhatsAppBundleMembers(bundleId, {
-          updates: messageIds.map((messageId) => ({ messageId, included })),
+          ...(choice?.moveToBundleId ? {moveToBundleId:choice.moveToBundleId} : {}),
+          updates: messageIds.map((messageId) => ({ messageId, included,
+            ...(choice?.primaryAd ? {primaryAd:true} : {}),
+            ...(choice?.coverMediaId ? {coverMediaId:choice.coverMediaId} : {}),
+          })),
         });
+        if (scope !== currentScope.current) return true;
         haptic(included ? "success" : "light");
-        if (!included) {
+        if (choice && included) {
+          setTools(null);
+          showToast("success",choice.coverMediaId ? "حُفظ غلاف الحزمة." : choice.primaryAd ? "حُفظ الإعلان الأساسي." : "أُعيدت الصور إلى الحزمة الأصلية.");
+        } else if (!included) {
           setTools((current) => (current === "bundle" ? null : current));
         } else {
           showToast("success", "تمت إعادة تضمين الرسالة ومرفقاتها في الحزمة.");
@@ -1144,9 +1058,10 @@ export function WhatsAppGroupWorkspaceModal({
           ),
           refreshActiveReviewsSilently(),
         ]).catch(() => showToast("warning", "حُفظ التغيير. حدّث الرسائل لعرضه."));
-        if (!included)
+        if (!included && scope === currentScope.current)
           setUndoState({
             kind: "member",
+            destination:choice?.moveToBundleId,
             bundleId,
             messageIds,
             acceptedAtMs: Date.now(),
@@ -1168,6 +1083,7 @@ export function WhatsAppGroupWorkspaceModal({
     },
     [
       bundleMemberPendingKey,
+      scope,
       groupJid,
       onWorkflowMutated,
       refreshActiveReviewsSilently,
@@ -1177,10 +1093,15 @@ export function WhatsAppGroupWorkspaceModal({
 
   const handleUndoBannerPress = useCallback(async () => {
     const active = undoState;
-    if (!active) return;
+    if (
+      !active ||
+      currentScope.current !== scope ||
+      !isUndoWindowOpen(active.acceptedAtMs, Date.now())
+    )
+      return;
     setUndoState(null);
     if (active.kind === "member") {
-      await handleToggleBundleMember(active.bundleId, active.messageIds, true);
+      await handleToggleBundleMember(active.bundleId, active.messageIds, true, active.destination ? {moveToBundleId:active.destination} : undefined);
       return;
     }
     setLocalDecisionPending("undo:banner");
@@ -1192,28 +1113,32 @@ export function WhatsAppGroupWorkspaceModal({
           mode: "reset",
         });
       }
-      haptic("light");
-      showToast("info", "تم التراجع عن الربط.");
-      await Promise.all([
+      const current = scope === currentScope.current;
+      if (current) {
+        haptic("light");
+        showToast("info", "تم التراجع عن الربط بنجاح.");
+      }
+      await Promise.allSettled([
         Promise.resolve(
           onWorkflowMutated({
             changedIds: active.pairs.flatMap((p) => [
               p.firstMessageId,
               p.secondMessageId,
             ]),
-            reloadMessages: Boolean(groupJid),
+            reloadMessages: current && Boolean(groupJid),
             includeSyncStatus: true,
             includeProducts: true,
           }),
         ),
-        refreshActiveReviewsSilently(),
+        current ? refreshActiveReviewsSilently() : undefined,
       ]);
     } catch (err) {
       showToast("error", formatUserErrorMessage(err, "تعذر التراجع عن الربط."));
     } finally {
-      setLocalDecisionPending(null);
+      if (scope === currentScope.current) setLocalDecisionPending(null);
     }
   }, [
+    scope,
     groupJid,
     handleToggleBundleMember,
     onWorkflowMutated,
@@ -1279,9 +1204,7 @@ export function WhatsAppGroupWorkspaceModal({
           includeSyncStatus: true,
           includeProducts: false,
         });
-        if (mode !== "manual") {
-          await loadPendingReviews({ silent: true });
-        }
+
       } catch (err) {
         setLocalAutomationByGroupId((curr) => {
           const next = { ...curr };
@@ -1302,7 +1225,6 @@ export function WhatsAppGroupWorkspaceModal({
       effectiveAutomation,
       groupJid,
       instanceName,
-      loadPendingReviews,
       onWorkflowMutated,
       showToast,
     ],
@@ -1399,9 +1321,10 @@ export function WhatsAppGroupWorkspaceModal({
         })
         .filter((target) => Boolean(target.candidateMessageId));
       await handleApplyLinkDecisions(targets, decision, `batch:${decision}`);
-      setSelectionMode(false);
+      if (scope === currentScope.current) setSelectionMode(false);
     },
     [
+      scope,
       handleApplyLinkDecisions,
       effectiveDecisionPending,
       showToast,
@@ -1551,6 +1474,7 @@ export function WhatsAppGroupWorkspaceModal({
             </Text>
           ) : null}
           <WhatsAppMessageGroupCard
+            videosDisabled={syncPolicy?.syncVideosEnabled === false}
             group={item}
             compact={!detail && (split || compact)}
             forceDetails={detail}
@@ -1589,6 +1513,7 @@ export function WhatsAppGroupWorkspaceModal({
     [
       colors.mutedForeground,
       split,
+      syncPolicy?.syncVideosEnabled,
       height,
       compact,
       search,
@@ -2260,7 +2185,7 @@ export function WhatsAppGroupWorkspaceModal({
   );
 
   const activeLinkItems =
-    currentLinkStatus === "pending" ? pendingItems : historyItems;
+    currentLinkStatus === "pending" ? filteredPending : historyItems;
   const reviewGroups = useMemo(
     () => groupProductReviews(activeLinkItems, currentLinkStatus === "pending"),
     [activeLinkItems, currentLinkStatus],
@@ -2320,9 +2245,24 @@ export function WhatsAppGroupWorkspaceModal({
   const activeLinkCursor =
     currentLinkStatus === "pending" ? pendingCursor : historyCursor;
 
-  const undoRemaining = undoState
-    ? undoSecondsRemaining(undoState.acceptedAtMs, undoNowMs)
-    : 0;
+  const showUndo = undoState && !selectionMode;
+  const banner: GroupMessagesInlineNotice | null = showUndo
+    ? {
+        tone: "success",
+        message:
+          undoState.kind === "member"
+            ? undoState.destination ? "نُقلت الصور إلى الحزمة المختارة." : "تم فصل الرسائل المحددة مع مرفقاتها."
+            : undoState.message,
+        actionLabel: "تراجع",
+        onAction: handleUndoBannerPress,
+      }
+    : retry && localNotice
+      ? {
+          ...localNotice,
+          actionLabel: "إعادة المحاولة",
+          onAction: () => void applyWork(retry),
+        }
+      : activeNotice;
 
   const groupList = (
     <>
@@ -3001,6 +2941,17 @@ export function WhatsAppGroupWorkspaceModal({
               ) : (
                 <FlatList
                   data={reviewGroups}
+                  ListHeaderComponent={currentLinkStatus === "pending" && pendingItems.length > 0 ? (
+                    <View style={{flexDirection:"row-reverse",flexWrap:"wrap",gap:6,paddingVertical:8}}>
+                      {([ ["all","الكل"], ["strong","الأكثر ثقة"], ["review","تحتاج مراجعة"], ["conflict","تعارضات"] ] as const).map(([key,label]) => (
+                        <Pressable key={key} accessibilityRole="tab" accessibilityState={{selected:tier===key}} aria-selected={tier===key}
+                          onPress={() => {setTier(key);setSelectedLinkIds({});}}
+                          style={{paddingHorizontal:10,minHeight:44,justifyContent:"center",borderRadius:12,backgroundColor:tier===key?colors.primary:colors.accent}}>
+                          <Text style={{color:tier===key?colors.primaryForeground:colors.foreground}}>{label}</Text>
+                        </Pressable>
+                      ))}
+                    </View>
+                  ) : undefined}
                   keyExtractor={(items) => items[0].id}
                   renderItem={({ item: items }) => {
                     if (items.length === 1)
@@ -3020,14 +2971,16 @@ export function WhatsAppGroupWorkspaceModal({
                         icon="check-circle"
                         title={
                           currentLinkStatus === "pending"
-                            ? "لا توجد اقتراحات ربط بانتظار المراجعة"
+                            ? tier !== "all" ? "لا توجد نتائج ضمن الاقتراحات المحمّلة" : "لا توجد اقتراحات ربط بانتظار المراجعة"
                             : currentLinkStatus === "accepted"
                               ? "لا توجد روابط محفوظة بعد"
                               : "لا توجد اقتراحات مُخفاة"
                         }
                         body={
                           currentLinkStatus === "pending"
-                            ? "كل الرسائل والصور في هذا النطاق مرتّبة الآن."
+                            ? tier !== "all" ? "غيّر التصنيف أو حمّل المزيد من الاقتراحات." : groupJid
+                              ? "لا توجد اقتراحات جديدة لهذه المجموعة."
+                              : "لا توجد اقتراحات جديدة في المجموعات المحددة."
                             : currentLinkStatus === "accepted"
                               ? "عند قبول أي اقتراح ربط سيظهر هنا مع إمكانية فصله أو تحويله إلى منتج."
                               : "الاقتراحات التي تُخفيها تظهر هنا لإعادة ربطها لاحقاً عند الحاجة."
@@ -3371,108 +3324,21 @@ export function WhatsAppGroupWorkspaceModal({
                 ) : null}
               </View>
             )}
-            {/* Keep notices in flow so they never cover message actions. */}
-            {activeNotice ? (
-              <View
-                style={[
-                  styles.toastBanner,
-                  {
-                    marginBottom: Math.max(insets.bottom, 6),
-                    backgroundColor:
-                      activeNotice.tone === "error"
-                        ? colors.destructiveSoft
-                        : activeNotice.tone === "warning"
-                          ? colors.warningSoft
-                          : activeNotice.tone === "success"
-                            ? colors.accent
-                            : colors.blueSoft,
-                    borderColor:
-                      activeNotice.tone === "error"
-                        ? colors.destructive
-                        : activeNotice.tone === "warning"
-                          ? colors.warning
-                          : activeNotice.tone === "success"
-                            ? colors.primary
-                            : colors.blue,
-                  },
-                ]}
-              >
-                <Text
-                  style={[styles.toastText, { color: colors.foreground }]}
-                  numberOfLines={2}
-                >
-                  {activeNotice.message}
-                </Text>
-                {activeNotice.actionLabel && activeNotice.onAction ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    hitSlop={8}
-                    onPress={activeNotice.onAction}
-                  >
-                    {/* The toast surface is one of the soft tints (`accent`,
-                    `warningSoft`, `blueSoft`) where `primary` only clears AA in
-                    the dark palette; `accentForeground` is the token for tinted
-                    surfaces. */}
-                    <Text
-                      style={[
-                        styles.toastAction,
-                        { color: colors.accentForeground },
-                      ]}
-                    >
-                      {activeNotice.actionLabel}
-                    </Text>
-                  </Pressable>
-                ) : null}
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="إخفاء الإشعار"
-                  style={styles.dismissNotice}
-                  onPress={() => {
+            {banner && (
+              <WhatsAppWorkspaceNotice
+                notice={banner}
+                bottom={insets.bottom}
+                undoStart={showUndo ? undoState.acceptedAtMs : undefined}
+                disabled={!!retry && !!effectiveDecisionPending}
+                onDismiss={() => {
+                  if (showUndo) setUndoState(null);
+                  else if (localNotice) {
+                    setRetry(null);
                     setLocalNotice(null);
-                    onDismissNotice?.();
-                  }}
-                >
-                  <Icon name="x" size={14} color={colors.mutedForeground} />
-                </Pressable>
-              </View>
-            ) : null}
-
-            {/* Contextual Bottom Bar: 5s Undo OR Batch Action */}
-            {undoState && undoRemaining > 0 && !selectionMode ? (
-              <View
-                style={[
-                  styles.bottomBar,
-                  {
-                    backgroundColor: colors.foreground,
-                    paddingBottom: Math.max(insets.bottom, 12),
-                  },
-                ]}
-              >
-                <Text
-                  accessibilityRole="alert"
-                  style={[styles.undoText, { color: colors.background }]}
-                >
-                  {undoState.kind === "member"
-                    ? "تم فصل الرسائل المحددة مع مرفقاتها."
-                    : undoState.message}{" "}
-                  ({formatArabicNumber(undoRemaining)} ث)
-                </Text>
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={() => void handleUndoBannerPress()}
-                  style={[styles.undoBtn, { backgroundColor: colors.primary }]}
-                >
-                  <Text
-                    style={[
-                      styles.undoBtnLabel,
-                      { color: colors.primaryForeground },
-                    ]}
-                  >
-                    تراجع
-                  </Text>
-                </Pressable>
-              </View>
-            ) : null}
+                  } else onDismissNotice?.();
+                }}
+              />
+            )}
 
             {selectionMode ? (
               <View
@@ -3491,7 +3357,7 @@ export function WhatsAppGroupWorkspaceModal({
                   style={{ color: colors.foreground, fontSize: 13 }}
                 >
                   {inLinkView
-                    ? `المحدّد ${selectedReviews.length} من ${pendingItems.length} اقتراحات محمّلة`
+                    ? `المحدّد ${selectedReviews.length} من ${filteredPending.length} اقتراحات محمّلة`
                     : `البطاقات المحمّلة: ${groupedMessages.length} · المؤهلة: ${convertibleMessageIds.length} · المستبعدة: ${groupedMessages.length - convertibleMessageIds.length}`}
                 </Text>
                 {inLinkView && selectedReviews.length > 0 && !validSelection ? (
@@ -3506,11 +3372,11 @@ export function WhatsAppGroupWorkspaceModal({
                         accessibilityRole="button"
                         accessibilityLabel="تحديد كل الاقتراحات أو إلغاء التحديد"
                         onPress={() => {
-                          if (selectedReviews.length === pendingItems.length) {
+                          if (selectedReviews.length === filteredPending.length) {
                             setSelectedLinkIds({});
                           } else {
                             const next: Record<string, true> = {};
-                            pendingItems.forEach((item) => {
+                            filteredPending.forEach((item) => {
                               next[item.id] = true;
                             });
                             setSelectedLinkIds(next);
@@ -3523,7 +3389,7 @@ export function WhatsAppGroupWorkspaceModal({
                             { color: colors.primary },
                           ]}
                         >
-                          {selectedReviews.length === pendingItems.length
+                          {selectedReviews.length === filteredPending.length
                             ? "إلغاء الكل"
                             : "تحديد الكل"}
                         </Text>
@@ -3730,8 +3596,13 @@ export function WhatsAppGroupWorkspaceModal({
                     onOpenMedia={openMultiLightbox}
                     busy={Boolean(bundleMemberPendingKey)}
                     onCancel={() => setTools(null)}
-                    onSave={(ids) =>
-                      handleToggleBundleMember(editId, ids, false)
+                    destinations={groupedMessages.flatMap(other =>
+                      other.contentBundleId && other.contentBundleId !== editId && other.text.trim() &&
+                      editing.messages[0]?.senderId && other.messages[0]?.senderId === editing.messages[0].senderId && !other.postId
+                        ? [{id:other.contentBundleId,label:other.text.trim().slice(0,90)}] : [])}
+                    onSave={(ids,choice) => choice?.returnTo ?
+                      handleToggleBundleMember(choice.returnTo,ids,true,{moveToBundleId:editId}) :
+                      handleToggleBundleMember(editId, ids, Boolean(choice?.primaryAd || choice?.coverMediaId),choice)
                     }
                   />
                 ) : null
@@ -3871,6 +3742,9 @@ export function WhatsAppGroupWorkspaceModal({
                       </>
                     ) : null}
                     <WhatsAppGroupSettingsPanel
+                      syncPolicy={syncPolicy}
+                      automaticExtraction={activeGroup?.productAutoExtract}
+                      processing={processing}
                       visible={tools === "settings" && Boolean(activeGroupId)}
                       reloadKey={activeGroup?.savedMessageCount ?? 0}
                       groupId={activeGroupId}
@@ -3878,6 +3752,7 @@ export function WhatsAppGroupWorkspaceModal({
                       instanceName={instanceName}
                       automation={effectiveAutomation}
                       automationSaving={automationSaving}
+                      undoPercent={undoPercent}
                       autoUndone24h={autoUndone24h}
                       onAutomationChange={(mode) =>
                         void handleAutomationChange(mode)

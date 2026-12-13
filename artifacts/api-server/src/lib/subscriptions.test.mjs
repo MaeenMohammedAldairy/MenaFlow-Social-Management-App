@@ -95,6 +95,7 @@ async function loadSubscriptions({ subscriptionRow, updateReturning, selectUsage
     "entitlements.ts": `
       export const aiUsageBreakdown = () => ({});
       export const resolveVisionGroupingMaxQuotaShare = () => 0.5;
+      export const visionDailyBudget = () => null;
       export const calendarPeriodKey = () => "2026-12";
       export const trialHasExpired = () => false;
       export const entitlementsForRow = (row) => ({

@@ -122,3 +122,13 @@ test("the counters say the share is spent exactly when usage has reached it", ()
   // A share of zero disables metered vision calls, as it does at the meter.
   assert.equal(isVisionGroupingShareSpent({ used: 0, shareLimit: 0 }), true);
 });
+
+test('automatic grouping rollout is stable, nested and fails closed on invalid settings', async () => {
+  const {allowsAutomaticGrouping: allow} = await import('./whatsapp-vision-grouping-policy.ts');
+  const groups = Array.from({length:200},(_,i)=>({workspaceId:'ws',instanceName:'inst',groupId:`g-${i}`}));
+  const selected = groups.filter(g=>allow(g,'10'));
+  assert.ok(selected.length > 0 && selected.length < 60);
+  assert.ok(selected.every(g=>allow({...g},'10') && allow(g,'25')));
+  for (const p of ['0','-1','101','abc','0.5']) assert.ok(groups.every(g=>!allow(g,p)));
+  assert.ok(groups.every(g=>allow(g,'') && allow(g,'100')));
+});

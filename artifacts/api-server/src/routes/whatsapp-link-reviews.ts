@@ -9,6 +9,7 @@ import {
   listWhatsAppLinkReviews,
 } from "../lib/whatsapp-link-review-queries.ts";
 import {
+  type BundleUpdate,
   setWhatsAppBundleMemberOverrides,
   WhatsAppBundleOverrideError,
 } from "../lib/whatsapp-bundle-member-overrides.ts";
@@ -128,7 +129,12 @@ router.patch(
       res.status(400).json({ error: "بيانات صور الحزمة غير صالحة." });
       return;
     }
-    const updates: { messageId: string; included: boolean }[] = [];
+    const destination = req.body.moveToBundleId;
+    if (destination !== undefined && (typeof destination !== "string" || !destination.trim())) {
+      res.status(400).json({error:"اختر حزمة صالحة للنقل."});
+      return;
+    }
+    const updates: BundleUpdate[] = [];
     for (const item of rawUpdates) {
       if (
         !item || typeof item !== "object" ||
@@ -143,13 +149,17 @@ router.patch(
       // a 404 that sent the merchant looking for a photo instead of at the
       // client bug that sent an empty name.
       const messageId = (item as { messageId: string }).messageId.trim();
-      if (!messageId) {
+      const {coverMediaId, primaryAd} = item;
+      if (!messageId || (coverMediaId !== undefined && (typeof coverMediaId !== "string" || !coverMediaId.trim())) ||
+          (primaryAd !== undefined && primaryAd !== true)) {
         res.status(400).json({ error: "بيانات صور الحزمة غير صالحة." });
         return;
       }
       updates.push({
         messageId,
         included: (item as { included: boolean }).included,
+        ...(coverMediaId ? {coverMediaId:coverMediaId.trim()} : {}),
+        ...(primaryAd ? {primaryAd:true} : {}),
       });
     }
 
@@ -158,11 +168,16 @@ router.patch(
         workspaceId: requestWorkspaceId(req),
         decidedBy: requestWorkspaceUserId(req),
         bundleId,
+        ...(destination ? {moveToBundleId:destination.trim()} : {}),
         updates,
       });
       res.json(result);
     } catch (error) {
       if (error instanceof WhatsAppBundleOverrideError) {
+        if (error.code === "INVALID_CHOICE") {
+          res.status(409).json({error:"تعذّر تطبيق الاختيار. تحقّق من الحزمة والصور والمورّد ثم حدّث الرسائل.",code:error.code});
+          return;
+        }
         const status = error.code === "BUNDLE_TOO_LARGE" ? 409 : 404;
         const message = error.code === "BUNDLE_NOT_FOUND"
           ? "لم يُعثر على حزمة الرسائل."

@@ -32,6 +32,7 @@ import {
 import {
   entitlementsForRow,
   resolveMeteredShareLimit,
+  visionDailyBudget,
   type SubscriptionRow,
 } from "./entitlements.ts";
 import type { VisionGroupingQuotaHeadroom } from "./whatsapp-vision-grouping-policy.ts";
@@ -75,6 +76,16 @@ async function readHeadroom(
   const planLimit = entitlements.plan.limits.aiGenerations;
   if (usage && usage.aiGenerations >= planLimit) {
     return { used: usage.aiGenerations, shareLimit: planLimit };
+  }
+  const day = visionDailyBudget(now);
+  if (day) {
+    const [today] = await db.select({aiVisionGrouping:workspaceSubscriptionUsage.aiVisionGrouping})
+      .from(workspaceSubscriptionUsage).where(and(
+        eq(workspaceSubscriptionUsage.workspaceId, workspaceId),
+        eq(workspaceSubscriptionUsage.periodKey, day.periodKey),
+      )).limit(1);
+    const used = today?.aiVisionGrouping ?? 0;
+    if (used >= day.limit) return {used,shareLimit:day.limit};
   }
   return {
     used: usage?.aiVisionGrouping ?? 0,

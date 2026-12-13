@@ -633,5 +633,14 @@ test("regional prices preserve separate labels, evidence and currencies without 
   assert.equal(check("السعر 3750 ريال فقط\nالسعر للجنوب 11250 فقط",3750).status,"ambiguous");
   assert.deepEqual(check("اللون أحمر: 3000\nمقاس XL: 4000",null).options.map(o=>o.label),["اللون أحمر","مقاس XL"]);
   assert.deepEqual(check("125 ر.ي أو 125 ر.س",125).options.map(o=>o.currency),["YER","SAR"]);
+  for (const text of ["السعر 1200W", "السعر 1000 مل", "السعر 20 حبة", "قديم 2025 وجديد 2026"]) {
+    assert.equal(check(text,null).options,undefined,text);
+  }
+  for (const [text,labels] of [["القديم ٥٥٠٠ والجديد ١٦٠٠٠",["القديم","الجديد"]],
+      ["سعر صنعاء ٥٥٠٠ عدن ١٦٠٠٠",["صنعاء","عدن"]],["السعر قبل 5500 بعد 16000",["قبل","بعد"]]]) {
+    const quote = check(text,5500);
+    assert.equal(quote.status,"ambiguous",text);
+    assert.deepEqual(quote.options.map(o=>[o.price,o.label,o.currency]),[["5500",labels[0],null],["16000",labels[1],null]]);
+  }
   assert.equal(resolveExtractedPrice({sourceText:"موديل 777",evidenceQuote:"987654 ريال",claimed:987654}).price,null);
 });

@@ -265,6 +265,29 @@ test("journey hardening holds against full production DDL", pgTestOptions({ time
     assert.equal(rows[0].count, 1);
   });
 
+  await t.test("a live caption bypasses backfill but not an active lease", async () => {
+    const { selectDueGroupMedia } = await import("./whatsapp-media-download.ts");
+    await pool.query(`
+      INSERT INTO mena_whatsapp_messages
+        (id,owner_id,workspace_id,instance_name,group_id,group_jid,remote_message_id,message_type,message_status,
+         media_available,media_download_status,message_timestamp,updated_at,source,source_media_payload,caption)
+      SELECT 'lane-'||n,'owner','ws','inst','g1','g1@g.us','lane-'||n,'image','received',true,'pending',
+        CASE WHEN n<=24 THEN now()-interval '1 day' ELSE now() END,now()+n*interval '1 second',
+        'webhook','[{}]'::jsonb,CASE WHEN n>=26 THEN 'offer' END FROM generate_series(1,27) n;
+      INSERT INTO mena_whatsapp_message_media
+        (id,owner_id,workspace_id,instance_name,group_id,group_jid,message_id,media_index,media_type,mime_type,
+         storage_key,storage_path,storage_provider,download_status,next_attempt_at)
+      VALUES ('leased','owner','ws','inst','g1','g1@g.us','lane-27',0,'image','image/png','','','local','pending',now()+interval '1 hour');
+    `);
+    const { messages, livePriority } = await selectDueGroupMedia();
+    assert.equal(livePriority, 2);
+    assert.equal(messages.length, 24);
+    assert.deepEqual(messages.slice(0,3).map(m => m.id), ['lane-26','lane-25','lane-1']);
+    assert.ok(!messages.some(m => m.id === 'lane-27'));
+    await pool.query(`DELETE FROM mena_whatsapp_message_media WHERE id='leased';
+      DELETE FROM mena_whatsapp_messages WHERE id LIKE 'lane-%'`);
+  });
+
   await t.test("Finding 6: concurrent thumbnail workers do not double-process; permanent decode fails terminally", async () => {
     const { processWhatsAppMediaThumbnailQueue } = await import("./whatsapp-media-download.ts");
     const png = await sharp({ create: { width: 16, height: 16, channels: 3, background: "#b03030" } }).png().toBuffer();
