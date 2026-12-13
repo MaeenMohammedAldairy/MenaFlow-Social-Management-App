@@ -2681,11 +2681,12 @@ export async function processAcceptedWhatsAppWebhookEvent(
       eventName,
       payloadData,
       key,
-      remoteJid,
-      instanceName,
+      remoteJid: remoteJid!,
+      instanceName: instanceName!,
       connection,
     });
   }
+  return;
   return;
 }
 
@@ -2697,9 +2698,17 @@ export async function processAcceptedWhatsAppWebhookEvent(
  * claim on the instance.  All variables that were locals in the original
  * function arrive via `input`.
  */
+/**
+ * Process a single WhatsApp webhook event for one workspace's connection.
+ *
+ * Extracted from `processAcceptedWhatsAppWebhookEvent` so the shared-instance
+ * model can fan the same event out to every workspace that holds an active
+ * claim on the instance.  All variables that were locals in the original
+ * function arrive via `input`.
+ */
 async function processWhatsAppWebhookForConnection(input: {
   payload: Record<string, unknown>;
-  eventName: string;
+  eventName: string | null;
   payloadData: Record<string, unknown> | null;
   key: Record<string, unknown> | null;
   remoteJid: string;

@@ -433,8 +433,8 @@ export const PostWhatsAppPairingCodeResponse = zod.object({
   "phoneNumber": zod.string(),
   "pairingCode": zod.string().optional().describe('Optional phone-number pairing code.'),
   "qrCodeBase64": zod.string().optional().describe('Optional QR image returned by Evolution for scanning when phone-number pairing is unavailable.'),
-  "state": zod.enum(['connecting', 'connected'])
-}).describe('At least one of pairingCode or qrCodeBase64 is returned when state is connecting. When state is connected the instance was already open (shared from another workspace) and no pairing code is needed.')
+  "state": zod.enum(['connecting', 'connected']).describe('connecting means a pairing code was issued and the merchant must enter it in WhatsApp. connected means the instance was already open (shared from another workspace) and no pairing code is needed.')
+}).describe('At least one of pairingCode or qrCodeBase64 is returned.')
 
 
 /**

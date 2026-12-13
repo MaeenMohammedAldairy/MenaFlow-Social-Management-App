@@ -1,0 +1,1 @@
+DROP INDEX "mena_whatsapp_connections_active_phone_key";

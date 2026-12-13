@@ -2094,6 +2094,9 @@ export interface WhatsAppPairingCodeInput {
   refreshCode?: boolean;
 }
 
+/**
+ * connecting means a pairing code was issued and the merchant must enter it in WhatsApp. connected means the instance was already open (shared from another workspace) and no pairing code is needed.
+ */
 export type WhatsAppPairingCodeResponseState = typeof WhatsAppPairingCodeResponseState[keyof typeof WhatsAppPairingCodeResponseState];
 
 
@@ -2103,7 +2106,7 @@ export const WhatsAppPairingCodeResponseState = {
 } as const;
 
 /**
- * At least one of pairingCode or qrCodeBase64 is returned when state is connecting. When state is connected the instance was already open (shared from another workspace) and no pairing code is needed.
+ * At least one of pairingCode or qrCodeBase64 is returned.
  */
 export interface WhatsAppPairingCodeResponse {
   instanceName: string;
@@ -2112,6 +2115,7 @@ export interface WhatsAppPairingCodeResponse {
   pairingCode?: string;
   /** Optional QR image returned by Evolution for scanning when phone-number pairing is unavailable. */
   qrCodeBase64?: string;
+  /** connecting means a pairing code was issued and the merchant must enter it in WhatsApp. connected means the instance was already open (shared from another workspace) and no pairing code is needed. */
   state: WhatsAppPairingCodeResponseState;
 }
 
