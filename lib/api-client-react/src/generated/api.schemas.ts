@@ -2099,10 +2099,11 @@ export type WhatsAppPairingCodeResponseState = typeof WhatsAppPairingCodeRespons
 
 export const WhatsAppPairingCodeResponseState = {
   connecting: 'connecting',
+  connected: 'connected',
 } as const;
 
 /**
- * At least one of pairingCode or qrCodeBase64 is returned.
+ * At least one of pairingCode or qrCodeBase64 is returned when state is connecting. When state is connected the instance was already open (shared from another workspace) and no pairing code is needed.
  */
 export interface WhatsAppPairingCodeResponse {
   instanceName: string;

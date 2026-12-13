@@ -4,8 +4,6 @@ import test from "node:test";
 import {
   decideWhatsAppPhoneOwnership,
   normalizeWhatsAppPhoneDigits,
-  WHATSAPP_NUMBER_OWNED_BY_ANOTHER_WORKSPACE,
-  WHATSAPP_NUMBER_OWNED_BY_ANOTHER_WORKSPACE_MESSAGE,
   isActiveWhatsAppConnectionStatus,
 } from "./whatsapp-phone-ownership.ts";
 
@@ -29,7 +27,7 @@ test("invalid values normalize to null", () => {
   }
 });
 
-test("only connecting and connected grant active ownership", () => {
+test("only connecting and connected grant active status", () => {
   assert.equal(isActiveWhatsAppConnectionStatus("connecting"), true);
   assert.equal(isActiveWhatsAppConnectionStatus("connected"), true);
   assert.equal(isActiveWhatsAppConnectionStatus("disconnected"), false);
@@ -46,7 +44,7 @@ test("no rows means the number is available", () => {
   assert.equal(decision.status, "available");
 });
 
-test("same workspace active row is not a cross-workspace conflict", () => {
+test("same workspace active row is same_workspace", () => {
   const decision = decideWhatsAppPhoneOwnership({
     digits: "967777187184",
     currentWorkspaceId: "A",
@@ -55,46 +53,62 @@ test("same workspace active row is not a cross-workspace conflict", () => {
   assert.equal(decision.status, "same_workspace");
 });
 
-test("another workspace's connected row blocks the number", () => {
-  const decision = decideWhatsAppPhoneOwnership({
-    digits: "967777187184",
-    currentWorkspaceId: "B",
-    rows: [{ workspaceId: "A", status: "connected" }],
-  });
-  assert.equal(decision.status, "owned_elsewhere");
-  assert.equal(decision.code, WHATSAPP_NUMBER_OWNED_BY_ANOTHER_WORKSPACE);
-  assert.equal(decision.message, WHATSAPP_NUMBER_OWNED_BY_ANOTHER_WORKSPACE_MESSAGE);
-});
-
-test("another workspace's connecting row also blocks the number", () => {
-  const decision = decideWhatsAppPhoneOwnership({
-    digits: "967777187184",
-    currentWorkspaceId: "B",
-    rows: [{ workspaceId: "A", status: "connecting" }],
-  });
-  assert.equal(decision.status, "owned_elsewhere");
-});
-
-test("disconnected and failed rows never grant ownership", () => {
+test("another workspace's connected row yields shared_elsewhere (not a conflict)", () => {
   const decision = decideWhatsAppPhoneOwnership({
     digits: "967777187184",
     currentWorkspaceId: "B",
     rows: [
-      { workspaceId: "A", status: "disconnected" },
-      { workspaceId: "A", status: "failed" },
+      {
+        workspaceId: "A",
+        status: "connected",
+        instanceName: "menaflow-abc123",
+      },
+    ],
+  });
+  assert.equal(decision.status, "shared_elsewhere");
+  if (decision.status === "shared_elsewhere") {
+    assert.equal(decision.instanceName, "menaflow-abc123");
+  }
+});
+
+test("another workspace's connecting row also yields shared_elsewhere", () => {
+  const decision = decideWhatsAppPhoneOwnership({
+    digits: "967777187184",
+    currentWorkspaceId: "B",
+    rows: [
+      {
+        workspaceId: "A",
+        status: "connecting",
+        instanceName: "menaflow-def456",
+      },
+    ],
+  });
+  assert.equal(decision.status, "shared_elsewhere");
+});
+
+test("disconnected and failed rows never count as active", () => {
+  const decision = decideWhatsAppPhoneOwnership({
+    digits: "967777187184",
+    currentWorkspaceId: "B",
+    rows: [
+      { workspaceId: "A", status: "disconnected", instanceName: "menaflow-x" },
+      { workspaceId: "C", status: "failed", instanceName: "menaflow-y" },
     ],
   });
   assert.equal(decision.status, "available");
 });
 
-test("an active row elsewhere wins over an active row here", () => {
+test("multiple active workspaces on the same number still share the first instance found", () => {
   const decision = decideWhatsAppPhoneOwnership({
     digits: "967777187184",
-    currentWorkspaceId: "B",
+    currentWorkspaceId: "C",
     rows: [
-      { workspaceId: "B", status: "connected" },
-      { workspaceId: "A", status: "connecting" },
+      { workspaceId: "A", status: "connected", instanceName: "menaflow-a1" },
+      { workspaceId: "B", status: "connected", instanceName: "menaflow-a1" },
     ],
   });
-  assert.equal(decision.status, "owned_elsewhere");
+  assert.equal(decision.status, "shared_elsewhere");
+  if (decision.status === "shared_elsewhere") {
+    assert.equal(decision.instanceName, "menaflow-a1");
+  }
 });

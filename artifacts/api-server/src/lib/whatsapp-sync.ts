@@ -2657,37 +2657,56 @@ export async function processAcceptedWhatsAppWebhookEvent(
   const matchingConnections = await db
     .select()
     .from(menaWhatsAppConnections)
-    .where(eq(menaWhatsAppConnections.instanceName, instanceName))
-    .limit(2);
-  if (matchingConnections.length !== 1) {
+    .where(eq(menaWhatsAppConnections.instanceName, instanceName));
+  const activeConnections = matchingConnections.filter((conn) =>
+    isActiveWhatsAppConnectionStatus(conn.status),
+  );
+  if (activeConnections.length === 0) {
     recordWhatsAppInboundOutcome(
       describeWhatsAppInboundOutcome(
-        matchingConnections.length > 1
-          ? "AMBIGUOUS_INSTANCE"
+        matchingConnections.length > 0
+          ? "INACTIVE_CONNECTION"
           : "UNKNOWN_INSTANCE",
       ),
       { eventName, instanceName, matches: matchingConnections.length },
     );
     return;
   }
-  const [connection] = matchingConnections;
-  if (!connection) {
-    recordWhatsAppInboundOutcome(
-      describeWhatsAppInboundOutcome("UNKNOWN_INSTANCE"),
-      { eventName, instanceName, matches: 0 },
-    );
-    return;
+  // Shared-instance model: one Evolution instance may serve multiple
+  // workspaces simultaneously.  Deliver the event to every active connection
+  // so each workspace's inbox, groups, and auto-reply see the message.
+  for (const connection of activeConnections) {
+    await processWhatsAppWebhookForConnection({
+      payload,
+      eventName,
+      payloadData,
+      key,
+      remoteJid,
+      instanceName,
+      connection,
+    });
   }
-  // A stale or released session must not write into the workspace. Routing
-  // stays instance-based; this only refuses connections that no longer hold
-  // an active claim, without ever falling back to the phone number.
-  if (!isActiveWhatsAppConnectionStatus(connection.status)) {
-    recordWhatsAppInboundOutcome(
-      describeWhatsAppInboundOutcome("INACTIVE_CONNECTION"),
-      { eventName, instanceName, status: connection.status },
-    );
-    return;
-  }
+  return;
+}
+
+/**
+ * Process a single WhatsApp webhook event for one workspace's connection.
+ *
+ * Extracted from `processAcceptedWhatsAppWebhookEvent` so the shared-instance
+ * model can fan the same event out to every workspace that holds an active
+ * claim on the instance.  All variables that were locals in the original
+ * function arrive via `input`.
+ */
+async function processWhatsAppWebhookForConnection(input: {
+  payload: Record<string, unknown>;
+  eventName: string;
+  payloadData: Record<string, unknown> | null;
+  key: Record<string, unknown> | null;
+  remoteJid: string;
+  instanceName: string;
+  connection: typeof menaWhatsAppConnections.$inferSelect;
+}): Promise<void> {
+  const { payload, eventName, payloadData, key, remoteJid, instanceName, connection } = input;
 
   const eventPayload = asRecord(payloadData ?? payload) ?? payload;
   const eventKey =
