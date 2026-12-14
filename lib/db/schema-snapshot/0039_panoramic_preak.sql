@@ -1,0 +1,2 @@
+ALTER TABLE "mena_operator_audit_events" DROP CONSTRAINT "mena_operator_audit_events_action_check";--> statement-breakpoint
+ALTER TABLE "mena_operator_audit_events" ADD CONSTRAINT "mena_operator_audit_events_action_check" CHECK ("mena_operator_audit_events"."action" IN ('plan.activate', 'plan.self_change'));
