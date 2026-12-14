@@ -109,6 +109,15 @@ export function planVisionGroupingCallFailure(input: {
   retryMs?: number;
 }): VisionGroupingCallFailurePlan {
   const now = input.now ?? new Date();
+  // The dispatcher tried no provider. Preserve its absolute cooldown deadline
+  // through the metering/refund path instead of adding a fresh 15-minute delay.
+  if (input.error && typeof input.error === "object") {
+    const { name, retryAtMs } = input.error as { name?: unknown; retryAtMs?: unknown };
+    if (name === "AiProvidersCoolingDownError" && typeof retryAtMs === "number" &&
+        Number.isFinite(retryAtMs)) {
+      return { kind: "retry", retryAt: new Date(Math.max(now.getTime() + 1_000, retryAtMs)) };
+    }
+  }
   if (!isVisionGroupingQuotaError(input.error)) {
     return {
       kind: "retry",

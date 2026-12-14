@@ -24,7 +24,9 @@ import {
   type AiImage,
 } from "./ai-image-validation.ts";
 import {
+  AiProvidersCoolingDownError,
   applyProviderCooldown,
+  coolingDownRetryAt,
   describeAiProviderPlan,
   emptyAiProviderCooldowns,
   planAiProviders,
@@ -608,6 +610,10 @@ export async function callAiProvider(
       { plan: describeAiProviderPlan(plan) },
       "No AI provider attempted; all configured providers are cooling down",
     );
+    const retryAtMs = coolingDownRetryAt(plan, providerCooldowns, now);
+    if (retryAtMs !== null) {
+      throw new AiProvidersCoolingDownError(reason ?? "AI_PROVIDER_COOLING_DOWN", retryAtMs);
+    }
     throw new Error(reason ?? "AI_PROVIDER_COOLING_DOWN");
   }
 

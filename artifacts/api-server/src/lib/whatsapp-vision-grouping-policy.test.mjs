@@ -132,3 +132,17 @@ test('automatic grouping rollout is stable, nested and fails closed on invalid s
   for (const p of ['0','-1','101','abc','0.5']) assert.ok(groups.every(g=>!allow(g,p)));
   assert.ok(groups.every(g=>allow(g,'') && allow(g,'100')));
 });
+
+test("an unattempted provider call retries at the earliest cooldown deadline", async () => {
+  const { AiProvidersCoolingDownError } = await import("./ai-provider-fallback.ts");
+  const retryAt = now.getTime() + 90_000;
+  const plan = planVisionGroupingCallFailure({
+    error: new AiProvidersCoolingDownError("OPENAI_HTTP_429", retryAt), now,
+  });
+  assert.equal(plan.kind, "retry");
+  assert.equal(plan.retryAt.getTime(), retryAt);
+  const expired = planVisionGroupingCallFailure({
+    error: new AiProvidersCoolingDownError("OPENAI_HTTP_429", now.getTime() - 1), now,
+  });
+  assert.equal(expired.retryAt.getTime(), now.getTime() + 1000);
+});

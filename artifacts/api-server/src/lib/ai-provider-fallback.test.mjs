@@ -143,3 +143,19 @@ test("purpose model overrides beat the global defaults and are opt-in", () => {
     { openAiModel: "gpt-4o", geminiModel: "gemini-2.5-flash" },
   );
 });
+
+test("no-attempt retry considers only configured cooling providers", async () => {
+  const { coolingDownRetryAt, AiProvidersCoolingDownError } = await import("./ai-provider-fallback.ts");
+  const cooldowns = { openai: now + 240_000, gemini: now + 90_000 };
+  const plan = planAiProviders({openAiKeyPresent:true, geminiKeyPresent:true, cooldowns, now});
+  assert.equal(coolingDownRetryAt(plan, cooldowns, now), now + 90_000);
+  const one = planAiProviders({openAiKeyPresent:true, geminiKeyPresent:false, cooldowns, now});
+  assert.equal(coolingDownRetryAt(one, cooldowns, now), now + 240_000);
+  const none = planAiProviders({openAiKeyPresent:false, geminiKeyPresent:false, cooldowns, now});
+  assert.equal(coolingDownRetryAt(none, cooldowns, now), null);
+  const available = planAiProviders({openAiKeyPresent:true, geminiKeyPresent:true, cooldowns, now:now + 100_000});
+  assert.equal(coolingDownRetryAt(available, cooldowns, now + 100_000), null);
+  const error = new AiProvidersCoolingDownError("OPENAI_HTTP_429", now + 90_000);
+  assert.equal(error.message, "OPENAI_HTTP_429");
+  assert.equal(error.retryAtMs, now + 90_000);
+});
