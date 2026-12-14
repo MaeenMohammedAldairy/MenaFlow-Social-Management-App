@@ -40,7 +40,6 @@ import {
 } from "./extraction-quota-policy.ts";
 import {
   AUTOQUEUE_WORKSPACE_BATCH_SIZE,
-  isQuotaPauseRow,
   planAutoQueuePass,
   settledJobQueuePolicy,
   type ProductQueueIntent,
@@ -60,6 +59,8 @@ import {
 } from "./whatsapp-album-vision-folding.ts";
 import { autoAcceptWhatsAppAssociationsForWorkspace } from "./whatsapp-association-auto-accept.ts";
 import { runWhatsAppAutoQueueWorkspace } from "./whatsapp-autoqueue-workspace.ts";
+import { hasActiveExtractionQuotaPause, recoverStaleExtractionQuotaPauses } from "./whatsapp-extraction-quota-recovery.ts";
+export { hasActiveExtractionQuotaPause } from "./whatsapp-extraction-quota-recovery.ts";
 import {
   decideWhatsAppExtractionMediaState,
   decideWhatsAppMediaGate,
@@ -2750,38 +2751,6 @@ async function workspacesWithSelectedGroups(
 }
 
 /**
- * Whether a workspace's extraction queue is currently postponed for an
- * exhausted AI quota — see `isQuotaPauseRow` for why queueing over that would
- * burn the quota twice.
- */
-export async function hasActiveExtractionQuotaPause(
-  workspaceId: string,
-  now: Date = new Date(),
-): Promise<boolean> {
-  const [paused] = await db
-    .select({
-      status: whatsappProductExtractionJobs.status,
-      lastError: whatsappProductExtractionJobs.lastError,
-      reasonCode: whatsappProductExtractionJobs.reasonCode,
-      nextRunAt: whatsappProductExtractionJobs.nextRunAt,
-    })
-    .from(whatsappProductExtractionJobs)
-    .where(
-      and(
-        eq(whatsappProductExtractionJobs.workspaceId, workspaceId),
-        eq(whatsappProductExtractionJobs.status, "pending"),
-        gt(whatsappProductExtractionJobs.nextRunAt, now),
-        or(
-          eq(whatsappProductExtractionJobs.reasonCode, "PAUSED_AI_QUOTA"),
-          sql`${whatsappProductExtractionJobs.lastError} like ${`${QUOTA_EXHAUSTED_REASON_PREFIX}%`}`,
-        ),
-      ),
-    )
-    .limit(1);
-  return paused ? isQuotaPauseRow(paused, now) : false;
-}
-
-/**
  * Queues extraction work for every workspace that has selected a group, without
  * anyone pressing a button.
  *
@@ -2992,6 +2961,11 @@ export async function processWhatsAppProductExtractionQueue(): Promise<void> {
   if (productQueueRunning) return;
   productQueueRunning = true;
   try {
+    try {
+      await recoverStaleExtractionQuotaPauses();
+    } catch (error) {
+      logger.warn({ error }, "WHATSAPP_EXTRACTION_QUOTA_RECOVERY_FAILED");
+    }
     await releaseJobsWaitingOnTerminalMedia();
     const staleBefore = new Date(Date.now() - 10 * 60_000);
     await db
