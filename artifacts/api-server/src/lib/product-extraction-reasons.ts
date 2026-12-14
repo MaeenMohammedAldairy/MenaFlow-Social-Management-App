@@ -144,6 +144,35 @@ export function safeExtractionFailureMessage(error: unknown): string {
     : "DATABASE_ERROR";
 }
 
+/** Report only fixed, allowlisted metadata; neither SQL nor bound values are safe to log. */
+export function extractionDatabaseDiagnostic(error: unknown): {
+  operation: string | null;
+  table: string | null;
+  inputType: string | null;
+} | null {
+  if (!(error instanceof Error) || !error.message.startsWith("Failed query:")) return null;
+  const query = "query" in error && typeof error.query === "string" ? error.query : "";
+  const verb = /^\s*(select|insert|update|delete)\b/i.exec(query)?.[1]?.toLowerCase();
+  const operation = verb ?? null;
+  const knownTables = [
+    "mena_whatsapp_messages", "mena_whatsapp_message_media",
+    "mena_whatsapp_image_fingerprints", "mena_whatsapp_content_associations",
+    "mena_whatsapp_product_extraction_jobs", "mena_product_extraction_suggestions",
+    "mena_product_extraction_sources", "mena_product_match_candidates", "mena_products",
+    "mena_workspace_subscriptions", "mena_workspace_subscription_usage",
+  ];
+  // Return an allowlisted constant, never a substring from SQL or parameters.
+  const table = knownTables.find((name) =>
+    new RegExp(`\\b(?:from|join|update|into)\\s+(?:"public"\\.)?"?${name}"?(?=\\s|\\(|$)`, "i").test(query),
+  ) ?? null;
+  const cause = error.cause;
+  const message = cause && typeof cause === "object" && "message" in cause && typeof cause.message === "string"
+    ? cause.message : "";
+  const types = ["integer", "bigint", "numeric", "boolean", "uuid", "json", "double precision", "real"];
+  const inputType = types.find((type) => message.startsWith(`invalid input syntax for type ${type}:`)) ?? null;
+  return { operation, table, inputType };
+}
+
 /** Maps an existing `last_error` value onto a reason code, for old rows. */
 export function reasonCodeFromLastError(lastError: string | null | undefined): ExtractionReasonCode {
   if (!lastError) return "RECORDED";

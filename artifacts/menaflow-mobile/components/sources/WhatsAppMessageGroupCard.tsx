@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from "react";
+import { whatsappAnalysisStatus } from "./whatsapp-analysis-status";
 import {
   ActivityIndicator,
   Platform,
@@ -529,6 +530,11 @@ export function WhatsAppMessageGroupCard({
   const readings = group.associationSuggestions.map(s => hydratedLinkReviewsByPair?.get(
     undirectedMessagePairKey(s.sourceMessageId,s.candidateMessageId))?.evidence);
   const waiting = readings.find(e => typeof e?.expectedImages === "number" && typeof e.analyzedImages === "number" && e.analyzedImages < e.expectedImages);
+  const analysisStatus = whatsappAnalysisStatus({
+    quotaPaused,
+    visualPaused: waiting?.analysisPaused === true,
+    jobStatus,
+  });
   // Decide at most ONE primary status pill (zero pill clutter!)
   const primaryStatus: {
     label: string;
@@ -538,7 +544,7 @@ export function WhatsAppMessageGroupCard({
     if (group.mediaExpired) return {label:"وسائط منتهية",tone:"amber"};
     if (group.mediaFailed) return { label: "تعذر تحميل وسيط", tone: "red" };
     if (jobStatus === "failed") return { label: "فشل التحليل", tone: "red" };
-    if (quotaPaused || waiting?.analysisPaused) return { label: "متوقّف للحصة", tone: "amber" };
+    if (analysisStatus.primaryLabel) return { label: analysisStatus.primaryLabel, tone: "amber" };
     if (waiting && !group.mediaPending) return {
       label:`بانتظار تحليل الصور · ${formatArabicNumber(Number(waiting.analyzedImages))}/${formatArabicNumber(Number(waiting.expectedImages))}`,tone:"blue",
     };
@@ -641,6 +647,7 @@ export function WhatsAppMessageGroupCard({
       selectionMode ||
       jobStatus ||
       quotaPaused ||
+      waiting?.analysisPaused ||
       coverage === "changed" ||
       coverage === "current");
   if (selectionMode || (compactInquiry && !inquiryExpanded)) {
@@ -778,6 +785,9 @@ export function WhatsAppMessageGroupCard({
                 tone={primaryStatus.tone}
               />
             ) : null}
+            {showCompactStatus && analysisStatus.extractionLabel ? (
+              <StatusPill label={analysisStatus.extractionLabel} tone="blue" />
+            ) : null}
           </View>
         </View>
       </Pressable>
@@ -866,6 +876,9 @@ export function WhatsAppMessageGroupCard({
       ) : null}
       {!priceLine && compactInquiry && inquiryExpanded && primaryStatus ? (
         <StatusPill label={primaryStatus.label} tone={primaryStatus.tone} />
+      ) : null}
+      {analysisStatus.extractionLabel ? (
+        <StatusPill label={analysisStatus.extractionLabel} tone="blue" />
       ) : null}
       {skippedVideos ? <Text style={[styles.savedAssociationPreview,{color:colors.warning}]}>مزامنة الفيديو معطّلة في إعدادات الاتصال.</Text> : null}
       {correction ? <Text style={[styles.savedAssociationPreview,{color:colors.warning}]}>تعديل سعر محتمل · راجع المنتج السابق قبل إنشاء منتج جديد.</Text> : null}

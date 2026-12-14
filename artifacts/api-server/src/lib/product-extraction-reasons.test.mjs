@@ -12,6 +12,7 @@ import {
   EXTRACTION_REASON_CODES,
   extractionEventForReason,
   extractionReasonFor,
+  extractionDatabaseDiagnostic,
   extractionReasonMessage,
   isExtractionReasonCode,
   reasonCodeFromLastError,
@@ -126,4 +127,19 @@ test("database errors preserve a safe SQLSTATE without saving SQL or parameters"
   assert.equal(safeExtractionFailureMessage(new Error("Failed query: private")), "DATABASE_ERROR");
   assert.equal(safeExtractionFailureMessage(new Error("Failed query: private", { cause: { code: "secret" } })), "DATABASE_ERROR");
   assert.equal(safeExtractionFailureMessage(new Error("PRODUCT_EXTRACTION_SHARED_SOURCE_NEEDS_EVIDENCE")), "PRODUCT_EXTRACTION_SHARED_SOURCE_NEEDS_EVIDENCE");
+});
+
+test("database diagnostics expose only allowlisted metadata, never SQL or values", () => {
+  const error = Object.assign(new Error('Failed query: private', {
+    cause: { code: '22P02', message: 'invalid input syntax for type numeric: "private-value"' },
+  }), { query: 'insert into "mena_product_extraction_suggestions" ("extracted_data") values ($1)', params: ['private-value'] });
+  assert.deepEqual(extractionDatabaseDiagnostic(error), {
+    operation: 'insert', table: 'mena_product_extraction_suggestions', inputType: 'numeric',
+  });
+  const hostile = Object.assign(new Error('Failed query: secret', {
+    cause: { message: 'invalid input syntax for type private-secret: "private-value"' },
+  }), { query: 'select * from "private-secret"', params: ['private-value'] });
+  assert.deepEqual(extractionDatabaseDiagnostic(hostile), { operation: 'select', table: null, inputType: null });
+  assert.equal(extractionDatabaseDiagnostic(new Error('private')), null);
+  assert.deepEqual(extractionDatabaseDiagnostic(new Error('Failed query: private')), {operation: null, table: null, inputType: null});
 });

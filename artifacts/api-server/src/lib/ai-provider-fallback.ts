@@ -32,6 +32,30 @@ export type AiProviderPlan = {
   skipped: Array<{ provider: AiProviderName; reason: string }>;
 };
 
+/** No request was made: retry once the first configured provider is available. */
+export class AiProvidersCoolingDownError extends Error {
+  readonly retryAtMs: number;
+
+  constructor(reason: string, retryAtMs: number) {
+    super(reason);
+    this.name = "AiProvidersCoolingDownError";
+    this.retryAtMs = retryAtMs;
+  }
+}
+
+export function coolingDownRetryAt(
+  plan: AiProviderPlan,
+  cooldowns: AiProviderCooldowns,
+  now: number,
+): number | null {
+  if (plan.order.length) return null;
+  const times = plan.skipped
+    .filter(({ reason }) => reason.startsWith("COOLING_DOWN_"))
+    .map(({ provider }) => cooldowns[provider])
+    .filter((time) => Number.isFinite(time) && time > now);
+  return times.length ? Math.min(...times) : null;
+}
+
 /**
  * True when the failure means "asking again right now is pointless": quota or
  * rate limits, and credential/permission problems that will not heal on their

@@ -258,3 +258,38 @@ test("OpenAI reasoning and gpt-5 models omit temperature and use max_completion_
     assert.equal(body.temperature, 0.3, model);
   }
 });
+
+test("cooldown refusal exposes its deadline without making another request", async () => {
+  const { resetAiProviderCooldowns } = await import("./ai-provider.ts");
+  const { planVisionGroupingCallFailure } = await import("./whatsapp-vision-grouping-policy.ts");
+  const oldOpen = process.env.OPENAI_API_KEY;
+  const oldGemini = process.env.GEMINI_API_KEY;
+  const oldCooldown = process.env.AI_PROVIDER_COOLDOWN_MS;
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  try {
+    resetAiProviderCooldowns();
+    process.env.OPENAI_API_KEY = "test-key";
+    delete process.env.GEMINI_API_KEY;
+    process.env.AI_PROVIDER_COOLDOWN_MS = "90000";
+    globalThis.fetch = async () => { calls++; return new Response(null, {status:429}); };
+    const options = {openAiMessages:[{role:"user", content:"test"}]};
+    await assert.rejects(callAiProvider(options), {message:"OPENAI_HTTP_429"});
+    await assert.rejects(callAiProvider(options), (error) => {
+      assert.equal(error.name, "AiProvidersCoolingDownError");
+      assert.equal(error.message, "OPENAI_HTTP_429");
+      const plan = planVisionGroupingCallFailure({error});
+      assert.equal(plan.kind, "retry");
+      assert.equal(plan.retryAt.getTime(), error.retryAtMs);
+      assert.ok(error.retryAtMs > Date.now() && error.retryAtMs <= Date.now() + 90_000);
+      return true;
+    });
+    assert.equal(calls, 1);
+  } finally {
+    resetAiProviderCooldowns();
+    globalThis.fetch = originalFetch;
+    if (oldOpen === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = oldOpen;
+    if (oldGemini === undefined) delete process.env.GEMINI_API_KEY; else process.env.GEMINI_API_KEY = oldGemini;
+    if (oldCooldown === undefined) delete process.env.AI_PROVIDER_COOLDOWN_MS; else process.env.AI_PROVIDER_COOLDOWN_MS = oldCooldown;
+  }
+});
