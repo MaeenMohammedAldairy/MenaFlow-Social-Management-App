@@ -526,27 +526,56 @@ router.post("/social/whatsapp/connect", requireWorkspace, async (req, res) => {
       // Only delete when this workspace owned the previous instance.  If the
       // instance is shared, another workspace is still using it.
       if (existingConnection && !existingInstanceMissing && !sharedInstanceName) {
-        try {
-          await evolutionRequest(
-            `instance/delete/${encodeURIComponent(instanceName)}`,
-            { method: "DELETE" },
-          );
-        } catch (err) {
-          if (!(err instanceof EvolutionApiError && err.statusCode === 404)) {
-            throw err;
+        // Best-effort delete: Evolution's DELETE /instance/delete internally
+        // calls logout() first, which throws "Connection Closed" when the
+        // socket is stalled but the in-memory state reads open/connecting.
+        // That makes the delete refuse with a non-404 error and blocks pairing.
+        // Try logout first (idempotent), then delete; if either fails with
+        // anything other than 404, log and proceed — instance/create with the
+        // same name may still succeed if Evolution cleaned up internally.
+        for (const op of [
+          () => evolutionRequest(`instance/logout/${encodeURIComponent(instanceName)}`, { method: "DELETE" }),
+          () => evolutionRequest(`instance/delete/${encodeURIComponent(instanceName)}`, { method: "DELETE" }),
+        ]) {
+          try {
+            await op();
+          } catch (err) {
+            if (err instanceof EvolutionApiError && err.statusCode === 404) {
+              // Already gone — exactly what we want.
+            } else {
+              logger.warn(
+                { workspaceId, instanceName, error: err instanceof Error ? err.message : "UNKNOWN" },
+                "Evolution instance cleanup failed during re-pair; proceeding to create",
+              );
+            }
           }
         }
       }
-      await evolutionRequest("instance/create", {
-        method: "POST",
-        body: JSON.stringify({
-          instanceName,
-          number: evolutionPhoneNumber,
-          integration: "WHATSAPP-BAILEYS",
-          qrcode: true,
-          syncFullHistory: true,
-        }),
-      });
+      // Create the instance.  If a stale one lingers in Evolution's memory
+      // under the same name, this may return a 409/400 — treat that as
+      // success (the instance exists and can be connected).
+      try {
+        await evolutionRequest("instance/create", {
+          method: "POST",
+          body: JSON.stringify({
+            instanceName,
+            number: evolutionPhoneNumber,
+            integration: "WHATSAPP-BAILEYS",
+            qrcode: true,
+            syncFullHistory: true,
+          }),
+        });
+      } catch (err) {
+        if (err instanceof EvolutionApiError && (err.statusCode === 409 || err.statusCode === 400)) {
+          // Instance already exists under this name — proceed to connect.
+          logger.info(
+            { workspaceId, instanceName, statusCode: err.statusCode },
+            "Evolution instance already exists; reusing for pairing",
+          );
+        } else {
+          throw err;
+        }
+      }
     } else if (evolutionState !== "connecting" && !sharedInstanceName) {
       throw new EvolutionApiError(409, "WHATSAPP_INSTANCE_NOT_READY");
     }
