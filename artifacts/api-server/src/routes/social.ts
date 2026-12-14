@@ -404,7 +404,22 @@ router.post("/social/whatsapp/connect", requireWorkspace, async (req, res) => {
         if (err instanceof EvolutionApiError && err.statusCode === 404) {
           existingInstanceMissing = true;
         } else {
-          throw err;
+          // Evolution returned an error other than 404 while probing the
+          // instance state — e.g. 500 from a corrupted Baileys session, or
+          // 502 when the Evolution service is briefly unreachable.  Do NOT
+          // abort pairing: treat the state as unknown and fall through to
+          // the resilient cleanup + recreate path, which will try to delete
+          // the stale instance and create a fresh one.
+          logger.warn(
+            {
+              workspaceId,
+              instanceName,
+              statusCode:
+                err instanceof EvolutionApiError ? err.statusCode : undefined,
+              error: err instanceof Error ? err.message : "UNKNOWN",
+            },
+            "Evolution connection-state probe failed; proceeding to recreate instance",
+          );
         }
       }
     }
@@ -591,7 +606,25 @@ router.post("/social/whatsapp/connect", requireWorkspace, async (req, res) => {
           setTimeout(resolve, 1_000);
         });
       }
-      pairingResponse = await evolutionRequest(pairingPath);
+      try {
+        pairingResponse = await evolutionRequest(pairingPath);
+      } catch (err) {
+        if (attempt < 2) {
+          logger.warn(
+            {
+              workspaceId,
+              instanceName,
+              attempt,
+              statusCode:
+                err instanceof EvolutionApiError ? err.statusCode : undefined,
+              error: err instanceof Error ? err.message : "UNKNOWN",
+            },
+            "Evolution pairing-code request failed; retrying",
+          );
+          continue;
+        }
+        throw err;
+      }
       pairingCode = pairingCodeFrom(pairingResponse);
       pairingQrBase64 = pairingQrBase64From(pairingResponse);
     }
@@ -660,27 +693,45 @@ router.post("/social/whatsapp/connect", requireWorkspace, async (req, res) => {
         instanceInUseElsewhere = true;
       }
       if (!instanceInUseElsewhere) {
-        try {
-          await evolutionRequest(
-            `instance/delete/${encodeURIComponent(pairingInstanceName)}`,
-            { method: "DELETE" },
-          );
-        } catch (cleanupError) {
-          if (!(
-            cleanupError instanceof EvolutionApiError &&
-            cleanupError.statusCode === 404
-          )) {
-            logger.error(
-              {
-                workspaceId,
-                instanceName: pairingInstanceName,
-                error:
-                  cleanupError instanceof Error
-                    ? cleanupError.message
-                    : "UNKNOWN_ERROR",
-            },
-            "Unable to clean failed WhatsApp pairing instance",
-          );
+        // Resilient cleanup: Evolution's DELETE /instance/delete internally
+        // calls logout() first, which throws "Connection Closed" when the
+        // socket is stalled but the in-memory state reads open/connecting.
+        // Try logout first (idempotent), then delete; non-404 failures are
+        // warn-logged so a stalled instance does not block the status update.
+        const cleanupName = pairingInstanceName;
+        for (const op of [
+          () =>
+            evolutionRequest(
+              `instance/logout/${encodeURIComponent(cleanupName)}`,
+              { method: "DELETE" },
+            ),
+          () =>
+            evolutionRequest(
+              `instance/delete/${encodeURIComponent(cleanupName)}`,
+              { method: "DELETE" },
+            ),
+        ]) {
+          try {
+            await op();
+          } catch (cleanupError) {
+            if (
+              cleanupError instanceof EvolutionApiError &&
+              cleanupError.statusCode === 404
+            ) {
+              // Already gone — exactly what we want.
+            } else {
+              logger.warn(
+                {
+                  workspaceId,
+                  instanceName: pairingInstanceName,
+                  error:
+                    cleanupError instanceof Error
+                      ? cleanupError.message
+                      : "UNKNOWN_ERROR",
+                },
+                "Evolution instance cleanup failed after pairing error; proceeding",
+              );
+            }
           }
         }
       }
