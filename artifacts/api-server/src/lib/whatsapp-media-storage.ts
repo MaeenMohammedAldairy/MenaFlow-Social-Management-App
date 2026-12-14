@@ -207,8 +207,22 @@ export async function createMediaThumbnail(buffer: Buffer): Promise<Buffer> {
 }
 
 export async function createMediaJpeg(buffer: Buffer): Promise<Buffer> {
-  return sharp(buffer, { failOn: "error", limitInputPixels: MAX_MEDIA_INPUT_PIXELS })
+  const options = { failOn: "error" as const, limitInputPixels: MAX_MEDIA_INPUT_PIXELS };
+  const metadata = await sharp(buffer, options).metadata();
+  if (!metadata.width || !metadata.height) throw new Error("MEDIA_DIMENSIONS_UNAVAILABLE");
+  const rotated = metadata.orientation && metadata.orientation >= 5 && metadata.orientation <= 8;
+  const width = rotated ? metadata.height : metadata.width;
+  const height = rotated ? metadata.width : metadata.height;
+  // Bound the padded canvas even for extreme panoramas. Never enlarge the source.
+  const scale = Math.min(1, 4096 / Math.max(width, height));
+  const scaledWidth = Math.max(1, Math.round(width * scale));
+  const scaledHeight = Math.max(1, Math.round(height * scale));
+  // Leave a small margin inside Instagram's 4:5–1.91:1 range for rounding.
+  const canvasWidth = Math.max(scaledWidth, Math.ceil(scaledHeight * 0.81));
+  const canvasHeight = Math.max(scaledHeight, Math.ceil(scaledWidth / 1.9));
+  return sharp(buffer, options)
     .rotate()
+    .resize(canvasWidth, canvasHeight, { fit: "contain", background: "#ffffff", withoutEnlargement: true })
     .flatten({ background: "#ffffff" })
     .jpeg({ quality: 90 })
     .toBuffer();

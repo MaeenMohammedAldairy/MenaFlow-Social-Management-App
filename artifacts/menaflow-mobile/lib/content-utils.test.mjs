@@ -76,3 +76,8 @@ test("uncertain outcomes never suggest a blind retry even for network errors", (
   }
   assert.match(publishChannelOutcomeReason("failed", "failed", "facebook", "META_ACCOUNT_NOT_CONNECTED"), /اربط/);
 });
+
+test("explains Instagram aspect ratio rejection and temporary storage failure", () => {
+  assert.match(publishReasonLabel("The aspect ratio is not supported."), /أبعاد/);
+  assert.match(publishReasonLabel("SUPABASE_STORAGE_READ_HTTP_503"), /مؤقت/);
+});

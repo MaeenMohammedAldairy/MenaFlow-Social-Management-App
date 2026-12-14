@@ -169,6 +169,12 @@ export function publicationJobErrorLabel(reason: unknown, channel?: string, outc
   if (channel === "instagram" && /^(?:PUBLISH_RESULT_UNCERTAIN|PREVIOUS_RESULT_UNCERTAIN|PUBLISH_RESULT_PENDING|PUBLISH_INTERRUPTED|META_GRAPH_NETWORK_FAILED)(?::|$)/.test(text)) {
     return "لا يتوفر تحقق آلي لإنستغرام هنا. راجع الحساب يدويًا؛ لا تُعِد النشر حتى تتأكد من النتيجة لتجنب التكرار.";
   }
+  if (text.toLowerCase().includes("aspect ratio is not supported")) {
+    return "رفض إنستغرام أبعاد أحد ملفات الوسائط. راجع الصور أو الفيديو، ثم أعد المحاولة بأبعاد متوافقة.";
+  }
+  if (text === "SUPABASE_STORAGE_READ_HTTP_503") {
+    return "تخزين الوسائط غير متاح مؤقتًا. انتظر قليلًا ثم أعد المحاولة.";
+  }
   const known = publicationJobErrorLabels[text];
   if (known) return known;
   // A code we do not know is still a code: it goes inside a sentence so the row

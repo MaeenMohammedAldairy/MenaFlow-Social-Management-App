@@ -148,6 +148,12 @@ export function platformLabel(channel: Channel): string {
 export function publishReasonLabel(reason: unknown): string | null {
   if (typeof reason !== "string") return null;
   const normalizedReason = reason.trim().toLowerCase();
+  if (normalizedReason.includes("aspect ratio is not supported")) {
+    return "رفض إنستغرام أبعاد أحد ملفات الوسائط. راجع الصور أو الفيديو، ثم أعد المحاولة بأبعاد متوافقة.";
+  }
+  if (reason === "SUPABASE_STORAGE_READ_HTTP_503") {
+    return "تخزين الوسائط غير متاح مؤقتًا. انتظر قليلًا ثم أعد المحاولة.";
+  }
   if (
     normalizedReason.includes(
       "only photo or video can be accepted as media type",
