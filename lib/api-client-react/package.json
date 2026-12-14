@@ -9,6 +9,9 @@
   "dependencies": {
     "@tanstack/react-query": "catalog:"
   },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  },
   "peerDependencies": {
     "react": ">=18"
   }

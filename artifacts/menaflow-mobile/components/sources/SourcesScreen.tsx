@@ -28,6 +28,7 @@ import {
   triggerWhatsAppSync,
   cancelWhatsAppGroupSync,
   updateWhatsAppSyncSettings,
+  WHATSAPP_SYNC_TRIGGER_TIMEOUT_MS,
 } from "@workspace/api-client-react";
 import { hasEligibleSocialConnection } from "@workspace/api-zod";
 import { useWorkspace } from "@/context/WorkspaceContext";
@@ -1401,17 +1402,20 @@ function SourcesContent({
     try {
       setSyncingWhatsApp(true);
       const result = archive
-        ? await triggerWhatsAppSync({
-            includeHistory: true,
-            historyLimit: parsedHistoryLimit,
-            groupJid: targetGroupJid,
-            historyDays: archive.days,
-            historyMedia: archive.media,
-            historyAutomation: archive.automation,
-          })
+        ? await triggerWhatsAppSync(
+            {
+              includeHistory: true,
+              historyLimit: parsedHistoryLimit,
+              groupJid: targetGroupJid,
+              historyDays: archive.days,
+              historyMedia: archive.media,
+              historyAutomation: archive.automation,
+            },
+            { timeoutMs: WHATSAPP_SYNC_TRIGGER_TIMEOUT_MS },
+          )
         : await triggerWhatsAppSyncNow(
             includeHistory,
-            undefined,
+            { timeoutMs: WHATSAPP_SYNC_TRIGGER_TIMEOUT_MS },
             includeHistory ? parsedHistoryLimit : undefined,
             targetGroupJid,
           );

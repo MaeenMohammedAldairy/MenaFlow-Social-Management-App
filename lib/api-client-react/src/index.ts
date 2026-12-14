@@ -5,6 +5,7 @@ export * from "./generated/api.schemas";
 export {
   getWhatsAppGroupMessages,
   triggerWhatsAppSyncNow,
+  WHATSAPP_SYNC_TRIGGER_TIMEOUT_MS,
 } from "./whatsapp-groups";
 export type { WhatsAppSyncStatusEntry } from "./whatsapp-groups";
 export * from "./social-connections";
