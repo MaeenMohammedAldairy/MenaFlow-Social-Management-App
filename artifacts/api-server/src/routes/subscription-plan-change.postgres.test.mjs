@@ -142,7 +142,9 @@ test(
     assert.equal((await same.json()).code, "PLAN_ALREADY_ACTIVE");
 
     await pool.query(`
-      INSERT INTO mena_whatsapp_messages (id, owner_id, workspace_id) VALUES ('quota-message', 'u1', 'w1');
+      INSERT INTO mena_whatsapp_messages
+        (id, owner_id, workspace_id, instance_name, group_jid, remote_message_id, message_type)
+      VALUES ('quota-message', 'u1', 'w1', 'instance', 'group', 'remote-message', 'imageMessage');
       INSERT INTO mena_whatsapp_product_extraction_jobs
         (id, owner_id, workspace_id, message_id, status, stage, reason_code, last_error, next_run_at)
       VALUES ('quota-job', 'u1', 'w1', 'quota-message', 'pending', 'extraction', 'PAUSED_AI_QUOTA',
