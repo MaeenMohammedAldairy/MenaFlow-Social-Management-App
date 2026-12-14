@@ -19,8 +19,19 @@ export type MarketingPlan = {
 };
 
 /** Numeric limits, kept in step with the server catalogue by a parity test. */
+export const UNLIMITED_PLAN_LIMIT = 2_000_000_000;
+
+/** True for the sentinel the server uses instead of a finite plan limit. */
+export function isUnlimitedPlanLimit(limit: number): boolean {
+  return Number.isFinite(limit) && limit >= UNLIMITED_PLAN_LIMIT;
+}
+
 export const marketingPlanLimits = {
-  free: { postsCreated: 10, aiGenerations: 10, channels: 2 },
+  free: {
+    postsCreated: UNLIMITED_PLAN_LIMIT,
+    aiGenerations: UNLIMITED_PLAN_LIMIT,
+    channels: UNLIMITED_PLAN_LIMIT,
+  },
   starter: { postsCreated: 100, aiGenerations: 100, channels: 3 },
   growth: { postsCreated: 500, aiGenerations: 500, channels: 3 },
 } as const;
@@ -32,9 +43,13 @@ export const marketingPlanPrices = {
 } as const;
 
 const postsLimit = (plan: keyof typeof marketingPlanLimits) =>
-  `${marketingPlanLimits[plan].postsCreated} منشورات شهريًا`;
+  isUnlimitedPlanLimit(marketingPlanLimits[plan].postsCreated)
+    ? "منشورات غير محدودة شهريًا"
+    : `${marketingPlanLimits[plan].postsCreated} منشورات شهريًا`;
 const aiLimit = (plan: keyof typeof marketingPlanLimits) =>
-  `${marketingPlanLimits[plan].aiGenerations} عملية توليد بالذكاء الاصطناعي شهريًا`;
+  isUnlimitedPlanLimit(marketingPlanLimits[plan].aiGenerations)
+    ? "عمليات توليد بالذكاء الاصطناعي غير محدودة"
+    : `${marketingPlanLimits[plan].aiGenerations} عملية توليد بالذكاء الاصطناعي شهريًا`;
 const channelsLimit = (plan: keyof typeof marketingPlanLimits) =>
   marketingPlanLimits[plan].channels >= 3
     ? "القنوات الثلاث كاملة"

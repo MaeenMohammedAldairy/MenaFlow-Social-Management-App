@@ -168,6 +168,10 @@ test(
         // mena_whatsapp_groups (selections, messages, media, senders, …) so
         // the instance_name rename propagates through groups to its children.
         "20261214003601_whatsapp_group_fk_on_update_cascade.sql",
+        // Replaces the post-quota trigger body so the free plan's ceiling is
+        // the unlimited sentinel. Same rule: pinned here or it slips past the
+        // gate unnoticed.
+        "20261214120000_unlimited_free_plan.sql",
       ],
     );
     await applyFiles(admin, schemaName, pre56);

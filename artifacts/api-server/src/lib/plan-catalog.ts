@@ -20,12 +20,26 @@ export type SubscriptionPlan = {
   readonly limits: PlanLimits;
 };
 
+/**
+ * Free-plan limits are unlimited, expressed as a sentinel instead of `Infinity`
+ * so the catalogue survives JSON (`Infinity` serializes to `null`), stays
+ * inside PostgreSQL's `integer` range in the post-quota trigger, and keeps
+ * every `used >= limit` check simply false. Anything at or above this value
+ * is unlimited everywhere: server enforcement, the app's pricing copy, and
+ * `resolveMeteredShareLimit` (a share of an unlimited budget is unlimited).
+ */
+export const UNLIMITED_PLAN_LIMIT = 2_000_000_000;
+
 export const subscriptionPlans: readonly SubscriptionPlan[] = [
   {
     id: "free",
     name: "مجاني",
     monthlyPriceUsd: 0,
-    limits: { postsCreated: 10, aiGenerations: 10, channels: 2 },
+    limits: {
+      postsCreated: UNLIMITED_PLAN_LIMIT,
+      aiGenerations: UNLIMITED_PLAN_LIMIT,
+      channels: UNLIMITED_PLAN_LIMIT,
+    },
   },
   {
     id: "starter",

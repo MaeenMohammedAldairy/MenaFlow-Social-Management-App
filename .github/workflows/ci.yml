@@ -59,7 +59,7 @@ jobs:
           pnpm --filter @workspace/api-spec codegen
           git add -N lib/api-zod lib/api-client-react
           if ! git diff --exit-code lib/api-zod lib/api-client-react; then
-            echo "::error::lib/api-spec/openapi.yaml changed without regenerating the clients."
+            echo "::error::lib/api-spec/openapi.yaml changed without regenerating the clients. drift: $(git diff --stat lib/api-zod lib/api-client-react 2>&1 | tr '\n' ';' | head -c 600) status: $(git status --porcelain=v1 --untracked-files=all lib/api-zod lib/api-client-react 2>&1 | tr '\n' ';' | head -c 600)"
             echo "Run 'pnpm --filter @workspace/api-spec codegen' and commit lib/api-zod and lib/api-client-react."
             exit 1
           fi

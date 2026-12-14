@@ -33,6 +33,7 @@ import {
 } from "@/lib/appearance";
 import { formatArabicNumber } from "@/lib/formatting";
 import { subscriptionStatusLabel } from "@/lib/subscription-display";
+import { isUnlimitedPlanLimit } from "@/constants/pricing";
 
 /**
  * Whether a deletion-request response describes a live request.
@@ -858,22 +859,30 @@ function SettingsContent({
                           },
                         ]}
                       >
-                        {item.used} / {item.limit}
-                        {item.used >= item.limit
-                          ? " · بلغ الحد"
-                          : item.limit > 0 && item.used / item.limit >= 0.8
-                            ? " · اقترب من الحد"
-                            : ""}
+                        {isUnlimitedPlanLimit(item.limit)
+                          ? `${item.used} · غير محدود`
+                          : `${item.used} / ${item.limit}${
+                              item.used >= item.limit
+                                ? " · بلغ الحد"
+                                : item.limit > 0 &&
+                                    item.used / item.limit >= 0.8
+                                  ? " · اقترب من الحد"
+                                  : ""
+                            }`}
                       </Text>
                     </View>
                   ))}
                   {ai ? (
                     <View style={{ gap: 6 }}>
                       <Text style={[styles.settingSubtitle, { color: colors.foreground }]}>
-                        المتبقي من الحصة المشتركة: {ai.remaining} عملية
+                        {isUnlimitedPlanLimit(currentPlan.limits.aiGenerations)
+                          ? "المتبقي من الحصة المشتركة: غير محدود"
+                          : `المتبقي من الحصة المشتركة: ${ai.remaining} عملية`}
                       </Text>
                       <Text style={[styles.settingSubtitle, { color: colors.mutedForeground }]}>
-                        ربط الصور: {ai.visionGrouping} من {ai.visionLimit} ضمن الحصة المشتركة
+                        {isUnlimitedPlanLimit(ai.visionLimit)
+                          ? `ربط الصور: ${ai.visionGrouping} · بلا حد ضمن الحصة المشتركة`
+                          : `ربط الصور: ${ai.visionGrouping} من ${ai.visionLimit} ضمن الحصة المشتركة`}
                       </Text>
                       {ai.remaining > 0 && ai.visionGrouping >= ai.visionLimit ? (
                         <Text style={[styles.settingSubtitle, { color: colors.foreground }]}>
@@ -901,7 +910,8 @@ function SettingsContent({
                 تُحتسب المنشورات عند إنشائها، بما في ذلك المسودات؛ لا يُخصم منها
                 مجددًا عند نشرها.
               </Text>
-              {subscription.periodEnd ? (
+              {subscription.periodEnd &&
+              !(currentPlan && isUnlimitedPlanLimit(currentPlan.limits.aiGenerations)) ? (
                 <Text
                   style={[
                     styles.settingSubtitle,
@@ -946,9 +956,13 @@ function SettingsContent({
                       ? "مجانًا"
                       : `$${plan.monthlyPriceUsd} شهريًا`}
                     {" · "}
-                    {plan.limits.postsCreated} منشور
+                    {isUnlimitedPlanLimit(plan.limits.postsCreated)
+                      ? "منشورات غير محدودة"
+                      : `${plan.limits.postsCreated} منشور`}
                     {" · "}
-                    {plan.limits.aiGenerations} توليد AI
+                    {isUnlimitedPlanLimit(plan.limits.aiGenerations)
+                      ? "توليدات AI غير محدودة"
+                      : `${plan.limits.aiGenerations} توليد AI`}
                   </Text>
                 </View>
               ))}

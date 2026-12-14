@@ -548,10 +548,10 @@ export function MarketingLandingPage() {
           >
             <Text style={styles.sectionEyebrow}>الأسعار</Text>
             <Text style={styles.sectionTitle}>
-              اختر حدود الاستخدام المناسبة لك
+              اختر الخطة المناسبة لك
             </Text>
             <Text style={styles.sectionBody}>
-              ابدأ مجانًا، وارتقِ حين تحتاج حدودًا أعلى للنشر والتوليد.
+              ابدأ مجانًا بحصة غير محدودة في النشر والتوليد.
             </Text>
             <View style={styles.planGrid}>
               {marketingPlans.map((plan) => (
