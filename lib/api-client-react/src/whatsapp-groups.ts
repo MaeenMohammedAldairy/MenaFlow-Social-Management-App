@@ -53,6 +53,18 @@ export type {
 /** The contract calls this a status *group*; the sync panel calls it an entry. */
 export type WhatsAppSyncStatusEntry = WhatsAppSyncStatusGroup;
 
+/**
+ * Deadline for the sync trigger request specifically.
+ *
+ * The endpoint only queues work and answers 202, but before it can do that it
+ * walks every selected group against the shared database pool — long enough on
+ * a loaded server that the default read deadline (`DEFAULT_READ_TIMEOUT_MS`)
+ * expired first and the merchant was told "sync failed" while the sync had
+ * already started. Sixty seconds bounds a genuinely hung server without
+ * punishing the slow-but-healthy case; callers can still override via options.
+ */
+export const WHATSAPP_SYNC_TRIGGER_TIMEOUT_MS = 60_000;
+
 export async function triggerWhatsAppSyncNow(
   includeHistory = false,
   options?: Parameters<typeof customFetch>[1],
@@ -66,7 +78,10 @@ export async function triggerWhatsAppSyncNow(
   if (groupJid) {
     body.groupJid = groupJid;
   }
-  return triggerWhatsAppSync(body, options);
+  return triggerWhatsAppSync(body, {
+    timeoutMs: WHATSAPP_SYNC_TRIGGER_TIMEOUT_MS,
+    ...options,
+  });
 }
 
 export async function getWhatsAppGroupMessages(

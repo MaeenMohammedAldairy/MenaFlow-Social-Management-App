@@ -264,14 +264,21 @@ router.post("/social/whatsapp/sync-now", requireWorkspace, async (req, res) => {
     }
 
     const syncStartedAt = new Date();
-    for (const group of syncGroups) {
-      await ensureSyncState(
-        workspaceId,
-        connection.instanceName,
-        group.groupJid,
-        group.id,
-      );
-    }
+    // Parallel on purpose: this loop sits in front of the 202 response, and a
+    // sequential pass made the trigger's latency proportional to the selected
+    // group count (three round trips per group against a shared pool). The
+    // groups are disjoint rows, so the upserts do not contend with each other.
+    await Promise.all(
+      syncGroups.map((group) =>
+        ensureSyncState(
+          workspaceId,
+          connection.instanceName,
+          group.groupJid,
+          group.id,
+          connection,
+        ),
+      ),
+    );
     const claimedStates = await db
       .update(menaWhatsAppSyncStates)
       .set({
@@ -383,6 +390,7 @@ router.post("/social/whatsapp/sync-now", requireWorkspace, async (req, res) => {
               connection.instanceName,
               group.groupJid,
               group.id,
+              connection,
             );
             await updateSyncState(
               workspaceId,

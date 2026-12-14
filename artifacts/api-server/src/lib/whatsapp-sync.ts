@@ -26,6 +26,7 @@ import {
   whatsappProductExtractionJobs,
 } from "@workspace/db";
 import { randomUUID } from "node:crypto";
+import { ensureSyncState } from "./whatsapp-sync-state.ts";
 import { storeWhatsAppDirectMediaForMessage } from "./whatsapp-direct-media-store.ts";
 import { stripInlineMediaData } from "./whatsapp-direct-media.ts";
 import {
@@ -164,6 +165,10 @@ import { resolveMessageSenderId } from "./whatsapp-message-sender.ts";
 import { recordWhatsAppSenderObservation } from "./whatsapp-sender-registry.ts";
 import { logger } from "./logger.ts";
 
+// Re-exported for the sync route: the per-group gate lives in its own module so
+// it can be exercised without importing the whole history engine.
+export { ensureSyncState };
+
 export const WHATSAPP_SYNC_STALE_THRESHOLD_MS = 10 * 60 * 1000;
 export const DEFAULT_WHATSAPP_HISTORY_IMPORT_LIMIT = 500;
 export const MAX_WHATSAPP_HISTORY_IMPORT_LIMIT = 10_000;
@@ -284,82 +289,6 @@ function historyImportFailureCode(error: unknown): string {
     current = candidate.cause;
   }
   return "WHATSAPP_MESSAGE_IMPORT_FAILED";
-}
-
-export async function ensureSyncState(
-  workspaceId: string,
-  instanceName: string,
-  groupJid: string,
-  groupId: string,
-) {
-  const [connection] = await db
-    .select({
-      ownerId: menaWhatsAppConnections.ownerId,
-      workspaceId: menaWhatsAppConnections.workspaceId,
-    })
-    .from(menaWhatsAppConnections)
-    .where(
-      and(
-        eq(menaWhatsAppConnections.workspaceId, workspaceId),
-        eq(menaWhatsAppConnections.instanceName, instanceName),
-      ),
-    )
-    .limit(1);
-  if (!connection) throw new Error("WHATSAPP_CONNECTION_NOT_FOUND");
-  const syncId = randomUUID();
-  const [created] = await db
-    .insert(menaWhatsAppSyncStates)
-    .values({
-      id: syncId,
-      ownerId: connection.ownerId,
-      workspaceId: connection.workspaceId,
-      instanceName,
-      groupJid,
-      groupId,
-      status: "idle",
-      importedCount: 0,
-      skippedCount: 0,
-      failedCount: 0,
-      startedAt: new Date(),
-    })
-    .onConflictDoNothing()
-    .returning();
-  if (created) return created;
-  const [existingByGroupId] = await db
-    .select()
-    .from(menaWhatsAppSyncStates)
-    .where(
-      and(
-        eq(menaWhatsAppSyncStates.workspaceId, connection.workspaceId),
-        eq(menaWhatsAppSyncStates.instanceName, instanceName),
-        eq(menaWhatsAppSyncStates.groupId, groupId),
-      ),
-    )
-    .limit(1);
-  if (existingByGroupId) return existingByGroupId;
-  const [existingByJid] = await db
-    .select()
-    .from(menaWhatsAppSyncStates)
-    .where(
-      and(
-        eq(menaWhatsAppSyncStates.workspaceId, connection.workspaceId),
-        eq(menaWhatsAppSyncStates.instanceName, instanceName),
-        eq(menaWhatsAppSyncStates.groupJid, groupJid),
-      ),
-    )
-    .limit(1);
-  if (existingByJid) {
-    if (existingByJid.groupId !== groupId) {
-      const [updated] = await db
-        .update(menaWhatsAppSyncStates)
-        .set({ groupId, updatedAt: new Date() })
-        .where(eq(menaWhatsAppSyncStates.id, existingByJid.id))
-        .returning();
-      if (updated) return updated;
-    }
-    return existingByJid;
-  }
-  throw new Error("WHATSAPP_SYNC_STATE_CREATE_FAILED");
 }
 
 async function isWhatsAppAutoSyncEnabled(
@@ -1300,6 +1229,7 @@ export async function syncGroupHistory(
     instanceName,
     groupJid,
     groupId,
+    connection,
   );
   const [latestMessage] = await db
     .select({
