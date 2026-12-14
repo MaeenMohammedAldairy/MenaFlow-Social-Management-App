@@ -339,3 +339,8 @@ test("an uncertain Facebook network error never invites blind retry", () => {
   assert.match(label, /قبل إعادة المحاولة/);
   assert.match(label, /مكرر/);
 });
+
+test("publication errors explain unsupported aspect ratios and temporary storage", () => {
+  assert.match(publicationJobErrorLabel("The aspect ratio is not supported.", "instagram"), /أبعاد/);
+  assert.match(publicationJobErrorLabel("SUPABASE_STORAGE_READ_HTTP_503", "instagram"), /مؤقت/);
+});
