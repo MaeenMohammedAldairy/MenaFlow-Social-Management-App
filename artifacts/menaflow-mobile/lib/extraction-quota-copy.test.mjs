@@ -78,6 +78,20 @@ test("an exhausted quota still explains the pause instead of failing silently", 
   assert.ok(message.includes("تتجدد الحصة"), message);
 });
 
+test("an unlimited plan reports the remainder as unlimited, not as the sentinel", () => {
+  const message = analysisSummaryMessage(
+    {
+      queuedMessages: 5,
+      quota: quota({ limit: 2_000_000_000, remaining: 1_999_999_995 }),
+    },
+    formatNumber,
+  );
+  assert.ok(message.includes("غير محدود"), message);
+  assert.ok(!message.includes("#1999999995"), message);
+  assert.ok(!message.includes("#2000000000"), message);
+  assert.ok(!message.includes("تنتظر البقية"), message);
+});
+
 test("a missing estimate degrades to the plain summary", () => {
   const message = analysisSummaryMessage(
     { queuedMessages: 4, quota: undefined },

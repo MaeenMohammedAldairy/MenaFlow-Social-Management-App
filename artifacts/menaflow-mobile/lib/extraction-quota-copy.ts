@@ -1,3 +1,5 @@
+import { isUnlimitedPlanLimit } from "../constants/pricing.ts";
+
 /** What the queued batch costs in AI quota, as the server estimated it. */
 export type ExtractionQuotaEstimate = {
   messages: number;
@@ -40,7 +42,9 @@ export function analysisSummaryMessage(
   if (quota.fitsWithinQuota) {
     return (
       `${base} تستهلك كل رسالة عملية ذكاء اصطناعي واحدة،` +
-      ` والمتبقي في حصتك ${formatNumber(quota.remaining)} من ${formatNumber(quota.limit)}.`
+      (isUnlimitedPlanLimit(quota.limit)
+        ? " والمتبقي في حصتك غير محدود."
+        : ` والمتبقي في حصتك ${formatNumber(quota.remaining)} من ${formatNumber(quota.limit)}.`)
     );
   }
   return (

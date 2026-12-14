@@ -12,6 +12,7 @@
 
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
+import { UNLIMITED_PLAN_LIMIT } from "./plan-catalog.ts";
 
 const rows = { subscriptions: [], usage: [] };
 const updates = [];
@@ -169,8 +170,9 @@ test("a canceled subscription has the free plan's share, however it was paid", a
     await readVisionGroupingQuotaHeadroom(workspaceId, 0.2, now),
     {
       used: 3,
-      // floor(10 × 0.2): the free plan's share, which 3 has already spent.
-      shareLimit: 2,
+      // The free plan is unlimited, so its share of the ceiling is unlimited
+      // too: 3 spent cannot approach it, and vision never pauses on free.
+      shareLimit: UNLIMITED_PLAN_LIMIT,
     },
   );
 });

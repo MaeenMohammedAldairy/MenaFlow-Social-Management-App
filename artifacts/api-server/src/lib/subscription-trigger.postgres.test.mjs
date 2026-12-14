@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import pg from "pg";
 import { resolveEntitlements } from "./entitlements.ts";
+import { UNLIMITED_PLAN_LIMIT } from "./plan-catalog.ts";
 import {
   applyMigrationsToSchema,
   pgConnectionOptions,
@@ -87,6 +88,35 @@ test(
           [state.id, expected.periodKey],
         );
         assert.equal(usage.rows[0]?.posts_created ?? 0, 0, `${state.id}: meta_import must be free`);
+
+        if (limit >= UNLIMITED_PLAN_LIMIT) {
+          // An unlimited plan (the free tier) still counts into its bucket,
+          // but no reachable counter refuses an insert: a few posts land, and
+          // one past them lands too. Filling to the sentinel is impossible by
+          // design, so the ceiling assertion becomes its absence.
+          for (let i = 0; i < 3; i += 1) {
+            await pool.query(
+              "INSERT INTO mena_posts (id, owner_id, workspace_id) VALUES ($1, 'owner', $2)",
+              [`${state.id}-p${i}`, state.id],
+            );
+          }
+          usage = await pool.query(
+            "SELECT posts_created FROM mena_workspace_subscription_usage WHERE workspace_id = $1 AND period_key = $2",
+            [state.id, expected.periodKey],
+          );
+          assert.equal(usage.rows[0]?.posts_created, 3, `${state.id} must count into ${expected.periodKey}`);
+
+          await pool.query(
+            "INSERT INTO mena_posts (id, owner_id, workspace_id) VALUES ($1, 'owner', $2)",
+            [`${state.id}-over`, state.id],
+          );
+          usage = await pool.query(
+            "SELECT posts_created FROM mena_workspace_subscription_usage WHERE workspace_id = $1 AND period_key = $2",
+            [state.id, expected.periodKey],
+          );
+          assert.equal(usage.rows[0]?.posts_created, 4, `${state.id} must not cap an unlimited plan`);
+          continue;
+        }
 
         // Fill exactly to the resolved limit in the resolved period bucket.
         for (let i = 0; i < limit; i += 1) {

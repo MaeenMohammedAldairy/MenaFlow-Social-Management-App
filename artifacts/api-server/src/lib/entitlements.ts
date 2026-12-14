@@ -3,6 +3,7 @@ import {
   planOrFree,
   TRIAL_PLAN_ID,
   type SubscriptionPlan,
+  UNLIMITED_PLAN_LIMIT,
 } from "./plan-catalog.ts";
 
 export type SubscriptionStatus =
@@ -178,6 +179,10 @@ export function resolveMeteredShareLimit(
   planLimit: number,
   maxShare: number | undefined,
 ): number {
+  // An unlimited plan has no budget for a share to protect: the share's own
+  // ceiling stays unlimited too, so vision grouping never pauses on a free
+  // workspace and the app can recognise the sentinel in `visionLimit`.
+  if (planLimit >= UNLIMITED_PLAN_LIMIT) return planLimit;
   return maxShare !== undefined &&
     Number.isFinite(maxShare) &&
     Number.isFinite(planLimit) &&

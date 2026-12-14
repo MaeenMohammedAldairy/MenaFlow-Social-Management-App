@@ -99,7 +99,9 @@ consume(workspaceId, meter, input): Promise<ConsumptionResult>            // ا�
 
 ```ts
 export const PLAN_CATALOG = {
-  free:    { name: "مجاني", priceUsd: 0,  limits: { postsCreated: 10,  aiGenerations: 10,  channels: 2 } },
+  // الخطة المجانية غير محدودة: القيم `UNLIMITED_PLAN_LIMIT` (2000000000) —
+  // رمز عددي يبقى داخل نطاق integer في SQL ولا يصل إليه عدّاد حقيقي.
+  free:    { name: "مجاني", priceUsd: 0,  limits: { postsCreated: 2000000000, aiGenerations: 2000000000, channels: 2000000000 } },
   starter: { name: "بداية", priceUsd: 9,  limits: { postsCreated: 100, aiGenerations: 100, channels: 3 } },
   growth:  { name: "نمو",   priceUsd: 29, limits: { postsCreated: 500, aiGenerations: 500, channels: 3 } },
 } as const;

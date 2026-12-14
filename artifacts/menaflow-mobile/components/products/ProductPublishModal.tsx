@@ -25,6 +25,7 @@ import { LucideIcon as Icon } from "@/components/LucideIcon";
 import { SocialPlatformIcon } from "@/components/SocialPlatformIcon";
 import { ActionButton, StatusPill } from "@/components/Ui";
 import { radius, spacing, typography } from "@/constants/design";
+import { isUnlimitedPlanLimit } from "@/constants/pricing";
 import { useColors } from "@/hooks/useColors";
 import { useWorkspace } from "@/context/WorkspaceContext";
 import {
@@ -1490,7 +1491,9 @@ export const ProductPublishModal = React.memo(function ProductPublishModal({
                       <Icon name="bar-chart-2" size={14} color={quota?.exceeds ? colors.warning : colors.mutedForeground} />
                       <Text style={[styles.quotaText, { color: quota?.exceeds ? colors.warning : colors.mutedForeground }]}>
                         {quota
-                          ? `آخر قراءة للحصة: المتبقي ${formatArabicNumber(quota.remaining)} من ${formatArabicNumber(quota.limit)}.${quota.exceeds ? ` قد لا تكفي العملية المطلوبة (${formatArabicNumber(quota.requested)}).` : ""} يتحقق الخادم من الحصة الحالية عند النشر.`
+                          ? isUnlimitedPlanLimit(quota.limit)
+                            ? `آخر قراءة للحصة: الحصة غير محدودة.${quota.exceeds ? ` قد لا تكفي العملية المطلوبة (${formatArabicNumber(quota.requested)}).` : ""} يتحقق الخادم من الحصة الحالية عند النشر.`
+                            : `آخر قراءة للحصة: المتبقي ${formatArabicNumber(quota.remaining)} من ${formatArabicNumber(quota.limit)}.${quota.exceeds ? ` قد لا تكفي العملية المطلوبة (${formatArabicNumber(quota.requested)}).` : ""} يتحقق الخادم من الحصة الحالية عند النشر.`
                           : !scopeReady || subscriptionQuery.isLoading
                             ? "جارٍ تحميل الحصة؛ يتحقق الخادم منها عند النشر."
                             : "تعذّر عرض الحصة الآن؛ سيتحقق الخادم منها عند النشر."}

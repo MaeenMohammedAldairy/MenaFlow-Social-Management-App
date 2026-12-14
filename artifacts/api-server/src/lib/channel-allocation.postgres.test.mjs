@@ -6,7 +6,7 @@ import { drizzle } from "drizzle-orm/node-postgres";
 import { getTableConfig } from "drizzle-orm/pg-core";
 import { pgConnectionOptions, pgTestOptions } from "./test-support/pg-test-harness.mjs";
 
-test("simultaneous Meta and WhatsApp allocations cannot exceed the free plan", pgTestOptions({ timeout: 30000 }), async (t) => {
+test("simultaneous Meta and WhatsApp allocations cannot exceed the plan's channel limit", pgTestOptions({ timeout: 30000 }), async (t) => {
   const name = `channel_alloc_${randomUUID().replaceAll("-", "")}`;
   const admin = new pg.Client(pgConnectionOptions()); await admin.connect();
   await admin.query(`CREATE SCHEMA "${name}"`);
@@ -20,7 +20,23 @@ test("simultaneous Meta and WhatsApp allocations cannot exceed the free plan", p
   await pool.query("INSERT INTO mena_workspace_subscriptions (id, workspace_id, plan_id, status) VALUES ('s', 'ws', 'free', 'active')");
   const dbMock = mock.module("@workspace/db", { namedExports: { ...schema, db: drizzle(pool) } });
   const storeMock = mock.module("./entitlement-store.ts", { namedExports: { ensureSubscription: async () => {} } });
-  t.after(() => { dbMock.restore(); storeMock.restore(); });
+  // The real free plan is unlimited (plan-catalog.ts), so the limit these
+  // assertions were written for is supplied by a catalogue mock: the channel
+  // mechanism itself is what this test exercises, and it is identical for any
+  // plan capped at two channels.
+  const catalog = await import("./plan-catalog.ts");
+  const cappedFree = { ...catalog.freePlan, limits: { postsCreated: 10, aiGenerations: 10, channels: 2 } };
+  const catalogMock = mock.module("./plan-catalog.ts", {
+    namedExports: {
+      ...catalog,
+      subscriptionPlans: catalog.subscriptionPlans.map((plan) => (plan.id === "free" ? cappedFree : plan)),
+      freePlan: cappedFree,
+      planOrFree: (planId) => (catalog.isPlanId(planId) && planId !== "free"
+        ? catalog.subscriptionPlans.find((plan) => plan.id === planId)
+        : cappedFree),
+    },
+  });
+  t.after(() => { dbMock.restore(); storeMock.restore(); catalogMock.restore(); });
   const { allocateChannel } = await import("./channel-allocation.ts");
   const [meta, whatsapp] = await Promise.all([
     allocateChannel("ws", { kind: "meta", includesInstagram: true }, async (tx) => {

@@ -129,6 +129,7 @@ const LIVE_MIGRATION_HISTORY = [
   "20261213221656:whatsapp_shared_instance",
   "20261214002144:whatsapp_fk_on_update_cascade",
   "20261214003601:whatsapp_group_fk_on_update_cascade",
+  "20261214120000:unlimited_free_plan",
 ];
 
 /**

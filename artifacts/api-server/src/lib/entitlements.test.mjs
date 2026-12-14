@@ -14,6 +14,7 @@ import {
   planOrFree,
   subscriptionPlans,
   trialEndsAt,
+  UNLIMITED_PLAN_LIMIT,
 } from "./plan-catalog.ts";
 
 const now = new Date("2026-11-22T10:00:00.000Z");
@@ -61,7 +62,10 @@ test("an expired trial falls back to the free plan without changing the row", ()
 
   assert.equal(entitlements.source, "free");
   assert.equal(entitlements.plan.id, FREE_PLAN_ID);
-  assert.equal(entitlements.plan.limits.aiGenerations, 10);
+  // The free plan is unlimited; the fallback must not restore an old finite cap.
+  assert.equal(entitlements.plan.limits.aiGenerations, UNLIMITED_PLAN_LIMIT);
+  assert.equal(entitlements.plan.limits.postsCreated, UNLIMITED_PLAN_LIMIT);
+  assert.equal(entitlements.plan.limits.channels, UNLIMITED_PLAN_LIMIT);
 });
 
 test("only a trialing row whose end date has passed counts as expired", () => {
@@ -210,6 +214,12 @@ test("an optional feature's ceiling is its share of the plan, floored, never bel
   assert.equal(resolveMeteredShareLimit(500, 0.2), 100);
   // The free plan's 10 leaves vision 2.
   assert.equal(resolveMeteredShareLimit(10, 0.2), 2);
+  // An unlimited plan has no budget for a share to protect: its share of the
+  // ceiling stays unlimited too, so vision never pauses on a free workspace.
+  assert.equal(
+    resolveMeteredShareLimit(UNLIMITED_PLAN_LIMIT, 0.2),
+    UNLIMITED_PLAN_LIMIT,
+  );
   // Floored, not rounded.
   assert.equal(resolveMeteredShareLimit(500, 0.333), 166);
   // A share of zero disables the feature; one of the whole plan leaves it all.

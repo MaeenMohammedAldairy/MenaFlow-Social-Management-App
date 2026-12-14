@@ -32,6 +32,7 @@ import {
 import { hasEligibleSocialConnection } from "@workspace/api-zod";
 import { useWorkspace } from "@/context/WorkspaceContext";
 import { formatUserErrorMessage } from "@/lib/user-error-message";
+import { isUnlimitedPlanLimit } from "@/constants/pricing";
 import {
   orphanCleanupSentence,
   type OrphanCleanupSummary,
@@ -3491,7 +3492,9 @@ function SourcesContent({
               [
                 `الاستخدام المشترك: ${subscription.usage.aiGenerations} عملية`,
                 ai &&
-                  `المتبقي: ${ai.remaining} · ربط الصور: ${ai.visionGrouping} من ${ai.visionLimit}`,
+                  (isUnlimitedPlanLimit(ai.visionLimit)
+                    ? `المتبقي: غير محدود · ربط الصور: ${ai.visionGrouping} · بلا حد`
+                    : `المتبقي: ${ai.remaining} · ربط الصور: ${ai.visionGrouping} من ${ai.visionLimit}`),
                 subscription.periodEnd &&
                   `التجدد: ${new Date(subscription.periodEnd).toLocaleDateString("ar", { timeZone: "UTC" })} (UTC)`,
               ]

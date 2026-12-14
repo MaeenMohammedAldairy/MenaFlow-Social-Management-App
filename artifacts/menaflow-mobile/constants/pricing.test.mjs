@@ -4,6 +4,7 @@ import {
   marketingPlanLimits,
   marketingPlanPrices,
   marketingPlans,
+  isUnlimitedPlanLimit,
 } from "./pricing.ts";
 import { subscriptionPlans } from "../../api-server/src/lib/plan-catalog.ts";
 
@@ -39,7 +40,13 @@ test("the shown bullet points are generated from those numbers", () => {
   for (const plan of marketingPlans) {
     const limits = marketingPlanLimits[plan.id];
     assert.equal(plan.limits.length, 3, plan.id);
-    assert.match(plan.limits[0], new RegExp(`^${limits.postsCreated}\\b`), plan.id);
-    assert.match(plan.limits[1], new RegExp(`^${limits.aiGenerations}\\b`), plan.id);
+    if (isUnlimitedPlanLimit(limits.postsCreated)) {
+      // Unlimited plans read as words, not as the sentinel's digits.
+      assert.match(plan.limits[0], /غير محدود/, plan.id);
+      assert.match(plan.limits[1], /غير محدود/, plan.id);
+    } else {
+      assert.match(plan.limits[0], new RegExp(`^${limits.postsCreated}\\b`), plan.id);
+      assert.match(plan.limits[1], new RegExp(`^${limits.aiGenerations}\\b`), plan.id);
+    }
   }
 });
