@@ -89,6 +89,7 @@ import {
 import {
   extractionEventForReason,
   extractionReasonFor,
+  extractionDatabaseDiagnostic,
   reasonCodeFromLastError,
   safeExtractionFailureMessage,
   requiresReasonForTransition,
@@ -3038,6 +3039,7 @@ export async function processWhatsAppProductExtractionQueue(): Promise<void> {
           await processProductExtractionJob(job);
         } catch (error) {
           const reason = safeExtractionFailureMessage(error);
+          const databaseDiagnostic = extractionDatabaseDiagnostic(error);
           const plan = planExtractionFailure({
             reason,
             attempts: job.attempts,
@@ -3092,6 +3094,7 @@ export async function processWhatsAppProductExtractionQueue(): Promise<void> {
               reason,
               attempt: job.attempts,
               retry: plan.kind === "retry",
+              ...(databaseDiagnostic ? { databaseDiagnostic } : {}),
             },
           });
           const pausedJobs = plan.pauseWorkspaceQueue
