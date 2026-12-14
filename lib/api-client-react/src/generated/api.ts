@@ -96,6 +96,8 @@ import type {
   OrderResponse,
   OrderStatusUpdateRequest,
   OrderSummary,
+  PlanChangeInput,
+  PlanChangeResult,
   PlansResponse,
   PostAnalyticsHistory,
   PostDeleteResult,
@@ -1216,6 +1218,78 @@ export function useGetSubscription<TData = Awaited<ReturnType<typeof getSubscrip
 
 
 
+
+export const getChangeSubscriptionPlanUrl = () => {
+
+
+
+
+  return `/api/subscription/plan`
+}
+
+/**
+ * @summary Switch the current workspace to another plan (owner only)
+ */
+export const changeSubscriptionPlan = async (planChangeInput: PlanChangeInput, options?: Parameters<typeof customFetch>[1]): Promise<PlanChangeResult> => {
+
+  return customFetch<PlanChangeResult>(getChangeSubscriptionPlanUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(planChangeInput)
+  }
+);}
+
+
+
+
+
+export const getChangeSubscriptionPlanMutationKey = () => ['changeSubscriptionPlan'] as const;
+
+export const getChangeSubscriptionPlanMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof changeSubscriptionPlan>>, TError,ChangeSubscriptionPlanMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof changeSubscriptionPlan>>, TError,ChangeSubscriptionPlanMutationVariables, TContext> => {
+
+const mutationKey = getChangeSubscriptionPlanMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof changeSubscriptionPlan>>, ChangeSubscriptionPlanMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  changeSubscriptionPlan(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ChangeSubscriptionPlanMutationResult = NonNullable<Awaited<ReturnType<typeof changeSubscriptionPlan>>>
+    export type ChangeSubscriptionPlanMutationBody = BodyType<PlanChangeInput>
+    export type ChangeSubscriptionPlanMutationError = ErrorType<ApiError>
+    export type ChangeSubscriptionPlanMutationVariables = {data: BodyType<PlanChangeInput>}
+
+    /** @summary Switch the current workspace to another plan (owner only) */
+export const useChangeSubscriptionPlan = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof changeSubscriptionPlan>>, TError,ChangeSubscriptionPlanMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof changeSubscriptionPlan>>,
+        TError,
+        ChangeSubscriptionPlanMutationVariables,
+        TContext
+      > => {
+      return useMutation(getChangeSubscriptionPlanMutationOptions(options), queryClient);
+    }
 
 export const getGetOnboardingStatusUrl = () => {
 

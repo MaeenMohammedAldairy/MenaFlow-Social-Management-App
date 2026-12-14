@@ -165,6 +165,7 @@ export const GetSubscriptionResponse = zod.object({
   "status": zod.enum(['trialing', 'active', 'canceled', 'past_due', 'free']),
   "trialEndsAt": zod.string().datetime({"offset":true}).nullable(),
   "paymentAvailable": zod.boolean(),
+  "canManagePlan": zod.boolean().describe('True when the current member is the workspace owner and may switch plans.'),
   "periodKey": zod.string(),
   "periodEnd": zod.string().datetime({"offset":true}).nullable(),
   "usage": zod.object({
@@ -191,6 +192,20 @@ export const GetSubscriptionResponse = zod.object({
   "channels": zod.number().int()
 })
 }))
+})
+
+
+/**
+ * @summary Switch the current workspace to another plan (owner only)
+ */
+export const ChangeSubscriptionPlanBody = zod.object({
+  "planId": zod.enum(['free', 'starter', 'growth'])
+})
+
+export const ChangeSubscriptionPlanResponse = zod.object({
+  "ok": zod.boolean(),
+  "planId": zod.enum(['free', 'starter', 'growth']),
+  "usageExceedsNewLimit": zod.boolean().describe('True when the usage bucket survived the switch and current usage already meets the new plan\'s limits; the next metered operation will be denied until the period turns over.')
 })
 
 

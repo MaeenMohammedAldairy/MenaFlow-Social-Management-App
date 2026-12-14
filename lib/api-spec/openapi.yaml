@@ -321,6 +321,50 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiError"
+  /subscription/plan:
+    post:
+      operationId: changeSubscriptionPlan
+      tags: [auth]
+      security:
+        - bearerAuth: []
+      summary: Switch the current workspace to another plan (owner only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PlanChangeInput"
+      responses:
+        "200":
+          description: Plan switched; the updated state arrives with the next subscription read
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlanChangeResult"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "403":
+          description: Only the workspace owner may change the plan
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: Workspace selection required, or the requested plan is already active
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "422":
+          description: Unknown plan id
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
   /onboarding:
     get:
       operationId: getOnboardingStatus
@@ -6639,6 +6683,9 @@ components:
           nullable: true
         paymentAvailable:
           type: boolean
+        canManagePlan:
+          type: boolean
+          description: True when the current member is the workspace owner and may switch plans.
         periodKey:
           type: string
         periodEnd:
@@ -6657,10 +6704,34 @@ components:
         - status
         - trialEndsAt
         - paymentAvailable
+        - canManagePlan
         - periodKey
         - periodEnd
         - usage
         - plans
+    PlanChangeInput:
+      type: object
+      additionalProperties: false
+      properties:
+        planId:
+          type: string
+          enum: [free, starter, growth]
+      required: [planId]
+    PlanChangeResult:
+      type: object
+      properties:
+        ok:
+          type: boolean
+        planId:
+          type: string
+          enum: [free, starter, growth]
+        usageExceedsNewLimit:
+          type: boolean
+          description: >-
+            True when the usage bucket survived the switch and current usage
+            already meets the new plan's limits; the next metered operation
+            will be denied until the period turns over.
+      required: [ok, planId, usageExceedsNewLimit]
     OnboardingProgressInput:
       type: object
       additionalProperties: false
