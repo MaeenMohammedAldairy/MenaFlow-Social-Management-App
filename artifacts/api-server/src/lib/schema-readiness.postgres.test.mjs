@@ -172,6 +172,9 @@ test(
         // the unlimited sentinel. Same rule: pinned here or it slips past the
         // gate unnoticed.
         "20261214120000_unlimited_free_plan.sql",
+        // Widens the operator-audit CHECK so the self-service plan switch can
+        // append `plan.self_change` rows.
+        "20261214164500_plan_self_change_audit.sql",
       ],
     );
     await applyFiles(admin, schemaName, pre56);

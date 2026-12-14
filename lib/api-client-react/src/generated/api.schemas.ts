@@ -1374,11 +1374,42 @@ export interface SubscriptionOverview {
   /** @nullable */
   trialEndsAt: string | null;
   paymentAvailable: boolean;
+  /** True when the current member is the workspace owner and may switch plans. */
+  canManagePlan: boolean;
   periodKey: string;
   /** @nullable */
   periodEnd: string | null;
   usage: SubscriptionUsage;
   plans: SubscriptionPlan[];
+}
+
+export type PlanChangeInputPlanId = typeof PlanChangeInputPlanId[keyof typeof PlanChangeInputPlanId];
+
+
+export const PlanChangeInputPlanId = {
+  free: 'free',
+  starter: 'starter',
+  growth: 'growth',
+} as const;
+
+export interface PlanChangeInput {
+  planId: PlanChangeInputPlanId;
+}
+
+export type PlanChangeResultPlanId = typeof PlanChangeResultPlanId[keyof typeof PlanChangeResultPlanId];
+
+
+export const PlanChangeResultPlanId = {
+  free: 'free',
+  starter: 'starter',
+  growth: 'growth',
+} as const;
+
+export interface PlanChangeResult {
+  ok: boolean;
+  planId: PlanChangeResultPlanId;
+  /** True when the usage bucket survived the switch and current usage already meets the new plan's limits; the next metered operation will be denied until the period turns over. */
+  usageExceedsNewLimit: boolean;
 }
 
 export type OnboardingProgressInputAction = typeof OnboardingProgressInputAction[keyof typeof OnboardingProgressInputAction];

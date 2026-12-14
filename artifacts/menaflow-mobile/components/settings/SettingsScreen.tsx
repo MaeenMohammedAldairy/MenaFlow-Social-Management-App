@@ -22,6 +22,7 @@ import {
   getGetSubscriptionQueryKey,
   getWorkspaceDeletionRequest,
   updateWorkspaceCurrent,
+  useChangeSubscriptionPlan,
   useGetSubscription,
 } from "@workspace/api-client-react";
 import { CountryPickerModal } from "@/components/sources/CountryPickerModal";
@@ -215,8 +216,14 @@ function SettingsContent({
 }) {
   const colors = useColors();
   const { preferences, updatePreference } = useStudio();
-  const { workspaces, activeWorkspaceId, scopeReady, isLoading, isError, selectWorkspace } =
-    useWorkspace();
+  const {
+    workspaces,
+    activeWorkspaceId,
+    scopeReady,
+    isLoading,
+    isError,
+    selectWorkspace,
+  } = useWorkspace();
   const activeWorkspace = workspaces.find(
     (workspace) => workspace.id === activeWorkspaceId,
   );
@@ -279,17 +286,98 @@ function SettingsContent({
   };
   const subscriptionQuery = useGetSubscription({
     query: {
-      queryKey: [...getGetSubscriptionQueryKey(), userId ?? "local", activeWorkspaceId],
+      queryKey: [
+        ...getGetSubscriptionQueryKey(),
+        userId ?? "local",
+        activeWorkspaceId,
+      ],
       enabled: Boolean(onSignOut) && scopeReady,
       retry: false,
     },
-    request: activeWorkspaceId ? { headers: { "x-workspace-id": activeWorkspaceId } } : undefined,
+    request: activeWorkspaceId
+      ? { headers: { "x-workspace-id": activeWorkspaceId } }
+      : undefined,
   });
   const subscription = subscriptionQuery.data;
   const ai = subscription?.usage.aiBreakdown;
   const currentPlan = subscription?.plans.find(
     (plan) => plan.id === subscription.planId,
   );
+  const [usageDetailsOpen, setUsageDetailsOpen] = useState(false);
+  const changePlanMutation = useChangeSubscriptionPlan({
+    mutation: {
+      onSuccess: (result) => {
+        void queryClient.invalidateQueries({
+          queryKey: [
+            ...getGetSubscriptionQueryKey(),
+            userId ?? "local",
+            activeWorkspaceId,
+          ],
+        });
+        showAppNotice({
+          title: "تم تغيير الخطة",
+          message: result.usageExceedsNewLimit
+            ? "استخدامك الحالي يتجاوز حد الخطة الجديدة؛ لن تُحتسب عمليات إضافية حتى تجديد الفترة."
+            : "تم تطبيق الخطة الجديدة فوراً.",
+          tone: result.usageExceedsNewLimit ? "info" : "success",
+        });
+      },
+      onError: () => {
+        showAppNotice({
+          title: "تعذر تغيير الخطة",
+          message: "تحقق من اتصالك ثم حاول مرة أخرى.",
+          tone: "error",
+        });
+      },
+    },
+    request: activeWorkspaceId
+      ? { headers: { "x-workspace-id": activeWorkspaceId } }
+      : undefined,
+  });
+  /** Confirm, warn on downgrade, then hand the switch to the mutation. */
+  const confirmPlanChange = (plan: {
+    id: "free" | "starter" | "growth";
+    name: string;
+    monthlyPriceUsd: number;
+    limits: { postsCreated: number; aiGenerations: number; channels: number };
+  }) => {
+    if (!subscription || plan.id === subscription.planId) return;
+    if (changePlanMutation.isPending) return;
+    const overLimit =
+      (!isUnlimitedPlanLimit(plan.limits.postsCreated) &&
+        subscription.usage.postsCreated >= plan.limits.postsCreated) ||
+      (!isUnlimitedPlanLimit(plan.limits.aiGenerations) &&
+        subscription.usage.aiGenerations >= plan.limits.aiGenerations);
+    const priceLine =
+      plan.monthlyPriceUsd === 0 ? "مجانًا" : `$${plan.monthlyPriceUsd} شهريًا`;
+    const limitsLine = [
+      isUnlimitedPlanLimit(plan.limits.postsCreated)
+        ? "منشورات غير محدودة"
+        : `${plan.limits.postsCreated} منشور`,
+      isUnlimitedPlanLimit(plan.limits.aiGenerations)
+        ? "توليدات AI غير محدودة"
+        : `${plan.limits.aiGenerations} توليد AI`,
+      isUnlimitedPlanLimit(plan.limits.channels)
+        ? "قنوات غير محدودة"
+        : `${plan.limits.channels} قنوات`,
+    ].join(" · ");
+    const lines = [
+      `${priceLine} · ${limitsLine}`,
+      overLimit
+        ? "تحذير: استخدامك الحالي يتجاوز حدود هذه الخطة؛ لن تُحتسب عمليات إضافية حتى تجديد الفترة."
+        : null,
+      plan.id === "free"
+        ? "التبديل إلى المجانية فوري، وينهي الفترة التجريبية أو المدفوعة الحالية."
+        : null,
+    ].filter(Boolean);
+    Alert.alert(`تغيير الخطة إلى ${plan.name}`, lines.join("\n\n"), [
+      { text: "إلغاء", style: "cancel" },
+      {
+        text: "تأكيد",
+        onPress: () => changePlanMutation.mutate({ data: { planId: plan.id } }),
+      },
+    ]);
+  };
   const signOutInFlightRef = useRef(false);
   useEffect(() => {
     let active = true;
@@ -798,7 +886,11 @@ function SettingsContent({
                       { color: colors.mutedForeground },
                     ]}
                   >
-                    {subscriptionStatusLabel(subscription.status, subscription.planId, subscription.trialEndsAt)}
+                    {subscriptionStatusLabel(
+                      subscription.status,
+                      subscription.planId,
+                      subscription.trialEndsAt,
+                    )}
                   </Text>
                 </View>
                 {currentPlan ? (
@@ -814,6 +906,19 @@ function SettingsContent({
                   </Text>
                 ) : null}
               </View>
+              {subscription.status === "trialing" &&
+              subscription.trialEndsAt ? (
+                <Text
+                  style={[
+                    styles.settingSubtitle,
+                    { color: colors.mutedForeground, paddingTop: 8 },
+                  ]}
+                >
+                  {
+                    "بعد انتهاء الفترة التجريبية تتحول مساحتك تلقائياً إلى الخطة المجانية غير المحدودة."
+                  }
+                </Text>
+              ) : null}
               {currentPlan ? (
                 <View style={styles.subscriptionUsage}>
                   {[
@@ -832,70 +937,165 @@ function SettingsContent({
                       used: subscription.usage.channels,
                       limit: currentPlan.limits.channels,
                     },
-                  ].map((item) => (
-                    <View
-                      key={item.label}
-                      style={[
-                        styles.subscriptionUsageRow,
-                        { borderBottomColor: colors.border },
-                      ]}
-                    >
-                      <Text
+                  ].map((item) => {
+                    const unlimited = isUnlimitedPlanLimit(item.limit);
+                    const ratio =
+                      unlimited || item.limit <= 0 ? 0 : item.used / item.limit;
+                    const atLimit = !unlimited && item.used >= item.limit;
+                    const nearLimit = !unlimited && !atLimit && ratio >= 0.8;
+                    const valueColor = atLimit
+                      ? colors.destructive
+                      : nearLimit
+                        ? colors.warning
+                        : colors.foreground;
+                    return (
+                      <View
+                        key={item.label}
                         style={[
-                          styles.settingSubtitle,
-                          { color: colors.mutedForeground },
+                          styles.subscriptionUsageItem,
+                          { borderBottomColor: colors.border },
                         ]}
                       >
-                        {item.label}
-                      </Text>
-                      <Text
-                        style={[
-                          styles.settingSubtitle,
-                          {
-                            color:
-                              item.used >= item.limit
-                                ? colors.destructive
-                                : colors.foreground,
-                          },
-                        ]}
-                      >
-                        {isUnlimitedPlanLimit(item.limit)
-                          ? `${item.used} · غير محدود`
-                          : `${item.used} / ${item.limit}${
-                              item.used >= item.limit
-                                ? " · بلغ الحد"
-                                : item.limit > 0 &&
-                                    item.used / item.limit >= 0.8
-                                  ? " · اقترب من الحد"
-                                  : ""
-                            }`}
-                      </Text>
-                    </View>
-                  ))}
+                        <View style={styles.subscriptionUsageRowTop}>
+                          <Text
+                            style={[
+                              styles.settingSubtitle,
+                              { color: colors.mutedForeground },
+                            ]}
+                          >
+                            {item.label}
+                          </Text>
+                          <Text
+                            style={[
+                              styles.settingSubtitle,
+                              { color: valueColor },
+                            ]}
+                          >
+                            {unlimited
+                              ? `${item.used} · غير محدود`
+                              : `${item.used} / ${item.limit}${
+                                  atLimit
+                                    ? " · بلغ الحد"
+                                    : nearLimit
+                                      ? " · اقترب من الحد"
+                                      : ""
+                                }`}
+                          </Text>
+                        </View>
+                        {unlimited ? null : (
+                          <View
+                            style={[
+                              styles.subscriptionProgressTrack,
+                              { backgroundColor: colors.secondary },
+                            ]}
+                          >
+                            <View
+                              style={[
+                                styles.subscriptionProgressFill,
+                                {
+                                  backgroundColor: valueColor,
+                                  width: `${
+                                    ratio <= 0
+                                      ? 0
+                                      : Math.max(
+                                          4,
+                                          Math.min(
+                                            100,
+                                            Math.round(ratio * 100),
+                                          ),
+                                        )
+                                  }%`,
+                                },
+                              ]}
+                            />
+                          </View>
+                        )}
+                      </View>
+                    );
+                  })}
                   {ai ? (
                     <View style={{ gap: 6 }}>
-                      <Text style={[styles.settingSubtitle, { color: colors.foreground }]}>
-                        {isUnlimitedPlanLimit(currentPlan.limits.aiGenerations)
-                          ? "المتبقي من الحصة المشتركة: غير محدود"
-                          : `المتبقي من الحصة المشتركة: ${ai.remaining} عملية`}
-                      </Text>
-                      <Text style={[styles.settingSubtitle, { color: colors.mutedForeground }]}>
-                        {isUnlimitedPlanLimit(ai.visionLimit)
-                          ? `ربط الصور: ${ai.visionGrouping} · بلا حد ضمن الحصة المشتركة`
-                          : `ربط الصور: ${ai.visionGrouping} من ${ai.visionLimit} ضمن الحصة المشتركة`}
-                      </Text>
-                      {ai.remaining > 0 && ai.visionGrouping >= ai.visionLimit ? (
-                        <Text style={[styles.settingSubtitle, { color: colors.foreground }]}>
-                          توقف ربط الصور بالذكاء الاصطناعي فقط. يمكنك استخدام الرصيد المتبقي للميزات الأخرى.
+                      <Pressable
+                        onPress={() => setUsageDetailsOpen((open) => !open)}
+                        style={styles.usageDetailsToggle}
+                        accessibilityRole="button"
+                      >
+                        <Text
+                          style={[
+                            styles.settingSubtitle,
+                            { color: colors.primary },
+                          ]}
+                        >
+                          {usageDetailsOpen
+                            ? "إخفاء تفاصيل الحصة المشتركة"
+                            : "تفاصيل الحصة المشتركة"}
                         </Text>
-                      ) : null}
-                      <Text style={[styles.settingSubtitle, { color: colors.mutedForeground }]}>
-                        استخراج المنتجات: {ai.productExtraction} · الردود التلقائية: {ai.autoReply} · إنشاء المحتوى: {ai.content}
-                      </Text>
-                      {ai.unclassified > 0 ? (
-                        <Text style={[styles.settingSubtitle, { color: colors.mutedForeground }]}>
-                          استخدام سابق غير مصنّف: {ai.unclassified} (محسوب ضمن الإجمالي)
-                        </Text>
+                        <Icon
+                          name={
+                            usageDetailsOpen ? "chevron-up" : "chevron-down"
+                          }
+                          size={16}
+                          color={colors.primary}
+                        />
+                      </Pressable>
+                      {usageDetailsOpen ? (
+                        <View style={{ gap: 6 }}>
+                          <Text
+                            style={[
+                              styles.settingSubtitle,
+                              { color: colors.foreground },
+                            ]}
+                          >
+                            {isUnlimitedPlanLimit(
+                              currentPlan.limits.aiGenerations,
+                            )
+                              ? "المتبقي من الحصة المشتركة: غير محدود"
+                              : `المتبقي من الحصة المشتركة: ${ai.remaining} عملية`}
+                          </Text>
+                          <Text
+                            style={[
+                              styles.settingSubtitle,
+                              { color: colors.mutedForeground },
+                            ]}
+                          >
+                            {isUnlimitedPlanLimit(ai.visionLimit)
+                              ? `ربط الصور: ${ai.visionGrouping} · بلا حد ضمن الحصة المشتركة`
+                              : `ربط الصور: ${ai.visionGrouping} من ${ai.visionLimit} ضمن الحصة المشتركة`}
+                          </Text>
+                          {ai.remaining > 0 &&
+                          ai.visionGrouping >= ai.visionLimit ? (
+                            <Text
+                              style={[
+                                styles.settingSubtitle,
+                                { color: colors.foreground },
+                              ]}
+                            >
+                              توقف ربط الصور بالذكاء الاصطناعي فقط. يمكنك
+                              استخدام الرصيد المتبقي للميزات الأخرى.
+                            </Text>
+                          ) : null}
+                          <Text
+                            style={[
+                              styles.settingSubtitle,
+                              { color: colors.mutedForeground },
+                            ]}
+                          >
+                            استخراج المنتجات: {ai.productExtraction} · الردود
+                            التلقائية: {ai.autoReply} · إنشاء المحتوى:{" "}
+                            {ai.content}
+                          </Text>
+                          {ai.unclassified > 0 ? (
+                            <Text
+                              style={[
+                                styles.settingSubtitle,
+                                { color: colors.mutedForeground },
+                              ]}
+                            >
+                              استخدام سابق غير مصنّف: {ai.unclassified} (محسوب
+                              ضمن الإجمالي)
+                            </Text>
+                          ) : null}
+                        </View>
                       ) : null}
                     </View>
                   ) : null}
@@ -911,7 +1111,10 @@ function SettingsContent({
                 مجددًا عند نشرها.
               </Text>
               {subscription.periodEnd &&
-              !(currentPlan && isUnlimitedPlanLimit(currentPlan.limits.aiGenerations)) ? (
+              !(
+                currentPlan &&
+                isUnlimitedPlanLimit(currentPlan.limits.aiGenerations)
+              ) ? (
                 <Text
                   style={[
                     styles.settingSubtitle,
@@ -930,50 +1133,81 @@ function SettingsContent({
               >
                 الخطط المتاحة
               </Text>
-              {subscription.plans.map((plan) => (
-                <View
-                  key={plan.id}
-                  style={[
-                    styles.planOption,
-                    {
-                      borderColor: colors.border,
-                      backgroundColor: colors.background,
-                    },
-                  ]}
-                >
-                  <Text
-                    style={[styles.settingTitle, { color: colors.foreground }]}
-                  >
-                    {plan.name}{plan.id === subscription.planId ? " · الخطة الحالية" : ""}
-                  </Text>
-                  <Text
-                    style={[
-                      styles.settingSubtitle,
-                      { color: colors.mutedForeground },
+              {subscription.plans.map((plan) => {
+                const isCurrent = plan.id === subscription.planId;
+                const actionable =
+                  Boolean(subscription.canManagePlan) &&
+                  !isCurrent &&
+                  !changePlanMutation.isPending;
+                const card = (
+                  <>
+                    <Text
+                      style={[
+                        styles.settingTitle,
+                        { color: colors.foreground },
+                      ]}
+                    >
+                      {plan.name}
+                      {isCurrent ? " · الخطة الحالية" : ""}
+                    </Text>
+                    <Text
+                      style={[
+                        styles.settingSubtitle,
+                        { color: colors.mutedForeground },
+                      ]}
+                    >
+                      {plan.monthlyPriceUsd === 0
+                        ? "مجانًا"
+                        : `$${plan.monthlyPriceUsd} شهريًا`}
+                      {" · "}
+                      {isUnlimitedPlanLimit(plan.limits.postsCreated)
+                        ? "منشورات غير محدودة"
+                        : `${plan.limits.postsCreated} منشور`}
+                      {" · "}
+                      {isUnlimitedPlanLimit(plan.limits.aiGenerations)
+                        ? "توليدات AI غير محدودة"
+                        : `${plan.limits.aiGenerations} توليد AI`}
+                      {" · "}
+                      {isUnlimitedPlanLimit(plan.limits.channels)
+                        ? "قنوات غير محدودة"
+                        : `${plan.limits.channels} قنوات`}
+                    </Text>
+                  </>
+                );
+                const cardStyle = [
+                  styles.planOption,
+                  {
+                    borderColor: isCurrent ? colors.primary : colors.border,
+                    backgroundColor: colors.background,
+                  },
+                ];
+                return actionable ? (
+                  <Pressable
+                    key={plan.id}
+                    onPress={() => confirmPlanChange(plan)}
+                    style={({ pressed }) => [
+                      cardStyle,
+                      pressed ? { opacity: 0.7 } : null,
                     ]}
+                    accessibilityRole="button"
+                    accessibilityLabel={`تغيير الخطة إلى ${plan.name}`}
                   >
-                    {plan.monthlyPriceUsd === 0
-                      ? "مجانًا"
-                      : `$${plan.monthlyPriceUsd} شهريًا`}
-                    {" · "}
-                    {isUnlimitedPlanLimit(plan.limits.postsCreated)
-                      ? "منشورات غير محدودة"
-                      : `${plan.limits.postsCreated} منشور`}
-                    {" · "}
-                    {isUnlimitedPlanLimit(plan.limits.aiGenerations)
-                      ? "توليدات AI غير محدودة"
-                      : `${plan.limits.aiGenerations} توليد AI`}
-                  </Text>
-                </View>
-              ))}
+                    {card}
+                  </Pressable>
+                ) : (
+                  <View key={plan.id} style={cardStyle}>
+                    {card}
+                  </View>
+                );
+              })}
               <Text
                 style={[
                   styles.subscriptionNotice,
                   { color: colors.mutedForeground },
                 ]}
               >
-                الترقية والتحصيل غير متاحين حاليًا؛ سيتم تفعيلهما بعد ربط بوابة
-                الدفع.
+                يمكنك التبديل بين الخطط الآن فوراً؛ الفوترة والتحصيل يبدأان بعد
+                ربط بوابة الدفع.
               </Text>
             </>
           ) : null}
@@ -1225,13 +1459,33 @@ const styles = StyleSheet.create({
   subscriptionPlan: { fontSize: 16, fontWeight: "800", textAlign: "right" },
   subscriptionPrice: { fontSize: 14, fontWeight: "700" },
   subscriptionUsage: { gap: 0, paddingVertical: 8 },
-  subscriptionUsageRow: {
+  subscriptionUsageItem: {
     minHeight: 40,
+    justifyContent: "center",
+    gap: 6,
+    paddingVertical: 6,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  subscriptionUsageRowTop: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
     gap: 12,
-    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  subscriptionProgressTrack: {
+    height: 6,
+    borderRadius: 3,
+    overflow: "hidden",
+  },
+  subscriptionProgressFill: {
+    height: 6,
+    borderRadius: 3,
+  },
+  usageDetailsToggle: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingVertical: 2,
   },
   plansHeading: {
     fontSize: 14,

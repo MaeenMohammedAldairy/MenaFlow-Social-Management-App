@@ -16,9 +16,11 @@ test("the publish dialog treats cached quota as a reading, offers refresh and le
 
 test("subscription screens isolate cache and requests by resolved workspace", () => {
   const settings = readFileSync(new URL("../components/settings/SettingsScreen.tsx", import.meta.url), "utf8");
+  // Whitespace-tolerant: Prettier wraps these exact expressions across lines,
+  // and the guard is about the isolation keys being present, not the layout.
   for (const screen of [modal, settings]) {
-    assert.match(screen, /queryKey: \[\.\.\.getGetSubscriptionQueryKey\(\), userId \?\? "local", activeWorkspaceId\]/);
-    assert.match(screen, /request: activeWorkspaceId \? \{ headers: \{ "x-workspace-id": activeWorkspaceId \} \}/);
+    assert.match(screen, /queryKey:\s*\[\s*\.\.\.getGetSubscriptionQueryKey\(\),\s*userId \?\? "local",\s*activeWorkspaceId,?\s*\]/);
+    assert.match(screen, /request:\s*activeWorkspaceId\s*\?\s*\{\s*headers:\s*\{\s*"x-workspace-id":\s*activeWorkspaceId\s*\}\s*\}/);
     assert.match(screen, /enabled:.*scopeReady/);
   }
 });
