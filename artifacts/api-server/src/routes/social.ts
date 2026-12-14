@@ -342,16 +342,57 @@ router.post("/social/whatsapp/connect", requireWorkspace, async (req, res) => {
 
     // The instance we will work with.  In priority order:
     //  1. An instance another workspace already connected for this phone.
-    //  2. This workspace's own existing instance (legacy or re-pair).
-    //  3. A fresh phone-derived name.
+    //  2. A fresh phone-derived name — always derived from the phone number so
+    //     that every workspace connecting the same number resolves to the same
+    //     Evolution instance (one linked device in WhatsApp).
+    //
+    // We deliberately do NOT fall back to existingConnection.instanceName here.
+    // Legacy connections created before the shared-instance migration carry a
+    // workspace-derived name (menaflow-{sha256(workspaceId)}); reusing it would
+    // create a second, conflicting Evolution session on the same phone.  The
+    // phone-derived name is the single source of truth.
     const sharedInstanceName =
       ownership.status === "shared_elsewhere"
         ? ownership.instanceName
         : null;
     const instanceName =
-      sharedInstanceName ??
-      existingConnection?.instanceName ??
-      whatsappInstanceNameForPhone(phoneDigits);
+      sharedInstanceName ?? whatsappInstanceNameForPhone(phoneDigits);
+
+    // If this workspace has an existing connection whose instance name differs
+    // from the resolved phone-derived name (a legacy workspace-derived name),
+    // clean up the old Evolution instance so it does not linger as a second
+    // linked device.  Best-effort: a stalled-socket delete must not abort the
+    // pairing — the new instance is created with a different name regardless.
+    const legacyInstanceName =
+      existingConnection?.instanceName &&
+      existingConnection.instanceName !== instanceName
+        ? existingConnection.instanceName
+        : null;
+    if (legacyInstanceName && !sharedInstanceName) {
+      try {
+        await evolutionRequest(
+          `instance/delete/${encodeURIComponent(legacyInstanceName)}`,
+          { method: "DELETE" },
+        );
+        logger.info(
+          { workspaceId, legacyInstanceName, newInstanceName: instanceName },
+          "Deleted legacy WhatsApp instance during shared-instance migration",
+        );
+      } catch (err) {
+        if (err instanceof EvolutionApiError && err.statusCode === 404) {
+          // Already gone — expected after Evolution restarts or table cleanup.
+        } else {
+          logger.warn(
+            {
+              workspaceId,
+              legacyInstanceName,
+              error: err instanceof Error ? err.message : "UNKNOWN",
+            },
+            "Could not delete legacy WhatsApp instance; proceeding with new phone-derived name",
+          );
+        }
+      }
+    }
 
     // Check the Evolution state of the resolved instance.
     let evolutionState: string | null = null;

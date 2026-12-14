@@ -161,6 +161,9 @@ test(
         // Drops the exclusive phone-ownership index for the shared-instance
         // model (one Evolution instance per phone, shared across workspaces).
         "20261213210000_whatsapp_shared_instance.sql",
+        // Recreates FK constraints with ON UPDATE CASCADE so instance_name
+        // renames propagate to child tables (groups, messages, media).
+        "20261213220000_whatsapp_fk_on_update_cascade.sql",
       ],
     );
     await applyFiles(admin, schemaName, pre56);
