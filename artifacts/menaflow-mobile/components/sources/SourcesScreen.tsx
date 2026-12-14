@@ -902,10 +902,15 @@ function SourcesContent({
     setSourceBusy("whatsapp", true);
     setWhatsappError("");
     try {
-      const pairing = await postWhatsAppPairingCode({
-        phoneNumber: parsedPhoneNumber.number,
-        refreshCode,
-      });
+      const pairing = await postWhatsAppPairingCode(
+        {
+          phoneNumber: parsedPhoneNumber.number,
+          refreshCode,
+        },
+        // Pairing makes several sequential requests to the WhatsApp provider;
+        // the normal 20-second read deadline can expire while it is still working.
+        { timeoutMs: 120_000 },
+      );
 
       // Shared-instance fast path: the Evolution instance was already open
       // (another workspace paired the same number), so this workspace is
@@ -950,7 +955,11 @@ function SourcesContent({
           ? errorData.code
           : null;
 
-      if (status === 409 && apiMessage) {
+      if (err instanceof Error && err.name === "TimeoutError") {
+        setWhatsappError(
+          "تأخر تجهيز رمز الربط. انتظر قليلًا وتحقق من حالة الاتصال قبل المحاولة مجددًا.",
+        );
+      } else if (status === 409 && apiMessage) {
         setWhatsappError(apiMessage);
       } else if (status === 400) {
         setWhatsappError(
