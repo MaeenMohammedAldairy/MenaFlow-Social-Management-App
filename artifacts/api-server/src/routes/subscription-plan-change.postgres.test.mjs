@@ -141,6 +141,15 @@ test(
     assert.equal(same.status, 409);
     assert.equal((await same.json()).code, "PLAN_ALREADY_ACTIVE");
 
+    await pool.query(`
+      INSERT INTO mena_whatsapp_messages
+        (id, owner_id, workspace_id, instance_name, group_jid, remote_message_id, message_type)
+      VALUES ('quota-message', 'u1', 'w1', 'instance', 'group', 'remote-message', 'imageMessage');
+      INSERT INTO mena_whatsapp_product_extraction_jobs
+        (id, owner_id, workspace_id, message_id, status, stage, reason_code, last_error, next_run_at)
+      VALUES ('quota-job', 'u1', 'w1', 'quota-message', 'pending', 'extraction', 'PAUSED_AI_QUOTA',
+              'SUBSCRIPTION_LIMIT_REACHED:aiGenerations', now() + interval '6 hours');
+    `);
     // Downgrade inside the open period: period and provider marks survive,
     // the over-limit usage is reported instead of refused.
     const down = await post({ planId: "starter" });
@@ -173,6 +182,7 @@ test(
     assert.equal(audit.actor, "workspace:u1");
     assert.equal(audit.before.planId, "growth");
     assert.equal(audit.after.planId, "starter");
+    assert.equal((await pool.query("SELECT reason_code FROM mena_whatsapp_product_extraction_jobs WHERE id='quota-job'")).rows[0].reason_code, "PAUSED_AI_QUOTA", "over-limit downgrade keeps pause");
 
     // Trial to free: row becomes plainly free and reads land in the calendar
     // bucket, so the billing usage above stops counting.
@@ -203,6 +213,8 @@ test(
       current_period_end: null,
       payment_provider: null,
     });
+    const recovered = (await pool.query("SELECT reason_code, last_error, next_run_at <= now() AS due FROM mena_whatsapp_product_extraction_jobs WHERE id='quota-job'")).rows[0];
+    assert.deepEqual(recovered, { reason_code: null, last_error: null, due: true });
     const freeView = await (await fetch(`${base}/subscription`)).json();
     assert.equal(freeView.planId, "free");
     assert.equal(freeView.canManagePlan, true);

@@ -1,3 +1,4 @@
+import { recoverExtractionQuotaPause } from "../lib/whatsapp-extraction-quota-recovery.ts";
 import { getWhatsAppLinkReviewSummary } from "../lib/whatsapp-link-review-queries.ts";
 import { aiUsageBreakdown, entitlementsForRow, visionDailyBudget } from "../lib/entitlements.ts";
 import { randomUUID } from "node:crypto";
@@ -951,6 +952,8 @@ router.post("/workspaces/:id/subscription", async (req, res, next) => {
         })
         .where(eq(workspaceSubscriptions.workspaceId, workspaceId))
         .returning();
+
+      await recoverExtractionQuotaPause(transaction, workspaceId, after, now);
 
       await transaction.insert(menaOperatorAuditEvents).values({
         // Random suffix: two activations in the same millisecond would collide

@@ -62,6 +62,7 @@ async function loadOwnerRouter({ dbImpl, accessResult }) {
     `,
     "@clerk/express": `export const getAuth = () => ({ userId: null });`,
     "background-worker-loop": `export const backgroundWorkerSnapshots = () => [];`,
+    "whatsapp-extraction-quota-recovery.ts": `export const recoverExtractionQuotaPause = async () => true;`,
     "owner-alerts": `export const computeOwnerAlerts = () => [];`,
     "meta-auto-reply": `export const metaAutoReplyPausedCodes = [];`,
     "owner-access": `export const isLocalAuthDisabled = () => false;`,

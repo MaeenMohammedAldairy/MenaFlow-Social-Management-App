@@ -17,6 +17,7 @@ import { entitlementsForRow } from "../lib/entitlements";
 import { logger } from "../lib/logger";
 import { computePlanChange } from "../lib/plan-change";
 import { getSubscriptionOverview } from "../lib/subscriptions";
+import { recoverExtractionQuotaPause } from "../lib/whatsapp-extraction-quota-recovery.ts";
 
 const router = Router();
 
@@ -98,6 +99,8 @@ router.post("/subscription/plan", requireWorkspace, async (req, res, next) => {
         .set({ ...change.patch, updatedAt: now })
         .where(eq(workspaceSubscriptions.workspaceId, workspaceId))
         .returning();
+
+      await recoverExtractionQuotaPause(transaction, workspaceId, after, now);
 
       await transaction.insert(menaOperatorAuditEvents).values({
         // Random suffix: two switches in the same millisecond would collide on

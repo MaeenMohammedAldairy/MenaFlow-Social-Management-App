@@ -139,6 +139,12 @@ const db = {
 mock.module("@workspace/db", {
   namedExports: { db, ...tables },
 });
+mock.module("./whatsapp-extraction-quota-recovery.ts", {
+  namedExports: {
+    hasActiveExtractionQuotaPause: async () => false,
+    recoverStaleExtractionQuotaPauses: async () => {},
+  },
+});
 
 const extraction = await import("./product-extraction.ts");
 const { emptyProductFacts } = await import("./product-facts.ts");
